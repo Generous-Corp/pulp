@@ -161,6 +161,14 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_ENABLE_PULP_VELLUM_AUDIO=ON, the packages behind pulp::view-tooling "
             "and pulp::view-audio")
     endif()
+    # core/view/audio (pulp::view-graph-editor) is left out with core/view, so
+    # the SignalGraph node editor in this mode is pulp::vellum-graph.
+    if(NOT PULP_ENABLE_PULP_VELLUM_GRAPH)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
+            "the node editor is pulp::vellum-graph, Pulp's own pulp::view-graph-editor "
+            "is left out with core/view")
+    endif()
     if(PULP_ENABLE_GPU)
         message(FATAL_ERROR
             "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_GPU=OFF for now: "
