@@ -10,7 +10,8 @@ add_library(pulp-vellum-components STATIC
     src/catalogue.cpp
     src/gpu_health_content.cpp
     src/inspector_window.cpp
-    src/midi_learn_menu.cpp)
+    src/midi_learn_menu.cpp
+    src/view_inspector.cpp)
 add_library(pulp::vellum-components ALIAS pulp-vellum-components)
 target_include_directories(pulp-vellum-components PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
