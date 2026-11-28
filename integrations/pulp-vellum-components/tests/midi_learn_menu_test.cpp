@@ -190,6 +190,23 @@ TEST_CASE("midi learn overlay: shows listening, a bind confirmation and a mapped
     CHECK(overlay.current().phase == Phase::idle);
 }
 
+TEST_CASE("midi learn overlay: refresh picks up option and feedback changes with the same label",
+          "[midi-learn][overlay][refresh]") {
+    Scripted s;
+    s.st = {Phase::mapped, "CC 74 ch 1", false};
+    vc::MidiLearnOverlay overlay(kCut, s.target());
+    CHECK(overlay.current().options == vc::MidiLearnMappingOptions{});
+    CHECK_FALSE(overlay.current().feedback_supported);
+
+    // Same phase, label and flags; only the settings and the format's feedback
+    // capability change. The overlay must still re-read them.
+    s.st.options = {2, 1, true, true};
+    s.st.feedback_supported = true;
+    overlay.refresh();
+    CHECK(overlay.current().options == vc::MidiLearnMappingOptions{2, 1, true, true});
+    CHECK(overlay.current().feedback_supported);
+}
+
 TEST_CASE("midi learn session: begin from the menu, bind from a controller, confirm, clear",
           "[midi-learn][session]") {
     state::StateStore store;

@@ -152,7 +152,8 @@ void MidiLearnOverlay::refresh() {
     if (target_.is_available() && target_.state)
         next = target_.state(param_);
     if (next.phase == state_.phase && next.mapping_label == state_.mapping_label &&
-        next.just_bound == state_.just_bound && next.refused_reason == state_.refused_reason)
+        next.just_bound == state_.just_bound && next.refused_reason == state_.refused_reason &&
+        next.options == state_.options && next.feedback_supported == state_.feedback_supported)
         return;
     state_ = std::move(next);
     request_repaint();
