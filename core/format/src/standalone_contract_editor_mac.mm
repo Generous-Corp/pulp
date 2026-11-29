@@ -235,13 +235,12 @@ namespace {
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
 // Quit that closes the editor window, so the editor detaches in order. Skipped
-// when the process already has a populated main menu. AppKit creates an empty
-// app menu when there is no supplied menu, including after setMainMenu:nil.
-bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title) {
-    NSMenu* existing = [NSApp mainMenu];
-    if (existing != nil &&
-        !(existing.numberOfItems == 1 && existing.itemArray.firstObject.submenu != nil &&
-          existing.itemArray.firstObject.submenu.numberOfItems == 0))
+// when the process already has a main menu: an application-owned menu is never
+// replaced, even an empty one it fills lazily. `replace_existing` is the test
+// hook that installs it over whatever menu the process has.
+bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
+                      bool replace_existing) {
+    if (!replace_existing && [NSApp mainMenu] != nil)
         return false;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
@@ -303,6 +302,18 @@ class PluginSettingsWindow {
     bool open() {
         if (opening_)
             return false;
+        // A request made while the old window detaches (from its detach
+        // callback) reopens once that close has finished.
+        if (closing_) {
+            reopen_requested_ = true;
+            return true;
+        }
+        // The user closed the window but the loop has not reaped it yet:
+        // finish that close now, then open a fresh session.
+        if (window_ != nil && delegate_->closed) {
+            close();
+            reopen_requested_ = false;
+        }
         if (window_ != nil) {
             if (!headless_)
                 [window_ makeKeyAndOrderFront:nil];
@@ -381,6 +392,10 @@ class PluginSettingsWindow {
             return;
         if (delegate_->closed) {
             close();
+            if (reopen_requested_) {
+                reopen_requested_ = false;
+                open();
+            }
             return;
         }
         session_->tick();
@@ -388,8 +403,15 @@ class PluginSettingsWindow {
 
     // An orderly close: the window still exists while the editor detaches.
     void close() {
-        if (window_ == nil)
+        if (window_ == nil || closing_)
             return;
+        closing_ = true;
+        struct ClosingGuard {
+            bool& closing;
+            ~ClosingGuard() {
+                closing = false;
+            }
+        } closing_guard{closing_};
         if (session_) {
             if (!headless_)
                 session_->visibility_changed(false);
@@ -415,6 +437,8 @@ class PluginSettingsWindow {
     std::string title_;
     bool headless_;
     bool opening_ = false;
+    bool closing_ = false;
+    bool reopen_requested_ = false;
     std::unique_ptr<ContractEditorSession> session_;
     NSWindow* window_ = nil;
     PulpStandaloneContractView* content_ = nil;
@@ -590,7 +614,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         menu_target->panels = options.panels;
         menu_target->editorWindow = window;
         installed_menu = install_app_menu(
-            menu_target, [NSString stringWithUTF8String:processor.descriptor().name.c_str()]);
+            menu_target, [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
+            options.test_replace_main_menu);
     }
 
     if (!options.headless) {
