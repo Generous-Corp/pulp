@@ -2258,3 +2258,10 @@ fails.
 `pulp/midi/sysex_dump.hpp`. The view validates the whole borrowed byte range
 and exposes source offsets for complete raw frames. File I/O, MIDI endpoint
 selection and runtime grants remain outside this capability.
+
+## Exact MIDI parameter-write capability
+
+`midi.midi1-parameter-write` binds `MidiParameterWrite::encode` in
+`pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
+MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
+delivery scheduling and hardware acceptance belong to the caller.

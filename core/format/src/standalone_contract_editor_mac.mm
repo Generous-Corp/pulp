@@ -191,19 +191,31 @@
 @interface PulpStandaloneContractMenuTarget : NSObject {
   @public
     std::function<bool()> openSettings;
+    std::function<bool()> openPluginSettings;
     std::vector<pulp::format::StandalonePanel*> panels;
     NSWindow* editorWindow;
 }
 - (void)openSettings:(id)sender;
+- (void)openPluginSettings:(id)sender;
 - (void)togglePanel:(id)sender;
 - (void)closeEditor:(id)sender;
 @end
 
 @implementation PulpStandaloneContractMenuTarget
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+    if (item.action == @selector(openPluginSettings:))
+        return static_cast<bool>(openPluginSettings);
+    return YES;
+}
 - (void)openSettings:(id)sender {
     (void)sender;
     if (openSettings)
         openSettings();
+}
+- (void)openPluginSettings:(id)sender {
+    (void)sender;
+    if (openPluginSettings)
+        openPluginSettings();
 }
 - (void)closeEditor:(id)sender {
     (void)sender;
@@ -231,17 +243,59 @@ bool main_menu_unowned() {
     return menu == nil || menu == g_menu_after_release;
 }
 
+// Open inside the screen: shrink an oversized editor, keeping its aspect and
+// limits, by the room left after the window chrome. Zero visible dimensions
+// read the main screen's visible frame. Returns the session's size after.
+EditorSize fit_session_to_screen(ContractEditorSession& session, NSWindowStyleMask style,
+                                 double visible_width, double visible_height) {
+    auto size = session.size();
+    if (visible_width <= 0.0 || visible_height <= 0.0) {
+        const NSRect visible = [NSScreen mainScreen].visibleFrame;
+        visible_width = visible.size.width;
+        visible_height = visible.size.height;
+    }
+    const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
+                                                  styleMask:style];
+    const double room_width = visible_width - (chrome.size.width - 100.0);
+    const double room_height = visible_height - (chrome.size.height - 100.0);
+    if (room_width >= 1.0 && room_height >= 1.0) {
+        auto width = size.width;
+        auto height = size.height;
+        fit_size_to_area(session.size_hints(), width, height,
+                         static_cast<std::uint32_t>(room_width),
+                         static_cast<std::uint32_t>(room_height));
+        if (width != size.width || height != size.height) {
+            session.set_size(width, height);
+            size = session.size();
+        }
+    }
+    return size;
+}
+
+// The editor's size limits, as the window's content limits.
+void apply_content_limits(NSWindow* window, const ViewSize& hints) {
+    if (hints.min_width > 0 && hints.min_height > 0)
+        window.contentMinSize = NSMakeSize(hints.min_width, hints.min_height);
+    if (hints.max_width > 0 && hints.max_height > 0)
+        window.contentMaxSize = NSMakeSize(hints.max_width, hints.max_height);
+}
+
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
-// Quit that closes the editor window, so the editor detaches in order.
+// Quit that closes the editor window, so the editor detaches in order. With
+// `plugin_settings` it also offers "<Name> Settings…" (Option-Cmd+,), enabled
+// once the target's openPluginSettings is set.
 //
 // Returns the installed menu bar, or nil when the process already has a main
 // menu: an application that embeds the standalone and set its own menu keeps
-// it. It must run before -finishLaunching, because a regular-policy app with
-// no main menu by then gets AppKit's default one-item menu, which would read
-// here as an application-owned menu.
-NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title) {
-    if (!main_menu_unowned())
+// it, even an empty one it fills lazily. It must run before -finishLaunching,
+// because a regular-policy app with no main menu by then gets AppKit's default
+// one-item menu, which would read here as an application-owned menu.
+// `replace_existing` is the test hook that installs it over whatever menu the
+// process has.
+NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
+                         bool plugin_settings, bool replace_existing) {
+    if (!replace_existing && !main_menu_unowned())
         return nil;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
@@ -253,6 +307,15 @@ NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* tit
                                                     keyEquivalent:@","] autorelease];
         settings.target = target;
         [appMenu addItem:settings];
+    }
+    if (plugin_settings) {
+        NSMenuItem* plugin =
+            [[[NSMenuItem alloc] initWithTitle:[title stringByAppendingString:@" Settings\u2026"]
+                                        action:@selector(openPluginSettings:)
+                                 keyEquivalent:@","] autorelease];
+        plugin.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+        plugin.target = target;
+        [appMenu addItem:plugin];
     }
     for (std::size_t i = 0; i < target->panels.size(); ++i) {
         auto* panel = target->panels[i];
@@ -302,6 +365,213 @@ struct AppMenuInstallation {
             [target release];
         }
     }
+};
+
+// The plug-in's own settings (EditorRole::settings) in a second window. Opened
+// on demand; the editor window's loop ticks it and closes it before the main
+// editor detaches. Headless runs build it without ever showing it.
+class PluginSettingsWindow {
+  public:
+    PluginSettingsWindow(Processor& processor, state::StateStore& store, EditorFactory& factory,
+                         std::string title, bool headless, std::function<bool()> open_host_settings,
+                         double screen_visible_width, double screen_visible_height)
+        : processor_(processor), store_(store), factory_(factory), title_(std::move(title)),
+          headless_(headless), open_host_settings_(std::move(open_host_settings)),
+          screen_visible_width_(screen_visible_width),
+          screen_visible_height_(screen_visible_height) {}
+    ~PluginSettingsWindow() {
+        close();
+    }
+
+    // Answers whether the main window is closing: settings never (re)open
+    // then, whichever path (menu, queued reopen, test frame) asks.
+    void set_main_closing(std::function<bool()> main_closing) {
+        main_closing_ = std::move(main_closing);
+    }
+
+    // Open it, or bring it forward when it is already open. False when the
+    // factory builds no settings editor or it does not attach.
+    bool open() {
+        if (opening_ || (main_closing_ && main_closing_()))
+            return false;
+        // The old window is closing: the user closed it and the loop has not
+        // reaped it yet, or it is detaching now. The request may come from
+        // inside one of its editor's callbacks, so never destroy that session
+        // here; the next tick() finishes the close and then reopens.
+        if (closing_ || (window_ != nil && delegate_->closed)) {
+            reopen_requested_ = true;
+            return true;
+        }
+        if (window_ != nil) {
+            if (!headless_)
+                [window_ makeKeyAndOrderFront:nil];
+            return true;
+        }
+        // Factory and attach callbacks may pump AppKit before the window is
+        // ready. Do not let a nested action replace the session being opened.
+        opening_ = true;
+        struct OpeningGuard {
+            bool& opening;
+            ~OpeningGuard() {
+                opening = false;
+            }
+        } opening_guard{opening_};
+        ContractEditorSession::HostHooks hooks;
+        hooks.keys_after_native_pass = true;
+        hooks.request_resize = [this](const EditorSize& size) {
+            if (content_ == nil)
+                return false;
+            return [content_ applyEditorSize:NSMakeSize(size.width, size.height)];
+        };
+        hooks.host_action = [this](const HostActionRequest& request) {
+            if (request.action == HostAction::open_settings)
+                return open_host_settings_ ? open_host_settings_() : false;
+            if (request.action != HostAction::close_editor || window_ == nil)
+                return false;
+            // Asked while opening (attach, scale or visibility): the window is
+            // not presented, so just mark it closed for tick() to reap.
+            if (opening_) {
+                delegate_->closed = true;
+                return true;
+            }
+            [window_ performClose:nil];
+            return true;
+        };
+        session_ = ContractEditorSession::create(processor_, store_, factory_, std::move(hooks),
+                                                 ContractEditorSession::IdleSource::host_driven,
+                                                 EditorRole::settings);
+        if (!session_) {
+            runtime::log_error("Standalone: the editor factory built no settings editor");
+            return false;
+        }
+        // Every editor callback while opening (factory, screen-fit resize,
+        // attach, scale, visibility) can quit the app; recheck after each.
+        const auto main_closed = [this] { return main_closing_ && main_closing_(); };
+        if (main_closed()) {
+            session_.reset();
+            return false;
+        }
+        NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+        if (session_->resizable())
+            style |= NSWindowStyleMaskResizable;
+        const auto size =
+            fit_session_to_screen(*session_, style, screen_visible_width_, screen_visible_height_);
+        if (main_closed()) {
+            session_.reset();
+            return false;
+        }
+        const auto hints = session_->size_hints();
+        window_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                              styleMask:style
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+        window_.releasedWhenClosed = NO;
+        window_.title = [NSString stringWithUTF8String:title_.c_str()];
+        apply_content_limits(window_, hints);
+        content_ = [[PulpStandaloneContractView alloc]
+            initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+        window_.contentView = content_;
+        delegate_ = [[PulpStandaloneContractWindowDelegate alloc] init];
+        delegate_->session = session_.get();
+        window_.delegate = delegate_;
+        NativeParent parent;
+        parent.kind = NativeParentKind::cocoa_view;
+        parent.handle = (__bridge void*)content_;
+        if (!session_->attach(parent)) {
+            runtime::log_error("Standalone: the settings editor did not attach");
+            close();
+            return false;
+        }
+        [content_ setSession:session_.get() onTransportKey:{}];
+        // An editor that closed either window while opening (attach, scale or
+        // visibility, any of which can quit the app) gets no further callback
+        // before its teardown, and its window is never presented.
+        const auto may_continue = [this, &main_closed] {
+            return !delegate_->closed && !main_closed();
+        };
+        if (!may_continue())
+            return true;
+        session_->set_scale(window_.backingScaleFactor);
+        if (!headless_ && may_continue()) {
+            shown_ = true;
+            session_->visibility_changed(true);
+            if (may_continue()) {
+                [window_ center];
+                pulp::platform::order_in_window(window_);
+            }
+        }
+        return true;
+    }
+
+    bool is_open() const {
+        return window_ != nil;
+    }
+
+    // One frame: tick while open, and close once the user closed the window.
+    void tick() {
+        if (window_ == nil)
+            return;
+        if (delegate_->closed) {
+            close();
+            if (reopen_requested_) {
+                reopen_requested_ = false;
+                open();
+            }
+            return;
+        }
+        session_->tick();
+    }
+
+    // An orderly close: the window still exists while the editor detaches.
+    void close() {
+        if (window_ == nil || closing_)
+            return;
+        closing_ = true;
+        struct ClosingGuard {
+            bool& closing;
+            ~ClosingGuard() {
+                closing = false;
+            }
+        } closing_guard{closing_};
+        // Stop AppKit forwarding keys and resizes first: the callbacks below
+        // can pump events. The view stays alive as the parent until detach.
+        [content_ setSession:nullptr onTransportKey:{}];
+        delegate_->session = nullptr;
+        if (session_) {
+            if (shown_)
+                session_->visibility_changed(false);
+            shown_ = false;
+            session_->detach();
+        }
+        session_.reset();
+        window_.delegate = nil;
+        [delegate_ release];
+        delegate_ = nil;
+        [content_ release];
+        content_ = nil;
+        [window_ orderOut:nil];
+        [window_ release];
+        window_ = nil;
+    }
+
+  private:
+    Processor& processor_;
+    state::StateStore& store_;
+    EditorFactory& factory_;
+    std::string title_;
+    bool headless_;
+    std::function<bool()> open_host_settings_;
+    double screen_visible_width_;
+    double screen_visible_height_;
+    std::function<bool()> main_closing_;
+    bool opening_ = false;
+    bool closing_ = false;
+    bool shown_ = false;
+    bool reopen_requested_ = false;
+    std::unique_ptr<ContractEditorSession> session_;
+    NSWindow* window_ = nil;
+    PulpStandaloneContractView* content_ = nil;
+    PulpStandaloneContractWindowDelegate* delegate_ = nil;
 };
 
 bool write_file(const std::string& path, const std::vector<std::uint8_t>& bytes) {
@@ -355,13 +625,15 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     AppMenuInstallation app_menu;
     if (!options.headless) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        if (options.on_open_settings || !options.panels.empty()) {
+        const bool plugin_settings = factory.supports(EditorRole::settings);
+        if (options.on_open_settings || !options.panels.empty() || plugin_settings) {
             app_menu.target = [[PulpStandaloneContractMenuTarget alloc] init];
             app_menu.target->openSettings = options.on_open_settings;
             app_menu.target->panels = options.panels;
             app_menu.bar = install_app_menu(
                 app_menu.target,
-                [NSString stringWithUTF8String:processor.descriptor().name.c_str()]);
+                [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
+                plugin_settings, options.test_replace_main_menu);
         }
         [NSApp finishLaunching];
     }
@@ -394,48 +666,19 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         return false;
     }
 
-    auto size = session->size();
     NSWindowStyleMask style =
         NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     if (session->resizable())
         style |= NSWindowStyleMaskResizable;
-    // Open inside the screen: shrink an oversized editor, keeping its aspect
-    // and limits, by the room left after the window chrome.
-    {
-        double visible_width = options.screen_visible_width;
-        double visible_height = options.screen_visible_height;
-        if (visible_width <= 0.0 || visible_height <= 0.0) {
-            const NSRect visible = [NSScreen mainScreen].visibleFrame;
-            visible_width = visible.size.width;
-            visible_height = visible.size.height;
-        }
-        const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
-                                                      styleMask:style];
-        const double room_width = visible_width - (chrome.size.width - 100.0);
-        const double room_height = visible_height - (chrome.size.height - 100.0);
-        if (room_width >= 1.0 && room_height >= 1.0) {
-            auto width = size.width;
-            auto height = size.height;
-            detail::fit_size_to_area(session->size_hints(), width, height,
-                                     static_cast<std::uint32_t>(room_width),
-                                     static_cast<std::uint32_t>(room_height));
-            if (width != size.width || height != size.height) {
-                session->set_size(width, height);
-                size = session->size();
-            }
-        }
-    }
+    const auto size = fit_session_to_screen(*session, style, options.screen_visible_width,
+                                            options.screen_visible_height);
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                          styleMask:style
                                            backing:NSBackingStoreBuffered
                                              defer:NO];
     window.releasedWhenClosed = NO;
     window.title = [NSString stringWithUTF8String:options.title.c_str()];
-    const auto hints = session->size_hints();
-    if (hints.min_width > 0 && hints.min_height > 0)
-        window.contentMinSize = NSMakeSize(hints.min_width, hints.min_height);
-    if (hints.max_width > 0 && hints.max_height > 0)
-        window.contentMaxSize = NSMakeSize(hints.max_width, hints.max_height);
+    apply_content_limits(window, session->size_hints());
 
     content = [[PulpStandaloneContractView alloc]
         initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
@@ -465,6 +708,20 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         app_menu.target->editorWindow = window;
     if (options.on_window_ready)
         options.on_window_ready((__bridge void*)window);
+    // The plug-in's own settings, when its factory offers a settings editor.
+    std::unique_ptr<PluginSettingsWindow> plugin_settings;
+    if (factory.supports(EditorRole::settings)) {
+        plugin_settings = std::make_unique<PluginSettingsWindow>(
+            processor, store, factory, processor.descriptor().name + " Settings", options.headless,
+            options.on_open_settings, options.screen_visible_width, options.screen_visible_height);
+        // Never (re)open settings once the main window is closing.
+        plugin_settings->set_main_closing(
+            [delegate] { return static_cast<bool>(delegate->closed); });
+    }
+    if (plugin_settings && app_menu.target != nil) {
+        auto* settings_window = plugin_settings.get();
+        app_menu.target->openPluginSettings = [settings_window] { return settings_window->open(); };
+    }
 
     if (!options.headless) {
         session->visibility_changed(true);
@@ -480,7 +737,20 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     int capture_frame = -1;
     while (!delegate->closed) {
         pump_one_frame();
+        // The main window closed during this pump: shut down without ticking
+        // either editor, so a settings close cannot reopen settings first.
+        if (delegate->closed)
+            break;
         session->tick();
+        // The main editor's idle can close the main window: then settings get
+        // no further callback before shutdown.
+        if (plugin_settings && !delegate->closed) {
+            if (frame == options.test_open_plugin_settings_frame)
+                plugin_settings->open();
+            // Opening can close the main window too.
+            if (!delegate->closed)
+                plugin_settings->tick();
+        }
         if (options.on_idle)
             options.on_idle();
         ++frame;
@@ -518,6 +788,12 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         break;
     }
 
+    // Editor callbacks can reenter AppKit during either detach. Disarm the
+    // menu before destroying the object captured by its action.
+    if (app_menu.target != nil)
+        app_menu.target->openPluginSettings = {};
+    // The settings editor goes first, while the main editor is still attached.
+    plugin_settings.reset();
     // An orderly close: the window still exists while the editor detaches.
     if (!options.headless)
         session->visibility_changed(false);
