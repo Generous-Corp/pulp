@@ -221,7 +221,7 @@ std::optional<SmfError> TrackDecoder::read_meta() {
 
     switch (*type) {
     case kMetaEndOfTrack:
-        if (*length != 0)
+        if (!sysex && *length != 0)
             return smf_error(SmfErrorCode::MalformedEvent,
                              "end-of-track event carries a payload");
         saw_end_of_track = true;

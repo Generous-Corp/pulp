@@ -507,6 +507,37 @@ TEST_CASE("SMF SysEx extraction requires a format 1 file to declare a track", "[
     CHECK(no_frames.value().frames.empty());
 }
 
+TEST_CASE("SMF SysEx extraction respects the declared End of Track payload", "[smf][sysex]") {
+    using pulp::smf::SysexExtractionErrorCode;
+    std::vector<std::uint8_t> body{0x00, 0xf0, 0x02, 0x7d, 0xf7, 0x00, 0xff, 0x2f, 0x01};
+    SECTION("a complete extension preserves the extracted frame") {
+        body.push_back(0);
+        auto file = header_chunk(0, 1, 96);
+        append(file, track_chunk(body));
+        const auto extracted = pulp::smf::extract_sysex(file);
+        REQUIRE(extracted);
+        REQUIRE(extracted.value().frames.size() == 1);
+        CHECK(extracted.value().frames.front().bytes ==
+              std::vector<std::uint8_t>{0xf0, 0x7d, 0xf7});
+    }
+    SECTION("a missing extension byte truncates the file") {
+        auto file = header_chunk(0, 1, 96);
+        append(file, track_chunk(body));
+        const auto rejected = pulp::smf::extract_sysex(file);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().code == SysexExtractionErrorCode::kTruncated);
+    }
+    SECTION("an event after the extension is outside the track") {
+        body.push_back(0);
+        append_event(body, 0, {0xf0, 0x01, 0xf7});
+        auto file = header_chunk(0, 1, 96);
+        append(file, track_chunk(body));
+        const auto rejected = pulp::smf::extract_sysex(file);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().code == SysexExtractionErrorCode::kMalformedFile);
+    }
+}
+
 TEST_CASE("SMF import turns tempo meta events into tempo-map points",
           "[timeline][smf][import][tempo]") {
     std::vector<std::uint8_t> body;
