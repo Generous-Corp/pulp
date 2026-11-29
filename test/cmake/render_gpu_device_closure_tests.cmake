@@ -95,7 +95,10 @@ endif()
 set(_pulp_link_closure_checker "${CMAKE_SOURCE_DIR}/tools/scripts/link_closure_check.py")
 set(_pulp_gpu_compute_forbidden
     --forbid "pulp-view*" --forbid "pulp-canvas*" --forbid "pulp-render"
-    --forbid "pulp-design*" --forbid "pulp-bundled*" --forbid "pulp-vellum*")
+    --forbid "pulp-design*" --forbid "pulp-bundled*" --forbid "pulp-vellum*"
+    # Threads::Threads is a directory-scoped import of CMake's own FindThreads
+    # that the native writer records as an opaque placeholder; named, not wildcarded.
+    --external-ok "threads::threads")
 if(Python3_Interpreter_FOUND)
     add_test(NAME gpu-compute-link-closure
         COMMAND ${Python3_EXECUTABLE}

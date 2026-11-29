@@ -2775,8 +2775,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "19ac292daa83275f65c62dc7af47c34ea9b22aa1",
-          "object_id": "c35c04b668ceff9961e0fb3ba9ca8726f5140661",
+          "revision": "68e9381349ff2d003f15f783399c2a20175c5a53",
+          "object_id": "c10036a1f30acaa96d1e30937f0fa207560cab46",
           "object_type": "blob"
         },
         {
@@ -3074,8 +3074,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "358fcc34fe80a22142ebd9d452713a73eb16fc70",
-          "object_id": "91b6641cefd75b3e33bcbc66efd4983f84a30755",
+          "revision": "b4f590ebb2c334a8d2f0426dd015214559c9e95d",
+          "object_id": "fc5377d96b8b56952d3d73fd2a08af465694d797",
           "object_type": "blob"
         }
       ],
