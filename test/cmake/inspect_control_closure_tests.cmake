@@ -21,7 +21,10 @@ if(Python3_Interpreter_FOUND AND TARGET pulp-inspect-runtime AND TARGET pulp-ins
     set(_pulp_inspect_closure_graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv")
     set(_pulp_inspect_forbidden
         --forbid "pulp-view*" --forbid "pulp-canvas*" --forbid "pulp-render"
-        --forbid "pulp-design*" --forbid "pulp-bundled*" --forbid "pulp-vellum*")
+        --forbid "pulp-design*" --forbid "pulp-bundled*" --forbid "pulp-vellum*"
+    # Threads::Threads is a directory-scoped import of CMake's own FindThreads
+    # that the native writer records as an opaque placeholder; named, not wildcarded.
+    --external-ok "threads::threads")
 
     set(_pulp_inspect_control_roots
         pulp-inspect-protocol pulp-inspect-control pulp-inspect-runtime

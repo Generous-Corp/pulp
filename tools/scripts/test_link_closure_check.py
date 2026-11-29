@@ -148,7 +148,7 @@ class ClosureWalk(unittest.TestCase):
     def test_imported_target_is_walked(self) -> None:
         records = {"pulp-a": ("", "VellumGpuRuntime::Device"),
                    "VellumGpuRuntime::Device": ("", "pulp::canvas;skia::skia"),
-                   "pulp-canvas": ("", "")}
+                   "skia::skia": ("", ""), "pulp-canvas": ("", "")}
         code, _, err = self.run_check(records, ["pulp-a"], ["pulp-canvas"])
         self.assertEqual(code, 1)
         self.assertIn("pulp-a -> vellumgpuruntime::device -> pulp-canvas", err)
@@ -157,6 +157,54 @@ class ClosureWalk(unittest.TestCase):
         code, _, err = self.run_check({"pulp-a": ("", "")}, ["pulp-gone"], ["pulp-view*"])
         self.assertEqual(code, 2)
         self.assertIn("INCONCLUSIVE", err)
+
+    def test_missing_intermediate_record_is_inconclusive_not_a_pass(self) -> None:
+        for mid in ("pulp-mid", "Bridge::telemetry"):
+            with self.subTest(mid=mid):
+                records = {"pulp-a": (mid, mid)}
+                code, _, err = self.run_check(records, ["pulp-a"], ["pulp-view*"])
+                self.assertEqual(code, 2)
+                self.assertIn("INCONCLUSIVE", err)
+                self.assertIn("no record", err)
+
+    def test_recorded_external_leaves_and_plain_words_are_clean(self) -> None:
+        records = {"pulp-a": ("pthread;m;-Wl,-x", "Threads::Threads"),
+                   "Threads::Threads": ("", "")}
+        code, _, _ = self.run_check(records, ["pulp-a"], ["pulp-view*"])
+        self.assertEqual(code, 0)
+
+    def test_malformed_record_is_inconclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "graph.tsv"
+            path.write_text(graph_text({"pulp-a": ("pulp-mid", "")}) + "pulp-mid\tSTATIC_LIBRARY\n",
+                            encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = lcc.main(["--graph", str(path), "--root", "pulp-a",
+                                 "--forbid", "pulp-view*"])
+            self.assertEqual(code, 2)
+            self.assertIn("malformed", err.getvalue())
+
+    def test_missing_record_of_a_recorded_target_reference_is_inconclusive(self) -> None:
+        # `gpu_helper` is an ordinary name; only the writer's refs field says it is a target.
+        records = {"pulp-a": ("gpu_helper", "", "", "gpu_helper")}
+        code, _, err = self.run_check(records, ["pulp-a"], ["pulp-view*"])
+        self.assertEqual(code, 2)
+        self.assertIn("no record", err)
+
+    def test_clean_archive_path_passes(self) -> None:
+        records = {"pulp-a": ("C:/build/pulp-runtime.lib", ""), "pulp-runtime": ("", "")}
+        code, _, err = self.run_check(records, ["pulp-a"], ["pulp-view*"])
+        self.assertEqual((code, err), (0, ""))
+
+    def test_cross_directory_scope_markers_are_not_targets(self) -> None:
+        link = "pulp::b;::@(0x5581c0);pulp::platform;::@"
+        records = {"pulp-a": (link, link), "pulp-b": ("", ""), "pulp-platform": ("", "")}
+        code, _, err = self.run_check(records, ["pulp-a"], ["pulp-view*"])
+        self.assertEqual((code, err), (0, ""))
+        records["pulp-platform"] = ("pulp::view-core", "")
+        records["pulp-view-core"] = ("", "")
+        self.assertEqual(self.run_check(records, ["pulp-a"], ["pulp-view*"])[0], 1)
 
     def test_a_tiny_graph_is_inconclusive(self) -> None:
         code, _, err = self.run_check({"pulp-a": ("", "")}, ["pulp-a"], ["pulp-view*"], padding=0)
@@ -175,7 +223,7 @@ class ClosureWalk(unittest.TestCase):
                 code = lcc.main(argv)
             return code, err.getvalue()
 
-    def test_missing_intermediate_record_is_inconclusive_not_a_pass(self) -> None:
+    def test_missing_namespaced_pulp_intermediate_record_is_inconclusive(self) -> None:
         records = {"pulp-root": ("pulp::mid", "pulp::mid")}
         code, _, err = self.run_check(records, ["pulp-root"], ["pulp-view*"])
         self.assertEqual(code, 2)
@@ -287,6 +335,30 @@ class ClosureWalk(unittest.TestCase):
             graph = lcc.Graph.from_codemodel(build, "truncated-record\n")
         self.assertTrue(graph.malformed)
 
+    def test_scoped_leaf_named_import_with_opaque_placeholder_is_inconclusive(self) -> None:
+        # skia::bridge is PR-controlled and directory scoped; the namespace does
+        # not make it a leaf, so its hidden closure must not pass.
+        text = graph_text({"pulp-root": ("skia::bridge", "", "", "skia::bridge"),
+                           "skia::bridge": ("", "")})
+        text = text.replace("skia::bridge\tSTATIC_LIBRARY",
+                            "skia::bridge\tIMPORTED_DIRECTORY_SCOPED", 1)
+        code, err = ClosureWalk.run_raw(self, text, ["pulp-root"])
+        self.assertEqual(code, 2)
+        self.assertIn("skia::bridge", err)
+
+    def test_explicit_external_ok_still_names_an_opaque_import(self) -> None:
+        text = graph_text({"pulp-root": ("skia::bridge", "", "", "skia::bridge"),
+                           "skia::bridge": ("", "")})
+        text = text.replace("skia::bridge\tSTATIC_LIBRARY",
+                            "skia::bridge\tIMPORTED_DIRECTORY_SCOPED", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "graph.tsv"
+            path.write_text(text, encoding="utf-8")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = lcc.main(["--graph", str(path), "--root", "pulp-root", "--forbid",
+                                 "pulp-view*", "--external-ok", "skia::bridge"])
+        self.assertEqual(code, 0)
+
     def test_malformed_allow_is_inconclusive(self) -> None:
         code, _, _ = self.run_check({"pulp-a": ("", "")}, ["pulp-a"], ["pulp-view*"],
                                     allow=["nonsense"])
@@ -345,6 +417,127 @@ class CodemodelWalk(unittest.TestCase):
                 lcc.find_paths(graph, "app", ["pulp-fmt-view"], allowed), [])
             self.assertEqual(
                 len(lcc.find_paths(graph, "app", ["pulp-fmt-view"], set())), 1)
+
+
+    def write_model_with_sources(self, root: Path, name: str, deps: list[str]) -> Path:
+        build = self.write_model(root, {n: [] for n in [name] + deps})
+        reply = build / ".cmake" / "api" / "v1" / "reply"
+        target = json.loads((reply / f"target-{name}.json").read_text(encoding="utf-8"))
+        target["sources"] = [{"path": "src/root.cpp"}]
+        (reply / f"target-{name}.json").write_text(json.dumps(target), encoding="utf-8")
+        return build
+
+    def test_native_forbidden_archive_survives_a_codemodel_source_edge(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\t/build/libpulp-canvas.a\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            self.assertEqual(len(lcc.find_paths(graph, "app", ["pulp-canvas"], set())), 1)
+
+    def test_clean_native_record_with_a_source_edge_passes(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\t/build/libthing.a\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            self.assertEqual(len(lcc.find_paths(graph, "app", ["pulp-canvas"], set())), 0)
+
+    def test_native_opaque_placeholder_for_a_model_only_reference_stays_opaque(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertIn("helper_import", graph.opaque)
+        self.assertIn("helper_import", graph.explicit)
+        unresolved: list[str] = []
+        lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
+        self.assertIn("helper_import", unresolved)
+
+    def test_same_named_scoped_imports_resolved_by_the_model_are_not_opaque(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build", {"app": [], "helper_import": []})
+            reply = build / ".cmake" / "api" / "v1" / "reply"
+            # A second sibling-directory import of the same name.
+            (reply / "target-helper_import2.json").write_text(json.dumps({
+                "name": "helper_import", "id": "helper_import::@def",
+                "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
+            app = json.loads((reply / "target-app.json").read_text(encoding="utf-8"))
+            app["linkLibraries"] = [{"id": "helper_import::@abc"}]
+            (reply / "target-app.json").write_text(json.dumps(app), encoding="utf-8")
+            model = json.loads((reply / "codemodel-v2-x.json").read_text(encoding="utf-8"))
+            model["configurations"][0]["targets"].append(
+                {"name": "helper_import", "id": "helper_import::@def",
+                 "jsonFile": "target-helper_import2.json"})
+            (reply / "codemodel-v2-x.json").write_text(json.dumps(model), encoding="utf-8")
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertNotIn("helper_import", graph.opaque)
+        unresolved: list[str] = []
+        lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
+        self.assertEqual(unresolved, [])
+
+    def test_same_named_imports_elsewhere_do_not_hide_this_consumers_opaque_edge(self) -> None:
+        # Two model targets share the name, but `app` has an edge to neither, so
+        # the bare native edge and its opaque placeholder must stay.
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build",
+                                     {"app": [], "helper_import": [], "other": []})
+            reply = build / ".cmake" / "api" / "v1" / "reply"
+            (reply / "target-helper_import2.json").write_text(json.dumps({
+                "name": "helper_import", "id": "helper_import::@def",
+                "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
+            model = json.loads((reply / "codemodel-v2-x.json").read_text(encoding="utf-8"))
+            model["configurations"][0]["targets"].append(
+                {"name": "helper_import", "id": "helper_import::@def",
+                 "jsonFile": "target-helper_import2.json"})
+            (reply / "codemodel-v2-x.json").write_text(json.dumps(model), encoding="utf-8")
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertIn("helper_import", graph.edges["app"])
+        self.assertIn("helper_import", graph.opaque)
+
+    def test_opaque_stays_for_a_second_consumer_when_one_consumer_resolved_the_name(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "other\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build",
+                                     {"app": [], "helper_import": [], "other": []})
+            reply = build / ".cmake" / "api" / "v1" / "reply"
+            (reply / "target-helper_import2.json").write_text(json.dumps({
+                "name": "helper_import", "id": "helper_import::@def",
+                "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
+            app = json.loads((reply / "target-app.json").read_text(encoding="utf-8"))
+            app["linkLibraries"] = [{"id": "helper_import::@abc"}]
+            (reply / "target-app.json").write_text(json.dumps(app), encoding="utf-8")
+            model = json.loads((reply / "codemodel-v2-x.json").read_text(encoding="utf-8"))
+            model["configurations"][0]["targets"].append(
+                {"name": "helper_import", "id": "helper_import::@def",
+                 "jsonFile": "target-helper_import2.json"})
+            (reply / "codemodel-v2-x.json").write_text(json.dumps(model), encoding="utf-8")
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertIn("helper_import", graph.opaque)
+        unresolved: list[str] = []
+        lcc.find_paths(graph, "other", ["pulp-canvas"], set(), unresolved, [])
+        self.assertIn("helper_import", unresolved)
+
+    def test_bare_system_word_on_a_native_only_node_is_not_unresolved(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\tnative_only\t\t\tnative_only\n"
+               "native_only\tSTATIC_LIBRARY\tz\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build", {"app": []})
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            unresolved: list[str] = []
+            lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
+        self.assertEqual(unresolved, [])
+
+    def test_native_malformed_record_stays_inconclusive_beside_a_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, "app\tSTATIC_LIBRARY\n")
+        self.assertTrue(graph.malformed)
 
 
 if __name__ == "__main__":
