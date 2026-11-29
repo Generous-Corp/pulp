@@ -76,7 +76,7 @@ exclusively creates an owner-only staging file next to the destination and
 publishes the complete frame with a hard link. An existing destination is
 never overwritten. Use a directory you own, on a POSIX filesystem that
 supports hard links. Choose a directory with write access restricted to your
-account by its permissions and ACL. On macOS, extraction requires a volume
+account by its permissions and ACL. The directory also needs read permission for you, because extraction opens it as a handle. On macOS, extraction requires a volume
 that enforces ownership and rejects file-inheritable ACL grants. HFS-family
 destinations are excluded because macOS can report their stored `_unknown`
 owner as the caller. Only local APFS volumes are accepted. On Linux, the destination must
