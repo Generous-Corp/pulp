@@ -477,6 +477,37 @@ class CodemodelWalk(unittest.TestCase):
         lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
         self.assertEqual(unresolved, [])
 
+    def test_same_named_imports_elsewhere_do_not_hide_this_consumers_opaque_edge(self) -> None:
+        # Two model targets share the name, but `app` has an edge to neither, so
+        # the bare native edge and its opaque placeholder must stay.
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build",
+                                     {"app": [], "helper_import": [], "other": []})
+            reply = build / ".cmake" / "api" / "v1" / "reply"
+            (reply / "target-helper_import2.json").write_text(json.dumps({
+                "name": "helper_import", "id": "helper_import::@def",
+                "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
+            model = json.loads((reply / "codemodel-v2-x.json").read_text())
+            model["configurations"][0]["targets"].append(
+                {"name": "helper_import", "id": "helper_import::@def",
+                 "jsonFile": "target-helper_import2.json"})
+            (reply / "codemodel-v2-x.json").write_text(json.dumps(model), encoding="utf-8")
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertIn("helper_import", graph.edges["app"])
+        self.assertIn("helper_import", graph.opaque)
+
+    def test_bare_system_word_on_a_native_only_node_is_not_unresolved(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\tnative_only\t\t\tnative_only\n"
+               "native_only\tSTATIC_LIBRARY\tz\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build", {"app": []})
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            unresolved: list[str] = []
+            lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
+        self.assertEqual(unresolved, [])
+
     def test_native_malformed_record_stays_inconclusive_beside_a_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             build = self.write_model_with_sources(Path(tmp) / "build", "app", [])

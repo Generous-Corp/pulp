@@ -245,6 +245,7 @@ class Graph:
         # Same-named scoped imports get `name@hash` identities in the model; the
         # bare native name is then already resolved by the consumer's own edge.
         model_displays = {graph.display(n) for n in model_names}
+        resolved_bare: set[str] = set()
         for name in list(graph.edges):
             recorded = (padding is not None and name in padding.edges
                         and name not in padding.opaque)
@@ -255,7 +256,12 @@ class Graph:
                     # codemodel node already holds other edges (a source path).
                     # Bare system libraries and flag words stay as the codemodel
                     # left them.
-                    if edge in model_displays and edge not in model_names:
+                    if (edge in model_displays and edge not in model_names
+                            and any(e != edge and graph.display(e) == edge
+                                    for e in graph.edges[name])):
+                        # This consumer's own model edge already resolved the
+                        # bare native name to a hashed identity.
+                        resolved_bare.add(edge)
                         continue
                     if (edge in graph.edges or edge in padding.edges
                             or edge in padding.explicit
@@ -272,13 +278,17 @@ class Graph:
         if padding is not None:
             # Validation metadata of the native records travels with the edges.
             graph.explicit.update(padding.explicit)
-            graph.link_edges.update(padding.link_edges)
+            # Only evidence the writer backs with a resolved target: a bare
+            # system word on a native-only node stays a plain word.
+            graph.link_edges.update(
+                (src, dst) for src, dst in padding.link_edges
+                if dst in graph.edges or dst in padding.explicit)
             graph.archive_derived.update(padding.archive_derived)
             graph.path_derived.update(padding.path_derived)
             for name in padding.opaque:
                 # The codemodel sees directory-scoped imports; a placeholder only
                 # stays opaque for a name the codemodel has no entry for.
-                if name not in model_names and name not in model_displays:
+                if name not in model_names and name not in resolved_bare:
                     graph.opaque.add(name)
             for name, edges in padding.edges.items():
                 if name not in graph.edges or not graph.edges[name]:
