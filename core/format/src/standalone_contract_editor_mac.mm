@@ -222,11 +222,16 @@ namespace {
 
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
-// Quit that closes the editor window, so the editor detaches in order. Skipped
-// when the process already has a main menu.
-bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title) {
+// Quit that closes the editor window, so the editor detaches in order.
+//
+// Returns the installed menu bar, or nil when the process already has a main
+// menu: an application that embeds the standalone and set its own menu keeps
+// it. It must run before -finishLaunching, because a regular-policy app with
+// no main menu by then gets AppKit's default one-item menu, which would read
+// here as an application-owned menu.
+NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title) {
     if ([NSApp mainMenu] != nil)
-        return false;
+        return nil;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
     [bar addItem:appItem];
@@ -257,8 +262,30 @@ bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title)
     [appMenu addItem:quit];
     appItem.submenu = appMenu;
     [NSApp setMainMenu:bar];
-    return true;
+    return bar;
 }
+
+// Owns the standalone's app menu for one run. Removes the menu on every exit
+// path, but only while it is still the main menu: an application that set
+// its own menu during the run keeps it.
+struct AppMenuInstallation {
+    PulpStandaloneContractMenuTarget* target = nil;
+    NSMenu* bar = nil;
+
+    AppMenuInstallation() = default;
+    AppMenuInstallation(const AppMenuInstallation&) = delete;
+    AppMenuInstallation& operator=(const AppMenuInstallation&) = delete;
+
+    ~AppMenuInstallation() {
+        if (bar != nil && [NSApp mainMenu] == bar)
+            [NSApp setMainMenu:nil];
+        if (target != nil) {
+            target->editorWindow = nil;
+            target->panels.clear();
+            [target release];
+        }
+    }
+};
 
 bool write_file(const std::string& path, const std::vector<std::uint8_t>& bytes) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -308,8 +335,17 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     }
 
     [NSApplication sharedApplication];
+    AppMenuInstallation app_menu;
     if (!options.headless) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (options.on_open_settings || !options.panels.empty()) {
+            app_menu.target = [[PulpStandaloneContractMenuTarget alloc] init];
+            app_menu.target->openSettings = options.on_open_settings;
+            app_menu.target->panels = options.panels;
+            app_menu.bar = install_app_menu(
+                app_menu.target,
+                [NSString stringWithUTF8String:processor.descriptor().name.c_str()]);
+        }
         [NSApp finishLaunching];
     }
 
@@ -408,18 +444,10 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         panel->set_primary_window((__bridge void*)window);
     session->set_scale(window.backingScaleFactor);
     [window makeFirstResponder:content];
+    if (app_menu.target != nil)
+        app_menu.target->editorWindow = window;
     if (options.on_window_ready)
         options.on_window_ready((__bridge void*)window);
-    PulpStandaloneContractMenuTarget* menu_target = nil;
-    bool installed_menu = false;
-    if (!options.headless && (options.on_open_settings || !options.panels.empty())) {
-        menu_target = [[PulpStandaloneContractMenuTarget alloc] init];
-        menu_target->openSettings = options.on_open_settings;
-        menu_target->panels = options.panels;
-        menu_target->editorWindow = window;
-        installed_menu = install_app_menu(
-            menu_target, [NSString stringWithUTF8String:processor.descriptor().name.c_str()]);
-    }
 
     if (!options.headless) {
         session->visibility_changed(true);
@@ -485,13 +513,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     session.reset();
     window.delegate = nil;
     [delegate release];
-    if (menu_target != nil) {
-        if (installed_menu)
-            [NSApp setMainMenu:nil];
-        menu_target->editorWindow = nil;
-        menu_target->panels.clear();
-        [menu_target release];
-    }
+    if (app_menu.target != nil)
+        app_menu.target->editorWindow = nil;
     [window orderOut:nil];
     [window release];
     return ok;

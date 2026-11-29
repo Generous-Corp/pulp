@@ -12,6 +12,7 @@
 
 #include "support/recording_contract_editor.hpp"
 
+#include <pulp/format/detail/standalone_contract_editor.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone.hpp>
 #include <pulp/format/standalone_panel.hpp>
@@ -474,6 +475,159 @@ TEST_CASE("a standalone panel toggles on its Command shortcut from the editor wi
     // The panel was handed the editor window, and let go of it at close.
     CHECK(shortcut_record.window_while_running != nullptr);
     CHECK(shortcut_record.window_cleared);
+}
+
+// ── The standalone's app menu ───────────────────────────────────────────────
+//
+// These run the production launch order: a regular-policy app that finishes
+// launching inside run_standalone_contract_editor. The window is ordered in
+// transparent and behind everything, and the app is never activated. Each
+// case needs a process that has not finished launching yet, so run them one
+// per process (ctest does).
+
+namespace {
+
+// The items of the first app menu whose target is the standalone's own.
+std::vector<NSMenuItem*> standalone_app_menu_items() {
+    std::vector<NSMenuItem*> items;
+    Class target_class = NSClassFromString(@"PulpStandaloneContractMenuTarget");
+    NSMenu* app_menu = [NSApp mainMenu].itemArray.firstObject.submenu;
+    if (target_class == nil || app_menu == nil)
+        return items;
+    for (NSMenuItem* item in app_menu.itemArray) {
+        if ([item.target isKindOfClass:target_class])
+            items.push_back(item);
+    }
+    return items;
+}
+
+bool has_action(const std::vector<NSMenuItem*>& items, NSString* selector) {
+    for (NSMenuItem* item : items) {
+        if (item.action == NSSelectorFromString(selector))
+            return true;
+    }
+    return false;
+}
+
+pulp::format::detail::StandaloneContractEditorOptions app_menu_options(NSWindow** window) {
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.title = "Contract Standalone";
+    options.on_open_settings = [] { return true; };
+    options.on_window_ready = [window](void* native) { *window = (NSWindow*)native; };
+    return options;
+}
+
+NSMenu* make_host_menu() {
+    NSMenu* bar = [[[NSMenu alloc] init] autorelease];
+    NSMenuItem* app = [bar addItemWithTitle:@"Host" action:nil keyEquivalent:@""];
+    app.submenu = [[[NSMenu alloc] initWithTitle:@"Host"] autorelease];
+    [app.submenu addItemWithTitle:@"Host Item" action:nil keyEquivalent:@""];
+    return bar;
+}
+
+} // namespace
+
+TEST_CASE("a standalone launched as a regular app shows its own app menu",
+          "[standalone][editor-host][standalone-contract][app-menu]") {
+    EditorEnvironment env;
+    pulp::test_support::ScopedEnvSet offscreen{"PULP_TEST_OFFSCREEN", "1"};
+    reset_contract_recording();
+    [NSApplication sharedApplication];
+    REQUIRE([NSApp mainMenu] == nil);
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    NSWindow* window = nil;
+    auto options = app_menu_options(&window);
+    bool inspected = false;
+    std::vector<NSMenuItem*> items;
+    options.on_idle = [&] {
+        if (inspected)
+            return;
+        inspected = true;
+        items = standalone_app_menu_items();
+        [window performClose:nil];
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    REQUIRE(ran);
+    REQUIRE(inspected);
+    // AppKit's default menu after -finishLaunching has none of these.
+    CHECK(has_action(items, @"openSettings:"));
+    CHECK(has_action(items, @"closeEditor:"));
+    // The standalone removes its menu when its window closes.
+    CHECK([NSApp mainMenu] == nil);
+}
+
+TEST_CASE("a standalone keeps the main menu an embedding app set before it ran",
+          "[standalone][editor-host][standalone-contract][app-menu]") {
+    EditorEnvironment env;
+    pulp::test_support::ScopedEnvSet offscreen{"PULP_TEST_OFFSCREEN", "1"};
+    reset_contract_recording();
+    [NSApplication sharedApplication];
+    NSMenu* host = [make_host_menu() retain];
+    [NSApp setMainMenu:host];
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    NSWindow* window = nil;
+    auto options = app_menu_options(&window);
+    bool inspected = false;
+    bool host_menu_while_running = false;
+    std::size_t standalone_items = 0;
+    options.on_idle = [&] {
+        if (inspected)
+            return;
+        inspected = true;
+        host_menu_while_running = [NSApp mainMenu] == host;
+        standalone_items = standalone_app_menu_items().size();
+        [window performClose:nil];
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    const bool host_menu_after = [NSApp mainMenu] == host;
+    [NSApp setMainMenu:nil];
+    [host release];
+    REQUIRE(ran);
+    REQUIRE(inspected);
+    CHECK(host_menu_while_running);
+    CHECK(standalone_items == 0);
+    CHECK(host_menu_after);
+}
+
+TEST_CASE("a standalone leaves a main menu an embedding app set while it ran",
+          "[standalone][editor-host][standalone-contract][app-menu]") {
+    EditorEnvironment env;
+    pulp::test_support::ScopedEnvSet offscreen{"PULP_TEST_OFFSCREEN", "1"};
+    reset_contract_recording();
+    [NSApplication sharedApplication];
+    REQUIRE([NSApp mainMenu] == nil);
+    NSMenu* host = [make_host_menu() retain];
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    NSWindow* window = nil;
+    auto options = app_menu_options(&window);
+    // The embedding app replaces the menu once the window exists.
+    options.on_window_ready = [&](void* native) {
+        window = (NSWindow*)native;
+        [NSApp setMainMenu:host];
+    };
+    bool inspected = false;
+    options.on_idle = [&] {
+        if (inspected)
+            return;
+        inspected = true;
+        [window performClose:nil];
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    const bool host_menu_after = [NSApp mainMenu] == host;
+    [NSApp setMainMenu:nil];
+    [host release];
+    REQUIRE(ran);
+    REQUIRE(inspected);
+    CHECK(host_menu_after);
 }
 
 // ── The standalone contract window hosting a Vellum editor ──────────────────
