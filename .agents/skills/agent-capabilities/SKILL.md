@@ -1707,7 +1707,7 @@ the bypass trailer by reflex:
   `PULP_UI_FROM_VELLUM_IN_TREE` reuses the same mapping inside the source tree
   (`PulpVellumUiInTree.cmake`), where the package names are aliases of in-tree
   targets: GPU-owner marks go on an alias's real target, and the install rules
-  drop the skipped directories' targets and headers. The installed `PulpConfig`
+  drop the skipped directories' targets and headers. With the GPU on, `core/render` keeps `pulp-gpu-device`, `pulp-gpu-compute` and the diagnostics and leaves out only the `pulp-render` target (its headers still install whole). The installed `PulpConfig`
   still records `PULP_SDK_UI_FROM_VELLUM` OFF, so installing such a tree does not
   yet produce a Vellum-mode SDK. Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
@@ -2251,3 +2251,10 @@ installed by a conditional block in `tools/cmake/PulpInstallRules.cmake` and
 listed in the Doxyfile INPUT roots plus `doxygen_installed_header_check.py`.
 Adding a package means adding all three, or the installed-header parity check
 fails.
+
+## Offline SysEx dump inspection
+
+`midi.sysex-dump-inspection` binds `SysexDumpView::parse` in
+`pulp/midi/sysex_dump.hpp`. The view validates the whole borrowed byte range
+and exposes source offsets for complete raw frames. File I/O, MIDI endpoint
+selection and runtime grants remain outside this capability.
