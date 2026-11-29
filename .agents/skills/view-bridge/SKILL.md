@@ -44,7 +44,9 @@ settings sections show once its editor comes from a factory: the
 with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
 
 Disarm the settings menu action before closing either editor: detach callbacks
-can reenter AppKit. Both windows set `keys_after_native_pass` because AppKit
+can reenter AppKit. Guard the entire settings open operation as well: factory
+and attach callbacks can dispatch a second action before initialization finishes.
+Both windows set `keys_after_native_pass` because AppKit
 has already offered keys to the native view tree. The standalone contract tests
 exercise menu dispatch, role gating, teardown and settings-window key delivery.
 

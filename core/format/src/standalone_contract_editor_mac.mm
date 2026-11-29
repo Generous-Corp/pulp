@@ -301,11 +301,20 @@ class PluginSettingsWindow {
     // Open it, or bring it forward when it is already open. False when the
     // factory builds no settings editor or it does not attach.
     bool open() {
+        if (opening_)
+            return false;
         if (window_ != nil) {
             if (!headless_)
                 [window_ makeKeyAndOrderFront:nil];
             return true;
         }
+        // Factory and attach callbacks may pump AppKit before the window is
+        // ready. Do not let a nested action replace the session being opened.
+        opening_ = true;
+        struct OpeningGuard {
+            bool& opening;
+            ~OpeningGuard() { opening = false; }
+        } opening_guard{opening_};
         ContractEditorSession::HostHooks hooks;
         hooks.keys_after_native_pass = true;
         hooks.request_resize = [this](const EditorSize& size) {
@@ -403,6 +412,7 @@ class PluginSettingsWindow {
     EditorFactory& factory_;
     std::string title_;
     bool headless_;
+    bool opening_ = false;
     std::unique_ptr<ContractEditorSession> session_;
     NSWindow* window_ = nil;
     PulpStandaloneContractView* content_ = nil;

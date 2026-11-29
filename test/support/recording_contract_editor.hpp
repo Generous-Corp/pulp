@@ -68,6 +68,7 @@ struct ContractEditorConfig {
     bool factory_supports_editor = true;
     /// Also offer and build EditorRole::settings editors.
     bool factory_supports_settings = false;
+    std::function<void(format::EditorRole)> on_create;
     std::function<void(format::EditorRole)> on_detach;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
@@ -247,6 +248,8 @@ class RecordingContractFactory final : public format::EditorFactory {
             return nullptr;
         if (role == format::EditorRole::settings)
             ++contract_log().settings_created;
+        if (contract_config().on_create)
+            contract_config().on_create(role);
         return std::make_unique<RecordingContractEditor>(context, role);
     }
 };

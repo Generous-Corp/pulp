@@ -545,11 +545,16 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     bool shortcut_dispatched = false;
     bool invoked = false;
     int detach_dispatches = 0;
+    int creation_dispatches = 0;
     int settings_after_detach = -1;
     bool enabled_during_detach = false;
     options.on_window_ready = [&](void* native) {
         window = (NSWindow*)native;
         [NSApp setMainMenu:nil];
+    };
+    contract_config().on_create = [&](pulp::format::EditorRole role) {
+        if (role == pulp::format::EditorRole::settings && creation_dispatches++ == 0)
+            [NSApp sendAction:item.action to:item.target from:item];
     };
     contract_config().on_detach = [&](pulp::format::EditorRole) {
         if (item != nil) {
@@ -589,6 +594,7 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     const bool ran = pulp::format::detail::run_standalone_contract_editor(
         processor, store, *processor.editor_factory(), options);
     contract_config().on_detach = {};
+    contract_config().on_create = {};
     [NSApp setMainMenu:previous];
     REQUIRE(ran);
     REQUIRE(invoked);
@@ -596,6 +602,7 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     REQUIRE(shortcut);
     REQUIRE(shortcut_dispatched);
     REQUIRE(contract_log().settings_created == 1);
+    REQUIRE(creation_dispatches == 1);
     REQUIRE(detach_dispatches == 2);
     REQUIRE_FALSE(enabled_during_detach);
     REQUIRE(settings_after_detach == 1);
