@@ -396,7 +396,7 @@ if __name__ == "__main__":
     # containers, so extraction tests prefer tmpfs on Linux. Large inspection fixtures stay
     # in the normal temporary directory.
     base = os.environ.get("PULP_SYSEX_TEST_DIR")
-    if not base and sys.platform.startswith("linux") and os.path.isdir("/dev/shm"):
+    if not base and sys.platform.startswith("linux") and os.access("/dev/shm", os.W_OK | os.X_OK):
         base = "/dev/shm"
     with tempfile.TemporaryDirectory() as directory, \
             tempfile.TemporaryDirectory(dir=base) as extract_directory:
