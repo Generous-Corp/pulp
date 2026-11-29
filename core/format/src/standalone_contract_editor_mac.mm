@@ -207,6 +207,8 @@ struct PulpStandaloneMenuLateBound {
 // application's menu validation find them by; they run the same model action.
 - (void)openSettings:(NSMenuItem*)sender;
 - (void)openPluginSettings:(NSMenuItem*)sender;
+- (void)closeEditor:(NSMenuItem*)sender;
+- (void)togglePanel:(NSMenuItem*)sender;
 @end
 
 @implementation PulpStandaloneContractMenuTarget
@@ -230,11 +232,28 @@ struct PulpStandaloneMenuLateBound {
 - (void)openPluginSettings:(NSMenuItem*)sender {
     [self invokeItem:sender];
 }
+- (void)closeEditor:(NSMenuItem*)sender {
+    [self invokeItem:sender];
+}
+- (void)togglePanel:(NSMenuItem*)sender {
+    [self invokeItem:sender];
+}
 @end
 
 namespace pulp::format::detail {
 
 namespace {
+
+// The menu AppKit put in place the last time a standalone removed its own.
+// After launch, -setMainMenu:nil does not leave the app without a menu: AppKit
+// installs its default one. A later run in the same process recognises that
+// exact menu as unowned, not as one an embedding app set.
+NSMenu* g_menu_after_release = nil;
+
+bool main_menu_unowned() {
+    NSMenu* menu = [NSApp mainMenu];
+    return menu == nil || menu == g_menu_after_release;
+}
 
 // Open inside the screen: shrink an oversized editor, keeping its aspect and
 // limits, by the room left after the window chrome. Zero visible dimensions
@@ -312,19 +331,28 @@ SEL menu_selector(StandaloneContractMenuItem::Role role) {
         return @selector(openSettings:);
     case StandaloneContractMenuItem::Role::plugin_settings:
         return @selector(openPluginSettings:);
+    case StandaloneContractMenuItem::Role::quit:
+        return @selector(closeEditor:);
+    case StandaloneContractMenuItem::Role::panel:
+        return @selector(togglePanel:);
     default:
         return @selector(invokeItem:);
     }
 }
 
-// Install the model as the app's main menu. Skipped when the process already
-// has a main menu: an application-owned menu is never replaced, even an empty
-// one it fills lazily. `replace_existing` is the test hook that installs it
-// over whatever menu the process has.
-bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
-                      bool replace_existing) {
-    if (!replace_existing && [NSApp mainMenu] != nil)
-        return false;
+// Install the model as the app's main menu.
+//
+// Returns the installed menu bar, or nil when the process already has a main
+// menu: an application that embeds the standalone and set its own menu keeps
+// it, even an empty one it fills lazily. It must run before -finishLaunching,
+// because a regular-policy app with no main menu by then gets AppKit's default
+// one-item menu, which would read here as an application-owned menu.
+// `replace_existing` is the test hook that installs it over whatever menu the
+// process has.
+NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
+                         bool replace_existing) {
+    if (!replace_existing && !main_menu_unowned())
+        return nil;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
     [bar addItem:appItem];
@@ -351,8 +379,36 @@ bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
     }
     appItem.submenu = appMenu;
     [NSApp setMainMenu:bar];
-    return true;
+    return bar;
 }
+
+// Owns the standalone's app menu for one run. Removes the menu on every exit
+// path, but only while it is still the main menu: an application that set
+// its own menu during the run keeps it.
+struct AppMenuInstallation {
+    PulpStandaloneContractMenuTarget* target = nil;
+    NSMenu* bar = nil;
+
+    AppMenuInstallation() = default;
+    AppMenuInstallation(const AppMenuInstallation&) = delete;
+    AppMenuInstallation& operator=(const AppMenuInstallation&) = delete;
+
+    ~AppMenuInstallation() {
+        if (bar != nil && [NSApp mainMenu] == bar) {
+            [NSApp setMainMenu:nil];
+            NSMenu* replacement = [NSApp mainMenu];
+            if (replacement != g_menu_after_release) {
+                [g_menu_after_release release];
+                g_menu_after_release = [replacement retain];
+            }
+        }
+        if (target != nil) {
+            target->items.clear();
+            target->late.reset();
+            [target release];
+        }
+    }
+};
 
 // The plug-in's own settings (EditorRole::settings) in a second window. Opened
 // on demand; the editor window's loop ticks it and closes it before the main
@@ -609,6 +665,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     }
 
     [NSApplication sharedApplication];
+    AppMenuInstallation app_menu;
     auto menu_late = std::make_shared<PulpStandaloneMenuLateBound>();
     auto menu_items = build_app_menu_model(options, factory.supports(EditorRole::settings),
                                            processor.descriptor().name, menu_late);
@@ -616,6 +673,16 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         options.test_on_app_menu(menu_items);
     if (!options.headless) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        // A Quit alone is no reason to take over the app's menu.
+        if (menu_items.size() > 1) {
+            app_menu.target = [[PulpStandaloneContractMenuTarget alloc] init];
+            app_menu.target->items = std::move(menu_items);
+            app_menu.target->late = menu_late;
+            app_menu.bar = install_app_menu(
+                app_menu.target,
+                [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
+                options.test_replace_main_menu);
+        }
         [NSApp finishLaunching];
     }
 
@@ -685,6 +752,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         panel->set_primary_window((__bridge void*)window);
     session->set_scale(window.backingScaleFactor);
     [window makeFirstResponder:content];
+    menu_late->window = window;
     if (options.on_window_ready)
         options.on_window_ready((__bridge void*)window);
     // The plug-in's own settings, when its factory offers a settings editor.
@@ -697,21 +765,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         plugin_settings->set_main_closing(
             [delegate] { return static_cast<bool>(delegate->closed); });
     }
-    menu_late->window = window;
     if (plugin_settings) {
         auto* settings_window = plugin_settings.get();
         menu_late->open_plugin_settings = [settings_window] { return settings_window->open(); };
-    }
-    PulpStandaloneContractMenuTarget* menu_target = nil;
-    bool installed_menu = false;
-    // A Quit alone is no reason to take over the app's menu.
-    if (!options.headless && menu_items.size() > 1) {
-        menu_target = [[PulpStandaloneContractMenuTarget alloc] init];
-        menu_target->items = std::move(menu_items);
-        menu_target->late = menu_late;
-        installed_menu = install_app_menu(
-            menu_target, [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
-            options.test_replace_main_menu);
     }
 
     if (!options.headless) {
@@ -781,8 +837,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
 
     // Editor callbacks can reenter AppKit during either detach. Disarm the
     // menu before destroying the object captured by its action.
-    if (menu_target != nil)
-        menu_late->open_plugin_settings = {};
+    menu_late->open_plugin_settings = {};
     // The settings editor goes first, while the main editor is still attached.
     plugin_settings.reset();
     // An orderly close: the window still exists while the editor detaches.
@@ -797,14 +852,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     session.reset();
     window.delegate = nil;
     [delegate release];
-    if (menu_target != nil) {
-        if (installed_menu)
-            [NSApp setMainMenu:nil];
-        menu_target->items.clear();
-        menu_target->late.reset();
-        menu_late->window = nil;
-        [menu_target release];
-    }
+    menu_late->window = nil;
     [window orderOut:nil];
     [window release];
     return ok;

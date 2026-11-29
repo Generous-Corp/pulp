@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.250.0
+    VERSION 1.251.1
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -160,6 +160,14 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM=ON and "
             "PULP_ENABLE_PULP_VELLUM_AUDIO=ON, the packages behind pulp::view-tooling "
             "and pulp::view-audio")
+    endif()
+    # core/view/audio (pulp::view-graph-editor) is left out with core/view, so
+    # the SignalGraph node editor in this mode is pulp::vellum-graph.
+    if(NOT PULP_ENABLE_PULP_VELLUM_GRAPH)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
+            "the node editor comes from the Vellum graph package, Pulp's own "
+            "pulp::view-graph-editor is left out with core/view")
     endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()

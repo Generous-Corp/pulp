@@ -9,6 +9,13 @@
 #           alias's real target; a defined pulp-view-core, a lower-case
 #           pulp::render left on Pulp's own renderer, and a missing editor
 #           bridge are each refused.
+#   graph-editor  The node editor in this mode. Stand-in targets, no Vellum
+#           needed. The legacy GraphEditorView suites register only while
+#           pulp::view-graph-editor exists (control: they do when it does),
+#           pulp::vellum-graph's closure passes the package's link-edge check
+#           without that target (control: the same closure with it added is
+#           refused), and the option refuses to configure without
+#           PULP_ENABLE_PULP_VELLUM_GRAPH.
 #   install-rules  A static read of PulpInstallRules.cmake: every install of a
 #           path under a skipped directory is gated on the mode, and the target
 #           and header drops are wired in.
@@ -200,6 +207,75 @@ if(SCENARIO STREQUAL "guards")
     endif()
 
     message(STATUS "guards: ok")
+
+elseif(SCENARIO STREQUAL "graph-editor")
+    set(_legacy_file "${PULP_SOURCE_DIR}/test/cmake/graph_editor_legacy_tests.cmake")
+    set(_check "${PULP_SOURCE_DIR}/integrations/pulp-vellum-graph/tests/check_link_edges.cmake")
+    # Registers the real legacy-suite file against stand-in test helpers and
+    # reports which suites it asked for.
+    function(_legacy_fixture name with_legacy_target out_text)
+        set(_body "")
+        if(with_legacy_target)
+            string(APPEND _body "add_library(pulp-view-graph-editor INTERFACE)\nadd_library(pulp::view-graph-editor ALIAS pulp-view-graph-editor)\n")
+        endif()
+        string(APPEND _body
+            "add_library(pulp::view INTERFACE IMPORTED)\n"
+            "function(pulp_add_test_group name)\n  cmake_parse_arguments(A \"\" \"\" LIBRARIES \${ARGN})\n  add_library(\${name} INTERFACE)\n  set_property(TARGET \${name} PROPERTY LINK_LIBRARIES \${A_LIBRARIES})\n  message(STATUS \"registered group \${name}\")\nendfunction()\n"
+            "function(pulp_add_test_suite name)\n  message(STATUS \"registered suite \${name}\")\nendfunction()\n"
+            "include(\"${_legacy_file}\")\n")
+        _fixture(${name} "${_body}" _rc _text)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "graph-editor: fixture ${name} did not configure:\n${_text}")
+        endif()
+        set(${out_text} "${_text}" PARENT_SCOPE)
+    endfunction()
+    _legacy_fixture(legacy-present TRUE _text)
+    _expect("${_text}" "registered suite pulp-test-graph-editor-view" "the legacy suite with its target (control)")
+    _expect("${_text}" "registered suite pulp-test-graph-editor-open" "the legacy open suite with its target (control)")
+    _legacy_fixture(legacy-absent FALSE _text)
+    _reject("${_text}" "registered (group|suite)" "a legacy graph-editor suite without its target")
+
+    # The closure of pulp::vellum-graph as the package's own test walks it.
+    function(_graph_fixture name extra out_text)
+        set(_dir "${FIXTURE_DIR}/${name}")
+        file(REMOVE_RECURSE "${_dir}")
+        file(WRITE "${_dir}/CMakeLists.txt"
+            "cmake_minimum_required(VERSION 3.25)\nproject(g LANGUAGES NONE)\n"
+            "add_library(pulp::host INTERFACE IMPORTED)\n"
+            "add_library(Vellum::MirrorView_core INTERFACE IMPORTED)\n"
+            "add_library(pulp-vellum-graph INTERFACE)\n"
+            "add_library(pulp::vellum-graph ALIAS pulp-vellum-graph)\n"
+            "${extra}"
+            "target_link_libraries(pulp-vellum-graph INTERFACE pulp::host Vellum::MirrorView_core)\n"
+            "get_target_property(_links pulp-vellum-graph INTERFACE_LINK_LIBRARIES)\n"
+            "string(REPLACE \";\" \"\\n\" _text \"pulp::vellum-graph;\${_links}\")\n"
+            "file(WRITE \"\${CMAKE_BINARY_DIR}/closure.txt\" \"\${_text}\\n\")\n")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_dir}" -B "${_dir}/build"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _o ERROR_VARIABLE _e)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "graph-editor: closure fixture ${name} failed:\n${_o}${_e}")
+        endif()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -DCLOSURE_FILE=${_dir}/build/closure.txt -P "${_check}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _o ERROR_VARIABLE _e)
+        set(${out_text} "${_o}${_e}" PARENT_SCOPE)
+        set(_graph_rc ${_rc} PARENT_SCOPE)
+    endfunction()
+    _graph_fixture(graph-clean "" _text)
+    if(NOT _graph_rc EQUAL 0)
+        message(FATAL_ERROR "graph-editor: pulp::vellum-graph's closure was refused:\n${_text}")
+    endif()
+    _graph_fixture(graph-legacy
+        "add_library(pulp::view-graph-editor INTERFACE IMPORTED)\ntarget_link_libraries(pulp-vellum-graph INTERFACE pulp::view-graph-editor)\n"
+        _text)
+    if(_graph_rc EQUAL 0)
+        message(FATAL_ERROR "graph-editor: a closure reaching pulp::view-graph-editor was accepted")
+    endif()
+    _expect("${_text}" "the graph editor reaches pulp::view-graph-editor" "the legacy-target refusal")
+
+    # The mode needs the package: the refusal sits in the top-level option block.
+    file(READ "${PULP_SOURCE_DIR}/CMakeLists.txt" _root)
+    _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_GRAPH\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON" "the graph package requirement")
+    message(STATUS "graph-editor: ok")
 
 elseif(SCENARIO STREQUAL "install-rules")
     # A static read of the install rules: every install of a path under a
@@ -497,6 +573,7 @@ elseif(SCENARIO STREQUAL "real")
     set(_common ${_generator} -DCMAKE_BUILD_TYPE=Release
         -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=OFF
         -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+        -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
         -DVellum_DIR=${VELLUM_DIR})
 
     file(REMOVE_RECURSE "${FIXTURE_DIR}/real-off" "${FIXTURE_DIR}/real-on"
