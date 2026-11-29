@@ -36,9 +36,9 @@ TEST_CASE("every catalogue id constructs a Vellum view of its component type",
     int requests = 0;
     const auto ctx = serviced_context(&requests);
 
-    const std::vector<std::string_view> expected = {"pulp.panic_button", "pulp.lasso",
-                                                    "pulp.preferences_panel", "pulp.model_manager",
-                                                    "pulp.preset_browser", "pulp.preset_program_editor"};
+    const std::vector<std::string_view> expected = {
+        "pulp.panic_button",  "pulp.lasso",          "pulp.preferences_panel",
+        "pulp.model_manager", "pulp.preset_browser", "pulp.preset_program_editor"};
     REQUIRE(pulp_view_component_ids() == expected);
 
     auto panic = make_pulp_view_component("pulp.panic_button", ctx);
