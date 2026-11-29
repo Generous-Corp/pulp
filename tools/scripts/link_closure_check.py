@@ -246,6 +246,7 @@ class Graph:
         # bare native name is then already resolved by the consumer's own edge.
         model_displays = {graph.display(n) for n in model_names}
         resolved_bare: set[str] = set()
+        retained_bare: set[str] = set()
         for name in list(graph.edges):
             recorded = (padding is not None and name in padding.edges
                         and name not in padding.opaque)
@@ -269,6 +270,7 @@ class Graph:
                             or TARGET_SHAPED_RE.match(edge)) \
                             and edge not in graph.edges[name]:
                         graph.edges[name].append(edge)
+                        retained_bare.add(edge)
             else:
                 for dependency_name in flat_dependencies.get(name, []):
                     if dependency_name not in graph.edges[name]:
@@ -285,16 +287,18 @@ class Graph:
                 if dst in graph.edges or dst in padding.explicit)
             graph.archive_derived.update(padding.archive_derived)
             graph.path_derived.update(padding.path_derived)
-            for name in padding.opaque:
-                # The codemodel sees directory-scoped imports; a placeholder only
-                # stays opaque for a name the codemodel has no entry for.
-                if name not in model_names and name not in resolved_bare:
-                    graph.opaque.add(name)
             for name, edges in padding.edges.items():
                 if name not in graph.edges or not graph.edges[name]:
                     graph.edges[name] = edges
+                    retained_bare.update(edges)
                     graph.types[name] = padding.types.get(name, "")
                     graph.display_names[name] = padding.display_names.get(name, name)
+            for name in padding.opaque:
+                # The codemodel sees directory-scoped imports; a placeholder only
+                # stays opaque for a name the codemodel has no entry for.
+                if name not in model_names and (name not in resolved_bare
+                                                or name in retained_bare):
+                    graph.opaque.add(name)
         return graph
 
     def display(self, name: str) -> str:
