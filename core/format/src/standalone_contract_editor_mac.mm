@@ -377,6 +377,12 @@ class PluginSettingsWindow {
                 return open_host_settings_ ? open_host_settings_() : false;
             if (request.action != HostAction::close_editor || window_ == nil)
                 return false;
+            // Asked while opening (attach, scale or visibility): the window is
+            // not presented, so just mark it closed for tick() to reap.
+            if (opening_) {
+                delegate_->closed = true;
+                return true;
+            }
             [window_ performClose:nil];
             return true;
         };
@@ -415,10 +421,13 @@ class PluginSettingsWindow {
         }
         [content_ setSession:session_.get() onTransportKey:{}];
         session_->set_scale(window_.backingScaleFactor);
-        if (!headless_) {
+        // An editor that asked to close while opening is never presented.
+        if (!headless_ && !delegate_->closed) {
             session_->visibility_changed(true);
-            [window_ center];
-            pulp::platform::order_in_window(window_);
+            if (!delegate_->closed) {
+                [window_ center];
+                pulp::platform::order_in_window(window_);
+            }
         }
         return true;
     }

@@ -70,6 +70,7 @@ struct ContractEditorConfig {
     bool factory_supports_settings = false;
     std::function<void(format::EditorRole)> on_create;
     std::function<void(format::EditorRole)> on_detach;
+    std::function<void(format::EditorRole)> on_attach;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
     /// Ask the host for a larger size from inside set_size(), the way an
@@ -145,6 +146,8 @@ class RecordingContractEditor final : public format::Editor {
                                            ? "attach:cocoa_view"
                                            : "attach:other");
         contract_log().parent_handle = parent.handle;
+        if (contract_config().on_attach)
+            contract_config().on_attach(role_);
         return contract_config().attach_succeeds;
     }
     void detach() override {

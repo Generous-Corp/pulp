@@ -593,7 +593,6 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     processor.define_parameters(store);
     pulp::format::detail::StandaloneContractEditorOptions options;
     options.title = "Contract Standalone";
-    options.test_replace_main_menu = true;
     NSWindow* window = nil;
     NSMenuItem* item = nil;
     bool shortcut = false;
@@ -603,7 +602,11 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     int creation_dispatches = 0;
     int settings_after_detach = -1;
     bool enabled_during_detach = false;
-    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    // The production install path: no menu yet, so the standalone adds its own.
+    options.on_window_ready = [&](void* native) {
+        window = (NSWindow*)native;
+        [NSApp setMainMenu:nil];
+    };
     contract_config().on_create = [&](pulp::format::EditorRole role) {
         if (role == pulp::format::EditorRole::settings && creation_dispatches++ == 0)
             [NSApp sendAction:item.action to:item.target from:item];
@@ -677,10 +680,9 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     REQUIRE(ran_without_settings);
     REQUIRE_FALSE(unwanted_item);
 
-    // Without the test hook an application-owned menu is kept, including
-    // one whose only app menu is still empty because it is filled lazily,
-    // while the factory offers the settings role.
-    options.test_replace_main_menu = false;
+    // An application-owned menu is kept, including one whose only app menu
+    // is still empty because it is filled lazily, while the factory offers
+    // the settings role.
     contract_config().factory_supports_settings = true;
     NSMenu* supplied = [[NSMenu alloc] init];
     NSMenuItem* lazy = [supplied addItemWithTitle:@"Existing" action:nil keyEquivalent:@""];
@@ -701,6 +703,65 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     [previous release];
     REQUIRE(ran_with_supplied_menu);
     REQUIRE(kept_supplied_menu);
+}
+
+TEST_CASE("a standalone settings editor that asks to close while opening is never shown",
+          "[standalone][editor-host][standalone-contract][settings]") {
+    EditorEnvironment env;
+    [NSApplication sharedApplication];
+    [NSApp finishLaunching];
+    NSMenu* previous = [[NSApp mainMenu] retain];
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    bool close_accepted = false;
+    contract_config().on_attach = [&](pulp::format::EditorRole role) {
+        if (role != pulp::format::EditorRole::settings || contract_log().context == nullptr)
+            return;
+        pulp::format::HostActionRequest request;
+        request.action = pulp::format::HostAction::close_editor;
+        close_accepted = contract_log().context->host_action(request);
+    };
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.title = "Contract Standalone";
+    options.test_open_plugin_settings_frame = 1;
+    NSWindow* window = nil;
+    int frames = 0;
+    bool settings_shown = false;
+    int live_after_open = -1;
+    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    options.on_idle = [&] {
+        ++frames;
+        for (NSWindow* candidate in [NSApp windows]) {
+            if ([candidate.title hasSuffix:@" Settings"] && candidate.visible)
+                settings_shown = true;
+        }
+        if (contract_log().settings_created == 1 && live_after_open < 0)
+            live_after_open = contract_log().live;
+        if (frames == 4)
+            [window performClose:nil];
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    contract_config().on_attach = {};
+    [NSApp setMainMenu:previous];
+    [previous release];
+    REQUIRE(ran);
+    REQUIRE(close_accepted);
+    REQUIRE(contract_log().settings_created == 1);
+    // Reaped on the tick right after it opened: only the main editor is live.
+    REQUIRE(live_after_open == 1);
+    REQUIRE_FALSE(settings_shown);
+    int shown = 0;
+    for (const auto& call : contract_log().calls)
+        shown += call == "visible:on";
+    REQUIRE(shown == 1);
+    REQUIRE((contract_log().detached_roles ==
+             std::vector<pulp::format::EditorRole>{pulp::format::EditorRole::settings,
+                                                   pulp::format::EditorRole::editor}));
+    REQUIRE(contract_log().live == 0);
 }
 
 TEST_CASE("standalone settings reopened while their window closes open a fresh window",
