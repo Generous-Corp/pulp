@@ -274,8 +274,7 @@ std::optional<SmfError> TrackDecoder::read_system_exclusive(std::uint8_t status)
     const auto length = reader.read_variable_length(&truncated_length);
     if (sysex && truncated_length)
         return smf_error(SmfErrorCode::Truncated,
-                         "system-exclusive event " + byte_value(status) +
-                             " length is truncated");
+                         "system-exclusive event " + byte_value(status) + " length is truncated");
     if (!length)
         return smf_error(SmfErrorCode::MalformedEvent,
                          "system-exclusive event " + byte_value(status) +
@@ -473,8 +472,8 @@ DecodeResult decode_smf_impl(std::span<const std::uint8_t> file_bytes,
                              "format 0 declares " + decimal(declared_tracks) +
                                  " tracks, expected 1"));
     if (sysex && declared_tracks == 0)
-        return Err(smf_error(SmfErrorCode::InvalidHeader,
-                             "format 1 must declare at least one track"));
+        return Err(
+            smf_error(SmfErrorCode::InvalidHeader, "format 1 must declare at least one track"));
     if ((raw_division & 0x8000u) != 0)
         return Err(smf_error(SmfErrorCode::UnsupportedDivision,
                              "SMPTE division " + decimal(raw_division) +
