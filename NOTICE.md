@@ -22,7 +22,8 @@ Dependencies") and on the public licensing page
   and message details. [MIDIApps](https://github.com/krevis/MIDIApps)
 - **juce-utils**, by Christof Ruch. Its hardware-editor use cases informed the
   exact integer RPN and NRPN encoder. Pulp's implementation shares the byte
-  encoding with its own MPE builders. [juce-utils](https://github.com/christofmuc/juce-utils)
+  encoding with its own MPE builders. The recorder workflow also informed
+  armed capture that finishes after sustained quiet. [juce-utils](https://github.com/christofmuc/juce-utils)
 
 ---
 
