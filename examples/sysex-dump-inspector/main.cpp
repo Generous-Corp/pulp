@@ -221,12 +221,7 @@ class DirectoryHandle {
 };
 
 #if defined(__APPLE__)
-bool has_safe_extraction_acl(int parent_fd) {
-    errno = 0;
-    const acl_t acl = ::acl_get_fd_np(parent_fd, ACL_TYPE_EXTENDED);
-    if (acl == nullptr)
-        return errno == ENOENT || errno == ENOATTR || errno == EOPNOTSUPP;
-
+bool is_safe_extraction_acl(acl_t acl) {
     bool safe = true;
     acl_entry_t entry = nullptr;
     int result = ::acl_get_entry(acl, ACL_FIRST_ENTRY, &entry);
@@ -259,8 +254,29 @@ bool has_safe_extraction_acl(int parent_fd) {
     }
     if (result < 0 && errno != EINVAL)
         safe = false;
-    ::acl_free(acl);
     return safe;
+}
+
+bool read_extraction_status(int parent_fd, struct stat& status, bool& safe_acl) {
+    const filesec_t security = ::filesec_init();
+    if (security == nullptr)
+        return false;
+
+    // Take ownership, mode and ACL from the same descriptor observation.
+    const bool read = ::fstatx_np(parent_fd, &status, security) == 0;
+    if (read) {
+        acl_t acl = nullptr;
+        if (::filesec_get_property(security, FILESEC_ACL, &acl) == 0) {
+            safe_acl = acl != nullptr && is_safe_extraction_acl(acl);
+            if (acl != nullptr)
+                ::acl_free(acl);
+        } else {
+            // Darwin leaves FILESEC_ACL unset when the object has no ACL.
+            safe_acl = errno == ENOENT;
+        }
+    }
+    ::filesec_free(security);
+    return read;
 }
 #endif
 
@@ -274,7 +290,12 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
     const DirectoryHandle directory(parent);
     const int parent_fd = directory.get();
     struct stat status{};
+#if defined(__APPLE__)
+    bool safe_acl = false;
+    if (parent_fd < 0 || !read_extraction_status(parent_fd, status, safe_acl)) {
+#else
     if (parent_fd < 0 || ::fstat(parent_fd, &status) != 0) {
+#endif
         std::cerr << "could not open the extraction destination directory\n";
         return 1;
     }
@@ -293,7 +314,7 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         std::cerr << "extraction requires a destination filesystem that enforces ownership\n";
         return 1;
     }
-    if (!has_safe_extraction_acl(parent_fd)) {
+    if (!safe_acl) {
         std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
         return 1;
     }

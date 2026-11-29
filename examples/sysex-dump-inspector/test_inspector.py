@@ -323,6 +323,11 @@ def check_parent_acl(binary, directory):
     finally:
         subprocess.run(["chmod", "-N", parent], check=True)
 
+    destination.unlink()
+    expect(run(binary, "--extract", source, 1, destination), 0)
+    if destination.read_bytes() != source.read_bytes():
+        raise AssertionError("extraction changed the frame in a directory without an ACL")
+
 
 def check_ignored_ownership(binary, directory, volume):
     source = directory / "ownership input.syx"
