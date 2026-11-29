@@ -2,7 +2,8 @@
 
 Use this installed SDK example to identify the messages in a backup or check a
 dump before importing it into a synth librarian. The inspector reports the
-first bad byte or an incomplete frame at the end of the file. It does not open
+first bad byte or an incomplete frame at the end of the file. An oversized
+file reports the first byte beyond the file limit before framing is checked. It does not open
 a MIDI endpoint or write to the input file.
 
 ```sh

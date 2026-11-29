@@ -267,7 +267,7 @@ int main() {
     }
     {
         // midi.sysex-dump-inspection
-        auto volatile binding_27 = &pulp::midi::SysexDumpView::parse;
+        auto volatile binding_27 = static_cast<pulp::runtime::Result<pulp::midi::SysexDumpView, pulp::midi::SysexDumpFailure> (*)(std::span<const std::uint8_t>, pulp::midi::SysexDumpLimits)>(&pulp::midi::SysexDumpView::parse);
         (void)binding_27;
         (void)pulp::midi::SysexDumpView::parse(std::span<const std::uint8_t>{});
     }

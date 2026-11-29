@@ -21,7 +21,8 @@ struct Frame {
 
 Frame describe_frame(std::size_t offset, std::span<const std::uint8_t> data) {
     Frame frame{offset, data.size(), 0, 0};
-    if (data.size() < 3) return frame;
+    if (data.size() < 3)
+        return frame;
     if (data[1] != 0) {
         frame.id = data[1];
         frame.id_digits = 2;
@@ -40,13 +41,20 @@ int invalid(std::size_t offset, const char* reason) {
 const char* describe_error(pulp::midi::SysexDumpError code) {
     using enum pulp::midi::SysexDumpError;
     switch (code) {
-        case kEmpty: return "file contains no SysEx frames";
-        case kExpectedStart: return "expected SysEx start (F0)";
-        case kUnexpectedStatus: return "expected a 7-bit payload byte or SysEx end (F7)";
-        case kUnterminatedFrame: return "unexpected end of file inside SysEx frame";
-        case kFileLimit: return "file exceeds byte limit";
-        case kFrameLimit: return "SysEx frame exceeds byte limit";
-        case kFrameCountLimit: return "too many SysEx frames";
+    case kEmpty:
+        return "file contains no SysEx frames";
+    case kExpectedStart:
+        return "expected SysEx start (F0)";
+    case kUnexpectedStatus:
+        return "expected a 7-bit payload byte or SysEx end (F7)";
+    case kUnterminatedFrame:
+        return "unexpected end of file inside SysEx frame";
+    case kFileLimit:
+        return "file exceeds byte limit";
+    case kFrameLimit:
+        return "SysEx frame exceeds byte limit";
+    case kFrameCountLimit:
+        return "too many SysEx frames";
     }
     return "invalid SysEx dump";
 }
@@ -61,10 +69,12 @@ int inspect(std::istream& input) {
             return invalid(kLimits.max_file_bytes, "file exceeds byte limit");
         bytes.insert(bytes.end(), chunk.data(), chunk.data() + count);
     }
-    if (input.bad() || !input.eof()) return invalid(bytes.size(), "could not read input");
+    if (input.bad() || !input.eof())
+        return invalid(bytes.size(), "could not read input");
 
     const auto dump = pulp::midi::SysexDumpView::parse(bytes, kLimits);
-    if (!dump) return invalid(dump.error().offset, describe_error(dump.error().code));
+    if (!dump)
+        return invalid(dump.error().offset, describe_error(dump.error().code));
 
     constexpr char kHex[] = "0123456789ABCDEF";
     std::cout << "frame\toffset\tframe_bytes\tpayload_bytes\tsysex_id\n";
@@ -73,7 +83,8 @@ int inspect(std::istream& input) {
         const auto frame = describe_frame(bytes_frame.offset, bytes_frame.bytes);
         std::cout << ++ordinal << '\t' << frame.offset << '\t' << frame.bytes << '\t'
                   << frame.bytes - 2 << '\t';
-        if (frame.id_digits == 0) std::cout << '-';
+        if (frame.id_digits == 0)
+            std::cout << '-';
         for (unsigned digit = frame.id_digits; digit > 0; --digit)
             std::cout << kHex[(frame.id >> (4 * (digit - 1))) & 0xf];
         std::cout << '\n';

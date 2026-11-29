@@ -34,6 +34,11 @@ EXPORTS = [
             include="pulp/midi/sysex_dump.hpp",
             qualified_name="pulp::midi::SysexDumpView::parse",
             target="Pulp::midi",
+            address_expression=(
+                "static_cast<pulp::runtime::Result<pulp::midi::SysexDumpView, "
+                "pulp::midi::SysexDumpFailure> (*)(std::span<const std::uint8_t>, "
+                "pulp::midi::SysexDumpLimits)>(&pulp::midi::SysexDumpView::parse)"
+            ),
         )],
         _link_probes=[{
             "role": "entrypoint",

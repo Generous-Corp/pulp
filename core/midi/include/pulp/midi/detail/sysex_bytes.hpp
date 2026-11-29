@@ -21,7 +21,7 @@ struct SysexFrameScan {
 };
 
 inline SysexFrameScan scan_strict_sysex_frame(std::span<const std::uint8_t> bytes,
-                                             std::size_t max_bytes) noexcept {
+                                              std::size_t max_bytes) noexcept {
     if (bytes.empty() || bytes.front() != kSysexStart)
         return {SysexFrameStatus::kExpectedStart, 0};
     if (max_bytes == 0)
@@ -30,8 +30,10 @@ inline SysexFrameScan scan_strict_sysex_frame(std::span<const std::uint8_t> byte
         if (offset >= max_bytes)
             return {SysexFrameStatus::kLimit, offset};
         const auto byte = bytes[offset];
-        if (byte == kSysexEnd) return {SysexFrameStatus::kComplete, offset + 1};
-        if (is_midi_status_byte(byte)) return {SysexFrameStatus::kUnexpectedStatus, offset};
+        if (byte == kSysexEnd)
+            return {SysexFrameStatus::kComplete, offset + 1};
+        if (is_midi_status_byte(byte))
+            return {SysexFrameStatus::kUnexpectedStatus, offset};
     }
     return {SysexFrameStatus::kUnterminated, bytes.size()};
 }
