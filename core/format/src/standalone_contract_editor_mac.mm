@@ -427,10 +427,14 @@ class PluginSettingsWindow {
         }
         [content_ setSession:session_.get() onTransportKey:{}];
         session_->set_scale(window_.backingScaleFactor);
-        // An editor that asked to close while opening is never presented.
-        if (!headless_ && !delegate_->closed) {
+        // Never present a window whose editor asked to close while opening, or
+        // once the main window closed (a callback here can quit the app).
+        const auto may_present = [this] {
+            return !delegate_->closed && !(main_closing_ && main_closing_());
+        };
+        if (!headless_ && may_present()) {
             session_->visibility_changed(true);
-            if (!delegate_->closed) {
+            if (may_present()) {
                 [window_ center];
                 pulp::platform::order_in_window(window_);
             }

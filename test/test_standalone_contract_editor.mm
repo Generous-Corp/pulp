@@ -829,6 +829,52 @@ TEST_CASE("a settings reopen queued by a detach that also closes the main window
     REQUIRE(contract_log().live == 0);
 }
 
+TEST_CASE("standalone settings are not shown when the main window closes while they open",
+          "[standalone][editor-host][standalone-contract][settings]") {
+    EditorEnvironment env;
+    [NSApplication sharedApplication];
+    [NSApp finishLaunching];
+    NSMenu* previous = [[NSApp mainMenu] retain];
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.title = "Contract Standalone";
+    options.test_open_plugin_settings_frame = 1;
+    NSWindow* window = nil;
+    int frames = 0;
+    bool settings_shown = false;
+    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    // Quit from inside the settings editor's attach.
+    contract_config().on_attach = [&](pulp::format::EditorRole role) {
+        if (role == pulp::format::EditorRole::settings)
+            [window performClose:nil];
+    };
+    options.on_idle = [&] {
+        for (NSWindow* candidate in [NSApp windows]) {
+            if ([candidate.title hasSuffix:@" Settings"] && candidate.visible)
+                settings_shown = true;
+        }
+        if (++frames > 20)
+            [window performClose:nil];
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    contract_config().on_attach = {};
+    [NSApp setMainMenu:previous];
+    [previous release];
+    REQUIRE(ran);
+    REQUIRE(contract_log().settings_created == 1);
+    REQUIRE_FALSE(settings_shown);
+    int shown = 0;
+    for (const auto& call : contract_log().calls)
+        shown += call == "visible:on";
+    REQUIRE(shown == 1);
+    REQUIRE(contract_log().live == 0);
+}
+
 TEST_CASE("a standalone settings editor that asks to close while opening is never shown",
           "[standalone][editor-host][standalone-contract][settings]") {
     EditorEnvironment env;
