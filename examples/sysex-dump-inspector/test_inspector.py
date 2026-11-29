@@ -124,6 +124,12 @@ def check_compare(binary, directory):
         3,
         COMPARE_HEADER + "2\tchanged\t4\t4\t4\n",
     )
+    right.write_bytes(first + changed + bytes.fromhex("f0 7d f7"))
+    expect(
+        run(binary, "--compare", left, right),
+        3,
+        COMPARE_HEADER + "2\tchanged\t4\t4\t4\n3\tchanged\t11\t10\t1\n",
+    )
     right.write_bytes(first + second + b"\xf0\x41")
     expect(
         run(binary, "--compare", left, right),
