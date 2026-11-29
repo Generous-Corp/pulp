@@ -24,11 +24,11 @@
 #           name a UI target the mode does not define; every CMake error must be
 #           one of those. The list only shrinks: a consumer that is ported must
 #           leave it, and a new one, by any spelling, fails the test. Without
-#           VELLUM_DIR it prints SKIP, unless REQUIRE_VELLUM is on. A third
-#           configure, with the inspector off, has no unported consumer and
-#           builds pulp-format-core, pulp-format-view and pulp-vellum; nm
-#           confirms format-core is the PULP_FORMAT_LEGACY_VIEW=0 build. A
-#           probe plug-in added to that tree builds its CLAP module without
+#           VELLUM_DIR it prints SKIP, unless REQUIRE_VELLUM is on. With no
+#           unported consumer left, the option-on tree builds
+#           pulp-format-core, pulp-format-view and pulp-vellum; nm confirms
+#           format-core is the PULP_FORMAT_LEGACY_VIEW=0 build. A probe
+#           plug-in added to the same profile builds its CLAP module without
 #           PULP_CLAP_GUI, each Pulp view editor keyword is refused, and a
 #           program linking pulp::format-view alone reaches both adapters.
 #
@@ -364,25 +364,20 @@ elseif(SCENARIO STREQUAL "real")
     list(LENGTH _unported _unported_count)
     message(STATUS "real: six names served from Vellum, ${_skip_count} directories left out, ${_unported_count} consumers still to port")
 
-    # Build: the same profile with the inspector off must configure and
-    # generate cleanly, and
+    # Build in that option-on tree, the full profile with the inspector on:
     # pulp-format-core, pulp-format-view and the Vellum editor adapter that
     # serves the view half must build. format-core must be the UI-free one:
     # its archive holds the reserved create_view slot and the mode marker,
-    # and no create_view under its plain name.
-    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-build")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-            -B "${FIXTURE_DIR}/real-build" ${_common} -DPULP_UI_FROM_VELLUM_IN_TREE=ON
-            -DPULP_ENABLE_INSPECTOR=OFF
-        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-    if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: the inspector-off configure failed:\n${_out}${_err}")
+    # and no create_view under its plain name. A tree with unported consumers
+    # does not generate, so the build needs the list above to be empty.
+    if(_unported)
+        message(FATAL_ERROR "real: the in-mode build needs a clean option-on configure, "
+            "but consumers are still listed as unported: ${_unported}")
     endif()
-    _reject("${_out}${_err}" "unported " "an unported consumer with the inspector off")
     # Through the build governor, so the build takes a share of a shared host
     # rather than every core.
     execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
-            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-build"
+            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-on"
             --target pulp-format-core pulp-format-view pulp-vellum
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
@@ -392,7 +387,7 @@ elseif(SCENARIO STREQUAL "real")
     if(NOT _nm)
         message(FATAL_ERROR "real: nm is required to read pulp-format-core's archive")
     endif()
-    file(GLOB_RECURSE _core_archive "${FIXTURE_DIR}/real-build/core/format/*pulp-format-core.a")
+    file(GLOB_RECURSE _core_archive "${FIXTURE_DIR}/real-on/core/format/*pulp-format-core.a")
     list(LENGTH _core_archive _core_archive_count)
     if(NOT _core_archive_count EQUAL 1)
         message(FATAL_ERROR "real: expected one pulp-format-core archive, found [${_core_archive}]")
@@ -455,7 +450,7 @@ elseif(SCENARIO STREQUAL "real")
         "    cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL include\n"
         "        \"${_probe_src}/probe.cmake\")\n"
         "endif()\n")
-    set(_probe_common ${_common} -DPULP_UI_FROM_VELLUM_IN_TREE=ON -DPULP_ENABLE_INSPECTOR=OFF
+    set(_probe_common ${_common} -DPULP_UI_FROM_VELLUM_IN_TREE=ON
         -DCMAKE_PROJECT_Pulp_INCLUDE=${_probe_include})
 
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
