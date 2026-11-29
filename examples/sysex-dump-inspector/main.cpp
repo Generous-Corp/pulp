@@ -265,7 +265,7 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
 
     if (::unlinkat(parent_fd, staged.c_str(), 0) != 0) {
         std::cerr << (published ? "output was published" : "output was not published")
-                  << " . Could not remove staging file " << staged << '\n';
+                  << ". Could not remove staging file " << staged << '\n';
         return published ? 4 : 1;
     }
     return published ? 0 : 1;
