@@ -76,6 +76,52 @@ function(_fixture name body out_rc out_text)
     set(${out_text} "${_out}${_err}" PARENT_SCOPE)
 endfunction()
 
+# Builds the control broker in an option-on tree with the GPU on. The broker is
+# build-ordered after the installed Standalone control host, so the host and the
+# Standalone control runtime build with it, and the host's control-shipping scan
+# runs on the linked binary. In the mode the host holds the minimal Standalone
+# composition, so it must link the view-free Standalone core and declare no
+# capability that composition does not serve (the scan refuses one).
+function(_vellum_in_tree_control_build build_dir)
+    file(STRINGS "${build_dir}/CMakeCache.txt" _scan_line
+        REGEX "^PULP_pulp-control-standalone-host_CONTROL_SHIPPING_SCAN_TARGET:")
+    file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
+        REGEX "^PULP_pulp-control-standalone-host_INSPECTOR_MANIFEST:")
+    string(REGEX REPLACE "^[^=]*=" "" _scan_target "${_scan_line}")
+    string(REGEX REPLACE "^[^=]*=" "" _manifest "${_manifest_line}")
+    if(NOT _scan_target OR NOT _manifest)
+        message(FATAL_ERROR "real: the Standalone control host has no shipping scan or manifest in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}"
+            --target pulp-control-broker "${_scan_target}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the control broker or its Standalone control host did not build in the mode:\n${_out}${_err}")
+    endif()
+    foreach(_artifact IN ITEMS inspect/pulp-control-broker inspect/pulp-control-standalone-host)
+        if(NOT EXISTS "${build_dir}/${_artifact}")
+            message(FATAL_ERROR "real: the build succeeded but ${_artifact} is missing")
+        endif()
+    endforeach()
+    file(READ "${_manifest}" _capabilities)
+    _expect("${_capabilities}" "\"dev\\.pulp\\.state/read@1\"" "state read declared by the Standalone control host")
+    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the minimal Standalone control host")
+    find_program(_ninja_bin ninja REQUIRED)
+    execute_process(COMMAND "${_ninja_bin}" -C "${build_dir}" -t commands pulp-control-standalone-host
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _commands ERROR_QUIET)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: ninja could not list the Standalone control host's commands")
+    endif()
+    string(REGEX MATCH "[^\n]*-o inspect/pulp-control-standalone-host [^\n]*" _link "${_commands}")
+    if(NOT _link)
+        message(FATAL_ERROR "real: no link command for the Standalone control host in:\n${_commands}")
+    endif()
+    _expect("${_link}" "libpulp-standalone-contract\\.a" "the view-free Standalone core in the host's link")
+    _reject("${_link}" "libpulp-standalone\\.a" "the Standalone chrome archive in the host's link")
+    message(STATUS "real: the control broker and its Standalone control host build in the mode, on the view-free Standalone core")
+endfunction()
+
 if(SCENARIO STREQUAL "guards")
     # The installed Vellum targets as GLOBAL imported stand-ins, and the
     # in-tree targets the mapping reaches through Pulp:: aliases.
@@ -603,6 +649,7 @@ elseif(SCENARIO STREQUAL "real")
         if(NOT _gpu_error_count EQUAL 1)
             message(FATAL_ERROR "real: GPU on failed for more than the refusal:\n${_text}")
         endif()
+        message(STATUS "real: control build not reached: the GPU-on mode does not generate while consumers are unported")
     else()
         if(NOT _rc EQUAL 0 OR _gpu_error_count GREATER 0)
             message(FATAL_ERROR "real: GPU on did not generate with no consumer left to port:\n${_text}")
@@ -653,7 +700,23 @@ elseif(SCENARIO STREQUAL "real")
                     message(FATAL_ERROR "real: the device layer (${_o}) is not in all; the check cannot see all")
                 endif()
             endforeach()
+            # The control broker, the installed Standalone control host it ships
+            # beside, and the Standalone control runtime build in the mode, so
+            # they stay in all rather than following an unbuilt target out.
+            foreach(_name IN ITEMS pulp-control-broker pulp-control-standalone-host
+                    pulp-inspect-standalone-runtime)
+                _outputs_of("${_name}" _outs)
+                if(NOT _outs)
+                    message(FATAL_ERROR "real: ninja reported no outputs for ${_name}")
+                endif()
+                foreach(_o IN LISTS _outs)
+                    if(NOT _o IN_LIST _all_inputs)
+                        message(FATAL_ERROR "real: ${_name} builds in the mode but ${_o} is not in all")
+                    endif()
+                endforeach()
+            endforeach()
         endif()
+        _vellum_in_tree_control_build("${FIXTURE_DIR}/real-on")
     endif()
 
     _expect("${_text}" "pulp::gpu-device stays Pulp's \\(pulp-gpu-device\\)" "Pulp's own device layer with the GPU on")
