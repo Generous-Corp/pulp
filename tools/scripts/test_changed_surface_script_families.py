@@ -585,6 +585,32 @@ class DriftCheckTest(FamilyFixture):
         fresh = families.generate(self.generate_store(), self.tests, model())
         self.assertNotEqual(families.render(stale), families.render(fresh))
 
+    def test_advisory_fragment_drift_never_withholds_the_families_artifact(self) -> None:
+        """Only fragment drift this change owns defers the families file: a
+        stale fragment for a script the change leaves alone is advisory, the
+        fragment check emits nothing for it, and the families repair is the
+        only one available."""
+        self.write("tools/scripts/helper_b.py", "x")
+        out = self.root / "expected"
+        rc = self.check([".agents/skills/ci/SKILL.md"], extra_args=["--emit-expected", str(out)],
+                        script_body='open("tools/scripts/helper_b.py")\n')
+        self.assertEqual(rc, 1)
+        self.assertEqual([e.name for e in out.iterdir()], [families.FAMILIES_FILE.name])
+
+    def test_a_stale_configure_emits_no_families_artifact(self) -> None:
+        """A configure older than the tree can omit a newly registered test,
+        so the file it generates would drop that test's mappings."""
+        build = Path(self.build_with_cache(CMAKE_BUILD_TYPE="Release",
+                                           PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF="OFF"))
+        cache = build / "CMakeCache.txt"
+        past = cache.stat().st_mtime - 100
+        os.utime(cache, (past, past))
+        out = self.root / "expected"
+        rc = self.check(["tools/scripts/test_a.py"], build=str(build),
+                        extra_args=["--emit-expected", str(out)])
+        self.assertEqual(rc, 1, "the drift itself still blocks")
+        self.assertFalse(out.exists())
+
     def generate_store(self) -> Path:
         self.write("test/ctest_script_inputs.json",
                    json.dumps({"schema": "pulp-ctest-script-inputs/v1", "tests": self.declared,

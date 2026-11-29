@@ -778,7 +778,8 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
           file=sys.stderr)
     for line in describe_drift(current, updated)[:12]:
         print(f"  {line}", file=sys.stderr)
-    refusal = emit_refusal(root, args.build_dir, tests) if getattr(args, "emit_expected", None) else None
+    refusal = (emit_refusal(root, args.build_dir, tests, base, set(touched) if touched is not None else None)
+               if getattr(args, "emit_expected", None) else None)
     if refusal:
         print(f"changed-surface script families: no expected {FAMILIES_FILE} written to "
               f"{args.emit_expected}: {refusal}", file=sys.stderr)
@@ -797,7 +798,8 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
     return 1
 
 
-def emit_refusal(root: Path, build_dir: Path, tests: list[dict]) -> str | None:
+def emit_refusal(root: Path, build_dir: Path, tests: list[dict], base: str | None,
+                 touched: set[str] | None) -> str | None:
     """Why --check must not emit the expected families file, or None.
 
     The file is generated from the checked-in script-input fragments. When this
@@ -805,13 +807,20 @@ def emit_refusal(root: Path, build_dir: Path, tests: list[dict]) -> str | None:
     run and emits replacement fragments, and a families file from the old
     fragments would already be stale against them: defer the families repair
     until CI checks the head that holds the fragment repair. A merge group's
-    advisory run never emits (an unrelated job failure would publish it)."""
+    advisory run never emits (an unrelated job failure would publish it).
+    Only fragment drift this change owns defers it: that is exactly what the
+    fragment check blocks on and emits, so advisory drift elsewhere never
+    withholds a families repair. A stale configure never emits either: it can
+    omit a newly registered test and so drop that test's mappings."""
     if script_test_inputs.advisory_here():
         return "a merge group's drift is advisory and leaves nothing to apply"
+    stale_note = script_test_inputs.stale_build_reason(build_dir, root)
+    if stale_note:
+        return "this build tree may be stale (" + stale_note.split("; ")[0] + "); reconfigure first"
     declared = (script_inputs_store.load(root) or {}).get("tests") or {}
-    expected = script_test_inputs.script_entries({"tests": tests}, root, build_dir)
-    stale = sorted(name for _, name, _ in script_test_inputs.drift({"tests": expected},
-                                                                   {"tests": declared}))
+    current = {"tests": script_test_inputs.script_entries({"tests": tests}, root, build_dir)}
+    stale = sorted(name for kind, name, paths in script_test_inputs.drift(current, {"tests": declared})
+                   if script_test_inputs.drift_owned(kind, name, paths, current, root, base, touched))
     if stale:
         return ("the checked-in script-input fragments differ from this configure ("
                 + ", ".join(stale[:5]) + (", ..." if len(stale) > 5 else "")

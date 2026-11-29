@@ -1498,6 +1498,32 @@ def touched_by(changed: set[str], paths: set[str]) -> bool:
     return any(f == p or f.startswith(p.rstrip("/") + "/") for f in changed for p in paths)
 
 
+def drift_owned(kind: str, name: str, paths: set[str], current: dict, root: Path,
+                base: str | None, changed: set[str] | None) -> bool:
+    """Whether this change owns one drift problem (it blocks), or it is
+    another change's (advisory). Shared with the families check, which defers
+    its repair only while a fragment repair this change owns is pending."""
+    if changed is None:
+        return True
+    if kind == "missing from list":
+        entry = current["tests"][name].get("entry") or ""
+        baseline = base_test_names(root, base)
+        # A deletion from the committed inventory is globally unsafe when
+        # main still registered that test; do not hide it behind
+        # diff-scoping (a stale generated inventory can hide a live test).
+        if name in baseline:
+            return True
+        return bool(entry) and entry in changed
+    if kind == "unscanned executable":
+        return bool(paths & changed)
+    if kind == "missing compiled entry":
+        # Only the entry's own sources, not its declared inputs: a shared
+        # fixture directory must not make every new entry this change's.
+        rec = current["executables"][name]
+        return bool((compiled_entry_paths(rec) - set(rec.get("inputs") or [])) & changed)
+    return touched_by(changed, paths)
+
+
 def emit_refusal_reason(write_blockers: list[str], stale_note: str | None) -> str | None:
     """Why --check must not emit the expected fragments, or None. They stand in
     for a --write, so every --write precondition applies (a stale or
@@ -1747,25 +1773,7 @@ def main(argv: list[str]) -> int:
     # registration) can never be in a macOS-written list, and a shared
     # directory input must not turn that into a red on every unrelated PR.
     def owns(kind: str, name: str, paths: set[str]) -> bool:
-        if changed is None:
-            return True
-        if kind == "missing from list":
-            entry = current["tests"][name].get("entry") or ""
-            baseline = base_test_names(root, base)
-            # A deletion from the committed inventory is globally unsafe when
-            # main still registered that test; do not hide it behind
-            # diff-scoping (a stale generated inventory can hide a live test).
-            if name in baseline:
-                return True
-            return bool(entry) and entry in changed
-        if kind == "unscanned executable":
-            return bool(paths & changed)
-        if kind == "missing compiled entry":
-            # Only the entry's own sources, not its declared inputs: a shared
-            # fixture directory must not make every new entry this change's.
-            rec = current["executables"][name]
-            return bool((compiled_entry_paths(rec) - set(rec.get("inputs") or [])) & changed)
-        return touched_by(changed, paths)
+        return drift_owned(kind, name, paths, current, root, base, changed)
     blocking = [pr for pr in problems if owns(*pr)]
     advisory = [pr for pr in problems if pr not in blocking]
     # The undeclared-data ratchet: a source that reads the checkout without a
