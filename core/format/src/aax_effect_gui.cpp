@@ -461,7 +461,8 @@ private:
         if (n > kLoggedQueries)
             return;
         runtime::log_info("AAX editor: {} #{} -> {}x{} ({})", query, n, static_cast<int>(size.horz),
-                          static_cast<int>(size.vert), editor_open() ? "editor open" : "no editor yet");
+                          static_cast<int>(size.vert),
+                          editor_open() ? "editor open" : "no editor yet");
     }
 
     /// A host parameter change (automation, control surface, another editor).

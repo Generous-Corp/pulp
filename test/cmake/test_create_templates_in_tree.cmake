@@ -193,7 +193,7 @@ set(_text
     "endif()\n"
     "add_executable(pulp-create-template-clap-probe\n"
     "    \"\${PULP_ROOT_DIR}/test/fixtures/create_templates_in_tree/clap_editor_probe.cpp\")\n"
-    "target_link_libraries(pulp-create-template-clap-probe PRIVATE clap pulp::format-core \${CMAKE_DL_LIBS})\n"
+    "target_link_libraries(pulp-create-template-clap-probe PRIVATE clap \${CMAKE_DL_LIBS})\n"
     "set(_pulp_tpl_lines \"probe=$<TARGET_FILE:pulp-create-template-clap-probe>\")\n")
 foreach(_variant IN LISTS _selected)
     string(REPLACE "|" ";" _fields "${_variant}")

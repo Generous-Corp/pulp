@@ -9,17 +9,25 @@
 // Prints one "[clap-probe] ok: ..." line per check and exits 0, or prints
 // "[clap-probe] FAIL: ..." and exits 1.
 
-#include <pulp/format/clap_editor_automation.hpp>
-
 #include <clap/clap.h>
 
 #include <dlfcn.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <string>
+
+// The opt-in test extension, as a host sees it. A host links nothing of the
+// plug-in, so it declares the versioned ABI itself; the plug-in side is
+// pulp/format/clap_editor_automation.hpp.
+#define PULP_CLAP_EXT_EDITOR_AUTOMATION "pulp.editor-automation/1"
+typedef struct pulp_clap_plugin_editor_automation {
+    bool (*capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
+    void (*free_png)(const clap_plugin_t* plugin, uint8_t* data);
+} pulp_clap_plugin_editor_automation_t;
 
 namespace {
 
@@ -32,12 +40,14 @@ void ok(const std::string& what) {
     std::printf("[clap-probe] ok: %s\n", what.c_str());
 }
 
-const void* host_get_extension(const clap_host_t*, const char*) { return nullptr; }
+const void* host_get_extension(const clap_host_t*, const char*) {
+    return nullptr;
+}
 void host_request(const clap_host_t*) {}
 
 std::uint32_t big_endian_u32(const std::uint8_t* p) {
-    return (std::uint32_t{p[0]} << 24) | (std::uint32_t{p[1]} << 16) |
-           (std::uint32_t{p[2]} << 8) | std::uint32_t{p[3]};
+    return (std::uint32_t{p[0]} << 24) | (std::uint32_t{p[1]} << 16) | (std::uint32_t{p[2]} << 8) |
+           std::uint32_t{p[3]};
 }
 
 } // namespace
@@ -55,8 +65,8 @@ int main(int argc, char** argv) {
     const auto* entry = static_cast<const clap_plugin_entry_t*>(dlsym(image, "clap_entry"));
     if (entry == nullptr || !entry->init(module_path))
         return fail("clap_entry missing or init failed");
-    const auto* factory = static_cast<const clap_plugin_factory_t*>(
-        entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+    const auto* factory =
+        static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
     if (factory == nullptr || factory->get_plugin_count(factory) == 0)
         return fail("no plug-in factory, or it lists no plug-ins");
     const clap_plugin_descriptor_t* descriptor = factory->get_plugin_descriptor(factory, 0);
@@ -83,8 +93,8 @@ int main(int argc, char** argv) {
 
     int status = 0;
     if (png_path != nullptr) {
-        const auto* gui = static_cast<const clap_plugin_gui_t*>(
-            plugin->get_extension(plugin, CLAP_EXT_GUI));
+        const auto* gui =
+            static_cast<const clap_plugin_gui_t*>(plugin->get_extension(plugin, CLAP_EXT_GUI));
         const auto* automation = static_cast<const pulp_clap_plugin_editor_automation_t*>(
             plugin->get_extension(plugin, PULP_CLAP_EXT_EDITOR_AUTOMATION));
         if (gui == nullptr) {
@@ -106,7 +116,8 @@ int main(int argc, char** argv) {
             } else if (!automation->capture_png(plugin, &data, &size) || data == nullptr) {
                 status = fail("the open editor captured no frame");
             } else {
-                static const std::uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+                static const std::uint8_t signature[8] = {0x89, 'P',  'N',  'G',
+                                                          0x0D, 0x0A, 0x1A, 0x0A};
                 if (size < 33 || std::memcmp(data, signature, 8) != 0 ||
                     std::memcmp(data + 12, "IHDR", 4) != 0) {
                     status = fail("the captured frame is not a PNG");
@@ -114,7 +125,8 @@ int main(int argc, char** argv) {
                     const std::uint32_t png_width = big_endian_u32(data + 16);
                     const std::uint32_t png_height = big_endian_u32(data + 20);
                     std::ofstream out(png_path, std::ios::binary);
-                    out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
+                    out.write(reinterpret_cast<const char*>(data),
+                              static_cast<std::streamsize>(size));
                     if (!out)
                         status = fail(std::string("cannot write ") + png_path);
                     else if (png_width < 16 || png_height < 16)

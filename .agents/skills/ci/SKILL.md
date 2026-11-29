@@ -14105,6 +14105,15 @@ against the SDK's `bin/vellum-app-host` through `PULP_TEST_VELLUM_APP_HOST`. The
 step greps the output for `SKIPPED`, because Catch2 reports a skipped live case
 as a pass: keep that check if the step is edited.
 
+`cmake-create-templates-vellum-in-tree` (label `pulp-vellum`) builds every
+`pulp create` template with the UI from Vellum in tree, so the lane's
+`pull_request.paths` also list `tools/templates/**`, the plug-in packaging
+modules (`PulpPlugin.cmake`, `PulpPluginFormats.cmake`, `PulpUtils.cmake`,
+`PulpEditorPackage.cmake`), `tools/cli/cmd_create.cpp` and its fixtures. Its
+only labelled program is `cmake`, so `labelled-targets` builds nothing for
+it: the test builds `pulp-cli` itself in the lane's build tree when the CLI is
+missing. Keep that, or the test fails on a missing CLI rather than a template.
+
 ## Release SDK archive helpers are linted by workflow-lint
 
 `tools/scripts/test_archive_sdk.py` runs in `workflow-lint.yml` and its paths
