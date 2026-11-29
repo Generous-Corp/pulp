@@ -24,8 +24,9 @@ A strict dump contains consecutive complete `F0 ... F7` frames with 7-bit
 payload bytes. The example accepts up to 16 MiB per file, 1 MiB per frame and
 65,536 frames. An empty or invalid dump exits 1 with a diagnostic on standard
 error and no frame report. A usage error exits 2. Successful inspection exits
-0. Tests use Python 3. Configure with `-DBUILD_TESTING=OFF` to build just the
-inspector.
+0. Use `./--compare` or `./--extract` to inspect a file with either reserved
+name. Tests use Python 3.7 or newer. Configure with `-DBUILD_TESTING=OFF` to
+build just the inspector.
 
 Apps can call `pulp::midi::SysexDumpView::parse` on bytes they already own.
 A successful view visits complete frame spans in file order and preserves
@@ -36,13 +37,8 @@ exact bytes. Keep the original bytes alive and unchanged while using the view.
 On macOS, register `MidiInput::set_sysex_callback` before opening the selected
 CoreMIDI input by port ID. Each completed SysEx7 message from that input arrives
 as a payload without `F0` or `F7`. Its timestamp is the completion packet's
-CoreMIDI host time in seconds. Both are
-defined by `ump_sysex7_reassembler.hpp` (the emit callback receives the payload
-without framing) and `coremidi_device.mm` (the timestamp comes from the packet
-that completes the message). CoreMIDI
-drops a message above 64 KiB (the reassembler's default ceiling) before the
-callback runs, so your drop counter cannot see it; treat a capture as complete
-only when your devices send smaller messages.
+CoreMIDI host time in seconds. The CoreMIDI input reassembler drops payloads
+over 64 KiB before invoking the callback.
 
 In the callback, copy the payload and timestamp into a preallocated, bounded
 queue. Leave room for both framing bytes within `SysexDumpLimits::max_frame_bytes`.
@@ -71,27 +67,34 @@ validation failures exit 1 with no comparison report and identify the left
 or right input.
 
 Extraction takes a one-based frame number and writes its original bytes,
-including F0 and F7, to a new file after validating the whole dump. It
-exclusively creates an owner-only staging file next to the destination and
-publishes the complete frame with a hard link. An existing destination is
-never overwritten. Use a directory you own, on a POSIX filesystem that
-supports hard links. Choose a directory with write access restricted to your
-account by its permissions and ACL. The directory also needs read permission for you, because extraction opens it as a handle. On macOS, extraction requires a volume
-that enforces ownership and rejects file-inheritable ACL grants. HFS-family
-destinations are excluded because macOS can report their stored `_unknown`
-owner as the caller. Only local APFS volumes are accepted. On Linux, the destination must
-be on ext4, XFS, Btrfs or tmpfs, whose permissions the tool can verify; network
-and FUSE mounts are refused. Other platforms cannot extract. Inspect and compare remain available on Windows. To inspect a file literally named `--compare` or `--extract`, pass it as
-`./--compare` or `./--extract`.
+including F0 and F7, to a new file after validating the whole dump. It writes
+to an owner-only staging file and publishes the complete frame with a hard
+link. An existing destination is never overwritten. Choose a readable
+directory you own with write access restricted to your account by its
+permissions and ACL.
+On macOS, extraction stages next to the destination on local APFS with
+ownership enabled and rejects file-inheritable ACL grants. On Linux, extraction
+uses an anonymous file on ext, XFS, Btrfs or tmpfs with `O_TMPFILE` support and
+publishes through `/proc/self/fd`. Choose a destination on a supported
+filesystem when working with dumps on other mounts. Inspect and compare remain
+available on Windows.
 
 Successful extraction exits 0. A malformed frame-number argument or missing
 argument exits 2. A valid frame number outside the dump, a failed write, or
-a destination conflict exits 1. If publication succeeds but staging
+a destination conflict exits 1. On macOS, if publication succeeds but staging
 cleanup fails, extraction exits 4 and identifies the leftover staging file
 on standard error. An unpublished extraction with a cleanup failure also
 reports the leftover file and exits 1.
 
-The macOS test suite accepts two optional directories when running CTest.
+Set `PULP_SYSEX_TEST_DIR` to a writable directory on a supported filesystem
+to choose where CTest stages its extraction fixtures.
+
+On macOS, pass either of these optional directories to exercise volume refusal.
 Set `PULP_SYSEX_TEST_NOOWNERS_DIR` to a writable directory on a volume with
 ownership disabled, or `PULP_SYSEX_TEST_HFS_DIR` to one on an HFS+ volume with
 ownership enabled.
+
+On Linux, set `PULP_SYSEX_TEST_REMOTE_DIR` to a writable directory on an
+unsupported mount to test refusal there. Set `PULP_SYSEX_TEST_STRACE` to a
+`strace` executable with fault injection support to check writeback failures
+before publication.
