@@ -243,7 +243,7 @@ pulp_add_test_suite(pulp-test-tuning GROUP pulp-test-group-cap-midi
 # State tests
 pulp_add_test_suite(pulp-test-state
     SOURCES test_state.cpp harness/rt_allocation_probe.cpp
-    LIBRARIES pulp::state pulp::events)
+    LIBRARIES pulp::state pulp::events pulp::dataplane)
 
 add_test(
     NAME pulp-state-link-closure
@@ -1329,3 +1329,4 @@ pulp_test_spawns(pulp-test-mcp-server NOT_RUN pulp-mcp pulp-screenshot)
 
 # The editor-host slice (opt-in; configures only with an installed Vellum SDK).
 include("${CMAKE_CURRENT_LIST_DIR}/editor_host_slice_tests.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/format_legacy_view_tests.cmake")

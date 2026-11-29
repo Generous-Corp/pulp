@@ -265,7 +265,12 @@ stopped compiling and no Pulp check noticed.
 
 - **Triggers.** Nightly, which is the run that catches a Vellum change; pull
   requests that touch the slice, the acceptance runner or the lane; and manual
-  dispatch, optionally pinned to one Vellum run id. A nightly run stops after the
+  dispatch, optionally pinned to one Vellum run id. Pull requests that touch any
+  `core/**/CMakeLists.txt`, `inspect/CMakeLists.txt`, or the
+  `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, because
+  `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) pins the in-tree
+  consumers that still name a UI target the mode leaves out, and a change that
+  ports or adds one must be judged by it before it lands. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
@@ -288,6 +293,11 @@ stopped compiling and no Pulp check noticed.
   not contain the given Vellum commit (checked through Vellum's compare endpoint
   before any download). The workflow sets it to the commit that introduced the
   `ParamModel` surface that `integrations/pulp-vellum` builds on.
+- **Yoga layout on Vellum.** `runner.py --verify --engine vellum` maps the Yoga
+  layout fixtures onto a Vellum bundle, runs the SDK's `vellum-app-host
+  --dump-tree` and compares node rectangles with the Yoga goldens. Fixtures that
+  use a property Vellum's authoring layout has no equivalent for are skipped by
+  name; the runner exits 3 when it measured nothing.
 - **GPU adapter probe.** The bridge configure also builds
   `pulp-vellum-gpu-adapter-probe`, which renders a fixed scene on the SDK's GPU
   runtime and judges the adapter identity and three sampled pixels. Its
@@ -338,8 +348,9 @@ stopped compiling and no Pulp check noticed.
   (ctest label `pulp-vellum-renderer3d`, also matched by `-L pulp-vellum`)
   renders through gpu-runtime's device and, while `core/render` still has the
   legacy renderer, renders each frame with both and requires identical pixels.
-  On Metal it also checks the frame fingerprint that `renderer3d-goldens.json`
-  records. PRs touching
+  On Metal it also checks the frame fingerprints that `renderer3d-goldens.json`
+  records, and `pulp-vellum-renderer3d-probe-{hardcoded,boxtextured}` and their
+  `-manifest` twins run the package's probe against those goldens. PRs touching
   `integrations/pulp-vellum-renderer3d/**` run the lane.
 - **Graph editor.** `PULP_ENABLE_PULP_VELLUM_GRAPH` is on in the same
   configure. `pulp-test-pulp-vellum-graph` (ctest label `pulp-vellum-graph`,
