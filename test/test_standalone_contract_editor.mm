@@ -525,6 +525,61 @@ TEST_CASE("a standalone contract window opens the plug-in's settings editor in i
     std::filesystem::remove(png);
 }
 
+TEST_CASE("a standalone settings editor opens inside the screen and reaches the host's settings",
+          "[standalone][editor-host][standalone-contract][settings]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    contract_config().initial_size = {800, 600, 1.0};
+    const auto png = temp_png("pulp-standalone-plugin-settings-fit");
+    std::filesystem::remove(png);
+
+    pulp::format::StandaloneApp app(create_contract_processor);
+    int opened = 0;
+    app.set_settings_window_opener([&](pulp::format::StandaloneApp&) {
+        ++opened;
+        return true;
+    });
+    auto config = headless_config(png);
+    // Room for a 400x300 content area once the title bar is taken off.
+    config.test_screen_visible_width = 400;
+    config.test_screen_visible_height = 300 + 60;
+    app.set_test_hooks({.open_plugin_settings_frame = 1});
+    bool requested = false;
+    bool accepted = false;
+    NSSize settings_content = NSZeroSize;
+    NSSize settings_min = NSZeroSize;
+    config.test_on_editor_frame = [&] {
+        if (requested || contract_log().settings_created != 1 || contract_log().context == nullptr)
+            return;
+        requested = true;
+        // The newest context is the settings editor's.
+        pulp::format::HostActionRequest request;
+        request.action = pulp::format::HostAction::open_settings;
+        accepted = contract_log().context->host_action(request);
+        for (NSWindow* window in [NSApp windows]) {
+            if ([window.title hasSuffix:@" Settings"]) {
+                settings_content = [window contentRectForFrameRect:window.frame].size;
+                settings_min = window.contentMinSize;
+            }
+        }
+    };
+    app.set_config(config);
+    REQUIRE(app.run_with_editor(false));
+    std::filesystem::remove(png);
+
+    REQUIRE(requested);
+    REQUIRE(accepted);
+    REQUIRE(opened == 1);
+    // Shrunk from 800x600 to fit, keeping 4:3 and the 200x150 minimum.
+    REQUIRE(settings_content.width <= 400.0);
+    REQUIRE(settings_content.height <= 300.0 + 60.0);
+    REQUIRE(settings_content.width < 800.0);
+    REQUIRE(std::abs(settings_content.width * 3.0 - settings_content.height * 4.0) <= 4.0);
+    REQUIRE(settings_min.width == 200.0);
+    REQUIRE(settings_min.height == 150.0);
+}
+
 TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed during detach",
           "[standalone][editor-host][standalone-contract][settings]") {
     EditorEnvironment env;

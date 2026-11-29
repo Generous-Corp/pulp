@@ -232,6 +232,44 @@ namespace pulp::format::detail {
 
 namespace {
 
+// Open inside the screen: shrink an oversized editor, keeping its aspect and
+// limits, by the room left after the window chrome. Zero visible dimensions
+// read the main screen's visible frame. Returns the session's size after.
+EditorSize fit_session_to_screen(ContractEditorSession& session, NSWindowStyleMask style,
+                                 double visible_width, double visible_height) {
+    auto size = session.size();
+    if (visible_width <= 0.0 || visible_height <= 0.0) {
+        const NSRect visible = [NSScreen mainScreen].visibleFrame;
+        visible_width = visible.size.width;
+        visible_height = visible.size.height;
+    }
+    const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
+                                                  styleMask:style];
+    const double room_width = visible_width - (chrome.size.width - 100.0);
+    const double room_height = visible_height - (chrome.size.height - 100.0);
+    if (room_width >= 1.0 && room_height >= 1.0) {
+        auto width = size.width;
+        auto height = size.height;
+        fit_size_to_area(session.size_hints(), width, height,
+                         static_cast<std::uint32_t>(room_width),
+                         static_cast<std::uint32_t>(room_height));
+        if (width != size.width || height != size.height) {
+            session.set_size(width, height);
+            size = session.size();
+        }
+    }
+    return size;
+}
+
+// The editor's size limits, as the window's content limits.
+void apply_content_limits(NSWindow* window, const ContractEditorSession& session) {
+    const auto hints = session.size_hints();
+    if (hints.min_width > 0 && hints.min_height > 0)
+        window.contentMinSize = NSMakeSize(hints.min_width, hints.min_height);
+    if (hints.max_width > 0 && hints.max_height > 0)
+        window.contentMaxSize = NSMakeSize(hints.max_width, hints.max_height);
+}
+
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
 // Quit that closes the editor window, so the editor detaches in order. Skipped
@@ -290,9 +328,12 @@ bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
 class PluginSettingsWindow {
   public:
     PluginSettingsWindow(Processor& processor, state::StateStore& store, EditorFactory& factory,
-                         std::string title, bool headless)
+                         std::string title, bool headless, std::function<bool()> open_host_settings,
+                         double screen_visible_width, double screen_visible_height)
         : processor_(processor), store_(store), factory_(factory), title_(std::move(title)),
-          headless_(headless) {}
+          headless_(headless), open_host_settings_(std::move(open_host_settings)),
+          screen_visible_width_(screen_visible_width),
+          screen_visible_height_(screen_visible_height) {}
     ~PluginSettingsWindow() {
         close();
     }
@@ -332,6 +373,8 @@ class PluginSettingsWindow {
             return [content_ applyEditorSize:NSMakeSize(size.width, size.height)];
         };
         hooks.host_action = [this](const HostActionRequest& request) {
+            if (request.action == HostAction::open_settings)
+                return open_host_settings_ ? open_host_settings_() : false;
             if (request.action != HostAction::close_editor || window_ == nil)
                 return false;
             [window_ performClose:nil];
@@ -344,16 +387,18 @@ class PluginSettingsWindow {
             runtime::log_error("Standalone: the editor factory built no settings editor");
             return false;
         }
-        const auto size = session_->size();
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
         if (session_->resizable())
             style |= NSWindowStyleMaskResizable;
+        const auto size =
+            fit_session_to_screen(*session_, style, screen_visible_width_, screen_visible_height_);
         window_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
         window_.releasedWhenClosed = NO;
         window_.title = [NSString stringWithUTF8String:title_.c_str()];
+        apply_content_limits(window_, *session_);
         content_ = [[PulpStandaloneContractView alloc]
             initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
         window_.contentView = content_;
@@ -432,6 +477,9 @@ class PluginSettingsWindow {
     EditorFactory& factory_;
     std::string title_;
     bool headless_;
+    std::function<bool()> open_host_settings_;
+    double screen_visible_width_;
+    double screen_visible_height_;
     bool opening_ = false;
     bool closing_ = false;
     bool reopen_requested_ = false;
@@ -522,48 +570,19 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         return false;
     }
 
-    auto size = session->size();
     NSWindowStyleMask style =
         NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     if (session->resizable())
         style |= NSWindowStyleMaskResizable;
-    // Open inside the screen: shrink an oversized editor, keeping its aspect
-    // and limits, by the room left after the window chrome.
-    {
-        double visible_width = options.screen_visible_width;
-        double visible_height = options.screen_visible_height;
-        if (visible_width <= 0.0 || visible_height <= 0.0) {
-            const NSRect visible = [NSScreen mainScreen].visibleFrame;
-            visible_width = visible.size.width;
-            visible_height = visible.size.height;
-        }
-        const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
-                                                      styleMask:style];
-        const double room_width = visible_width - (chrome.size.width - 100.0);
-        const double room_height = visible_height - (chrome.size.height - 100.0);
-        if (room_width >= 1.0 && room_height >= 1.0) {
-            auto width = size.width;
-            auto height = size.height;
-            detail::fit_size_to_area(session->size_hints(), width, height,
-                                     static_cast<std::uint32_t>(room_width),
-                                     static_cast<std::uint32_t>(room_height));
-            if (width != size.width || height != size.height) {
-                session->set_size(width, height);
-                size = session->size();
-            }
-        }
-    }
+    const auto size = fit_session_to_screen(*session, style, options.screen_visible_width,
+                                            options.screen_visible_height);
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                          styleMask:style
                                            backing:NSBackingStoreBuffered
                                              defer:NO];
     window.releasedWhenClosed = NO;
     window.title = [NSString stringWithUTF8String:options.title.c_str()];
-    const auto hints = session->size_hints();
-    if (hints.min_width > 0 && hints.min_height > 0)
-        window.contentMinSize = NSMakeSize(hints.min_width, hints.min_height);
-    if (hints.max_width > 0 && hints.max_height > 0)
-        window.contentMaxSize = NSMakeSize(hints.max_width, hints.max_height);
+    apply_content_limits(window, *session);
 
     content = [[PulpStandaloneContractView alloc]
         initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
@@ -595,7 +614,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     std::unique_ptr<PluginSettingsWindow> plugin_settings;
     if (factory.supports(EditorRole::settings)) {
         plugin_settings = std::make_unique<PluginSettingsWindow>(
-            processor, store, factory, processor.descriptor().name + " Settings", options.headless);
+            processor, store, factory, processor.descriptor().name + " Settings", options.headless,
+            options.on_open_settings, options.screen_visible_width, options.screen_visible_height);
     }
     PulpStandaloneContractMenuTarget* menu_target = nil;
     bool installed_menu = false;
