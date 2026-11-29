@@ -875,6 +875,59 @@ TEST_CASE("standalone settings are not shown when the main window closes while t
     REQUIRE(contract_log().live == 0);
 }
 
+TEST_CASE("standalone settings get no idle after the main editor closes the main window",
+          "[standalone][editor-host][standalone-contract][settings]") {
+    EditorEnvironment env;
+    [NSApplication sharedApplication];
+    [NSApp finishLaunching];
+    NSMenu* previous = [[NSApp mainMenu] retain];
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.title = "Contract Standalone";
+    options.test_open_plugin_settings_frame = 1;
+    int host_settings_opened = 0;
+    options.on_open_settings = [&] {
+        ++host_settings_opened;
+        return true;
+    };
+    NSWindow* window = nil;
+    int frames = 0;
+    bool main_close_sent = false;
+    bool main_close_accepted = false;
+    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    contract_config().on_idle = [&](pulp::format::EditorRole role,
+                                    pulp::format::EditorContext& context) {
+        pulp::format::HostActionRequest request;
+        if (role == pulp::format::EditorRole::editor && !main_close_sent &&
+            contract_log().settings_created == 1) {
+            main_close_sent = true;
+            request.action = pulp::format::HostAction::close_editor;
+            main_close_accepted = context.host_action(request);
+        } else if (role == pulp::format::EditorRole::settings && main_close_sent) {
+            request.action = pulp::format::HostAction::open_settings;
+            context.host_action(request);
+        }
+    };
+    options.on_idle = [&] {
+        if (++frames > 20)
+            [window performClose:nil];
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    contract_config().on_idle = {};
+    [NSApp setMainMenu:previous];
+    [previous release];
+    REQUIRE(ran);
+    REQUIRE(main_close_sent);
+    REQUIRE(main_close_accepted);
+    REQUIRE(host_settings_opened == 0);
+    REQUIRE(contract_log().live == 0);
+}
+
 TEST_CASE("a standalone settings editor that asks to close while opening is never shown",
           "[standalone][editor-host][standalone-contract][settings]") {
     EditorEnvironment env;

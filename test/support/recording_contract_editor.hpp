@@ -71,6 +71,8 @@ struct ContractEditorConfig {
     std::function<void(format::EditorRole)> on_create;
     std::function<void(format::EditorRole)> on_detach;
     std::function<void(format::EditorRole)> on_attach;
+    /// Called from idle() with the editor's role and context.
+    std::function<void(format::EditorRole, format::EditorContext&)> on_idle;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
     /// Ask the host for a larger size from inside set_size(), the way an
@@ -126,7 +128,7 @@ class RecordingAutomation final : public format::EditorAutomation {
 class RecordingContractEditor final : public format::Editor {
   public:
     explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role)
-        : role_(role) {
+        : role_(role), context_(context) {
         contract_log().context = &context;
         ++contract_log().live;
         size_ = contract_config().initial_size;
@@ -213,6 +215,8 @@ class RecordingContractEditor final : public format::Editor {
             ++contract_log().settings_idles;
         else
             ++contract_log().editor_idles;
+        if (contract_config().on_idle)
+            contract_config().on_idle(role_, context_);
     }
     void visibility_changed(bool visible) override {
         contract_log().calls.push_back(visible ? "visible:on" : "visible:off");
@@ -234,6 +238,7 @@ class RecordingContractEditor final : public format::Editor {
 
   private:
     format::EditorRole role_;
+    format::EditorContext& context_;
     format::EditorSize size_{400, 300, 1.0};
     RecordingAutomation automation_;
 };

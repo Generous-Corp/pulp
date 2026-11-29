@@ -676,7 +676,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         if (delegate->closed)
             break;
         session->tick();
-        if (plugin_settings) {
+        // The main editor's idle can close the main window: then settings get
+        // no further callback before shutdown.
+        if (plugin_settings && !delegate->closed) {
             if (frame == options.test_open_plugin_settings_frame)
                 plugin_settings->open();
             plugin_settings->tick();
