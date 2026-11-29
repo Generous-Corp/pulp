@@ -1475,6 +1475,11 @@ def compiled_entry_paths(rec: dict) -> set[str]:
             | set(rec.get("undeclared_sources") or []) | set(rec.get("inputs") or []))
 
 
+# Drift kinds whose fragment lives under executables/ (every other kind names a
+# script-driven test under tests/).
+COMPILED_DRIFT_KINDS = frozenset({"missing compiled entry", "stale compiled entry", "unscanned executable"})
+
+
 def emit_expected(current: dict, checked_in: dict, problems: list, out_dir: Path) -> list[str]:
     """Write the fragments a --write would change for the drifted entries in
     `problems` under `out_dir`; returns their store-relative paths. The text is
@@ -1482,7 +1487,7 @@ def emit_expected(current: dict, checked_in: dict, problems: list, out_dir: Path
     expected, have = store.split(current), store.split(checked_in)
     wanted = set()
     for kind, name, _ in problems:
-        sect = store.EXECUTABLES_DIR if "executable" in kind else store.TESTS_DIR
+        sect = store.EXECUTABLES_DIR if kind in COMPILED_DRIFT_KINDS else store.TESTS_DIR
         wanted.add(f"{sect}/{store.slug(name)}.json")
     written = []
     for rel in sorted(wanted):

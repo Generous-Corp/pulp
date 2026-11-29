@@ -4218,6 +4218,8 @@ jobs:
           path: ${{ runner.temp }}/script-inputs-expected
           if-no-files-found: ignore
           retention-days: 7
+          # A rerun keeps the run id: replace the earlier attempt's files.
+          overwrite: true
 
       - name: Upload expected changed-surface families file (macos)
         # changed_surface_script_families.py --check writes the file --write
@@ -4232,6 +4234,8 @@ jobs:
           path: ${{ runner.temp }}/changed-surface-families-expected
           if-no-files-found: ignore
           retention-days: 7
+          # A rerun keeps the run id: replace the earlier attempt's files.
+          overwrite: true
 
       - name: Upload ctest logs and JUnit report
         # Full Testing/Temporary/ (LastTest.log, LastTestsFailed.log, …) as an

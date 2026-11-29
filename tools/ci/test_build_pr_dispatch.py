@@ -553,6 +553,8 @@ class TrustAndIsolationTest(unittest.TestCase):
                 self.assertEqual(self._condition(step), "failure() && matrix.key == 'macos'")
                 self.assertIs(step.get("continue-on-error"), True)
                 self.assertEqual(step["with"]["path"], "${{ runner.temp }}/" + name)
+                # A rerun attempt keeps the run id; its upload must replace the earlier one.
+                self.assertIs(step["with"].get("overwrite"), True)
                 source, var = cmake[name]
                 text = " ".join((ROOT / source).read_text(encoding="utf-8").split())
                 self.assertIn(f'"{var}=$ENV{{RUNNER_TEMP}}/{name}"', text)
