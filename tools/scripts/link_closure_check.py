@@ -242,6 +242,9 @@ class Graph:
         if padding is not None:
             graph.malformed.extend(padding.malformed)
         model_names = set(graph.edges)
+        # Same-named scoped imports get `name@hash` identities in the model; the
+        # bare native name is then already resolved by the consumer's own edge.
+        model_displays = {graph.display(n) for n in model_names}
         for name in list(graph.edges):
             recorded = (padding is not None and name in padding.edges
                         and name not in padding.opaque)
@@ -252,6 +255,8 @@ class Graph:
                     # codemodel node already holds other edges (a source path).
                     # Bare system libraries and flag words stay as the codemodel
                     # left them.
+                    if edge in model_displays and edge not in model_names:
+                        continue
                     if (edge in graph.edges or edge in padding.edges
                             or edge in padding.explicit
                             or edge in padding.archive_derived
@@ -273,7 +278,7 @@ class Graph:
             for name in padding.opaque:
                 # The codemodel sees directory-scoped imports; a placeholder only
                 # stays opaque for a name the codemodel has no entry for.
-                if name not in model_names:
+                if name not in model_names and name not in model_displays:
                     graph.opaque.add(name)
             for name, edges in padding.edges.items():
                 if name not in graph.edges or not graph.edges[name]:

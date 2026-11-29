@@ -453,6 +453,30 @@ class CodemodelWalk(unittest.TestCase):
         lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
         self.assertIn("helper_import", unresolved)
 
+    def test_same_named_scoped_imports_resolved_by_the_model_are_not_opaque(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build", {"app": [], "helper_import": []})
+            reply = build / ".cmake" / "api" / "v1" / "reply"
+            # A second sibling-directory import of the same name.
+            (reply / "target-helper_import2.json").write_text(json.dumps({
+                "name": "helper_import", "id": "helper_import::@def",
+                "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
+            app = json.loads((reply / "target-app.json").read_text())
+            app["linkLibraries"] = [{"id": "helper_import::@abc"}]
+            (reply / "target-app.json").write_text(json.dumps(app), encoding="utf-8")
+            model = json.loads((reply / "codemodel-v2-x.json").read_text())
+            model["configurations"][0]["targets"].append(
+                {"name": "helper_import", "id": "helper_import::@def",
+                 "jsonFile": "target-helper_import2.json"})
+            (reply / "codemodel-v2-x.json").write_text(json.dumps(model), encoding="utf-8")
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertNotIn("helper_import", graph.opaque)
+        unresolved: list[str] = []
+        lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
+        self.assertEqual(unresolved, [])
+
     def test_native_malformed_record_stays_inconclusive_beside_a_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
