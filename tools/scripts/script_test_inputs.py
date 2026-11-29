@@ -1243,7 +1243,10 @@ def base_test_names(root: Path, base: str | None) -> set[str]:
     return set(((doc or {}).get("tests") or {}).keys())
 
 
-def build_list(inventory: dict, root: Path, build_dir: Path | None = None) -> dict:
+def script_entries(inventory: dict, root: Path, build_dir: Path | None = None) -> dict:
+    """The `tests` section build_list writes: one record per script-driven
+    entry, without the compiled-entry scan (cheap enough for another
+    generator to compare the checked-in fragments against this configure)."""
     tests = {}
     excluded = outside_gate_profile(inventory, root)
     walker, tracked = Walker(root), tracked_paths(root)
@@ -1257,7 +1260,11 @@ def build_list(inventory: dict, root: Path, build_dir: Path | None = None) -> di
         rec = inputs_for(t, root, build_dir, walker=walker, tracked=tracked)
         if rec is not None:
             tests[name] = rec
-    doc = {"schema": SCHEMA, "tests": dict(sorted(tests.items()))}
+    return dict(sorted(tests.items()))
+
+
+def build_list(inventory: dict, root: Path, build_dir: Path | None = None) -> dict:
+    doc = {"schema": SCHEMA, "tests": script_entries(inventory, root, build_dir)}
     compiled = compiled_entries(root, build_dir)
     if compiled is not None:
         doc["executables"] = compiled
@@ -1468,6 +1475,11 @@ def compiled_entry_paths(rec: dict) -> set[str]:
             | set(rec.get("undeclared_sources") or []) | set(rec.get("inputs") or []))
 
 
+# Drift kinds whose fragment lives under executables/ (every other kind names a
+# script-driven test under tests/).
+COMPILED_DRIFT_KINDS = frozenset({"missing compiled entry", "stale compiled entry", "unscanned executable"})
+
+
 def emit_expected(current: dict, checked_in: dict, problems: list, out_dir: Path) -> list[str]:
     """Write the fragments a --write would change for the drifted entries in
     `problems` under `out_dir`; returns their store-relative paths. The text is
@@ -1475,7 +1487,7 @@ def emit_expected(current: dict, checked_in: dict, problems: list, out_dir: Path
     expected, have = store.split(current), store.split(checked_in)
     wanted = set()
     for kind, name, _ in problems:
-        sect = store.EXECUTABLES_DIR if "executable" in kind else store.TESTS_DIR
+        sect = store.EXECUTABLES_DIR if kind in COMPILED_DRIFT_KINDS else store.TESTS_DIR
         wanted.add(f"{sect}/{store.slug(name)}.json")
     written = []
     for rel in sorted(wanted):
@@ -1489,6 +1501,58 @@ def emit_expected(current: dict, checked_in: dict, problems: list, out_dir: Path
 
 def touched_by(changed: set[str], paths: set[str]) -> bool:
     return any(f == p or f.startswith(p.rstrip("/") + "/") for f in changed for p in paths)
+
+
+def drift_owned(kind: str, name: str, paths: set[str], current: dict, root: Path,
+                base: str | None, changed: set[str] | None) -> bool:
+    """Whether this change owns one drift problem (it blocks), or it is
+    another change's (advisory). Shared with the families check, which defers
+    its repair only while a fragment repair this change owns is pending."""
+    if changed is None:
+        return True
+    if kind == "missing from list":
+        entry = current["tests"][name].get("entry") or ""
+        baseline = base_test_names(root, base)
+        # A deletion from the committed inventory is globally unsafe when
+        # main still registered that test; do not hide it behind
+        # diff-scoping (a stale generated inventory can hide a live test).
+        if name in baseline:
+            return True
+        return bool(entry) and entry in changed
+    if kind == "unscanned executable":
+        return bool(paths & changed)
+    if kind == "missing compiled entry":
+        # Only the entry's own sources, not its declared inputs: a shared
+        # fixture directory must not make every new entry this change's.
+        rec = current["executables"][name]
+        return bool((compiled_entry_paths(rec) - set(rec.get("inputs") or [])) & changed)
+    return touched_by(changed, paths)
+
+
+# Blocking kinds a regenerated list cannot clear: they need a source, CMake or
+# review change, so applying fragments would leave the check red.
+SOURCE_FIX_KINDS = ("new undeclared data source", "NONE review", "stale NONE")
+
+
+def emit_refusal_reason(write_blockers: list[str], stale_note: str | None,
+                        blocking: list | None = None) -> str | None:
+    """Why --check must not emit the expected fragments, or None. They stand in
+    for a --write, so every --write precondition applies (a stale or
+    off-profile configure would revert newer entries), and a merge group's
+    advisory run never emits: an unrelated job failure would publish them. A
+    blocking problem only a source change fixes emits nothing either: the
+    fragments would be applied and the next head fail the same ratchet."""
+    needs_source = sorted({kind for kind, _, _ in blocking or [] if kind.startswith(SOURCE_FIX_KINDS)})
+    if needs_source:
+        return "a blocking problem needs a source or CMake change, not a regenerated list (" \
+            + ", ".join(needs_source) + ")"
+    if write_blockers:
+        return "this configure fails the --write preconditions (" + "; ".join(write_blockers) + ")"
+    if stale_note:
+        return "this build tree may be stale (" + stale_note.split("; ")[0] + ")"
+    if advisory_here():
+        return "a merge group's drift is advisory and leaves nothing to apply"
+    return None
 
 
 def advisory_here() -> bool:
@@ -1590,11 +1654,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--allow-delete", action="store_true",
                     help="let --write remove checked-in entries this configure does not produce "
                          "(only when their registration was really removed)")
-    ap.add_argument("--emit-expected", default=os.environ.get("PULP_SCRIPT_INPUTS_EMIT_DIR") or (
-        str(Path(os.environ["RUNNER_TEMP"]) / "script-inputs-expected") if os.environ.get("RUNNER_TEMP") else None),
+    ap.add_argument("--emit-expected", default=os.environ.get("PULP_SCRIPT_INPUTS_EMIT_DIR") or None,
                     metavar="DIR", help="with --check, write each blocking drifted entry's expected fragment "
                     "(the bytes --write would produce) under DIR, mirroring test/ctest_script_inputs/ "
-                    "(default: $RUNNER_TEMP/script-inputs-expected when set)")
+                    "(default: $PULP_SCRIPT_INPUTS_EMIT_DIR when set; never implied by RUNNER_TEMP)")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
@@ -1651,6 +1714,9 @@ def main(argv: list[str]) -> int:
         return 1
     current = build_list(inventory, root, build_dir)
     off_profile = outside_gate_profile_build(build_dir, inventory, root)
+    # What --write would refuse on. Expected fragments are a --write's output,
+    # so a configure --write refuses must never emit them either.
+    write_blockers = list(off_profile)
     # A stale configure blocks writes, but --check must still judge the
     # inventory against the current CTest evidence. Returning SKIP (77) here
     # would hide a real compiled-entry deletion from the required drift gate.
@@ -1724,25 +1790,7 @@ def main(argv: list[str]) -> int:
     # registration) can never be in a macOS-written list, and a shared
     # directory input must not turn that into a red on every unrelated PR.
     def owns(kind: str, name: str, paths: set[str]) -> bool:
-        if changed is None:
-            return True
-        if kind == "missing from list":
-            entry = current["tests"][name].get("entry") or ""
-            baseline = base_test_names(root, base)
-            # A deletion from the committed inventory is globally unsafe when
-            # main still registered that test; do not hide it behind
-            # diff-scoping (a stale generated inventory can hide a live test).
-            if name in baseline:
-                return True
-            return bool(entry) and entry in changed
-        if kind == "unscanned executable":
-            return bool(paths & changed)
-        if kind == "missing compiled entry":
-            # Only the entry's own sources, not its declared inputs: a shared
-            # fixture directory must not make every new entry this change's.
-            rec = current["executables"][name]
-            return bool((compiled_entry_paths(rec) - set(rec.get("inputs") or [])) & changed)
-        return touched_by(changed, paths)
+        return drift_owned(kind, name, paths, current, root, base, changed)
     blocking = [pr for pr in problems if owns(*pr)]
     advisory = [pr for pr in problems if pr not in blocking]
     # The undeclared-data ratchet: a source that reads the checkout without a
@@ -1808,10 +1856,12 @@ def main(argv: list[str]) -> int:
                   + ". Reconfigure first (`pulp build --clean`), then re-run --check; a --write from a\n"
                   "tree older than main silently reverts main's newer entries.")
         print(fix)
-        if a.emit_expected:
-            emitted = emit_expected(current, checked_in, [pr for pr in blocking
-                                                         if pr[0] != "new undeclared data source"],
-                                    Path(a.emit_expected))
+        emit_refusal = emit_refusal_reason(write_blockers, stale_note, blocking)
+        if a.emit_expected and emit_refusal:
+            print(f"script-test-inputs: no expected fragments written to {a.emit_expected}: "
+                  f"{emit_refusal}. Regenerate from a fresh gate-profile configure.")
+        elif a.emit_expected:
+            emitted = emit_expected(current, checked_in, blocking, Path(a.emit_expected))
             if emitted:
                 print(f"script-test-inputs: expected fragments for {len(emitted)} entr"
                       f"{'y' if len(emitted) == 1 else 'ies'} written to {a.emit_expected}. No-configure repair: "
