@@ -337,14 +337,14 @@ class PluginSettingsWindow {
         close();
     }
 
-    // Open it, or bring it forward when it is already open. False when the
-    // factory builds no settings editor or it does not attach.
     // Answers whether the main window is closing: settings never (re)open
     // then, whichever path (menu, queued reopen, test frame) asks.
     void set_main_closing(std::function<bool()> main_closing) {
         main_closing_ = std::move(main_closing);
     }
 
+    // Open it, or bring it forward when it is already open. False when the
+    // factory builds no settings editor or it does not attach.
     bool open() {
         if (opening_ || (main_closing_ && main_closing_()))
             return false;
@@ -410,11 +410,11 @@ class PluginSettingsWindow {
             style |= NSWindowStyleMaskResizable;
         const auto size =
             fit_session_to_screen(*session_, style, screen_visible_width_, screen_visible_height_);
-        const auto hints = session_->size_hints();
         if (main_closed()) {
             session_.reset();
             return false;
         }
+        const auto hints = session_->size_hints();
         window_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
