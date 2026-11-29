@@ -107,18 +107,23 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
 
 # A macro-0 consumer linked against this build's pulp-format-core (built with
 # Pulp's view layer) must fail to link on the marker that names the mismatch.
-# Built only by the test, since its link is meant to fail.
-add_executable(pulp-test-format-mode-mismatch-consumer EXCLUDE_FROM_ALL
-    "${_legacy_view_dir}/mode_mismatch_consumer.cpp")
-target_link_libraries(pulp-test-format-mode-mismatch-consumer PRIVATE pulp::format-core)
-target_compile_definitions(pulp-test-format-mode-mismatch-consumer PRIVATE PULP_FORMAT_LEGACY_VIEW=0)
-add_test(NAME format-core-mode-mismatch-link
-    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}"
-        --target pulp-test-format-mode-mismatch-consumer -j 1)
-set_tests_properties(format-core-mode-mismatch-link PROPERTIES
-    LABELS "format"
-    PASS_REGULAR_EXPRESSION "pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0"
-    PULP_SELECT_WITH_TARGETS "pulp-format-core")
+# Built only by the test, since its link is meant to fail. With the UI from
+# Vellum in tree, format-core is itself the macro-0 build, so there is no
+# mismatch to provoke and the test is not registered.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    add_executable(pulp-test-format-mode-mismatch-consumer EXCLUDE_FROM_ALL
+        "${_legacy_view_dir}/mode_mismatch_consumer.cpp")
+    target_link_libraries(pulp-test-format-mode-mismatch-consumer PRIVATE pulp::format-core)
+    target_compile_definitions(pulp-test-format-mode-mismatch-consumer PRIVATE
+        PULP_FORMAT_LEGACY_VIEW=0)
+    add_test(NAME format-core-mode-mismatch-link
+        COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}"
+            --target pulp-test-format-mode-mismatch-consumer -j 1)
+    set_tests_properties(format-core-mode-mismatch-link PROPERTIES
+        LABELS "format"
+        PASS_REGULAR_EXPRESSION "pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0"
+        PULP_SELECT_WITH_TARGETS "pulp-format-core")
+endif()
 
 if(TARGET pulp-view-core)
     add_library(pulp-test-format-core-poison-control OBJECT EXCLUDE_FROM_ALL
@@ -370,7 +375,10 @@ endif()
 
 # ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
 # two generations at mode 0 (a swap rebuilds the editor and never calls the
-# retired logic) and one at mode 1 (refused by the build fingerprint).
+# retired logic) and one at mode 1 (refused by the build fingerprint). With the
+# UI from Vellum in tree, format-core's interface sets mode 0 and its archive
+# has no mode-1 slots, so the mode-1 fixture cannot be built and its case is
+# compiled out of the test.
 if(NOT WIN32 AND TARGET pulp-format-core)
     function(_pulp_reload_editor_fixture target generation legacy_view)
         add_library(${target} MODULE "${CMAKE_SOURCE_DIR}/test/fixtures/reload_logic_editor.cpp")
@@ -385,7 +393,14 @@ if(NOT WIN32 AND TARGET pulp-format-core)
     endfunction()
     _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen1 1 0)
     _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen2 2 0)
-    _pulp_reload_editor_fixture(pulp-reload-logic-editor-legacy 1 1)
+    set(_reload_editor_fixtures pulp-reload-logic-editor-gen1 pulp-reload-logic-editor-gen2)
+    set(_reload_editor_legacy_definition "")
+    if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+        _pulp_reload_editor_fixture(pulp-reload-logic-editor-legacy 1 1)
+        list(APPEND _reload_editor_fixtures pulp-reload-logic-editor-legacy)
+        set(_reload_editor_legacy_definition
+            RELOAD_EDITOR_LEGACY_MODE="$<TARGET_FILE:pulp-reload-logic-editor-legacy>")
+    endif()
 
     add_executable(pulp-test-reloadable-editor-shell
         "${CMAKE_SOURCE_DIR}/test/test_reloadable_editor_shell.cpp"
@@ -401,13 +416,12 @@ if(NOT WIN32 AND TARGET pulp-format-core)
         PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1
         RELOAD_EDITOR_GEN1="$<TARGET_FILE:pulp-reload-logic-editor-gen1>"
         RELOAD_EDITOR_GEN2="$<TARGET_FILE:pulp-reload-logic-editor-gen2>"
-        RELOAD_EDITOR_LEGACY_MODE="$<TARGET_FILE:pulp-reload-logic-editor-legacy>"
+        ${_reload_editor_legacy_definition}
         # In the build tree: macOS dyld refuses an unsigned image from a
         # world-writable temp directory.
         RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
     target_compile_options(pulp-test-reloadable-editor-shell PRIVATE -include "${_legacy_view_poison}")
-    add_dependencies(pulp-test-reloadable-editor-shell
-        pulp-reload-logic-editor-gen1 pulp-reload-logic-editor-gen2 pulp-reload-logic-editor-legacy)
+    add_dependencies(pulp-test-reloadable-editor-shell ${_reload_editor_fixtures})
     catch_discover_tests(pulp-test-reloadable-editor-shell PROPERTIES LABELS "format;reload")
 
     # The shell's public header is an interface: the reload stack it is built
@@ -419,3 +433,16 @@ if(NOT WIN32 AND TARGET pulp-format-core)
         FORBID "reload/(reloadable_shell_core|processor_hotswap_slot|reload_controller|reload_library|reload_transaction)\\.hpp"
         MAX_LINES 85000 LABELS "format;reload;header-weight")
 endif()
+
+# A target that defines one PULP_FORMAT_LEGACY_VIEW value while linking a
+# format target whose interface sets the other compiles in whichever -D comes
+# last. Every target in this directory is checked once it is fully configured.
+include("${_legacy_view_dir}/legacy_view_define_check.cmake")
+cmake_language(DEFER DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    CALL pulp_legacy_view_check_definitions pulp-format-core "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME format-legacy-view-define-conflicts
+    COMMAND ${CMAKE_COMMAND}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/format-legacy-view-define-check
+        -P "${_legacy_view_dir}/check_define_conflicts.cmake")
+set_tests_properties(format-legacy-view-define-conflicts PROPERTIES
+    LABELS "format;cmake" TIMEOUT 120)

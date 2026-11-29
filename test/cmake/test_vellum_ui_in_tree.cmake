@@ -416,6 +416,8 @@ elseif(SCENARIO STREQUAL "real")
     #   - With no editor keyword, the CLAP module builds view-free: no
     #     PULP_CLAP_GUI, so its PulpClapPlugin layout matches the adapter
     #     pulp-format-view serves in the mode, which has no GUI extension.
+    #     The probe is the editor-less gain fixture with its own clap_entry.cpp,
+    #     so the module links, and it must export clap_entry.
     #     The same configure builds a program that links pulp::format-view
     #     alone and calls the CLAP adapter and the Vellum editor adapter, so
     #     each of those links of pulp-format-view is proved.
@@ -423,6 +425,7 @@ elseif(SCENARIO STREQUAL "real")
     #     that compile a CLAP entry with PULP_CLAP_GUI, is refused at
     #     configure time.
     set(_probe_src "${FIXTURE_DIR}/real-probe-src")
+    set(_probe_fixture "${PULP_SOURCE_DIR}/test/fixtures/no_editor_link_floor")
     file(REMOVE_RECURSE "${_probe_src}" "${FIXTURE_DIR}/real-probe")
     file(WRITE "${_probe_src}/ui.js" "// stand-in scripted UI\n")
     file(WRITE "${_probe_src}/format_view_links.cpp"
@@ -437,7 +440,11 @@ elseif(SCENARIO STREQUAL "real")
         "}\n")
     file(WRITE "${_probe_src}/probe.cmake"
         "string(REPLACE \"=\" \";\" _keyword \"\${PULP_IN_TREE_PROBE_KEYWORD}\")\n"
-        "pulp_add_plugin(InTreeProbe BUNDLE_ID dev.pulp.in-tree-probe FORMATS CLAP \${_keyword})\n"
+        "set(PULP_PLUGIN_ENTRY_DIR \"${_probe_fixture}\")\n"
+        "pulp_add_plugin(InTreeProbe BUNDLE_ID dev.pulp.in-tree-probe FORMATS CLAP\n"
+        "    PLUGIN_NAME InTreeProbe\n"
+        "    SOURCES \"${_probe_fixture}/no_editor_gain.hpp\"\n"
+        "    PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain \${_keyword})\n"
         "get_target_property(_definitions InTreeProbe_CLAP COMPILE_DEFINITIONS)\n"
         "message(STATUS \"in-tree probe: CLAP definitions=[\${_definitions}]\")\n"
         "add_executable(pulp-in-tree-format-view-links \"${_probe_src}/format_view_links.cpp\")\n"
@@ -471,6 +478,27 @@ elseif(SCENARIO STREQUAL "real")
         message(FATAL_ERROR "real: a program linking pulp::format-view alone cannot reach the CLAP "
             "adapter and the Vellum editor adapter in the mode:\n${_out}${_err}")
     endif()
+    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-probe/CLAP")
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-probe" --target InTreeProbe_CLAP
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: a CLAP plug-in with no editor keyword did not build in the mode:\n${_out}${_err}")
+    endif()
+    if(APPLE)
+        set(_clap_binary "${FIXTURE_DIR}/real-probe/CLAP/InTreeProbe.clap/Contents/MacOS/InTreeProbe")
+    else()
+        set(_clap_binary "${FIXTURE_DIR}/real-probe/CLAP/InTreeProbe.clap")
+    endif()
+    if(NOT EXISTS "${_clap_binary}")
+        message(FATAL_ERROR "real: the CLAP probe built but ${_clap_binary} is missing")
+    endif()
+    execute_process(COMMAND "${_nm}" -g "${_clap_binary}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _clap_symbols ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: nm failed on ${_clap_binary}:\n${_err}")
+    endif()
+    _expect("${_clap_symbols}" " [DST] _?clap_entry\n" "clap_entry exported by the CLAP probe")
     foreach(_keyword IN ITEMS NATIVE_UI GPU_UI FULL_EDITOR LITE_EDITOR "UI_SCRIPT=${_probe_src}/ui.js")
         execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
                 -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
