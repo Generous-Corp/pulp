@@ -110,6 +110,9 @@ class Graph:
         self.archive_derived: set[str] = set()
         self.path_derived: set[str] = set()
         self.opaque: set[str] = set()
+        # True once a record carries the writer's resolved-target list (field 6):
+        # a bare word it did not list is a system library, not a missing target.
+        self.has_refs = False
         self.display_names: dict[str, str] = {}
 
     @classmethod
@@ -125,6 +128,7 @@ class Graph:
             name = canonical(fields[0].strip())
             graph.display_names[name] = name
             if len(fields) >= 6:
+                graph.has_refs = True
                 # The writer lists the words CMake resolved to a target.
                 graph.explicit.update(canonical(w) for w in re.split(r"[;\s]+", fields[5]) if w)
             graph.types[name] = fields[1].strip()
@@ -317,6 +321,7 @@ def find_paths(graph: Graph, root: str, forbidden: list[str],
                       and (TARGET_SHAPED_RE.match(graph.display(target))
                            or target in graph.explicit
                            or ((current, target) in graph.link_edges
+                               and not graph.has_refs
                                and target not in graph.archive_derived
                                and target not in graph.path_derived
                                and looks_like_unresolved_target(target)))):

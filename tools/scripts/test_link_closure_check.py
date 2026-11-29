@@ -274,6 +274,13 @@ class ClosureWalk(unittest.TestCase):
         code, _, _ = self.run_check(records, ["pulp-root"], ["pulp-view*"])
         self.assertEqual(code, 0)
 
+    def test_bare_system_library_is_not_unresolved_when_writer_lists_refs(self) -> None:
+        # bsm (macOS) and advapi32 (Windows) are not in SYSTEM_LINK_NAMES; the
+        # writer's refs field lists only real targets, so they are not targets.
+        text = graph_text({"pulp-root": ("bsm;advapi32", "", "", "")})
+        code, err = self.run_raw(text, ["pulp-root"])
+        self.assertEqual(code, 0, err)
+
     def test_malformed_allow_is_inconclusive(self) -> None:
         code, _, _ = self.run_check({"pulp-a": ("", "")}, ["pulp-a"], ["pulp-view*"],
                                     allow=["nonsense"])
