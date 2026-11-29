@@ -27,6 +27,8 @@ pulp_add_test_suite(pulp-test-sysex-accumulator GROUP pulp-test-group-dsp-rt-mid
     SOURCES test_sysex_accumulator.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::midi)
 
+pulp_add_test_suite(pulp-test-sysex-dump GROUP pulp-test-group-dsp-rt-midi
+    LIBRARIES pulp::midi)
 pulp_add_test_suite(pulp-test-ump-sysex7-reassembler GROUP pulp-test-group-dsp-rt-midi
     SOURCES test_ump_sysex7_reassembler.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::midi)

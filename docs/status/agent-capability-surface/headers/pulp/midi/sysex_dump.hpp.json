@@ -1,0 +1,11 @@
+{
+  "domain": "midi",
+  "source": "core/midi/include/pulp/midi/sysex_dump.hpp",
+  "fingerprint": "sha256:c2992e40c9b763e2a0d05fe7b6a004a205895f73ea8e525a9fc6955740348a0c",
+  "include": "pulp/midi/sysex_dump.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "midi.sysex-dump-inspection"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}

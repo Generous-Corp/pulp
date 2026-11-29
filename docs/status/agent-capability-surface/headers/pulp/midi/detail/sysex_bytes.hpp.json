@@ -1,0 +1,9 @@
+{
+  "domain": "midi",
+  "source": "core/midi/include/pulp/midi/detail/sysex_bytes.hpp",
+  "fingerprint": "sha256:c5ac9bac2d06f3faebb8d422dfe71eb95cf0b8319f10fa0b55bbdf3bf3afb0cd",
+  "include": "pulp/midi/detail/sysex_bytes.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection."
+}
