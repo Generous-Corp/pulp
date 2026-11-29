@@ -9,6 +9,51 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12420"></a>
+## [1.242.0] - 2026-11-29
+
+- release/version bump ([#13068](https://github.com/Generous-Corp/pulp/pull/13068))
+- lane/w inspect overlay selection ([#12962](https://github.com/Generous-Corp/pulp/pull/12962))
+- feature/adapters ui free vst3 clap ([#13061](https://github.com/Generous-Corp/pulp/pull/13061))
+- feature/vellum audio materialization d3 ([#13060](https://github.com/Generous-Corp/pulp/pull/13060))
+
+<a id="v12410"></a>
+## [1.241.0] - 2026-11-28
+
+- release/version bump ([#13062](https://github.com/Generous-Corp/pulp/pull/13062))
+- feature/c4a ui from vellum in tree ([#13003](https://github.com/Generous-Corp/pulp/pull/13003))
+- feature/vellum components d4 preset browser ([#12949](https://github.com/Generous-Corp/pulp/pull/12949))
+- feature/legacy platform hosts guard ([#12884](https://github.com/Generous-Corp/pulp/pull/12884))
+- lane/w codex c4a inventory ([#12988](https://github.com/Generous-Corp/pulp/pull/12988))
+
+<a id="v12400"></a>
+## [1.240.0] - 2026-11-28
+
+- release/version bump ([#13058](https://github.com/Generous-Corp/pulp/pull/13058))
+
+<a id="v12390"></a>
+## [1.239.0] - 2026-11-28
+
+- release/version bump ([#13056](https://github.com/Generous-Corp/pulp/pull/13056))
+- fix/design tool palette save path ([#13036](https://github.com/Generous-Corp/pulp/pull/13036))
+- lane/w cutover inspect tabs ([#13047](https://github.com/Generous-Corp/pulp/pull/13047))
+- feature/examples build matrix ([#13044](https://github.com/Generous-Corp/pulp/pull/13044))
+
+<a id="v12380"></a>
+## [1.238.0] - 2026-11-28
+
+- release/version bump ([#13054](https://github.com/Generous-Corp/pulp/pull/13054))
+- lane/w cutover inspect geometry ([#12930](https://github.com/Generous-Corp/pulp/pull/12930))
+- feature/c4a editor bridge home ([#13001](https://github.com/Generous-Corp/pulp/pull/13001))
+- feature/vellum renderer3d suite loading ([#13048](https://github.com/Generous-Corp/pulp/pull/13048))
+
+<a id="v12370"></a>
+## [1.237.0] - 2026-11-28
+
+- release/version bump ([#13052](https://github.com/Generous-Corp/pulp/pull/13052))
+- feature/g6 vellum scripted editor parity ([#12886](https://github.com/Generous-Corp/pulp/pull/12886))
+- fix/contract keys after native pass ([#12898](https://github.com/Generous-Corp/pulp/pull/12898))
+
 <a id="v12360"></a>
 ## [1.236.0] - 2026-11-28
 
@@ -13966,6 +14011,12 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.242.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.242.0
+[1.241.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.241.0
+[1.240.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.240.0
+[1.239.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.239.0
+[1.238.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.238.0
+[1.237.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.237.0
 [1.236.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.236.0
 [1.235.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.235.0
 [1.234.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.234.0

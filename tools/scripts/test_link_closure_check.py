@@ -322,6 +322,19 @@ class ClosureWalk(unittest.TestCase):
         code, _, _ = self.run_check(records, ["pulp-root"], ["pulp-view*"])
         self.assertEqual(code, 0)
 
+    def test_bare_system_library_is_not_unresolved_when_writer_lists_refs(self) -> None:
+        # bsm (macOS) and advapi32 (Windows) are not in SYSTEM_LINK_NAMES; the
+        # writer's refs field lists only real targets, so they are not targets.
+        text = graph_text({"pulp-root": ("bsm;advapi32", "", "", "")})
+        code, err = self.run_raw(text, ["pulp-root"])
+        self.assertEqual(code, 0, err)
+
+    def test_codemodel_path_keeps_malformed_writer_records_inconclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build = CodemodelWalk().write_model(Path(tmp) / "build", {"app": []})
+            graph = lcc.Graph.from_codemodel(build, "truncated-record\n")
+        self.assertTrue(graph.malformed)
+
     def test_malformed_allow_is_inconclusive(self) -> None:
         code, _, _ = self.run_check({"pulp-a": ("", "")}, ["pulp-a"], ["pulp-view*"],
                                     allow=["nonsense"])
@@ -362,6 +375,24 @@ class CodemodelWalk(unittest.TestCase):
             build = self.write_model(Path(tmp) / "build", targets)
             graph = lcc.Graph.from_codemodel(build)
             self.assertEqual(lcc.find_paths(graph, "app", ["pulp-canvas"], set()), [])
+
+    def test_flattened_dependencies_do_not_bypass_allowed_edge(self) -> None:
+        # CMake flattens the static-link closure (and add_dependencies) into
+        # `dependencies`, so app lists pulp-fmt-view directly. The writer's
+        # record says app links only fmt, and fmt -> pulp-fmt-view is allowed.
+        targets = {"app": ["fmt", "pulp-fmt-view"], "fmt": ["pulp-fmt-view"],
+                   "pulp-fmt-view": []}
+        tsv = ("app\tSTATIC_LIBRARY\t\tfmt\t\tfmt\n"
+               "fmt\tSTATIC_LIBRARY\t\tpulp-fmt-view\t\tpulp-fmt-view\n"
+               "pulp-fmt-view\tSTATIC_LIBRARY\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build", targets)
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            allowed = {("fmt", "pulp-fmt-view")}
+            self.assertEqual(
+                lcc.find_paths(graph, "app", ["pulp-fmt-view"], allowed), [])
+            self.assertEqual(
+                len(lcc.find_paths(graph, "app", ["pulp-fmt-view"], set())), 1)
 
 
 if __name__ == "__main__":

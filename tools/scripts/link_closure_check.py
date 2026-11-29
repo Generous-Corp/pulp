@@ -110,6 +110,9 @@ class Graph:
         self.archive_derived: set[str] = set()
         self.path_derived: set[str] = set()
         self.opaque: set[str] = set()
+        # True once a record carries the writer's resolved-target list (field 6):
+        # a bare word it did not list is a system library, not a missing target.
+        self.has_refs = False
         self.display_names: dict[str, str] = {}
 
     @classmethod
@@ -125,6 +128,7 @@ class Graph:
             name = canonical(fields[0].strip())
             graph.display_names[name] = name
             if len(fields) >= 6:
+                graph.has_refs = True
                 # The writer lists the words CMake resolved to a target.
                 graph.explicit.update(canonical(w) for w in re.split(r"[;\s]+", fields[5]) if w)
             graph.types[name] = fields[1].strip()
@@ -187,6 +191,7 @@ class Graph:
                 identity = f"{display}@{suffix}"
             names[entry["id"]] = identity
         graph = cls()
+        flat_dependencies: dict[str, list[str]] = {}
         for entry in entries:
             target_path = reply_dir / entry["jsonFile"]
             target = json.loads(target_path.read_text(encoding="utf-8"))
@@ -210,8 +215,11 @@ class Graph:
                         if dependency_id:
                             graph.explicit.add(target_name)
                             graph.link_edges.add((name, target_name))
-            # File API `dependencies` carries CMake's own resolved target links
-            # (the standard field; the keys above are not in the File API).
+            # File API `dependencies` is CMake's flattened target-level
+            # dependency set: it includes add_dependencies() ordering and the
+            # transitive static-link closure, so it cannot honour an --allow
+            # edge. Keep it apart; it only stands in for targets the writer
+            # has no link record for (see below).
             for dependency in target.get("dependencies", []):
                 dependency_id = dependency.get("id")
                 if not dependency_id:
@@ -219,18 +227,37 @@ class Graph:
                 dependency_name = names.get(dependency_id)
                 if dependency_name is None:
                     dependency_name = canonical(dependency_id.split("::@", 1)[0])
-                if dependency_name != name and dependency_name not in graph.edges[name]:
-                    graph.edges[name].append(dependency_name)
-                graph.explicit.add(dependency_name)
-                graph.link_edges.add((name, dependency_name))
+                if dependency_name != name:
+                    flat_dependencies.setdefault(name, []).append(dependency_name)
             for source in target.get("sources", []):
                 source_name = source.get("path")
                 if source_name:
                     graph.edges[name].append(canonical(source_name))
-        # Preserve the fixture's padding records and any older writer-only
-        # records while preferring codemodel edges for targets it describes.
-        if padding_text:
-            padding = cls.parse(padding_text)
+        # The writer's per-target link records are authoritative where they
+        # exist: they keep PRIVATE/INTERFACE edges distinct, so an allowed edge
+        # still cuts the walk. The codemodel adds targets the writer cannot see
+        # (directory-scoped imports), and its flattened `dependencies` are used
+        # only for targets without a writer record.
+        padding = cls.parse(padding_text) if padding_text else None
+        if padding is not None:
+            graph.malformed.extend(padding.malformed)
+        for name in list(graph.edges):
+            recorded = (padding is not None and name in padding.edges
+                        and name not in padding.opaque)
+            if recorded:
+                for edge in padding.edges[name]:
+                    # Only edges to targets: bare system libraries and flag
+                    # words stay as the codemodel left them.
+                    if (edge in graph.edges or edge in padding.edges) \
+                            and edge not in graph.edges[name]:
+                        graph.edges[name].append(edge)
+            else:
+                for dependency_name in flat_dependencies.get(name, []):
+                    if dependency_name not in graph.edges[name]:
+                        graph.edges[name].append(dependency_name)
+                    graph.explicit.add(dependency_name)
+                    graph.link_edges.add((name, dependency_name))
+        if padding is not None:
             for name, edges in padding.edges.items():
                 if name not in graph.edges or not graph.edges[name]:
                     graph.edges[name] = edges
@@ -296,6 +323,7 @@ def find_paths(graph: Graph, root: str, forbidden: list[str],
                       and (TARGET_SHAPED_RE.match(graph.display(target))
                            or target in graph.explicit
                            or ((current, target) in graph.link_edges
+                               and not (graph.has_refs and not graph.opaque)
                                and target not in graph.archive_derived
                                and target not in graph.path_derived
                                and looks_like_unresolved_target(target)))):
