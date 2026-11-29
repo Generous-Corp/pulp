@@ -422,7 +422,7 @@ class CodemodelWalk(unittest.TestCase):
     def write_model_with_sources(self, root: Path, name: str, deps: list[str]) -> Path:
         build = self.write_model(root, {n: [] for n in [name] + deps})
         reply = build / ".cmake" / "api" / "v1" / "reply"
-        target = json.loads((reply / f"target-{name}.json").read_text())
+        target = json.loads((reply / f"target-{name}.json").read_text(encoding="utf-8"))
         target["sources"] = [{"path": "src/root.cpp"}]
         (reply / f"target-{name}.json").write_text(json.dumps(target), encoding="utf-8")
         return build
@@ -463,10 +463,10 @@ class CodemodelWalk(unittest.TestCase):
             (reply / "target-helper_import2.json").write_text(json.dumps({
                 "name": "helper_import", "id": "helper_import::@def",
                 "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
-            app = json.loads((reply / "target-app.json").read_text())
+            app = json.loads((reply / "target-app.json").read_text(encoding="utf-8"))
             app["linkLibraries"] = [{"id": "helper_import::@abc"}]
             (reply / "target-app.json").write_text(json.dumps(app), encoding="utf-8")
-            model = json.loads((reply / "codemodel-v2-x.json").read_text())
+            model = json.loads((reply / "codemodel-v2-x.json").read_text(encoding="utf-8"))
             model["configurations"][0]["targets"].append(
                 {"name": "helper_import", "id": "helper_import::@def",
                  "jsonFile": "target-helper_import2.json"})
@@ -489,7 +489,7 @@ class CodemodelWalk(unittest.TestCase):
             (reply / "target-helper_import2.json").write_text(json.dumps({
                 "name": "helper_import", "id": "helper_import::@def",
                 "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
-            model = json.loads((reply / "codemodel-v2-x.json").read_text())
+            model = json.loads((reply / "codemodel-v2-x.json").read_text(encoding="utf-8"))
             model["configurations"][0]["targets"].append(
                 {"name": "helper_import", "id": "helper_import::@def",
                  "jsonFile": "target-helper_import2.json"})
@@ -509,10 +509,10 @@ class CodemodelWalk(unittest.TestCase):
             (reply / "target-helper_import2.json").write_text(json.dumps({
                 "name": "helper_import", "id": "helper_import::@def",
                 "type": "INTERFACE_LIBRARY"}), encoding="utf-8")
-            app = json.loads((reply / "target-app.json").read_text())
+            app = json.loads((reply / "target-app.json").read_text(encoding="utf-8"))
             app["linkLibraries"] = [{"id": "helper_import::@abc"}]
             (reply / "target-app.json").write_text(json.dumps(app), encoding="utf-8")
-            model = json.loads((reply / "codemodel-v2-x.json").read_text())
+            model = json.loads((reply / "codemodel-v2-x.json").read_text(encoding="utf-8"))
             model["configurations"][0]["targets"].append(
                 {"name": "helper_import", "id": "helper_import::@def",
                  "jsonFile": "target-helper_import2.json"})
