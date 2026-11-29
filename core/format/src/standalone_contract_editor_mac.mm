@@ -399,6 +399,11 @@ class PluginSettingsWindow {
             runtime::log_error("Standalone: the editor factory built no settings editor");
             return false;
         }
+        // The factory can quit the app: then the editor is never attached.
+        if (main_closing_ && main_closing_()) {
+            session_.reset();
+            return false;
+        }
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
         if (session_->resizable())
             style |= NSWindowStyleMaskResizable;
