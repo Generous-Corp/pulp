@@ -265,8 +265,7 @@ elseif(SCENARIO STREQUAL "real")
     # module's scan reports them ("<target> -> <name>"). Each leaves this list
     # when it is ported; the test then fails until the entry is removed, so the
     # list cannot go stale, and any entry not listed fails it.
-    set(_unported
-        "pulp-inspect-telemetry -> pulp::view-core")
+    set(_unported)
     set(_generator)
     find_program(_ninja ninja)
     if(_ninja)
@@ -365,8 +364,8 @@ elseif(SCENARIO STREQUAL "real")
     list(LENGTH _unported _unported_count)
     message(STATUS "real: six names served from Vellum, ${_skip_count} directories left out, ${_unported_count} consumers still to port")
 
-    # Build: the same profile with the inspector off, which leaves out every
-    # consumer still listed above, must configure and generate cleanly, and
+    # Build: the same profile with the inspector off must configure and
+    # generate cleanly, and
     # pulp-format-core, pulp-format-view and the Vellum editor adapter that
     # serves the view half must build. format-core must be the UI-free one:
     # its archive holds the reserved create_view slot and the mode marker,
