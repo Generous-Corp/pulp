@@ -132,19 +132,19 @@ def pull_requests_for_branch(repo: str, branch: str) -> list[dict]:
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
-def branch_matches(repo: str, branch: str) -> bool:
-    """True only if the branch is one commit on main touching only FILES, with the working-tree bytes."""
+def branch_matches(repo: str, branch: str) -> str:
+    """The branch's head sha if it is one commit on main touching only FILES with the working-tree bytes, else ""."""
     cmp = json.loads(run("gh", "api", f"repos/{repo}/compare/main...{branch}") or "{}")
     names = [f.get("filename") for f in cmp.get("files", [])]
     commits = cmp.get("commits") or []
     if cmp.get("ahead_by") != 1 or len(commits) != 1 or not commits[0].get("sha") or not names or len(names) > len(FILES) or not set(names) <= set(FILES):
-        return False
+        return ""
     for path in FILES:
         remote = run("gh", "api", "-H", "Accept: application/vnd.github.raw",
                      f"repos/{repo}/contents/{path}?ref={commits[0]['sha']}", check=False)
         if remote != Path(path).read_text(encoding="utf-8"):
-            return False
-    return True
+            return ""
+    return commits[0]["sha"]
 
 
 def open_pull_requests(repo: str) -> list[dict]:
@@ -188,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     if lock["vellum"]["tag"] != args.tag:
         print(f"working tree pins {lock['vellum']['tag']}, not {args.tag}; run the updater first", file=sys.stderr)
         return 1
+    expected = ""
     if decision["push"]:
         run("git", "switch", "-c", branch)
         run("git", "add", "--", *FILES)
@@ -198,15 +199,27 @@ def main(argv: list[str] | None = None) -> int:
         run("git", "push", f"https://github.com/{args.repo}.git", f"{branch}:{branch}",
             env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
                  "GIT_CONFIG_VALUE_0": header})
-    elif not branch_matches(args.repo, branch):
-        print(f"{branch} exists but is not exactly the verified bump commit; leaving it for a human",
-              file=sys.stderr)
-        return 1
+        expected = run("git", "rev-parse", "HEAD").strip()
+    else:
+        expected = branch_matches(args.repo, branch)
+        if not expected:
+            print(f"{branch} exists but is not exactly the verified bump commit; leaving it for a human",
+                  file=sys.stderr)
+            return 1
     created = run("gh", "pr", "create", "--repo", args.repo, "--base", "main", "--head", branch,
                   "--title", title, "--body", body(args.tag, lock)).strip()
+    opened = created.rstrip("/").rsplit("/", 1)[-1]
+    actual = run("gh", "api", f"repos/{args.repo}/pulls/{opened}", "--jq", ".head.sha").strip()
+    if not opened.isdigit() or actual != expected:
+        # The branch moved after it was verified: the PR must not stand on the verification claim.
+        if opened.isdigit():
+            run("gh", "pr", "close", opened, "--repo", args.repo,
+                "--comment", f"Closed: the branch head {actual or '?'} is not the verified commit {expected}.")
+        print(f"{branch} moved after verification; closed {created}", file=sys.stderr)
+        return 1
     for number in decision["supersede"]:
         run("gh", "pr", "close", str(number), "--repo", args.repo,
-            "--comment", f"Superseded by the Vellum {args.tag} pin bump: {created or branch}")
+            "--comment", f"Superseded by the Vellum {args.tag} pin bump: {created}")
     return 0
 
 

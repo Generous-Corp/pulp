@@ -104,14 +104,22 @@ class MainTests(unittest.TestCase):
                        "gpu_runtime_digest": "c" * 64}, "render_toolchain": {"lock_digest": "d" * 64}}
 
     def run_main(self, open_prs: list[dict], for_branch: list[dict], *, dry: bool = False,
-                 branch_exists: bool = False, matches: bool = True) -> tuple[list[tuple], int]:
+                 branch_exists: bool = False, matches: str = "a" * 40,
+                 head_sha: str = "a" * 40) -> tuple[list[tuple], int]:
         import json, os, tempfile
         calls: list[tuple] = []
         self.envs: list = []
+        self.head_sha = head_sha
 
         def fake_run(*a, **k):
             calls.append(a)
             self.envs.append(k.get("env"))
+            if a[:2] == ("git", "rev-parse"):
+                return "a" * 40 + "\n"
+            if a[:3] == ("gh", "pr", "create"):
+                return "https://github.com/o/r/pull/77\n"
+            if a[:2] == ("gh", "api") and "/pulls/77" in a[2]:
+                return self.head_sha + "\n"
             return ""
 
         old = os.getcwd()
@@ -142,8 +150,8 @@ class MainTests(unittest.TestCase):
             return rest[0]
 
         verbs = [verb(c) for c in calls]
-        self.assertEqual(verbs, ["switch", "add", "commit", "push", "pr", "pr"])
-        self.assertEqual([c[2] for c in calls if c[0] == "gh"], ["create", "close"])
+        self.assertEqual(verbs, ["switch", "add", "commit", "push", "rev-parse", "pr", "api", "pr"])
+        self.assertEqual([c[2] for c in calls if c[0] == "gh"], ["create", "repos/o/r/pulls/77", "close"])
         commit = " ".join(calls[2])
         self.assertIn("user.name=pulp-bot", commit)
         self.assertIn("Skill-Update: skip skill=packages", commit)
@@ -183,8 +191,14 @@ class MainTests(unittest.TestCase):
         self.assertEqual([c[:3] for c in calls if c[0] == "gh" and c[1] == "pr"], [("gh", "pr", "create")])
         self.assertFalse([c for c in calls if c[0] == "git"], "no git write when the branch is already pushed")
 
+    def test_a_pr_whose_head_is_not_the_verified_commit_is_closed_and_supersedes_nothing(self) -> None:
+        calls, rc = self.run_main([pr(5, bump.branch_for("v1.2.3"))], [], head_sha="b" * 40)
+        self.assertEqual(rc, 1)
+        closed = [c for c in calls if c[:3] == ("gh", "pr", "close")]
+        self.assertEqual([c[3] for c in closed], ["77"], "only the unverified PR is closed, not the older bump")
+
     def test_an_existing_branch_that_pins_another_tag_is_left_alone(self) -> None:
-        calls, rc = self.run_main([], [], branch_exists=True, matches=False)
+        calls, rc = self.run_main([], [], branch_exists=True, matches="")
         self.assertEqual(rc, 1)
         self.assertFalse([c for c in calls if c[:3] == ("gh", "pr", "create")])
 
@@ -215,7 +229,7 @@ class PlanBranchTests(unittest.TestCase):
                 os.chdir(d)
                 try:
                     with unittest.mock.patch.object(bump, "run", fake):
-                        return bump.branch_matches("o/r", BRANCH)
+                        return bool(bump.branch_matches("o/r", BRANCH))
                 finally:
                     os.chdir(old)
 
