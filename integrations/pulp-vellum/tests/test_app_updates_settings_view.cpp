@@ -3,7 +3,7 @@
 // against the same fake AppUpdateService.
 
 #include <pulp/vellum/app_updates_settings_view.hpp>
-#include <pulp/vellum/view_editor.hpp>
+#include <pulp/vellum/editor_idle.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 

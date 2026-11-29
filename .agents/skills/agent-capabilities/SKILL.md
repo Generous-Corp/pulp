@@ -1666,7 +1666,11 @@ the bypass trailer by reflex:
   still goes into `release_product_matrix.json` in the same change:
   `test_installed_sdk_archives_match_release_matrix` compares
   `PULP_SDK_TARGETS` minus INTERFACE targets against that list, so an INTERFACE
-  target needs no stem and a STATIC one does.
+  target needs no stem and a STATIC one does. `pulp-gpu-compute` is the same
+  case: an INTERFACE target over `pulp-gpu-device` that carries the provider
+  requirements `pulp-render` exports, so compute and diagnostics consumers link
+  it instead of the 2D renderer. It is in `PULP_SDK_TARGETS`, because an
+  exported target that links it needs it in the export set.
 
 - **Removing a non-header runtime artifact** — dropping an
   `install(IMPORTED_RUNTIME_ARTIFACTS …)` block, such as the retired Vellum
@@ -1695,9 +1699,17 @@ the bypass trailer by reflex:
   `Pulp::view|canvas|render|design-import|view-audio|view-tooling` as INTERFACE IMPORTED
   targets over Vellum's mirror targets (`view-audio` over `Pulp::vellum-audio`,
   `view-tooling` over `Pulp::vellum`, the view-free `Pulp::editor-bridge`
-  (EditorBridge's dispatch core) and the view layer's inspector and screenshot
-  surfaces), only in an SDK configured with
-  `PULP_SDK_UI_FROM_VELLUM` (off until Pulp's UI libraries are removed). Never
+  (EditorBridge's dispatch core, built from `core/editor_bridge` so it survives
+  without `core/view`; its header installs as `pulp/view/editor_bridge.hpp`
+  through the `editor_bridge` header subsystem) and the view layer's inspector
+  and screenshot surfaces), only in an SDK configured with
+  `PULP_SDK_UI_FROM_VELLUM` (off until Pulp's UI libraries are removed).
+  `PULP_UI_FROM_VELLUM_IN_TREE` reuses the same mapping inside the source tree
+  (`PulpVellumUiInTree.cmake`), where the package names are aliases of in-tree
+  targets: GPU-owner marks go on an alias's real target, and the install rules
+  drop the skipped directories' targets and headers. The installed `PulpConfig`
+  still records `PULP_SDK_UI_FROM_VELLUM` OFF, so installing such a tree does not
+  yet produce a Vellum-mode SDK. Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
   lacks `Pulp::render` or `Pulp::design-import` while still shipping Pulp's own
   view. It installs no header and adds no archive, so no covered root

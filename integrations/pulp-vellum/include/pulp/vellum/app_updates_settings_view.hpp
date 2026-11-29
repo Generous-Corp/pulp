@@ -22,7 +22,7 @@
 /// itself also hides its controls when the service disappears. Main thread.
 
 #include <pulp/format/app_updates.hpp>
-#include <pulp/vellum/view_editor.hpp>
+#include <pulp/vellum/editor_idle.hpp>
 
 #include <vellum/view/view.hpp>
 
