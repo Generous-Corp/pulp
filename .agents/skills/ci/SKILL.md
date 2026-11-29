@@ -14108,3 +14108,12 @@ as a pass: keep that check if the step is edited.
 are in `tools/ci/workflow_lint_paths.txt`. A new script that a release step
 calls needs both, plus a regenerated `.shipyard/changed-surface-families.toml`
 (`changed_surface_script_families.py --configure-only --write`).
+
+## Windows coverage runs only on an explicit dispatch
+
+`coverage.yml` treats Linux and macOS as the required native report producers.
+Windows coverage is skipped on pushes and schedules, so a missing Windows
+runner cannot stall a refresh. It runs only when a dispatch passes a Windows
+`runs-on` selector, and then it is required for that run. The contract is
+pinned by `tools/scripts/test_codecov_upload_contract.py` and
+`tools/scripts/test_windows_x64_routing.py`.
