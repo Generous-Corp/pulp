@@ -2251,3 +2251,10 @@ installed by a conditional block in `tools/cmake/PulpInstallRules.cmake` and
 listed in the Doxyfile INPUT roots plus `doxygen_installed_header_check.py`.
 Adding a package means adding all three, or the installed-header parity check
 fails.
+
+## Exact MIDI parameter-write capability
+
+`midi.midi1-parameter-write` binds `MidiParameterWrite::encode` in
+`pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
+MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
+delivery scheduling and hardware acceptance belong to the caller.

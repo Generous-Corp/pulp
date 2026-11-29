@@ -3,6 +3,46 @@ from agent_capability_registry_types import binding, capability
 
 EXPORTS = [
     capability(
+        key="midi.midi1-parameter-write",
+        domain="midi",
+        summary="Encode an exact MIDI 1.0 RPN or NRPN value as ordered Control Change bytes.",
+        rt_class="any",
+        lifecycle={
+            "construction": "validate channel, parameter number and exact-width integer value",
+            "prepare": "none",
+            "process": "return three or four ordered Control Change messages",
+            "reset": "none",
+            "release": "value owns fixed-capacity storage",
+        },
+        state_model="Stateless fixed-capacity encoding. Sequence leaves the parameter selected.",
+        seed_model="none",
+        determinism={
+            "repeatability": "bit_exact",
+            "block_partition": "not_applicable",
+            "platform_scope": "same_build",
+            "transport_history": "irrelevant",
+        },
+        input_domain="MIDI 1.0 channel 0 to 15, RPN or NRPN address, and exact 7-bit or 14-bit value.",
+        output_domain="Three or four complete MIDI Control Change packets, or no sequence for invalid input.",
+        units=["MIDI channel", "MIDI data bytes"],
+        latency="none",
+        tail="none",
+        scheduling="Synchronous bounded encoding. The caller owns transport timing.",
+        bindings=[binding(
+            role="entrypoint",
+            kind="cpp_function",
+            include="pulp/midi/parameter_write.hpp",
+            qualified_name="pulp::midi::MidiParameterWrite::encode",
+            target="Pulp::midi",
+        )],
+        _link_probes=[{
+            "role": "entrypoint",
+            "binding": "pulp::midi::MidiParameterWrite::encode",
+            "operation": "function_call",
+            "arguments": "pulp::midi::MidiParameterWriteRequest{}",
+        }],
+    ),
+    capability(
         key="audio.audio-rate-modulation-dense",
         domain="audio",
         summary=(

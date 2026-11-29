@@ -1,0 +1,11 @@
+{
+  "domain": "midi",
+  "source": "core/midi/include/pulp/midi/parameter_write.hpp",
+  "fingerprint": "sha256:a0c7cbb5583ebe6fc3fb3585cb69518dcfd5c1352d5fb04f614387e9077f924a",
+  "include": "pulp/midi/parameter_write.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "midi.midi1-parameter-write"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}

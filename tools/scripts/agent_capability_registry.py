@@ -46,6 +46,7 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/audio/voice_runtime_facade.hpp": "Pulp::audio",
     "pulp/audio/wavetable_authoring.hpp": "Pulp::audio",
     "pulp/midi/arpeggiator.hpp": "Pulp::midi",
+    "pulp/midi/parameter_write.hpp": "Pulp::midi",
     "pulp/midi/ump_sysex7_reassembler.hpp": "Pulp::midi",
     "pulp/midi/raw_midi_parser.hpp": "Pulp::midi",
     "pulp/midi/controller_utility_kernels.hpp": "Pulp::midi",
@@ -303,7 +304,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/midi/device.hpp', 'fingerprint': 'sha256:96a3c0fb71f8865a29fbd74a3024ec960d53497fc1faa030c55c8017c2f7866c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'MIDI port interfaces (MidiInput, MidiOutput, MidiSystem), the SysEx framing check, and port identity (MidiPortInfo, resolve_port); platform device I/O, not a generator-facing capability.'},
     {'include': 'pulp/midi/sysex_send_gate.hpp', 'fingerprint': 'sha256:e5e080bf93cb5a8e178f624a591bf0ce458cca03bdb3c03df3de532615183699', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Lock-free bound on queued SysEx sends used by a MIDI output backend; not a generator-facing capability.'},
     {'include': 'pulp/midi/mock_midi_system.hpp', 'fingerprint': 'sha256:c64ffa4ac0e996dd3756a739754ae56968f801248f0b2ef846a6f2914d307223', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Scriptable in-memory MIDI backend for headless tests and hosts; not a generator-facing capability.'},
-    {'include': 'pulp/midi/mpe_config_messages.hpp', 'fingerprint': 'sha256:f08204a4069ba5246daaee14bd9da3373a7a5c6cd50eeee7f4f709780f6ae1b7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free builders for MPE zone layout and pitch-bend-range messages sent to a device; not a generator-facing capability.'},
+    {'include': 'pulp/midi/mpe_config_messages.hpp', 'fingerprint': 'sha256:fe8bd5f66d61b4420a6931a7576df3641fe63b93a9a5071e8108543d9092c081', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free builders for MPE zone layout and pitch-bend-range messages sent to a device; not a generator-facing capability.'},
     {'include': 'pulp/midi/port_change_watcher.hpp', 'fingerprint': 'sha256:dd44aa22142690a6a679adcce7dbdc386128fa381381268ba3c813d0d95398a0', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Port-list diffing and polling notifier for backends without native hotplug events; not a generator-facing capability.'},
     {'include': 'pulp/midi/sysex_chunk_assembler.hpp', 'fingerprint': 'sha256:01c367d4c8c832ec83ca837901b08da9b4a8195a3caa8d06cc37f03113bc6c08', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Joins driver receive buffers of one long SysEx message for the Windows multimedia backend; not a generator-facing capability.'},
 

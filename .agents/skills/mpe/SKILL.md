@@ -461,3 +461,11 @@ UmpBuffer sorting retains arrival order at equal sample offsets using reserved s
 RawMidiParserState.reserve_sysex(N) now sets a whole-message admission bound including F0/F7 and resets partial SysEx. Configure off RT; aggregate copies require their own reserve before RT reuse. The default remains64KiB, with F7 included and whole-message overflow rejection.
 
 SysEx7 completion callbacks include zero-byte payloads: a completed message boundary must remain observable even when the UMP payload is empty. MIDI1 conversion must frame that callback explicitly.
+
+## Exact parameter writes
+
+Use `pulp/midi/parameter_write.hpp` for MIDI 1.0 RPN/NRPN writes with
+integer values. `MidiParameterWrite::encode` checks the zero-based channel,
+14-bit parameter and requested 7- or 14-bit data value. It produces ordered
+Control Change bytes and leaves the parameter selected. The MPE configuration
+and pitch-bend helpers use this encoder and retain their domain-specific ranges.

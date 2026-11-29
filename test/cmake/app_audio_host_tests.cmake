@@ -870,6 +870,9 @@ else()
         LIBRARIES pulp::midi)
 endif()
 
+pulp_add_test_suite(pulp-test-midi-parameter-write GROUP pulp-test-group-app-midi
+    LIBRARIES pulp::midi)
+
 # MPE configuration from incoming MIDI (MCM, pitch-bend-range RPN) and builders
 pulp_add_test_suite(pulp-test-mpe-configuration-messages GROUP pulp-test-group-app-midi
     LIBRARIES pulp::midi)
