@@ -533,6 +533,30 @@ class TrustAndIsolationTest(unittest.TestCase):
             reachable.add(step["name"])
         self.assertEqual(reachable, DIAGNOSTIC_UPLOADS)
 
+    def test_expected_derived_file_uploads_match_the_config_and_ctest_dirs(self) -> None:
+        """Each expected-file upload is macOS-only and failure-only, uploads the
+        directory its drift ctest emits to, and carries the artifact name
+        `shipyard apply-derived` reads from .shipyard/config.toml."""
+        import tomllib
+        config = tomllib.loads((ROOT / ".shipyard/config.toml").read_text(encoding="utf-8"))
+        names = {a["name"] for a in config["derived_files"]["artifacts"]}
+        self.assertEqual(names, {"script-inputs-expected", "changed-surface-families-expected"})
+        cmake = {"script-inputs-expected": ("test/cmake/pr_fast_tests.cmake", "PULP_SCRIPT_INPUTS_EMIT_DIR"),
+                 "changed-surface-families-expected": ("test/cmake/quality_tests.cmake",
+                                                       "PULP_FAMILIES_EMIT_DIR")}
+        uploads = {step["with"]["name"]: step for step in self.workflow["jobs"]["build"]["steps"]
+                   if str(step.get("uses", "")).startswith("actions/upload-artifact")
+                   and step.get("with", {}).get("name") in names}
+        self.assertEqual(set(uploads), names)
+        for name, step in uploads.items():
+            with self.subTest(artifact=name):
+                self.assertEqual(self._condition(step), "failure() && matrix.key == 'macos'")
+                self.assertIs(step.get("continue-on-error"), True)
+                self.assertEqual(step["with"]["path"], "${{ runner.temp }}/" + name)
+                source, var = cmake[name]
+                text = " ".join((ROOT / source).read_text(encoding="utf-8").split())
+                self.assertIn(f'"{var}=$ENV{{RUNNER_TEMP}}/{name}"', text)
+
     def test_the_protected_receipt_is_pull_request_only(self) -> None:
         build = steps("build")
         self.assertIn("github.event_name == 'pull_request'",

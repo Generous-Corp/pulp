@@ -778,7 +778,11 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
           file=sys.stderr)
     for line in describe_drift(current, updated)[:12]:
         print(f"  {line}", file=sys.stderr)
-    if getattr(args, "emit_expected", None):
+    refusal = emit_refusal(root, args.build_dir, tests) if getattr(args, "emit_expected", None) else None
+    if refusal:
+        print(f"changed-surface script families: no expected {FAMILIES_FILE} written to "
+              f"{args.emit_expected}: {refusal}", file=sys.stderr)
+    elif getattr(args, "emit_expected", None):
         target = Path(args.emit_expected) / FAMILIES_FILE.name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(updated, encoding="utf-8")
@@ -791,6 +795,28 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
               "regenerate on the next push")
         return 0
     return 1
+
+
+def emit_refusal(root: Path, build_dir: Path, tests: list[dict]) -> str | None:
+    """Why --check must not emit the expected families file, or None.
+
+    The file is generated from the checked-in script-input fragments. When this
+    configure would change them, script-test-inputs-drift fails in the same
+    run and emits replacement fragments, and a families file from the old
+    fragments would already be stale against them: defer the families repair
+    until CI checks the head that holds the fragment repair. A merge group's
+    advisory run never emits (an unrelated job failure would publish it)."""
+    if script_test_inputs.advisory_here():
+        return "a merge group's drift is advisory and leaves nothing to apply"
+    declared = (script_inputs_store.load(root) or {}).get("tests") or {}
+    expected = script_test_inputs.script_entries({"tests": tests}, root, build_dir)
+    stale = sorted(name for _, name, _ in script_test_inputs.drift({"tests": expected},
+                                                                   {"tests": declared}))
+    if stale:
+        return ("the checked-in script-input fragments differ from this configure ("
+                + ", ".join(stale[:5]) + (", ..." if len(stale) > 5 else "")
+                + "); repair them first, then the families file is checked again on that head")
+    return None
 
 
 def outside_gate_profile(build_dir: Path, tests: dict | None = None) -> list[str]:

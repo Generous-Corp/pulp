@@ -1243,7 +1243,10 @@ def base_test_names(root: Path, base: str | None) -> set[str]:
     return set(((doc or {}).get("tests") or {}).keys())
 
 
-def build_list(inventory: dict, root: Path, build_dir: Path | None = None) -> dict:
+def script_entries(inventory: dict, root: Path, build_dir: Path | None = None) -> dict:
+    """The `tests` section build_list writes: one record per script-driven
+    entry, without the compiled-entry scan (cheap enough for another
+    generator to compare the checked-in fragments against this configure)."""
     tests = {}
     excluded = outside_gate_profile(inventory, root)
     walker, tracked = Walker(root), tracked_paths(root)
@@ -1257,7 +1260,11 @@ def build_list(inventory: dict, root: Path, build_dir: Path | None = None) -> di
         rec = inputs_for(t, root, build_dir, walker=walker, tracked=tracked)
         if rec is not None:
             tests[name] = rec
-    doc = {"schema": SCHEMA, "tests": dict(sorted(tests.items()))}
+    return dict(sorted(tests.items()))
+
+
+def build_list(inventory: dict, root: Path, build_dir: Path | None = None) -> dict:
+    doc = {"schema": SCHEMA, "tests": script_entries(inventory, root, build_dir)}
     compiled = compiled_entries(root, build_dir)
     if compiled is not None:
         doc["executables"] = compiled
@@ -1491,6 +1498,20 @@ def touched_by(changed: set[str], paths: set[str]) -> bool:
     return any(f == p or f.startswith(p.rstrip("/") + "/") for f in changed for p in paths)
 
 
+def emit_refusal_reason(write_blockers: list[str], stale_note: str | None) -> str | None:
+    """Why --check must not emit the expected fragments, or None. They stand in
+    for a --write, so every --write precondition applies (a stale or
+    off-profile configure would revert newer entries), and a merge group's
+    advisory run never emits: an unrelated job failure would publish them."""
+    if write_blockers:
+        return "this configure fails the --write preconditions (" + "; ".join(write_blockers) + ")"
+    if stale_note:
+        return "this build tree may be stale (" + stale_note.split("; ")[0] + ")"
+    if advisory_here():
+        return "a merge group's drift is advisory and leaves nothing to apply"
+    return None
+
+
 def advisory_here() -> bool:
     """A merge group reports drift but never fails on it; a pull-request head
     (or a local run) blocks. Overridable for tests and for a deliberate
@@ -1650,6 +1671,9 @@ def main(argv: list[str]) -> int:
         return 1
     current = build_list(inventory, root, build_dir)
     off_profile = outside_gate_profile_build(build_dir, inventory, root)
+    # What --write would refuse on. Expected fragments are a --write's output,
+    # so a configure --write refuses must never emit them either.
+    write_blockers = list(off_profile)
     # A stale configure blocks writes, but --check must still judge the
     # inventory against the current CTest evidence. Returning SKIP (77) here
     # would hide a real compiled-entry deletion from the required drift gate.
@@ -1807,7 +1831,11 @@ def main(argv: list[str]) -> int:
                   + ". Reconfigure first (`pulp build --clean`), then re-run --check; a --write from a\n"
                   "tree older than main silently reverts main's newer entries.")
         print(fix)
-        if a.emit_expected:
+        emit_refusal = emit_refusal_reason(write_blockers, stale_note)
+        if a.emit_expected and emit_refusal:
+            print(f"script-test-inputs: no expected fragments written to {a.emit_expected}: "
+                  f"{emit_refusal}. Regenerate from a fresh gate-profile configure.")
+        elif a.emit_expected:
             emitted = emit_expected(current, checked_in, [pr for pr in blocking
                                                          if pr[0] != "new undeclared data source"],
                                     Path(a.emit_expected))

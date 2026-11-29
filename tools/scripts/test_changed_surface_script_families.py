@@ -486,10 +486,14 @@ class DriftCheckTest(FamilyFixture):
 
     def check(self, touched: list[str] | None, merge_group: bool = False,
               build: str = "/b", mode: str = "--check", extra_script: str | None = None,
-              extra_labels: list[str] | None = None, extra_args: list[str] | None = None) -> int:
+              extra_labels: list[str] | None = None, extra_args: list[str] | None = None,
+              script_body: str = "") -> int:
         self.add_whole_tree()
-        self.write("tools/scripts/test_a.py", "")
+        self.write("tools/scripts/test_a.py", script_body)
         self.script_test("a-selftest", "tools/scripts/test_a.py")
+        if script_body:
+            # A body that reads data resolves its paths from the real checkout.
+            self.tests[-1]["properties"][0]["value"] = str(self.root)
         if extra_script:
             self.write(f"tools/scripts/{extra_script}.py", "")
             self.script_test(extra_script, f"tools/scripts/{extra_script}.py",
@@ -553,6 +557,39 @@ class DriftCheckTest(FamilyFixture):
         with unittest.mock.patch.dict(os.environ, {"PULP_FAMILIES_EMIT_DIR": str(out)}):
             self.assertEqual(self.check(["tools/scripts/test_a.py"]), 1)
         self.assertEqual([e.name for e in out.iterdir()], [families.FAMILIES_FILE.name])
+
+    def test_merge_group_advisory_drift_never_emits(self) -> None:
+        """13018-r2-f5: an advisory merge-group run returns 0, so an unrelated
+        job failure would publish whatever it wrote."""
+        out = self.root / "expected"
+        self.assertEqual(self.check(["tools/scripts/test_a.py"], merge_group=True,
+                                    extra_args=["--emit-expected", str(out)]), 0)
+        self.assertFalse(out.exists())
+
+    def test_stale_script_input_fragments_defer_the_families_artifact(self) -> None:
+        """13018-r2-f3: the families file is generated from the checked-in
+        fragments. When this configure changes a fragment (test_a.py now reads
+        another script, which maps that script into a-selftest's family),
+        script-test-inputs-drift emits the replacement fragment in the same
+        run, so a families file from the old fragment is already stale."""
+        self.write("tools/scripts/helper_b.py", "x")
+        out = self.root / "expected"
+        rc = self.check(["tools/scripts/test_a.py"], extra_args=["--emit-expected", str(out)],
+                        script_body='open("tools/scripts/helper_b.py")\n')
+        self.assertEqual(rc, 1, "the drift itself still blocks")
+        self.assertFalse(out.exists(), "no families artifact from stale fragments")
+        # The guard matters: the fragment repair really moves the script.
+        stale = families.generate(self.root, self.tests, model())
+        self.declared["a-selftest"]["inputs"] = sorted(
+            {*self.declared["a-selftest"]["inputs"], "tools/scripts/helper_b.py"})
+        fresh = families.generate(self.generate_store(), self.tests, model())
+        self.assertNotEqual(families.render(stale), families.render(fresh))
+
+    def generate_store(self) -> Path:
+        self.write("test/ctest_script_inputs.json",
+                   json.dumps({"schema": "pulp-ctest-script-inputs/v1", "tests": self.declared,
+                               "executables": {}}))
+        return self.root
 
     def test_no_expected_file_without_blocking_drift(self) -> None:
         out = self.root / "expected"

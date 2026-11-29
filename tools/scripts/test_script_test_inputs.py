@@ -530,12 +530,47 @@ def tool_env(*, event: str | None, strict: bool) -> dict[str, str]:
 
 class CheckModeTests(unittest.TestCase):
     def run_tool(self, repo: Repo, *args: str, inventory: dict | None = None,
-                 event: str = "pull_request", strict: bool = False) -> subprocess.CompletedProcess[str]:
+                 event: str = "pull_request", strict: bool = False,
+                 extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         inv = repo.build / "inv.json"
         inv.write_text(json.dumps(inventory or repo.inventory()), encoding="utf-8")
         return subprocess.run([sys.executable, str(SCRIPT), "--repo-root", str(repo.root),
                                "--inventory-json", str(inv), *args], capture_output=True, text=True, timeout=60,
-                              env=tool_env(event=event, strict=strict))
+                              env={**tool_env(event=event, strict=strict), **(extra_env or {})})
+
+    def stale_alpha(self, repo: Repo) -> None:
+        self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+        write(repo.root, "tools/scripts/extra.py", "z = 1\n")
+        write(repo.root, "tools/scripts/alpha_lib.py", "import extra\nDATA = 'docs/status/alpha.yaml'\n")
+
+    def test_runner_temp_alone_never_emits_and_the_env_var_opts_in(self) -> None:
+        """13018-r2-f4: CI exports RUNNER_TEMP to every step, including the
+        selftests that run this main() on fixtures; only the real drift ctest's
+        PULP_SCRIPT_INPUTS_EMIT_DIR may write the uploaded artifact."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); self.stale_alpha(repo)
+            runner_temp = Path(tmp) / "runner-temp"
+            runner_temp.mkdir()
+            proc = self.run_tool(repo, "--check", extra_env={"RUNNER_TEMP": str(runner_temp)})
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertEqual(list(runner_temp.rglob("*")), [])
+            out = Path(tmp) / "opted-in"
+            proc = self.run_tool(repo, "--check", extra_env={"RUNNER_TEMP": str(runner_temp),
+                                                             "PULP_SCRIPT_INPUTS_EMIT_DIR": str(out)})
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertTrue((out / "tests" / f"{store.slug('alpha')}.json").is_file())
+            self.assertEqual(list(runner_temp.rglob("*")), [])
+
+    def test_merge_group_advisory_drift_emits_nothing(self) -> None:
+        """13018-r2-f5: a merge group's drift returns 0, so an unrelated job
+        failure would publish a repair artifact nothing asked for."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); self.stale_alpha(repo)
+            out = Path(tmp) / "expected"
+            proc = self.run_tool(repo, "--check", "--emit-expected", str(out), event="merge_group")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("advisory in a merge group", proc.stdout)
+            self.assertFalse(out.exists())
 
     def test_write_then_check_is_clean_then_drifts_on_a_new_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1720,6 +1755,27 @@ class GateProfileTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("stale compiled entry: pulp-test-b", proc.stdout)
             self.assertNotIn("SKIPPED the compiled entries", proc.stdout)
+
+    def test_a_stale_configure_still_fails_but_emits_no_repair_artifact(self) -> None:
+        """13018-r2-f2: --write refuses a stale configure (it could revert
+        newer entries), so its expected fragments must not be published."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); compiled_evidence(repo)
+            self.cache(repo, PULP_BUILD_EXAMPLES="OFF", CMAKE_BUILD_TYPE="Release",
+                       PULP_SANITIZER="", PULP_HAS_VST3="TRUE", PULP_HAS_AUSDK="TRUE")
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            compiled_evidence(repo, declare_b=True)
+            cache = repo.build / "CMakeCache.txt"
+            old = cache.stat().st_mtime - 10
+            os.utime(cache, (old, old))
+            source = repo.root / "test/test_b.cpp"
+            os.utime(source, (old + 20, old + 20))
+            out = Path(tmp) / "expected"
+            proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("stale compiled entry: pulp-test-b", proc.stdout)
+            self.assertIn("no expected fragments written", proc.stdout)
+            self.assertFalse(out.exists())
 
     def test_off_profile_checks_do_not_normalize_unreadable_compiled_sources(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
