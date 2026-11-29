@@ -4,7 +4,7 @@
 # Resolve a merge conflict in this file by regenerating, never by hand.
 
 [[families]]
-name = "script-readers-2558e9b86192"
+name = "script-readers-a51ed2b9dc1a"
 paths = [
   "tools/scripts/action_pin_lint.py",
   "tools/scripts/archive_sdk.py",
@@ -309,6 +309,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -326,7 +327,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8120a9b6ba15"
+name = "script-readers-5eac7e31a0eb"
 paths = ["tools/scripts/check_bundled_font_lists.py"]
 tests = [
   "build-parallelism-guard",
@@ -349,6 +350,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -366,7 +368,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9bdc815492e7"
+name = "script-readers-c35add1dd4ac"
 paths = ["tools/scripts/check_host_adapter_tracing_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -389,6 +391,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "host-adapter-tracing-contract",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -406,7 +409,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d9ecdb5b1fe2"
+name = "script-readers-f84965501c9c"
 paths = ["tools/scripts/check_inspector_protocol_registry.py"]
 tests = [
   "build-parallelism-guard",
@@ -430,6 +433,7 @@ tests = [
   "gpu-handoff-provenance-selftest",
   "inspector-protocol-registry-check-selftest",
   "inspector-protocol-registry-complete",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -447,7 +451,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c3cc0df1b1e6"
+name = "script-readers-597069b0bcf8"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
   "build-parallelism-guard",
@@ -469,6 +473,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -488,7 +493,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-09d818b2f22a"
+name = "script-readers-1c799fc0f329"
 paths = ["tools/scripts/ci_routing_digest.py"]
 tests = [
   "build-parallelism-guard",
@@ -512,6 +517,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -529,7 +535,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0a488924e143"
+name = "script-readers-853057ac3a7a"
 paths = ["tools/scripts/convolver_crossover_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -552,6 +558,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -569,7 +576,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b828b671524"
+name = "script-readers-1d0f3235651f"
 paths = ["tools/scripts/ctest_inventory_parity.py"]
 tests = [
   "build-parallelism-guard",
@@ -592,6 +599,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -609,7 +617,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4bf22fea9c6b"
+name = "script-readers-3517f7c6d23a"
 paths = ["tools/scripts/ctest_unique_names_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -633,6 +641,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -650,7 +659,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7294a712fdce"
+name = "script-readers-b1cb18373c66"
 paths = [
   "tools/scripts/cutover_trial.py",
   "tools/scripts/test_cutover_trial.py",
@@ -676,6 +685,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -694,7 +704,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-085db56cede6"
+name = "script-readers-91333216c654"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "build-parallelism-guard",
@@ -718,6 +728,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -735,7 +746,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-07410eaef9c2"
+name = "script-readers-7cc215c38ee5"
 paths = ["tools/scripts/design_unit_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -759,6 +770,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -776,7 +788,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-21fa423de33e"
+name = "script-readers-8a9325cbddc3"
 paths = ["tools/scripts/dsp_provenance_audit.py"]
 tests = [
   "build-parallelism-guard",
@@ -799,6 +811,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -816,7 +829,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8ebf853b9979"
+name = "script-readers-dd7be6bd9a9a"
 paths = ["tools/scripts/examples_manifest_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -840,6 +853,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -857,7 +871,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f953388540c9"
+name = "script-readers-604fdd2fde0e"
 paths = ["tools/scripts/format_header_view_boundary.py"]
 tests = [
   "build-parallelism-guard",
@@ -880,6 +894,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -897,7 +912,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ec9eb816817"
+name = "script-readers-8634bfbb3b36"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -922,6 +937,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -941,7 +957,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ad855098945"
+name = "script-readers-2f1e0ac02bd5"
 paths = ["tools/scripts/gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -964,6 +980,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -981,7 +998,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1c87fd3b66a8"
+name = "script-readers-65f238db66d0"
 paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -1004,6 +1021,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1021,7 +1039,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5f4b9fe472eb"
+name = "script-readers-59dcc3f828b2"
 paths = ["tools/scripts/integrations_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1044,6 +1062,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "integrations-boundary-check",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1061,7 +1080,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9a8a4aa683cf"
+name = "script-readers-f3251883e0de"
 paths = ["tools/scripts/link_floor_selftest.py"]
 tests = [
   "build-parallelism-guard",
@@ -1084,6 +1103,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1101,7 +1121,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-debb858043a5"
+name = "script-readers-75ad96d3c12a"
 paths = ["tools/scripts/mac_objc_source_list_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1123,6 +1143,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "mac-objc-source-list-guard",
   "mac-objc-source-list-guard-selftest",
   "pr-head-affected-tests-selftest",
@@ -1142,7 +1163,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-637ec4ea18a8"
+name = "script-readers-75049e237904"
 paths = ["tools/scripts/msvc_string_literal_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1164,6 +1185,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "msvc-string-literal-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -1182,7 +1204,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6ae1fe1ea658"
+name = "script-readers-3de8d545a8c1"
 paths = ["tools/scripts/nonuniform_head_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1204,6 +1226,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "nonuniform-head-table",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -1222,7 +1245,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-035e33c10555"
+name = "script-readers-deaf5d899c0b"
 paths = ["tools/scripts/pch_wiring_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1245,6 +1268,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1264,7 +1288,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1cce8f1cf80f"
+name = "script-readers-7d9938b94835"
 paths = ["tools/scripts/plugin_footprint_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1287,6 +1311,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "icu-data-subset-linked",
+  "legacy-platform-hosts-guard",
   "plugin-footprint-check-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -1308,7 +1333,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d6aea84da267"
+name = "script-readers-795ef129375a"
 paths = ["tools/scripts/pr_fast_tier_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1330,6 +1355,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-fast-tier-contract",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -1348,7 +1374,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-04a7d447b1c4"
+name = "script-readers-bf895c4606c6"
 paths = [
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/test_queue_batch_attribute.py",
@@ -1373,6 +1399,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1391,7 +1418,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a9b30e1e05b7"
+name = "script-readers-2c6970302f9c"
 paths = ["tools/scripts/raw_this_async_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1413,6 +1440,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1432,7 +1460,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-87536c71869b"
+name = "script-readers-39766206d553"
 paths = [
   "tools/scripts/regen_agent_capability_after_merge.py",
   "tools/scripts/test_regen_agent_capability_after_merge.py",
@@ -1457,6 +1485,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1475,7 +1504,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-406c50c42ff9"
+name = "script-readers-320333cd46bf"
 paths = ["tools/scripts/relay_contract_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1497,6 +1526,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1516,7 +1546,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b78b46f97183"
+name = "script-readers-09087289fb58"
 paths = ["tools/scripts/render_upward_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1538,6 +1568,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1557,7 +1588,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d7af865aa6f3"
+name = "script-readers-e064013d9744"
 paths = ["tools/scripts/rust_cli_build_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1579,6 +1610,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1598,7 +1630,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-31154e2e845b"
+name = "script-readers-17975fbd1b77"
 paths = ["tools/scripts/sample_region_compat_baseline.py"]
 tests = [
   "build-parallelism-guard",
@@ -1620,6 +1652,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1638,7 +1671,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-02a5ca6ffa39"
+name = "script-readers-f03c9f86bf55"
 paths = ["tools/scripts/sequencer_control_skill_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1660,6 +1693,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1679,7 +1713,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4c2c964db007"
+name = "script-readers-ae5c66b10d59"
 paths = ["tools/scripts/setup_bootstrap_plan_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1701,6 +1735,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1719,7 +1754,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7326d074d731"
+name = "script-readers-06270c6af54d"
 paths = ["tools/scripts/shared_test_objects_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -1741,6 +1776,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1760,7 +1796,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9c1ad9cd490d"
+name = "script-readers-b3106c6b98b9"
 paths = ["tools/scripts/shipping_macro_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1782,6 +1818,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1800,7 +1837,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d6f31a432d4a"
+name = "script-readers-5d541e73a979"
 paths = ["tools/scripts/status_tone_signal_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -1822,6 +1859,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1840,7 +1878,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4d245d653969"
+name = "script-readers-6068f3650912"
 paths = ["tools/scripts/swift_bridge_split_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -1862,6 +1900,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1880,7 +1919,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4abce24a4d5d"
+name = "script-readers-0f66225f54ad"
 paths = ["tools/scripts/test_advisory_macos_runner_policy.py"]
 tests = [
   "advisory-macos-runner-policy",
@@ -1903,6 +1942,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1920,7 +1960,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cb06d09378f1"
+name = "script-readers-128ace080e38"
 paths = ["tools/scripts/test_affected_targets.py"]
 tests = [
   "affected-targets-selftest",
@@ -1943,6 +1983,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -1960,7 +2001,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0280f58475f3"
+name = "script-readers-2547d29f361d"
 paths = ["tools/scripts/test_agent_capability_store.py"]
 tests = [
   "agent-capability-store-selftest",
@@ -1983,6 +2024,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2000,7 +2042,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-37de747bce5a"
+name = "script-readers-63c2fcff5b19"
 paths = ["tools/scripts/test_agent_hook_paths.py"]
 tests = [
   "agent-hook-paths",
@@ -2023,6 +2065,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2040,7 +2083,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f4401a74eba7"
+name = "script-readers-29207a9d1294"
 paths = ["tools/scripts/test_android_surface_runtime_contract.py"]
 tests = [
   "android-surface-runtime-contract",
@@ -2063,6 +2106,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2080,7 +2124,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2ce73fc80e9a"
+name = "script-readers-9568f2b73061"
 paths = ["tools/scripts/test_archive_symbol_closure_check.py"]
 tests = [
   "archive-symbol-closure-selftest",
@@ -2103,6 +2147,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2120,7 +2165,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7521a3c0c0fa"
+name = "script-readers-463ce6d2988e"
 paths = ["tools/scripts/test_build_combined_installer.py"]
 tests = [
   "build-parallelism-guard",
@@ -2143,6 +2188,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2160,7 +2206,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-545c76bd9e06"
+name = "script-readers-cd6903204e1d"
 paths = ["tools/scripts/test_build_parallelism_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2183,6 +2229,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2200,7 +2247,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-669145531625"
+name = "script-readers-92a97750fc78"
 paths = ["tools/scripts/test_build_speed_proxies.py"]
 tests = [
   "build-parallelism-guard",
@@ -2223,6 +2270,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2240,7 +2288,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-741d538cd8c1"
+name = "script-readers-e9cacff96ca5"
 paths = ["tools/scripts/test_build_speed_scorecard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2263,6 +2311,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2280,7 +2329,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bed7346bf609"
+name = "script-readers-0811ec6929b7"
 paths = ["tools/scripts/test_build_time_report.py"]
 tests = [
   "build-parallelism-guard",
@@ -2303,6 +2352,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2320,7 +2370,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a88aaca697e3"
+name = "script-readers-e1b128acc6e5"
 paths = ["tools/scripts/test_bump_fastpath.py"]
 tests = [
   "build-parallelism-guard",
@@ -2343,6 +2393,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2360,7 +2411,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1ad17b39e85c"
+name = "script-readers-95fafb042097"
 paths = ["tools/scripts/test_bundle_vellum_sdk.py"]
 tests = [
   "build-parallelism-guard",
@@ -2382,6 +2433,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2400,7 +2452,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-97143ec6006f"
+name = "script-readers-ae630c96de59"
 paths = ["tools/scripts/test_capability_contract_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -2423,6 +2475,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2440,7 +2493,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-da00f6bfebcc"
+name = "script-readers-6c8c2c3c0d61"
 paths = ["tools/scripts/test_catch_discover_timeout_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2463,6 +2516,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2480,7 +2534,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5211349b8363"
+name = "script-readers-bad31a8ca70d"
 paths = ["tools/scripts/test_catch_multilabel_properties.py"]
 tests = [
   "build-parallelism-guard",
@@ -2503,6 +2557,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2520,7 +2575,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-82713d50b17e"
+name = "script-readers-952df04af051"
 paths = ["tools/scripts/test_catch_test_name_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -2543,6 +2598,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2560,7 +2616,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e1098f6a1afd"
+name = "script-readers-7d4701b23724"
 paths = ["tools/scripts/test_changed_surface_registration_projection.py"]
 tests = [
   "build-parallelism-guard",
@@ -2583,6 +2639,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2600,7 +2657,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b9cd3bcd7326"
+name = "script-readers-f224c685d37c"
 paths = ["tools/scripts/test_check_android_jni_exports.py"]
 tests = [
   "android-jni-exports-selftest",
@@ -2623,6 +2680,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2640,7 +2698,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0906e8aae3f6"
+name = "script-readers-ab04bd4686ca"
 paths = ["tools/scripts/test_check_apple_bundle_signing.py"]
 tests = [
   "apple-bundle-signing-check",
@@ -2663,6 +2721,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2680,7 +2739,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5f135c0a95f2"
+name = "script-readers-308e1473411d"
 paths = ["tools/scripts/test_check_au_component_preflight.py"]
 tests = [
   "au-component-preflight-selftest",
@@ -2703,6 +2762,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2720,7 +2780,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eaf901f50aa2"
+name = "script-readers-c90be6e5dc19"
 paths = ["tools/scripts/test_check_bundle_architectures.py"]
 tests = [
   "build-parallelism-guard",
@@ -2743,6 +2803,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2760,7 +2821,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5734858c29ea"
+name = "script-readers-84aa477a0d8c"
 paths = ["tools/scripts/test_check_canvas_path_flush.py"]
 tests = [
   "build-parallelism-guard",
@@ -2783,6 +2844,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2800,7 +2862,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0be1056814b6"
+name = "script-readers-eecabf799122"
 paths = ["tools/scripts/test_check_host_adapter_tracing_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -2823,6 +2885,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "host-adapter-tracing-contract-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2840,7 +2903,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b72d02cd6fa"
+name = "script-readers-dad8c04416b0"
 paths = ["tools/scripts/test_check_installed_rpaths.py"]
 tests = [
   "build-parallelism-guard",
@@ -2863,6 +2926,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "install-rpath-closure",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2881,7 +2945,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-db51589d7b24"
+name = "script-readers-92fd7c9a1b98"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
   "build-parallelism-guard",
@@ -2903,6 +2967,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2921,7 +2986,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-93926d0b1b9b"
+name = "script-readers-cf9871e37976"
 paths = ["tools/scripts/test_check_test_file_paths.py"]
 tests = [
   "build-parallelism-guard",
@@ -2943,6 +3008,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -2961,7 +3027,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e0dde49f619c"
+name = "script-readers-ac146f65c207"
 paths = ["tools/scripts/test_check_transient_interaction_trace.py"]
 tests = [
   "build-parallelism-guard",
@@ -2983,6 +3049,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3001,7 +3068,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-882ca4627e1a"
+name = "script-readers-4cc262cb8eb8"
 paths = ["tools/scripts/test_check_vellum_sdk_staging.py"]
 tests = [
   "build-parallelism-guard",
@@ -3023,6 +3090,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3041,7 +3109,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4717c1a54c91"
+name = "script-readers-90f627b2dba7"
 paths = ["tools/scripts/test_check_visual_python_deps.py"]
 tests = [
   "build-parallelism-guard",
@@ -3063,6 +3131,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3081,7 +3150,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-74d811f7b696"
+name = "script-readers-73f2a14ff08a"
 paths = ["tools/scripts/test_check_yoga_oracle_pin.py"]
 tests = [
   "build-parallelism-guard",
@@ -3103,6 +3172,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3121,7 +3191,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d9cd1a8d7047"
+name = "script-readers-9ea278f92ed7"
 paths = ["tools/scripts/test_ci_routing_digest.py"]
 tests = [
   "build-parallelism-guard",
@@ -3144,6 +3214,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3161,7 +3232,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a52505e8ed3e"
+name = "script-readers-25b32644a0cd"
 paths = ["tools/scripts/test_clap_preset_library_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -3184,6 +3255,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3201,7 +3273,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1dac21f795bc"
+name = "script-readers-8c3b5ee19482"
 paths = ["tools/scripts/test_claude_plugin_command_discovery.py"]
 tests = [
   "build-parallelism-guard",
@@ -3224,6 +3296,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3241,7 +3314,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-577ae73f9952"
+name = "script-readers-a014e93d579a"
 paths = ["tools/scripts/test_clean_build_cov.py"]
 tests = [
   "build-parallelism-guard",
@@ -3264,6 +3337,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3281,7 +3355,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd73762e1748"
+name = "script-readers-42679e44429b"
 paths = ["tools/scripts/test_clean_worktree_builds.py"]
 tests = [
   "build-parallelism-guard",
@@ -3304,6 +3378,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3321,7 +3396,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-689fad2c31e0"
+name = "script-readers-7845bc408aac"
 paths = ["tools/scripts/test_clean_worktrees.py"]
 tests = [
   "build-parallelism-guard",
@@ -3344,6 +3419,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3361,7 +3437,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-87e4fbbd1f92"
+name = "script-readers-7f370c9ca910"
 paths = ["tools/scripts/test_clock_in_tests_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -3384,6 +3460,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3401,7 +3478,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f58b67b4642d"
+name = "script-readers-8a1bcf1ba140"
 paths = ["tools/scripts/test_clock_only_temp_key_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -3424,6 +3501,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3441,7 +3519,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b59758377eed"
+name = "script-readers-f076598c92fd"
 paths = ["tools/scripts/test_cmake_manifest_parse.py"]
 tests = [
   "build-parallelism-guard",
@@ -3464,6 +3542,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3481,7 +3560,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d87f1e0ea1d9"
+name = "script-readers-3815a77ebafc"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
   "build-parallelism-guard",
@@ -3504,6 +3583,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3521,7 +3601,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-42ae8a8c5761"
+name = "script-readers-de188f1edc44"
 paths = ["tools/scripts/test_consumption_census.py"]
 tests = [
   "build-parallelism-guard",
@@ -3544,6 +3624,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3561,7 +3642,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-be2fa8761156"
+name = "script-readers-202bef7c08ba"
 paths = ["tools/scripts/test_control_profile_downgrade_is_announced.py"]
 tests = [
   "build-parallelism-guard",
@@ -3584,6 +3665,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3601,7 +3683,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f6b41a9dc423"
+name = "script-readers-fbe0fa824de9"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
   "build-parallelism-guard",
@@ -3624,6 +3706,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3641,7 +3724,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-732d322c48d9"
+name = "script-readers-828917626a8d"
 paths = ["tools/scripts/test_ctest_coremidi_lock.py"]
 tests = [
   "build-parallelism-guard",
@@ -3664,6 +3747,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3681,7 +3765,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-89c56108ca98"
+name = "script-readers-2201bd8ade4e"
 paths = ["tools/scripts/test_ctest_label_exclusion_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -3704,6 +3788,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3721,7 +3806,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-81abac5f97e8"
+name = "script-readers-a9c7569e4847"
 paths = ["tools/scripts/test_ctest_unique_names_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -3744,6 +3829,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3761,7 +3847,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6c88366ca01b"
+name = "script-readers-a67b2320188c"
 paths = ["tools/scripts/test_date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "build-parallelism-guard",
@@ -3784,6 +3870,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3801,7 +3888,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ae0f781e6cd6"
+name = "script-readers-10b6c9955406"
 paths = ["tools/scripts/test_dawn_binding_census.py"]
 tests = [
   "build-parallelism-guard",
@@ -3824,6 +3911,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3841,7 +3929,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f2d9117a6563"
+name = "script-readers-4e51777599c1"
 paths = ["tools/scripts/test_dead_test_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -3864,6 +3952,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3881,7 +3970,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ef0fc2e9a4fb"
+name = "script-readers-abcc3371cd89"
 paths = ["tools/scripts/test_design_unit_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -3904,6 +3993,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3921,7 +4011,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-725321e6edf3"
+name = "script-readers-2019859ef721"
 paths = ["tools/scripts/test_doxygen_installed_header_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -3944,6 +4034,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -3961,7 +4052,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d64bf110276"
+name = "script-readers-cf04676d82b0"
 paths = ["tools/scripts/test_dsp_capability_registry.py"]
 tests = [
   "build-parallelism-guard",
@@ -3985,6 +4076,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4002,7 +4094,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e82358323184"
+name = "script-readers-188bba894aed"
 paths = ["tools/scripts/test_dsp_provenance_audit.py"]
 tests = [
   "build-parallelism-guard",
@@ -4025,6 +4117,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4042,7 +4135,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bb499b783aca"
+name = "script-readers-d96f7be23d19"
 paths = ["tools/scripts/test_editor_host_acceptance.py"]
 tests = [
   "build-parallelism-guard",
@@ -4065,6 +4158,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4082,7 +4176,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-15da5cb3dd59"
+name = "script-readers-0d49e3f3bbbf"
 paths = ["tools/scripts/test_example_validation_paths.py"]
 tests = [
   "build-parallelism-guard",
@@ -4105,6 +4199,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4122,7 +4217,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c7004945c7ff"
+name = "script-readers-8ab492326fd0"
 paths = ["tools/scripts/test_examples_build_matrix.py"]
 tests = [
   "build-parallelism-guard",
@@ -4145,6 +4240,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4162,7 +4258,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-88c83d618cc7"
+name = "script-readers-ba51a980d8e7"
 paths = ["tools/scripts/test_examples_index_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -4185,6 +4281,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4202,7 +4299,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c25ef3d91d22"
+name = "script-readers-79d8765245b8"
 paths = ["tools/scripts/test_examples_manifest_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -4225,6 +4322,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4242,7 +4340,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d19345e020cc"
+name = "script-readers-4bc5a01d66ab"
 paths = ["tools/scripts/test_findskia_arch_assert.py"]
 tests = [
   "build-parallelism-guard",
@@ -4265,6 +4363,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4282,7 +4381,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5d7c8ec1c967"
+name = "script-readers-c1241c8f6f25"
 paths = ["tools/scripts/test_findskia_windows_arm64_slice.py"]
 tests = [
   "build-parallelism-guard",
@@ -4305,6 +4404,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4322,7 +4422,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c430986952e8"
+name = "script-readers-8626277a58eb"
 paths = ["tools/scripts/test_fleet_snapshot.py"]
 tests = [
   "build-parallelism-guard",
@@ -4345,6 +4445,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4362,7 +4463,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d899ff83f381"
+name = "script-readers-64bace6c48d7"
 paths = ["tools/scripts/test_fold_migration_notes.py"]
 tests = [
   "build-parallelism-guard",
@@ -4385,6 +4486,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4402,7 +4504,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3a6da4a32999"
+name = "script-readers-144cb78c4d84"
 paths = ["tools/scripts/test_fork_pr_runner_routing.py"]
 tests = [
   "build-parallelism-guard",
@@ -4425,6 +4527,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4442,7 +4545,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7b048e48d118"
+name = "script-readers-4ef630517340"
 paths = ["tools/scripts/test_format_baseline_diff.py"]
 tests = [
   "build-parallelism-guard",
@@ -4465,6 +4568,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4482,7 +4586,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e1d5f0163311"
+name = "script-readers-49a69099aa98"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -4505,6 +4609,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4522,7 +4627,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f809581859c5"
+name = "script-readers-c7c43f5474b1"
 paths = ["tools/scripts/test_gallery_visual_diff.py"]
 tests = [
   "build-parallelism-guard",
@@ -4545,6 +4650,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4562,7 +4668,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1e416edebcd6"
+name = "script-readers-10a99cad2041"
 paths = ["tools/scripts/test_gate_python_imports_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -4585,6 +4691,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4602,7 +4709,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d9c84516d909"
+name = "script-readers-7119c39d0ad9"
 paths = ["tools/scripts/test_gate_suite_executed.py"]
 tests = [
   "build-parallelism-guard",
@@ -4625,6 +4732,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4642,7 +4750,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-31c7aa132312"
+name = "script-readers-cc7b9d42513f"
 paths = ["tools/scripts/test_gates_named_failures.py"]
 tests = [
   "build-parallelism-guard",
@@ -4665,6 +4773,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4682,7 +4791,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1a1bc7ffeeaf"
+name = "script-readers-4366ad17d356"
 paths = ["tools/scripts/test_generated_version_bump_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -4705,6 +4814,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4724,7 +4834,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0edf1884cd1c"
+name = "script-readers-1ab8b154ba3e"
 paths = ["tools/scripts/test_git_read_memo.py"]
 tests = [
   "build-parallelism-guard",
@@ -4747,6 +4857,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4764,7 +4875,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5923d63ee7d0"
+name = "script-readers-f6bd5b3e4e22"
 paths = ["tools/scripts/test_git_stdin_pipe_deadlock.py"]
 tests = [
   "build-parallelism-guard",
@@ -4787,6 +4898,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4804,7 +4916,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fbd0fa4fc700"
+name = "script-readers-6fe65862c841"
 paths = ["tools/scripts/test_gpu_audio_comparator_v2.py"]
 tests = [
   "build-parallelism-guard",
@@ -4827,6 +4939,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4844,7 +4957,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-41736e431414"
+name = "script-readers-42f291935e33"
 paths = ["tools/scripts/test_gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -4867,6 +4980,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4884,7 +4998,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cd6e3a0fb746"
+name = "script-readers-c2957a43479c"
 paths = ["tools/scripts/test_gpu_audio_p2_campaign.py"]
 tests = [
   "build-parallelism-guard",
@@ -4907,6 +5021,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4924,7 +5039,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-708753e32b6e"
+name = "script-readers-97f2c14d173e"
 paths = ["tools/scripts/test_gpu_audio_p2_host_preflight.py"]
 tests = [
   "build-parallelism-guard",
@@ -4947,6 +5062,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -4964,7 +5080,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ae735335dd56"
+name = "script-readers-da69f752ebd9"
 paths = ["tools/scripts/test_gpu_audio_p4_evidence.py"]
 tests = [
   "build-parallelism-guard",
@@ -4987,6 +5103,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5004,7 +5121,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b94f64a3a4f0"
+name = "script-readers-b8d80ffda4d6"
 paths = ["tools/scripts/test_gpu_clean_agent_journey.py"]
 tests = [
   "build-parallelism-guard",
@@ -5027,6 +5144,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5044,7 +5162,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3281d0382ac6"
+name = "script-readers-c6633f489790"
 paths = ["tools/scripts/test_gpu_device_link_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -5067,6 +5185,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5084,7 +5203,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e90cd806022b"
+name = "script-readers-1af7bdbbf98e"
 paths = ["tools/scripts/test_gpu_dpr_experiment.py"]
 tests = [
   "build-parallelism-guard",
@@ -5107,6 +5226,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5124,7 +5244,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-330981d2be50"
+name = "script-readers-bcd845d872d6"
 paths = ["tools/scripts/test_gpu_dpr_pulp_native_adapter.py"]
 tests = [
   "build-parallelism-guard",
@@ -5147,6 +5267,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5164,7 +5285,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-91c0eaee0593"
+name = "script-readers-6de0ea76331c"
 paths = ["tools/scripts/test_gpu_dpr_v2_evidence.py"]
 tests = [
   "build-parallelism-guard",
@@ -5187,6 +5308,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5204,7 +5326,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5391a7c0712a"
+name = "script-readers-bbdd3eed8b5f"
 paths = ["tools/scripts/test_gpu_dpr_web_adapter.py"]
 tests = [
   "build-parallelism-guard",
@@ -5227,6 +5349,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5244,7 +5367,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5db50e9cecfb"
+name = "script-readers-9e4c8a6c6d63"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -5268,6 +5391,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5285,7 +5409,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ee3ca8ee7f56"
+name = "script-readers-dad33680848c"
 paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
 tests = [
   "build-parallelism-guard",
@@ -5308,6 +5432,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5325,7 +5450,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-db2f734dc355"
+name = "script-readers-f9736e2748b0"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
   "build-parallelism-guard",
@@ -5348,6 +5473,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5365,7 +5491,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d8e2f7a818a1"
+name = "script-readers-1cfe70c0ae27"
 paths = ["tools/scripts/test_gpu_handoff_pin_freshness.py"]
 tests = [
   "build-parallelism-guard",
@@ -5388,6 +5514,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-pin-freshness-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5405,7 +5532,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a5cb67ff6ec1"
+name = "script-readers-9ec2ef7a3362"
 paths = ["tools/scripts/test_gpu_health_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -5428,6 +5555,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-health-contract-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5445,7 +5573,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-371d7d9682bc"
+name = "script-readers-9abae2f77a31"
 paths = ["tools/scripts/test_gpu_health_read_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -5468,6 +5596,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-health-read-contract-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5485,7 +5614,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cef9a568a55b"
+name = "script-readers-6416abc45455"
 paths = ["tools/scripts/test_gpu_health_run_attestation.py"]
 tests = [
   "build-parallelism-guard",
@@ -5508,6 +5637,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-health-run-attestation",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5525,7 +5655,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-667065908653"
+name = "script-readers-76ba8098943b"
 paths = ["tools/scripts/test_gpu_probe_acceptance.py"]
 tests = [
   "build-parallelism-guard",
@@ -5548,6 +5678,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-probe-terminal-recorder-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5565,7 +5696,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ec60f9588b52"
+name = "script-readers-ea1acb6b8b0b"
 paths = ["tools/scripts/test_gpu_recipe_catalog.py"]
 tests = [
   "build-parallelism-guard",
@@ -5588,6 +5719,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-recipe-catalog-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5605,7 +5737,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d46d9e633fd"
+name = "script-readers-3e1c0cc86a90"
 paths = ["tools/scripts/test_gpu_test_resource_locks.py"]
 tests = [
   "build-parallelism-guard",
@@ -5628,6 +5760,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-test-resource-locks",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5646,7 +5779,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-45a4e32b53b5"
+name = "script-readers-99449df72762"
 paths = ["tools/scripts/test_hotspot_edit_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -5669,6 +5802,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "hotspot-edit-guard-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5686,7 +5820,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-9f788ebf6380"
+name = "script-readers-09442fa939e3"
 paths = ["tools/scripts/test_hydrate_gpu_provenance_commits.py"]
 tests = [
   "build-parallelism-guard",
@@ -5709,6 +5843,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-provenance-hydration-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5726,7 +5861,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0da240182d28"
+name = "script-readers-3c840cf858ee"
 paths = ["tools/scripts/test_hydrate_real_git.py"]
 tests = [
   "build-parallelism-guard",
@@ -5749,6 +5884,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-provenance-hydration-real-git-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5766,7 +5902,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2272d90e5cfd"
+name = "script-readers-c4911ff8c7d4"
 paths = ["tools/scripts/test_include_boundary.py"]
 tests = [
   "build-parallelism-guard",
@@ -5788,6 +5924,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5806,7 +5943,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-989fdee8e4c1"
+name = "script-readers-c73903636268"
 paths = ["tools/scripts/test_inspector_truth_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -5829,6 +5966,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "inspector-truth-check-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5846,7 +5984,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0ada2422f117"
+name = "script-readers-005bf6cb2cf6"
 paths = ["tools/scripts/test_install_sha256sums.py"]
 tests = [
   "build-parallelism-guard",
@@ -5869,6 +6007,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "install-sha256sums-current",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5886,7 +6025,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b26f95ec5e24"
+name = "script-readers-3da6620818cc"
 paths = ["tools/scripts/test_install_shipyard_queue_repair.py"]
 tests = [
   "build-parallelism-guard",
@@ -5909,6 +6048,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "install-shipyard-queue-repair",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5926,7 +6066,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1a4febc64ecf"
+name = "script-readers-7ab1654e5efb"
 paths = ["tools/scripts/test_integrations_boundary_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -5949,6 +6089,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "integrations-boundary-check-negative-contract",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -5966,7 +6107,48 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-85d1f7fa980a"
+name = "script-readers-22453d2826bc"
+paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "legacy-platform-hosts-guard-negative-contract",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-117423fb02d6"
 paths = ["tools/scripts/test_link_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -5988,6 +6170,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "link-closure-check-rules",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6006,7 +6189,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f26da8ba4e8b"
+name = "script-readers-67e40b698de9"
 paths = ["tools/scripts/test_live_build_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6028,6 +6211,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "live-build-check-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6046,7 +6230,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-df162a6c8b45"
+name = "script-readers-8d7683c9e602"
 paths = ["tools/scripts/test_mac_objc_source_list_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6068,6 +6252,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "mac-objc-source-list-guard-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6086,7 +6271,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0d026bb1be52"
+name = "script-readers-51a3a0c81895"
 paths = ["tools/scripts/test_measure_min_os.py"]
 tests = [
   "build-parallelism-guard",
@@ -6108,6 +6293,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "measure-min-os-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6126,7 +6312,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c36773037c55"
+name = "script-readers-2151cedc93b9"
 paths = ["tools/scripts/test_migration_note_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6148,6 +6334,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "migration-note-guard-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6166,7 +6353,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-528859740a72"
+name = "script-readers-035ddbf809f2"
 paths = ["tools/scripts/test_minos_registry_absent.py"]
 tests = [
   "build-parallelism-guard",
@@ -6188,6 +6375,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "minos-registry-absent-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6206,7 +6394,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-24882c4ca839"
+name = "script-readers-acd749891d7f"
 paths = ["tools/scripts/test_modules_yaml_dirs_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6228,6 +6416,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "modules-yaml-dirs-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6246,7 +6435,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ce292b672433"
+name = "script-readers-f81ade407e86"
 paths = ["tools/scripts/test_nm_symbols.py"]
 tests = [
   "build-parallelism-guard",
@@ -6268,6 +6457,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "nm-symbols-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6286,7 +6476,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-68024b7b9f25"
+name = "script-readers-8169b042f058"
 paths = ["tools/scripts/test_p0_layered_replay_receipt.py"]
 tests = [
   "build-parallelism-guard",
@@ -6308,6 +6498,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "p0-layered-replay-receipt-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6326,7 +6517,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-56a290352681"
+name = "script-readers-2d6908674509"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
   "build-parallelism-guard",
@@ -6348,6 +6539,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "param-designator-order",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6366,7 +6558,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d05b3ff821b2"
+name = "script-readers-cc82cf0c541d"
 paths = ["tools/scripts/test_patched_os_name_path_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -6388,6 +6580,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "patched-os-name-path-lint-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6406,7 +6599,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d787ddac2bce"
+name = "script-readers-b15fb50f1798"
 paths = ["tools/scripts/test_pch_wiring_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6428,6 +6621,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -6446,7 +6640,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c36518d4aa78"
+name = "script-readers-36f45e59889d"
 paths = ["tools/scripts/test_planning_gitlink_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -6468,6 +6662,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "planning-gitlink-guard-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6486,7 +6681,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cbd3b0b9c313"
+name = "script-readers-869a91f3fb44"
 paths = ["tools/scripts/test_plugin_footprint_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6508,6 +6703,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "plugin-footprint-check-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6526,7 +6722,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2b7b84a179ab"
+name = "script-readers-75053c858dc0"
 paths = ["tools/scripts/test_pr_batch_advisor.py"]
 tests = [
   "build-parallelism-guard",
@@ -6548,6 +6744,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-batch-advisor",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6566,7 +6763,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-27dce625957c"
+name = "script-readers-0e7b93efe152"
 paths = ["tools/scripts/test_pr_check_triage.py"]
 tests = [
   "build-parallelism-guard",
@@ -6588,6 +6785,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-check-triage-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6606,7 +6804,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6c889ca1cfcf"
+name = "script-readers-9772007be319"
 paths = ["tools/scripts/test_pr_fast_tier_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6628,6 +6826,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-fast-tier-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6646,7 +6845,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ea6572b44d63"
+name = "script-readers-38bfaa59b7f4"
 paths = ["tools/scripts/test_pr_flow_audit.py"]
 tests = [
   "build-parallelism-guard",
@@ -6668,6 +6867,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-flow-audit-selftest",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
@@ -6686,7 +6886,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-dd7434ae7679"
+name = "script-readers-caa7507d6be6"
 paths = ["tools/scripts/test_prepush_affected_tests.py"]
 tests = [
   "build-parallelism-guard",
@@ -6708,6 +6908,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-affected-tests",
@@ -6726,7 +6927,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-223f8a6b231f"
+name = "script-readers-409cf4019705"
 paths = ["tools/scripts/test_prepush_claim_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -6748,6 +6949,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-claim-check",
@@ -6766,7 +6968,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e3aa1992be9a"
+name = "script-readers-8774e60c1bea"
 paths = ["tools/scripts/test_prepush_format_gate.py"]
 tests = [
   "build-parallelism-guard",
@@ -6788,6 +6990,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-format-gate-wiring",
@@ -6806,7 +7009,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b277d34038d1"
+name = "script-readers-7b3135917850"
 paths = ["tools/scripts/test_prepush_gate_output.py"]
 tests = [
   "build-parallelism-guard",
@@ -6828,6 +7031,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-gate-output",
@@ -6846,7 +7050,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f8d14f75b1f7"
+name = "script-readers-3aac9350c88b"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
   "build-parallelism-guard",
@@ -6868,6 +7072,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-queue-rebase-hint",
@@ -6886,7 +7091,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2b9aac9dcf3e"
+name = "script-readers-98c8c3a6ce42"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
   "build-parallelism-guard",
@@ -6909,6 +7114,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "ios-gate-digest-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -6927,7 +7133,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a9b4cfd9f78f"
+name = "script-readers-42f4858f7391"
 paths = ["tools/scripts/test_pulp_test_data_cmake.py"]
 tests = [
   "build-parallelism-guard",
@@ -6949,6 +7155,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -6967,7 +7174,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b1ef8a1febee"
+name = "script-readers-22f30a285043"
 paths = ["tools/scripts/test_pulp_test_group.py"]
 tests = [
   "build-parallelism-guard",
@@ -6990,6 +7197,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7007,7 +7215,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b5b9db26e2ff"
+name = "script-readers-bfbbcfe1e268"
 paths = ["tools/scripts/test_pulp_uninstall.py"]
 tests = [
   "build-parallelism-guard",
@@ -7029,6 +7237,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7047,7 +7256,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-be8ee38fb609"
+name = "script-readers-37cd1bf2dcf2"
 paths = ["tools/scripts/test_realtime_pool_resource_locks.py"]
 tests = [
   "build-parallelism-guard",
@@ -7069,6 +7278,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7087,7 +7297,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-00ed5d66d7d6"
+name = "script-readers-9443e64741df"
 paths = ["tools/scripts/test_relay_contract_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7109,6 +7319,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7127,7 +7338,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0aaa593be6a1"
+name = "script-readers-bec996bbe66d"
 paths = ["tools/scripts/test_release_trailer_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -7149,6 +7360,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7167,7 +7379,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-846921b7ee0d"
+name = "script-readers-7c2d731b5df9"
 paths = ["tools/scripts/test_render_upward_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7189,6 +7401,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7207,7 +7420,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-67f9eeb56462"
+name = "script-readers-e9dce2e158f8"
 paths = ["tools/scripts/test_repo_source_scan.py"]
 tests = [
   "build-parallelism-guard",
@@ -7229,6 +7442,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7247,7 +7461,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-678a70d8c702"
+name = "script-readers-0bf35c34b278"
 paths = ["tools/scripts/test_resolve_classify_base.py"]
 tests = [
   "build-parallelism-guard",
@@ -7269,6 +7483,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7287,7 +7502,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4ea0953bb29e"
+name = "script-readers-599ee2c5b13a"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
   "build-parallelism-guard",
@@ -7310,6 +7525,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7327,7 +7543,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bdd36c7c56ea"
+name = "script-readers-5e6f91a88ffe"
 paths = ["tools/scripts/test_runner_topology_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7349,6 +7565,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7367,7 +7584,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-414ecffe5170"
+name = "script-readers-8e152fe2aa74"
 paths = ["tools/scripts/test_runner_topology_static.py"]
 tests = [
   "build-parallelism-guard",
@@ -7389,6 +7606,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7407,7 +7625,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b8489409d97f"
+name = "script-readers-5c2380f334ea"
 paths = ["tools/scripts/test_rust_cli_build_edge_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7429,6 +7647,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7447,7 +7666,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b98d86645d72"
+name = "script-readers-f8e5ff7f5703"
 paths = ["tools/scripts/test_sample_region_catalogs.py"]
 tests = [
   "build-parallelism-guard",
@@ -7469,6 +7688,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7487,7 +7707,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b58376bd3c5"
+name = "script-readers-0a41dc2cb9ec"
 paths = ["tools/scripts/test_schema_drift_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7509,6 +7729,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7527,7 +7748,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-675dfb451751"
+name = "script-readers-8b63d696979a"
 paths = ["tools/scripts/test_script_argv.py"]
 tests = [
   "build-parallelism-guard",
@@ -7549,6 +7770,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7567,7 +7789,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-2631a7f1a4fc"
+name = "script-readers-56ab1c435926"
 paths = ["tools/scripts/test_script_inputs_offline.py"]
 tests = [
   "build-parallelism-guard",
@@ -7589,6 +7811,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7607,7 +7830,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a3a9a8911606"
+name = "script-readers-4c4da65f6483"
 paths = ["tools/scripts/test_script_inputs_precheck.py"]
 tests = [
   "build-parallelism-guard",
@@ -7629,6 +7852,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7647,7 +7871,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-bee4d1ef8754"
+name = "script-readers-2bd61bdf18e6"
 paths = ["tools/scripts/test_script_inputs_store.py"]
 tests = [
   "build-parallelism-guard",
@@ -7669,6 +7893,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7687,7 +7912,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-89bdd377882f"
+name = "script-readers-dd3b51aeff05"
 paths = ["tools/scripts/test_script_test_inputs.py"]
 tests = [
   "build-parallelism-guard",
@@ -7709,6 +7934,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7727,7 +7953,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ce8b0954d3d3"
+name = "script-readers-80c1b55aedef"
 paths = ["tools/scripts/test_sdk_capability_handoff.py"]
 tests = [
   "agent-capability-sdk-handoff-selftest",
@@ -7750,6 +7976,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7767,7 +7994,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e64e8e0d4069"
+name = "script-readers-aaba4c340fef"
 paths = ["tools/scripts/test_sdk_consumer_sweep.py"]
 tests = [
   "build-parallelism-guard",
@@ -7789,6 +8016,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7807,7 +8035,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-0daeda598abd"
+name = "script-readers-613932336719"
 paths = ["tools/scripts/test_sdk_consumer_update.py"]
 tests = [
   "build-parallelism-guard",
@@ -7829,6 +8057,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7847,7 +8076,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-32d1b8f3c49f"
+name = "script-readers-ae059e7edd25"
 paths = ["tools/scripts/test_sdk_plist_templates_installed.py"]
 tests = [
   "build-parallelism-guard",
@@ -7869,6 +8098,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7887,7 +8117,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-e6d14b64f850"
+name = "script-readers-872e1709261b"
 paths = ["tools/scripts/test_seed_build_dir.py"]
 tests = [
   "build-parallelism-guard",
@@ -7909,6 +8139,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7927,7 +8158,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-71b84c1686be"
+name = "script-readers-1c19ae34cf80"
 paths = ["tools/scripts/test_sequencer_control_skill_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -7949,6 +8180,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -7967,7 +8199,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-880e922e1907"
+name = "script-readers-286ac30aa863"
 paths = ["tools/scripts/test_setup_bootstrap_plan_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -7989,6 +8221,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8007,7 +8240,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-76677e7705d3"
+name = "script-readers-9fd6d0de755e"
 paths = ["tools/scripts/test_shared_test_objects_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8029,6 +8262,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8047,7 +8281,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c95e1551cacc"
+name = "script-readers-a2d7c3f49c87"
 paths = ["tools/scripts/test_shipping_macro_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8069,6 +8303,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8088,7 +8323,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b985b2beb2ef"
+name = "script-readers-ad201b839ad1"
 paths = ["tools/scripts/test_shipyard_merge_gate_evidence.py"]
 tests = [
   "build-parallelism-guard",
@@ -8110,6 +8345,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8128,7 +8364,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-eede644ec591"
+name = "script-readers-94cb51e2ab92"
 paths = ["tools/scripts/test_silent_revert_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8150,6 +8386,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8168,7 +8405,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5863d281452e"
+name = "script-readers-c16469e0a400"
 paths = ["tools/scripts/test_skills_doc_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8190,6 +8427,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8208,7 +8446,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-501c20b88320"
+name = "script-readers-da3f8b4453aa"
 paths = ["tools/scripts/test_status_tone_signal_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -8230,6 +8468,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8248,7 +8487,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-6f2367aff93a"
+name = "script-readers-8e2537cd5de3"
 paths = ["tools/scripts/test_swift_bridge_split_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8270,6 +8509,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8288,7 +8528,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1381596956d9"
+name = "script-readers-189744fbde54"
 paths = ["tools/scripts/test_tart_home_resolution.py"]
 tests = [
   "build-parallelism-guard",
@@ -8310,6 +8550,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8328,7 +8569,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f289e2468153"
+name = "script-readers-d779878654f2"
 paths = ["tools/scripts/test_timeline_fixture_coverage_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8350,6 +8591,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8368,7 +8610,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fdcfd9018c66"
+name = "script-readers-703a75f40c69"
 paths = ["tools/scripts/test_tmp_leak_guard.py"]
 tests = [
   "build-parallelism-guard",
@@ -8390,6 +8632,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8408,7 +8651,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f841a7345477"
+name = "script-readers-10464ce8aba2"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8430,6 +8673,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8448,7 +8692,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c75b43f3671f"
+name = "script-readers-55403bc825cf"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
   "build-parallelism-guard",
@@ -8470,6 +8714,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8488,7 +8733,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-223db52e7fe4"
+name = "script-readers-38271266ad97"
 paths = ["tools/scripts/test_trace_span_category_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -8510,6 +8755,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8528,7 +8774,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-86215ae847a6"
+name = "script-readers-3551baafd6e3"
 paths = ["tools/scripts/test_unbounded_wait_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -8550,6 +8796,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8568,7 +8815,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c8841af9422d"
+name = "script-readers-6261e631b81e"
 paths = ["tools/scripts/test_undefined_names_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8591,6 +8838,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "import-validation-undefined-names",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8608,7 +8856,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-cede8a9d22f0"
+name = "script-readers-66b3b4bbc2a5"
 paths = ["tools/scripts/test_unregistered_tests_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8630,6 +8878,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8648,7 +8897,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fd809be4ec30"
+name = "script-readers-bd462d1f0fbf"
 paths = ["tools/scripts/test_validate_gpu_audio_trace_captures.py"]
 tests = [
   "build-parallelism-guard",
@@ -8671,6 +8920,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8688,7 +8938,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-5550786460f4"
+name = "script-readers-bad96b591f3e"
 paths = ["tools/scripts/test_vellum_boundary_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -8710,6 +8960,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8728,7 +8979,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4ad9ea530570"
+name = "script-readers-83d8ae110c5e"
 paths = ["tools/scripts/test_vellum_inheritance_ledger_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8750,6 +9001,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8768,7 +9020,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-627ab6426b5a"
+name = "script-readers-4bddd105c6c1"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
   "build-parallelism-guard",
@@ -8790,6 +9042,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8808,7 +9061,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-29dc055d44bf"
+name = "script-readers-61acc660f32e"
 paths = ["tools/scripts/test_vellum_ui_drift_report.py"]
 tests = [
   "build-parallelism-guard",
@@ -8830,6 +9083,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8848,7 +9102,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-55ea2e94b879"
+name = "script-readers-3a9bbdaed176"
 paths = ["tools/scripts/test_vellum_view_core_pulp_kept_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -8870,6 +9124,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8888,7 +9143,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d7b46e7bdd61"
+name = "script-readers-ee320ed38f5d"
 paths = ["tools/scripts/test_vellum_workflow_dispatch.py"]
 tests = [
   "build-parallelism-guard",
@@ -8910,6 +9165,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8928,7 +9184,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f974e8a5fcc0"
+name = "script-readers-aafcdce43617"
 paths = ["tools/scripts/test_verify_create_templates.py"]
 tests = [
   "build-parallelism-guard",
@@ -8951,6 +9207,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -8968,7 +9225,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c7c0e949a655"
+name = "script-readers-cb32f79d2b42"
 paths = ["tools/scripts/test_verify_gpu_dpr_inconclusive_receipt.py"]
 tests = [
   "build-parallelism-guard",
@@ -8991,6 +9248,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9008,7 +9266,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ed2135262a2c"
+name = "script-readers-b394257c80e5"
 paths = ["tools/scripts/test_verify_gpu_probe_acceptance.py"]
 tests = [
   "build-parallelism-guard",
@@ -9031,6 +9289,7 @@ tests = [
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
   "gpu-probe-acceptance-verifier-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9048,7 +9307,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-a72af0ceb25d"
+name = "script-readers-0dc32991c61c"
 paths = ["tools/scripts/test_verify_rendered_panel.py"]
 tests = [
   "build-parallelism-guard",
@@ -9070,6 +9329,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9088,7 +9348,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c5e169ebb44c"
+name = "script-readers-a2c9321b7048"
 paths = ["tools/scripts/test_version_at_land.py"]
 tests = [
   "build-parallelism-guard",
@@ -9110,6 +9370,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9128,7 +9389,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4c9f39f174cc"
+name = "script-readers-5b395e5b1656"
 paths = ["tools/scripts/test_view_audio_symbol_floor.py"]
 tests = [
   "build-parallelism-guard",
@@ -9150,6 +9411,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9168,7 +9430,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c0eb28284be4"
+name = "script-readers-bb71ae6bd9a8"
 paths = ["tools/scripts/test_web_timeline_source_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9190,6 +9452,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9208,7 +9471,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-d961ab7ecbe9"
+name = "script-readers-6b87fb701a85"
 paths = ["tools/scripts/test_windows_posix_shims.py"]
 tests = [
   "build-parallelism-guard",
@@ -9230,6 +9493,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9248,7 +9512,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-450697614db6"
+name = "script-readers-b90babf6578a"
 paths = ["tools/scripts/timeline_command_doc_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9270,6 +9534,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9288,7 +9553,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-70b64b222ddb"
+name = "script-readers-0c6a02295bda"
 paths = ["tools/scripts/timeline_engine_dependency_floor_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9310,6 +9575,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9329,7 +9595,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-3edc8b535b40"
+name = "script-readers-8b20f6712388"
 paths = ["tools/scripts/timeline_fixture_coverage_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9351,6 +9617,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9369,7 +9636,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-4787852b57ed"
+name = "script-readers-6388f6380dcb"
 paths = ["tools/scripts/token_coverage_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9391,6 +9658,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9409,7 +9677,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c8645830b112"
+name = "script-readers-914e6402bc18"
 paths = ["tools/scripts/token_key_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9431,6 +9699,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9449,7 +9718,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-fb38f3a328bd"
+name = "script-readers-4cdde8ec1c49"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
   "build-parallelism-guard",
@@ -9471,6 +9740,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9489,7 +9759,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-1dc139958301"
+name = "script-readers-f7da2a735a3a"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9511,6 +9781,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9529,7 +9800,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-7ddf0b5e9a98"
+name = "script-readers-81b0d7aa42ae"
 paths = ["tools/scripts/verify_downstream_consumers.py"]
 tests = [
   "build-parallelism-guard",
@@ -9551,6 +9822,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9570,7 +9842,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8c5b94ad8077"
+name = "script-readers-f63084202b97"
 paths = ["tools/scripts/verify_downstream_consumers_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -9592,6 +9864,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9610,7 +9883,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-ffe7d2dd6d3d"
+name = "script-readers-75f64c190846"
 paths = ["tools/scripts/verify_refactor_baselines.py"]
 tests = [
   "build-parallelism-guard",
@@ -9632,6 +9905,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9651,7 +9925,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-97f7af4b38c4"
+name = "script-readers-5b6f4758411a"
 paths = ["tools/scripts/verify_refactor_baselines_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -9673,6 +9947,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9691,7 +9966,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-66c56b440b31"
+name = "script-readers-9e9b1afbff5f"
 paths = ["tools/scripts/verify_timeline_launcher_resource_contract.py"]
 tests = [
   "build-parallelism-guard",
@@ -9713,6 +9988,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9733,7 +10009,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b8902400c6fe"
+name = "script-readers-91b053e3935c"
 paths = ["tools/scripts/verify_timeline_live_capture.py"]
 tests = [
   "build-parallelism-guard",
@@ -9755,6 +10031,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9773,7 +10050,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-f9af7074f0b5"
+name = "script-readers-e167b9dd4f7d"
 paths = ["tools/scripts/verify_timeline_transaction_launcher_complexity.py"]
 tests = [
   "build-parallelism-guard",
@@ -9795,6 +10072,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9814,7 +10092,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-8b2af51941f7"
+name = "script-readers-c1ef4e10d313"
 paths = ["tools/scripts/verify_wasm_skia_slice.py"]
 tests = [
   "build-parallelism-guard",
@@ -9836,6 +10114,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9855,7 +10134,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b0d1fc5583dd"
+name = "script-readers-76c26afcedd5"
 paths = ["tools/scripts/view_audio_seam_debts.py"]
 tests = [
   "build-parallelism-guard",
@@ -9877,6 +10156,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -9895,7 +10175,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-c2e8292168f4"
+name = "script-readers-5b32c6576565"
 paths = ["tools/scripts/web_timeline_source_closure_check.py"]
 tests = [
   "build-parallelism-guard",
@@ -9917,6 +10197,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
   "pr-head-affected-tests-selftest",
   "pr-head-diff-scoped-registrations",
   "prepush-receipt",
@@ -10375,6 +10656,7 @@ paths = [
   "tools/scripts/test_lcov_cobertura.py",
   "tools/scripts/test_lcov_cobertura_extra.py",
   "tools/scripts/test_lcov_excl_propagation.py",
+  "tools/scripts/test_legacy_platform_hosts_guard.py",
   "tools/scripts/test_link_closure_check.py",
   "tools/scripts/test_live_build_check.py",
   "tools/scripts/test_mac_objc_source_list_guard.py",
@@ -10647,6 +10929,8 @@ tests = [
   "interchange-concepts-drift",
   "interchange-matrix-docs-drift",
   "interchange-tables-drift",
+  "legacy-platform-hosts-guard",
+  "legacy-platform-hosts-guard-negative-contract",
   "mac-objc-source-list-guard",
   "mac-objc-source-list-guard-selftest",
   "migration-note-guard-selftest",
@@ -11023,6 +11307,7 @@ paths = [
   "tools/scripts/test_lcov_cobertura.py",
   "tools/scripts/test_lcov_cobertura_extra.py",
   "tools/scripts/test_lcov_excl_propagation.py",
+  "tools/scripts/test_legacy_platform_hosts_guard.py",
   "tools/scripts/test_link_closure_check.py",
   "tools/scripts/test_live_build_check.py",
   "tools/scripts/test_mac_objc_source_list_guard.py",
