@@ -5,6 +5,7 @@
   "inputs": [
    ".github/workflows/vellum-pin-bump.yml",
    "tools/ci/test_vellum_pin_bump.py",
+   "tools/ci/vellum_pin_bump_issue.py",
    "tools/ci/vellum_pin_bump_pr.py",
    "tools/deps/manifest.json",
    "tools/deps/pulp_lock_update.py",

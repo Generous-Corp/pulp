@@ -6,9 +6,10 @@ name: Vellum pin bump
 # pull request when the pin moves. It never merges or arms anything: the standing
 # reviewers and the merge steward admit the PR like any other.
 #
-# The steps that download Vellum archives hold no credentials. The App token is
-# minted afterwards and used only by tools/ci/vellum_pin_bump_pr.py to push the
-# bot branch and open the PR.
+# The steps that download Vellum archives hold no secret. RELEASE_BOT_TOKEN, the
+# same PAT version-at-land.yml uses so the PR's checks are not suppressed, is
+# referenced only by the last step, which pushes the bot branch and opens the PR.
+# A refusal opens or updates one tracking issue and closes it on the next success.
 
 on:
   schedule:
@@ -23,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: vellum-pin-bump
@@ -47,33 +49,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
+          log="$RUNNER_TEMP/update.log"
           if [ -n "$REQUESTED_TAG" ]; then
-            python3 tools/deps/pulp_lock_update.py --tag "$REQUESTED_TAG" --github-output "$GITHUB_OUTPUT"
+            python3 tools/deps/pulp_lock_update.py --tag "$REQUESTED_TAG" --github-output "$GITHUB_OUTPUT" >"$log" 2>&1 && rc=0 || rc=$?
           else
-            python3 tools/deps/pulp_lock_update.py --latest --github-output "$GITHUB_OUTPUT"
+            python3 tools/deps/pulp_lock_update.py --latest --github-output "$GITHUB_OUTPUT" >"$log" 2>&1 && rc=0 || rc=$?
           fi
-          if git diff --quiet -- pulp.lock; then
+          cat "$log"
+          if [ "$rc" -ne 0 ]; then
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet -- pulp.lock; then
+            echo "failed=false" >> "$GITHUB_OUTPUT"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Mint a repository-scoped App token
-        if: steps.update.outputs.changed == 'true'
-        id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
-        with:
-          app-id: ${{ secrets.SHIPYARD_APP_ID }}
-          private-key: ${{ secrets.SHIPYARD_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-pull-requests: write
+      - name: Track a refusal in one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.update.outputs.failed == 'true' && 'failed' || 'ok' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ci/vellum_pin_bump_issue.py --state "$STATE" --log "$RUNNER_TEMP/update.log" --run-url "$RUN_URL"
 
       - name: Open or leave the bump pull request
         if: steps.update.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
           PINNED_TAG: ${{ steps.update.outputs.tag }}
-          BOT_SLUG: ${{ steps.app-token.outputs.app-slug }}
-        run: python3 tools/ci/vellum_pin_bump_pr.py --tag "$PINNED_TAG"
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::RELEASE_BOT_TOKEN is not set; the bump PR cannot be opened with checks that run"
+            exit 1
+          fi
+          python3 tools/ci/vellum_pin_bump_pr.py --tag "$PINNED_TAG"
+
+      - name: Fail the run when the updater refused
+        if: steps.update.outputs.failed == 'true'
+        run: exit 1

@@ -11,12 +11,14 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import vellum_pin_bump_issue as issue
 import vellum_pin_bump_pr as bump
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github/workflows/vellum-pin-bump.yml"
 UPDATER = REPO / "tools/deps/pulp_lock_update.py"
 HELPER = REPO / "tools/ci/vellum_pin_bump_pr.py"
+ISSUE_HELPER = REPO / "tools/ci/vellum_pin_bump_issue.py"
 
 try:
     import yaml
@@ -94,9 +96,9 @@ class MainTests(unittest.TestCase):
                 with unittest.mock.patch.object(bump, "open_pull_requests", lambda repo: open_prs), \
                         unittest.mock.patch.object(bump, "gh_json", lambda *a: for_branch), \
                         unittest.mock.patch.object(bump, "succeeds", lambda *a: branch_exists), \
-                        unittest.mock.patch.object(bump, "bot_identity", lambda slug: (f"{slug}[bot]", f"7+{slug}[bot]@users.noreply.github.com")), \
+                        unittest.mock.patch.object(bump, "bot_identity", lambda: ("pulp-bot", "7+pulp-bot@users.noreply.github.com")), \
                         unittest.mock.patch.object(bump, "run", fake_run), \
-                        unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "t", "BOT_SLUG": "pulp-app"}):
+                        unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
                     argv = ["--tag", TAG, "--repo", "o/r"] + (["--dry-run"] if dry else [])
                     rc = bump.main(argv)
             finally:
@@ -116,7 +118,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(verbs, ["switch", "add", "commit", "push", "pr", "pr"])
         self.assertEqual([c[2] for c in calls if c[0] == "gh"], ["create", "close"])
         commit = " ".join(calls[2])
-        self.assertIn("user.name=pulp-app[bot]", commit)
+        self.assertIn("user.name=pulp-bot", commit)
         self.assertIn("Skill-Update: skip skill=packages", commit)
 
     def test_open_or_decided_or_dry_run_make_no_changes(self) -> None:
@@ -165,38 +167,67 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(hour, r"^\*/([6-9]|\d\d)$", "slower than hourly, so it needs no schedule-backstop entry")
         self.assertFalse(triggers["workflow_dispatch"]["inputs"]["tag"]["required"])
 
-    def test_the_bot_commits_as_the_app(self) -> None:
-        self.assertIn("steps.app-token.outputs.app-slug", WORKFLOW.read_text(encoding="utf-8"))
-        self.assertNotIn("github-actions[bot]", HELPER.read_text(encoding="utf-8"))
-
     def test_least_privilege_and_serialised(self) -> None:
-        self.assertEqual(self.doc["permissions"], {"contents": "read"})
+        self.assertEqual(self.doc["permissions"], {"contents": "read", "issues": "write"})
         self.assertFalse(self.doc["concurrency"]["cancel-in-progress"])
         self.assertIn("PULP_PRIMARY_REPO", self.job["if"])
 
     def test_untrusted_downloads_happen_before_any_secret_exists(self) -> None:
-        mint = self.index("create-github-app-token")
-        before = "\n".join(str(s) for s in self.steps[:mint])
-        self.assertNotIn("secrets.", before)
-        self.assertLess(self.index("Resolve, download"), mint)
+        holders = [i for i, step in enumerate(self.steps) if "secrets." in str(step)]
+        self.assertEqual(holders, [len(self.steps) - 2], "only the PR step may reference a secret")
+        before = "\n".join(str(step) for step in self.steps[:holders[0]])
         self.assertIn("pulp_lock_update.py", before)
+        self.assertLess(self.index("Resolve, download"), holders[0])
 
-    def test_app_token_is_scoped_and_not_the_release_pat(self) -> None:
+    def test_pr_step_uses_the_existing_release_bot_token_only(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertNotIn("RELEASE_BOT_TOKEN", text)
-        with_ = self.steps[self.index("create-github-app-token")]["with"]
-        self.assertEqual({k for k in with_ if k.startswith("permission-")},
-                         {"permission-contents", "permission-pull-requests"})
-        self.assertEqual(with_["repositories"], "${{ github.event.repository.name }}")
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", text)), {"RELEASE_BOT_TOKEN"})
+        self.assertNotIn("create-github-app-token", text)
+
+    def test_a_refusal_is_tracked_and_still_fails_the_run(self) -> None:
+        names = [s.get("name", "") for s in self.steps]
+        self.assertIn("Track a refusal in one issue", names)
+        last = self.steps[-1]
+        self.assertEqual(last["if"], "steps.update.outputs.failed == 'true'")
+        self.assertEqual(last["run"], "exit 1")
 
     def test_no_step_arms_or_merges(self) -> None:
         for forbidden in ("--auto", "pr merge", "enqueue", "gh pr review"):
             self.assertNotIn(forbidden, WORKFLOW.read_text(encoding="utf-8") + HELPER.read_text(encoding="utf-8"))
 
 
+class IssueTests(unittest.TestCase):
+    def run_main(self, state: str, existing: list[dict]) -> list[tuple]:
+        import json, tempfile
+        calls: list[tuple] = []
+
+        def fake(*a):
+            calls.append(a)
+            return json.dumps(existing) if a[:3] == ("gh", "issue", "list") else ""
+
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(issue, "run", fake):
+            log = Path(d, "log")
+            log.write_text("refused: digest mismatch", encoding="utf-8")
+            self.assertEqual(issue.main(["--state", state, "--log", str(log), "--repo", "o/r", "--run-url", "U"]), 0)
+        return [c for c in calls if c[:3] != ("gh", "issue", "list")]
+
+    def test_failure_opens_one_issue_then_comments_on_it(self) -> None:
+        opened = self.run_main("failed", [])
+        self.assertEqual(opened[0][:3], ("gh", "issue", "create"))
+        self.assertIn("digest mismatch", " ".join(opened[0]))
+        again = self.run_main("failed", [{"number": 9, "title": issue.TITLE}, {"number": 12, "title": issue.TITLE}])
+        self.assertEqual(again[0][:4], ("gh", "issue", "comment", "9"))
+
+    def test_other_issues_are_ignored_and_success_closes(self) -> None:
+        self.assertEqual(self.run_main("failed", [{"number": 3, "title": "Vellum pin bump failed later"}])[0][2], "create")
+        self.assertEqual(self.run_main("ok", [])[:], [])
+        closed = self.run_main("ok", [{"number": 9, "title": issue.TITLE}])
+        self.assertEqual(closed[0][:4], ("gh", "issue", "close", "9"))
+
+
 class InputsTests(unittest.TestCase):
     def test_named_inputs_exist(self) -> None:
-        for path in (WORKFLOW, UPDATER, HELPER):
+        for path in (WORKFLOW, UPDATER, HELPER, ISSUE_HELPER):
             self.assertTrue(path.is_file(), path)
 
 

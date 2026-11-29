@@ -96,12 +96,13 @@ def open_pull_requests(repo: str) -> list[dict]:
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
-def bot_identity(slug: str) -> tuple[str, str]:
-    name = f"{slug}[bot]"
-    user_id = run("gh", "api", f"users/{name}", "--jq", ".id").strip()
-    if not user_id.isdigit():
-        raise RuntimeError(f"cannot resolve the bot user id for {name}")
-    return name, f"{user_id}+{name}@users.noreply.github.com"
+def bot_identity() -> tuple[str, str]:
+    """The login and noreply address of the account GH_TOKEN belongs to."""
+    out = run("gh", "api", "user", "--jq", '.login + " " + (.id | tostring)').split()
+    if len(out) != 2 or not out[1].isdigit():
+        raise RuntimeError("cannot resolve the account behind GH_TOKEN")
+    login, user_id = out
+    return login, f"{user_id}+{login}@users.noreply.github.com"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         if lock["vellum"]["tag"] != args.tag:
             print(f"working tree pins {lock['vellum']['tag']}, not {args.tag}; run the updater first", file=sys.stderr)
             return 1
-        name, email = bot_identity(os.environ["BOT_SLUG"])
+        name, email = bot_identity()
         run("git", "switch", "-c", branch)
         run("git", "add", "--", *FILES)
         run("git", "-c", f"user.name={name}", "-c", f"user.email={email}",
