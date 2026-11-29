@@ -1822,6 +1822,34 @@ set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
     LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
 unset(_vellum_ui_in_tree_args)
+
+# The `pulp create` templates whose program runs StandaloneApp (app, bare) or
+# opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
+# built, and run headless in the default SDK; a blank capture fails
+# (test/cmake/test_create_templates_default.cmake). The --ui vellum editors
+# are checked when Vellum_DIR names a Vellum SDK, which puts the test in the
+# Vellum SDK consumer lane too.
+if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+    set(_create_templates_default_args "")
+    set(_create_templates_default_labels "cli;create-template;sdk;slow")
+    if(Vellum_DIR)
+        set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
+        list(APPEND _create_templates_default_labels pulp-vellum)
+    endif()
+    add_test(NAME cmake-create-templates-default
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/create-templates-default
+            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            ${_create_templates_default_args}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_templates_default.cmake)
+    set_tests_properties(cmake-create-templates-default PROPERTIES
+        LABELS "${_create_templates_default_labels}" TIMEOUT 5400
+        SKIP_REGULAR_EXPRESSION "SKIP: ")
+    unset(_create_templates_default_args)
+    unset(_create_templates_default_labels)
+endif()
 unset(_vellum_ui_in_tree_labels)
 
 # The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view
