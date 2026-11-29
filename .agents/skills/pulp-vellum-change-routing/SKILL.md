@@ -282,6 +282,12 @@ python3 tools/scripts/gpu_handoff_provenance.py write --receipt             # re
 Pass `--receipt`. The published receipt is asserted against the ledger's bytes,
 so regenerating without it leaves a second gate red for the next reader.
 
+Renaming a pinned path has two more traps. The validator wants each entry's
+`pulp_paths` rows and its `retained_paths` bytewise sorted, so a moved path
+usually changes position and `write` refuses until you re-sort it. And
+`test_gpu_handoff_provenance.py` keeps a floor baseline that names every pinned
+path, so rename the path there in the same commit as the ledger edit.
+
 When a stale identity *does* surface, it surfaces through
 `gpu-recipe-catalog-selftest`, far from the file you edited:
 
@@ -386,6 +392,14 @@ pinned path, so a bare `write` alongside an inventory change turns it green, and
 ```bash
 python3 -B tools/scripts/test_gpu_handoff_provenance.py -k published_receipt
 ```
+
+That selftest takes about 20 s, down from about 47 s: the generator and the
+catalog validator resolve their per-path Git queries side by side
+(`resolve_inventory_identities`, and the prewarm in
+`validate_handoff_routing`) instead of one subprocess at a time. The pre-push
+fixture step caps itself at 60 s, so a test over the cap is reported NOT
+CHECKED; if this one creeps back up, look for a Git query that was moved back
+inside a per-row loop before touching the cap.
 
 **A capability-registry change stales a handoff pin without touching any GPU or
 Vellum file.** `tools/scripts/test_release_artifact_contents.py` is a pinned
@@ -611,8 +625,19 @@ skim of the source:
   `verify()` directly (as the preflight does) must pass full SHAs.
 - **Coverage is exact set equality**, not a superset test: the checker raises on
   `covered != affected`, so claiming an extra capability family fails exactly as
-  hard as omitting one. Claiming the same family from two event files in one diff
-  is also rejected (`duplicate capability-family claims`).
+  hard as omitting one. Two event files may claim the same family in one range
+  only when each was added by its own non-merge commit, they differ in more than
+  `event_id` and rationale, and their path sets are disjoint and non-empty. An
+  event's path set is the family's range-diff paths in the commits it is the
+  nearest claiming descendant of, plus any later non-merge commit whose
+  first-parent line reaches its adding commit first (a fix pushed after the
+  event). Known limits: git records no PR boundary, so a parent's fix pushed
+  after its event counts toward a stacked child's event, and an event-only child
+  can pass. A clean merge of main that touches a file the branch also changed
+  counts that file as the merge's own and can refuse a legitimate stack.
+  Anything else fails with
+  `duplicate capability-family claims ['<family>']: <reason>`, as does a shallow
+  clone or a base that is not an ancestor of head.
 - **Verify a branch against its MERGE-BASE, not `origin/main`.** Diffing a branch
   that is behind main reports every watch event main has added since as a
   deletion, and the checker rejects it with
@@ -897,11 +922,12 @@ branch stacked on another unmerged PR, that diff also holds the parent's
 commits and the parent's watch event, so the range reads as covered even
 when the branch's own change has no event. Once the parent merges, the merge
 queue measures only the branch's change, finds no event, and ejects the whole
-batch. The branch cannot carry its own event while
-it is stacked: two events claiming the same families in one range are refused
-as duplicates. `vellum_watch_preflight.py` prints an advisory when every
-covering event was added by a commit another remote branch carries. Merge main
-after the parent lands, write the branch's own event, and only then enqueue it.
+batch. The branch can carry its own event while stacked, added in its own
+commit, as long as its own commits touch other paths of each shared family
+than the parent's do; overlapping paths are still refused as duplicates.
+`vellum_watch_preflight.py` prints an advisory when every covering event was
+added by a commit another remote branch carries. Add the branch's own event
+then, or merge main after the parent lands and write it, before enqueueing.
 
 The PR job of `Vellum freeze` reports the same rule
 (`tools/scripts/vellum_borrowed_coverage_check.py`) as a `::warning::`
