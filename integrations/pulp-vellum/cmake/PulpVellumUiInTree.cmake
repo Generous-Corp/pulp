@@ -93,6 +93,17 @@ function(pulp_vellum_in_tree_define_ui_targets)
             add_library("Pulp::${_name}" ALIAS "${_target}")
         endif()
     endforeach()
+    # pulp-format-view holds no ViewBridge in this mode; the Vellum editor
+    # adapter serves its editor role. Core cannot name an integration target,
+    # so the link is made here, after both are defined.
+    if(TARGET pulp-format-view)
+        if(NOT TARGET pulp-vellum)
+            message(FATAL_ERROR
+                "PULP_UI_FROM_VELLUM_IN_TREE: pulp-format-view needs the Vellum "
+                "editor adapter, but pulp-vellum is not defined")
+        endif()
+        target_link_libraries(pulp-format-view PUBLIC pulp::vellum)
+    endif()
     # Every core/ directory is configured before this call, so the names must be
     # global for consumers there to resolve them at generate time.
     set(_PULP_VELLUM_UI_COMPAT_GLOBAL TRUE)

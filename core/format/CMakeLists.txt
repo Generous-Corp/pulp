@@ -109,10 +109,11 @@ endif()
 # view hooks keep their vtable slots under reserved names, and no format-core
 # source or header names Pulp's view layer. pulp-format-view keeps its name and
 # archive, so pulp-format and the SDK export list are unchanged, but holds none
-# of the ViewBridge sources below. Its role is served by the Vellum editor
-# adapter, pulp::vellum (ViewProcessor<>, ViewEditorFactory and the Updates
-# settings group), and by the CLAP adapter without its ViewBridge GUI
-# extension, pulp::format-clap-core.
+# of the ViewBridge sources below. Its role is served by the CLAP adapter
+# without its ViewBridge GUI extension, pulp::format-clap-core, and by the
+# Vellum editor adapter (ViewProcessor<>, ViewEditorFactory and the Updates
+# settings group). Core never links an integration package, so the in-tree
+# Vellum module adds that second link once the integrations are configured.
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     target_compile_definitions(pulp-format-core PUBLIC PULP_FORMAT_LEGACY_VIEW=0)
     target_sources(pulp-format-view PRIVATE src/placeholder.cpp)
@@ -178,7 +179,7 @@ target_link_libraries(pulp-format-core
 #     see it, compiling ARA support out of the CLAP adapter with nothing red.
 # The dependency is one-way: no core translation unit references pulp::view.
 if(PULP_UI_FROM_VELLUM_IN_TREE)
-    target_link_libraries(pulp-format-view PUBLIC pulp::format-core pulp::vellum)
+    target_link_libraries(pulp-format-view PUBLIC pulp::format-core)
 else()
     target_link_libraries(pulp-format-view
         PUBLIC
