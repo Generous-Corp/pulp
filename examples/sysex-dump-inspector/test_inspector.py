@@ -1,7 +1,9 @@
 """Exercise the installed SDK example through its file and process interface."""
 
 from pathlib import Path
+import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -63,6 +65,8 @@ def check(binary, directory):
     expect(inspect(bytes.fromhex("f0 41 f7 00")), 1, error="offset 3: expected SysEx start (F0)\n")
     expect(run(binary, directory), 1, error="input must be a readable regular file\n")
     expect(run(binary), 2, error=USAGE)
+    for flag in ("--compare", "--extract"):
+        expect(run(binary, flag), 2, error=USAGE)
 
     largest = b"\xf0\x41" + b"\x01" * (MAX_FRAME - 3) + b"\xf7"
     expect(inspect(largest), 0, HEADER + f"1\t0\t{MAX_FRAME}\t{MAX_FRAME - 2}\t41\n")
@@ -166,7 +170,37 @@ def check_extract(binary, directory):
     if destination.exists():
         raise AssertionError("invalid frame request created output")
 
-    expect(run(binary, "--extract", source, 2, destination), 0)
+    if sys.platform == "win32":
+        expect(
+            run(binary, "--extract", source, 2, destination),
+            1,
+            error="frame extraction requires a POSIX filesystem and is unavailable on Windows\n",
+        )
+        if destination.exists():
+            raise AssertionError("unsupported extraction created output")
+        return
+
+    shared = directory / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    expect(
+        run(binary, "--extract", source, 2, shared / "refused.syx"),
+        1,
+        error="extraction requires a destination directory owned and writable only by you\n",
+    )
+    if list(shared.iterdir()):
+        raise AssertionError("extraction created files in a shared destination directory")
+
+    def permissive_umask():
+        os.umask(0)
+
+    result = subprocess.run(
+        [binary, "--extract", str(source), "2", str(destination)],
+        capture_output=True, text=True, timeout=15, preexec_fn=permissive_umask,
+    )
+    expect(result, 0)
+    if stat.S_IMODE(destination.stat().st_mode) != 0o600:
+        raise AssertionError("a permissive umask exposed the staged file")
     if destination.read_bytes() != frame:
         raise AssertionError("selected frame changed")
     expect(run(binary, destination), 0, HEADER + "1\t0\t9\t7\t002033\n")
@@ -186,12 +220,11 @@ def check_extract(binary, directory):
     if unused.exists():
         raise AssertionError("late corruption left an extracted frame")
 
-    if sys.platform != "win32":
-        alias = directory / "linked destination.syx"
-        alias.symlink_to(unused)
-        expect(run(binary, "--extract", source, 1, alias), 1, error=PUBLISH_ERROR)
-        if not alias.is_symlink() or unused.exists():
-            raise AssertionError("extraction followed or replaced a dangling symlink")
+    alias = directory / "linked destination.syx"
+    alias.symlink_to(unused)
+    expect(run(binary, "--extract", source, 1, alias), 1, error=PUBLISH_ERROR)
+    if not alias.is_symlink() or unused.exists():
+        raise AssertionError("extraction followed or replaced a dangling symlink")
 
     processes = [
         subprocess.Popen(
@@ -229,7 +262,39 @@ def check_extract(binary, directory):
             raise AssertionError("failed write left a partial destination")
 
     if any(directory.glob(".pulp-sysex-*")):
-        raise AssertionError("extraction left a staging directory")
+        raise AssertionError("extraction left a staging file")
+
+
+def check_cleanup_failure(binary, directory):
+    source = directory / "cleanup input.syx"
+    source.write_bytes(bytes.fromhex("f0 41 01 f7"))
+    parent = directory / "deny delete"
+    parent.mkdir()
+    destination = parent / "published.syx"
+
+    # Deny deletion of directory entries while allowing the hard-link commit.
+    subprocess.run(["chmod", "+a", "everyone deny delete_child", parent], check=True)
+    try:
+        published = run(binary, "--extract", source, 1, destination)
+        stages = list(parent.glob(".pulp-sysex-*"))
+        if len(stages) != 1 or destination.read_bytes() != source.read_bytes():
+            raise AssertionError("cleanup error discarded or corrupted the committed output")
+        expect(
+            published, 4,
+            error=f"output was published. Could not remove staging file {stages[0].name}\n",
+        )
+
+        unpublished = run(binary, "--extract", source, 1, destination)
+        remaining = set(parent.glob(".pulp-sysex-*")) - set(stages)
+        if len(remaining) != 1 or destination.read_bytes() != source.read_bytes():
+            raise AssertionError("unpublished extraction replaced the existing output")
+        expect(
+            unpublished, 1,
+            error=PUBLISH_ERROR
+            + f"output was not published. Could not remove staging file {remaining.pop().name}\n",
+        )
+    finally:
+        subprocess.run(["chmod", "-N", parent], check=True)
 
 
 if __name__ == "__main__":
@@ -238,3 +303,5 @@ if __name__ == "__main__":
         check(sys.argv[1], path)
         check_compare(sys.argv[1], path)
         check_extract(sys.argv[1], path)
+        if sys.platform == "darwin":
+            check_cleanup_failure(sys.argv[1], path)

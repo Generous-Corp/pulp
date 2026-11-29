@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -15,8 +17,13 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -186,60 +193,92 @@ int compare(const char* left_path, const char* right_path) {
     return different ? 3 : 0;
 }
 
-class ExtractionStage {
-  public:
-    ExtractionStage(fs::path directory, fs::path file)
-        : directory_(std::move(directory)), file_(std::move(file)) {}
+#ifndef _WIN32
 
-    ~ExtractionStage() {
-        std::error_code error;
-        fs::remove(file_, error);
-        fs::remove(directory_, error);
+class DirectoryHandle {
+  public:
+    explicit DirectoryHandle(const fs::path& path)
+        : fd_(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)) {}
+    ~DirectoryHandle() {
+        if (fd_ >= 0)
+            ::close(fd_);
     }
 
-    ExtractionStage(const ExtractionStage&) = delete;
-    ExtractionStage& operator=(const ExtractionStage&) = delete;
+    DirectoryHandle(const DirectoryHandle&) = delete;
+    DirectoryHandle& operator=(const DirectoryHandle&) = delete;
 
-    const fs::path& file() const {
-        return file_;
+    int get() const {
+        return fd_;
     }
 
   private:
-    fs::path directory_;
-    fs::path file_;
+    int fd_;
 };
 
 int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes) {
+    const auto parent = destination.has_parent_path() ? destination.parent_path() : fs::path(".");
+    const auto name = destination.filename();
+    if (name.empty() || name == "." || name == "..") {
+        std::cerr << "output must name a new file\n";
+        return 1;
+    }
+    const DirectoryHandle directory(parent);
+    const int parent_fd = directory.get();
+    struct stat status{};
+    if (parent_fd < 0 || ::fstat(parent_fd, &status) != 0) {
+        std::cerr << "could not open the extraction destination directory\n";
+        return 1;
+    }
+    if (status.st_uid != ::geteuid() || (status.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        std::cerr << "extraction requires a destination directory owned and writable only by you\n";
+        return 1;
+    }
+
     std::random_device random;
-    auto staging_directory =
-        destination.parent_path() /
-        (".pulp-sysex-" + std::to_string(random()) + "-" + std::to_string(random()));
-    auto staged_file = staging_directory / "frame.syx";
-    std::error_code error;
-    if (!fs::create_directory(staging_directory, error)) {
-        std::cerr << "could not create extraction staging directory\n";
+    const auto staged = ".pulp-sysex-" + std::to_string(random()) + "-" + std::to_string(random());
+    const int fd = ::openat(parent_fd, staged.c_str(),
+                            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        std::cerr << "could not create a private extraction staging file\n";
         return 1;
     }
-    const ExtractionStage stage(std::move(staging_directory), std::move(staged_file));
 
-    std::ofstream output(stage.file(), std::ios::binary);
-    if (output)
-        output.write(reinterpret_cast<const char*>(bytes.data()),
-                     static_cast<std::streamsize>(bytes.size()));
-    output.close();
-    if (!output) {
+    bool written = false;
+    if (auto* output = ::fdopen(fd, "wb")) {
+        const auto size = std::fwrite(bytes.data(), 1, bytes.size(), output);
+        written = std::fclose(output) == 0 && size == bytes.size();
+    } else {
+        ::close(fd);
+    }
+
+    bool published = false;
+    if (!written) {
         std::cerr << "could not write the extracted frame\n";
-        return 1;
+    } else if (::linkat(parent_fd, staged.c_str(), parent_fd, name.c_str(), 0) == 0) {
+        published = true;
+    } else if (errno == EOPNOTSUPP || errno == ENOTSUP || errno == EXDEV || errno == ENOSYS ||
+               errno == EPERM) {
+        std::cerr << "output filesystem or permissions prevent atomic hard-link publication\n";
+    } else {
+        std::cerr << "could not publish the extracted frame without replacing the destination\n";
     }
 
-    // The destination becomes visible only after writing and closing the whole frame.
-    fs::create_hard_link(stage.file(), destination, error);
-    if (error) {
-        std::cerr << "could not publish the extracted frame without replacing the destination\n";
-        return 1;
+    if (::unlinkat(parent_fd, staged.c_str(), 0) != 0) {
+        std::cerr << (published ? "output was published" : "output was not published")
+                  << " . Could not remove staging file " << staged << '\n';
+        return published ? 4 : 1;
     }
-    return 0;
+    return published ? 0 : 1;
 }
+
+#else
+
+int write_frame(const fs::path&, std::span<const std::uint8_t>) {
+    std::cerr << "frame extraction requires a POSIX filesystem and is unavailable on Windows\n";
+    return 1;
+}
+
+#endif
 
 int extract(const char* input_path, std::size_t ordinal, const char* destination) {
     std::vector<std::uint8_t> bytes;
@@ -265,11 +304,12 @@ int extract(const char* input_path, std::size_t ordinal, const char* destination
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 2)
+        const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        if (argc == 2 && command != "--compare" && command != "--extract")
             return inspect(argv[1]);
-        if (argc == 4 && std::string_view(argv[1]) == "--compare")
+        if (argc == 4 && command == "--compare")
             return compare(argv[2], argv[3]);
-        if (argc == 5 && std::string_view(argv[1]) == "--extract") {
+        if (argc == 5 && command == "--extract") {
             const std::string_view argument(argv[3]);
             std::size_t ordinal = 0;
             const auto end = argument.data() + argument.size();

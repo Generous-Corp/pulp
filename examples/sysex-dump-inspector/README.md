@@ -47,8 +47,17 @@ validation failures exit 1 with no comparison report and identify the left
 or right input.
 
 Extraction takes a one-based frame number and writes its original bytes,
-including F0 and F7, to a new file. It validates the whole dump first. It
-stages the complete frame next to the destination and publishes it without
-overwriting an existing path. The output filesystem must support hard links.
-Successful extraction exits 0. An invalid selection, failed write, or
-destination conflict exits 1 without publishing output.
+including F0 and F7, to a new file after validating the whole dump. It
+exclusively creates an owner-only staging file next to the destination and
+publishes the complete frame with a hard link. An existing destination is
+never overwritten. Use a directory you own, on a POSIX filesystem that
+supports hard links. The directory must not allow writes by other users
+through permission bits or ACLs. Inspect and compare remain available on
+Windows.
+
+Successful extraction exits 0. A malformed frame-number argument or missing
+argument exits 2. A valid frame number outside the dump, a failed write, or
+a destination conflict exits 1. If publication succeeds but staging
+cleanup fails, extraction exits 4 and identifies the leftover staging file
+on standard error. An unpublished extraction with a cleanup failure also
+reports the leftover file and exits 1.
