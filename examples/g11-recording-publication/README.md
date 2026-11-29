@@ -14,7 +14,7 @@ same Pulp source checkout:
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/pulp-sdk
-cmake --build build --target pulp-g11-recording-publication
+cmake --build build --target pulp-g11-recording-publication pulp-triggered-take
 ctest --test-dir build --output-on-failure
 ```
 
