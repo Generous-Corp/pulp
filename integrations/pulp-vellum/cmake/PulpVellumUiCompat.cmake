@@ -1,13 +1,25 @@
 # PulpVellumUiCompat.cmake: Vellum-backed compatibility targets for the Pulp
 # UI names an installed SDK consumer links.
 #
-# Downstream plug-ins link Pulp::view, Pulp::canvas, Pulp::render and
-# Pulp::design-import. Vellum owns the implementations
-# behind those names and installs them as its mirror targets. In an SDK built
+# Downstream plug-ins link Pulp::view, Pulp::canvas, Pulp::render,
+# Pulp::design-import, Pulp::view-audio and Pulp::view-tooling. Vellum owns the
+# implementations behind the first four and installs them as its mirror
+# targets; the last two are served by Pulp's own Vellum integration packages.
+# In an SDK built
 # without Pulp's own UI libraries (PULP_SDK_UI_FROM_VELLUM, which PulpConfig
 # checks before including this file), pulp_define_vellum_ui_compat_targets()
 # defines each name as an INTERFACE IMPORTED target that links the matching
 # Vellum targets, plus the lower-case pulp:: alias the in-tree build provides.
+#
+# Pulp::view-audio is the audio widgets, and maps to Pulp::vellum-audio
+# (integrations/pulp-vellum-audio). Pulp::view-tooling is the editor bridge,
+# inspector and screenshot layer. EditorBridge's dispatch core (handlers, JSON
+# and WebView message dispatch) is Pulp::editor-bridge, a view-free Pulp target
+# that pulp/view/editor_bridge.hpp belongs to; the inspector and screenshot
+# surfaces are defined in the provider library behind Vellum::MirrorView_core
+# (vellum::view::InspectorFacts, capture_view, has_screenshot_backend), plus the
+# script inspector port when the scripted view is present. Pulp::vellum is the
+# parameter bridge. A name whose package the SDK does not export stays undefined.
 #
 # Two guards keep it from ever standing in for part of Pulp's own UI: nothing
 # is defined while Pulp::view-core is exported, and a name Pulp still exports
@@ -66,19 +78,30 @@ function(_pulp_vellum_link_tokens item out)
     set(${out} "${_tokens}" PARENT_SCOPE)
 endfunction()
 
+# Marks `target` as an owner of one GPU device layer. In a source tree the
+# package names are aliases (PulpVellumUiInTree.cmake), and a property can only
+# be set on the target an alias names.
+function(_pulp_vellum_mark_gpu_runtime_owner target owner)
+    get_target_property(_real "${target}" ALIASED_TARGET)
+    if(NOT _real)
+        set(_real "${target}")
+    endif()
+    set_property(TARGET "${_real}" PROPERTY PULP_GPU_RUNTIME_OWNER ${owner})
+endfunction()
+
 function(_pulp_vellum_mark_gpu_runtime_owners)
     foreach(_target IN ITEMS Pulp::gpu-device Pulp::gpu-audio VellumGpuRuntime::Device
             VellumGpuRuntime::Bootstrap VellumGpuRuntime::SkiaLogBridge)
         if(TARGET "${_target}")
-            set_property(TARGET "${_target}" PROPERTY PULP_GPU_RUNTIME_OWNER static)
+            _pulp_vellum_mark_gpu_runtime_owner("${_target}" static)
         endif()
     endforeach()
     foreach(_name IN LISTS ARGN)
-        set_property(TARGET "Pulp::${_name}" PROPERTY PULP_GPU_RUNTIME_OWNER provider)
+        _pulp_vellum_mark_gpu_runtime_owner("Pulp::${_name}" provider)
         get_target_property(_backing "Pulp::${_name}" INTERFACE_LINK_LIBRARIES)
         foreach(_target IN LISTS _backing)
             if(_target MATCHES "^Vellum::" AND TARGET "${_target}")
-                set_property(TARGET "${_target}" PROPERTY PULP_GPU_RUNTIME_OWNER provider)
+                _pulp_vellum_mark_gpu_runtime_owner("${_target}" provider)
             endif()
         endforeach()
     endforeach()
@@ -237,6 +260,12 @@ function(_pulp_vellum_ui_compat_define name)
         endif()
     endforeach()
     add_library("${_target}" INTERFACE IMPORTED)
+    # In a source tree (PulpVellumUiInTree.cmake) the names are defined after
+    # the directories that link them, so they must be global to resolve there;
+    # the alias below inherits that. An installed SDK leaves them directory-scoped.
+    if(_PULP_VELLUM_UI_COMPAT_GLOBAL)
+        set_property(TARGET "${_target}" PROPERTY IMPORTED_GLOBAL TRUE)
+    endif()
     set_target_properties("${_target}" PROPERTIES
         INTERFACE_LINK_LIBRARIES "${_links}"
         INTERFACE_COMPILE_FEATURES cxx_std_20
@@ -257,14 +286,20 @@ function(pulp_define_vellum_ui_compat_targets)
             REQUIRES Vellum::MirrorRender_2d)
         _pulp_vellum_ui_compat_define(design-import
             REQUIRES Vellum::MirrorDesign_import)
-        # The umbrella keeps the importer and the scripted view, as Pulp::view
-        # does in an SDK built with them.
+        _pulp_vellum_ui_compat_define(view-audio
+            REQUIRES Pulp::vellum-audio)
+        _pulp_vellum_ui_compat_define(view-tooling
+            REQUIRES Vellum::MirrorView_core Pulp::vellum Pulp::editor-bridge
+            OPTIONAL Vellum::MirrorView_script)
+        # The umbrella keeps the importer, the scripted view and the audio and
+        # tooling layers, as Pulp::view does in an SDK built with them. It is
+        # defined after the two names it links so their presence is known.
         _pulp_vellum_ui_compat_define(view
             REQUIRES Vellum::MirrorView_core Vellum::MirrorDesign_import
-            OPTIONAL Vellum::MirrorView_script Pulp::vellum)
+            OPTIONAL Vellum::MirrorView_script Pulp::vellum Pulp::view-audio Pulp::view-tooling)
     endif()
     set(_defined "")
-    foreach(_name IN ITEMS canvas render design-import view)
+    foreach(_name IN ITEMS canvas render design-import view view-audio view-tooling)
         if(TARGET "Pulp::${_name}")
             get_target_property(_provider "Pulp::${_name}" PULP_UI_PROVIDER)
             if(_provider STREQUAL "vellum")

@@ -265,7 +265,12 @@ stopped compiling and no Pulp check noticed.
 
 - **Triggers.** Nightly, which is the run that catches a Vellum change; pull
   requests that touch the slice, the acceptance runner or the lane; and manual
-  dispatch, optionally pinned to one Vellum run id. A nightly run stops after the
+  dispatch, optionally pinned to one Vellum run id. Pull requests that touch any
+  `core/**/CMakeLists.txt`, `inspect/CMakeLists.txt`, or the
+  `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, because
+  `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) pins the in-tree
+  consumers that still name a UI target the mode leaves out, and a change that
+  ports or adds one must be judged by it before it lands. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
@@ -276,13 +281,28 @@ stopped compiling and no Pulp check noticed.
   artifact. Any lookup or digest failure fails the step; nothing falls back.
 - **Runs without an SDK are passed over.** A green push run whose change the
   classifier skipped (an observatory-only commit, for example) builds and
-  uploads nothing. `resolve` therefore walks the full page of Vellum main's
-  newest successful runs and takes the first with an unexpired evidence
-  artifact. If none of the returned runs has one, the step fails and says so.
+  uploads nothing. A reused proof names its source run in a "Tree <sha> was
+  proven by <run URL>" notice on the GPU job, which `resolve` reads from the
+  check-run annotations (the job log only when a job has none) and follows,
+  hop by hop, to the source artifact. A chain that loops, runs too deep, or ends
+  at an expired artifact is skipped, and `resolve` then walks the rest of the
+  full page of Vellum main's newest successful runs. If nothing in the page
+  yields an unexpired evidence artifact, the step fails and names the first
+  reuse failure.
 - **Pinned minimum.** `resolve --min-vellum-sha` refuses a run whose head does
   not contain the given Vellum commit (checked through Vellum's compare endpoint
   before any download). The workflow sets it to the commit that introduced the
   `ParamModel` surface that `integrations/pulp-vellum` builds on.
+- **Yoga layout on Vellum.** `runner.py --verify --engine vellum` maps the Yoga
+  layout fixtures onto a Vellum bundle, runs the SDK's `vellum-app-host
+  --dump-tree` and compares node rectangles with the Yoga goldens. Fixtures that
+  use a property Vellum's authoring layout has no equivalent for are skipped by
+  name; the runner exits 3 when it measured nothing.
+- **GPU adapter probe.** The bridge configure also builds
+  `pulp-vellum-gpu-adapter-probe`, which renders a fixed scene on the SDK's GPU
+  runtime and judges the adapter identity and three sampled pixels. Its
+  `pulp-vellum` ctest entries require a pass, and require that the same run with
+  the adapter name dropped fails with reason `empty-adapter`.
 - **MCP UI tools.** After the bridge, the lane builds `pulp-test-mcp-server` in
   the same configure and runs its `[ui]` cases with
   `PULP_TEST_VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`. The live
@@ -328,8 +348,9 @@ stopped compiling and no Pulp check noticed.
   (ctest label `pulp-vellum-renderer3d`, also matched by `-L pulp-vellum`)
   renders through gpu-runtime's device and, while `core/render` still has the
   legacy renderer, renders each frame with both and requires identical pixels.
-  On Metal it also checks the frame fingerprint that `renderer3d-goldens.json`
-  records. PRs touching
+  On Metal it also checks the frame fingerprints that `renderer3d-goldens.json`
+  records, and `pulp-vellum-renderer3d-probe-{hardcoded,boxtextured}` and their
+  `-manifest` twins run the package's probe against those goldens. PRs touching
   `integrations/pulp-vellum-renderer3d/**` run the lane.
 - **Graph editor.** `PULP_ENABLE_PULP_VELLUM_GRAPH` is on in the same
   configure. `pulp-test-pulp-vellum-graph` (ctest label `pulp-vellum-graph`,
@@ -355,6 +376,15 @@ stopped compiling and no Pulp check noticed.
   fabricated Pulp prefix that stages this run's Vellum SDK. Pull requests that
   touch `tools/cmake/PulpConfig.cmake.in`, the scenario driver
   `test/cmake/test_vellum_ui_compat_package.cmake` or that consumer run the lane.
+- **Installed SDK smoke.** One step configures a release-profile SDK with the
+  Vellum bridge and audio package, builds every target (`cmake --install`
+  refuses an unbuilt one), installs to an empty prefix and runs
+  `test/cmake/test_vellum_installed_sdk_smoke.cmake`. That driver configures
+  `tools/validation/sdk-smoke/vellum-installed/` from scratch against the
+  prefix, links `Pulp::vellum` and `Pulp::vellum-audio`, builds and runs it.
+  The same consumer refused with Vellum unfindable is the control. The
+  installed SDK still exports Pulp's own view targets, so this does not cover
+  the Vellum-backed UI names; the scenario driver above does.
 - **Negative control.** Every full run recompiles one Vellum-side translation
   unit (`knob_panel.cpp`) with `-fsyntax-only`, once against the SDK as
   published, which must succeed, and once against a copy of its mirror headers
