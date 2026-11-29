@@ -3,8 +3,8 @@
 /// @file reloadable_editor_shell.hpp
 /// The hot-reloadable plug-in shell for logic libraries that bring their own
 /// editor through `Processor::editor_factory()`, with no dependency on any UI
-/// library: what a `pulp::vellum::ViewProcessor<>` logic library (or any
-/// editor-host contract editor) reloads under, in place of `ReloadableShell`,
+/// library: what a logic library whose editor comes from the editor-host
+/// contract (a Vellum-backed processor, for one) reloads under, in place of `ReloadableShell`,
 /// whose `create_view()` forwarding needs Pulp's view layer.
 ///
 /// This header only declares. The shell and the reload machinery it drives
