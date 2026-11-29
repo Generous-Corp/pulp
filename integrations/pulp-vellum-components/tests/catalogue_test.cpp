@@ -6,6 +6,7 @@
 #include <pulp/vellum_components/lasso.hpp>
 #include <pulp/vellum_components/model_manager_view.hpp>
 #include <pulp/vellum_components/preferences_panel.hpp>
+#include <pulp/vellum_components/preset_browser.hpp>
 #include <pulp/vellum_components/preset_program_editor.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -37,7 +38,7 @@ TEST_CASE("every catalogue id constructs a Vellum view of its component type",
 
     const std::vector<std::string_view> expected = {"pulp.panic_button", "pulp.lasso",
                                                     "pulp.preferences_panel", "pulp.model_manager",
-                                                    "pulp.preset_program_editor"};
+                                                    "pulp.preset_browser", "pulp.preset_program_editor"};
     REQUIRE(pulp_view_component_ids() == expected);
 
     auto panic = make_pulp_view_component("pulp.panic_button", ctx);
@@ -94,6 +95,20 @@ TEST_CASE("a catalogue preferences panel restores the stored page once bound",
     // Later selections write back.
     CHECK(panel->set_active_page(std::string_view("General")));
     CHECK(props.get_string("preferences.active_page") == std::optional<std::string>("General"));
+}
+
+TEST_CASE("the catalogue builds a preset browser over the context's manager",
+          "[pulp-vellum-components][catalogue]") {
+    pulp::state::StateStore store;
+    pulp::state::PresetManager manager(store, "CatalogueCo", "CatalogueBrowser");
+
+    PulpViewComponentContext ctx;
+    CHECK(make_pulp_view_component("pulp.preset_browser", ctx) == nullptr);
+
+    ctx.presets = &manager;
+    auto view = make_pulp_view_component("pulp.preset_browser", ctx);
+    REQUIRE(view);
+    CHECK(dynamic_cast<PresetBrowser*>(view.get()));
 }
 
 TEST_CASE("the catalogue builds a program editor over the context's library",

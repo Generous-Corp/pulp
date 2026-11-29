@@ -16,6 +16,7 @@
 #include <pulp/vellum_components/aliases.hpp>
 #include <pulp/vellum_components/panic_button.hpp>
 
+#include <pulp/state/preset_manager.hpp>
 #include <pulp/state/preset_library.hpp>
 
 #include <memory>
@@ -27,11 +28,14 @@ namespace pulp::vellum_components {
 /// Services the catalogue's components bind to. Every member is optional; a
 /// component whose service is absent is still constructed and starts inert,
 /// except for components whose API cannot operate without that service. The
-/// preset program editor is one such component and is not constructed until
-/// `preset_library` is set.
+/// preset browser and the preset program editor are such components: each holds
+/// a reference to its service and is not constructed without it.
 struct PulpViewComponentContext {
     /// Where the panic button raises its request. Empty means unavailable.
     PanicTarget panic;
+    /// The manager the preset browser lists. The browser holds a reference to
+    /// it, so the catalogue returns no `pulp.preset_browser` while it is null.
+    state::PresetManager* presets = nullptr;
     /// The library whose MIDI program map the program editor edits. The editor
     /// holds a reference to it, so the catalogue returns no
     /// `pulp.preset_program_editor` while it is null.
