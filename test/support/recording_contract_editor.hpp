@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,6 +34,9 @@ struct ContractEditorLog {
     /// Editors built for EditorRole::settings.
     int settings_created = 0;
     int idles = 0;
+    int editor_idles = 0;
+    int settings_idles = 0;
+    std::vector<format::EditorRole> detached_roles;
     double last_scale = 0.0;
     /// Attach, detach, invalidate and destruction calls made off the main
     /// thread (always 0 where the main thread cannot be told apart).
@@ -64,6 +68,12 @@ struct ContractEditorConfig {
     bool factory_supports_editor = true;
     /// Also offer and build EditorRole::settings editors.
     bool factory_supports_settings = false;
+    std::function<void(format::EditorRole)> on_create;
+    std::function<void(format::EditorRole)> on_detach;
+    std::function<void(format::EditorRole)> on_attach;
+    std::function<void(format::EditorRole)> on_set_size;
+    /// Called from idle() with the editor's role and context.
+    std::function<void(format::EditorRole, format::EditorContext&)> on_idle;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
     /// Ask the host for a larger size from inside set_size(), the way an
@@ -118,7 +128,8 @@ class RecordingAutomation final : public format::EditorAutomation {
 /// 200x150, forwards Space and consumes every other key.
 class RecordingContractEditor final : public format::Editor {
   public:
-    explicit RecordingContractEditor(format::EditorContext& context) {
+    explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role)
+        : role_(role), context_(context) {
         contract_log().context = &context;
         ++contract_log().live;
         size_ = contract_config().initial_size;
@@ -138,11 +149,16 @@ class RecordingContractEditor final : public format::Editor {
                                            ? "attach:cocoa_view"
                                            : "attach:other");
         contract_log().parent_handle = parent.handle;
+        if (contract_config().on_attach)
+            contract_config().on_attach(role_);
         return contract_config().attach_succeeds;
     }
     void detach() override {
         note_editor_thread();
         contract_log().calls.push_back("detach");
+        contract_log().detached_roles.push_back(role_);
+        if (contract_config().on_detach)
+            contract_config().on_detach(role_);
     }
     void invalidate() override {
         note_editor_thread();
@@ -165,6 +181,8 @@ class RecordingContractEditor final : public format::Editor {
         contract_log().last_scale = size.scale;
         contract_log().calls.push_back("set_size:" + std::to_string(size.width) + "x" +
                                        std::to_string(size.height));
+        if (contract_config().on_set_size)
+            contract_config().on_set_size(role_);
         return true;
     }
     format::ViewSize size_hints() const override {
@@ -196,6 +214,12 @@ class RecordingContractEditor final : public format::Editor {
     }
     void idle() override {
         ++contract_log().idles;
+        if (role_ == format::EditorRole::settings)
+            ++contract_log().settings_idles;
+        else
+            ++contract_log().editor_idles;
+        if (contract_config().on_idle)
+            contract_config().on_idle(role_, context_);
     }
     void visibility_changed(bool visible) override {
         contract_log().calls.push_back(visible ? "visible:on" : "visible:off");
@@ -216,6 +240,8 @@ class RecordingContractEditor final : public format::Editor {
     }
 
   private:
+    format::EditorRole role_;
+    format::EditorContext& context_;
     format::EditorSize size_{400, 300, 1.0};
     RecordingAutomation automation_;
 };
@@ -233,7 +259,9 @@ class RecordingContractFactory final : public format::EditorFactory {
             return nullptr;
         if (role == format::EditorRole::settings)
             ++contract_log().settings_created;
-        return std::make_unique<RecordingContractEditor>(context);
+        if (contract_config().on_create)
+            contract_config().on_create(role);
+        return std::make_unique<RecordingContractEditor>(context, role);
     }
 };
 
