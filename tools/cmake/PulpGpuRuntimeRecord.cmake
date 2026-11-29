@@ -187,6 +187,8 @@ endfunction()
 # find can resolve them. An installed SDK's package config does not call this: a
 # consumer may find Pulp in several sibling directories, and a global target
 # would collide with the next directory's own definition.
+# Every target the find created is promoted, so a transitive find_dependency()
+# the package adds later would go global too.
 function(pulp_promote_imported_targets_global before)
     get_directory_property(_after IMPORTED_TARGETS)
     foreach(_target IN LISTS _after)

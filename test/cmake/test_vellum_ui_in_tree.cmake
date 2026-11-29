@@ -127,6 +127,11 @@ if(SCENARIO STREQUAL "guards")
     _expect("${_text}" "unported raw_probe -> pulp-canvas" "the raw pulp-canvas link in the scan (control)")
     _fixture(named-render "${_vellum}${_in_tree}${_raw_probe} pulp::render)\n${_define}" _rc _text)
     _reject("${_text}" "unported raw_probe" "the Vellum-backed pulp::render flagged")
+    # A skipped target outside the name families the pattern covers is still seen.
+    _fixture(raw-standalone-native "${_vellum}${_in_tree}${_raw_probe} pulp-standalone-native)\n${_define}" _rc _text)
+    _expect("${_text}" "unported raw_probe -> pulp-standalone-native" "a raw link to pulp-standalone-native")
+    _fixture(ns-standalone-native "${_vellum}${_in_tree}${_raw_probe} Pulp::standalone-native)\n${_define}" _rc _text)
+    _expect("${_text}" "unported raw_probe -> Pulp::standalone-native" "a namespaced link to the same target")
 
     # With the GPU on, an unported consumer refuses the configure; with none
     # left it configures. GPU off reports the same consumer without refusing.
@@ -147,6 +152,29 @@ if(SCENARIO STREQUAL "guards")
         message(FATAL_ERROR "guards: GPU off refused an unported consumer:\n${_text}")
     endif()
     _expect("${_text}" "unported raw_probe -> pulp-canvas" "the GPU-off scan of the same consumer")
+
+    # A target on the unbuilt list leaves `all` and is named in one warning; a
+    # target that is not listed stays in `all`.
+    set(_unbuilt_probe
+        "add_custom_target(listed_probe ALL)\nadd_custom_target(unlisted_probe ALL)\nadd_custom_target(follower_probe ALL)\nadd_dependencies(follower_probe listed_probe)\n"
+        "set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS \"listed_probe|stand-in\")\n")
+    set(_read_back
+        "function(_read_back)\n"
+        "  get_target_property(_l listed_probe EXCLUDE_FROM_ALL)\n"
+        "  get_target_property(_u unlisted_probe EXCLUDE_FROM_ALL)\n"
+        "  get_target_property(_f follower_probe EXCLUDE_FROM_ALL)\n"
+        "  message(STATUS \"exclude listed=\${_l} unlisted=\${_u} follower=\${_f}\")\n"
+        "endfunction()\n"
+        "cmake_language(DEFER CALL _read_back)\n")
+    string(JOIN "" _unbuilt_probe ${_unbuilt_probe})
+    string(JOIN "" _read_back ${_read_back})
+    _fixture(unbuilt-out-of-all "${_vellum}${_in_tree}${_unbuilt_probe}${_define}${_read_back}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "guards: the unbuilt stand-in did not configure:\n${_text}")
+    endif()
+    _expect("${_text}" "exclude listed=TRUE unlisted=(FALSE|NOTFOUND|_u-NOTFOUND) follower=TRUE" "the listed target and its dependent out of all")
+    _expect("${_text}" "CMake Warning at [^\n]*PulpVellumUiInTree.cmake[^\n]*\n *PULP_UI_FROM_VELLUM_IN_TREE: 1 targets stay defined" "the warning naming the unbuilt targets")
+    _expect("${_text}" "listed_probe" "the unbuilt target named")
 
     string(REPLACE "add_library(pulp-editor-bridge INTERFACE)\n" "" _no_bridge "${_in_tree}")
     _fixture(no-bridge "${_vellum}${_no_bridge}${_define}" _rc _text)
@@ -316,7 +344,6 @@ elseif(SCENARIO STREQUAL "test-guards")
         "test/cmake/render_gpu_surface_tests.cmake|target_link_libraries\\(pulp-test-native-metal-audio-comparator PRIVATE pulp::render|${_mode_guard}"
         "test/cmake/render_gpu_tests.cmake|include.*renderer3d_core_tests|${_mode_guard}"
         "test/cmake/render_gpu_tests.cmake|include.*renderer3d_probe_tests|${_mode_guard}"
-        "test/cmake/render_gpu_device_closure_tests.cmake|add_test\\(NAME gpu-device-link-closure |TARGET pulp-render"
         "test/cmake/gpu_health_tests.cmake|add_test\\(NAME gpu-dpr-calibration-failure-proof|${_mode_guard}"
         "tools/cli/gpu_health/CMakeLists.txt|add_library\\(pulp-tool-gpu-health-probes|${_mode_guard}"
         "tools/cli/gpu_health/CMakeLists.txt|add_executable\\(pulp-test-gpu-health-provider|${_mode_guard}"
@@ -350,6 +377,7 @@ elseif(SCENARIO STREQUAL "test-guards")
     # and must see the registration as guarded.
     set(_kept
         "test/cmake/render_gpu_tests.cmake|include.*render_gpu_surface_tests"
+        "test/cmake/render_gpu_device_closure_tests.cmake|add_test\\(NAME gpu-device-link-closure "
         "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-surface "
         "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-compute "
         "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-native-metal-compute "
@@ -586,6 +614,45 @@ elseif(SCENARIO STREQUAL "real")
         endif()
         if(EXISTS "${FIXTURE_DIR}/real-on/core/render/CMakeFiles/pulp-render.dir")
             message(FATAL_ERROR "real: the 2D renderer target was generated with the option on")
+        endif()
+        # A plain build must not reach the targets that do not build in the mode:
+        # none of their outputs may be an input of `all`, at any depth.
+        if(_ninja)
+            execute_process(COMMAND "${_ninja}" -C "${FIXTURE_DIR}/real-on" -t inputs all
+                RESULT_VARIABLE _qrc OUTPUT_VARIABLE _all_inputs ERROR_QUIET)
+            if(NOT _qrc EQUAL 0)
+                message(FATAL_ERROR "real: ninja could not list the inputs of all")
+            endif()
+            string(REPLACE "\n" ";" _all_inputs "${_all_inputs}")
+            function(_outputs_of target out)
+                execute_process(COMMAND "${_ninja}" -C "${FIXTURE_DIR}/real-on" -t query "${target}"
+                    OUTPUT_VARIABLE _q ERROR_QUIET)
+                string(REGEX MATCH "input: phony\n((    [^\n]+\n)*)" _block "${_q}")
+                string(REGEX REPLACE "^input: phony\n" "" _block "${_block}")
+                string(REGEX REPLACE "[ \t]+" "" _block "${_block}")
+                string(STRIP "${_block}" _block)
+                string(REPLACE "\n" ";" _block "${_block}")
+                set(${out} "${_block}" PARENT_SCOPE)
+            endfunction()
+            foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+                string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+                _outputs_of("${_name}" _outs)
+                foreach(_o IN LISTS _outs)
+                    if(_o IN_LIST _all_inputs)
+                        message(FATAL_ERROR "real: ${_name} is unbuilt in the mode but ${_o} is still in all")
+                    endif()
+                endforeach()
+            endforeach()
+            # Control: the device layer's archive is in all, so the lookup works.
+            _outputs_of(pulp-gpu-device _device_outs)
+            if(NOT _device_outs)
+                message(FATAL_ERROR "real: ninja reported no outputs for pulp-gpu-device")
+            endif()
+            foreach(_o IN LISTS _device_outs)
+                if(NOT _o IN_LIST _all_inputs)
+                    message(FATAL_ERROR "real: the device layer (${_o}) is not in all; the check cannot see all")
+                endif()
+            endforeach()
         endif()
     endif()
 

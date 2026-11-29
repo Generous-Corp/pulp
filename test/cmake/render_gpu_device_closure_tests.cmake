@@ -55,8 +55,9 @@ foreach(_pulp_gpu_entry IN ITEMS
     list(GET _pulp_gpu_entry 0 _pulp_gpu_key)
     list(GET _pulp_gpu_entry 1 _pulp_gpu_target)
     list(GET _pulp_gpu_entry 2 _pulp_gpu_property)
-    # The in-tree Vellum UI mode has no pulp-render: Vellum serves the renderer.
-    if(NOT TARGET ${_pulp_gpu_target})
+    # The in-tree Vellum UI mode has no pulp-render (Vellum serves the renderer);
+    # the checker is told so below and skips only the renderer-side rules.
+    if(_pulp_gpu_target STREQUAL "pulp-render" AND NOT TARGET pulp-render)
         continue()
     endif()
     get_target_property(_pulp_gpu_value ${_pulp_gpu_target} ${_pulp_gpu_property})
@@ -65,6 +66,11 @@ endforeach()
 # pulp-gpu-audio's GPU path is compiled exactly when the device target exists,
 # which is always the case inside this PULP_ENABLE_GPU manifest.
 string(APPEND _pulp_gpu_device_props "gpu_audio.expects_device\t1\n")
+if(TARGET pulp-render)
+    string(APPEND _pulp_gpu_device_props "render.present\t1\n")
+else()
+    string(APPEND _pulp_gpu_device_props "render.present\t0\n")
+endif()
 if(PULP_HAS_GPU_RUNTIME)
     string(APPEND _pulp_gpu_device_props "gpu_runtime\t1\n")
 else()
@@ -75,20 +81,18 @@ set(_pulp_gpu_device_props_file
 file(WRITE "${_pulp_gpu_device_props_file}" "${_pulp_gpu_device_props}")
 
 if(Python3_Interpreter_FOUND)
-    # The renderer-side rules need pulp-render, which the in-tree Vellum UI mode
-    # leaves to Vellum; there the device-layer rules are covered by the two
-    # consumers above and by gpu-compute-link-closure below.
-    if(TARGET pulp-render)
-        add_test(NAME gpu-device-link-closure
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_SOURCE_DIR}/tools/scripts/gpu_device_link_closure_check.py
-                    --properties "${_pulp_gpu_device_props_file}"
-                    --render-include "${CMAKE_SOURCE_DIR}/core/render/include"
-                    --cutover-inputs "${CMAKE_SOURCE_DIR}/tools/scripts/cutover_trial_inputs.json"
-                    --repo-root "${CMAKE_SOURCE_DIR}")
-        set_tests_properties(gpu-device-link-closure
-            PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
-    endif()
+    # Without pulp-render (the in-tree Vellum UI mode) the checker skips only the
+    # renderer-side rules; the device, compute, include and deletion-list rules
+    # still run.
+    add_test(NAME gpu-device-link-closure
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tools/scripts/gpu_device_link_closure_check.py
+                --properties "${_pulp_gpu_device_props_file}"
+                --render-include "${CMAKE_SOURCE_DIR}/core/render/include"
+                --cutover-inputs "${CMAKE_SOURCE_DIR}/tools/scripts/cutover_trial_inputs.json"
+                --repo-root "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(gpu-device-link-closure
+        PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
     add_test(NAME gpu-device-link-closure-rules
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_device_link_closure_check.py)

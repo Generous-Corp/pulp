@@ -142,6 +142,19 @@ if(PULP_BUILD_TESTS)
             -P ${CMAKE_SOURCE_DIR}/test/cmake/check_gpu_probe_capabilities.cmake)
     set_tests_properties(gpu-probe-capabilities PROPERTIES
         LABELS "gpu;gpu-probe" TIMEOUT 30)
+    add_test(NAME gpu-probe-capabilities-configured
+        COMMAND ${CMAKE_COMMAND}
+            -DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/PulpGpuProbeCapabilities.cmake
+            "-DDEFINITIONS=$<JOIN:$<TARGET_PROPERTY:pulp-tool-gpu-probe-model,INTERFACE_COMPILE_DEFINITIONS>,$<COMMA>>"
+            -DPULP_ENABLE_GPU=${PULP_ENABLE_GPU}
+            -DPULP_UI_FROM_VELLUM_IN_TREE=${PULP_UI_FROM_VELLUM_IN_TREE}
+            -DPULP_ENABLE_SCENE3D=${PULP_ENABLE_SCENE3D}
+            -DPULP_ENABLE_JS=${PULP_ENABLE_JS}
+            -DPULP_HAS_THREEJS=${PULP_HAS_THREEJS}
+            -DPULP_JS_ENGINE=${PULP_JS_ENGINE}
+            -P ${CMAKE_SOURCE_DIR}/test/cmake/check_gpu_probe_capabilities.cmake)
+    set_tests_properties(gpu-probe-capabilities-configured PROPERTIES
+        LABELS "gpu;gpu-probe" TIMEOUT 30)
 
     if(_pulp_gpu_probe_native AND UNIX AND NOT EMSCRIPTEN)
         add_executable(pulp-test-gpu-dpr-native-measurement

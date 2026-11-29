@@ -519,7 +519,11 @@ model's callable flags come from the same predicate as the native target
 (`PulpGpuProbeCapabilities.cmake`), so the mode reports every recipe unavailable
 without changing the recipe IDs. With the GPU on, the mode also refuses to
 configure while any consumer still links a skipped UI target; the refusal lifts
-once the scan finds none. A target with no link interface
+once the scan finds none. Targets that stay defined but do not build in the
+mode (`PULP_VELLUM_IN_TREE_UNBUILT_TARGETS`) and everything that depends on one
+are set EXCLUDE_FROM_ALL; a target that starts building must leave that list, or
+`all` never builds it. `gpu-device-link-closure` writes `render.present 0` there
+and still runs every device rule. A target with no link interface
 reads back as `<name>-NOTFOUND`; the walk skips it rather than queueing it, or
 the queue reads false and the walk ends before a later owner.
 

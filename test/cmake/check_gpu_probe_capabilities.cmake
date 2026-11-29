@@ -3,11 +3,40 @@
 # Vellum UI mode with the GPU on) publishes every recipe as unavailable, and
 # one that builds them publishes what they can run.
 #   cmake -DMODULE=<PulpGpuProbeCapabilities.cmake> -P check_gpu_probe_capabilities.cmake
+# With -DDEFINITIONS=<the model target's definitions, comma-separated> and the
+# build's settings it checks the configured target instead.
 cmake_minimum_required(VERSION 3.24)
 if(NOT MODULE)
     message(FATAL_ERROR "MODULE is required")
 endif()
 include("${MODULE}")
+
+# Configured mode: the probe model target's actual INTERFACE_COMPILE_DEFINITIONS
+# (passed in as DEFINITIONS) must carry exactly the flags the predicate gives for
+# this build's own settings, so the target's wiring is checked, not only the
+# function.
+if(DEFINED DEFINITIONS)
+    pulp_gpu_probe_capabilities(_native _gpu _renderer3d _threejs)
+    set(_expected
+        "PULP_GPU_PROBE_GPU_CALLABLE=${_gpu}"
+        "PULP_GPU_PROBE_RENDERER3D_CALLABLE=${_renderer3d}"
+        "PULP_GPU_PROBE_THREEJS_CALLABLE=${_threejs}")
+    string(REPLACE "," ";" _defs "${DEFINITIONS}")
+    set(_actual "")
+    foreach(_def IN LISTS _defs)
+        if(_def MATCHES "^PULP_GPU_PROBE_[A-Z0-9_]+_CALLABLE=")
+            list(APPEND _actual "${_def}")
+        endif()
+    endforeach()
+    list(SORT _expected)
+    list(SORT _actual)
+    if(NOT "${_actual}" STREQUAL "${_expected}")
+        message(FATAL_ERROR "gpu-probe-capabilities: pulp-tool-gpu-probe-model defines "
+            "'${_actual}', the predicate gives '${_expected}' for this build")
+    endif()
+    message(STATUS "gpu-probe-capabilities: the probe model target carries ${_expected}")
+    return()
+endif()
 # <name>|GPU|in-tree mode|scene3d|js|threejs|engine|expected native gpu renderer3d threejs
 set(_cases
     "default-gpu-on|ON|OFF|ON|ON|ON|v8|1 1 1 1"
