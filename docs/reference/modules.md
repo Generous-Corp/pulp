@@ -2234,11 +2234,12 @@ symlink that points outside.
 Standard MIDI File import and export, plus a consent-gated interchange adapter.
 
 **Links:** `pulp::smf-interop` / `pulp::smf-interchange` · **Include prefixes:**
-`<pulp/timeline/smf.hpp>` / `<pulp/smf/interchange.hpp>`
+`<pulp/timeline/smf.hpp>`, `<pulp/smf/sysex.hpp>` / `<pulp/smf/interchange.hpp>`
 
-The raw codec library is separate so a consumer can leave SMF out, but that raw
-API lives with the timeline surface it operates on. The consent adapter has its
-own `<pulp/smf/...>` include prefix.
+The raw codec library provides both the timeline API and `extract_sysex`.
+The extraction header accepts SMF bytes and returns bounded, owned SysEx
+frames with track and tick provenance. Its interface uses neither a Timeline
+project nor MIDI device types.
 
 Import accepts **format 0 and 1 with a metrical division**, note on/off, and the
 tempo, time-signature, track-name, and end-of-track meta events. SMPTE divisions,

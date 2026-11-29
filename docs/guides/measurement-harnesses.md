@@ -198,6 +198,16 @@ Instruments use `.channels(0, 2)`, a `.duration_ms(...)`, and
 documents its exact expression and seed handling, and uses no `std::random_device`
 and no clocks, so a render is reproducible across machines.
 
+For a processor that emits MIDI notes or Control Change messages, call
+`.capture_short_midi_output()` on the scenario. Iterate
+`result.short_midi_output` to check message bytes and absolute render frames.
+Each event retains the processor's offset within its process block and its
+original timestamp. Capture runs after the timed process call and retains
+emission order, including events at the same frame. For observations on a
+routed edge or a controlled live instance, use the corresponding graph or
+broker surface. [Graph edge probes](graph-edge-probes.md) ·
+[Capability control](../reference/capability-control.md)
+
 Sweeping sample rate against block size is a free function rather than a
 builder method:
 
