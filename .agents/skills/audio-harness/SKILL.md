@@ -1634,3 +1634,11 @@ independent scalar oracle, source head, executable, artifact, and log hashes. A
 registered or generated proof without an executed receipt does not establish
 reachability; retained-state edits also need a positive unchanged-identity case
 and a negative changed-identity case.
+
+## Triggered takes
+
+Test armed capture with a known onset, a quiet interval interrupted just before
+completion, and at least two block schedules. Compare the exact pre-roll and
+take bytes after copying the selected window from RollingAudioCaptureBuffer.
+`pulp::audio::TriggeredTake` receives per-frame decisions and selects the
+window. The caller owns signal detection, history, and publication.
