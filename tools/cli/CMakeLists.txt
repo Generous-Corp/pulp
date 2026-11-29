@@ -225,7 +225,7 @@ target_compile_features(pulp-cli PRIVATE cxx_std_20)
 target_link_libraries(pulp-cli PRIVATE
     pulp::runtime pulp::tool-audio pulp::audio-analysis
     pulp::ship pulp::view pulp::render pulp::format pulp::host
-    pulp::content pulp::tool-gpu-health-probes)
+    pulp::content $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-probes>)
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)
 pulp_cli_force_load_archives(pulp-cli)

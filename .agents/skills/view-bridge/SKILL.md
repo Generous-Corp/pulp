@@ -34,6 +34,22 @@ opens inside the screen's usable frame (`detail::fit_size_to_area`). A test
 reaches the delegate and a small screen through `StandaloneConfig`'s
 `test_on_editor_window`, `test_on_editor_frame` and `test_screen_visible_*`.
 
+A factory that offers `EditorRole::settings` gets a "<name> Settings…" item
+(Cmd+Option+,) in the contract window's app menu; it opens the settings editor
+in a second window through its own `ContractEditorSession`
+(`ContractEditorSession::create(..., role)`). The editor window's loop ticks
+it and closes it before the main editor detaches. This is where a plug-in's
+settings sections show once its editor comes from a factory: the
+`settings_sections()` tabs exist only in the create_view() window. Tests open it
+with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
+
+Disarm the settings menu action before closing either editor: detach callbacks
+can reenter AppKit. Guard the entire settings open operation as well: factory
+and attach callbacks can dispatch a second action before initialization finishes.
+Both windows set `keys_after_native_pass` because AppKit
+has already offered keys to the native view tree. The standalone contract tests
+exercise menu dispatch, role gating, teardown and settings-window key delivery.
+
 Fixed user sizing does not forbid an editor-origin resize: preserve the
 `EditorContext::request_resize` acknowledgment even when `can_resize` is false.
 Install the pending request before calling the host because an acknowledgment
@@ -1740,7 +1756,7 @@ do, or it will report menu rows as dead when they are not.
    callbacks on the floor — `setTimeout(fn, 100)` queues forever and
    only fires when an unrelated event happens to pump the message loop.
    `ScriptedUiSession::poll()` does this pair on Mac/iOS standalone;
-   `core/render/platform/android/gpu_surface_android.cpp::android_render_frame()`
+   `integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp::android_render_frame()`
    does the same pair on Android. Tests live under `[issue-1412]` in
    `test/test_widget_bridge.cpp`.
 7. **Design-viewport pointTransform block holds raw `this` — clear it
@@ -2398,13 +2414,13 @@ and asserted nothing, so it passed for the entire life of the bug.
 
 ## The browser host — a fourth host, and the one with no plugin ABI
 
-`core/view/platform/web/` adds `pulp::view::web::BrowserWindowHost`: the same
+`integrations/legacy-platform-hosts/web/src/` adds `pulp::view::web::BrowserWindowHost`: the same
 `core/view` widget tree, flex layout, text shaping, and Ink & Signal theme,
 compiled to wasm and painted into a `<canvas>` by **Skia Ganesh on WebGL2**
 (*not* Graphite/Dawn — see the `skia-gpu-build` skill's wasm section), driven by
 a `requestAnimationFrame` render loop (`render_loop_emscripten.cpp`). DOM
 pointer/key events are translated into View events by
-`core/view/include/pulp/view/web/web_event_translate.hpp`.
+`integrations/legacy-platform-hosts/web/include/pulp/view/web/web_event_translate.hpp`.
 
 What is different about it, and what to keep true:
 
@@ -2464,6 +2480,25 @@ construct, so the slot can only return null or do nothing. Gotchas:
   mode-0 `format.cpp` ahead of the mode-1 `pulp-format-core` archive, which works
   only because the slot layout matches; a duplicate-symbol or missing
   `reserved_legacy_view_*` link error there means a slot or a name drifted.
+- **In an SDK whose UI is Vellum, the default editor builds view-free.**
+  `pulp_add_plugin` with no editor keyword takes the Vellum generated editor
+  when the bridge is installed and `NO_EDITOR` otherwise, so a `ViewProcessor<>`
+  or any `editor_factory()` override opens through the contract. The VST3 and
+  CLAP contract tests also build at macro 0 with every adapter source
+  (`ui-free.` prefix); `format-adapters-ui-free-symbols` nm-checks those
+  binaries against the mode-1 builds, because a mode-0 claim that silently
+  linked mode-1 objects would pass every behavioural case.
+- **AU v2 and AU v3 open an `editor_factory()` editor without a package.**
+  In a Vellum-UI SDK, `PULP_<target>_EDITOR_FROM_FACTORY` makes the AU v2
+  module build the contract Cocoa view factory (otherwise only a `UI <package>`
+  gets it), and the macOS AU v3 controller compiles its ViewBridge path under
+  `PULP_FORMAT_LEGACY_VIEW` only, so its framework links format-core alone.
+  The iOS controller still has the ViewBridge path unconditionally.
+- **Any format header that names a view type takes the same switch.**
+  `legacy_view.hpp` defaults the macro; `standalone.hpp` and
+  `standalone_control_host.hpp` declare their view types in `pulp::format::view`
+  when it is 0. The poison found both only once the standalone sources were
+  compiled at mode 0, so a new header-level view name shows up there first.
 - **A new view-named virtual goes through the macro too.** `node_abi_gate.py`
   reads `PULP_FORMAT_LEGACY_VIEW_NAME(x)` as `x`, expands no other macro, and
   fails when the macro's default definition is anything but the plain name.
@@ -2712,7 +2747,7 @@ called directly from adapters):
 
 Adapters call this after the host is built. Reference wiring in:
 
-- `core/format/src/au_view_controller_ios.mm` (iOS AUv3)
+- `integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm` (iOS AUv3)
 - `core/format/src/au_view_controller_mac.mm` (macOS AUv3)
 - `core/format/src/vst3_plug_view.cpp` (VST3)
 - `core/format/src/au_v2_cocoa_view.mm` (AU v2)

@@ -100,10 +100,23 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
         ${auv3_entry}
     )
 
+    # In an SDK whose UI is Vellum the controller is built without its
+    # create_view() editor (PULP_FORMAT_LEGACY_VIEW=0), so it needs no view.
+    # This module can be loaded on its own, without PulpUtils.cmake, so the
+    # provider is read only when that helper is defined; Pulp's own view is
+    # the answer otherwise.
+    set(_pulp_auv3_ui_provider "")
+    if(COMMAND _pulp_ui_provider)
+        _pulp_ui_provider(_pulp_auv3_ui_provider)
+    endif()
+    if(_pulp_auv3_ui_provider STREQUAL "vellum")
+        set(_pulp_auv3_format_link ${_PULP_FORMAT_CORE_TARGET})
+    else()
+        set(_pulp_auv3_format_link ${_PULP_FORMAT_TARGET} ${PULP_${target}_VIEW_TARGET})
+    endif()
     target_link_libraries(${fw_target} PRIVATE
         ${target}_Core
-        ${_PULP_FORMAT_TARGET}
-        ${PULP_${target}_VIEW_TARGET}
+        ${_pulp_auv3_format_link}
         "-framework AudioToolbox"
         "-framework AVFoundation"
         "-framework CoreAudioKit"
@@ -387,7 +400,7 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         ${PULP_${target}_CORE_OBJECTS}
         ${_PULP_FORMAT_SOURCE_DIR}/au_adapter.mm
         ${_PULP_FORMAT_SOURCE_DIR}/au_entry.mm
-        ${_PULP_FORMAT_SOURCE_DIR}/au_view_controller_ios.mm
+        ${_PULP_IOS_VIEW_CONTROLLER_SOURCE}
         ${_PULP_FORMAT_SOURCE_DIR}/au_v3_contract_view.mm
         ${auv3_entry}
     )
@@ -408,6 +421,10 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         "-fapplication-extension"
     )
     target_include_directories(${target}_AUv3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    # The iOS view controller imports au_audio_unit.h and au_v3_contract_view.h
+    # from the format sources; in a source tree the controller lives elsewhere.
+    set_property(SOURCE "${_PULP_IOS_VIEW_CONTROLLER_SOURCE}" APPEND PROPERTY
+        INCLUDE_DIRECTORIES "${_PULP_FORMAT_SOURCE_DIR}")
     _pulp_apply_macho_exports(${target}_AUv3 "${target}_AUv3"
         "_OBJC_CLASS_$_PulpAUViewController"
         "_OBJC_METACLASS_$_PulpAUViewController"
