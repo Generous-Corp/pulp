@@ -124,7 +124,7 @@ function(_pulp_vellum_gpu_owners_of item out_static out_provider)
     set(_seen "")
     set(_static "")
     set(_provider "")
-    while(_queue)
+    while(NOT "${_queue}" STREQUAL "")
         list(POP_FRONT _queue _dep)
         if(NOT TARGET "${_dep}" OR "${_dep}" IN_LIST _seen)
             continue()
@@ -141,6 +141,12 @@ function(_pulp_vellum_gpu_owners_of item out_static out_provider)
             set(_provider "${_dep}")
         endif()
         get_target_property(_next "${_real}" INTERFACE_LINK_LIBRARIES)
+        # A target without link interface reads back as <name>-NOTFOUND. Queued as
+        # a token it would make the whole queue read false and end the walk before
+        # a later owner was visited.
+        if(NOT _next)
+            set(_next "")
+        endif()
         # A shared or module library keeps its PRIVATE dependencies inside the
         # binary, so they are in LINK_LIBRARIES and never in the interface.
         get_target_property(_dep_type "${_real}" TYPE)

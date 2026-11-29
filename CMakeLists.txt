@@ -161,12 +161,6 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_ENABLE_PULP_VELLUM_AUDIO=ON, the packages behind pulp::view-tooling "
             "and pulp::view-audio")
     endif()
-    if(PULP_ENABLE_GPU)
-        message(FATAL_ERROR
-            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_GPU=OFF for now: "
-            "core/render defines Pulp's own 2D renderer (pulp::render) beside the GPU "
-            "device layer the audio code keeps, so it cannot be left out whole")
-    endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
 # Pulp's own UI directories are added through this, so the option above can leave
