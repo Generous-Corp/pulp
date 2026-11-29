@@ -239,6 +239,8 @@ class Graph:
         # (directory-scoped imports), and its flattened `dependencies` are used
         # only for targets without a writer record.
         padding = cls.parse(padding_text) if padding_text else None
+        if padding is not None:
+            graph.malformed.extend(padding.malformed)
         for name in list(graph.edges):
             recorded = (padding is not None and name in padding.edges
                         and name not in padding.opaque)
@@ -321,7 +323,7 @@ def find_paths(graph: Graph, root: str, forbidden: list[str],
                       and (TARGET_SHAPED_RE.match(graph.display(target))
                            or target in graph.explicit
                            or ((current, target) in graph.link_edges
-                               and not graph.has_refs
+                               and not (graph.has_refs and not graph.opaque)
                                and target not in graph.archive_derived
                                and target not in graph.path_derived
                                and looks_like_unresolved_target(target)))):

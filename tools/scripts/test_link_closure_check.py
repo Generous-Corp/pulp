@@ -281,6 +281,12 @@ class ClosureWalk(unittest.TestCase):
         code, err = self.run_raw(text, ["pulp-root"])
         self.assertEqual(code, 0, err)
 
+    def test_codemodel_path_keeps_malformed_writer_records_inconclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build = CodemodelWalk().write_model(Path(tmp) / "build", {"app": []})
+            graph = lcc.Graph.from_codemodel(build, "truncated-record\n")
+        self.assertTrue(graph.malformed)
+
     def test_malformed_allow_is_inconclusive(self) -> None:
         code, _, _ = self.run_check({"pulp-a": ("", "")}, ["pulp-a"], ["pulp-view*"],
                                     allow=["nonsense"])
