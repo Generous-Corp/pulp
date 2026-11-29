@@ -3683,7 +3683,7 @@ class FakeHostParamSurface : public HostParamSurface {
 
 } // namespace
 
-TEST_CASE("StateStoreHostParamSurface round-trips through the store", "[dataplane][host-param]") {
+TEST_CASE("dataplane: StateStoreHostParamSurface round-trips through the store", "[dataplane][host-param]") {
     state::StateStore store;
     state::ParamInfo gain;
     gain.id = 1;
@@ -3740,7 +3740,7 @@ TEST_CASE("StateStoreHostParamSurface round-trips through the store", "[dataplan
     }
 }
 
-TEST_CASE("param_step_count reports the parameter's own value cardinality",
+TEST_CASE("dataplane: param_step_count reports the parameter's own value cardinality",
           "[dataplane][host-param][state]") {
     state::StateStore store;
 
@@ -3852,7 +3852,7 @@ TEST_CASE("the step count comes from the parameter, not from a control's option 
     REQUIRE(surface.param_display_text("lfo_waveform", surface.get_param("lfo_waveform")) == "5");
 }
 
-TEST_CASE("param_index_to_normalized spans the full automation range", "[dataplane][host-param]") {
+TEST_CASE("dataplane: param_index_to_normalized spans the full automation range", "[dataplane][host-param]") {
     SECTION("index 0 and the last index reach the range ends") {
         REQUIRE(pulp::dataplane::param_index_to_normalized(0, 6) == Catch::Approx(0.0));
         REQUIRE(pulp::dataplane::param_index_to_normalized(5, 6) == Catch::Approx(1.0));
@@ -3896,7 +3896,7 @@ TEST_CASE("param_index_to_normalized spans the full automation range", "[datapla
     }
 }
 
-TEST_CASE("a discrete param's normalized index agrees with its ParamRange",
+TEST_CASE("dataplane: a discrete param's normalized index agrees with its ParamRange",
           "[dataplane][host-param][state]") {
     // param_index_to_normalized works off a bare step count because a host
     // surface may have no ParamRange behind it. For a StateStore-backed
@@ -3927,7 +3927,7 @@ TEST_CASE("a discrete param's normalized index agrees with its ParamRange",
     }
 }
 
-TEST_CASE("a skewed discrete range is outside the index helper's contract",
+TEST_CASE("dataplane: a skewed discrete range is outside the index helper's contract",
           "[dataplane][host-param][state]") {
     // param_index_to_normalized takes a bare count because a host surface may
     // have no ParamRange behind it, so it can only assume even spacing. A
@@ -3959,7 +3959,7 @@ TEST_CASE("a skewed discrete range is outside the index helper's contract",
             Catch::Approx(shaped.range.normalize(1.0f)));
 }
 
-TEST_CASE("StateStoreHostParamSurface honors a custom key resolver", "[dataplane][host-param]") {
+TEST_CASE("dataplane: StateStoreHostParamSurface honors a custom key resolver", "[dataplane][host-param]") {
     state::StateStore store;
     state::ParamInfo p;
     p.id = 7;
