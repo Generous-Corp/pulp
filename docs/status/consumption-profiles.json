@@ -1280,7 +1280,8 @@
       "pulp/simd/simd.hpp"
     ],
     "core/smf/include": [
-      "pulp/smf/interchange.hpp"
+      "pulp/smf/interchange.hpp",
+      "pulp/smf/sysex.hpp"
     ],
     "core/state/include": [
       "pulp/state/binding.hpp",
@@ -7677,7 +7678,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -14956,7 +14959,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -21254,7 +21259,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -28691,7 +28698,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
