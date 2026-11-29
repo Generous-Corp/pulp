@@ -754,13 +754,16 @@ class DriftCheckTest(FamilyFixture):
         families.script_test_inputs.changed_files = lambda _root, _base: {"README.md"}
         families.script_test_inputs.advisory_here = lambda: False
         try:
+            out = self.root / "expected"
             rc = families.main(["--repo-root", str(self.root), "--build-dir", BUILD,
-                                "--check", "--base", "HEAD"])
+                                "--check", "--base", "HEAD", "--emit-expected", str(out)])
         finally:
             (inventory.codemodel_reply_available, inventory.load_ctest_json,
              inventory.load_codemodel_targets, families.script_test_inputs.resolve_base,
              families.script_test_inputs.changed_files, families.script_test_inputs.advisory_here) = saved
         self.assertEqual(rc, 1)
+        # The blocking removal offers the repair that restores the entry.
+        self.assertEqual((out / families.FAMILIES_FILE.name).read_text(encoding="utf-8"), generated)
 
     def test_drift_is_advisory_for_unrelated_changes_and_in_merge_groups(self) -> None:
         self.assertEqual(self.check(["core/view/src/widgets.cpp", "docs/guides/local-ci.md"]), 0)

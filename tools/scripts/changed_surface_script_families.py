@@ -764,6 +764,9 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
         print("This is always blocking on pull-request heads; regenerate from a complete "
               "gate-profile configure.", file=sys.stderr)
         if not script_test_inputs.advisory_here():
+            # Blocking whatever the diff scope: owned fragment drift is judged
+            # against the full change (touched=None).
+            emit_families(root, args, tests, updated, base, None)
             return 1
     touched = sorted(script_test_inputs.changed_files(root, base)) if base else None
     if touched is not None and not any(blocks_on(path) for path in touched):
@@ -778,24 +781,32 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
           file=sys.stderr)
     for line in describe_drift(current, updated)[:12]:
         print(f"  {line}", file=sys.stderr)
-    refusal = (emit_refusal(root, args.build_dir, tests, base, set(touched) if touched is not None else None)
-               if getattr(args, "emit_expected", None) else None)
-    if refusal:
-        print(f"changed-surface script families: no expected {FAMILIES_FILE} written to "
-              f"{args.emit_expected}: {refusal}", file=sys.stderr)
-    elif getattr(args, "emit_expected", None):
-        target = Path(args.emit_expected) / FAMILIES_FILE.name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(updated, encoding="utf-8")
-        print(f"changed-surface script families: expected {FAMILIES_FILE} written to {target}. "
-              f"No-configure repair: `shipyard apply-derived --pr <n> --push`, or download the "
-              f"`{EXPECTED_ARTIFACT}` artifact of this run and copy it to {FAMILIES_FILE}.",
-              file=sys.stderr)
+    emit_families(root, args, tests, updated, base, set(touched) if touched is not None else None)
     if script_test_inputs.advisory_here():
         print("::warning title=changed-surface script families stale (advisory in a merge group)::"
               "regenerate on the next push")
         return 0
     return 1
+
+
+def emit_families(root: Path, args: argparse.Namespace, tests: list[dict], updated: str,
+                  base: str | None, touched: set[str] | None) -> None:
+    """On blocking drift, write the expected families file under
+    --emit-expected unless emit_refusal names a reason not to."""
+    if not getattr(args, "emit_expected", None):
+        return
+    refusal = emit_refusal(root, args.build_dir, tests, base, touched)
+    if refusal:
+        print(f"changed-surface script families: no expected {FAMILIES_FILE} written to "
+              f"{args.emit_expected}: {refusal}", file=sys.stderr)
+        return
+    target = Path(args.emit_expected) / FAMILIES_FILE.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(updated, encoding="utf-8")
+    print(f"changed-surface script families: expected {FAMILIES_FILE} written to {target}. "
+          f"No-configure repair: `shipyard apply-derived --pr <n> --push`, or download the "
+          f"`{EXPECTED_ARTIFACT}` artifact of this run and copy it to {FAMILIES_FILE}.",
+          file=sys.stderr)
 
 
 def emit_refusal(root: Path, build_dir: Path, tests: list[dict], base: str | None,
