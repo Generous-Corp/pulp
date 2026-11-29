@@ -9,6 +9,7 @@ add_library(pulp-vellum-components STATIC
     src/arranger_view.cpp
     src/catalogue.cpp
     src/gpu_health_content.cpp
+    src/inspector_overlay.cpp
     src/inspector_window.cpp
     src/overlay_geometry.cpp
     src/view_inspector.cpp)
