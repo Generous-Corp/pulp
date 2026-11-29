@@ -75,18 +75,22 @@ endif()
 # <class name>|<kind>|<editor>|<pulp create arguments, comma separated>
 #   kind    effect, instrument, standalone (Standalone only) or app
 #   editor  yes when the plug-in opens an editor, no when it has none
+# `pulp create` derives the AU code from a name's first four letters and the
+# AAX product code from its first three, so each name starts differently
+# (V for --ui vellum, Q for --ui none): two plug-ins sharing an identity are
+# refused at configure.
 set(_variants
-    "TplGain|effect|yes|--template,gain"
-    "TplEffect|effect|yes|--type,effect"
-    "TplEffectVellum|effect|yes|--type,effect,--ui,vellum"
-    "TplEffectAudioOnly|effect|no|--type,effect,--ui,none"
-    "TplInstrument|instrument|yes|--type,instrument"
-    "TplInstrumentVellum|instrument|yes|--type,instrument,--ui,vellum"
-    "TplInstrumentAudioOnly|instrument|no|--type,instrument,--ui,none"
-    "TplInstrumentMpe|instrument|yes|--type,instrument,--mpe"
-    "TplAgentToolkit|standalone|no|--template,agent-toolkit"
-    "TplApp|app|no|--type,app"
-    "TplBare|app|no|--type,bare")
+    "GainProbe|effect|yes|--template,gain"
+    "EffectProbe|effect|yes|--type,effect"
+    "VeffectProbe|effect|yes|--type,effect,--ui,vellum"
+    "QeffectProbe|effect|no|--type,effect,--ui,none"
+    "SynthProbe|instrument|yes|--type,instrument"
+    "VsynthProbe|instrument|yes|--type,instrument,--ui,vellum"
+    "QsynthProbe|instrument|no|--type,instrument,--ui,none"
+    "MpeSynthProbe|instrument|yes|--type,instrument,--mpe"
+    "AgentProbe|standalone|no|--template,agent-toolkit"
+    "AppProbe|app|no|--type,app"
+    "BareProbe|app|no|--type,bare")
 
 function(_fail what)
     message(FATAL_ERROR "create-templates (in-tree mode): ${what}")
@@ -211,7 +215,10 @@ endif()
 foreach(_variant IN LISTS _selected)
     string(REPLACE "|" ";" _fields "${_variant}")
     list(GET _fields 0 _name)
-    _expect("${_out}" "Pulp plugin: ${_name} |${_name}" "${_name} configured")
+    list(GET _fields 1 _kind)
+    if(NOT _kind STREQUAL "app")
+        _expect("${_out}" "Pulp plugin: ${_name} \\(formats: " "${_name} configured as a plug-in")
+    endif()
 endforeach()
 message(STATUS "create-templates: ${_selected} configured in the mode")
 
@@ -260,7 +267,8 @@ function(_exports binary out)
     set(${out} "${_symbols}" PARENT_SCOPE)
 endfunction()
 
-# The peak absolute sample of a render, from the metrics JSON it prints.
+# The peak absolute sample of a render over its channels, from the metrics JSON
+# it prints. A NaN or infinite sample fails the variant outright.
 function(_render out_peak name label)
     execute_process(COMMAND "${PULP_CLI}" audio render ${ARGN} --json
             --out "${FIXTURE_DIR}/out/${name}-${label}.wav"
@@ -269,13 +277,23 @@ function(_render out_peak name label)
     if(NOT _rc EQUAL 0)
         _fail("${name}: pulp audio render (${label}) failed (${_rc}):\n${_err}")
     endif()
-    string(JSON _peak ERROR_VARIABLE _jerr GET "${_json}" peak)
-    if(_jerr)
-        string(JSON _peak ERROR_VARIABLE _jerr GET "${_json}" metrics peak)
+    string(JSON _count ERROR_VARIABLE _jerr LENGTH "${_json}" channels)
+    if(_jerr OR _count LESS 1)
+        _fail("${name}: the render metrics list no channels (${_jerr}):\n${_json}")
     endif()
-    if(_jerr)
-        _fail("${name}: the render metrics have no peak (${_jerr}):\n${_json}")
-    endif()
+    set(_peak 0)
+    math(EXPR _last "${_count} - 1")
+    foreach(_i RANGE ${_last})
+        string(JSON _channel_peak GET "${_json}" channels ${_i} peak)
+        string(JSON _nan GET "${_json}" channels ${_i} nan_samples)
+        string(JSON _inf GET "${_json}" channels ${_i} inf_samples)
+        if(NOT _nan EQUAL 0 OR NOT _inf EQUAL 0)
+            _fail("${name}: the ${label} render has ${_nan} NaN and ${_inf} infinite samples")
+        endif()
+        if(_channel_peak GREATER _peak)
+            set(_peak "${_channel_peak}")
+        endif()
+    endforeach()
     set(${out_peak} "${_peak}" PARENT_SCOPE)
 endfunction()
 
