@@ -668,6 +668,7 @@ TEST_CASE("standalone settings reopened while their window closes open a fresh w
     bool reopen_from_detach = false;
     int created_before_detach_reopen = -1;
     int created_after_detach_reopen = -1;
+    int created_during_pending_reopen = -1;
     int created_after_pending_reopen = -1;
     bool open_after_pending_reopen = false;
     bool open_after_detach_reopen = false;
@@ -700,12 +701,14 @@ TEST_CASE("standalone settings reopened while their window closes open a fresh w
             [NSApp sendAction:item.action to:item.target from:item];
         } else if (frame == 2) {
             // Closed, but not yet reaped by the loop: the request must not be
-            // answered by the closing window.
+            // answered by the closing window, nor destroy its session from
+            // inside this callback. The next tick reopens.
             [settings_window() performClose:nil];
             [NSApp sendAction:item.action to:item.target from:item];
+            created_during_pending_reopen = contract_log().settings_created;
+        } else if (frame == 3) {
             created_after_pending_reopen = contract_log().settings_created;
             open_after_pending_reopen = settings_window() != nil;
-        } else if (frame == 3) {
             // Reopened from the settings editor's own detach callback.
             created_before_detach_reopen = contract_log().settings_created;
             reopen_from_detach = true;
@@ -723,6 +726,7 @@ TEST_CASE("standalone settings reopened while their window closes open a fresh w
     [previous release];
     REQUIRE(ran);
     REQUIRE(item != nil);
+    REQUIRE(created_during_pending_reopen == 1);
     REQUIRE(created_after_pending_reopen == 2);
     REQUIRE(open_after_pending_reopen);
     REQUIRE(created_before_detach_reopen == 2);

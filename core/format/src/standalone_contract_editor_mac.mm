@@ -302,17 +302,13 @@ class PluginSettingsWindow {
     bool open() {
         if (opening_)
             return false;
-        // A request made while the old window detaches (from its detach
-        // callback) reopens once that close has finished.
-        if (closing_) {
+        // The old window is closing: the user closed it and the loop has not
+        // reaped it yet, or it is detaching now. The request may come from
+        // inside one of its editor's callbacks, so never destroy that session
+        // here; the next tick() finishes the close and then reopens.
+        if (closing_ || (window_ != nil && delegate_->closed)) {
             reopen_requested_ = true;
             return true;
-        }
-        // The user closed the window but the loop has not reaped it yet:
-        // finish that close now, then open a fresh session.
-        if (window_ != nil && delegate_->closed) {
-            close();
-            reopen_requested_ = false;
         }
         if (window_ != nil) {
             if (!headless_)
