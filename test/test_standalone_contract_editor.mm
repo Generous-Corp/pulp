@@ -518,7 +518,7 @@ TEST_CASE("a standalone contract window opens the plug-in's settings editor in i
     REQUIRE(contract_log().editor_idles > 0);
     REQUIRE(contract_log().settings_idles > 0);
     REQUIRE((contract_log().detached_roles ==
-            std::vector<pulp::format::EditorRole>{pulp::format::EditorRole::settings,
+             std::vector<pulp::format::EditorRole>{pulp::format::EditorRole::settings,
                                                    pulp::format::EditorRole::editor}));
     REQUIRE_FALSE(contract_log().saw("invalidate"));
     REQUIRE(contract_log().live == 0);
@@ -577,16 +577,17 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
             shortcut = [item.keyEquivalent isEqualToString:@","] &&
                        item.keyEquivalentModifierMask ==
                            (NSEventModifierFlagCommand | NSEventModifierFlagOption);
-            NSEvent* key = [NSEvent keyEventWithType:NSEventTypeKeyDown
-                                            location:NSZeroPoint
-                                       modifierFlags:NSEventModifierFlagCommand | NSEventModifierFlagOption
-                                           timestamp:0
-                                        windowNumber:window.windowNumber
-                                             context:nil
-                                          characters:@","
-                         charactersIgnoringModifiers:@","
-                                           isARepeat:NO
-                                             keyCode:43];
+            NSEvent* key = [NSEvent
+                           keyEventWithType:NSEventTypeKeyDown
+                                   location:NSZeroPoint
+                              modifierFlags:NSEventModifierFlagCommand | NSEventModifierFlagOption
+                                  timestamp:0
+                               windowNumber:window.windowNumber
+                                    context:nil
+                                 characters:@","
+                charactersIgnoringModifiers:@","
+                                  isARepeat:NO
+                                    keyCode:43];
             shortcut_dispatched = [menu performKeyEquivalent:key];
         }
         [window performClose:nil];
@@ -712,9 +713,9 @@ class StandaloneVellumProcessor final : public pulp::format::Processor {
                 return role == pulp::format::EditorRole::editor ||
                        role == pulp::format::EditorRole::settings;
             }
-            std::unique_ptr<pulp::format::Editor> create(
-                pulp::format::Processor& processor, pulp::format::EditorContext& context,
-                pulp::format::EditorRole role) override {
+            std::unique_ptr<pulp::format::Editor> create(pulp::format::Processor& processor,
+                                                         pulp::format::EditorContext& context,
+                                                         pulp::format::EditorRole role) override {
                 if (!supports(role))
                     return nullptr;
                 return pulp::vellum::editor_factory<StandaloneRootView>()->create(
@@ -752,7 +753,8 @@ TEST_CASE("The standalone contract window offers a Vellum root's global key hook
     std::filesystem::remove(png);
 }
 
-TEST_CASE("standalone Vellum settings receive each key once", "[standalone][vellum][keys][settings]") {
+TEST_CASE("standalone Vellum settings receive each key once",
+          "[standalone][vellum][keys][settings]") {
     EditorEnvironment env;
     [NSApplication sharedApplication];
     [NSApp finishLaunching];
@@ -769,8 +771,8 @@ TEST_CASE("standalone Vellum settings receive each key once", "[standalone][vell
         [NSApp setMainMenu:nil];
     };
     options.on_idle = [&] {
-        const pulp::format::detail::KeySequenceStep step{
-            pulp::format::detail::SequenceKey::space, 0, "space"};
+        const pulp::format::detail::KeySequenceStep step{pulp::format::detail::SequenceKey::space,
+                                                         0, "space"};
         if (!sent_main)
             sent_main = pulp::format::detail::deliver_synthetic_key(
                 (__bridge void*)main_window.contentView, step);

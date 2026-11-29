@@ -313,7 +313,9 @@ class PluginSettingsWindow {
         opening_ = true;
         struct OpeningGuard {
             bool& opening;
-            ~OpeningGuard() { opening = false; }
+            ~OpeningGuard() {
+                opening = false;
+            }
         } opening_guard{opening_};
         ContractEditorSession::HostHooks hooks;
         hooks.keys_after_native_pass = true;
