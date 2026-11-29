@@ -101,6 +101,10 @@ Two traps this table exists to prevent:
 
 Read `test/support/README.md` for the authoritative layering contract.
 
+Use `.capture_short_midi_output()` to inspect emitted short MIDI messages in
+`ScenarioResult::short_midi_output`. Each record gives the absolute render
+frame and preserves the processor's event bytes, offset, and timestamp.
+
 ## Run the proofs
 
 ### Shared-memory GPU timing evidence

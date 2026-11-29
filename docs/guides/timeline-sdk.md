@@ -201,6 +201,15 @@ target_link_libraries(my_timeline_app PRIVATE Pulp::smf-interop)
 `Pulp::smf-interop` exposes `pulp::timeline::import_smf` and
 `pulp::timeline::export_smf` from `<pulp/timeline/smf.hpp>`.
 
+For preset and librarian workflows, `<pulp/smf/sysex.hpp>` exposes
+`pulp::smf::extract_sysex` on the same target. Give it a span of complete SMF
+bytes to get owned, `F0`–`F7` frames in track order. Each result carries the
+zero-based track index and the start and completion ticks in the file's own
+ticks-per-quarter division. The extraction path assembles split frames across
+`F7` continuations and skips standalone escape events. It rejects interrupted
+or unfinished frames, invalid status bytes, and configured frame, byte, or
+count limit violations. Timeline import still follows its own event policy.
+
 For the same plan/consent contract as DAWproject export, request the separate
 adapter and include `<pulp/smf/interchange.hpp>`:
 
