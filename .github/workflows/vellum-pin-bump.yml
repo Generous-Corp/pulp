@@ -1,0 +1,79 @@
+name: Vellum pin bump
+
+# Keeps pulp.lock on the newest published Vellum release. Every few hours (or on
+# demand) it runs tools/deps/pulp_lock_update.py, which only accepts a release whose
+# SHA256SUMS and archive digests verify, and opens ONE `chore(deps): pin Vellum <tag>`
+# pull request when the pin moves. It never merges or arms anything: the standing
+# reviewers and the merge steward admit the PR like any other.
+#
+# The steps that download Vellum archives hold no credentials. The App token is
+# minted afterwards and used only by tools/ci/vellum_pin_bump_pr.py to push the
+# bot branch and open the PR.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Vellum release tag to pin instead of the newest (for example v0.2.4)"
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vellum-pin-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Pin the newest Vellum release
+    if: github.repository == vars.PULP_PRIMARY_REPO
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Resolve, download and verify the release
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$REQUESTED_TAG" ]; then
+            python3 tools/deps/pulp_lock_update.py --tag "$REQUESTED_TAG" --github-output "$GITHUB_OUTPUT"
+          else
+            python3 tools/deps/pulp_lock_update.py --latest --github-output "$GITHUB_OUTPUT"
+          fi
+          if git diff --quiet -- pulp.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint a repository-scoped App token
+        if: steps.update.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          app-id: ${{ secrets.SHIPYARD_APP_ID }}
+          private-key: ${{ secrets.SHIPYARD_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or leave the bump pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PINNED_TAG: ${{ steps.update.outputs.tag }}
+          BOT_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: python3 tools/ci/vellum_pin_bump_pr.py --tag "$PINNED_TAG"

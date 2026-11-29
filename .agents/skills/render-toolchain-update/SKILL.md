@@ -637,10 +637,31 @@ scratch tree must copy `download_retry.py` beside it.
 and the sha256 of the SDK and gpu-runtime archives. `PulpVellumLock.cmake` reads
 it and fails closed on a malformed field or a digest mismatch, and
 `PulpGpuRuntime.cmake` takes its commit from it rather than a second copy. When
-the release moves, change `pulp.lock` first, then the `vellum-gpu-runtime` entry
-in `tools/deps/manifest.json` (version and upstream commit), `DEPENDENCIES.md`
-and `NOTICE.md`. `python3 tools/deps/audit.py --strict` reports any disagreement
-between the lock and the manifest. A gpu-runtime release can rename its imported
+the release moves, do not hand-edit: run
+
+```bash
+python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]   # or --latest
+```
+
+It reads the release read-only (`--ghread` routes the API calls through the
+`ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
+downloads the SDK and gpu-runtime archives into a temporary directory and hashes
+them (never extracting), dereferences the tag to its commit, and hashes
+`gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
+`SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
+neither has it, or both disagree, it refuses. Only after every check passes does it
+write `pulp.lock` and the mirrors the strict audit requires to agree with it (the
+`vellum-gpu-runtime` and `vellum-sdk` entries and the Skia
+`vellum_renderer_drift_check.commit` in `tools/deps/manifest.json`,
+`DEPENDENCIES.md`, `NOTICE.md`), then re-runs the lock validator and the audit's
+agreement checks on the result. It refuses a downgrade, a prerelease, a
+non-semver tag, or a `lock_digest` change the Skia pin does not already follow
+(that is a render-toolchain update: advance Vellum's renderer lock, then Pulp's
+Skia pin, then the lock). `.github/workflows/vellum-pin-bump.yml` runs it every
+few hours and opens one `chore(deps): pin Vellum <tag>` PR per release
+(`tools/ci/vellum_pin_bump_pr.py`: one branch per tag, a closed PR is not reopened,
+an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
+--strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
 targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
 
