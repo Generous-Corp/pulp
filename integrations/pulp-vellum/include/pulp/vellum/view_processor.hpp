@@ -25,12 +25,19 @@
 /// over a `pulp_add_plugin(... UI <package>)` editor.
 ///
 /// `create_view()` builds the main editor. `create_view(role)` builds any role
-/// the factory offers; its default calls `create_view()` for the editor and
-/// returns null otherwise. `has_view(role)` says which roles the factory offers,
-/// without building anything: the editor by default, so a second window is
-/// opt-in, and a plug-in whose `create_view()` can return null overrides it.
-/// Hosts ask it whenever they query an editor, so it must be cheap. Every call
-/// is on the host's main thread.
+/// the factory offers; its default calls `create_view()` for the editor, builds
+/// the settings editor from `settings_sections()`, and returns null otherwise.
+/// `has_view(role)` says which roles the factory offers, without building
+/// anything: the editor by default, the settings editor when `has_settings()`
+/// is true, so a second window is opt-in. A plug-in whose `create_view()` can
+/// return null overrides `has_view`. Hosts ask it whenever they query an
+/// editor, so it and `has_settings()` must be cheap. Every call is on the
+/// host's main thread.
+///
+/// `settings_sections()` is the Vellum form of Processor's legacy settings
+/// tabs. A host that offers the settings role (the standalone's
+/// "<name> Settings…" window) shows them, one tab per section, or the single
+/// section's view alone.
 ///
 /// Availability: this needs an SDK built with `PULP_FORMAT_LEGACY_VIEW=0`, which
 /// is the SDK that serves its UI from Vellum. Until a plug-in builds against
@@ -40,12 +47,16 @@
 
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
+#include <pulp/vellum/settings_view.hpp>
 #include <pulp/vellum/view_editor.hpp>
 
 #include <vellum/view/view.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #if PULP_FORMAT_LEGACY_VIEW
 #error "pulp/vellum/view_processor.hpp needs a Pulp SDK built with PULP_FORMAT_LEGACY_VIEW=0 \
@@ -63,16 +74,34 @@ template <class Base = format::Processor> class ViewProcessor : public Base {
     /// The main editor's view tree.
     virtual std::unique_ptr<::vellum::view::View> create_view() = 0;
 
-    /// The view tree for `role`. Default: `create_view()` for the editor, null
-    /// for any other role.
+    /// The view tree for `role`. Default: `create_view()` for the editor, the
+    /// `settings_sections()` for settings, null for any other role.
     virtual std::unique_ptr<::vellum::view::View> create_view(format::EditorRole role) {
-        return role == format::EditorRole::editor ? create_view() : nullptr;
+        if (role == format::EditorRole::editor)
+            return create_view();
+        if (role == format::EditorRole::settings)
+            return make_settings_view(settings_sections());
+        return nullptr;
+    }
+
+    /// The settings tabs, built each time the settings editor opens. Default:
+    /// none.
+    virtual std::vector<ViewSettingsSection> settings_sections() {
+        return {};
+    }
+
+    /// Whether `settings_sections()` returns a section with a view, answered
+    /// without building one. Override it with `settings_sections()`. Default:
+    /// false, so no settings editor.
+    virtual bool has_settings() const {
+        return false;
     }
 
     /// Whether `create_view(role)` builds a view, answered without building one.
-    /// Default: the editor only.
+    /// Default: the editor, and the settings editor when `has_settings()`.
     virtual bool has_view(format::EditorRole role) const {
-        return role == format::EditorRole::editor;
+        return role == format::EditorRole::editor ||
+               (role == format::EditorRole::settings && has_settings());
     }
 
     /// After the view attached to a native window.
