@@ -14,8 +14,10 @@
 # below. A consumer behind a configure-time if(TARGET <UI name>) guard would
 # instead switch itself off, so those guards outside the skipped directories
 # are listed here with what each does in this mode:
-#   tools/cli (pulp_cli_force_load_archives)  refuses: dropping the force-load
-#       would link the CLI with undefined symbols.
+#   tools/cli (pulp_cli_force_load_archives)  force-loads only the archives
+#       that stay Pulp's own (pulp-runtime, pulp-inspect-protocol); the UI names
+#       are Vellum's shared libraries. It refuses only when one of Pulp's own UI
+#       archives is still defined, which means the mode was not applied.
 #   CMakeLists.txt, the lite editor objects   off by design: they replace members
 #       of Pulp's own canvas and view archives, which this mode does not build.
 #   tools/cmake/PulpJsBytecode.cmake          takes Pulp::view first, which is the
@@ -223,6 +225,16 @@ function(_pulp_vellum_in_tree_report_unported dir)
             message(STATUS "Pulp UI from Vellum (in tree): unbuilt ${_target}: ${_reason}")
         endif()
     endforeach()
+    # With the GPU on, the retained device layer is only usable by a tree that
+    # generates, so the GPU stays off while any consumer is unported. The refusal
+    # lifts by itself once the scan above finds none.
+    if(_found AND PULP_ENABLE_GPU)
+        list(JOIN _found "\n  " _list)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_GPU=OFF while consumers still "
+            "link a UI target this mode leaves out:\n  ${_list}\n"
+            "Port them first; the GPU-on mode is allowed once none is left.")
+    endif()
 endfunction()
 
 # Removes the UI targets the skipped directories would have defined from the

@@ -227,6 +227,8 @@ set_tests_properties(gpu-runtime-apple-targets PROPERTIES LABELS "render;gpu-dev
 add_test(NAME gpu-runtime-imported-global
     COMMAND ${CMAKE_COMMAND}
         -DMODULE=${CMAKE_SOURCE_DIR}/tools/cmake/PulpGpuRuntimeRecord.cmake
+        -DMODULE_DIR=${CMAKE_SOURCE_DIR}/tools/cmake
+        -DLOCK_FILE=${CMAKE_SOURCE_DIR}/pulp.lock
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-runtime-imported-global
         "-DGENERATOR=${CMAKE_GENERATOR}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_runtime_imported_global.cmake)
