@@ -9,6 +9,17 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12440"></a>
+## [1.244.0] - 2026-11-29
+
+- release/version bump ([#13074](https://github.com/Generous-Corp/pulp/pull/13074))
+- feature/vellum components d4 preset program editor ([#12952](https://github.com/Generous-Corp/pulp/pull/12952))
+- feature/c4a control sdk dataplane include ([#12987](https://github.com/Generous-Corp/pulp/pull/12987))
+- feature/legacy platform hosts quarantine ([#12889](https://github.com/Generous-Corp/pulp/pull/12889))
+- docs/api design guide ([#12995](https://github.com/Generous-Corp/pulp/pull/12995))
+- fix/quickjs msvc stack check ([#12912](https://github.com/Generous-Corp/pulp/pull/12912))
+- feature/c4a inspect control view free ([#12984](https://github.com/Generous-Corp/pulp/pull/12984))
+
 <a id="v12430"></a>
 ## [1.243.0] - 2026-11-29
 
@@ -14020,6 +14031,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.244.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.244.0
 [1.243.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.243.0
 [1.242.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.242.0
 [1.241.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.241.0
