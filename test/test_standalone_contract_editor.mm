@@ -147,6 +147,27 @@ TEST_CASE("the standalone app hosts a contract editor headless and captures its 
     REQUIRE_FALSE(app.test_input_host().commanded_playing());
 }
 
+TEST_CASE("a headless standalone asks its contract editors to render offscreen",
+          "[standalone][editor-host][standalone-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    const auto png = temp_png("pulp-standalone-contract-offscreen");
+    std::filesystem::remove(png);
+
+    pulp::format::StandaloneApp app(create_contract_processor);
+    app.set_test_hooks({.open_plugin_settings_frame = 1});
+    app.set_config(headless_config(png));
+    REQUIRE(app.run_with_editor(false));
+    std::filesystem::remove(png);
+
+    // The window is never shown, so neither the main editor nor the plug-in's
+    // settings editor may build a presentable surface.
+    REQUIRE(contract_log().settings_created == 1);
+    REQUIRE(contract_log().offscreen_editors == 2);
+    REQUIRE(contract_log().presentable_editors == 0);
+}
+
 TEST_CASE("a standalone contract editor follows the window's size and scale",
           "[standalone][editor-host][standalone-contract]") {
     EditorEnvironment env;

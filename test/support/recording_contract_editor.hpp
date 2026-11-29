@@ -33,6 +33,10 @@ struct ContractEditorLog {
     int live = 0;
     /// Editors built for EditorRole::settings.
     int settings_created = 0;
+    /// Editors built with a context that answered
+    /// `editor_offscreen_extension_id`, and editors built with one that did not.
+    int offscreen_editors = 0;
+    int presentable_editors = 0;
     int idles = 0;
     int editor_idles = 0;
     int settings_idles = 0;
@@ -132,6 +136,10 @@ class RecordingContractEditor final : public format::Editor {
         : role_(role), context_(context) {
         contract_log().context = &context;
         ++contract_log().live;
+        if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
+            ++contract_log().offscreen_editors;
+        else
+            ++contract_log().presentable_editors;
         size_ = contract_config().initial_size;
     }
     ~RecordingContractEditor() override {

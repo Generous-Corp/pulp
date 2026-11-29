@@ -401,6 +401,15 @@ enum class KeyDisposition : std::uint8_t {
 inline constexpr std::string_view editor_keys_after_native_pass_extension_id =
     "dev.pulp.editor.keys-after-native-pass/1";
 
+/// `EditorContext::query_extension()` id a host answers with a non-null
+/// pointer when the editor's window is never shown: a headless capture, where
+/// the only output is the editor's frame capture. The editor should then
+/// render offscreen and create no presentable drawable or swapchain for its
+/// native view. The host still attaches the editor to a native parent, so size
+/// and backing scale behave as for a shown window. A host that may show the
+/// window answers null.
+inline constexpr std::string_view editor_offscreen_extension_id = "dev.pulp.editor.offscreen/1";
+
 // ── Editor ───────────────────────────────────────────────────────────────────
 
 /// Optional automation surface of an editor, so tooling (the `pulp control`

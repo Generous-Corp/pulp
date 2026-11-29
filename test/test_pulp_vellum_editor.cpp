@@ -69,10 +69,17 @@ class Context final : public pulp::format::EditorContext {
     pulp::format::EditorHostKind host_kind() const override {
         return pulp::format::EditorHostKind::plugin;
     }
+    void* query_extension(std::string_view id) override {
+        if (offscreen && id == pulp::format::editor_offscreen_extension_id)
+            return this;
+        return nullptr;
+    }
 
     int resize_requests = 0;
     pulp::format::EditorSize requested_size;
     bool accept_resize = false;
+    /// Answer the offscreen extension, as a host that never shows the window.
+    bool offscreen = false;
 
   private:
     pulp::format::ParamPort& params_;
@@ -1088,6 +1095,68 @@ TEST_CASE("Vellum editor host opens on the plug-in's declared editor colour",
         REQUIRE(editor);
         REQUIRE(seen.has_value());
         CHECK(*seen == ::vellum::view::kEditorHostClearRgb);
+    }
+}
+
+namespace {
+template <typename Options>
+constexpr bool kHostTakesOffscreen = requires(Options& o) { o.offscreen = true; };
+
+// The installed SDK's answer, read through a template so a host without the
+// option still compiles.
+template <typename Options> bool requested_offscreen(const Options& options) {
+    if constexpr (kHostTakesOffscreen<Options>)
+        return options.offscreen;
+    else
+        return false;
+}
+
+struct OptionsWithOffscreen {
+    bool offscreen = false;
+};
+struct OptionsWithoutOffscreen {};
+} // namespace
+
+TEST_CASE("Vellum asks a host that has the option for an offscreen surface",
+          "[pulp-vellum][editor][host][offscreen]") {
+    OptionsWithOffscreen with;
+    CHECK(pulp::vellum::detail::request_offscreen_host(with));
+    CHECK(with.offscreen);
+    OptionsWithoutOffscreen without;
+    CHECK_FALSE(pulp::vellum::detail::request_offscreen_host(without));
+}
+
+TEST_CASE("Vellum editor host renders offscreen when its window is never shown",
+          "[pulp-vellum][editor][host][offscreen]") {
+    using ::vellum::view::PluginViewHost;
+    if (!kHostTakesOffscreen<PluginViewHost::Options>) {
+        SKIP("this Vellum SDK's PluginViewHost has no offscreen option");
+    } else {
+        FactoryReset reset;
+        std::optional<bool> seen;
+        PluginViewHost::set_factory(
+            [&seen](::vellum::view::View&, const PluginViewHost::Options& options) {
+                seen = requested_offscreen(options);
+                return std::unique_ptr<PluginViewHost>(std::make_unique<StubHost>(options.size));
+            });
+        Fixture fixture;
+        Context context(*fixture.port);
+        pulp::vellum::EditorFactory<TestView> factory;
+        Processor processor;
+
+        SECTION("a host that never shows the window gets an offscreen surface") {
+            context.offscreen = true;
+            auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+            REQUIRE(editor);
+            REQUIRE(seen.has_value());
+            CHECK(*seen);
+        }
+        SECTION("a host that may show the window keeps a presentable surface") {
+            auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+            REQUIRE(editor);
+            REQUIRE(seen.has_value());
+            CHECK_FALSE(*seen);
+        }
     }
 }
 
