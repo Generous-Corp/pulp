@@ -262,8 +262,7 @@ EditorSize fit_session_to_screen(ContractEditorSession& session, NSWindowStyleMa
 }
 
 // The editor's size limits, as the window's content limits.
-void apply_content_limits(NSWindow* window, const ContractEditorSession& session) {
-    const auto hints = session.size_hints();
+void apply_content_limits(NSWindow* window, const ViewSize& hints) {
     if (hints.min_width > 0 && hints.min_height > 0)
         window.contentMinSize = NSMakeSize(hints.min_width, hints.min_height);
     if (hints.max_width > 0 && hints.max_height > 0)
@@ -411,6 +410,7 @@ class PluginSettingsWindow {
             style |= NSWindowStyleMaskResizable;
         const auto size =
             fit_session_to_screen(*session_, style, screen_visible_width_, screen_visible_height_);
+        const auto hints = session_->size_hints();
         if (main_closed()) {
             session_.reset();
             return false;
@@ -421,7 +421,7 @@ class PluginSettingsWindow {
                                                   defer:NO];
         window_.releasedWhenClosed = NO;
         window_.title = [NSString stringWithUTF8String:title_.c_str()];
-        apply_content_limits(window_, *session_);
+        apply_content_limits(window_, hints);
         content_ = [[PulpStandaloneContractView alloc]
             initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
         window_.contentView = content_;
@@ -487,14 +487,16 @@ class PluginSettingsWindow {
                 closing = false;
             }
         } closing_guard{closing_};
+        // Stop AppKit forwarding keys and resizes first: the callbacks below
+        // can pump events. The view stays alive as the parent until detach.
+        [content_ setSession:nullptr onTransportKey:{}];
+        delegate_->session = nullptr;
         if (session_) {
             if (shown_)
                 session_->visibility_changed(false);
             shown_ = false;
             session_->detach();
         }
-        [content_ setSession:nullptr onTransportKey:{}];
-        delegate_->session = nullptr;
         session_.reset();
         window_.delegate = nil;
         [delegate_ release];
@@ -619,7 +621,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
                                              defer:NO];
     window.releasedWhenClosed = NO;
     window.title = [NSString stringWithUTF8String:options.title.c_str()];
-    apply_content_limits(window, *session);
+    apply_content_limits(window, session->size_hints());
 
     content = [[PulpStandaloneContractView alloc]
         initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
