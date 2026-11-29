@@ -2,16 +2,16 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cerrno>
+#include <charconv>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
-#include <csignal>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <random>
 #include <span>
@@ -20,8 +20,11 @@
 #include <system_error>
 #include <vector>
 
-#ifndef _WIN32
 #include <fcntl.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#else
 #if defined(__APPLE__)
 #include <sys/acl.h>
 #include <sys/mount.h>
@@ -29,7 +32,6 @@
 #include <linux/magic.h>
 #include <sys/vfs.h>
 #endif
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -89,6 +91,35 @@ const char* describe_error(pulp::midi::SysexDumpError code) {
     return "invalid SysEx dump";
 }
 
+using InputFile = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+
+InputFile open_dump(const fs::path& path) {
+    InputFile input(nullptr, &std::fclose);
+    // A preliminary check avoids opening a known device. The handle check
+    // below covers a path that changes between the check and the open.
+    std::error_code error;
+    if (!fs::is_regular_file(path, error))
+        return input;
+#ifdef _WIN32
+    input.reset(::_wfopen(path.c_str(), L"rb"));
+    struct _stat64 status{};
+    if (input && (::_fstat64(::_fileno(input.get()), &status) != 0 ||
+                  (status.st_mode & _S_IFMT) != _S_IFREG))
+        input.reset();
+#else
+    // A FIFO must not block while the opened descriptor is checked.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        struct stat status{};
+        if (::fstat(fd, &status) == 0 && S_ISREG(status.st_mode))
+            input.reset(::fdopen(fd, "rb"));
+        if (!input)
+            ::close(fd);
+    }
+#endif
+    return input;
+}
+
 std::optional<SysexDumpView> load_dump(const char* path, std::string_view source,
                                        std::vector<std::uint8_t>& bytes) {
     const auto input_error = [source](const char* reason) {
@@ -97,72 +128,24 @@ std::optional<SysexDumpView> load_dump(const char* path, std::string_view source
         std::cerr << reason << '\n';
     };
 
-    std::array<char, 8192> chunk{};
-#ifndef _WIN32
-    // Reject FIFOs and devices before opening them, since an open can wake a writer or change
-    // modem lines. Then open without blocking and validate the handle that will be read, which
-    // catches a replacement between the two steps.
-    std::error_code type_error;
-    if (!fs::is_regular_file(path, type_error)) {
-        input_error("input must be a readable regular file");
-        return std::nullopt;
-    }
-    const int input = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (input < 0) {
-        input_error("could not open input");
-        return std::nullopt;
-    }
-    struct InputGuard {
-        int fd;
-        ~InputGuard() {
-            ::close(fd);
-        }
-    } guard{input};
-    struct stat input_status{};
-    if (::fstat(input, &input_status) != 0 || !S_ISREG(input_status.st_mode)) {
-        input_error("input must be a readable regular file");
-        return std::nullopt;
-    }
-    for (;;) {
-        const auto count = ::read(input, chunk.data(), chunk.size());
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count < 0) {
-            invalid(source, bytes.size(), "could not read input");
-            return std::nullopt;
-        }
-        if (count == 0)
-            break;
-        if (static_cast<std::size_t>(count) > kLimits.max_file_bytes - bytes.size()) {
-            invalid(source, kLimits.max_file_bytes, "file exceeds byte limit");
-            return std::nullopt;
-        }
-        bytes.insert(bytes.end(), chunk.data(), chunk.data() + count);
-    }
-#else
-    std::error_code error;
-    if (!fs::is_regular_file(path, error)) {
-        input_error("input must be a readable regular file");
-        return std::nullopt;
-    }
-    std::ifstream input(path, std::ios::binary);
+    const auto input = open_dump(path);
     if (!input) {
-        input_error("could not open input");
+        input_error("input must be a readable regular file");
         return std::nullopt;
     }
-    while (input.read(chunk.data(), chunk.size()) || input.gcount() != 0) {
-        const auto count = static_cast<std::size_t>(input.gcount());
+
+    std::array<std::uint8_t, 8192> chunk{};
+    while (const auto count = std::fread(chunk.data(), 1, chunk.size(), input.get())) {
         if (count > kLimits.max_file_bytes - bytes.size()) {
             invalid(source, kLimits.max_file_bytes, "file exceeds byte limit");
             return std::nullopt;
         }
         bytes.insert(bytes.end(), chunk.data(), chunk.data() + count);
     }
-    if (input.bad() || !input.eof()) {
+    if (std::ferror(input.get()) != 0) {
         invalid(source, bytes.size(), "could not read input");
         return std::nullopt;
     }
-#endif
 
     const auto dump = SysexDumpView::parse(bytes, kLimits);
     if (!dump) {
@@ -245,17 +228,16 @@ int compare(const char* left_path, const char* right_path) {
 
 #ifndef _WIN32
 
-class DirectoryHandle {
+class FileDescriptor {
   public:
-    explicit DirectoryHandle(const fs::path& path)
-        : fd_(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)) {}
-    ~DirectoryHandle() {
+    explicit FileDescriptor(int fd) : fd_(fd) {}
+    ~FileDescriptor() {
         if (fd_ >= 0)
             ::close(fd_);
     }
 
-    DirectoryHandle(const DirectoryHandle&) = delete;
-    DirectoryHandle& operator=(const DirectoryHandle&) = delete;
+    FileDescriptor(const FileDescriptor&) = delete;
+    FileDescriptor& operator=(const FileDescriptor&) = delete;
 
     int get() const {
         return fd_;
@@ -325,6 +307,92 @@ bool read_extraction_status(int parent_fd, struct stat& status, bool& safe_acl) 
 }
 #endif
 
+const char* extraction_filesystem_error(int parent_fd) {
+#if defined(__APPLE__) || defined(__linux__)
+    struct statfs filesystem{};
+    if (::fstatfs(parent_fd, &filesystem) != 0)
+        return "could not check the extraction destination filesystem";
+#endif
+#if defined(__APPLE__)
+    if ((filesystem.f_flags & MNT_IGNORE_OWNERSHIP) != 0)
+        return "extraction requires a destination filesystem that enforces ownership";
+    const std::string_view type(filesystem.f_fstypename);
+    // Darwin can report HFS's stored _unknown owner as the caller even with ownership enabled.
+    if (type == "hfs")
+        return "extraction requires a destination outside HFS volumes";
+    if (type == "apfs" && (filesystem.f_flags & MNT_LOCAL) != 0)
+        return nullptr;
+#elif defined(__linux__)
+    // Limit anonymous staging to local filesystems with POSIX ACL and mode semantics.
+    switch (static_cast<unsigned long>(filesystem.f_type)) {
+    case EXT4_SUPER_MAGIC:
+    case XFS_SUPER_MAGIC:
+    case BTRFS_SUPER_MAGIC:
+    case TMPFS_MAGIC:
+        return nullptr;
+    }
+#else
+    (void)parent_fd;
+#endif
+    return "extraction requires a supported local destination filesystem";
+}
+
+const char* publication_error(int error) {
+    if (error == EOPNOTSUPP || error == ENOTSUP || error == EXDEV || error == ENOSYS ||
+        error == EPERM)
+        return "output filesystem or permissions prevent atomic hard-link publication";
+    return "could not publish the extracted frame without replacing the destination";
+}
+
+#if defined(__linux__)
+int write_anonymous_frame(int parent_fd, const char* name, std::span<const std::uint8_t> bytes) {
+    const FileDescriptor output(::openat(parent_fd, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600));
+    if (output.get() < 0) {
+        std::cerr
+            << "could not create an anonymous extraction file on the destination filesystem\n";
+        return 1;
+    }
+
+    while (!bytes.empty()) {
+        const auto written = ::write(output.get(), bytes.data(), bytes.size());
+        if (written < 0 && errno == EINTR)
+            continue;
+        if (written <= 0) {
+            std::cerr << "could not write the extracted frame\n";
+            return 1;
+        }
+        bytes = bytes.subspan(static_cast<std::size_t>(written));
+    }
+    // Surface deferred write failures while the file still has no name.
+    while (::fdatasync(output.get()) != 0) {
+        if (errno != EINTR) {
+            std::cerr << "could not write the extracted frame\n";
+            return 1;
+        }
+    }
+
+    // Procfs lets an unprivileged process publish the anonymous inode by descriptor.
+    const FileDescriptor proc(
+        ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    struct statfs proc_filesystem{};
+    struct stat output_status{}, proc_status{};
+    const auto output_fd = std::to_string(output.get());
+    if (proc.get() < 0 || ::fstatfs(proc.get(), &proc_filesystem) != 0 ||
+        proc_filesystem.f_type != PROC_SUPER_MAGIC || ::fstat(output.get(), &output_status) != 0 ||
+        output_status.st_nlink != 0 ||
+        ::fstatat(proc.get(), output_fd.c_str(), &proc_status, 0) != 0 ||
+        output_status.st_dev != proc_status.st_dev || output_status.st_ino != proc_status.st_ino) {
+        std::cerr << "could not verify the extraction file through /proc/self/fd\n";
+        return 1;
+    }
+    if (::linkat(proc.get(), output_fd.c_str(), parent_fd, name, AT_SYMLINK_FOLLOW) != 0) {
+        std::cerr << publication_error(errno) << '\n';
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes) {
     const auto parent = destination.has_parent_path() ? destination.parent_path() : fs::path(".");
     const auto name = destination.filename();
@@ -332,7 +400,7 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         std::cerr << "output must name a new file\n";
         return 1;
     }
-    const DirectoryHandle directory(parent);
+    const FileDescriptor directory(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     const int parent_fd = directory.get();
     struct stat status{};
 #if defined(__APPLE__)
@@ -344,58 +412,25 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         std::cerr << "could not open the extraction destination directory\n";
         return 1;
     }
+    if (const auto* error = extraction_filesystem_error(parent_fd)) {
+        std::cerr << error << '\n';
+        return 1;
+    }
     if (status.st_uid != ::geteuid() || (status.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
         std::cerr << "extraction requires a destination directory owned and writable only by you\n";
         return 1;
     }
 
 #if defined(__APPLE__)
-    struct statfs filesystem{};
-    if (::fstatfs(parent_fd, &filesystem) != 0) {
-        std::cerr << "could not check ownership on the extraction destination filesystem\n";
-        return 1;
-    }
-    if ((filesystem.f_flags & MNT_IGNORE_OWNERSHIP) != 0) {
-        std::cerr << "extraction requires a destination filesystem that enforces ownership\n";
-        return 1;
-    }
-    // Darwin can report HFS's stored _unknown owner as the caller even with ownership enabled.
-    if (std::string_view(filesystem.f_fstypename) == "hfs") {
-        std::cerr << "extraction requires a destination outside HFS volumes\n";
-        return 1;
-    }
-    // Network and FUSE volumes can report owner-only metadata they do not enforce locally.
-    if (std::string_view(filesystem.f_fstypename) != "apfs") {
-        std::cerr << "extraction requires a destination on a local APFS volume\n";
-        return 1;
-    }
     if (!safe_acl) {
         std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
         return 1;
     }
-#elif defined(__linux__)
-    // Mode bits only prove who can change entries on a filesystem that enforces them locally.
-    // Network and FUSE mounts can report owner-only modes while allowing other users in.
-    struct statfs filesystem{};
-    if (::fstatfs(parent_fd, &filesystem) != 0) {
-        std::cerr << "could not check the extraction destination filesystem\n";
-        return 1;
-    }
-    const auto type = static_cast<unsigned long>(filesystem.f_type);
-    if (type != EXT4_SUPER_MAGIC && type != XFS_SUPER_MAGIC && type != BTRFS_SUPER_MAGIC &&
-        type != TMPFS_MAGIC) {
-        std::cerr << "extraction requires a destination on a local ext4, xfs, btrfs or tmpfs "
-                     "filesystem whose permissions can be verified\n";
-        return 1;
-    }
-#else
-{
-    std::cerr << "extraction requires a destination whose permissions can be verified, "
-                 "which this platform cannot do\n";
-    return 1;
-}
 #endif
 
+#if defined(__linux__)
+    return write_anonymous_frame(parent_fd, name.c_str(), bytes);
+#else
     std::random_device random;
     const auto staged = ".pulp-sysex-" + std::to_string(random()) + "-" + std::to_string(random());
     const int fd = ::openat(parent_fd, staged.c_str(),
@@ -419,11 +454,8 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         failure = "could not write the extracted frame";
     } else if (::linkat(parent_fd, staged.c_str(), parent_fd, name.c_str(), 0) == 0) {
         published = true;
-    } else if (errno == EOPNOTSUPP || errno == ENOTSUP || errno == EXDEV || errno == ENOSYS ||
-               errno == EPERM) {
-        failure = "output filesystem or permissions prevent atomic hard-link publication";
     } else {
-        failure = "could not publish the extracted frame without replacing the destination";
+        failure = publication_error(errno);
     }
 
     const bool removed_staging = ::unlinkat(parent_fd, staged.c_str(), 0) == 0;
@@ -435,6 +467,7 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         return published ? 4 : 1;
     }
     return published ? 0 : 1;
+#endif
 }
 
 #else

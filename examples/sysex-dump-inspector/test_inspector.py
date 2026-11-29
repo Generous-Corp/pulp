@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -16,13 +17,14 @@ USAGE = (
     "       pulp-sysex-inspect --extract <dump.syx> <frame> <output.syx>\n"
 )
 PUBLISH_ERROR = "could not publish the extracted frame without replacing the destination\n"
+FILESYSTEM_ERROR = "extraction requires a supported local destination filesystem\n"
 MAX_FRAME = 1024 * 1024
 MAX_FRAMES = 65536
 
 
-def run(binary, *arguments):
+def run(binary, *arguments, cwd=None):
     return subprocess.run(
-        [binary, *map(str, arguments)], capture_output=True, text=True, timeout=15
+        [binary, *map(str, arguments)], capture_output=True, text=True, timeout=15, cwd=cwd,
     )
 
 
@@ -84,6 +86,20 @@ def check(binary, directory):
     expect(run(binary, directory), 1, error="input must be a readable regular file\n")
     expect(run(binary), 2, error=USAGE)
     expect(run(binary, "--compare"), 2, error=USAGE)
+    for flag in ("--compare", "--extract"):
+        (directory / flag).write_bytes(bytes.fromhex("f0 41 f7"))
+        expect(run(binary, f"./{flag}", cwd=directory), 0, HEADER + "1\t0\t3\t1\t41\n")
+
+    if hasattr(os, "mkfifo"):
+        fifo = directory / "not a file.syx"
+        os.mkfifo(fifo)
+        expect(run(binary, fifo), 1, error="input must be a readable regular file\n")
+        expect(
+            run(binary, "--compare", directory / "--compare", fifo), 1,
+            error="right: input must be a readable regular file\n",
+        )
+        expect(run(binary, "--extract", fifo, 1, directory / "unused.syx"), 1,
+               error="input must be a readable regular file\n")
 
     largest = b"\xf0\x41" + b"\x01" * (MAX_FRAME - 3) + b"\xf7"
     expect(inspect(largest), 0, HEADER + f"1\t0\t{MAX_FRAME}\t{MAX_FRAME - 2}\t41\n")
@@ -167,6 +183,7 @@ def check_compare(binary, directory):
 
 
 def check_extract(binary, directory):
+    initial_entries = set(directory.iterdir())
     source = directory / "extract input.syx"
     destination = directory / "new patch.syx"
     frame = bytes.fromhex("f0 00 20 33 00 0a 0d 7f f7")
@@ -192,23 +209,11 @@ def check_extract(binary, directory):
     if destination.exists():
         raise AssertionError("invalid frame request created output")
 
-    if sys.platform == "win32":
-        expect(
-            run(binary, "--extract", source, 2, destination),
-            1,
-            error="frame extraction requires a POSIX filesystem and is unavailable on Windows\n",
-        )
-        if destination.exists():
-            raise AssertionError("unsupported extraction created output")
-        return
-
-    if not (sys.platform == "darwin" or sys.platform.startswith("linux")):
-        expect(
-            run(binary, "--extract", source, 2, destination),
-            1,
-            error="extraction requires a destination whose permissions can be verified, "
-                  "which this platform cannot do\n",
-        )
+    if sys.platform not in ("darwin", "linux"):
+        error = FILESYSTEM_ERROR
+        if sys.platform == "win32":
+            error = "frame extraction requires a POSIX filesystem and is unavailable on Windows\n"
+        expect(run(binary, "--extract", source, 2, destination), 1, error=error)
         if destination.exists():
             raise AssertionError("unsupported extraction created output")
         return
@@ -300,8 +305,10 @@ def check_extract(binary, directory):
         if unused.exists():
             raise AssertionError("failed write with closed stderr left a partial destination")
 
-    if any(directory.glob(".pulp-sysex-*")):
-        raise AssertionError("extraction left a staging file")
+    if set(directory.iterdir()) != initial_entries | {source, destination, shared, late_failure, alias}:
+        raise AssertionError("extraction left unexpected directory entries")
+    if destination.stat().st_nlink != 1:
+        raise AssertionError("the completed frame still has a staging link")
 
 
 def check_parent_acl(binary, directory):
@@ -354,6 +361,50 @@ def check_refused_filesystem(binary, directory, volume, diagnostic):
             raise AssertionError("extraction wrote files on a refused volume")
 
 
+def check_linux_filesystem(binary, directory):
+    source = directory / "filesystem input.syx"
+    source.write_bytes(bytes.fromhex("f0 41 01 f7"))
+    expect(
+        run(binary, "--extract", source, 1, "/proc/self/pulp-sysex-output.syx"),
+        1,
+        error=FILESYSTEM_ERROR,
+    )
+
+
+def expect_linux_sync_retry(trace):
+    lines = trace.splitlines()
+    if len(lines) == 3:
+        interrupted = re.fullmatch(r"fdatasync\((\d+)\)\s+= -1 EINTR\b.*\(INJECTED\)", lines[0])
+        if interrupted:
+            fd = interrupted.group(1)
+            if (re.fullmatch(rf"fdatasync\({fd}\)\s+= 0", lines[1])
+                    and re.fullmatch(rf'linkat\(\d+, "{fd}", .*\)\s+= 0', lines[2])):
+                return
+    raise AssertionError(f"expected interrupted sync, successful same-fd retry, then link: {trace}")
+
+
+def check_linux_sync_failure(binary, directory, strace):
+    source = directory / "sync input.syx"
+    destination = directory / "sync output.syx"
+    trace = directory / "sync trace.txt"
+    source.write_bytes(bytes.fromhex("f0 41 01 f7"))
+    for failure in ("EIO", "ENOSPC", "EINTR"):
+        result = run(
+            strace, "-qq", "-o", trace, "-e", "trace=fdatasync,linkat",
+            "-e", f"inject=fdatasync:error={failure}:when=1",
+            binary, "--extract", source, 1, destination,
+        )
+        if failure == "EINTR":
+            expect(result, 0)
+            expect_linux_sync_retry(trace.read_text(encoding="utf-8"))
+            if destination.read_bytes() != source.read_bytes():
+                raise AssertionError("retrying an interrupted sync changed the frame")
+        else:
+            expect(result, 1, error="could not write the extracted frame\n")
+            if destination.exists():
+                raise AssertionError("failed sync published an output")
+
+
 def check_cleanup_failure(binary, directory):
     source = directory / "cleanup input.syx"
     source.write_bytes(bytes.fromhex("f0 41 01 f7"))
@@ -392,39 +443,38 @@ def check_cleanup_failure(binary, directory):
 
 
 if __name__ == "__main__":
-    # Extraction accepts only local filesystems it can verify; overlayfs often backs /tmp in
-    # containers, so extraction tests prefer tmpfs on Linux. Large inspection fixtures stay
-    # in the normal temporary directory.
-    base = os.environ.get("PULP_SYSEX_TEST_DIR")
-    if not base and sys.platform.startswith("linux") and os.access("/dev/shm", os.W_OK | os.X_OK):
-        base = "/dev/shm"
+    binary = str(Path(sys.argv[1]).resolve())
+    extraction_root = os.environ.get("PULP_SYSEX_TEST_DIR") or None
+    # Container temp directories may use overlayfs. Prefer tmpfs for extraction.
+    if extraction_root is None and sys.platform == "linux" and os.access("/dev/shm", os.W_OK | os.X_OK):
+        extraction_root = "/dev/shm"
     with tempfile.TemporaryDirectory() as directory, \
-            tempfile.TemporaryDirectory(dir=base) as extract_directory:
+            tempfile.TemporaryDirectory(dir=extraction_root) as extract_directory:
         path = Path(directory)
         extract_path = Path(extract_directory)
-        check(sys.argv[1], path)
-        check_compare(sys.argv[1], path)
-        check_extract(sys.argv[1], extract_path)
-        if sys.platform == "darwin":
-            check_parent_acl(sys.argv[1], extract_path)
-            check_cleanup_failure(sys.argv[1], extract_path)
+        check(binary, path)
+        check_compare(binary, path)
+        check_extract(binary, extract_path)
+        if sys.platform == "linux":
+            check_linux_filesystem(binary, path)
+            strace = os.environ.get("PULP_SYSEX_TEST_STRACE")
+            if strace:
+                check_linux_sync_failure(binary, extract_path, strace)
+            volume = os.environ.get("PULP_SYSEX_TEST_REMOTE_DIR")
+            if volume:
+                check_refused_filesystem(binary, path, volume, FILESYSTEM_ERROR.rstrip("\n"))
+        elif sys.platform == "darwin":
+            check_parent_acl(binary, extract_path)
+            check_cleanup_failure(binary, extract_path)
             volume = os.environ.get("PULP_SYSEX_TEST_NOOWNERS_DIR")
             if volume:
                 check_refused_filesystem(
-                    sys.argv[1], path, volume,
+                    binary, path, volume,
                     "extraction requires a destination filesystem that enforces ownership",
                 )
             volume = os.environ.get("PULP_SYSEX_TEST_HFS_DIR")
             if volume:
                 check_refused_filesystem(
-                    sys.argv[1], path, volume,
+                    binary, path, volume,
                     "extraction requires a destination outside HFS volumes",
-                )
-        elif sys.platform.startswith("linux"):
-            volume = os.environ.get("PULP_SYSEX_TEST_REMOTE_DIR")
-            if volume:
-                check_refused_filesystem(
-                    sys.argv[1], path, volume,
-                    "extraction requires a destination on a local ext4, xfs, btrfs or tmpfs "
-                    "filesystem whose permissions can be verified",
                 )
