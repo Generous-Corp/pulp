@@ -213,8 +213,10 @@ add_library(pulp-inspect-standalone-runtime
     ${_pulp_inspect_standalone_runtime_source})
 add_library(pulp::inspect-standalone-runtime ALIAS
     pulp-inspect-standalone-runtime)
+# Exported, so pulp_add_plugin reads the same answer from an installed SDK.
 set_target_properties(pulp-inspect-standalone-runtime PROPERTIES
-    PULP_CONTROL_STANDALONE_COMPOSITION "${_pulp_inspect_standalone_composition}")
+    PULP_CONTROL_STANDALONE_COMPOSITION "${_pulp_inspect_standalone_composition}"
+    EXPORT_PROPERTIES PULP_CONTROL_STANDALONE_COMPOSITION)
 target_include_directories(pulp-inspect-standalone-runtime
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

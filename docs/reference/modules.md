@@ -454,7 +454,10 @@ inspector overlay, GPU health from the editor's frames) and is built on macOS
 with the GPU on. Otherwise the archive holds the minimal one, which serves
 session describe and state read. The host declares `dev.pulp.gpu/health.read@1`
 only with the full composition, and the control-shipping scan refuses a declared
-capability whose implementation is not linked. With
+capability whose implementation is not linked. The property is exported, and
+`pulp_add_plugin` reads it for a plug-in's `CONTROL_CAPABILITIES`: against the
+minimal composition only `dev.pulp.instance/read@1` and `dev.pulp.state/read@1`
+are accepted, and any other capability is refused at configure time. With
 `PULP_UI_FROM_VELLUM_IN_TREE`, Pulp's view layer is not built, so the archive
 holds the minimal composition and the host links the view-free
 `pulp::standalone-contract` in place of `pulp::standalone`. The broker and the
