@@ -399,8 +399,10 @@ class PluginSettingsWindow {
             runtime::log_error("Standalone: the editor factory built no settings editor");
             return false;
         }
-        // The factory can quit the app: then the editor is never attached.
-        if (main_closing_ && main_closing_()) {
+        // Every editor callback while opening (factory, screen-fit resize,
+        // attach, scale, visibility) can quit the app; recheck after each.
+        const auto main_closed = [this] { return main_closing_ && main_closing_(); };
+        if (main_closed()) {
             session_.reset();
             return false;
         }
@@ -409,6 +411,10 @@ class PluginSettingsWindow {
             style |= NSWindowStyleMaskResizable;
         const auto size =
             fit_session_to_screen(*session_, style, screen_visible_width_, screen_visible_height_);
+        if (main_closed()) {
+            session_.reset();
+            return false;
+        }
         window_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
@@ -434,8 +440,8 @@ class PluginSettingsWindow {
         // An editor that closed either window while opening (attach, scale or
         // visibility, any of which can quit the app) gets no further callback
         // before its teardown, and its window is never presented.
-        const auto may_continue = [this] {
-            return !delegate_->closed && !(main_closing_ && main_closing_());
+        const auto may_continue = [this, &main_closed] {
+            return !delegate_->closed && !main_closed();
         };
         if (!may_continue())
             return true;

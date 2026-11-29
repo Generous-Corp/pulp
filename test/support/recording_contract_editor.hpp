@@ -71,6 +71,7 @@ struct ContractEditorConfig {
     std::function<void(format::EditorRole)> on_create;
     std::function<void(format::EditorRole)> on_detach;
     std::function<void(format::EditorRole)> on_attach;
+    std::function<void(format::EditorRole)> on_set_size;
     /// Called from idle() with the editor's role and context.
     std::function<void(format::EditorRole, format::EditorContext&)> on_idle;
     /// Whether the editor offers EditorAutomation::capture_png().
@@ -180,6 +181,8 @@ class RecordingContractEditor final : public format::Editor {
         contract_log().last_scale = size.scale;
         contract_log().calls.push_back("set_size:" + std::to_string(size.width) + "x" +
                                        std::to_string(size.height));
+        if (contract_config().on_set_size)
+            contract_config().on_set_size(role_);
         return true;
     }
     format::ViewSize size_hints() const override {

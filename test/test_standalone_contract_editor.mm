@@ -844,7 +844,7 @@ TEST_CASE("a settings reopen queued by a detach that also closes the main window
     REQUIRE(contract_log().live == 0);
 }
 
-TEST_CASE("standalone settings are not attached when their factory closes the main window",
+TEST_CASE("standalone settings are not attached when opening them closes the main window",
           "[standalone][editor-host][standalone-contract][settings]") {
     EditorEnvironment env;
     [NSApplication sharedApplication];
@@ -861,28 +861,48 @@ TEST_CASE("standalone settings are not attached when their factory closes the ma
     NSWindow* window = nil;
     int frames = 0;
     options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    const auto run = [&] {
+        options.on_idle = [&] {
+            if (++frames > 20)
+                [window performClose:nil];
+        };
+        frames = 0;
+        const bool ran = pulp::format::detail::run_standalone_contract_editor(
+            processor, store, *processor.editor_factory(), options);
+        int attaches = 0;
+        for (const auto& call : contract_log().calls)
+            attaches += call == "attach:cocoa_view";
+        REQUIRE(ran);
+        REQUIRE(contract_log().settings_created == 1);
+        REQUIRE(attaches == 1);
+        REQUIRE(contract_log().settings_idles == 0);
+        REQUIRE(contract_log().live == 0);
+    };
     // Quit from inside the settings factory.
     contract_config().on_create = [&](pulp::format::EditorRole role) {
         if (role == pulp::format::EditorRole::settings)
             [window performClose:nil];
     };
-    options.on_idle = [&] {
-        if (++frames > 20)
+    run();
+    // Quit from inside the screen-fit resize of an oversized settings editor.
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    contract_config().initial_size = {800, 600, 1.0};
+    options.screen_visible_width = 400;
+    options.screen_visible_height = 300 + 60;
+    bool quit_in_resize = false;
+    contract_config().on_set_size = [&](pulp::format::EditorRole role) {
+        if (role == pulp::format::EditorRole::settings) {
+            quit_in_resize = true;
             [window performClose:nil];
+        }
     };
-    const bool ran = pulp::format::detail::run_standalone_contract_editor(
-        processor, store, *processor.editor_factory(), options);
+    run();
+    REQUIRE(quit_in_resize);
     contract_config().on_create = {};
+    contract_config().on_set_size = {};
     [NSApp setMainMenu:previous];
     [previous release];
-    REQUIRE(ran);
-    REQUIRE(contract_log().settings_created == 1);
-    int attaches = 0;
-    for (const auto& call : contract_log().calls)
-        attaches += call == "attach:cocoa_view";
-    REQUIRE(attaches == 1);
-    REQUIRE(contract_log().settings_idles == 0);
-    REQUIRE(contract_log().live == 0);
 }
 
 TEST_CASE("standalone settings are not shown when the main window closes while they open",
