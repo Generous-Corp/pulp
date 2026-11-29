@@ -214,7 +214,8 @@ struct PulpStandaloneMenuLateBound {
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
     const auto index = static_cast<std::size_t>(item.tag);
     if (index < items.size() &&
-        items[index].role == pulp::format::detail::StandaloneContractMenuItem::Role::plugin_settings)
+        items[index].role ==
+            pulp::format::detail::StandaloneContractMenuItem::Role::plugin_settings)
         return late != nullptr && static_cast<bool>(late->open_plugin_settings);
     return YES;
 }
