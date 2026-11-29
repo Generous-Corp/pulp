@@ -180,6 +180,25 @@ function(pulp_check_gpu_runtime_benchmark_flavour defs pulp_benchmark)
     endif()
 endfunction()
 
+# pulp_promote_imported_targets_global(<targets-before>)
+#
+# Makes every imported target this directory gained since <targets-before> (its
+# IMPORTED_TARGETS property read earlier) global, so directories added before the
+# find can resolve them. An installed SDK's package config does not call this: a
+# consumer may find Pulp in several sibling directories, and a global target
+# would collide with the next directory's own definition.
+function(pulp_promote_imported_targets_global before)
+    get_directory_property(_after IMPORTED_TARGETS)
+    foreach(_target IN LISTS _after)
+        if(NOT _target IN_LIST before)
+            get_target_property(_global ${_target} IMPORTED_GLOBAL)
+            if(NOT _global)
+                set_property(TARGET ${_target} PROPERTY IMPORTED_GLOBAL TRUE)
+            endif()
+        endif()
+    endforeach()
+endfunction()
+
 # pulp_find_gpu_runtime_package(<version> <dir> <out-error>)
 #
 # Finds an installed VellumGpuRuntime package of exactly <version> in <dir> and

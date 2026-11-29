@@ -213,6 +213,13 @@ add_test(NAME gpu-runtime-apple-targets
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_runtime_apple_targets.cmake)
 set_tests_properties(gpu-runtime-apple-targets PROPERTIES LABELS "render;gpu-device" TIMEOUT 30)
+add_test(NAME gpu-runtime-imported-global
+    COMMAND ${CMAKE_COMMAND}
+        -DMODULE=${CMAKE_SOURCE_DIR}/tools/cmake/PulpGpuRuntimeRecord.cmake
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-runtime-imported-global
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_runtime_imported_global.cmake)
+set_tests_properties(gpu-runtime-imported-global PROPERTIES LABELS "render;gpu-device" TIMEOUT 60)
 # The installed SDK finds gpu-runtime through pulp_find_gpu_runtime_package(),
 # checked here against the gpu-runtime this build fetched.
 if(PULP_HAS_GPU_RUNTIME AND DEFINED vellum_gpu_runtime_BINARY_DIR AND NOT PULP_GPU_RUNTIME_PREFIX)
