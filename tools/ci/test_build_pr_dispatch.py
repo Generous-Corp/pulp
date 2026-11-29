@@ -531,7 +531,7 @@ class TrustAndIsolationTest(unittest.TestCase):
                     "a2t_receipt_attestation_required == 'true'")):
                 continue
             reachable.add(step["name"])
-        self.assertEqual(reachable, {"Upload ctest logs and JUnit report"})
+        self.assertEqual(reachable, DIAGNOSTIC_UPLOADS)
 
     def test_the_protected_receipt_is_pull_request_only(self) -> None:
         build = steps("build")
@@ -932,6 +932,7 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("build", "Publish A2T structural verification"): ((), "classify sets attestation_required only on pull_request: dead on this path"),
     ("build", "Surface ctest failures (non-Windows)"): ((), "writes the job summary"),
     ("build", "Upload ctest logs and JUnit report"): ((), "diagnostic upload (7 days); no run consumes it"),
+    ("build", "Upload expected script-inputs fragments (macos)"): ((), "failure-only diagnostic upload (7 days) of the expected script-inputs fragments, macos leg; `shipyard apply-derived` reads it and only the base branch's [derived_files] paths can be committed from it"),
     ("build", "Record per-test results for reuse replay (macOS)"): ((), "writes a local record; its upload is skipped on this path"),
     ("build", "Publish exact protected-validation receipt"): ((), "publishes only the pull_request-only issuer's output: dead on this path"),
     ("build", "Restore FetchContent sources (GitHub-hosted)"): ((), "restore-only cache"),
@@ -950,7 +951,7 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("cheap-first", "Wait for the cheap required checks at this head"): (("pr_number",), "passes a pr_number dispatch to the gate as its dispatch PR so it reads that PR's head; read-only, withholds the native build only on an explicit block verdict"),
     ("macos-cheap-first-blocked", "Refuse a head whose cheap required check is red"): ((), "prints an annotation and fails; reads only the cheap-first verdict and reason"),
 }
-DIAGNOSTIC_UPLOADS = {"Upload ctest logs and JUnit report"}
+DIAGNOSTIC_UPLOADS = {"Upload ctest logs and JUnit report", "Upload expected script-inputs fragments (macos)"}
 DEAD_UPLOADS = {"Upload exact GPU-audio SDK (macOS ARM64, retry)", "Publish A2T structural verification",
                 "Publish exact protected-validation receipt"}
 
