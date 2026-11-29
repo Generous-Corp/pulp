@@ -220,6 +220,17 @@ namespace pulp::format::detail {
 
 namespace {
 
+// The menu AppKit put in place the last time a standalone removed its own.
+// After launch, -setMainMenu:nil does not leave the app without a menu: AppKit
+// installs its default one. A later run in the same process recognises that
+// exact menu as unowned, not as one an embedding app set.
+NSMenu* g_menu_after_release = nil;
+
+bool main_menu_unowned() {
+    NSMenu* menu = [NSApp mainMenu];
+    return menu == nil || menu == g_menu_after_release;
+}
+
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
 // Quit that closes the editor window, so the editor detaches in order.
@@ -230,7 +241,7 @@ namespace {
 // no main menu by then gets AppKit's default one-item menu, which would read
 // here as an application-owned menu.
 NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title) {
-    if ([NSApp mainMenu] != nil)
+    if (!main_menu_unowned())
         return nil;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
@@ -277,8 +288,14 @@ struct AppMenuInstallation {
     AppMenuInstallation& operator=(const AppMenuInstallation&) = delete;
 
     ~AppMenuInstallation() {
-        if (bar != nil && [NSApp mainMenu] == bar)
+        if (bar != nil && [NSApp mainMenu] == bar) {
             [NSApp setMainMenu:nil];
+            NSMenu* replacement = [NSApp mainMenu];
+            if (replacement != g_menu_after_release) {
+                [g_menu_after_release release];
+                g_menu_after_release = [replacement retain];
+            }
+        }
         if (target != nil) {
             target->editorWindow = nil;
             target->panels.clear();

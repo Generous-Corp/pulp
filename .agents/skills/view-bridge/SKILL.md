@@ -48,7 +48,10 @@ The window's app menu (Audio/MIDI Settings, panels, Quit) must be set before
 a menu installed afterwards with a "keep any existing menu" rule never appears.
 Ownership is decided at entry: no main menu means the standalone owns it; a
 menu that is already set belongs to an embedding app and is kept. Teardown
-clears the menu only while it is still the standalone's own. A test for this
+clears the menu only while it is still the standalone's own. After launch,
+`-setMainMenu:nil` does not clear the menu: AppKit installs its default one
+again, so the standalone remembers that exact menu as unowned for its next run
+in the same process. A test for this
 must run the real launch order non-headless (headless skips both the menu and
 `-finishLaunching`) in a fresh process, and Accessory policy does not
 reproduce it: AppKit adds no default menu there.

@@ -539,8 +539,8 @@ TEST_CASE("a standalone launched as a regular app shows its own app menu",
     processor.define_parameters(store);
     NSWindow* window = nil;
     auto options = app_menu_options(&window);
-    bool inspected = false;
     std::vector<NSMenuItem*> items;
+    bool inspected = false;
     options.on_idle = [&] {
         if (inspected)
             return;
@@ -548,15 +548,22 @@ TEST_CASE("a standalone launched as a regular app shows its own app menu",
         items = standalone_app_menu_items();
         [window performClose:nil];
     };
-    const bool ran = pulp::format::detail::run_standalone_contract_editor(
-        processor, store, *processor.editor_factory(), options);
-    REQUIRE(ran);
-    REQUIRE(inspected);
-    // AppKit's default menu after -finishLaunching has none of these.
-    CHECK(has_action(items, @"openSettings:"));
-    CHECK(has_action(items, @"closeEditor:"));
-    // The standalone removes its menu when its window closes.
-    CHECK([NSApp mainMenu] == nil);
+    // A second editor run in the same process starts after AppKit has
+    // finished launching and holds a menu of its own; it gets the menu too.
+    for (int run = 0; run < 2; ++run) {
+        CAPTURE(run);
+        items.clear();
+        inspected = false;
+        const bool ran = pulp::format::detail::run_standalone_contract_editor(
+            processor, store, *processor.editor_factory(), options);
+        REQUIRE(ran);
+        REQUIRE(inspected);
+        // AppKit's default menu after -finishLaunching has none of these.
+        CHECK(has_action(items, @"openSettings:"));
+        CHECK(has_action(items, @"closeEditor:"));
+        // The standalone removes its menu when its window closes.
+        CHECK(standalone_app_menu_items().empty());
+    }
 }
 
 TEST_CASE("a standalone keeps the main menu an embedding app set before it ran",
