@@ -23,10 +23,10 @@ The same example includes an armed capture target, `pulp-triggered-take`.
 Use `pulp::audio::TriggeredTake` to select an absolute frame range with
 pre-roll and a sustained-quiet stop. Give it per-frame onset and quiet
 decisions from your detector and retain the corresponding audio in
-`RollingAudioCaptureBuffer`. On completion, stop writing to that buffer.
-After processing stops, copy the retained range and publish it through
-`SampleSlotBank` on the control side. The fixture verifies exact PCM for
-both direct and SignalGraph-routed input across two block schedules.
+`RollingAudioCaptureBuffer`. Once the take completes, copy the selected
+range while it is still retained, then publish it through `SampleSlotBank`
+on the control side. The fixture verifies exact PCM for both direct and
+SignalGraph-routed input across two block schedules.
 
 An app with a live recorder can project take status through its registered
 host's control operation. Read a bounded snapshot on the control side and
