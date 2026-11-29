@@ -17,6 +17,23 @@ fixture. It uses only installed public headers and libraries:
    callback. The view is retained until the graph stops and the generation is
    acknowledged.
 
+## Capture a take after an onset
+
+The same example includes an armed capture target, `pulp-triggered-take`.
+Use `pulp::audio::TriggeredTake` to select an absolute frame range with
+pre-roll and a sustained-quiet stop. Give it per-frame onset and quiet
+decisions from your detector and retain the corresponding audio in
+`RollingAudioCaptureBuffer`. Once the take completes, copy the selected
+range while it is still retained, then publish it through `SampleSlotBank`
+on the control side. The fixture verifies exact PCM for both direct and
+SignalGraph-routed input across two block schedules.
+
+An app with a live recorder can project take status through its registered
+host's control operation. Read a bounded snapshot on the control side and
+bridge any UI or broker commands through the app's existing thread-safe
+handoff to the recorder. The example runs offline.
+[Build and run the example](../../examples/g11-recording-publication/README.md#armed-recording-with-pre-roll) · [Capability control](../reference/capability-control.md)
+
 ## Acceptance evidence
 
 The consumer renders 64 known input frames under both a regular 16/16/16/16
