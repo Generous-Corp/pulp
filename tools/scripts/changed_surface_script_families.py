@@ -753,6 +753,8 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
     fix = ("regenerate with\n  python3 tools/scripts/changed_surface_script_families.py "
            "--configure-only --write   (or --build-dir <configured dir> --write)")
     base = script_test_inputs.resolve_base(root, args.base)
+    touched = sorted(script_test_inputs.changed_files(root, base)) if base else None
+    scope = set(touched) if touched is not None else None
     removed = globally_removed_registered_tests(root, base, current, updated)
     if removed:
         print("changed-surface script families: file=" + str(FAMILIES_FILE) +
@@ -764,11 +766,10 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
         print("This is always blocking on pull-request heads; regenerate from a complete "
               "gate-profile configure.", file=sys.stderr)
         if not script_test_inputs.advisory_here():
-            # Blocking whatever the diff scope: owned fragment drift is judged
-            # against the full change (touched=None).
-            emit_families(root, args, tests, updated, base, None)
+            # Blocking whatever the diff scope; whether fragment drift defers
+            # the artifact still uses the fragment check's own scope.
+            emit_families(root, args, tests, updated, base, scope)
             return 1
-    touched = sorted(script_test_inputs.changed_files(root, base)) if base else None
     if touched is not None and not any(blocks_on(path) for path in touched):
         print(f"changed-surface script families: file={FAMILIES_FILE}; cause_class=ADVISORY_DRIFT; "
               f"evidence=generated family mapping differs but this change touches none of its inputs; "
@@ -781,7 +782,7 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
           file=sys.stderr)
     for line in describe_drift(current, updated)[:12]:
         print(f"  {line}", file=sys.stderr)
-    emit_families(root, args, tests, updated, base, set(touched) if touched is not None else None)
+    emit_families(root, args, tests, updated, base, scope)
     if script_test_inputs.advisory_here():
         print("::warning title=changed-surface script families stale (advisory in a merge group)::"
               "regenerate on the next push")

@@ -744,6 +744,10 @@ class DriftCheckTest(FamilyFixture):
                         "commit", "-q", "-m", "base"], check=True)
         # Main carries the live entry; the checked-in head inventory deletes it.
         committed_path.write_text(generated.replace('"a-selftest"', '"removed-selftest"'), encoding="utf-8")
+        # An unrelated script's fragment is stale too (advisory for this change,
+        # which touches only README.md): it must not withhold the repair.
+        self.write("tools/scripts/test_a.py", 'open("tools/scripts/docs_noise_lint.py")\n')
+        self.tests[-1]["properties"][0]["value"] = str(self.root)
         saved = (inventory.codemodel_reply_available, inventory.load_ctest_json,
                  inventory.load_codemodel_targets, families.script_test_inputs.resolve_base,
                  families.script_test_inputs.changed_files, families.script_test_inputs.advisory_here)
