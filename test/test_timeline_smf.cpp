@@ -441,11 +441,70 @@ TEST_CASE("SMF SysEx extraction keeps decoder framing errors distinct", "[smf][s
     REQUIRE_FALSE(truncated);
     CHECK(truncated.error().code == SysexExtractionErrorCode::kTruncated);
 
+    auto cut_length = header_chunk(0, 1, 96);
+    append(cut_length, track_chunk({0x00, 0xf0, 0x81}));
+    const auto truncated_length = pulp::smf::extract_sysex(cut_length);
+    REQUIRE_FALSE(truncated_length);
+    CHECK(truncated_length.error().code == SysexExtractionErrorCode::kTruncated);
+
+    auto overlong_length = header_chunk(0, 1, 96);
+    append(overlong_length, track_chunk({0x00, 0xf0, 0x81, 0x81, 0x81, 0x81}));
+    const auto malformed_length = pulp::smf::extract_sysex(overlong_length);
+    REQUIRE_FALSE(malformed_length);
+    CHECK(malformed_length.error().code == SysexExtractionErrorCode::kMalformedFile);
+
     auto smpte = header_chunk(0, 1, 0xe728);
     append(smpte, track_chunk({0x00, 0xff, 0x2f, 0x00}));
     const auto unsupported = pulp::smf::extract_sysex(smpte);
     REQUIRE_FALSE(unsupported);
     CHECK(unsupported.error().code == SysexExtractionErrorCode::kUnsupportedFile);
+}
+
+TEST_CASE("SMF SysEx extraction accepts extended metadata and refuses malformed meta events",
+          "[smf][sysex]") {
+    using pulp::smf::SysexExtractionErrorCode;
+    const std::vector<std::uint8_t> expected{0xf0, 0x7d, 0xf7};
+    for (const std::vector<std::uint8_t>& meta :
+         {std::vector<std::uint8_t>{0xff, 0x51, 4, 0x07, 0xa1, 0x20, 0},
+          {0xff, 0x58, 5, 4, 2, 24, 8, 0},
+          {0xff, 0x70, 0}}) {
+        CAPTURE(static_cast<unsigned>(meta[1]));
+        std::vector<std::uint8_t> body;
+        append_event(body, 0, {0xf0, 1, 0x7d});
+        append_event(body, 7, meta);
+        append_event(body, 1, {0xf7, 1, 0xf7});
+        const auto extracted = pulp::smf::extract_sysex(single_track_file(96, body));
+        REQUIRE(extracted);
+        REQUIRE(extracted.value().frames.size() == 1);
+        CHECK(extracted.value().frames.front().bytes == expected);
+        CHECK(extracted.value().frames.front().end_tick == 8);
+    }
+
+    for (const std::vector<std::uint8_t>& meta :
+         {std::vector<std::uint8_t>{0xff, 0x51, 2, 0x07, 0xa1},
+          {0xff, 0x58, 3, 4, 2, 24},
+          {0xff, 0x80, 0}}) {
+        CAPTURE(static_cast<unsigned>(meta[1]));
+        std::vector<std::uint8_t> body;
+        append_event(body, 0, {0xf0, 2, 0x7d, 0xf7});
+        append_event(body, 0, meta);
+        const auto rejected = pulp::smf::extract_sysex(single_track_file(96, body));
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().code == SysexExtractionErrorCode::kMalformedFile);
+    }
+}
+
+TEST_CASE("SMF SysEx extraction requires a format 1 file to declare a track", "[smf][sysex]") {
+    using pulp::smf::SysexExtractionErrorCode;
+    const auto no_tracks = pulp::smf::extract_sysex(header_chunk(1, 0, 96));
+    REQUIRE_FALSE(no_tracks);
+    CHECK(no_tracks.error().code == SysexExtractionErrorCode::kMalformedFile);
+
+    auto silent_file = header_chunk(1, 1, 96);
+    append(silent_file, track_chunk({0x00, 0xff, 0x2f, 0x00}));
+    const auto no_frames = pulp::smf::extract_sysex(silent_file);
+    REQUIRE(no_frames);
+    CHECK(no_frames.value().frames.empty());
 }
 
 TEST_CASE("SMF import turns tempo meta events into tempo-map points",

@@ -89,12 +89,15 @@ class ByteReader {
 
     // Variable-length quantity: up to four 7-bit groups, high bit as the
     // continuation flag. A fifth group is malformed, not merely large.
-    std::optional<std::uint32_t> read_variable_length() noexcept {
+    std::optional<std::uint32_t> read_variable_length(bool* truncated = nullptr) noexcept {
         std::uint32_t value = 0;
         for (std::size_t group = 0; group < 4; ++group) {
             const auto byte = read_u8();
-            if (!byte)
+            if (!byte) {
+                if (truncated)
+                    *truncated = true;
                 return std::nullopt;
+            }
             value = (value << 7u) | static_cast<std::uint32_t>(*byte & 0x7fu);
             if ((*byte & 0x80u) == 0)
                 return value;
@@ -199,6 +202,9 @@ std::optional<SmfError> TrackDecoder::read_meta() {
     const auto type = reader.read_u8();
     if (!type)
         return smf_error(SmfErrorCode::Truncated, "meta event type is missing");
+    if (sysex && *type >= 0x80u)
+        return smf_error(SmfErrorCode::MalformedEvent,
+                         "meta event type " + byte_value(*type) + " must fit in seven bits");
     const auto length = reader.read_variable_length();
     if (!length)
         return smf_error(SmfErrorCode::MalformedEvent,
@@ -221,7 +227,7 @@ std::optional<SmfError> TrackDecoder::read_meta() {
         saw_end_of_track = true;
         return std::nullopt;
     case kMetaSetTempo: {
-        if (*length != 3)
+        if (*length != 3 && (!sysex || *length < 3))
             return smf_error(SmfErrorCode::MalformedEvent,
                              "set-tempo event length is " +
                                  decimal(static_cast<std::int64_t>(*length)) + ", expected 3");
@@ -234,7 +240,7 @@ std::optional<SmfError> TrackDecoder::read_meta() {
         return std::nullopt;
     }
     case kMetaTimeSignature: {
-        if (*length != 4)
+        if (*length != 4 && (!sysex || *length < 4))
             return smf_error(SmfErrorCode::MalformedEvent,
                              "time-signature event length is " +
                                  decimal(static_cast<std::int64_t>(*length)) + ", expected 4");
@@ -264,7 +270,12 @@ std::optional<SmfError> TrackDecoder::read_meta() {
 
 std::optional<SmfError> TrackDecoder::read_system_exclusive(std::uint8_t status) {
     running_status = 0;
-    const auto length = reader.read_variable_length();
+    bool truncated_length = false;
+    const auto length = reader.read_variable_length(&truncated_length);
+    if (sysex && truncated_length)
+        return smf_error(SmfErrorCode::Truncated,
+                         "system-exclusive event " + byte_value(status) +
+                             " length is truncated");
     if (!length)
         return smf_error(SmfErrorCode::MalformedEvent,
                          "system-exclusive event " + byte_value(status) +
@@ -461,6 +472,9 @@ DecodeResult decode_smf_impl(std::span<const std::uint8_t> file_bytes,
         return Err(smf_error(SmfErrorCode::InvalidHeader,
                              "format 0 declares " + decimal(declared_tracks) +
                                  " tracks, expected 1"));
+    if (sysex && declared_tracks == 0)
+        return Err(smf_error(SmfErrorCode::InvalidHeader,
+                             "format 1 must declare at least one track"));
     if ((raw_division & 0x8000u) != 0)
         return Err(smf_error(SmfErrorCode::UnsupportedDivision,
                              "SMPTE division " + decimal(raw_division) +
