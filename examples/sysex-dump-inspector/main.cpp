@@ -99,7 +99,14 @@ std::optional<SysexDumpView> load_dump(const char* path, std::string_view source
 
     std::array<char, 8192> chunk{};
 #ifndef _WIN32
-    // Open without blocking, then validate the handle that will be read, not the pathname.
+    // Reject FIFOs and devices before opening them, since an open can wake a writer or change
+    // modem lines. Then open without blocking and validate the handle that will be read, which
+    // catches a replacement between the two steps.
+    std::error_code type_error;
+    if (!fs::is_regular_file(path, type_error)) {
+        input_error("input must be a readable regular file");
+        return std::nullopt;
+    }
     const int input = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (input < 0) {
         input_error("could not open input");

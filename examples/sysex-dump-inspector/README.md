@@ -81,7 +81,8 @@ that enforces ownership and rejects file-inheritable ACL grants. HFS-family
 destinations are excluded because macOS can report their stored `_unknown`
 owner as the caller. Only local APFS volumes are accepted. On Linux, the destination must
 be on ext4, XFS, Btrfs or tmpfs, whose permissions the tool can verify; network
-and FUSE mounts are refused. Other platforms cannot extract. Inspect and compare remain available on Windows.
+and FUSE mounts are refused. Other platforms cannot extract. Inspect and compare remain available on Windows. To inspect a file literally named `--compare` or `--extract`, pass it as
+`./--compare` or `./--extract`.
 
 Successful extraction exits 0. A malformed frame-number argument or missing
 argument exits 2. A valid frame number outside the dump, a failed write, or

@@ -202,6 +202,17 @@ def check_extract(binary, directory):
             raise AssertionError("unsupported extraction created output")
         return
 
+    if not (sys.platform == "darwin" or sys.platform.startswith("linux")):
+        expect(
+            run(binary, "--extract", source, 2, destination),
+            1,
+            error="extraction requires a destination whose permissions can be verified, "
+                  "which this platform cannot do\n",
+        )
+        if destination.exists():
+            raise AssertionError("unsupported extraction created output")
+        return
+
     shared = directory / "shared"
     shared.mkdir()
     shared.chmod(0o777)
