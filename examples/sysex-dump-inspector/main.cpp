@@ -314,6 +314,11 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         std::cerr << "extraction requires a destination filesystem that enforces ownership\n";
         return 1;
     }
+    // Darwin can report HFS's stored _unknown owner as the caller even with ownership enabled.
+    if (std::string_view(filesystem.f_fstypename) == "hfs") {
+        std::cerr << "extraction requires a destination outside HFS volumes\n";
+        return 1;
+    }
     if (!safe_acl) {
         std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
         return 1;

@@ -329,7 +329,7 @@ def check_parent_acl(binary, directory):
         raise AssertionError("extraction changed the frame in a directory without an ACL")
 
 
-def check_ignored_ownership(binary, directory, volume):
+def check_refused_filesystem(binary, directory, volume, diagnostic):
     source = directory / "ownership input.syx"
     source.write_bytes(bytes.fromhex("f0 41 01 f7"))
     with tempfile.TemporaryDirectory(dir=volume) as temporary:
@@ -337,10 +337,10 @@ def check_ignored_ownership(binary, directory, volume):
         expect(
             run(binary, "--extract", source, 1, parent / "output.syx"),
             1,
-            error="extraction requires a destination filesystem that enforces ownership\n",
+            error=diagnostic + "\n",
         )
         if list(parent.iterdir()):
-            raise AssertionError("extraction wrote files on a volume with ownership disabled")
+            raise AssertionError("extraction wrote files on a refused volume")
 
 
 def check_cleanup_failure(binary, directory):
@@ -390,4 +390,12 @@ if __name__ == "__main__":
             check_parent_acl(sys.argv[1], path)
             check_cleanup_failure(sys.argv[1], path)
             if volume := os.environ.get("PULP_SYSEX_TEST_NOOWNERS_DIR"):
-                check_ignored_ownership(sys.argv[1], path, volume)
+                check_refused_filesystem(
+                    sys.argv[1], path, volume,
+                    "extraction requires a destination filesystem that enforces ownership",
+                )
+            if volume := os.environ.get("PULP_SYSEX_TEST_HFS_DIR"):
+                check_refused_filesystem(
+                    sys.argv[1], path, volume,
+                    "extraction requires a destination outside HFS volumes",
+                )

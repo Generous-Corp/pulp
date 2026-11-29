@@ -53,8 +53,9 @@ publishes the complete frame with a hard link. An existing destination is
 never overwritten. Use a directory you own, on a POSIX filesystem that
 supports hard links. Choose a directory with write access restricted to your
 account by its permissions and ACL. On macOS, extraction requires a volume
-that enforces ownership and rejects file-inheritable ACL grants. Inspect and
-compare remain available on Windows.
+that enforces ownership and rejects file-inheritable ACL grants. HFS-family
+destinations are excluded because macOS can report their stored `_unknown`
+owner as the caller. Inspect and compare remain available on Windows.
 
 Successful extraction exits 0. A malformed frame-number argument or missing
 argument exits 2. A valid frame number outside the dump, a failed write, or
@@ -63,6 +64,7 @@ cleanup fails, extraction exits 4 and identifies the leftover staging file
 on standard error. An unpublished extraction with a cleanup failure also
 reports the leftover file and exits 1.
 
-The macOS test suite can also exercise the ownership check on an existing
-volume with ownership disabled. Set `PULP_SYSEX_TEST_NOOWNERS_DIR` to a writable
-directory on that volume when running CTest.
+The macOS test suite accepts two optional directories when running CTest.
+Set `PULP_SYSEX_TEST_NOOWNERS_DIR` to a writable directory on a volume with
+ownership disabled, or `PULP_SYSEX_TEST_HFS_DIR` to one on an HFS+ volume with
+ownership enabled.
