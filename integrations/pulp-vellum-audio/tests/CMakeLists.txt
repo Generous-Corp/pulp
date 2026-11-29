@@ -3,6 +3,7 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     add_executable(pulp-test-pulp-vellum-audio
         ${PULP_ROOT_DIR}/test/test_pulp_vellum_audio.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/audio_inspector_panel_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/design_materialization_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/eq_curve_view_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/multi_meter_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/register_audio_widgets_test.cpp
@@ -18,6 +19,8 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         ${CMAKE_CURRENT_SOURCE_DIR}/waveform_view_test.cpp)
     # The timeline fixtures are shared with the core timeline tests.
     target_include_directories(pulp-test-pulp-vellum-audio PRIVATE ${PULP_ROOT_DIR}/test)
+    target_compile_definitions(pulp-test-pulp-vellum-audio PRIVATE
+        PULP_VELLUM_AUDIO_README="${CMAKE_CURRENT_SOURCE_DIR}/../README.md")
     target_link_libraries(pulp-test-pulp-vellum-audio PRIVATE
         pulp::vellum-audio Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)
     include(Catch)
