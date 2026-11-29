@@ -426,15 +426,19 @@ class PluginSettingsWindow {
             return false;
         }
         [content_ setSession:session_.get() onTransportKey:{}];
-        session_->set_scale(window_.backingScaleFactor);
-        // Never present a window whose editor asked to close while opening, or
-        // once the main window closed (a callback here can quit the app).
-        const auto may_present = [this] {
+        // An editor that closed either window while opening (attach, scale or
+        // visibility, any of which can quit the app) gets no further callback
+        // before its teardown, and its window is never presented.
+        const auto may_continue = [this] {
             return !delegate_->closed && !(main_closing_ && main_closing_());
         };
-        if (!headless_ && may_present()) {
+        if (!may_continue())
+            return true;
+        session_->set_scale(window_.backingScaleFactor);
+        if (!headless_ && may_continue()) {
+            shown_ = true;
             session_->visibility_changed(true);
-            if (may_present()) {
+            if (may_continue()) {
                 [window_ center];
                 pulp::platform::order_in_window(window_);
             }
@@ -473,8 +477,9 @@ class PluginSettingsWindow {
             }
         } closing_guard{closing_};
         if (session_) {
-            if (!headless_)
+            if (shown_)
                 session_->visibility_changed(false);
+            shown_ = false;
             session_->detach();
         }
         [content_ setSession:nullptr onTransportKey:{}];
@@ -502,6 +507,7 @@ class PluginSettingsWindow {
     std::function<bool()> main_closing_;
     bool opening_ = false;
     bool closing_ = false;
+    bool shown_ = false;
     bool reopen_requested_ = false;
     std::unique_ptr<ContractEditorSession> session_;
     NSWindow* window_ = nil;
@@ -681,7 +687,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         if (plugin_settings && !delegate->closed) {
             if (frame == options.test_open_plugin_settings_frame)
                 plugin_settings->open();
-            plugin_settings->tick();
+            // Opening can close the main window too.
+            if (!delegate->closed)
+                plugin_settings->tick();
         }
         if (options.on_idle)
             options.on_idle();

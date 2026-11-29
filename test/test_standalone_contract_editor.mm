@@ -868,12 +868,30 @@ TEST_CASE("standalone settings are not shown when the main window closes while t
     REQUIRE(ran);
     REQUIRE(contract_log().settings_created == 1);
     REQUIRE_FALSE(settings_shown);
+    // Nothing but teardown reaches the settings editor after that attach.
+    REQUIRE(call_after_settings_attach() == "detach");
+    REQUIRE(contract_log().settings_idles == 0);
     int shown = 0;
     for (const auto& call : contract_log().calls)
         shown += call == "visible:on";
     REQUIRE(shown == 1);
     REQUIRE(contract_log().live == 0);
 }
+
+namespace {
+
+// The call the second (settings) editor received right after its attach.
+std::string call_after_settings_attach() {
+    const auto& calls = contract_log().calls;
+    int attaches = 0;
+    for (std::size_t i = 0; i + 1 < calls.size(); ++i) {
+        if (calls[i] == "attach:cocoa_view" && ++attaches == 2)
+            return calls[i + 1];
+    }
+    return {};
+}
+
+} // namespace
 
 TEST_CASE("standalone settings get no idle after the main editor closes the main window",
           "[standalone][editor-host][standalone-contract][settings]") {
@@ -977,6 +995,8 @@ TEST_CASE("a standalone settings editor that asks to close while opening is neve
     // Reaped on the tick right after it opened: only the main editor is live.
     REQUIRE(live_after_open == 1);
     REQUIRE_FALSE(settings_shown);
+    REQUIRE(call_after_settings_attach() == "detach");
+    REQUIRE(contract_log().settings_idles == 0);
     int shown = 0;
     for (const auto& call : contract_log().calls)
         shown += call == "visible:on";
