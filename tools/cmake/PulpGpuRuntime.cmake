@@ -47,11 +47,18 @@ if(PULP_GPU_RUNTIME_PREFIX)
     pulp_check_gpu_runtime_archive("${PULP_GPU_RUNTIME_PREFIX}"
         "${PULP_GPU_RUNTIME_ARCHIVE}" "${PULP_VELLUM_gpu_runtime_digest}")
     set(GPU_RUNTIME_SKIA_DIR "${SKIA_DIR}")
+    get_directory_property(_pulp_gpu_runtime_imported_before IMPORTED_TARGETS)
     pulp_find_gpu_runtime_package(${PULP_GPU_RUNTIME_VERSION} "${PULP_GPU_RUNTIME_PREFIX}"
         _pulp_gpu_runtime_error)
     if(_pulp_gpu_runtime_error)
         message(FATAL_ERROR "Pulp: ${_pulp_gpu_runtime_error}")
     endif()
+    # The package's imported targets are local to this directory, and core/platform
+    # and the other subsystems are added before it, so they could not resolve the
+    # device layer their link interfaces name. Source mode defines real targets,
+    # which are global already.
+    pulp_promote_imported_targets_global("${_pulp_gpu_runtime_imported_before}")
+    unset(_pulp_gpu_runtime_imported_before)
     unset(_pulp_gpu_runtime_error)
 else()
     include(FetchContent)
