@@ -315,6 +315,24 @@ class CodemodelWalk(unittest.TestCase):
             graph = lcc.Graph.from_codemodel(build)
             self.assertEqual(lcc.find_paths(graph, "app", ["pulp-canvas"], set()), [])
 
+    def test_flattened_dependencies_do_not_bypass_allowed_edge(self) -> None:
+        # CMake flattens the static-link closure (and add_dependencies) into
+        # `dependencies`, so app lists pulp-fmt-view directly. The writer's
+        # record says app links only fmt, and fmt -> pulp-fmt-view is allowed.
+        targets = {"app": ["fmt", "pulp-fmt-view"], "fmt": ["pulp-fmt-view"],
+                   "pulp-fmt-view": []}
+        tsv = ("app\tSTATIC_LIBRARY\t\tfmt\t\tfmt\n"
+               "fmt\tSTATIC_LIBRARY\t\tpulp-fmt-view\t\tpulp-fmt-view\n"
+               "pulp-fmt-view\tSTATIC_LIBRARY\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model(Path(tmp) / "build", targets)
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            allowed = {("fmt", "pulp-fmt-view")}
+            self.assertEqual(
+                lcc.find_paths(graph, "app", ["pulp-fmt-view"], allowed), [])
+            self.assertEqual(
+                len(lcc.find_paths(graph, "app", ["pulp-fmt-view"], set())), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
