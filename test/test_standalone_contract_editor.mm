@@ -606,9 +606,7 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     // which the production path keeps; install over it so the item, its
     // action binding and its shortcut are the standalone's own.
     options.test_replace_main_menu = true;
-    options.on_window_ready = [&](void* native) {
-        window = (NSWindow*)native;
-    };
+    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
     contract_config().on_create = [&](pulp::format::EditorRole role) {
         if (role == pulp::format::EditorRole::settings && creation_dispatches++ == 0)
             [NSApp sendAction:item.action to:item.target from:item];
