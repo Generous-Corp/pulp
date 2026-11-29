@@ -1326,6 +1326,7 @@ TEST_CASE("the contract window offers no Check for Updates when no updater is pl
     CHECK(find_item(items, MenuItem::Role::updates) == nullptr);
     CHECK_FALSE(pulp::format::app_update_status().available);
     std::filesystem::remove(png);
+}
 
 TEST_CASE("a standalone launched as a regular app shows its own app menu",
           "[standalone][editor-host][standalone-contract][app-menu]") {
