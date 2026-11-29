@@ -16,7 +16,8 @@
 #              is Processor::editor_factory()'s; a keyword that selects Pulp's
 #              own view editor is refused in vellum mode.
 #   no-editor  an editor-less plug-in and a UI <package> plug-in configure in
-#              both modes.
+#              both modes; the editor-less one's Standalone is view-free in
+#              vellum mode only.
 #   bundle     pulp_add_plugin_bundle() links Pulp's view editor host in pulp
 #              mode; in vellum mode it builds view-free on the UI-free format
 #              core, as a plug-in with no editor keyword does.
@@ -176,11 +177,16 @@ elseif(SCENARIO STREQUAL "editor")
 elseif(SCENARIO STREQUAL "no-editor")
     # NO_EDITOR and UI <package> (which implies it) are the editors the
     # vellum-mode refusal recommends, so both must configure there.
-    set(_call "pulp_add_plugin(Pquiet BUNDLE_ID dev.pulp.quiet NO_EDITOR)\nmessage(STATUS \"no-editor=[\${PULP_Pquiet_NO_EDITOR}]\")")
+    set(_call "pulp_add_plugin(Pquiet BUNDLE_ID dev.pulp.quiet NO_EDITOR)\nmessage(STATUS \"no-editor=[\${PULP_Pquiet_NO_EDITOR}] view-free-standalone=[\${PULP_Pquiet_VIEW_FREE_STANDALONE}]\")")
     set(_package "pulp_add_plugin(Ppkg BUNDLE_ID dev.pulp.pkg UI ui-pkg)\nmessage(STATUS \"no-editor=[\${PULP_Ppkg_NO_EDITOR}] package=[\${PULP_Ppkg_UI_PACKAGE}]\")")
+    # Its Standalone is Pulp's view standalone in pulp mode; vellum mode has
+    # none to build, so there it is the view-free one.
+    set(_view_free_pulp FALSE)
+    set(_view_free_vellum TRUE)
     foreach(_mode pulp vellum)
         _expect_pass(${_mode} plugin "${_call}")
-        _expect_text("no-editor=[TRUE]" "an editor-less plug-in in ${_mode} mode")
+        _expect_text("no-editor=[TRUE] view-free-standalone=[${_view_free_${_mode}}]"
+            "an editor-less plug-in in ${_mode} mode")
         _expect_pass(${_mode} package "${_package}")
         _expect_text("no-editor=[TRUE] package=[ui-pkg]" "a UI package plug-in in ${_mode} mode")
     endforeach()

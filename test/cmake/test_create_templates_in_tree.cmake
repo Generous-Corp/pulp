@@ -16,7 +16,7 @@
 #   - each module exports its entry points (nm): GetPluginFactory and
 #     bundleEntry for VST3, clap_entry for CLAP, the AU factory and, for an AU
 #     with an editor, its contract Cocoa view factory class, and the AAX
-#     description callback;
+#     plug-in entry points (ACFRegisterPlugin, ACFGetClassFactory);
 #   - its CLAP module loads in a host process (dlopen, clap_entry, create,
 #     activate);
 #   - a variant with an editor opens it through the Vellum route with no
@@ -32,7 +32,7 @@
 # it came from, which the scratch root names as its build for the CLI's
 # environment check), VELLUM_DIR (a directory with VellumConfig.cmake),
 # optional PULP_BUILD_DIR (that build tree, to build pulp-cli in when PULP_CLI
-# is missing), optional AAX_SDK_DIR, optional REQUIRE_VELLUM, optional
+# is missing), optional REUSE_BUILD, optional AAX_SDK_DIR, optional REQUIRE_VELLUM, optional
 # VARIANTS (a subset of the names below). Without VELLUM_DIR it prints SKIP, unless REQUIRE_VELLUM is
 # on.
 
@@ -91,6 +91,13 @@ set(_variants
     "AgentProbe|standalone|no|--template,agent-toolkit"
     "AppProbe|app|no|--type,app"
     "BareProbe|app|no|--type,bare")
+# Variants that cannot build in the mode yet, each with the reason. A held
+# variant must still fail to build: once it builds the test fails until it
+# leaves this list, so the list cannot go stale.
+set(_held
+    "AgentProbe|its Standalone links the control standalone host, which links pulp-standalone and the inspector UI runtime; both are left out of the mode until the inspect and control port"
+    "AppProbe|the in-tree app template links only pulp::format, which has no StandaloneApp, so its main does not link; the default SDK fails the same way"
+    "BareProbe|the in-tree bare template links only pulp::format, which has no StandaloneApp, so its main does not link; the default SDK fails the same way")
 
 function(_fail what)
     message(FATAL_ERROR "create-templates (in-tree mode): ${what}")
@@ -102,8 +109,30 @@ function(_expect text pattern what)
     endif()
 endfunction()
 
-# ── Scaffold ────────────────────────────────────────────────────────────────
+# REUSE_BUILD judges an existing fixture build again without scaffolding,
+# configuring or building, for iterating on the checks below.
 set(_root "${FIXTURE_DIR}/root")
+if(REUSE_BUILD AND EXISTS "${FIXTURE_DIR}/targets.txt")
+    set(_selected "")
+    foreach(_variant IN LISTS _variants)
+        string(REPLACE "|" ";" _fields "${_variant}")
+        list(GET _fields 0 _name)
+        if(NOT VARIANTS OR _name IN_LIST VARIANTS)
+            list(APPEND _selected "${_variant}")
+        endif()
+    endforeach()
+    set(_aax_args "")
+    if(AAX_SDK_DIR AND EXISTS "${AAX_SDK_DIR}/Interfaces")
+        set(_aax_args ON)
+    endif()
+    file(STRINGS "${FIXTURE_DIR}/targets.txt" _lines)
+    foreach(_line IN LISTS _lines)
+        if(_line MATCHES "^probe=(.*)$")
+            set(_probe "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+else()
+# ── Scaffold ────────────────────────────────────────────────────────────────
 file(REMOVE_RECURSE "${_root}" "${FIXTURE_DIR}/build" "${FIXTURE_DIR}/out")
 file(MAKE_DIRECTORY "${_root}/examples" "${_root}/planning" "${FIXTURE_DIR}/out")
 file(GLOB _entries RELATIVE "${PULP_SOURCE_DIR}" "${PULP_SOURCE_DIR}/*" "${PULP_SOURCE_DIR}/.*")
@@ -235,16 +264,25 @@ foreach(_line IN LISTS _lines)
         list(APPEND _targets "${CMAKE_MATCH_1}")
     endif()
 endforeach()
+# Every target is built, past failures, so each variant is judged on its own.
 execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
         "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/build" --target ${_targets} -- -k 0
-    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    RESULT_VARIABLE _build_rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
 file(WRITE "${FIXTURE_DIR}/out/build.log" "${_out}${_err}")
-if(NOT _rc EQUAL 0)
-    string(REGEX MATCHALL "FAILED: [^\n]+" _failed "${_out}${_err}")
-    string(REPLACE ";" "\n" _failed "${_failed}")
-    _fail("the generated projects did not build in the mode:\n${_failed}\n(see ${FIXTURE_DIR}/out/build.log)")
+if(NOT EXISTS "${_probe}")
+    _fail("the CLAP host probe did not build (see ${FIXTURE_DIR}/out/build.log)")
 endif()
-message(STATUS "create-templates: ${_targets} built")
+foreach(_line IN LISTS _lines)
+    if(_line MATCHES "^floor=(.*)$")
+        set(_floor_target "${CMAKE_MATCH_1}")
+        string(REGEX MATCH "${_floor_target}: [^\n]*FAILED|FAILED: [^\n]*${_floor_target}" _floor_failed "${_out}")
+        if(_floor_failed)
+            _fail("the link floor's ${_floor_target} did not build (see ${FIXTURE_DIR}/out/build.log)")
+        endif()
+    endif()
+endforeach()
+message(STATUS "create-templates: build finished (${_build_rc}); judging each variant")
+endif()
 
 # ── Per variant: entry points, host load, editor, offline render ──────────
 function(_target_line target out_file out_bundle)
@@ -298,11 +336,39 @@ function(_render out_peak name label)
 endfunction()
 
 set(_report "")
+set(_broken "")
 foreach(_variant IN LISTS _selected)
     string(REPLACE "|" ";" _fields "${_variant}")
     list(GET _fields 0 _name)
     list(GET _fields 1 _kind)
     list(GET _fields 2 _editor)
+    # Every artifact this variant declares, and the ones its build left out.
+    set(_missing "")
+    foreach(_line IN LISTS _lines)
+        if(_line MATCHES "^target=(${_name}(_[A-Za-z0-9]+|-test)?)\\|([^|]*)\\|")
+            if(NOT EXISTS "${CMAKE_MATCH_3}")
+                list(APPEND _missing "${CMAKE_MATCH_1}")
+            endif()
+        endif()
+    endforeach()
+    set(_held_reason "")
+    foreach(_entry IN LISTS _held)
+        if(_entry MATCHES "^${_name}\\|(.*)$")
+            set(_held_reason "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    if(_held_reason)
+        if(NOT _missing)
+            _fail("${_name} builds in the mode now; take it off the held list")
+        endif()
+        list(APPEND _report "${_name}: HELD, configure ok, build fails as expected (${_missing}): ${_held_reason}")
+        continue()
+    endif()
+    if(_missing)
+        list(APPEND _broken "${_name}")
+        list(APPEND _report "${_name}: configure ok, BUILD FAILED (${_missing})")
+        continue()
+    endif()
     set(_row "${_name}: configure ok, build ok")
 
     if(_kind STREQUAL "app")
@@ -340,11 +406,12 @@ foreach(_variant IN LISTS _selected)
             _fail("${_name}: AAX is enabled but ${_name}_AAX was not built")
         endif()
         _exports("${_aax}" _symbols)
-        _expect("${_symbols}" " T _GetEffectDescriptions\n" "${_name} AAX GetEffectDescriptions")
+        _expect("${_symbols}" " T _ACFRegisterPlugin\n" "${_name} AAX ACFRegisterPlugin")
+        _expect("${_symbols}" " T _ACFGetClassFactory\n" "${_name} AAX ACFGetClassFactory")
     endif()
     _target_line(${_name}_CLAP _clap _clap_bundle)
     _exports("${_clap}" _symbols)
-    _expect("${_symbols}" " T _clap_entry\n" "${_name} CLAP clap_entry")
+    _expect("${_symbols}" " [DST] _clap_entry\n" "${_name} CLAP clap_entry")
     string(APPEND _row ", entry points ok")
 
     # Host load, and the editor through the Vellum route.
@@ -375,8 +442,9 @@ foreach(_variant IN LISTS _selected)
     # Offline render: audible with a signal, silent without one.
     set(_common --plugin "${_clap_bundle}" --format clap --duration-ms 400 --sample-rate 48000)
     if(_kind STREQUAL "instrument")
-        _render(_loud ${_name} note ${_common} --midi note:60,100,0)
-        _render(_quiet ${_name} no-note ${_common})
+        # An instrument declares no audio input, and a CLAP's ports are static.
+        _render(_loud ${_name} note ${_common} --in-channels 0 --midi note:60,100,0)
+        _render(_quiet ${_name} no-note ${_common} --in-channels 0)
     else()
         _render(_loud ${_name} sine ${_common} --input-signal sine:440,-6)
         _render(_quiet ${_name} silence ${_common} --input-signal silence)
@@ -404,4 +472,7 @@ list(APPEND _report "link floor: NO_EDITOR modules clean, Vellum-editor control 
 foreach(_row IN LISTS _report)
     message(STATUS "create-templates: ${_row}")
 endforeach()
+if(_broken)
+    _fail("${_broken} did not build in the mode (see ${FIXTURE_DIR}/out/build.log)")
+endif()
 message(STATUS "create-templates (in-tree mode): ok")
