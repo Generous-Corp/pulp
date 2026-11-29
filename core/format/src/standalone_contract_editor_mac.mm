@@ -232,6 +232,17 @@ namespace pulp::format::detail {
 
 namespace {
 
+// The menu AppKit put in place the last time a standalone removed its own.
+// After launch, -setMainMenu:nil does not leave the app without a menu: AppKit
+// installs its default one. A later run in the same process recognises that
+// exact menu as unowned, not as one an embedding app set.
+NSMenu* g_menu_after_release = nil;
+
+bool main_menu_unowned() {
+    NSMenu* menu = [NSApp mainMenu];
+    return menu == nil || menu == g_menu_after_release;
+}
+
 // Open inside the screen: shrink an oversized editor, keeping its aspect and
 // limits, by the room left after the window chrome. Zero visible dimensions
 // read the main screen's visible frame. Returns the session's size after.
@@ -271,14 +282,21 @@ void apply_content_limits(NSWindow* window, const ViewSize& hints) {
 
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
-// Quit that closes the editor window, so the editor detaches in order. Skipped
-// when the process already has a main menu: an application-owned menu is never
-// replaced, even an empty one it fills lazily. `replace_existing` is the test
-// hook that installs it over whatever menu the process has.
-bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
-                      bool replace_existing) {
-    if (!replace_existing && [NSApp mainMenu] != nil)
-        return false;
+// Quit that closes the editor window, so the editor detaches in order. With
+// `plugin_settings` it also offers "<Name> Settings…" (Option-Cmd+,), enabled
+// once the target's openPluginSettings is set.
+//
+// Returns the installed menu bar, or nil when the process already has a main
+// menu: an application that embeds the standalone and set its own menu keeps
+// it, even an empty one it fills lazily. It must run before -finishLaunching,
+// because a regular-policy app with no main menu by then gets AppKit's default
+// one-item menu, which would read here as an application-owned menu.
+// `replace_existing` is the test hook that installs it over whatever menu the
+// process has.
+NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
+                         bool plugin_settings, bool replace_existing) {
+    if (!replace_existing && !main_menu_unowned())
+        return nil;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
     [bar addItem:appItem];
@@ -290,7 +308,7 @@ bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
         settings.target = target;
         [appMenu addItem:settings];
     }
-    if (target->openPluginSettings) {
+    if (plugin_settings) {
         NSMenuItem* plugin =
             [[[NSMenuItem alloc] initWithTitle:[title stringByAppendingString:@" Settings\u2026"]
                                         action:@selector(openPluginSettings:)
@@ -318,8 +336,36 @@ bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
     [appMenu addItem:quit];
     appItem.submenu = appMenu;
     [NSApp setMainMenu:bar];
-    return true;
+    return bar;
 }
+
+// Owns the standalone's app menu for one run. Removes the menu on every exit
+// path, but only while it is still the main menu: an application that set
+// its own menu during the run keeps it.
+struct AppMenuInstallation {
+    PulpStandaloneContractMenuTarget* target = nil;
+    NSMenu* bar = nil;
+
+    AppMenuInstallation() = default;
+    AppMenuInstallation(const AppMenuInstallation&) = delete;
+    AppMenuInstallation& operator=(const AppMenuInstallation&) = delete;
+
+    ~AppMenuInstallation() {
+        if (bar != nil && [NSApp mainMenu] == bar) {
+            [NSApp setMainMenu:nil];
+            NSMenu* replacement = [NSApp mainMenu];
+            if (replacement != g_menu_after_release) {
+                [g_menu_after_release release];
+                g_menu_after_release = [replacement retain];
+            }
+        }
+        if (target != nil) {
+            target->editorWindow = nil;
+            target->panels.clear();
+            [target release];
+        }
+    }
+};
 
 // The plug-in's own settings (EditorRole::settings) in a second window. Opened
 // on demand; the editor window's loop ticks it and closes it before the main
@@ -576,8 +622,19 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     }
 
     [NSApplication sharedApplication];
+    AppMenuInstallation app_menu;
     if (!options.headless) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        const bool plugin_settings = factory.supports(EditorRole::settings);
+        if (options.on_open_settings || !options.panels.empty() || plugin_settings) {
+            app_menu.target = [[PulpStandaloneContractMenuTarget alloc] init];
+            app_menu.target->openSettings = options.on_open_settings;
+            app_menu.target->panels = options.panels;
+            app_menu.bar = install_app_menu(
+                app_menu.target,
+                [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
+                plugin_settings, options.test_replace_main_menu);
+        }
         [NSApp finishLaunching];
     }
 
@@ -647,6 +704,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         panel->set_primary_window((__bridge void*)window);
     session->set_scale(window.backingScaleFactor);
     [window makeFirstResponder:content];
+    if (app_menu.target != nil)
+        app_menu.target->editorWindow = window;
     if (options.on_window_ready)
         options.on_window_ready((__bridge void*)window);
     // The plug-in's own settings, when its factory offers a settings editor.
@@ -659,21 +718,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         plugin_settings->set_main_closing(
             [delegate] { return static_cast<bool>(delegate->closed); });
     }
-    PulpStandaloneContractMenuTarget* menu_target = nil;
-    bool installed_menu = false;
-    if (!options.headless &&
-        (options.on_open_settings || !options.panels.empty() || plugin_settings)) {
-        menu_target = [[PulpStandaloneContractMenuTarget alloc] init];
-        menu_target->openSettings = options.on_open_settings;
-        if (plugin_settings) {
-            auto* settings_window = plugin_settings.get();
-            menu_target->openPluginSettings = [settings_window] { return settings_window->open(); };
-        }
-        menu_target->panels = options.panels;
-        menu_target->editorWindow = window;
-        installed_menu = install_app_menu(
-            menu_target, [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
-            options.test_replace_main_menu);
+    if (plugin_settings && app_menu.target != nil) {
+        auto* settings_window = plugin_settings.get();
+        app_menu.target->openPluginSettings = [settings_window] { return settings_window->open(); };
     }
 
     if (!options.headless) {
@@ -743,8 +790,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
 
     // Editor callbacks can reenter AppKit during either detach. Disarm the
     // menu before destroying the object captured by its action.
-    if (menu_target != nil)
-        menu_target->openPluginSettings = {};
+    if (app_menu.target != nil)
+        app_menu.target->openPluginSettings = {};
     // The settings editor goes first, while the main editor is still attached.
     plugin_settings.reset();
     // An orderly close: the window still exists while the editor detaches.
@@ -759,13 +806,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     session.reset();
     window.delegate = nil;
     [delegate release];
-    if (menu_target != nil) {
-        if (installed_menu)
-            [NSApp setMainMenu:nil];
-        menu_target->editorWindow = nil;
-        menu_target->panels.clear();
-        [menu_target release];
-    }
+    if (app_menu.target != nil)
+        app_menu.target->editorWindow = nil;
     [window orderOut:nil];
     [window release];
     return ok;
