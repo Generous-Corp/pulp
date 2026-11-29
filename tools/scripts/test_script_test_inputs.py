@@ -1759,31 +1759,57 @@ class GateProfileTests(unittest.TestCase):
     def test_compiled_entry_drift_emits_its_executables_fragment(self) -> None:
         """A missing or stale compiled entry's fragment lives under
         executables/, byte-identical to a --write from the same configure."""
+        slug = store.slug("pulp-test-a")
         for case in ("missing", "stale"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
-                repo = Repo(Path(tmp)); compiled_evidence(repo, declare_b=case == "stale")
+                repo = Repo(Path(tmp)); compiled_evidence(repo, declare_b=True)
                 self.cache(repo, PULP_BUILD_EXAMPLES="OFF", CMAKE_BUILD_TYPE="Release",
                            PULP_SANITIZER="", PULP_HAS_VST3="TRUE", PULP_HAS_AUSDK="TRUE")
                 self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
-                frag = repo.root / sti.DEFAULT_LIST / "executables" / f"{store.slug('pulp-test-b')}.json"
+                frag = repo.root / sti.DEFAULT_LIST / "executables" / f"{slug}.json"
+                self.assertTrue(frag.is_file())
                 if case == "missing":
-                    compiled_evidence(repo, declare_b=True)
+                    frag.unlink()  # the configure has pulp-test-a; the list does not
                 else:
-                    # pulp-test-b now declares a narrower input than the list holds.
-                    ev = repo.build / "test" / "test-data" / "pulp-test-b.inputs.json"
+                    # pulp-test-a now declares a second input the list does not hold.
+                    write(repo.root, "test/fixtures/a2/clip.wav", "RIFF\n")
+                    ev = repo.build / "test" / "test-data" / "pulp-test-a.inputs.json"
                     rec = json.loads(ev.read_text(encoding="utf-8"))
-                    ev.write_text(json.dumps({**rec, "inputs": ["test/fixtures/a"]}), encoding="utf-8")
+                    ev.write_text(json.dumps({**rec, "inputs": ["test/fixtures/a", "test/fixtures/a2"]}),
+                                  encoding="utf-8")
                 before = frag.read_bytes() if frag.exists() else None
                 out = Path(tmp) / "expected"
                 proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out))
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-                self.assertRegex(proc.stdout, r"(missing|stale) compiled entry: pulp-test-b")
-                emitted = out / "executables" / f"{store.slug('pulp-test-b')}.json"
+                self.assertIn(f"evidence={case} compiled entry: pulp-test-a;", proc.stdout)
+                emitted = out / "executables" / f"{slug}.json"
                 self.assertTrue(emitted.is_file(), sorted(p.as_posix() for p in out.rglob("*")))
-                self.assertFalse((out / "tests" / f"{store.slug('pulp-test-b')}.json").exists())
+                self.assertFalse((out / "tests" / f"{slug}.json").exists())
                 self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
-                self.assertNotEqual(frag.read_bytes(), before)
+                self.assertNotEqual(frag.read_bytes() if frag.exists() else None, before)
                 self.assertEqual(emitted.read_bytes(), frag.read_bytes())
+
+    def test_a_ratchet_that_needs_a_source_fix_emits_nothing(self) -> None:
+        """A new undeclared reader blocks until its source declares what it
+        reads; a regenerated fragment cannot clear it, so none is offered."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp)); compiled_evidence(repo)
+            self.cache(repo, PULP_BUILD_EXAMPLES="OFF", CMAKE_BUILD_TYPE="Release",
+                       PULP_SANITIZER="", PULP_HAS_VST3="TRUE", PULP_HAS_AUSDK="TRUE")
+            self.assertEqual(self.run_tool(repo, "--write").returncode, 0)
+            # A new compiled test that reads the checkout without a declaration.
+            write(repo.root, "test/test_e.cpp", "auto root = fs::path(PULP_SOURCE_DIR);\n")
+            index = repo.build / "test" / "test-data" / "executables.json"
+            doc = json.loads(index.read_text(encoding="utf-8"))
+            doc["executables"]["pulp-test-e"] = {"sources": ["test/test_e.cpp"],
+                                                 "tree_defines": ["PULP_SOURCE_DIR"]}
+            index.write_text(json.dumps(doc), encoding="utf-8")
+            out = Path(tmp) / "expected"
+            proc = self.run_tool(repo, "--check", "--full", "--emit-expected", str(out))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("new undeclared data source", proc.stdout)
+            self.assertIn("needs a source or CMake change", proc.stdout)
+            self.assertFalse(out.exists())
 
     def test_a_stale_configure_still_fails_but_emits_no_repair_artifact(self) -> None:
         """13018-r2-f2: --write refuses a stale configure (it could revert

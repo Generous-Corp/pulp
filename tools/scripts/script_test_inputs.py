@@ -1529,11 +1529,23 @@ def drift_owned(kind: str, name: str, paths: set[str], current: dict, root: Path
     return touched_by(changed, paths)
 
 
-def emit_refusal_reason(write_blockers: list[str], stale_note: str | None) -> str | None:
+# Blocking kinds a regenerated list cannot clear: they need a source, CMake or
+# review change, so applying fragments would leave the check red.
+SOURCE_FIX_KINDS = ("new undeclared data source", "NONE review", "stale NONE")
+
+
+def emit_refusal_reason(write_blockers: list[str], stale_note: str | None,
+                        blocking: list | None = None) -> str | None:
     """Why --check must not emit the expected fragments, or None. They stand in
     for a --write, so every --write precondition applies (a stale or
     off-profile configure would revert newer entries), and a merge group's
-    advisory run never emits: an unrelated job failure would publish them."""
+    advisory run never emits: an unrelated job failure would publish them. A
+    blocking problem only a source change fixes emits nothing either: the
+    fragments would be applied and the next head fail the same ratchet."""
+    needs_source = sorted({kind for kind, _, _ in blocking or [] if kind.startswith(SOURCE_FIX_KINDS)})
+    if needs_source:
+        return "a blocking problem needs a source or CMake change, not a regenerated list (" \
+            + ", ".join(needs_source) + ")"
     if write_blockers:
         return "this configure fails the --write preconditions (" + "; ".join(write_blockers) + ")"
     if stale_note:
@@ -1844,14 +1856,12 @@ def main(argv: list[str]) -> int:
                   + ". Reconfigure first (`pulp build --clean`), then re-run --check; a --write from a\n"
                   "tree older than main silently reverts main's newer entries.")
         print(fix)
-        emit_refusal = emit_refusal_reason(write_blockers, stale_note)
+        emit_refusal = emit_refusal_reason(write_blockers, stale_note, blocking)
         if a.emit_expected and emit_refusal:
             print(f"script-test-inputs: no expected fragments written to {a.emit_expected}: "
                   f"{emit_refusal}. Regenerate from a fresh gate-profile configure.")
         elif a.emit_expected:
-            emitted = emit_expected(current, checked_in, [pr for pr in blocking
-                                                         if pr[0] != "new undeclared data source"],
-                                    Path(a.emit_expected))
+            emitted = emit_expected(current, checked_in, blocking, Path(a.emit_expected))
             if emitted:
                 print(f"script-test-inputs: expected fragments for {len(emitted)} entr"
                       f"{'y' if len(emitted) == 1 else 'ies'} written to {a.emit_expected}. No-configure repair: "
