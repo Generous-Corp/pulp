@@ -42,6 +42,17 @@ an older debounced host correction. In standalone, acknowledge the requested
 size before moving the native window and propagate editor refusal; suppress
 only the native frame echo so the editor does not miss its layout update.
 
+The window's app menu (Audio/MIDI Settings, panels, Quit) must be set before
+`-finishLaunching`. On macOS 27 a regular-policy app that reaches
+`-finishLaunching` with no main menu gets AppKit's default one-item menu, and
+a menu installed afterwards with a "keep any existing menu" rule never appears.
+Ownership is decided at entry: no main menu means the standalone owns it; a
+menu that is already set belongs to an embedding app and is kept. Teardown
+clears the menu only while it is still the standalone's own. A test for this
+must run the real launch order non-headless (headless skips both the menu and
+`-finishLaunching`) in a fresh process, and Accessory policy does not
+reproduce it: AppKit adds no default menu there.
+
 
 ## Native Metal surfaces (`integrations/pulp-native`)
 
