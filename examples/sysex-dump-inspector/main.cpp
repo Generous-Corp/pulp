@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #if defined(__APPLE__)
 #include <sys/acl.h>
+#include <sys/mount.h>
 #endif
 #include <sys/stat.h>
 #include <unistd.h>
@@ -283,6 +284,15 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
     }
 
 #if defined(__APPLE__)
+    struct statfs filesystem{};
+    if (::fstatfs(parent_fd, &filesystem) != 0) {
+        std::cerr << "could not check ownership on the extraction destination filesystem\n";
+        return 1;
+    }
+    if ((filesystem.f_flags & MNT_IGNORE_OWNERSHIP) != 0) {
+        std::cerr << "extraction requires a destination filesystem that enforces ownership\n";
+        return 1;
+    }
     if (!has_safe_extraction_acl(parent_fd)) {
         std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
         return 1;
@@ -364,22 +374,22 @@ int extract(const char* input_path, std::size_t ordinal, const char* destination
 int main(int argc, char** argv) {
     try {
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+#ifndef _WIN32
+        // A closed diagnostics pipe must not change the extraction result or usage status.
+        if (command == "--extract" && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+            return 1;
+#endif
         if (argc == 2 && command != "--compare" && command != "--extract")
             return inspect(argv[1]);
         if (argc == 4 && command == "--compare")
             return compare(argv[2], argv[3]);
         if (argc == 5 && command == "--extract") {
-#ifndef _WIN32
-            // A closed diagnostics pipe must not change the extraction result.
-            if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
-                return 1;
-#ifdef SIGXFSZ
+#if !defined(_WIN32) && defined(SIGXFSZ)
             // A failed write still needs to remove the staging file.
             if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) {
                 std::cerr << "could not set up extraction write error handling\n";
                 return 1;
             }
-#endif
 #endif
             const std::string_view argument(argv[3]);
             std::size_t ordinal = 0;

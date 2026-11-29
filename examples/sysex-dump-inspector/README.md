@@ -51,9 +51,9 @@ including F0 and F7, to a new file after validating the whole dump. It
 exclusively creates an owner-only staging file next to the destination and
 publishes the complete frame with a hard link. An existing destination is
 never overwritten. Use a directory you own, on a POSIX filesystem that
-supports hard links. The directory must not allow writes by other users
-through permission bits or ACLs. On macOS, extraction checks the opened
-directory's ACL and refuses file-inheritable allow entries. Inspect and
+supports hard links. Choose a directory with write access restricted to your
+account by its permissions and ACL. On macOS, extraction requires a volume
+that enforces ownership and rejects file-inheritable ACL grants. Inspect and
 compare remain available on Windows.
 
 Successful extraction exits 0. A malformed frame-number argument or missing
@@ -62,3 +62,7 @@ a destination conflict exits 1. If publication succeeds but staging
 cleanup fails, extraction exits 4 and identifies the leftover staging file
 on standard error. An unpublished extraction with a cleanup failure also
 reports the leftover file and exits 1.
+
+The macOS test suite can also exercise the ownership check on an existing
+volume with ownership disabled. Set `PULP_SYSEX_TEST_NOOWNERS_DIR` to a writable
+directory on that volume when running CTest.

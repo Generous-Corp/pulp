@@ -83,8 +83,7 @@ def check(binary, directory):
     expect(inspect(bytes.fromhex("f0 41 f7 00")), 1, error="offset 3: expected SysEx start (F0)\n")
     expect(run(binary, directory), 1, error="input must be a readable regular file\n")
     expect(run(binary), 2, error=USAGE)
-    for flag in ("--compare", "--extract"):
-        expect(run(binary, flag), 2, error=USAGE)
+    expect(run(binary, "--compare"), 2, error=USAGE)
 
     largest = b"\xf0\x41" + b"\x01" * (MAX_FRAME - 3) + b"\xf7"
     expect(inspect(largest), 0, HEADER + f"1\t0\t{MAX_FRAME}\t{MAX_FRAME - 2}\t41\n")
@@ -173,6 +172,11 @@ def check_extract(binary, directory):
     frame = bytes.fromhex("f0 00 20 33 00 0a 0d 7f f7")
     source_bytes = bytes.fromhex("f0 41 04 f7") + frame + bytes.fromhex("f0 7e f7")
     source.write_bytes(source_bytes)
+
+    for operands in ((), (source,), (source, 1)):
+        expect(run(binary, "--extract", *operands), 2, error=USAGE)
+        if os.name == "posix":
+            expect_with_closed_stderr(binary, "--extract", *operands, code=2)
 
     for bad_number in ("0", "-1", "1x", "1 ", "9" * 40):
         expect(
@@ -320,6 +324,20 @@ def check_parent_acl(binary, directory):
         subprocess.run(["chmod", "-N", parent], check=True)
 
 
+def check_ignored_ownership(binary, directory, volume):
+    source = directory / "ownership input.syx"
+    source.write_bytes(bytes.fromhex("f0 41 01 f7"))
+    with tempfile.TemporaryDirectory(dir=volume) as temporary:
+        parent = Path(temporary)
+        expect(
+            run(binary, "--extract", source, 1, parent / "output.syx"),
+            1,
+            error="extraction requires a destination filesystem that enforces ownership\n",
+        )
+        if list(parent.iterdir()):
+            raise AssertionError("extraction wrote files on a volume with ownership disabled")
+
+
 def check_cleanup_failure(binary, directory):
     source = directory / "cleanup input.syx"
     source.write_bytes(bytes.fromhex("f0 41 01 f7"))
@@ -366,3 +384,5 @@ if __name__ == "__main__":
         if sys.platform == "darwin":
             check_parent_acl(sys.argv[1], path)
             check_cleanup_failure(sys.argv[1], path)
+            if volume := os.environ.get("PULP_SYSEX_TEST_NOOWNERS_DIR"):
+                check_ignored_ownership(sys.argv[1], path, volume)
