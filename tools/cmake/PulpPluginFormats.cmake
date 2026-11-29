@@ -631,14 +631,22 @@ function(_pulp_add_aax target name bundle_id version manufacturer category manuf
     if(NOT headless)
         target_sources(${target}_AAX PRIVATE ${_PULP_FORMAT_SOURCE_DIR}/aax_effect_gui.cpp)
     endif()
-    if(headless)
+    # In an SDK that serves its UI from Vellum the editor glue builds against
+    # the UI-free format core (PULP_FORMAT_LEGACY_VIEW=0), which compiles out
+    # its create_view() half and keeps the contract editor that
+    # Processor::editor_factory() and a UI package open.
+    set(_pulp_aax_contract_only FALSE)
+    if(NOT headless AND PULP_${target}_NO_EDITOR AND _PULP_UI_PROVIDER STREQUAL "vellum")
+        set(_pulp_aax_contract_only TRUE)
+    endif()
+    if(headless OR _pulp_aax_contract_only)
         target_link_libraries(${target}_AAX PRIVATE pulp::format-core)
     else()
         target_link_libraries(${target}_AAX PRIVATE ${_PULP_FORMAT_TARGET})
     endif()
     target_link_libraries(${target}_AAX PRIVATE pulp-aax-library)
     target_link_libraries(${target}_AAX PRIVATE ${target}_Core)
-    if(NOT headless)
+    if(NOT headless AND NOT _pulp_aax_contract_only)
         target_link_libraries(${target}_AAX PRIVATE ${PULP_${target}_VIEW_TARGET})
         _pulp_apply_ui_script_definition(${target}_AAX "${PULP_${target}_UI_SCRIPT}")
     endif()
@@ -693,7 +701,12 @@ function(_pulp_add_aax target name bundle_id version manufacturer category manuf
     # pulp_stage_runtime_dependencies() is defined in both the source and
     # installed-SDK builds, and the old `if(COMMAND ...)` guard is what let
     # a missing definition silently skip staging entirely.
-    if(NOT headless)
+    # The contract-only glue links no Pulp GPU runtime; the UI package's own
+    # libraries are staged beside it instead.
+    if(_pulp_aax_contract_only)
+        _pulp_mark_editorless_runtime(${target}_AAX)
+        _pulp_stage_ui_package_runtime(${target} ${target}_AAX)
+    elseif(NOT headless)
         pulp_stage_runtime_dependencies(${target}_AAX)
         pulp_assert_runtime_dependencies_staged(${target}_AAX)
     endif()
