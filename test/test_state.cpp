@@ -3683,7 +3683,8 @@ class FakeHostParamSurface : public HostParamSurface {
 
 } // namespace
 
-TEST_CASE("dataplane: StateStoreHostParamSurface round-trips through the store", "[dataplane][host-param]") {
+TEST_CASE("dataplane: StateStoreHostParamSurface round-trips through the store",
+          "[dataplane][host-param]") {
     state::StateStore store;
     state::ParamInfo gain;
     gain.id = 1;
@@ -3852,7 +3853,8 @@ TEST_CASE("the step count comes from the parameter, not from a control's option 
     REQUIRE(surface.param_display_text("lfo_waveform", surface.get_param("lfo_waveform")) == "5");
 }
 
-TEST_CASE("dataplane: param_index_to_normalized spans the full automation range", "[dataplane][host-param]") {
+TEST_CASE("dataplane: param_index_to_normalized spans the full automation range",
+          "[dataplane][host-param]") {
     SECTION("index 0 and the last index reach the range ends") {
         REQUIRE(pulp::dataplane::param_index_to_normalized(0, 6) == Catch::Approx(0.0));
         REQUIRE(pulp::dataplane::param_index_to_normalized(5, 6) == Catch::Approx(1.0));
@@ -3959,7 +3961,8 @@ TEST_CASE("dataplane: a skewed discrete range is outside the index helper's cont
             Catch::Approx(shaped.range.normalize(1.0f)));
 }
 
-TEST_CASE("dataplane: StateStoreHostParamSurface honors a custom key resolver", "[dataplane][host-param]") {
+TEST_CASE("dataplane: StateStoreHostParamSurface honors a custom key resolver",
+          "[dataplane][host-param]") {
     state::StateStore store;
     state::ParamInfo p;
     p.id = 7;
