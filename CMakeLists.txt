@@ -166,8 +166,8 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     if(NOT PULP_ENABLE_PULP_VELLUM_GRAPH)
         message(FATAL_ERROR
             "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
-            "the node editor is pulp::vellum-graph, Pulp's own pulp::view-graph-editor "
-            "is left out with core/view")
+            "the node editor comes from the Vellum graph package, Pulp's own "
+            "pulp::view-graph-editor is left out with core/view")
     endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
