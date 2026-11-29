@@ -724,6 +724,7 @@ TEST_CASE("standalone settings do not reopen once the main window closes",
     NSMenuItem* item = nil;
     int detach_dispatches = 0;
     bool closed_both = false;
+    int frames = 0;
     options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
     contract_config().on_detach = [&](pulp::format::EditorRole role) {
         if (role == pulp::format::EditorRole::settings && item != nil) {
@@ -732,6 +733,11 @@ TEST_CASE("standalone settings do not reopen once the main window closes",
         }
     };
     options.on_idle = [&] {
+        // Bounded: a run where settings never open still ends and fails below.
+        if (++frames > 20) {
+            [window performClose:nil];
+            return;
+        }
         if (closed_both || contract_log().settings_created != 1)
             return;
         NSMenu* menu = [NSApp mainMenu].itemArray.firstObject.submenu;
@@ -757,6 +763,68 @@ TEST_CASE("standalone settings do not reopen once the main window closes",
     REQUIRE(closed_both);
     REQUIRE(item != nil);
     REQUIRE(detach_dispatches == 1);
+    REQUIRE(contract_log().settings_created == 1);
+    REQUIRE(contract_log().live == 0);
+}
+
+TEST_CASE("a settings reopen queued by a detach that also closes the main window is dropped",
+          "[standalone][editor-host][standalone-contract][settings]") {
+    EditorEnvironment env;
+    [NSApplication sharedApplication];
+    [NSApp finishLaunching];
+    NSMenu* previous = [[NSApp mainMenu] retain];
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.title = "Contract Standalone";
+    options.test_replace_main_menu = true;
+    options.test_open_plugin_settings_frame = 1;
+    NSWindow* window = nil;
+    NSMenuItem* item = nil;
+    bool armed = false;
+    bool queued = false;
+    int frames = 0;
+    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    contract_config().on_detach = [&](pulp::format::EditorRole role) {
+        if (role != pulp::format::EditorRole::settings || !armed)
+            return;
+        armed = false;
+        // Ask to reopen while the main window is still open, then close it
+        // before returning.
+        queued = [NSApp sendAction:item.action to:item.target from:item];
+        [window performClose:nil];
+    };
+    options.on_idle = [&] {
+        if (++frames > 20) {
+            [window performClose:nil];
+            return;
+        }
+        if (item != nil || contract_log().settings_created != 1)
+            return;
+        NSMenu* menu = [NSApp mainMenu].itemArray.firstObject.submenu;
+        for (NSMenuItem* candidate in menu.itemArray) {
+            if (candidate.action == NSSelectorFromString(@"openPluginSettings:"))
+                item = candidate;
+        }
+        if (item == nil)
+            return;
+        armed = true;
+        for (NSWindow* candidate in [NSApp windows]) {
+            if ([candidate.title hasSuffix:@" Settings"])
+                [candidate performClose:nil];
+        }
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    contract_config().on_detach = {};
+    [NSApp setMainMenu:previous];
+    [previous release];
+    REQUIRE(ran);
+    REQUIRE(item != nil);
+    REQUIRE(queued);
     REQUIRE(contract_log().settings_created == 1);
     REQUIRE(contract_log().live == 0);
 }

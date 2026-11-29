@@ -340,8 +340,14 @@ class PluginSettingsWindow {
 
     // Open it, or bring it forward when it is already open. False when the
     // factory builds no settings editor or it does not attach.
+    // Answers whether the main window is closing: settings never (re)open
+    // then, whichever path (menu, queued reopen, test frame) asks.
+    void set_main_closing(std::function<bool()> main_closing) {
+        main_closing_ = std::move(main_closing);
+    }
+
     bool open() {
-        if (opening_)
+        if (opening_ || (main_closing_ && main_closing_()))
             return false;
         // The old window is closing: the user closed it and the loop has not
         // reaped it yet, or it is detaching now. The request may come from
@@ -489,6 +495,7 @@ class PluginSettingsWindow {
     std::function<bool()> open_host_settings_;
     double screen_visible_width_;
     double screen_visible_height_;
+    std::function<bool()> main_closing_;
     bool opening_ = false;
     bool closing_ = false;
     bool reopen_requested_ = false;
@@ -625,6 +632,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         plugin_settings = std::make_unique<PluginSettingsWindow>(
             processor, store, factory, processor.descriptor().name + " Settings", options.headless,
             options.on_open_settings, options.screen_visible_width, options.screen_visible_height);
+        // Never (re)open settings once the main window is closing.
+        plugin_settings->set_main_closing(
+            [delegate] { return static_cast<bool>(delegate->closed); });
     }
     PulpStandaloneContractMenuTarget* menu_target = nil;
     bool installed_menu = false;
@@ -634,10 +644,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         menu_target->openSettings = options.on_open_settings;
         if (plugin_settings) {
             auto* settings_window = plugin_settings.get();
-            // Never (re)open settings once the main window is closing.
-            menu_target->openPluginSettings = [settings_window, delegate] {
-                return !delegate->closed && settings_window->open();
-            };
+            menu_target->openPluginSettings = [settings_window] { return settings_window->open(); };
         }
         menu_target->panels = options.panels;
         menu_target->editorWindow = window;
