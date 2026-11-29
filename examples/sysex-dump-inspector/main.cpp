@@ -21,6 +21,9 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#if defined(__APPLE__)
+#include <sys/acl.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -215,6 +218,50 @@ class DirectoryHandle {
     int fd_;
 };
 
+#if defined(__APPLE__)
+bool has_safe_extraction_acl(int parent_fd) {
+    errno = 0;
+    const acl_t acl = ::acl_get_fd_np(parent_fd, ACL_TYPE_EXTENDED);
+    if (acl == nullptr)
+        return errno == ENOENT || errno == ENOATTR || errno == EOPNOTSUPP;
+
+    bool safe = true;
+    acl_entry_t entry = nullptr;
+    int result = ::acl_get_entry(acl, ACL_FIRST_ENTRY, &entry);
+    for (; result == 0 && safe; result = ::acl_get_entry(acl, ACL_NEXT_ENTRY, &entry)) {
+        acl_tag_t tag = ACL_UNDEFINED_TAG;
+        if (::acl_get_tag_type(entry, &tag) != 0 ||
+            (tag != ACL_EXTENDED_ALLOW && tag != ACL_EXTENDED_DENY)) {
+            safe = false;
+            break;
+        }
+        if (tag == ACL_EXTENDED_DENY)
+            continue;
+
+        acl_flagset_t flags = nullptr;
+        acl_permset_mask_t mask = 0;
+        if (::acl_get_flagset_np(entry, &flags) != 0 ||
+            ::acl_get_permset_mask_np(entry, &mask) != 0) {
+            safe = false;
+            break;
+        }
+        const int only_inherit = ::acl_get_flag_np(flags, ACL_ENTRY_ONLY_INHERIT);
+        const int file_inherit = ::acl_get_flag_np(flags, ACL_ENTRY_FILE_INHERIT);
+        constexpr acl_permset_mask_t parent_write = ACL_ADD_FILE | ACL_ADD_SUBDIRECTORY |
+                                                    ACL_DELETE_CHILD | ACL_DELETE |
+                                                    ACL_WRITE_SECURITY | ACL_CHANGE_OWNER;
+        // A file-inheritable allow can grant access to the 0600 staging file at birth.
+        safe = only_inherit >= 0 && file_inherit >= 0 &&
+               (only_inherit != 0 || (mask & parent_write) == 0) &&
+               (file_inherit == 0 || mask == 0);
+    }
+    if (result < 0 && errno != EINVAL)
+        safe = false;
+    ::acl_free(acl);
+    return safe;
+}
+#endif
+
 int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes) {
     const auto parent = destination.has_parent_path() ? destination.parent_path() : fs::path(".");
     const auto name = destination.filename();
@@ -233,6 +280,13 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         std::cerr << "extraction requires a destination directory owned and writable only by you\n";
         return 1;
     }
+
+#if defined(__APPLE__)
+    if (!has_safe_extraction_acl(parent_fd)) {
+        std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
+        return 1;
+    }
+#endif
 
     std::random_device random;
     const auto staged = ".pulp-sysex-" + std::to_string(random()) + "-" + std::to_string(random());

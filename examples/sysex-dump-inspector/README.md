@@ -52,8 +52,9 @@ exclusively creates an owner-only staging file next to the destination and
 publishes the complete frame with a hard link. An existing destination is
 never overwritten. Use a directory you own, on a POSIX filesystem that
 supports hard links. The directory must not allow writes by other users
-through permission bits or ACLs. Inspect and compare remain available on
-Windows.
+through permission bits or ACLs. On macOS, extraction checks the opened
+directory's ACL and refuses file-inheritable allow entries. Inspect and
+compare remain available on Windows.
 
 Successful extraction exits 0. A malformed frame-number argument or missing
 argument exits 2. A valid frame number outside the dump, a failed write, or

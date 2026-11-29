@@ -265,6 +265,37 @@ def check_extract(binary, directory):
         raise AssertionError("extraction left a staging file")
 
 
+def check_parent_acl(binary, directory):
+    source = directory / "acl input.syx"
+    source.write_bytes(bytes.fromhex("f0 41 01 f7"))
+    parent = directory / "acl destination"
+    parent.mkdir(mode=0o700)
+    destination = parent / "output.syx"
+
+    for entry in ("everyone allow write,file_inherit,only_inherit", "everyone allow add_file"):
+        subprocess.run(["chmod", "+a", entry, parent], check=True)
+        try:
+            if stat.S_IMODE(parent.stat().st_mode) != 0o700:
+                raise AssertionError("ACL fixture changed permission bits")
+            expect(
+                run(binary, "--extract", source, 1, destination),
+                1,
+                error="extraction cannot safely stage files under the destination directory ACL\n",
+            )
+            if list(parent.iterdir()):
+                raise AssertionError("extraction wrote files under an unsafe destination ACL")
+        finally:
+            subprocess.run(["chmod", "-N", parent], check=True)
+
+    subprocess.run(["chmod", "+a", "everyone allow read", parent], check=True)
+    try:
+        expect(run(binary, "--extract", source, 1, destination), 0)
+        if destination.read_bytes() != source.read_bytes():
+            raise AssertionError("an unrelated directory read permission changed the output")
+    finally:
+        subprocess.run(["chmod", "-N", parent], check=True)
+
+
 def check_cleanup_failure(binary, directory):
     source = directory / "cleanup input.syx"
     source.write_bytes(bytes.fromhex("f0 41 01 f7"))
@@ -304,4 +335,5 @@ if __name__ == "__main__":
         check_compare(sys.argv[1], path)
         check_extract(sys.argv[1], path)
         if sys.platform == "darwin":
+            check_parent_acl(sys.argv[1], path)
             check_cleanup_failure(sys.argv[1], path)
