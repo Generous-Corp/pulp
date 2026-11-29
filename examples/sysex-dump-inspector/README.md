@@ -31,6 +31,24 @@ Apps can call `pulp::midi::SysexDumpView::parse` on bytes they already own.
 A successful view visits complete frame spans in file order and preserves
 exact bytes. Keep the original bytes alive and unchanged while using the view.
 
+## Save a dump from CoreMIDI input
+
+On macOS, register `MidiInput::set_sysex_callback` before opening the selected
+CoreMIDI input by port ID. Each completed SysEx7 message from that input arrives
+as a payload without `F0` or `F7`. Its timestamp is the completion packet's
+CoreMIDI host time in seconds.
+
+In the callback, copy the payload and timestamp into a preallocated, bounded
+queue. Leave room for both framing bytes within `SysexDumpLimits::max_frame_bytes`.
+If a message exceeds that limit or the queue is full, count it as dropped so
+the capture can report the loss.
+
+On a worker or control thread, prefix each payload with `F0`, append `F7`, and
+concatenate the frames in capture order. Apply `max_file_bytes` and `max_frames`
+as you assemble the dump. Validate the completed bytes with
+`SysexDumpView::parse` before writing the `.syx` file. Store timestamps separately,
+for example by frame number in a sidecar file.
+
 ## Compare and extract frames
 
 ```sh
