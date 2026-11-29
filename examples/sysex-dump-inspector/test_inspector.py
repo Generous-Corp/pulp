@@ -33,6 +33,24 @@ def expect(result, code, output="", error=""):
         raise AssertionError(f"expected {expected!r}, got {actual!r}")
 
 
+def expect_with_closed_stderr(binary, *arguments, code, setup_child=None):
+    def child_setup():
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        if setup_child is not None:
+            setup_child()
+
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        result = subprocess.run(
+            [binary, *map(str, arguments)], stdout=subprocess.PIPE, stderr=write_end,
+            text=True, timeout=15, preexec_fn=child_setup,
+        )
+        expect(result, code, error=None)
+    finally:
+        os.close(write_end)
+
+
 def check(binary, directory):
     path = directory / "dump.syx"
 
@@ -261,6 +279,12 @@ def check_extract(binary, directory):
         if unused.exists():
             raise AssertionError("failed write left a partial destination")
 
+        expect_with_closed_stderr(
+            binary, "--extract", source, 2, unused, code=1, setup_child=limit_file_size
+        )
+        if unused.exists():
+            raise AssertionError("failed write with closed stderr left a partial destination")
+
     if any(directory.glob(".pulp-sysex-*")):
         raise AssertionError("extraction left a staging file")
 
@@ -324,6 +348,11 @@ def check_cleanup_failure(binary, directory):
             error=PUBLISH_ERROR
             + f"output was not published. Could not remove staging file {remaining.pop().name}\n",
         )
+
+        closed_stderr_destination = parent / "published with closed stderr.syx"
+        expect_with_closed_stderr(binary, "--extract", source, 1, closed_stderr_destination, code=4)
+        if closed_stderr_destination.read_bytes() != source.read_bytes():
+            raise AssertionError("a closed stderr reader changed the committed bytes")
     finally:
         subprocess.run(["chmod", "-N", parent], check=True)
 

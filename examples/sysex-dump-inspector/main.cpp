@@ -289,14 +289,6 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
     }
 #endif
 
-#ifdef SIGXFSZ
-    // Let a file-size limit fail the write so the staging file can be removed.
-    if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) {
-        std::cerr << "could not set up extraction write error handling\n";
-        return 1;
-    }
-#endif
-
     std::random_device random;
     const auto staged = ".pulp-sysex-" + std::to_string(random()) + "-" + std::to_string(random());
     const int fd = ::openat(parent_fd, staged.c_str(),
@@ -315,18 +307,22 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
     }
 
     bool published = false;
+    const char* failure = nullptr;
     if (!written) {
-        std::cerr << "could not write the extracted frame\n";
+        failure = "could not write the extracted frame";
     } else if (::linkat(parent_fd, staged.c_str(), parent_fd, name.c_str(), 0) == 0) {
         published = true;
     } else if (errno == EOPNOTSUPP || errno == ENOTSUP || errno == EXDEV || errno == ENOSYS ||
                errno == EPERM) {
-        std::cerr << "output filesystem or permissions prevent atomic hard-link publication\n";
+        failure = "output filesystem or permissions prevent atomic hard-link publication";
     } else {
-        std::cerr << "could not publish the extracted frame without replacing the destination\n";
+        failure = "could not publish the extracted frame without replacing the destination";
     }
 
-    if (::unlinkat(parent_fd, staged.c_str(), 0) != 0) {
+    const bool removed_staging = ::unlinkat(parent_fd, staged.c_str(), 0) == 0;
+    if (failure != nullptr)
+        std::cerr << failure << '\n';
+    if (!removed_staging) {
         std::cerr << (published ? "output was published" : "output was not published")
                   << ". Could not remove staging file " << staged << '\n';
         return published ? 4 : 1;
@@ -373,6 +369,18 @@ int main(int argc, char** argv) {
         if (argc == 4 && command == "--compare")
             return compare(argv[2], argv[3]);
         if (argc == 5 && command == "--extract") {
+#ifndef _WIN32
+            // A closed diagnostics pipe must not change the extraction result.
+            if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+                return 1;
+#ifdef SIGXFSZ
+            // A failed write still needs to remove the staging file.
+            if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) {
+                std::cerr << "could not set up extraction write error handling\n";
+                return 1;
+            }
+#endif
+#endif
             const std::string_view argument(argv[3]);
             std::size_t ordinal = 0;
             const auto end = argument.data() + argument.size();
