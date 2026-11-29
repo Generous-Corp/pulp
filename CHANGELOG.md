@@ -9,6 +9,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12430"></a>
+## [1.243.0] - 2026-11-29
+
+- release/version bump ([#13072](https://github.com/Generous-Corp/pulp/pull/13072))
+- feature/dataplane host param surface test ([#12990](https://github.com/Generous-Corp/pulp/pull/12990))
+- claim/worktree record ([#13030](https://github.com/Generous-Corp/pulp/pull/13030))
+- feature/adapters ui free au ([#13063](https://github.com/Generous-Corp/pulp/pull/13063))
+- feature/vellum components d4 midi learn ([#12881](https://github.com/Generous-Corp/pulp/pull/12881))
+
 <a id="v12420"></a>
 ## [1.242.0] - 2026-11-29
 
@@ -14011,6 +14020,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.243.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.243.0
 [1.242.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.242.0
 [1.241.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.241.0
 [1.240.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.240.0

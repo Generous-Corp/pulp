@@ -3,6 +3,51 @@ from agent_capability_registry_types import binding, capability
 
 EXPORTS = [
     capability(
+        key="midi.sysex-dump-inspection",
+        domain="midi",
+        summary="Validate raw SysEx dump bytes and visit complete frames with source offsets.",
+        rt_class="offline",
+        lifecycle={
+            "construction": "parse caller-owned bytes under explicit file, frame and count limits",
+            "prepare": "none",
+            "process": "visit validated frames in file order",
+            "reset": "none",
+            "release": "caller retains source storage while the view or its frame spans are in use",
+        },
+        state_model="Borrowed immutable source bytes with validated frame count; no allocation.",
+        seed_model="none",
+        determinism={
+            "repeatability": "bit_exact",
+            "block_partition": "not_applicable",
+            "platform_scope": "same_build",
+            "transport_history": "irrelevant",
+        },
+        input_domain="Strict binary SysEx dump bytes and explicit resource limits.",
+        output_domain="Validated borrowed frame spans or a typed failure with an absolute offset.",
+        units=["bytes", "frames"],
+        latency="not applicable",
+        tail="none",
+        scheduling="Synchronous offline validation and traversal.",
+        bindings=[binding(
+            role="entrypoint",
+            kind="cpp_function",
+            include="pulp/midi/sysex_dump.hpp",
+            qualified_name="pulp::midi::SysexDumpView::parse",
+            target="Pulp::midi",
+            address_expression=(
+                "static_cast<pulp::runtime::Result<pulp::midi::SysexDumpView, "
+                "pulp::midi::SysexDumpFailure> (*)(std::span<const std::uint8_t>, "
+                "pulp::midi::SysexDumpLimits)>(&pulp::midi::SysexDumpView::parse)"
+            ),
+        )],
+        _link_probes=[{
+            "role": "entrypoint",
+            "binding": "pulp::midi::SysexDumpView::parse",
+            "operation": "function_call",
+            "arguments": "std::span<const std::uint8_t>{}",
+        }],
+    ),
+    capability(
         key="audio.audio-rate-modulation-dense",
         domain="audio",
         summary=(

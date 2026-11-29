@@ -1848,3 +1848,18 @@ if(UNIX)
     set_tests_properties(cmake-plugin-module-probe-exit-status PROPERTIES
         LABELS "cmake;format" TIMEOUT 60)
 endif()
+
+if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME sysex-dump-inspector-installed-sdk
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            -DPULP_EXAMPLE_NAME=sysex-dump-inspector
+            -DPULP_EXPECTED_TESTS=1
+            -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
+            "-DPULP_PARENT_GENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_g11_recording_publication_consumer.cmake")
+    set_tests_properties(sysex-dump-inspector-installed-sdk PROPERTIES
+        LABELS "cmake;examples;installed-sdk;midi;slow"
+        TIMEOUT 1800)
+endif()
