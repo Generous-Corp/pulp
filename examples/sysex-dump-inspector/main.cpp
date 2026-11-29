@@ -114,7 +114,9 @@ std::optional<SysexDumpView> load_dump(const char* path, std::string_view source
     }
     struct InputGuard {
         int fd;
-        ~InputGuard() { ::close(fd); }
+        ~InputGuard() {
+            ::close(fd);
+        }
     } guard{input};
     struct stat input_status{};
     if (::fstat(input, &input_status) != 0 || !S_ISREG(input_status.st_mode)) {
@@ -387,9 +389,11 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         return 1;
     }
 #else
+{
     std::cerr << "extraction requires a destination whose permissions can be verified, "
                  "which this platform cannot do\n";
     return 1;
+}
 #endif
 
     std::random_device random;
