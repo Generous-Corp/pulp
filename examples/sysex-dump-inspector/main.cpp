@@ -97,6 +97,40 @@ std::optional<SysexDumpView> load_dump(const char* path, std::string_view source
         std::cerr << reason << '\n';
     };
 
+    std::array<char, 8192> chunk{};
+#ifndef _WIN32
+    // Open without blocking, then validate the handle that will be read, not the pathname.
+    const int input = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (input < 0) {
+        input_error("could not open input");
+        return std::nullopt;
+    }
+    struct InputGuard {
+        int fd;
+        ~InputGuard() { ::close(fd); }
+    } guard{input};
+    struct stat input_status{};
+    if (::fstat(input, &input_status) != 0 || !S_ISREG(input_status.st_mode)) {
+        input_error("input must be a readable regular file");
+        return std::nullopt;
+    }
+    for (;;) {
+        const auto count = ::read(input, chunk.data(), chunk.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0) {
+            invalid(source, bytes.size(), "could not read input");
+            return std::nullopt;
+        }
+        if (count == 0)
+            break;
+        if (static_cast<std::size_t>(count) > kLimits.max_file_bytes - bytes.size()) {
+            invalid(source, kLimits.max_file_bytes, "file exceeds byte limit");
+            return std::nullopt;
+        }
+        bytes.insert(bytes.end(), chunk.data(), chunk.data() + count);
+    }
+#else
     std::error_code error;
     if (!fs::is_regular_file(path, error)) {
         input_error("input must be a readable regular file");
@@ -107,8 +141,6 @@ std::optional<SysexDumpView> load_dump(const char* path, std::string_view source
         input_error("could not open input");
         return std::nullopt;
     }
-
-    std::array<char, 8192> chunk{};
     while (input.read(chunk.data(), chunk.size()) || input.gcount() != 0) {
         const auto count = static_cast<std::size_t>(input.gcount());
         if (count > kLimits.max_file_bytes - bytes.size()) {
@@ -121,6 +153,7 @@ std::optional<SysexDumpView> load_dump(const char* path, std::string_view source
         invalid(source, bytes.size(), "could not read input");
         return std::nullopt;
     }
+#endif
 
     const auto dump = SysexDumpView::parse(bytes, kLimits);
     if (!dump) {
@@ -320,6 +353,11 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
     // Darwin can report HFS's stored _unknown owner as the caller even with ownership enabled.
     if (std::string_view(filesystem.f_fstypename) == "hfs") {
         std::cerr << "extraction requires a destination outside HFS volumes\n";
+        return 1;
+    }
+    // Network and FUSE volumes can report owner-only metadata they do not enforce locally.
+    if (std::string_view(filesystem.f_fstypename) != "apfs") {
+        std::cerr << "extraction requires a destination on a local APFS volume\n";
         return 1;
     }
     if (!safe_acl) {

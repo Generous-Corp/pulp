@@ -39,7 +39,10 @@ as a payload without `F0` or `F7`. Its timestamp is the completion packet's
 CoreMIDI host time in seconds. Both are
 defined by `ump_sysex7_reassembler.hpp` (the emit callback receives the payload
 without framing) and `coremidi_device.mm` (the timestamp comes from the packet
-that completes the message).
+that completes the message). CoreMIDI
+drops a message above 64 KiB (the reassembler's default ceiling) before the
+callback runs, so your drop counter cannot see it; treat a capture as complete
+only when your devices send smaller messages.
 
 In the callback, copy the payload and timestamp into a preallocated, bounded
 queue. Leave room for both framing bytes within `SysexDumpLimits::max_frame_bytes`.
@@ -76,7 +79,9 @@ supports hard links. Choose a directory with write access restricted to your
 account by its permissions and ACL. On macOS, extraction requires a volume
 that enforces ownership and rejects file-inheritable ACL grants. HFS-family
 destinations are excluded because macOS can report their stored `_unknown`
-owner as the caller. Inspect and compare remain available on Windows.
+owner as the caller. Only local APFS volumes are accepted. On Linux, the destination must
+be on ext4, XFS, Btrfs or tmpfs, whose permissions the tool can verify; network
+and FUSE mounts are refused. Other platforms cannot extract. Inspect and compare remain available on Windows.
 
 Successful extraction exits 0. A malformed frame-number argument or missing
 argument exits 2. A valid frame number outside the dump, a failed write, or

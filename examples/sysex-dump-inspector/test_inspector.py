@@ -381,7 +381,12 @@ def check_cleanup_failure(binary, directory):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
+    # Extraction accepts only local filesystems it can verify; overlayfs often backs /tmp
+    # in containers, so prefer tmpfs on Linux.
+    base = os.environ.get("PULP_SYSEX_TEST_DIR")
+    if not base and sys.platform.startswith("linux") and os.path.isdir("/dev/shm"):
+        base = "/dev/shm"
+    with tempfile.TemporaryDirectory(dir=base) as directory:
         path = Path(directory)
         check(sys.argv[1], path)
         check_compare(sys.argv[1], path)
