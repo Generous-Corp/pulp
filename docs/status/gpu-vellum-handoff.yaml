@@ -2775,8 +2775,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "e57deb8500b288b8de6b9a7fd2fc2aeccf54f38e",
-          "object_id": "50e75230b58fdf904f564145728d15edeb81afbc",
+          "revision": "fd597daef9f1360316f5b74fc777fe5d65720c40",
+          "object_id": "c654ee2511f911cc2c3bb1ac2652d08d50331002",
           "object_type": "blob"
         },
         {
