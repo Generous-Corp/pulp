@@ -202,6 +202,11 @@
 @end
 
 @implementation PulpStandaloneContractMenuTarget
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+    if (item.action == @selector(openPluginSettings:))
+        return static_cast<bool>(openPluginSettings);
+    return YES;
+}
 - (void)openSettings:(id)sender {
     (void)sender;
     if (openSettings)
@@ -230,9 +235,13 @@ namespace {
 // The app menu a standalone with Audio/MIDI settings or panels shows:
 // "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
 // Quit that closes the editor window, so the editor detaches in order. Skipped
-// when the process already has a main menu.
+// when the process already has a populated main menu. AppKit creates an empty
+// app menu when there is no supplied menu, including after setMainMenu:nil.
 bool install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title) {
-    if ([NSApp mainMenu] != nil)
+    NSMenu* existing = [NSApp mainMenu];
+    if (existing != nil &&
+        !(existing.numberOfItems == 1 && existing.itemArray.firstObject.submenu != nil &&
+          existing.itemArray.firstObject.submenu.numberOfItems == 0))
         return false;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
@@ -298,6 +307,7 @@ class PluginSettingsWindow {
             return true;
         }
         ContractEditorSession::HostHooks hooks;
+        hooks.keys_after_native_pass = true;
         hooks.request_resize = [this](const EditorSize& size) {
             if (content_ == nil)
                 return false;
@@ -628,6 +638,10 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         break;
     }
 
+    // Editor callbacks can reenter AppKit during either detach. Disarm the
+    // menu before destroying the object captured by its action.
+    if (menu_target != nil)
+        menu_target->openPluginSettings = {};
     // The settings editor goes first, while the main editor is still attached.
     plugin_settings.reset();
     // An orderly close: the window still exists while the editor detaches.

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,6 +34,9 @@ struct ContractEditorLog {
     /// Editors built for EditorRole::settings.
     int settings_created = 0;
     int idles = 0;
+    int editor_idles = 0;
+    int settings_idles = 0;
+    std::vector<format::EditorRole> detached_roles;
     double last_scale = 0.0;
     /// Attach, detach, invalidate and destruction calls made off the main
     /// thread (always 0 where the main thread cannot be told apart).
@@ -64,6 +68,7 @@ struct ContractEditorConfig {
     bool factory_supports_editor = true;
     /// Also offer and build EditorRole::settings editors.
     bool factory_supports_settings = false;
+    std::function<void(format::EditorRole)> on_detach;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
     /// Ask the host for a larger size from inside set_size(), the way an
@@ -118,7 +123,8 @@ class RecordingAutomation final : public format::EditorAutomation {
 /// 200x150, forwards Space and consumes every other key.
 class RecordingContractEditor final : public format::Editor {
   public:
-    explicit RecordingContractEditor(format::EditorContext& context) {
+    explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role)
+        : role_(role) {
         contract_log().context = &context;
         ++contract_log().live;
         size_ = contract_config().initial_size;
@@ -143,6 +149,9 @@ class RecordingContractEditor final : public format::Editor {
     void detach() override {
         note_editor_thread();
         contract_log().calls.push_back("detach");
+        contract_log().detached_roles.push_back(role_);
+        if (contract_config().on_detach)
+            contract_config().on_detach(role_);
     }
     void invalidate() override {
         note_editor_thread();
@@ -196,6 +205,10 @@ class RecordingContractEditor final : public format::Editor {
     }
     void idle() override {
         ++contract_log().idles;
+        if (role_ == format::EditorRole::settings)
+            ++contract_log().settings_idles;
+        else
+            ++contract_log().editor_idles;
     }
     void visibility_changed(bool visible) override {
         contract_log().calls.push_back(visible ? "visible:on" : "visible:off");
@@ -216,6 +229,7 @@ class RecordingContractEditor final : public format::Editor {
     }
 
   private:
+    format::EditorRole role_;
     format::EditorSize size_{400, 300, 1.0};
     RecordingAutomation automation_;
 };
@@ -233,7 +247,7 @@ class RecordingContractFactory final : public format::EditorFactory {
             return nullptr;
         if (role == format::EditorRole::settings)
             ++contract_log().settings_created;
-        return std::make_unique<RecordingContractEditor>(context);
+        return std::make_unique<RecordingContractEditor>(context, role);
     }
 };
 
