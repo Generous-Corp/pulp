@@ -61,6 +61,16 @@ class PlanTests(unittest.TestCase):
         other = pr(9, bump.branch_for("v1.2.3"), author="someone-else")
         self.assertEqual(bump.plan(TAG, [other], [], bot=BOT)["supersede"], [])
 
+    def test_only_strictly_older_bump_prs_are_superseded(self) -> None:
+        newer = pr(8, bump.branch_for("v1.2.5"))
+        older = pr(5, bump.branch_for("v1.2.3"))
+        self.assertEqual(bump.plan(TAG, [newer, older], [], bot=BOT)["supersede"], [5])
+        self.assertEqual(bump.plan(TAG, [newer], [], bot=BOT)["supersede"], [])
+
+    def test_an_open_replacement_still_retries_closing_older_prs(self) -> None:
+        decision = bump.plan(TAG, [pr(1, BRANCH), pr(5, bump.branch_for("v1.2.3"))], [pr(1, BRANCH)], bot=BOT)
+        self.assertEqual((decision["action"], decision["supersede"]), ("skip-open", [5]))
+
     def test_branch_name_rejects_non_tags(self) -> None:
         for bad in ("1.2.4", "v1.2", "v1.2.4; rm", "../x"):
             with self.subTest(tag=bad), self.assertRaises(ValueError):
@@ -261,7 +271,15 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn(forbidden, WORKFLOW.read_text(encoding="utf-8") + HELPER.read_text(encoding="utf-8"))
 
 
+GHA = {"login": "app/github-actions"}
+
+
 class IssueTests(unittest.TestCase):
+    def test_an_issue_with_the_title_from_another_author_is_not_ours(self) -> None:
+        stranger = {"number": 4, "title": issue.TITLE, "author": {"login": "mallory"}}
+        self.assertEqual(self.run_main("failed", [stranger])[0][2], "create")
+        self.assertEqual(self.run_main("ok", [stranger]), [])
+
     def run_main(self, state: str, existing: list[dict]) -> list[tuple]:
         import json, tempfile
         calls: list[tuple] = []
@@ -280,13 +298,13 @@ class IssueTests(unittest.TestCase):
         opened = self.run_main("failed", [])
         self.assertEqual(opened[0][:3], ("gh", "issue", "create"))
         self.assertIn("digest mismatch", " ".join(opened[0]))
-        again = self.run_main("failed", [{"number": 9, "title": issue.TITLE}, {"number": 12, "title": issue.TITLE}])
+        again = self.run_main("failed", [{"number": 9, "title": issue.TITLE, "author": GHA}, {"number": 12, "title": issue.TITLE, "author": GHA}])
         self.assertEqual(again[0][:4], ("gh", "issue", "comment", "9"))
 
     def test_other_issues_are_ignored_and_success_closes(self) -> None:
         self.assertEqual(self.run_main("failed", [{"number": 3, "title": "Vellum pin bump failed later"}])[0][2], "create")
         self.assertEqual(self.run_main("ok", [])[:], [])
-        closed = self.run_main("ok", [{"number": 9, "title": issue.TITLE}])
+        closed = self.run_main("ok", [{"number": 9, "title": issue.TITLE, "author": GHA}])
         self.assertEqual(closed[0][:4], ("gh", "issue", "close", "9"))
 
 

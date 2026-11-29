@@ -330,9 +330,17 @@ def write_all(files: dict[Path, str]) -> None:
     done: list[Path] = []
     try:
         for path, text in files.items():
-            temporary = path.with_name(path.name + ".update-tmp")
-            temporary.write_text(text, encoding="utf-8")
-            os.replace(temporary, path)
+            # mkstemp creates the file exclusively (O_EXCL, mode 0600): a planted
+            # symlink at a predictable name cannot redirect the write.
+            handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".update-tmp", dir=path.parent)
+            temporary = Path(name)
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+                    stream.write(text)
+                os.chmod(temporary, path.stat().st_mode & 0o7777)
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
             done.append(path)
     except OSError as error:
         for path in done:

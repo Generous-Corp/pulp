@@ -43,6 +43,18 @@ def branch_for(tag: str) -> str:
     return BRANCH_PREFIX + tag
 
 
+def tag_key(branch: str) -> tuple[int, ...] | None:
+    tag = branch[len(BRANCH_PREFIX):] if branch.startswith(BRANCH_PREFIX) else ""
+    return tuple(int(n) for n in tag[1:].split(".")) if TAG.fullmatch(tag) else None
+
+
+def older_bump_prs(tag: str, open_prs: list[dict], bot: str) -> list[int]:
+    """Open bot bump PRs for a strictly older tag: the only ones a newer bump replaces."""
+    new = tag_key(BRANCH_PREFIX + tag)
+    return [pr["number"] for pr in open_prs
+            if counts(pr, bot) and (old := tag_key(pr["headRefName"])) is not None and old < new]
+
+
 def counts(pr: dict, bot: str) -> bool:
     """A PR counts only if it comes from this repository and the bot opened it."""
     return not pr.get("isCrossRepository") and pr.get("author") == bot
@@ -58,12 +70,11 @@ def plan(tag: str, open_prs: list[dict], prs_for_branch: list[dict], branch_exis
     """
     branch = branch_for(tag)
     if any(pr["headRefName"] == branch and counts(pr, bot) for pr in open_prs):
-        return {"action": "skip-open", "supersede": [], "push": False}
+        # Retry closing older bump PRs a failed earlier run left open.
+        return {"action": "skip-open", "supersede": older_bump_prs(tag, open_prs, bot), "push": False}
     if any(counts(pr, bot) for pr in prs_for_branch):
         return {"action": "skip-decided", "supersede": [], "push": False}
-    superseded = [pr["number"] for pr in open_prs
-                  if pr["headRefName"].startswith(BRANCH_PREFIX) and counts(pr, bot)]
-    return {"action": "create", "supersede": superseded, "push": not branch_exists}
+    return {"action": "create", "supersede": older_bump_prs(tag, open_prs, bot), "push": not branch_exists}
 
 
 def body(tag: str, lock: dict) -> str:
@@ -158,6 +169,11 @@ def main(argv: list[str] | None = None) -> int:
     exists = succeeds("gh", "api", f"repos/{args.repo}/git/ref/heads/{branch}")
     decision = plan(args.tag, open_prs, for_branch, exists, bot=name)
     print(f"vellum pin bump {args.tag}: {decision['action']}" + (" (branch exists)" if exists else ""))
+    if decision["action"] == "skip-open" and decision["supersede"] and not args.dry_run:
+        mine = next(pr for pr in open_prs if pr["headRefName"] == branch and counts(pr, name))
+        for number in decision["supersede"]:
+            run("gh", "pr", "close", str(number), "--repo", args.repo,
+                "--comment", f"Superseded by the Vellum {args.tag} pin bump: #{mine['number']}")
     if decision["action"] != "create" or args.dry_run:
         return 0
     title = f"chore(deps): pin Vellum {args.tag}"

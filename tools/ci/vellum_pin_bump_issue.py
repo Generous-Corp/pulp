@@ -18,6 +18,8 @@ from pathlib import Path
 
 TITLE = "Vellum pin bump failed"
 MAX_LOG = 3000
+# Who the workflow's github.token posts as; gh prints the App login with either spelling.
+BOT_AUTHORS = ("github-actions[bot]", "app/github-actions", "github-actions")
 
 
 def run(*args: str) -> str:
@@ -29,8 +31,8 @@ def run(*args: str) -> str:
 
 def find_open(repo: str) -> int | None:
     issues = json.loads(run("gh", "issue", "list", "--repo", repo, "--state", "open", "--search",
-                            f'"{TITLE}" in:title', "--json", "number,title", "--limit", "20") or "[]")
-    numbers = [i["number"] for i in issues if i["title"] == TITLE]
+                            f'"{TITLE}" in:title', "--json", "number,title,author", "--limit", "20") or "[]")
+    numbers = [i["number"] for i in issues if i["title"] == TITLE and (i.get("author") or {}).get("login") in BOT_AUTHORS]
     return min(numbers) if numbers else None
 
 

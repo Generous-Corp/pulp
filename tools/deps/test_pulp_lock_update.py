@@ -316,6 +316,18 @@ class UpdaterTests(unittest.TestCase):
             run(self.tree, FakeFetcher())
         self.assertEqual(self.tree.snapshot(), self.before)
 
+    def test_a_planted_staging_symlink_is_not_followed(self) -> None:
+        outside = self.tree.root.parent / "outside-victim.txt"
+        outside.write_text("keep", encoding="utf-8")
+        try:
+            (self.tree.root / "pulp.lock.update-tmp").symlink_to(outside)
+            run(self.tree, FakeFetcher())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+        finally:
+            outside.unlink(missing_ok=True)
+        leftovers = [p.name for p in self.tree.root.rglob("*.update-tmp") if not p.is_symlink()]
+        self.assertEqual(leftovers, [])
+
     # -- --latest and same-tag behaviour ----------------------------------------
 
     def test_latest_takes_the_highest_semver_not_the_newest_listed(self) -> None:
