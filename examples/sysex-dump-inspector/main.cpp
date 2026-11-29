@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <csignal>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -284,6 +285,14 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
 #if defined(__APPLE__)
     if (!has_safe_extraction_acl(parent_fd)) {
         std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
+        return 1;
+    }
+#endif
+
+#ifdef SIGXFSZ
+    // Let a file-size limit fail the write so the staging file can be removed.
+    if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) {
+        std::cerr << "could not set up extraction write error handling\n";
         return 1;
     }
 #endif

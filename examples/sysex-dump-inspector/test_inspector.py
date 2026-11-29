@@ -250,7 +250,7 @@ def check_extract(binary, directory):
         import resource
 
         def limit_file_size():
-            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
             resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
 
         result = subprocess.run(
