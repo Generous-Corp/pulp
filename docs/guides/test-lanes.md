@@ -270,7 +270,12 @@ stopped compiling and no Pulp check noticed.
   `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, because
   `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) pins the in-tree
   consumers that still name a UI target the mode leaves out, and a change that
-  ports or adds one must be judged by it before it lands. A nightly run stops after the
+  ports or adds one must be judged by it before it lands. The `pulp create`
+  templates, the plug-in packaging modules (`PulpPlugin.cmake`,
+  `PulpPluginFormats.cmake`, `PulpUtils.cmake`, `PulpEditorPackage.cmake`),
+  `cmd_create.cpp` and the editor-less link-floor fixture trigger it too, for
+  `cmake-create-templates-vellum-in-tree`, which builds every template in that
+  mode and opens, renders and loads each one. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the

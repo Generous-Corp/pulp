@@ -81,6 +81,19 @@ on:
       - 'core/**/CMakeLists.txt'
       - 'inspect/CMakeLists.txt'
       - 'tools/cli/cmake/PulpCliForceLoad.cmake'
+      # What `pulp create` gives a developer in that mode: the templates, the
+      # packaging modules that build them, the CLI that scaffolds them, and
+      # cmake-create-templates-vellum-in-tree with its probe and the editor-less
+      # link floor it runs.
+      - 'tools/templates/**'
+      - 'tools/cmake/PulpPlugin.cmake'
+      - 'tools/cmake/PulpPluginFormats.cmake'
+      - 'tools/cmake/PulpUtils.cmake'
+      - 'tools/cmake/PulpEditorPackage.cmake'
+      - 'tools/cli/cmd_create.cpp'
+      - 'test/cmake/test_create_templates_in_tree.cmake'
+      - 'test/fixtures/create_templates_in_tree/**'
+      - 'test/fixtures/no_editor_link_floor/**'
       - '.github/workflows/vellum-sdk-consumer.yml'
   workflow_dispatch:
     inputs:

@@ -93,6 +93,17 @@ The SDK-free shell's creation gate is tested with the reader disabled and
 with it enabled against the same recording factory. Still to wire with the
 SDK present: `SetControlHighlightInfo` into `parameter_highlight()`.
 
+In an SDK that serves its UI from Vellum (`PULP_FORMAT_LEGACY_VIEW=0`, set
+PUBLIC on `pulp-format-core`), `aax_effect_gui.cpp` compiles only the contract
+half: the `ViewBridge` and `PluginViewHost` members, includes and branches sit
+under `#if PULP_FORMAT_LEGACY_VIEW`. `_pulp_add_aax` links such a module to
+`pulp::format-core` instead of the format and view umbrella, marks it
+editorless for the GPU runtime staging check, and stages the UI package's
+runtime libraries like the other formats. Because the contract editor opens
+only where the parent size reader exists, a Windows AAX in that SDK has no
+custom editor. `cmake-create-templates-vellum-in-tree` builds and nm-checks
+the AAX module of every template when its `AAX_SDK_DIR` names an AAX SDK.
+
 **The editor is opt-in, and defaulting it off is deliberate — do not "fix" it.**
 `PULP_AAX_PLUGIN` registers no editor, so a plugin gets Pro Tools'
 auto-generated parameter strip; `PULP_AAX_PLUGIN_WITH_GUI` registers the custom

@@ -1,0 +1,389 @@
+# test_create_templates_in_tree.cmake: what `pulp create` gives a developer in a
+# Pulp tree configured with PULP_UI_FROM_VELLUM_IN_TREE, which serves Pulp's UI
+# from an installed Vellum SDK.
+#
+# Every template variant is scaffolded by the real CLI (PULP_CLI, a build of
+# pulp-cpp; scaffolding does not depend on the mode) as an in-tree example,
+# into a scratch root: each top-level entry of the source tree is a link to
+# it, except examples, a scratch directory, and the planning submodule, an
+# empty directory (Git refuses a submodule path that is a link). Nothing is
+# written into the source tree. That root, with the generated projects as its
+# only examples, is configured once in the mode with the GPU on (and AAX when
+# AAX_SDK_DIR names an AAX SDK, so `pulp create` declares it), and for each
+# variant:
+#   - it configures and every format target it declares builds, with its
+#     generated unit test;
+#   - each module exports its entry points (nm): GetPluginFactory and
+#     bundleEntry for VST3, clap_entry for CLAP, the AU factory and, for an AU
+#     with an editor, its contract Cocoa view factory class, and the AAX
+#     description callback;
+#   - its CLAP module loads in a host process (dlopen, clap_entry, create,
+#     activate);
+#   - a variant with an editor opens it through the Vellum route with no
+#     parent window and captures its first frame (pulp.editor-automation/1,
+#     which this configure turns on); a variant without one offers no editor;
+#   - an effect or instrument renders offline through `pulp audio render` with
+#     audible output (a sine input, or a note), and renders silence from
+#     silence or no note, the control that shows the measurement can fail.
+# A variant that builds only a Standalone (agent-toolkit) or an app (app,
+# bare) is configured and built.
+#
+# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, PULP_CLI (in the configured build tree
+# it came from, which the scratch root names as its build for the CLI's
+# environment check), VELLUM_DIR (a directory with VellumConfig.cmake),
+# optional PULP_BUILD_DIR (that build tree, to build pulp-cli in when PULP_CLI
+# is missing), optional AAX_SDK_DIR, optional REQUIRE_VELLUM, optional
+# VARIANTS (a subset of the names below). Without VELLUM_DIR it prints SKIP, unless REQUIRE_VELLUM is
+# on.
+
+cmake_minimum_required(VERSION 3.25)
+
+foreach(_required PULP_SOURCE_DIR FIXTURE_DIR PULP_CLI)
+    if(NOT ${_required})
+        message(FATAL_ERROR "test_create_templates_in_tree: ${_required} is required")
+    endif()
+endforeach()
+if(NOT VELLUM_DIR OR NOT EXISTS "${VELLUM_DIR}/VellumConfig.cmake")
+    if(REQUIRE_VELLUM)
+        message(FATAL_ERROR "REQUIRE_VELLUM is on but VELLUM_DIR='${VELLUM_DIR}' holds no Vellum package")
+    endif()
+    message(STATUS "SKIP: no installed Vellum SDK (pass -DVELLUM_DIR=<dir with VellumConfig.cmake>)")
+    return()
+endif()
+if(NOT APPLE)
+    message(STATUS "SKIP: the in-tree Vellum mode is macOS only")
+    return()
+endif()
+# A lane that builds only the programs its labelled tests run has not built the
+# CLI; build it in its own tree first.
+if(NOT EXISTS "${PULP_CLI}" AND PULP_BUILD_DIR)
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${PULP_BUILD_DIR}" --target pulp-cli
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "test_create_templates_in_tree: pulp-cli did not build:\n${_out}${_err}")
+    endif()
+endif()
+if(NOT EXISTS "${PULP_CLI}")
+    message(FATAL_ERROR "test_create_templates_in_tree: PULP_CLI '${PULP_CLI}' does not exist")
+endif()
+find_program(_nm NAMES nm llvm-nm)
+if(NOT _nm)
+    message(FATAL_ERROR "test_create_templates_in_tree: nm is required")
+endif()
+
+# <class name>|<kind>|<editor>|<pulp create arguments, comma separated>
+#   kind    effect, instrument, standalone (Standalone only) or app
+#   editor  yes when the plug-in opens an editor, no when it has none
+set(_variants
+    "TplGain|effect|yes|--template,gain"
+    "TplEffect|effect|yes|--type,effect"
+    "TplEffectVellum|effect|yes|--type,effect,--ui,vellum"
+    "TplEffectAudioOnly|effect|no|--type,effect,--ui,none"
+    "TplInstrument|instrument|yes|--type,instrument"
+    "TplInstrumentVellum|instrument|yes|--type,instrument,--ui,vellum"
+    "TplInstrumentAudioOnly|instrument|no|--type,instrument,--ui,none"
+    "TplInstrumentMpe|instrument|yes|--type,instrument,--mpe"
+    "TplAgentToolkit|standalone|no|--template,agent-toolkit"
+    "TplApp|app|no|--type,app"
+    "TplBare|app|no|--type,bare")
+
+function(_fail what)
+    message(FATAL_ERROR "create-templates (in-tree mode): ${what}")
+endfunction()
+
+function(_expect text pattern what)
+    if(NOT text MATCHES "${pattern}")
+        _fail("expected ${what} (/${pattern}/) in:\n${text}")
+    endif()
+endfunction()
+
+# ── Scaffold ────────────────────────────────────────────────────────────────
+set(_root "${FIXTURE_DIR}/root")
+file(REMOVE_RECURSE "${_root}" "${FIXTURE_DIR}/build" "${FIXTURE_DIR}/out")
+file(MAKE_DIRECTORY "${_root}/examples" "${_root}/planning" "${FIXTURE_DIR}/out")
+file(GLOB _entries RELATIVE "${PULP_SOURCE_DIR}" "${PULP_SOURCE_DIR}/*" "${PULP_SOURCE_DIR}/.*")
+foreach(_entry IN LISTS _entries)
+    if(_entry MATCHES "^(\\.|\\.\\.|examples|planning|build.*)$")
+        continue()
+    endif()
+    file(CREATE_LINK "${PULP_SOURCE_DIR}/${_entry}" "${_root}/${_entry}" SYMBOLIC)
+endforeach()
+get_filename_component(_cli_build "${PULP_CLI}/../../.." ABSOLUTE)
+if(NOT EXISTS "${_cli_build}/CMakeCache.txt")
+    _fail("PULP_CLI is not inside a configured build tree (${_cli_build})")
+endif()
+file(CREATE_LINK "${_cli_build}" "${_root}/build" SYMBOLIC)
+
+set(_selected "")
+foreach(_variant IN LISTS _variants)
+    string(REPLACE "|" ";" _fields "${_variant}")
+    list(GET _fields 0 _name)
+    if(VARIANTS AND NOT _name IN_LIST VARIANTS)
+        continue()
+    endif()
+    list(APPEND _selected "${_variant}")
+    list(GET _fields 3 _args)
+    string(REPLACE "," ";" _args "${_args}")
+    string(TOLOWER "${_name}" _dir)
+    execute_process(COMMAND "${PULP_CLI}" create "${_name}" --in-tree --ci --no-build
+            --manufacturer Pulp --output "${_root}/examples/${_dir}" ${_args}
+        WORKING_DIRECTORY "${_root}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0 OR NOT EXISTS "${_root}/examples/${_dir}/CMakeLists.txt")
+        _fail("pulp create ${_name} ${_args} failed (${_rc}):\n${_out}${_err}")
+    endif()
+endforeach()
+if(NOT _selected)
+    _fail("VARIANTS '${VARIANTS}' names no known variant")
+endif()
+
+# ── Configure the scratch root in the mode with the generated projects ─────
+set(_text
+    "# The generated in-tree projects build their unit test with Catch2, which\n"
+    "# a tree configured with tests off does not fetch.\n"
+    "if(NOT TARGET Catch2::Catch2WithMain)\n"
+    "    include(FetchContent)\n"
+    "    pulp_register_fetchcontent_source(Catch2 DIR catch2 REF v3.16.1)\n"
+    "    FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.16.1)\n"
+    "    FetchContent_MakeAvailable(Catch2)\n"
+    "    list(APPEND CMAKE_MODULE_PATH \${catch2_SOURCE_DIR}/extras)\n"
+    "    include(\"\${PULP_ROOT_DIR}/tools/cmake/PulpCatch.cmake\")\n"
+    "endif()\n"
+    "add_executable(pulp-create-template-clap-probe\n"
+    "    \"\${PULP_ROOT_DIR}/test/fixtures/create_templates_in_tree/clap_editor_probe.cpp\")\n"
+    "target_link_libraries(pulp-create-template-clap-probe PRIVATE clap pulp::format-core \${CMAKE_DL_LIBS})\n"
+    "set(_pulp_tpl_lines \"probe=$<TARGET_FILE:pulp-create-template-clap-probe>\")\n")
+foreach(_variant IN LISTS _selected)
+    string(REPLACE "|" ";" _fields "${_variant}")
+    list(GET _fields 0 _name)
+    string(TOLOWER "${_name}" _dir)
+    list(APPEND _text
+        "add_subdirectory(${_dir})\n"
+        "foreach(_t IN ITEMS ${_name}_VST3 ${_name}_CLAP ${_name}_AU ${_name}_AAX ${_name}_Standalone ${_name} ${_name}-test)\n"
+        "    if(TARGET \${_t})\n"
+        "        get_target_property(_bundle \${_t} BUNDLE)\n"
+        "        get_target_property(_app \${_t} MACOSX_BUNDLE)\n"
+        "        set(_dir \"\")\n"
+        "        if(_bundle OR _app)\n"
+        "            set(_dir \"$<TARGET_BUNDLE_DIR:\${_t}>\")\n"
+        "        endif()\n"
+        "        list(APPEND _pulp_tpl_lines \"target=\${_t}|$<TARGET_FILE:\${_t}>|\${_dir}\")\n"
+        "    endif()\n"
+        "endforeach()\n")
+endforeach()
+# The editor-less link floor in the same configure: its NO_EDITOR modules and
+# its control, which in this mode is the generated Vellum editor.
+list(APPEND _text
+    "enable_testing()\n"
+    "add_subdirectory(\"\${PULP_ROOT_DIR}/test/fixtures/no_editor_link_floor\" no-editor-link-floor)\n"
+    "foreach(_t IN ITEMS PulpNoEditorLinkFloor_VST3 PulpNoEditorLinkFloor_CLAP PulpNoEditorLinkFloor_AU PulpNoEditorLinkFloorControl_CLAP)\n"
+    "    if(TARGET \${_t})\n"
+    "        list(APPEND _pulp_tpl_lines \"floor=\${_t}\")\n"
+    "    endif()\n"
+    "endforeach()\n")
+list(APPEND _text
+    "list(JOIN _pulp_tpl_lines \"\\n\" _pulp_tpl_content)\n"
+    "file(GENERATE OUTPUT \"${FIXTURE_DIR}/targets.txt\" CONTENT \"\${_pulp_tpl_content}\\n\")\n")
+string(JOIN "" _text ${_text})
+file(WRITE "${_root}/examples/CMakeLists.txt" "${_text}")
+
+set(_aax_args "")
+if(AAX_SDK_DIR AND EXISTS "${AAX_SDK_DIR}/Interfaces")
+    set(_aax_args -DPULP_ENABLE_AAX=ON "-DPULP_AAX_SDK_DIR=${AAX_SDK_DIR}")
+endif()
+set(_generator)
+find_program(_ninja ninja)
+if(_ninja)
+    set(_generator -G Ninja)
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_root}" -B "${FIXTURE_DIR}/build"
+        ${_generator} -DCMAKE_BUILD_TYPE=Release
+        -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=ON -DPULP_ENABLE_GPU=ON
+        -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+        -DPULP_UI_FROM_VELLUM_IN_TREE=ON -DPULP_EDITOR_AUTOMATION_EXTENSION=ON
+        -DVellum_DIR=${VELLUM_DIR} ${_aax_args}
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+file(WRITE "${FIXTURE_DIR}/out/configure.log" "${_out}${_err}")
+if(NOT _rc EQUAL 0)
+    _fail("the generated projects did not configure in the mode:\n${_out}${_err}")
+endif()
+foreach(_variant IN LISTS _selected)
+    string(REPLACE "|" ";" _fields "${_variant}")
+    list(GET _fields 0 _name)
+    _expect("${_out}" "Pulp plugin: ${_name} |${_name}" "${_name} configured")
+endforeach()
+message(STATUS "create-templates: ${_selected} configured in the mode")
+
+# ── Build every declared format and the generated unit tests ───────────────
+file(STRINGS "${FIXTURE_DIR}/targets.txt" _lines)
+set(_targets pulp-create-template-clap-probe)
+set(_probe "")
+foreach(_line IN LISTS _lines)
+    if(_line MATCHES "^probe=(.*)$")
+        set(_probe "${CMAKE_MATCH_1}")
+    elseif(_line MATCHES "^target=([^|]+)\\|")
+        list(APPEND _targets "${CMAKE_MATCH_1}")
+    elseif(_line MATCHES "^floor=(.*)$")
+        list(APPEND _targets "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+        "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/build" --target ${_targets} -- -k 0
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+file(WRITE "${FIXTURE_DIR}/out/build.log" "${_out}${_err}")
+if(NOT _rc EQUAL 0)
+    string(REGEX MATCHALL "FAILED: [^\n]+" _failed "${_out}${_err}")
+    string(REPLACE ";" "\n" _failed "${_failed}")
+    _fail("the generated projects did not build in the mode:\n${_failed}\n(see ${FIXTURE_DIR}/out/build.log)")
+endif()
+message(STATUS "create-templates: ${_targets} built")
+
+# ── Per variant: entry points, host load, editor, offline render ──────────
+function(_target_line target out_file out_bundle)
+    set(${out_file} "" PARENT_SCOPE)
+    set(${out_bundle} "" PARENT_SCOPE)
+    foreach(_line IN LISTS _lines)
+        if(_line MATCHES "^target=${target}\\|([^|]*)\\|(.*)$")
+            set(${out_file} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+            set(${out_bundle} "${CMAKE_MATCH_2}" PARENT_SCOPE)
+        endif()
+    endforeach()
+endfunction()
+
+function(_exports binary out)
+    execute_process(COMMAND "${_nm}" -g "${binary}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _symbols ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        _fail("nm failed on ${binary}:\n${_err}")
+    endif()
+    set(${out} "${_symbols}" PARENT_SCOPE)
+endfunction()
+
+# The peak absolute sample of a render, from the metrics JSON it prints.
+function(_render out_peak name label)
+    execute_process(COMMAND "${PULP_CLI}" audio render ${ARGN} --json
+            --out "${FIXTURE_DIR}/out/${name}-${label}.wav"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _json ERROR_VARIABLE _err)
+    file(WRITE "${FIXTURE_DIR}/out/${name}-${label}.json" "${_json}")
+    if(NOT _rc EQUAL 0)
+        _fail("${name}: pulp audio render (${label}) failed (${_rc}):\n${_err}")
+    endif()
+    string(JSON _peak ERROR_VARIABLE _jerr GET "${_json}" peak)
+    if(_jerr)
+        string(JSON _peak ERROR_VARIABLE _jerr GET "${_json}" metrics peak)
+    endif()
+    if(_jerr)
+        _fail("${name}: the render metrics have no peak (${_jerr}):\n${_json}")
+    endif()
+    set(${out_peak} "${_peak}" PARENT_SCOPE)
+endfunction()
+
+set(_report "")
+foreach(_variant IN LISTS _selected)
+    string(REPLACE "|" ";" _fields "${_variant}")
+    list(GET _fields 0 _name)
+    list(GET _fields 1 _kind)
+    list(GET _fields 2 _editor)
+    set(_row "${_name}: configure ok, build ok")
+
+    if(_kind STREQUAL "app")
+        _target_line(${_name} _exe _unused)
+        if(NOT EXISTS "${_exe}")
+            _fail("${_name}: the app ${_exe} was not built")
+        endif()
+        list(APPEND _report "${_row}, app built")
+        continue()
+    endif()
+    _target_line(${_name}_Standalone _exe _unused)
+    if(NOT EXISTS "${_exe}")
+        _fail("${_name}: the Standalone ${_exe} was not built")
+    endif()
+    if(_kind STREQUAL "standalone")
+        list(APPEND _report "${_row}, Standalone built")
+        continue()
+    endif()
+
+    _target_line(${_name}_VST3 _vst3 _unused)
+    _exports("${_vst3}" _symbols)
+    _expect("${_symbols}" " T _GetPluginFactory\n" "${_name} VST3 GetPluginFactory")
+    _expect("${_symbols}" " T _bundleEntry\n" "${_name} VST3 bundleEntry")
+    _target_line(${_name}_AU _au _unused)
+    _exports("${_au}" _symbols)
+    _expect("${_symbols}" " T _${_name}AUFactory\n" "${_name} AU factory")
+    if(_editor STREQUAL "yes")
+        _expect("${_symbols}" " S _OBJC_CLASS_\\$_PulpAUContractViewFactory_" "${_name} AU contract view factory")
+    elseif(_symbols MATCHES "PulpAUContractViewFactory_")
+        _fail("${_name}: an AU without an editor exports a contract view factory")
+    endif()
+    _target_line(${_name}_AAX _aax _unused)
+    if(_aax_args)
+        if(NOT EXISTS "${_aax}")
+            _fail("${_name}: AAX is enabled but ${_name}_AAX was not built")
+        endif()
+        _exports("${_aax}" _symbols)
+        _expect("${_symbols}" " T _GetEffectDescriptions\n" "${_name} AAX GetEffectDescriptions")
+    endif()
+    _target_line(${_name}_CLAP _clap _clap_bundle)
+    _exports("${_clap}" _symbols)
+    _expect("${_symbols}" " T _clap_entry\n" "${_name} CLAP clap_entry")
+    string(APPEND _row ", entry points ok")
+
+    # Host load, and the editor through the Vellum route.
+    if(_editor STREQUAL "yes")
+        set(_png "${FIXTURE_DIR}/out/${_name}-editor.png")
+        execute_process(COMMAND "${_probe}" "${_clap}" --editor "${_png}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            _fail("${_name}: the CLAP host probe failed:\n${_out}${_err}")
+        endif()
+        _expect("${_out}" "ok: editor [0-9]+x[0-9]+ captured" "${_name} editor captured")
+        string(REGEX MATCH "editor [0-9]+x[0-9]+ captured [0-9]+x[0-9]+" _size "${_out}")
+        string(APPEND _row ", dlopen ok, ${_size}")
+    else()
+        execute_process(COMMAND "${_probe}" "${_clap}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            _fail("${_name}: the CLAP host probe failed:\n${_out}${_err}")
+        endif()
+        execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-none.png"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(_rc EQUAL 0)
+            _fail("${_name}: a plug-in built without an editor opened one:\n${_out}")
+        endif()
+        string(APPEND _row ", dlopen ok, no editor (as declared)")
+    endif()
+
+    # Offline render: audible with a signal, silent without one.
+    set(_common --plugin "${_clap_bundle}" --format clap --duration-ms 400 --sample-rate 48000)
+    if(_kind STREQUAL "instrument")
+        _render(_loud ${_name} note ${_common} --midi note:60,100,0)
+        _render(_quiet ${_name} no-note ${_common})
+    else()
+        _render(_loud ${_name} sine ${_common} --input-signal sine:440,-6)
+        _render(_quiet ${_name} silence ${_common} --input-signal silence)
+    endif()
+    if(NOT _loud GREATER 0.01)
+        _fail("${_name}: the render with a signal peaked at ${_loud}, expected audible output")
+    endif()
+    if(_quiet GREATER 0.0001)
+        _fail("${_name}: the control render peaked at ${_quiet}, expected silence")
+    endif()
+    string(APPEND _row ", render peak ${_loud} (control ${_quiet})")
+    list(APPEND _report "${_row}")
+endforeach()
+
+# ── The editor-less link floor, re-pointed for the mode ────────────────────
+execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${FIXTURE_DIR}/build/examples"
+        -R "^(no-editor-plugin-link-floor-artifacts|plugin-third-party-notices)$" --output-on-failure
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+file(WRITE "${FIXTURE_DIR}/out/link-floor.log" "${_out}${_err}")
+if(NOT _rc EQUAL 0 OR NOT _out MATCHES "100% tests passed, 0 tests failed out of 2")
+    _fail("the editor-less link floor failed in the mode:\n${_out}${_err}")
+endif()
+list(APPEND _report "link floor: NO_EDITOR modules clean, Vellum-editor control seen, notices ok")
+
+foreach(_row IN LISTS _report)
+    message(STATUS "create-templates: ${_row}")
+endforeach()
+message(STATUS "create-templates (in-tree mode): ok")

@@ -2426,6 +2426,44 @@ not `tools/templates/<type>/`. When a test or a control edits a template to
 see what breaks, edit the standalone copy, or the run reads an unchanged file
 and passes.
 
+## `pulp create` templates in an SDK whose UI comes from Vellum
+
+The templates carry no mode switch, and should not: the SDK decides. In an SDK
+that serves its UI from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`, and later the
+installed Vellum-mode SDK), `pulp_add_plugin` gives a template with no editor
+keyword the generated Vellum editor, reads the gain template's bare
+`UI_SCRIPT` as Vellum's scripted editor, keeps `NO_EDITOR` (`--ui none`, the
+agent tool kit) editor-less, and keeps `--ui vellum`'s editor package. A
+project scaffolded against one SDK therefore configures against the other.
+`pulp create` cannot know the mode anyway: an in-tree example is scaffolded
+before its build directory is configured. `from-figma` and `from-v0` scaffold
+only `CMakeLists.txt`, `ui/main.js` and `main.cpp` for the import flow to
+complete; they are not buildable on their own, so the template test leaves
+them out and the gain template covers their `UI_SCRIPT` route.
+
+`cmake-create-templates-vellum-in-tree` (`test/cmake/test_create_templates_in_tree.cmake`)
+scaffolds every variant with the built `pulp-cpp` and builds it in the mode.
+Traps it works around, each of which cost a run:
+
+- **The in-tree doctor gate needs a configured checkout.** `pulp create
+  --in-tree` refuses unless `build/CMakeCache.txt` exists and the WidgetBridge
+  generated API (under `packages/` and `docs/`) is current, so the scratch root
+  links every top-level entry and names the CLI's own build as `build`.
+- **`planning` cannot be a link.** Git refuses a submodule path that is a
+  symbolic link (`git status` exits 128), and the install rules resolve the
+  checkout's identity with `git status`, so configure fails with "unable to
+  resolve checkout identity". The scratch root makes it an empty directory.
+- **A deferred include cannot add a subdirectory.** `cmake_language(DEFER)`
+  code that calls `add_subdirectory` fails with "Subdirectories may not be
+  created during deferred execution", so generated projects cannot be grafted
+  onto the source tree that way; the scratch root's own `examples/` holds them.
+- **Generated in-tree projects call `catch_discover_tests` unconditionally**,
+  and a tree configured with tests off (the mode refuses tests on until its
+  test suites are ported) has no Catch2; the scratch `examples/CMakeLists.txt`
+  fetches it from the shared FetchContent cache first.
+- **`file(REMOVE_RECURSE)` does not follow links**, which is what makes
+  clearing the scratch root safe; keep it that way if the cleanup changes.
+
 ## The macOS CLI force-load list names implementation archives, not modules
 
 `tools/cli/CMakeLists.txt` force-loads a fixed list of static archives into

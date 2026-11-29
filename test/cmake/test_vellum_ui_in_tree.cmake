@@ -31,8 +31,10 @@
 #           pulp-format-core, pulp-format-view and pulp-vellum; nm confirms
 #           format-core is the PULP_FORMAT_LEGACY_VIEW=0 build. A probe
 #           plug-in added to the same profile builds its CLAP module without
-#           PULP_CLAP_GUI, each Pulp view editor keyword is refused, and a
-#           program linking pulp::format-view alone reaches both adapters.
+#           PULP_CLAP_GUI, a UI script takes Vellum's scripted editor package,
+#           each Pulp view editor keyword is refused (alone or beside a UI
+#           script), and a program linking pulp::format-view alone reaches
+#           both adapters.
 #
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR.
 
@@ -786,6 +788,8 @@ elseif(SCENARIO STREQUAL "real")
         "    PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain \${_keyword})\n"
         "get_target_property(_definitions InTreeProbe_CLAP COMPILE_DEFINITIONS)\n"
         "message(STATUS \"in-tree probe: CLAP definitions=[\${_definitions}]\")\n"
+        "get_target_property(_links InTreeProbe_CLAP LINK_LIBRARIES)\n"
+        "message(STATUS \"in-tree probe: CLAP links=[\${_links}]\")\n"
         "add_executable(pulp-in-tree-format-view-links \"${_probe_src}/format_view_links.cpp\")\n"
         "target_link_libraries(pulp-in-tree-format-view-links PRIVATE pulp::format-view)\n")
     set(_probe_include "${FIXTURE_DIR}/real-probe-include.cmake")
@@ -838,7 +842,26 @@ elseif(SCENARIO STREQUAL "real")
         message(FATAL_ERROR "real: nm failed on ${_clap_binary}:\n${_err}")
     endif()
     _expect("${_clap_symbols}" " [DST] _?clap_entry\n" "clap_entry exported by the CLAP probe")
-    foreach(_keyword IN ITEMS NATIVE_UI GPU_UI FULL_EDITOR LITE_EDITOR "UI_SCRIPT=${_probe_src}/ui.js")
+    # A UI script runs on Vellum's scripted editor in the mode: the CLAP
+    # module links the scripted editor package and still compiles no
+    # PULP_CLAP_GUI.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
+            -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
+            "-DPULP_IN_TREE_PROBE_KEYWORD=UI_SCRIPT=${_probe_src}/ui.js"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: a CLAP plug-in with UI_SCRIPT did not configure in the mode:\n${_out}${_err}")
+    endif()
+    if(NOT "${_out}" MATCHES "in-tree probe: CLAP definitions=\\[([^\n]*)\\]")
+        message(FATAL_ERROR "real: the UI_SCRIPT plug-in probe did not run:\n${_out}${_err}")
+    endif()
+    if(CMAKE_MATCH_1 MATCHES "PULP_CLAP_GUI")
+        message(FATAL_ERROR "real: the UI_SCRIPT CLAP module compiles PULP_CLAP_GUI in the mode: ${CMAKE_MATCH_1}")
+    endif()
+    _expect("${_out}" "in-tree probe: CLAP links=\\[[^\n]*pulp-vellum-scripted-package"
+        "the UI_SCRIPT CLAP module on Vellum's scripted editor package")
+    foreach(_keyword IN ITEMS NATIVE_UI GPU_UI FULL_EDITOR LITE_EDITOR
+            "GPU_UI=UI_SCRIPT=${_probe_src}/ui.js")
         execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
                 -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
                 "-DPULP_IN_TREE_PROBE_KEYWORD=${_keyword}"
@@ -850,7 +873,7 @@ elseif(SCENARIO STREQUAL "real")
         _expect("${_text}" "pulp_add_plugin\\(InTreeProbe\\): this Pulp SDK serves Pulp::view from Vellum"
             "${_keyword} refused as Pulp's own view editor")
     endforeach()
-    message(STATUS "real: CLAP plug-ins build view-free in the mode, every Pulp view editor keyword is refused, and pulp::format-view reaches both adapters")
+    message(STATUS "real: CLAP plug-ins build view-free in the mode, a UI script takes Vellum's scripted editor, every Pulp view editor keyword is refused, and pulp::format-view reaches both adapters")
     message(STATUS "real: ok")
 
 else()
