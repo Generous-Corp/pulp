@@ -1821,6 +1821,16 @@ if(Vellum_DIR)
 endif()
 unset(_vellum_ui_in_tree_args)
 
+# A tree with the UI from Vellum in tree adds only the examples the manifest
+# classes audio-only; the skip list must equal the manifest's non-retained set
+# (examples/vellum_mode.cmake, test/cmake/test_examples_vellum_mode.cmake).
+add_test(NAME cmake-examples-vellum-mode-selection
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/examples-vellum-mode
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
+set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
+
 # What `pulp create` gives a developer in the in-tree mode: every template
 # variant, scaffolded by the built CLI into a scratch root and built there with
 # the UI from Vellum, its entry points, host load, editor and offline render
