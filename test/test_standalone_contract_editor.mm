@@ -481,9 +481,9 @@ TEST_CASE("a standalone panel toggles on its Command shortcut from the editor wi
 //
 // These run the production launch order: a regular-policy app that finishes
 // launching inside run_standalone_contract_editor. The window is ordered in
-// transparent and behind everything, and the app is never activated. Each
-// case needs a process that has not finished launching yet, so run them one
-// per process (ctest does).
+// transparent and behind everything, and the app is never activated. The
+// first case needs a process that has not finished launching yet, so run the
+// cases one per process (ctest does).
 
 namespace {
 
@@ -572,6 +572,7 @@ TEST_CASE("a standalone keeps the main menu an embedding app set before it ran",
     pulp::test_support::ScopedEnvSet offscreen{"PULP_TEST_OFFSCREEN", "1"};
     reset_contract_recording();
     [NSApplication sharedApplication];
+    NSMenu* previous = [[NSApp mainMenu] retain];
     NSMenu* host = [make_host_menu() retain];
     [NSApp setMainMenu:host];
     ContractProcessor processor;
@@ -593,7 +594,8 @@ TEST_CASE("a standalone keeps the main menu an embedding app set before it ran",
     const bool ran = pulp::format::detail::run_standalone_contract_editor(
         processor, store, *processor.editor_factory(), options);
     const bool host_menu_after = [NSApp mainMenu] == host;
-    [NSApp setMainMenu:nil];
+    [NSApp setMainMenu:previous];
+    [previous release];
     [host release];
     REQUIRE(ran);
     REQUIRE(inspected);
@@ -608,16 +610,18 @@ TEST_CASE("a standalone leaves a main menu an embedding app set while it ran",
     pulp::test_support::ScopedEnvSet offscreen{"PULP_TEST_OFFSCREEN", "1"};
     reset_contract_recording();
     [NSApplication sharedApplication];
-    REQUIRE([NSApp mainMenu] == nil);
+    NSMenu* previous = [[NSApp mainMenu] retain];
     NSMenu* host = [make_host_menu() retain];
     ContractProcessor processor;
     pulp::state::StateStore store;
     processor.define_parameters(store);
     NSWindow* window = nil;
     auto options = app_menu_options(&window);
-    // The embedding app replaces the menu once the window exists.
+    // The embedding app replaces the standalone's menu once the window exists.
+    bool standalone_menu_before_host = false;
     options.on_window_ready = [&](void* native) {
         window = (NSWindow*)native;
+        standalone_menu_before_host = !standalone_app_menu_items().empty();
         [NSApp setMainMenu:host];
     };
     bool inspected = false;
@@ -630,10 +634,12 @@ TEST_CASE("a standalone leaves a main menu an embedding app set while it ran",
     const bool ran = pulp::format::detail::run_standalone_contract_editor(
         processor, store, *processor.editor_factory(), options);
     const bool host_menu_after = [NSApp mainMenu] == host;
-    [NSApp setMainMenu:nil];
+    [NSApp setMainMenu:previous];
+    [previous release];
     [host release];
     REQUIRE(ran);
     REQUIRE(inspected);
+    CHECK(standalone_menu_before_host);
     CHECK(host_menu_after);
 }
 
