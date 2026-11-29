@@ -9,6 +9,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12410"></a>
+## [1.241.0] - 2026-11-28
+
+- release/version bump ([#13062](https://github.com/Generous-Corp/pulp/pull/13062))
+- feature/c4a ui from vellum in tree ([#13003](https://github.com/Generous-Corp/pulp/pull/13003))
+- feature/vellum components d4 preset browser ([#12949](https://github.com/Generous-Corp/pulp/pull/12949))
+- feature/legacy platform hosts guard ([#12884](https://github.com/Generous-Corp/pulp/pull/12884))
+- lane/w codex c4a inventory ([#12988](https://github.com/Generous-Corp/pulp/pull/12988))
+
 <a id="v12400"></a>
 ## [1.240.0] - 2026-11-28
 
@@ -13994,6 +14003,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.241.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.241.0
 [1.240.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.240.0
 [1.239.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.239.0
 [1.238.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.238.0
