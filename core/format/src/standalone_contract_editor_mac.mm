@@ -634,7 +634,10 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         menu_target->openSettings = options.on_open_settings;
         if (plugin_settings) {
             auto* settings_window = plugin_settings.get();
-            menu_target->openPluginSettings = [settings_window] { return settings_window->open(); };
+            // Never (re)open settings once the main window is closing.
+            menu_target->openPluginSettings = [settings_window, delegate] {
+                return !delegate->closed && settings_window->open();
+            };
         }
         menu_target->panels = options.panels;
         menu_target->editorWindow = window;
@@ -657,6 +660,10 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     int capture_frame = -1;
     while (!delegate->closed) {
         pump_one_frame();
+        // The main window closed during this pump: shut down without ticking
+        // either editor, so a settings close cannot reopen settings first.
+        if (delegate->closed)
+            break;
         session->tick();
         if (plugin_settings) {
             if (frame == options.test_open_plugin_settings_frame)

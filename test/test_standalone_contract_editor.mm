@@ -705,6 +705,62 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     REQUIRE(kept_supplied_menu);
 }
 
+TEST_CASE("standalone settings do not reopen once the main window closes",
+          "[standalone][editor-host][standalone-contract][settings]") {
+    EditorEnvironment env;
+    [NSApplication sharedApplication];
+    [NSApp finishLaunching];
+    NSMenu* previous = [[NSApp mainMenu] retain];
+    reset_contract_recording();
+    contract_config().factory_supports_settings = true;
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.title = "Contract Standalone";
+    options.test_replace_main_menu = true;
+    options.test_open_plugin_settings_frame = 1;
+    NSWindow* window = nil;
+    NSMenuItem* item = nil;
+    int detach_dispatches = 0;
+    bool closed_both = false;
+    options.on_window_ready = [&](void* native) { window = (NSWindow*)native; };
+    contract_config().on_detach = [&](pulp::format::EditorRole role) {
+        if (role == pulp::format::EditorRole::settings && item != nil) {
+            [NSApp sendAction:item.action to:item.target from:item];
+            ++detach_dispatches;
+        }
+    };
+    options.on_idle = [&] {
+        if (closed_both || contract_log().settings_created != 1)
+            return;
+        NSMenu* menu = [NSApp mainMenu].itemArray.firstObject.submenu;
+        for (NSMenuItem* candidate in menu.itemArray) {
+            if (candidate.action == NSSelectorFromString(@"openPluginSettings:"))
+                item = candidate;
+        }
+        // Both windows close in the same iteration; the settings editor asks
+        // to reopen from its detach.
+        for (NSWindow* candidate in [NSApp windows]) {
+            if ([candidate.title hasSuffix:@" Settings"])
+                [candidate performClose:nil];
+        }
+        [window performClose:nil];
+        closed_both = true;
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    contract_config().on_detach = {};
+    [NSApp setMainMenu:previous];
+    [previous release];
+    REQUIRE(ran);
+    REQUIRE(closed_both);
+    REQUIRE(item != nil);
+    REQUIRE(detach_dispatches == 1);
+    REQUIRE(contract_log().settings_created == 1);
+    REQUIRE(contract_log().live == 0);
+}
+
 TEST_CASE("a standalone settings editor that asks to close while opening is never shown",
           "[standalone][editor-host][standalone-contract][settings]") {
     EditorEnvironment env;
