@@ -1590,11 +1590,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--allow-delete", action="store_true",
                     help="let --write remove checked-in entries this configure does not produce "
                          "(only when their registration was really removed)")
-    ap.add_argument("--emit-expected", default=os.environ.get("PULP_SCRIPT_INPUTS_EMIT_DIR") or (
-        str(Path(os.environ["RUNNER_TEMP"]) / "script-inputs-expected") if os.environ.get("RUNNER_TEMP") else None),
+    ap.add_argument("--emit-expected", default=os.environ.get("PULP_SCRIPT_INPUTS_EMIT_DIR") or None,
                     metavar="DIR", help="with --check, write each blocking drifted entry's expected fragment "
                     "(the bytes --write would produce) under DIR, mirroring test/ctest_script_inputs/ "
-                    "(default: $RUNNER_TEMP/script-inputs-expected when set)")
+                    "(default: $PULP_SCRIPT_INPUTS_EMIT_DIR when set; never implied by RUNNER_TEMP)")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")

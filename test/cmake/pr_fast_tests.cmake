@@ -73,6 +73,12 @@ set_tests_properties(script-test-inputs-drift PROPERTIES TIMEOUT 120 SKIP_RETURN
 # this build's ctest inventory, so it only means something on the gate profile.
 # The sanitizer lanes exclude the label (tools/ci/test_sanitizer_gate_inventory.py).
 set_property(TEST script-test-inputs-drift APPEND PROPERTY LABELS gate-inventory)
+# Emit expected fragments for the CI failure artifact from this real check only
+# (the selftests run the same main() on fixtures and must never write there).
+if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+    set_property(TEST script-test-inputs-drift APPEND PROPERTY
+        ENVIRONMENT "PULP_SCRIPT_INPUTS_EMIT_DIR=$ENV{RUNNER_TEMP}/script-inputs-expected")
+endif()
 add_test(NAME script-test-inputs-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_script_test_inputs.py")

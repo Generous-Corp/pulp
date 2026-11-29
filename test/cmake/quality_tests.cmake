@@ -1749,6 +1749,13 @@ if(Python3_Interpreter_FOUND)
             # gate-inventory: see script-test-inputs-drift.
             set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                 LABELS gate-inventory)
+            # Emit the expected families file for the CI failure artifact from
+            # this real check only (never from the selftests, which run the
+            # same main() on fixtures). See .github/workflows/build.yml.
+            if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+                set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
+                    ENVIRONMENT "PULP_FAMILIES_EMIT_DIR=$ENV{RUNNER_TEMP}/changed-surface-families-expected")
+            endif()
             # A bounded run's base configure is FetchContent-disconnected, so a
             # marked dependency must download only through FetchContent. This
             # configured tree must hold its source, so an absent tree fails.

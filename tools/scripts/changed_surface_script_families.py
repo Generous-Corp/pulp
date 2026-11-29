@@ -671,12 +671,12 @@ def main(argv: list[str]) -> int:
                         help="diff-scope --check to changes since this ref (default: as "
                              "script_test_inputs.py --check resolves it; none means a full check)")
     parser.add_argument("--head", default="HEAD", help="--static: the revision to check (default HEAD)")
-    parser.add_argument("--emit-expected", default=os.environ.get("PULP_FAMILIES_EMIT_DIR") or (
-        str(Path(os.environ["RUNNER_TEMP"]) / EXPECTED_ARTIFACT) if os.environ.get("RUNNER_TEMP") else None),
+    parser.add_argument("--emit-expected", default=os.environ.get("PULP_FAMILIES_EMIT_DIR") or None,
                         metavar="DIR", help="with --check, on blocking drift write the families file "
                         "--write would produce to DIR/" + FAMILIES_FILE.name + " (the layout of the "
                         "`" + EXPECTED_ARTIFACT + "` artifact, rooted at .shipyard/; default: "
-                        "$RUNNER_TEMP/" + EXPECTED_ARTIFACT + " when set)")
+                        "$PULP_FAMILIES_EMIT_DIR when set; never implied by RUNNER_TEMP, so a "
+                        "fixture run cannot write into the uploaded artifact)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")

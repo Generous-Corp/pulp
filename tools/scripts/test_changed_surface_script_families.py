@@ -14,6 +14,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Iterable
 
@@ -535,6 +536,23 @@ class DriftCheckTest(FamilyFixture):
         written = families.render(families.generate(self.root, self.tests, model()))
         self.assertEqual((out / families.FAMILIES_FILE.name).read_text(encoding="utf-8"), written)
         self.assertNotEqual(written, (self.root / families.FAMILIES_FILE).read_text(encoding="utf-8"))
+
+    def test_runner_temp_alone_never_emits(self) -> None:
+        """CI sets RUNNER_TEMP for every step; the fixture runs in the same job
+        as the real check and must not write into the uploaded artifact."""
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir()
+        env = {"RUNNER_TEMP": str(runner_temp)}
+        with unittest.mock.patch.dict(os.environ, env):
+            os.environ.pop("PULP_FAMILIES_EMIT_DIR", None)
+            self.assertEqual(self.check(["tools/scripts/test_a.py"]), 1)
+        self.assertEqual(list(runner_temp.iterdir()), [])
+
+    def test_emit_dir_env_var_opts_in(self) -> None:
+        out = self.root / "expected-env"
+        with unittest.mock.patch.dict(os.environ, {"PULP_FAMILIES_EMIT_DIR": str(out)}):
+            self.assertEqual(self.check(["tools/scripts/test_a.py"]), 1)
+        self.assertEqual([e.name for e in out.iterdir()], [families.FAMILIES_FILE.name])
 
     def test_no_expected_file_without_blocking_drift(self) -> None:
         out = self.root / "expected"
