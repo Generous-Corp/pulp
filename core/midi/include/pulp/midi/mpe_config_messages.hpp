@@ -49,7 +49,7 @@ inline MpeMessageList<3> mpe_configuration_message(uint8_t manager_channel, uint
         .parameter = 6,
         .value = member_count > 15 ? 15 : member_count,
     });
-    for (const auto& message : write->messages())
+    for (const auto& message : write)
         out.push(MidiEvent::cc(ch, message[1], message[2]));
     return out;
 }
@@ -74,7 +74,7 @@ inline MpeMessageList<4> mpe_pitch_bend_range_message(uint8_t channel, float sem
         .value = (whole << 7) | cents,
         .width = MidiParameterValueWidth::k14Bit,
     });
-    for (const auto& message : write->messages())
+    for (const auto& message : write)
         out.push(MidiEvent::cc(ch, message[1], message[2]));
     return out;
 }

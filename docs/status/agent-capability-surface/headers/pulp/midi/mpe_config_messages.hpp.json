@@ -1,7 +1,7 @@
 {
   "domain": "midi",
   "source": "core/midi/include/pulp/midi/mpe_config_messages.hpp",
-  "fingerprint": "sha256:fe8bd5f66d61b4420a6931a7576df3641fe63b93a9a5071e8108543d9092c081",
+  "fingerprint": "sha256:98d399eb90e025b668456f52eb7e940f96e41314b9543a0c1b4943fbea620543",
   "include": "pulp/midi/mpe_config_messages.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

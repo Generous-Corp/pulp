@@ -1,7 +1,7 @@
 {
   "domain": "midi",
   "source": "core/midi/include/pulp/midi/parameter_write.hpp",
-  "fingerprint": "sha256:a0c7cbb5583ebe6fc3fb3585cb69518dcfd5c1352d5fb04f614387e9077f924a",
+  "fingerprint": "sha256:3b8dc5530139049c70e6acfcf9ea509a0ecaec6f92107b267efdba6a0d0df1af",
   "include": "pulp/midi/parameter_write.hpp",
   "disposition": "capability_entrypoint",
   "capability_keys": [

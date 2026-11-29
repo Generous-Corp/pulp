@@ -467,5 +467,7 @@ SysEx7 completion callbacks include zero-byte payloads: a completed message boun
 Use `pulp/midi/parameter_write.hpp` for MIDI 1.0 RPN/NRPN writes with
 integer values. `MidiParameterWrite::encode` checks the zero-based channel,
 14-bit parameter and requested 7- or 14-bit data value. It produces ordered
-Control Change bytes and leaves the parameter selected. The MPE configuration
+Control Change bytes, leaves the parameter selected and reserves 0x3fff in
+both families to match `RpnParser`. Send the sequence together on its channel
+so a different parameter selection cannot interleave. The MPE configuration
 and pitch-bend helpers use this encoder and retain their domain-specific ranges.

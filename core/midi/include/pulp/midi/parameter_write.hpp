@@ -3,8 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
-#include <span>
 
 namespace pulp::midi {
 
@@ -26,9 +24,9 @@ class MidiParameterWrite {
 
     /// Emits selection MSB, selection LSB, Data Entry MSB, and Data Entry
     /// LSB for a 14-bit value. The sequence leaves the parameter selected.
-    /// Registered parameter 0x3fff is the null selection and cannot be written.
+    /// Address 0x3fff is reserved in both families, matching Pulp's RpnParser.
     /// Invalid requests fail before emitting any messages.
-    [[nodiscard]] static constexpr std::optional<MidiParameterWrite>
+    [[nodiscard]] static constexpr MidiParameterWrite
     encode(MidiParameterWriteRequest request) noexcept {
         constexpr int kMax14 = 0x3fff;
         constexpr int kMax7 = 0x7f;
@@ -36,10 +34,9 @@ class MidiParameterWrite {
         const bool wide = request.width == MidiParameterValueWidth::k14Bit;
         if ((!registered && request.kind != MidiParameterKind::kNonRegistered) ||
             (!wide && request.width != MidiParameterValueWidth::k7Bit) || request.channel < 0 ||
-            request.channel > 15 || request.parameter < 0 || request.parameter > kMax14 ||
-            (registered && request.parameter == kMax14) || request.value < 0 ||
-            request.value > (wide ? kMax14 : kMax7))
-            return std::nullopt;
+            request.channel > 15 || request.parameter < 0 || request.parameter >= kMax14 ||
+            request.value < 0 || request.value > (wide ? kMax14 : kMax7))
+            return {};
 
         const auto status = static_cast<std::uint8_t>(0xb0 | request.channel);
         const auto cc = [status](std::uint8_t controller, int value) constexpr -> Message {
@@ -47,6 +44,7 @@ class MidiParameterWrite {
         };
 
         MidiParameterWrite result;
+        result.size_ = 3;
         result.messages_[0] = cc(registered ? 101 : 99, request.parameter >> 7);
         result.messages_[1] = cc(registered ? 100 : 98, request.parameter & kMax7);
         result.messages_[2] = cc(6, wide ? request.value >> 7 : request.value);
@@ -57,15 +55,29 @@ class MidiParameterWrite {
         return result;
     }
 
-    [[nodiscard]] constexpr std::span<const Message> messages() const& noexcept {
-        return {messages_.data(), size_};
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
+        return size_ != 0;
     }
-    std::span<const Message> messages() const&& = delete;
+    [[nodiscard]] constexpr std::size_t size() const noexcept {
+        return size_;
+    }
+    [[nodiscard]] constexpr Message operator[](std::size_t index) const noexcept {
+        return messages_[index];
+    }
+
+    [[nodiscard]] constexpr const Message* begin() const& noexcept {
+        return messages_.data();
+    }
+    [[nodiscard]] constexpr const Message* end() const& noexcept {
+        return begin() + size_;
+    }
+    const Message* begin() const&& = delete;
+    const Message* end() const&& = delete;
 
   private:
     constexpr MidiParameterWrite() noexcept = default;
     std::array<Message, 4> messages_{};
-    std::size_t size_ = 3;
+    std::size_t size_ = 0;
 };
 
 } // namespace pulp::midi

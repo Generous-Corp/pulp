@@ -14,11 +14,11 @@ TEST_CASE("MIDI parameter writes preserve exact integer values and order", "[mid
         .parameter = 0x0103,
         .value = 127,
     });
-    static_assert(coarse.has_value());
-    static_assert(coarse->messages().size() == 3);
-    static_assert(coarse->messages()[0] == MidiParameterWrite::Message{0xbf, 101, 2});
-    static_assert(coarse->messages()[1] == MidiParameterWrite::Message{0xbf, 100, 3});
-    static_assert(coarse->messages()[2] == MidiParameterWrite::Message{0xbf, 6, 127});
+    static_assert(static_cast<bool>(coarse));
+    static_assert(coarse.size() == 3);
+    static_assert(coarse[0] == MidiParameterWrite::Message{0xbf, 101, 2});
+    static_assert(coarse[1] == MidiParameterWrite::Message{0xbf, 100, 3});
+    static_assert(coarse[2] == MidiParameterWrite::Message{0xbf, 6, 127});
 
     constexpr auto fine = MidiParameterWrite::encode({
         .kind = MidiParameterKind::kNonRegistered,
@@ -28,7 +28,7 @@ TEST_CASE("MIDI parameter writes preserve exact integer values and order", "[mid
         .width = MidiParameterValueWidth::k14Bit,
     });
     REQUIRE(fine);
-    const auto messages = fine->messages();
+    const auto& messages = fine;
     REQUIRE(messages.size() == 4);
     CHECK(messages[0] == MidiParameterWrite::Message{0xb2, 99, 0x24});
     CHECK(messages[1] == MidiParameterWrite::Message{0xb2, 98, 0x34});
@@ -45,10 +45,20 @@ TEST_CASE("MIDI parameter writes preserve exact integer values and order", "[mid
     });
     REQUIRE(zero);
     REQUIRE(maximum);
-    CHECK(zero->messages()[2] == MidiParameterWrite::Message{0xb0, 6, 0});
-    CHECK(zero->messages()[3] == MidiParameterWrite::Message{0xb0, 38, 0});
-    CHECK(maximum->messages()[2] == MidiParameterWrite::Message{0xb0, 6, 127});
-    CHECK(maximum->messages()[3] == MidiParameterWrite::Message{0xb0, 38, 127});
+    CHECK(zero[2] == MidiParameterWrite::Message{0xb0, 6, 0});
+    CHECK(zero[3] == MidiParameterWrite::Message{0xb0, 38, 0});
+    CHECK(maximum[2] == MidiParameterWrite::Message{0xb0, 6, 127});
+    CHECK(maximum[3] == MidiParameterWrite::Message{0xb0, 38, 127});
+}
+
+TEST_CASE("A temporary MIDI parameter sequence can be iterated safely", "[midi][rpn]") {
+    std::size_t count = 0;
+    for (auto packet : MidiParameterWrite::encode({.value = 12})) {
+        CHECK(packet[0] == 0xb0);
+        ++count;
+    }
+    CHECK(count == 3);
+    CHECK(MidiParameterWrite::encode({.value = 128}).size() == 0);
 }
 
 TEST_CASE("Invalid MIDI parameter writes return no sequence", "[midi][rpn]") {
@@ -63,8 +73,11 @@ TEST_CASE("Invalid MIDI parameter writes return no sequence", "[midi][rpn]") {
         MidiParameterWrite::encode({.value = 16384, .width = MidiParameterValueWidth::k14Bit}));
     CHECK_FALSE(MidiParameterWrite::encode({.kind = static_cast<MidiParameterKind>(2)}));
     CHECK_FALSE(MidiParameterWrite::encode({.width = static_cast<MidiParameterValueWidth>(2)}));
-    CHECK(MidiParameterWrite::encode(
+    CHECK_FALSE(MidiParameterWrite::encode(
         {.kind = MidiParameterKind::kNonRegistered, .parameter = 16383}));
+    CHECK(MidiParameterWrite::encode(
+        {.kind = MidiParameterKind::kNonRegistered, .parameter = 16382}));
+    CHECK(MidiParameterWrite::encode({.parameter = 16382}));
 }
 
 TEST_CASE("MPE builders preserve their original parameter bytes", "[midi][mpe][rpn]") {

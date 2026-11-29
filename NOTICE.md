@@ -13,6 +13,17 @@ here. They are recognized in `DEPENDENCIES.md` ("System / OS-Provided
 Dependencies") and on the public licensing page
 (`docs/reference/licensing.md` → generouscorp.com/pulp/licensing).
 
+## Design references
+
+- **MIDIApps**, by Kurt Revis and contributors. SysEx Librarian helped inform
+  multi-message file inspection and the planned capture and transfer workflow:
+  record one or many messages, show message counts, and let users control
+  timing. MIDI Monitor informed the diagnostic workflow around source, time
+  and message details. [MIDIApps](https://github.com/krevis/MIDIApps)
+- **juce-utils**, by Christof Ruch. Its hardware-editor use cases informed the
+  exact integer RPN and NRPN encoder. Pulp's implementation shares the byte
+  encoding with its own MPE builders. [juce-utils](https://github.com/christofmuc/juce-utils)
+
 ---
 
 ## AudioUnitSDK

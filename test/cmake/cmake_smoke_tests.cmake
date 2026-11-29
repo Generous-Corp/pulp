@@ -1848,3 +1848,18 @@ if(UNIX)
     set_tests_properties(cmake-plugin-module-probe-exit-status PROPERTIES
         LABELS "cmake;format" TIMEOUT 60)
 endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME midi-parameter-write-installed-sdk
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            -DPULP_EXAMPLE_NAME=midi-parameter-write
+            -DPULP_EXPECTED_TESTS=1
+            -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
+            "-DPULP_PARENT_GENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_g11_recording_publication_consumer.cmake")
+    set_tests_properties(midi-parameter-write-installed-sdk PROPERTIES
+        LABELS "cmake;examples;installed-sdk;midi;slow"
+        TIMEOUT 1800)
+endif()
