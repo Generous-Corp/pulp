@@ -392,19 +392,22 @@ def check_cleanup_failure(binary, directory):
 
 
 if __name__ == "__main__":
-    # Extraction accepts only local filesystems it can verify; overlayfs often backs /tmp
-    # in containers, so prefer tmpfs on Linux.
+    # Extraction accepts only local filesystems it can verify; overlayfs often backs /tmp in
+    # containers, so extraction tests prefer tmpfs on Linux. Large inspection fixtures stay
+    # in the normal temporary directory.
     base = os.environ.get("PULP_SYSEX_TEST_DIR")
     if not base and sys.platform.startswith("linux") and os.path.isdir("/dev/shm"):
         base = "/dev/shm"
-    with tempfile.TemporaryDirectory(dir=base) as directory:
+    with tempfile.TemporaryDirectory() as directory, \
+            tempfile.TemporaryDirectory(dir=base) as extract_directory:
         path = Path(directory)
+        extract_path = Path(extract_directory)
         check(sys.argv[1], path)
         check_compare(sys.argv[1], path)
-        check_extract(sys.argv[1], path)
+        check_extract(sys.argv[1], extract_path)
         if sys.platform == "darwin":
-            check_parent_acl(sys.argv[1], path)
-            check_cleanup_failure(sys.argv[1], path)
+            check_parent_acl(sys.argv[1], extract_path)
+            check_cleanup_failure(sys.argv[1], extract_path)
             volume = os.environ.get("PULP_SYSEX_TEST_NOOWNERS_DIR")
             if volume:
                 check_refused_filesystem(
