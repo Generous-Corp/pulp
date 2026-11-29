@@ -223,7 +223,7 @@ class ClosureWalk(unittest.TestCase):
                 code = lcc.main(argv)
             return code, err.getvalue()
 
-    def test_missing_intermediate_record_is_inconclusive_not_a_pass(self) -> None:
+    def test_missing_namespaced_pulp_intermediate_record_is_inconclusive(self) -> None:
         records = {"pulp-root": ("pulp::mid", "pulp::mid")}
         code, _, err = self.run_check(records, ["pulp-root"], ["pulp-view*"])
         self.assertEqual(code, 2)
@@ -335,6 +335,30 @@ class ClosureWalk(unittest.TestCase):
             graph = lcc.Graph.from_codemodel(build, "truncated-record\n")
         self.assertTrue(graph.malformed)
 
+    def test_scoped_leaf_named_import_with_opaque_placeholder_is_inconclusive(self) -> None:
+        # skia::bridge is PR-controlled and directory scoped; the namespace does
+        # not make it a leaf, so its hidden closure must not pass.
+        text = graph_text({"pulp-root": ("skia::bridge", "", "", "skia::bridge"),
+                           "skia::bridge": ("", "")})
+        text = text.replace("skia::bridge\tSTATIC_LIBRARY",
+                            "skia::bridge\tIMPORTED_DIRECTORY_SCOPED", 1)
+        code, err = ClosureWalk.run_raw(self, text, ["pulp-root"])
+        self.assertEqual(code, 2)
+        self.assertIn("skia::bridge", err)
+
+    def test_explicit_external_ok_still_names_an_opaque_import(self) -> None:
+        text = graph_text({"pulp-root": ("skia::bridge", "", "", "skia::bridge"),
+                           "skia::bridge": ("", "")})
+        text = text.replace("skia::bridge\tSTATIC_LIBRARY",
+                            "skia::bridge\tIMPORTED_DIRECTORY_SCOPED", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "graph.tsv"
+            path.write_text(text, encoding="utf-8")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = lcc.main(["--graph", str(path), "--root", "pulp-root", "--forbid",
+                                 "pulp-view*", "--external-ok", "skia::bridge"])
+        self.assertEqual(code, 0)
+
     def test_malformed_allow_is_inconclusive(self) -> None:
         code, _, _ = self.run_check({"pulp-a": ("", "")}, ["pulp-a"], ["pulp-view*"],
                                     allow=["nonsense"])
@@ -393,6 +417,47 @@ class CodemodelWalk(unittest.TestCase):
                 lcc.find_paths(graph, "app", ["pulp-fmt-view"], allowed), [])
             self.assertEqual(
                 len(lcc.find_paths(graph, "app", ["pulp-fmt-view"], set())), 1)
+
+
+    def write_model_with_sources(self, root: Path, name: str, deps: list[str]) -> Path:
+        build = self.write_model(root, {n: [] for n in [name] + deps})
+        reply = build / ".cmake" / "api" / "v1" / "reply"
+        target = json.loads((reply / f"target-{name}.json").read_text())
+        target["sources"] = [{"path": "src/root.cpp"}]
+        (reply / f"target-{name}.json").write_text(json.dumps(target), encoding="utf-8")
+        return build
+
+    def test_native_forbidden_archive_survives_a_codemodel_source_edge(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\t/build/libpulp-canvas.a\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            self.assertEqual(len(lcc.find_paths(graph, "app", ["pulp-canvas"], set())), 1)
+
+    def test_clean_native_record_with_a_source_edge_passes(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\t/build/libthing.a\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, tsv)
+            self.assertEqual(len(lcc.find_paths(graph, "app", ["pulp-canvas"], set())), 0)
+
+    def test_native_opaque_placeholder_for_a_model_only_reference_stays_opaque(self) -> None:
+        tsv = ("app\tSTATIC_LIBRARY\thelper_import\t\t\thelper_import\n"
+               "helper_import\tIMPORTED_DIRECTORY_SCOPED\t\t\t\t\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, tsv)
+        self.assertIn("helper_import", graph.opaque)
+        self.assertIn("helper_import", graph.explicit)
+        unresolved: list[str] = []
+        lcc.find_paths(graph, "app", ["pulp-canvas"], set(), unresolved, [])
+        self.assertIn("helper_import", unresolved)
+
+    def test_native_malformed_record_stays_inconclusive_beside_a_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build = self.write_model_with_sources(Path(tmp) / "build", "app", [])
+            graph = lcc.Graph.from_codemodel(build, "app\tSTATIC_LIBRARY\n")
+        self.assertTrue(graph.malformed)
 
 
 if __name__ == "__main__":
