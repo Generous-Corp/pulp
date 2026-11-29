@@ -29,24 +29,37 @@ TAG = "v1.2.4"
 BRANCH = bump.branch_for(TAG)
 
 
-def pr(number: int, head: str, cross: bool = False) -> dict:
-    return {"number": number, "headRefName": head, "isCrossRepository": cross}
+BOT = "pulp-bot"
+
+
+def pr(number: int, head: str, cross: bool = False, author: str = BOT) -> dict:
+    return {"number": number, "headRefName": head, "isCrossRepository": cross, "author": author}
 
 
 class PlanTests(unittest.TestCase):
     def test_new_tag_with_nothing_open_creates(self) -> None:
-        self.assertEqual(bump.plan(TAG, [], []), {"action": "create", "supersede": [], "push": True})
+        self.assertEqual(bump.plan(TAG, [], [], bot=BOT), {"action": "create", "supersede": [], "push": True})
 
     def test_open_pr_for_the_tag_is_left_alone(self) -> None:
-        self.assertEqual(bump.plan(TAG, [pr(1, BRANCH)], [{"number": 1, "state": "OPEN"}])["action"], "skip-open")
+        self.assertEqual(bump.plan(TAG, [pr(1, BRANCH)], [pr(1, BRANCH)], bot=BOT)["action"], "skip-open")
 
     def test_closed_pr_for_the_tag_is_not_reopened(self) -> None:
-        self.assertEqual(bump.plan(TAG, [], [{"number": 1, "state": "CLOSED"}])["action"], "skip-decided")
+        self.assertEqual(bump.plan(TAG, [], [pr(1, BRANCH)], bot=BOT)["action"], "skip-decided")
 
     def test_older_bump_pr_is_superseded_but_unrelated_prs_are_not(self) -> None:
         open_prs = [pr(5, bump.branch_for("v1.2.3")), pr(6, "feature/x"),
                     pr(7, bump.BRANCH_PREFIX + "v1.0.0", cross=True)]
-        self.assertEqual(bump.plan(TAG, open_prs, []), {"action": "create", "supersede": [5], "push": True})
+        self.assertEqual(bump.plan(TAG, open_prs, [], bot=BOT), {"action": "create", "supersede": [5], "push": True})
+
+    def test_fork_or_foreign_pr_with_the_branch_name_does_not_suppress_a_bump(self) -> None:
+        for odd in (pr(1, BRANCH, cross=True), pr(1, BRANCH, author="someone-else")):
+            with self.subTest(odd=odd):
+                self.assertEqual(bump.plan(TAG, [odd], [odd], bot=BOT)["action"], "create")
+                self.assertEqual(bump.plan(TAG, [], [odd], bot=BOT)["action"], "create")
+
+    def test_foreign_bump_branch_prs_are_not_closed_as_superseded(self) -> None:
+        other = pr(9, bump.branch_for("v1.2.3"), author="someone-else")
+        self.assertEqual(bump.plan(TAG, [other], [], bot=BOT)["supersede"], [])
 
     def test_branch_name_rejects_non_tags(self) -> None:
         for bad in ("1.2.4", "v1.2", "v1.2.4; rm", "../x"):
@@ -76,16 +89,14 @@ class MainTests(unittest.TestCase):
                        "gpu_runtime_digest": "c" * 64}, "render_toolchain": {"lock_digest": "d" * 64}}
 
     def run_main(self, open_prs: list[dict], for_branch: list[dict], *, dry: bool = False,
-                 branch_exists: bool = False, remote_tag: str = TAG) -> tuple[list[tuple], int]:
+                 branch_exists: bool = False, matches: bool = True) -> tuple[list[tuple], int]:
         import json, os, tempfile
         calls: list[tuple] = []
+        self.envs: list = []
 
         def fake_run(*a, **k):
             calls.append(a)
-            if a[:2] == ("gh", "api") and "contents/pulp.lock" in a[-1]:
-                remote = json.loads(json.dumps(self.LOCK))
-                remote["vellum"]["tag"] = remote_tag
-                return json.dumps(remote)
+            self.envs.append(k.get("env"))
             return ""
 
         old = os.getcwd()
@@ -94,7 +105,8 @@ class MainTests(unittest.TestCase):
             os.chdir(d)
             try:
                 with unittest.mock.patch.object(bump, "open_pull_requests", lambda repo: open_prs), \
-                        unittest.mock.patch.object(bump, "gh_json", lambda *a: for_branch), \
+                        unittest.mock.patch.object(bump, "pull_requests_for_branch", lambda repo, branch: for_branch), \
+                        unittest.mock.patch.object(bump, "branch_matches", lambda repo, branch: matches), \
                         unittest.mock.patch.object(bump, "succeeds", lambda *a: branch_exists), \
                         unittest.mock.patch.object(bump, "bot_identity", lambda: ("pulp-bot", "7+pulp-bot@users.noreply.github.com")), \
                         unittest.mock.patch.object(bump, "run", fake_run), \
@@ -121,9 +133,33 @@ class MainTests(unittest.TestCase):
         self.assertIn("user.name=pulp-bot", commit)
         self.assertIn("Skill-Update: skip skill=packages", commit)
 
+    def test_the_token_never_appears_in_argv_only_in_the_push_environment(self) -> None:
+        calls, rc = self.run_main([], [])
+        self.assertEqual(rc, 0)
+        for call in calls:
+            self.assertNotIn("AUTHORIZATION", " ".join(call))
+            self.assertNotIn("extraheader", " ".join(call))
+        pushes = [i for i, c in enumerate(calls) if c[:2] == ("git", "push")]
+        self.assertEqual(len(pushes), 1)
+        self.assertIn("AUTHORIZATION: basic", self.envs[pushes[0]]["GIT_CONFIG_VALUE_0"])
+
+    def test_a_failed_push_does_not_print_the_token(self) -> None:
+        import base64, os, subprocess
+        token = "ghp_SECRETSECRET"
+        header = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        script = f"import sys; sys.stderr.write({header!r} + ' ' + {token!r}); sys.exit(1)"
+        with unittest.mock.patch.dict(os.environ, {"GH_TOKEN": token}):
+            with self.assertRaises(RuntimeError) as ctx:
+                bump.run(sys.executable, "-c", script,
+                         env={"GIT_CONFIG_VALUE_0": header})
+        text = str(ctx.exception)
+        self.assertNotIn(token, text)
+        self.assertNotIn(header, text)
+        self.assertNotIn(base64.b64encode(f"x-access-token:{token}".encode()).decode(), text)
+
     def test_open_or_decided_or_dry_run_make_no_changes(self) -> None:
         self.assertEqual(self.run_main([pr(1, BRANCH)], []), ([], 0))
-        self.assertEqual(self.run_main([], [{"number": 2, "state": "CLOSED"}]), ([], 0))
+        self.assertEqual(self.run_main([], [pr(2, BRANCH)]), ([], 0))
         self.assertEqual(self.run_main([], [], dry=True), ([], 0))
 
     def test_a_branch_left_by_a_failed_run_gets_its_pr_without_a_second_push(self) -> None:
@@ -133,16 +169,45 @@ class MainTests(unittest.TestCase):
         self.assertFalse([c for c in calls if c[0] == "git"], "no git write when the branch is already pushed")
 
     def test_an_existing_branch_that_pins_another_tag_is_left_alone(self) -> None:
-        calls, rc = self.run_main([], [], branch_exists=True, remote_tag="v0.0.1")
+        calls, rc = self.run_main([], [], branch_exists=True, matches=False)
         self.assertEqual(rc, 1)
         self.assertFalse([c for c in calls if c[:3] == ("gh", "pr", "create")])
 
 
 class PlanBranchTests(unittest.TestCase):
     def test_existing_branch_without_a_pr_is_not_pushed_again(self) -> None:
-        self.assertEqual(bump.plan(TAG, [], [], branch_exists=True),
+        self.assertEqual(bump.plan(TAG, [], [], branch_exists=True, bot=BOT),
                          {"action": "create", "supersede": [], "push": False})
-        self.assertTrue(bump.plan(TAG, [], [])["push"])
+        self.assertTrue(bump.plan(TAG, [], [], bot=BOT)["push"])
+
+    def test_an_existing_branch_is_adopted_only_when_it_is_the_verified_commit(self) -> None:
+        import os, tempfile
+        files = {p: f"content of {p}\n" for p in bump.FILES}
+        compare = {"ahead_by": 1, "files": [{"filename": p} for p in bump.FILES]}
+
+        def check(cmp: dict, remote: dict[str, str]) -> bool:
+            def fake(*a, **k):
+                if "compare" in a[-1]:
+                    return json.dumps(cmp)
+                path = a[-1].split("/contents/")[1].split("?")[0]
+                return remote[path]
+            old = os.getcwd()
+            with tempfile.TemporaryDirectory() as d:
+                for p, c in files.items():
+                    Path(d, p).parent.mkdir(parents=True, exist_ok=True)
+                    Path(d, p).write_text(c, encoding="utf-8")
+                os.chdir(d)
+                try:
+                    with unittest.mock.patch.object(bump, "run", fake):
+                        return bump.branch_matches("o/r", BRANCH)
+                finally:
+                    os.chdir(old)
+
+        self.assertTrue(check(compare, files))
+        self.assertFalse(check(compare, {**files, "pulp.lock": "other digests\n"}))
+        self.assertFalse(check({**compare, "ahead_by": 2}, files))
+        self.assertFalse(check({"ahead_by": 1, "files": compare["files"] + [{"filename": "x.sh"}]}, files))
+        self.assertFalse(check({"ahead_by": 1, "files": [{"filename": "evil.py"}]}, files))
 
     def test_open_prs_beyond_one_page_are_all_read(self) -> None:
         pages = "\n".join(

@@ -5,7 +5,12 @@ Run by .github/workflows/vellum-pin-bump.yml after tools/deps/pulp_lock_update.p
 has rewritten the working tree. It never rewrites history and never merges:
 
 * one branch per tag, ``bot/vellum-pin-<tag>``, created once;
-* a pull request that is already open for that tag is left alone;
+* a pull request that is already open for that tag is left alone (only a pull
+  request from this repository and authored by the bot's own account counts: a
+  fork PR with the same branch name must not suppress a bump);
+* a branch that already exists is adopted only if it is exactly one commit that
+  changes only the four bump files, with the same contents the updater just
+  verified; anything else is left for a human;
 * a pull request for that tag that was closed or merged is not reopened, so
   closing a bump PR means "skip this release";
 * any other open bump PR is superseded: it is closed with a comment once the
@@ -38,20 +43,26 @@ def branch_for(tag: str) -> str:
     return BRANCH_PREFIX + tag
 
 
-def plan(tag: str, open_prs: list[dict], prs_for_branch: list[dict], branch_exists: bool = False) -> dict:
+def counts(pr: dict, bot: str) -> bool:
+    """A PR counts only if it comes from this repository and the bot opened it."""
+    return not pr.get("isCrossRepository") and pr.get("author") == bot
+
+
+def plan(tag: str, open_prs: list[dict], prs_for_branch: list[dict], branch_exists: bool = False,
+         *, bot: str) -> dict:
     """What to do: skip (already open or deliberately closed) or create, closing superseded PRs.
 
     A branch that exists with no pull request is a half-finished earlier run (the
-    push landed, opening the PR failed): the PR is opened from it rather than the
-    branch being created again.
+    push landed, opening the PR failed): the PR is opened from it only after
+    ``branch_matches`` has shown it holds exactly the verified change.
     """
     branch = branch_for(tag)
-    if any(pr["headRefName"] == branch for pr in open_prs):
+    if any(pr["headRefName"] == branch and counts(pr, bot) for pr in open_prs):
         return {"action": "skip-open", "supersede": [], "push": False}
-    if prs_for_branch:
+    if any(counts(pr, bot) for pr in prs_for_branch):
         return {"action": "skip-decided", "supersede": [], "push": False}
     superseded = [pr["number"] for pr in open_prs
-                  if pr["headRefName"].startswith(BRANCH_PREFIX) and not pr.get("isCrossRepository")]
+                  if pr["headRefName"].startswith(BRANCH_PREFIX) and counts(pr, bot)]
     return {"action": "create", "supersede": superseded, "push": not branch_exists}
 
 
@@ -64,19 +75,27 @@ def body(tag: str, lock: dict) -> str:
         f"- sdk_digest `{v['sdk_digest']}`\n"
         f"- gpu_runtime_digest `{v['gpu_runtime_digest']}`\n"
         f"- renderer lock digest `{lock['render_toolchain']['lock_digest']}`\n\n"
-        "The release's published SHA256SUMS was required and both archives were "
-        "downloaded and hashed against it (`tools/deps/pulp_lock_update.py`); the "
-        "strict dependency audit agrees with the new pin. Nothing else changed.\n\n"
+        "Both archives were downloaded and hashed, and the hashes match the SHA256SUMS "
+        "published in the same release (`tools/deps/pulp_lock_update.py`); the strict "
+        "dependency audit agrees with the new pin. That is a same-origin checksum, not "
+        "proof of authenticity: the release's immutable flag, per-asset API digests and "
+        "attestation are not checked, so review the release itself before approving.\n\n"
         "`chore(deps)` is not a `fix` or `feat`, so this does not release Pulp by itself; "
         "the new pin ships with the next release.\n\n"
         "Close this PR to skip this release; the next Vellum release opens a new one.\n"
     )
 
 
-def run(*args: str, check: bool = True) -> str:
-    result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=False)
+def run(*args: str, check: bool = True, env: dict[str, str] | None = None) -> str:
+    """Run a command. Secrets travel in ``env``, never argv, and never reach an error."""
+    result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=False,
+                            env={**os.environ, **env} if env else None)
     if check and result.returncode != 0:
-        raise RuntimeError(f"{' '.join(args[:3])} failed: {result.stderr.strip()}")
+        stderr = result.stderr.strip()
+        for secret in [*(env or {}).values(), os.environ.get("GH_TOKEN", "")]:
+            if secret:
+                stderr = stderr.replace(secret, "***")
+        raise RuntimeError(f"{' '.join(args[:2])} failed: {stderr}")
     return result.stdout if result.returncode == 0 else ""
 
 
@@ -84,15 +103,36 @@ def succeeds(*args: str) -> bool:
     return subprocess.run(args, capture_output=True, check=False).returncode == 0
 
 
-def gh_json(*args: str) -> list[dict]:
-    return json.loads(run("gh", *args) or "[]")
+PR_FIELDS = ('{number, state, headRefName: .head.ref, author: .user.login, '
+             'isCrossRepository: (.head.repo.full_name != .base.repo.full_name)}')
+
+
+def pull_requests_for_branch(repo: str, branch: str) -> list[dict]:
+    """Every PR, open or not, whose head is this branch of this repository."""
+    owner = repo.split("/")[0]
+    out = run("gh", "api", "--paginate", f"repos/{repo}/pulls?state=all&head={owner}:{branch}&per_page=100",
+              "--jq", ".[] | " + PR_FIELDS)
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def branch_matches(repo: str, branch: str) -> bool:
+    """True only if the branch is one commit on main touching only FILES, with the working-tree bytes."""
+    cmp = json.loads(run("gh", "api", f"repos/{repo}/compare/main...{branch}") or "{}")
+    names = [f.get("filename") for f in cmp.get("files", [])]
+    if cmp.get("ahead_by") != 1 or not names or len(names) > len(FILES) or not set(names) <= set(FILES):
+        return False
+    for path in FILES:
+        remote = run("gh", "api", "-H", "Accept: application/vnd.github.raw",
+                     f"repos/{repo}/contents/{path}?ref={branch}", check=False)
+        if remote != Path(path).read_text(encoding="utf-8"):
+            return False
+    return True
 
 
 def open_pull_requests(repo: str) -> list[dict]:
     """Every open PR, all pages (a bare `gh pr list` stops at its --limit)."""
     out = run("gh", "api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100", "--jq",
-              '.[] | {number, headRefName: .head.ref, '
-              'isCrossRepository: (.head.repo.full_name != .base.repo.full_name)}')
+              ".[] | " + PR_FIELDS)
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
@@ -112,37 +152,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     branch = branch_for(args.tag)
+    name, email = bot_identity()
     open_prs = open_pull_requests(args.repo)
-    for_branch = gh_json("pr", "list", "--repo", args.repo, "--state", "all", "--head", branch,
-                         "--json", "number,state")
+    for_branch = pull_requests_for_branch(args.repo, branch)
     exists = succeeds("gh", "api", f"repos/{args.repo}/git/ref/heads/{branch}")
-    decision = plan(args.tag, open_prs, for_branch, exists)
+    decision = plan(args.tag, open_prs, for_branch, exists, bot=name)
     print(f"vellum pin bump {args.tag}: {decision['action']}" + (" (branch exists)" if exists else ""))
     if decision["action"] != "create" or args.dry_run:
         return 0
     title = f"chore(deps): pin Vellum {args.tag}"
+    lock = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))
+    if lock["vellum"]["tag"] != args.tag:
+        print(f"working tree pins {lock['vellum']['tag']}, not {args.tag}; run the updater first", file=sys.stderr)
+        return 1
     if decision["push"]:
-        lock = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))
-        if lock["vellum"]["tag"] != args.tag:
-            print(f"working tree pins {lock['vellum']['tag']}, not {args.tag}; run the updater first", file=sys.stderr)
-            return 1
-        name, email = bot_identity()
         run("git", "switch", "-c", branch)
         run("git", "add", "--", *FILES)
         run("git", "-c", f"user.name={name}", "-c", f"user.email={email}",
             "commit", "-m", f"{title}\n\n{TRAILERS}\n")
         header = "AUTHORIZATION: basic " + base64.b64encode(
             f"x-access-token:{os.environ['GH_TOKEN']}".encode()).decode()
-        run("git", "-c", f"http.https://github.com/.extraheader={header}",
-            "push", f"https://github.com/{args.repo}.git", f"{branch}:{branch}")
-    else:
-        # Reuse the earlier push only if it really pins this tag.
-        raw = run("gh", "api", "-H", "Accept: application/vnd.github.raw",
-                  f"repos/{args.repo}/contents/pulp.lock?ref={branch}")
-        lock = json.loads(raw or "{}")
-        if lock.get("vellum", {}).get("tag") != args.tag:
-            print(f"{branch} exists but does not pin {args.tag}; leaving it for a human", file=sys.stderr)
-            return 1
+        run("git", "push", f"https://github.com/{args.repo}.git", f"{branch}:{branch}",
+            env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                 "GIT_CONFIG_VALUE_0": header})
+    elif not branch_matches(args.repo, branch):
+        print(f"{branch} exists but is not exactly the verified bump commit; leaving it for a human",
+              file=sys.stderr)
+        return 1
     created = run("gh", "pr", "create", "--repo", args.repo, "--base", "main", "--head", branch,
                   "--title", title, "--body", body(args.tag, lock)).strip()
     for number in decision["supersede"]:

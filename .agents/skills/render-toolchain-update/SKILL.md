@@ -649,7 +649,10 @@ downloads the SDK and gpu-runtime archives into a temporary directory and hashes
 them (never extracting), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
 `SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. Only after every check passes does it
+neither has it, or both disagree, it refuses. This is a same-origin integrity check (the archives match the
+checksums published in the same release), not proof of authenticity: it does not
+check the release's immutable flag, per-asset API digests or attestation, so the
+reviewer of the bump PR is the second check. Only after every check passes does it
 write `pulp.lock` and the mirrors the strict audit requires to agree with it (the
 `vellum-gpu-runtime` and `vellum-sdk` entries and the Skia
 `vellum_renderer_drift_check.commit` in `tools/deps/manifest.json`,
