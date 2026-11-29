@@ -217,6 +217,12 @@ class GateFixtureTestCase(unittest.TestCase):
     """
 
     def setUp(self) -> None:
+        # gates.sh exports the derived PR title for its own checks; a fixture
+        # that expects no title must not inherit it. Tests that need a title
+        # set it explicitly in the env they pass to the subprocess.
+        saved = os.environ.pop("GITHUB_PR_TITLE", None)
+        if saved is not None:
+            self.addCleanup(os.environ.__setitem__, "GITHUB_PR_TITLE", saved)
         self.tmp = Path(tempfile.mkdtemp(prefix="pulp-gate-"))
         self.f = Fixture(self.tmp)
         self.f.init()

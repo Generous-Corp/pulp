@@ -12,8 +12,10 @@
 #   install-rules  A static read of PulpInstallRules.cmake: every install of a
 #           path under a skipped directory is gated on the mode, and the target
 #           and header drops are wired in.
-#   cli-force-load  pulp-cli's force-load of Pulp's UI archives (macOS): still
-#           applied with the mode off, refused with it on.
+#   cli-force-load  pulp-cli's force-load of Pulp's UI archives (macOS): applied
+#           with the mode off. With it on, only the archives that stay Pulp's own
+#           are force-loaded and the UI names (Vellum's shared libraries) are not;
+#           a Pulp UI archive still defined under the mode is refused.
 #   real    The Pulp source tree configured twice against an installed Vellum
 #           SDK (-DVELLUM_DIR=<dir with VellumConfig.cmake>), tests and
 #           examples off. With the option off it configures and generates with
@@ -116,6 +118,64 @@ if(SCENARIO STREQUAL "guards")
     endif()
     _expect("${_text}" "pulp::render resolves to 'pulp-render'" "the lower-case alias refusal")
 
+    # The scan sees a plain (un-namespaced) link to a name the mode leaves out:
+    # pulp-render as well as pulp-canvas, but not the Vellum-backed pulp::render.
+    set(_raw_probe "add_library(raw_probe INTERFACE)\ntarget_link_libraries(raw_probe INTERFACE")
+    _fixture(raw-render "${_vellum}${_in_tree}${_raw_probe} pulp-render)\n${_define}" _rc _text)
+    _expect("${_text}" "unported raw_probe -> pulp-render" "the raw pulp-render link in the scan")
+    _fixture(raw-canvas "${_vellum}${_in_tree}${_raw_probe} pulp-canvas)\n${_define}" _rc _text)
+    _expect("${_text}" "unported raw_probe -> pulp-canvas" "the raw pulp-canvas link in the scan (control)")
+    _fixture(named-render "${_vellum}${_in_tree}${_raw_probe} pulp::render)\n${_define}" _rc _text)
+    _reject("${_text}" "unported raw_probe" "the Vellum-backed pulp::render flagged")
+    # A skipped target outside the name families the pattern covers is still seen.
+    _fixture(raw-standalone-native "${_vellum}${_in_tree}${_raw_probe} pulp-standalone-native)\n${_define}" _rc _text)
+    _expect("${_text}" "unported raw_probe -> pulp-standalone-native" "a raw link to pulp-standalone-native")
+    _fixture(ns-standalone-native "${_vellum}${_in_tree}${_raw_probe} Pulp::standalone-native)\n${_define}" _rc _text)
+    _expect("${_text}" "unported raw_probe -> Pulp::standalone-native" "a namespaced link to the same target")
+
+    # With the GPU on, an unported consumer refuses the configure; with none
+    # left it configures. GPU off reports the same consumer without refusing.
+    set(_gpu_on "set(PULP_ENABLE_GPU ON)\n")
+    _fixture(gpu-on-unported "${_gpu_on}${_vellum}${_in_tree}${_raw_probe} pulp-canvas)\n${_define}" _rc _text)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "guards: GPU on configured with an unported consumer:\n${_text}")
+    endif()
+    _expect("${_text}" "needs PULP_ENABLE_GPU=OFF while consumers still" "the GPU-on refusal")
+    _expect("${_text}" "\n +raw_probe -> pulp-canvas\n" "the refusal naming the consumer")
+    _fixture(gpu-on-ported "${_gpu_on}${_vellum}${_in_tree}${_raw_probe} pulp::render)\n${_define}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "guards: GPU on refused with nothing unported:\n${_text}")
+    endif()
+    _reject("${_text}" "needs PULP_ENABLE_GPU=OFF" "the GPU-on refusal with nothing unported")
+    _fixture(gpu-off-unported "set(PULP_ENABLE_GPU OFF)\n${_vellum}${_in_tree}${_raw_probe} pulp-canvas)\n${_define}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "guards: GPU off refused an unported consumer:\n${_text}")
+    endif()
+    _expect("${_text}" "unported raw_probe -> pulp-canvas" "the GPU-off scan of the same consumer")
+
+    # A target on the unbuilt list leaves `all` and is named in one warning; a
+    # target that is not listed stays in `all`.
+    set(_unbuilt_probe
+        "add_custom_target(listed_probe ALL)\nadd_custom_target(unlisted_probe ALL)\nadd_custom_target(follower_probe ALL)\nadd_dependencies(follower_probe listed_probe)\n"
+        "set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS \"listed_probe|stand-in\")\n")
+    set(_read_back
+        "function(_read_back)\n"
+        "  get_target_property(_l listed_probe EXCLUDE_FROM_ALL)\n"
+        "  get_target_property(_u unlisted_probe EXCLUDE_FROM_ALL)\n"
+        "  get_target_property(_f follower_probe EXCLUDE_FROM_ALL)\n"
+        "  message(STATUS \"exclude listed=\${_l} unlisted=\${_u} follower=\${_f}\")\n"
+        "endfunction()\n"
+        "cmake_language(DEFER CALL _read_back)\n")
+    string(JOIN "" _unbuilt_probe ${_unbuilt_probe})
+    string(JOIN "" _read_back ${_read_back})
+    _fixture(unbuilt-out-of-all "${_vellum}${_in_tree}${_unbuilt_probe}${_define}${_read_back}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "guards: the unbuilt stand-in did not configure:\n${_text}")
+    endif()
+    _expect("${_text}" "exclude listed=TRUE unlisted=(FALSE|NOTFOUND|_u-NOTFOUND) follower=TRUE" "the listed target and its dependent out of all")
+    _expect("${_text}" "CMake Warning at [^\n]*PulpVellumUiInTree.cmake[^\n]*\n *PULP_UI_FROM_VELLUM_IN_TREE: 1 targets stay defined" "the warning naming the unbuilt targets")
+    _expect("${_text}" "listed_probe" "the unbuilt target named")
+
     string(REPLACE "add_library(pulp-editor-bridge INTERFACE)\n" "" _no_bridge "${_in_tree}")
     _fixture(no-bridge "${_vellum}${_no_bridge}${_define}" _rc _text)
     if(_rc EQUAL 0)
@@ -193,20 +253,169 @@ elseif(SCENARIO STREQUAL "install-rules")
     endforeach()
     message(STATUS "install-rules: ok")
 
+elseif(SCENARIO STREQUAL "test-guards")
+    # The GPU test manifests and the probe tools are configured with the tests
+    # on, which the `real` scenario cannot do (the plug-in and script fixtures
+    # belong to later rows). So this reads them: each registration that needs
+    # the 2D renderer, or the probes that link it beside Pulp's own device layer,
+    # must sit inside a guard that the mode switches off. Each check is run on
+    # the file as it is and on a copy with its guard removed, which must fail.
+    # Lists the statements matching `line_pattern` that are not inside the
+    # taken branch of an if() whose condition matches `guard_pattern`. A
+    # statement continued over several lines is joined first, so a condition or
+    # link split across lines is read whole. A statement in an else() or
+    # elseif() branch is not guarded by its if().
+    function(_unguarded text line_pattern guard_pattern out)
+        string(REPLACE ";" "<semicolon>" _text "${text}")
+        string(REPLACE "\n" ";" _lines "${_text}")
+        set(_stack "")
+        set(_bad "")
+        set(_statement "")
+        set(_depth 0)
+        foreach(_line IN LISTS _lines)
+            string(REGEX REPLACE "#.*$" "" _code "${_line}")
+            string(STRIP "${_code}" _code)
+            if(_code STREQUAL "")
+                continue()
+            endif()
+            string(APPEND _statement " ${_code}")
+            # Parentheses inside quoted strings do not open or close anything.
+            string(REGEX REPLACE "\"([^\"\\\\]|\\\\.)*\"" "\"\"" _bare "${_code}")
+            string(REGEX MATCHALL "\\(" _opens "${_bare}")
+            string(REGEX MATCHALL "\\)" _closes "${_bare}")
+            list(LENGTH _opens _o)
+            list(LENGTH _closes _c)
+            math(EXPR _depth "${_depth} + ${_o} - ${_c}")
+            if(_depth GREATER 0)
+                continue()
+            endif()
+            string(STRIP "${_statement}" _code)
+            set(_statement "")
+            set(_depth 0)
+            if(_code MATCHES "^(if|foreach|function|block)\\(")
+                list(APPEND _stack "${_code}")
+            elseif(_code MATCHES "^(else|elseif)\\(")
+                list(POP_BACK _stack)
+                list(APPEND _stack "<else-branch>")
+            elseif(_code MATCHES "^(endif|endforeach|endfunction|endblock)\\(")
+                list(POP_BACK _stack)
+            endif()
+            if(_code MATCHES "${line_pattern}")
+                set(_ok FALSE)
+                foreach(_open IN LISTS _stack)
+                    if(_open MATCHES "^if\\(" AND _open MATCHES "${guard_pattern}")
+                        set(_ok TRUE)
+                    endif()
+                endforeach()
+                if(NOT _ok)
+                    list(APPEND _bad "${_code}")
+                endif()
+            endif()
+        endforeach()
+        set(${out} "${_bad}" PARENT_SCOPE)
+    endfunction()
+    # The parser's own control: a registration in the else() branch of a mode
+    # guard, or in a multi-line if() that names the guard on its second line.
+    set(_parser_cases
+        "if(NOT PULP_UI_FROM_VELLUM_IN_TREE)\nelse()\n  add_executable(x a.cpp)\nendif()\n|1"
+        "if(NOT PULP_UI_FROM_VELLUM_IN_TREE)\n  add_executable(x a.cpp)\nelse()\nendif()\n|0"
+        "if(A AND\n    NOT PULP_UI_FROM_VELLUM_IN_TREE)\n  target_link_libraries(x PRIVATE\n    y)\nendif()\n|0")
+    foreach(_case IN LISTS _parser_cases)
+        string(REGEX REPLACE "\\|[01]$" "" _ptext "${_case}")
+        string(REGEX REPLACE "^.*\\|" "" _pexpect "${_case}")
+        _unguarded("${_ptext}" "^(add_executable|target_link_libraries)\\(x" "NOT PULP_UI_FROM_VELLUM_IN_TREE" _pbad)
+        if((_pexpect AND NOT _pbad) OR (NOT _pexpect AND _pbad))
+            message(FATAL_ERROR "test-guards: the guard parser misread:\n${_ptext}")
+        endif()
+    endforeach()
+    set(_mode_guard "NOT PULP_UI_FROM_VELLUM_IN_TREE")
+    # file | registration that needs pulp-render or the probes | guard that must enclose it
+    set(_probe_guard "_pulp_gpu_probe_native")
+    set(_cases
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-skia-surface-readback-macos |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-surface-swapchain-macos |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-plugin-view-resize-macos |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-skia-surface |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-text-raster-policy |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-headless-surface |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|pulp_add_test_suite\\(pulp-test-gpu-capabilities |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-pass |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-runtime-effect-names-gpu |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|target_link_libraries\\(pulp-test-native-metal-audio-comparator PRIVATE pulp::render|${_mode_guard}"
+        "test/cmake/render_gpu_tests.cmake|include.*renderer3d_core_tests|${_mode_guard}"
+        "test/cmake/render_gpu_tests.cmake|include.*renderer3d_probe_tests|${_mode_guard}"
+        "test/cmake/gpu_health_tests.cmake|add_test\\(NAME gpu-dpr-calibration-failure-proof|${_mode_guard}"
+        "tools/cli/gpu_health/CMakeLists.txt|add_library\\(pulp-tool-gpu-health-probes|${_mode_guard}"
+        "tools/cli/gpu_health/CMakeLists.txt|add_executable\\(pulp-test-gpu-health-provider|${_mode_guard}"
+        "tools/cli/gpu_probe/CMakeLists.txt|add_library\\(pulp-tool-gpu-probe-recipes|${_probe_guard}"
+        "tools/cli/gpu_probe/CMakeLists.txt|add_library\\(pulp-tool-gpu-dpr-measurement|${_probe_guard}"
+        "tools/cli/gpu_probe/CMakeLists.txt|add_executable\\(pulp-gpu-probe-stft-native-acceptance|${_probe_guard}"
+        "tools/cli/gpu_probe/CMakeLists.txt|add_executable\\(pulp-test-gpu-probe-native-recipes|${_probe_guard}"
+        "tools/cli/gpu_probe/CMakeLists.txt|add_executable\\(pulp-test-gpu-dpr-native-measurement|${_probe_guard}")
+    foreach(_case IN LISTS _cases)
+        string(REPLACE "|" ";" _parts "${_case}")
+        list(GET _parts 0 _file)
+        list(GET _parts 1 _line_pattern)
+        list(GET _parts 2 _guard)
+        file(READ "${PULP_SOURCE_DIR}/${_file}" _text)
+        _unguarded("${_text}" "${_line_pattern}" "${_guard}" _bad)
+        if(_bad)
+            message(FATAL_ERROR "test-guards: ${_file}: not inside '${_guard}': ${_bad}")
+        endif()
+        # Control: the same text with the guard spelled out of existence.
+        string(REPLACE "${_guard}" "TRUE" _mutated "${_text}")
+        string(REPLACE "NOT PULP_UI_FROM_VELLUM_IN_TREE" "TRUE" _mutated "${_mutated}")
+        string(REPLACE "TARGET pulp-render" "TRUE" _mutated "${_mutated}")
+        _unguarded("${_mutated}" "${_line_pattern}" "${_guard}" _mutated_bad)
+        if(NOT _mutated_bad)
+            message(FATAL_ERROR "test-guards: ${_file}: the check did not see '${_line_pattern}' without its guard")
+        endif()
+    endforeach()
+    list(LENGTH _cases _count)
+    # The device and compute suites in the same files stay in the mode: each
+    # must sit outside the mode guard. The control wraps the file in the guard
+    # and must see the registration as guarded.
+    set(_kept
+        "test/cmake/render_gpu_tests.cmake|include.*render_gpu_surface_tests"
+        "test/cmake/render_gpu_device_closure_tests.cmake|add_test\\(NAME gpu-device-link-closure "
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-surface "
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-compute "
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-native-metal-compute "
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-gpu-roofline-harness ")
+    foreach(_case IN LISTS _kept)
+        string(REPLACE "|" ";" _parts "${_case}")
+        list(GET _parts 0 _file)
+        list(GET _parts 1 _line_pattern)
+        file(READ "${PULP_SOURCE_DIR}/${_file}" _text)
+        # _unguarded lists matching lines with no enclosing mode guard, so a kept
+        # registration must be listed.
+        _unguarded("${_text}" "${_line_pattern}" "${_mode_guard}" _free)
+        if(NOT _free)
+            message(FATAL_ERROR "test-guards: ${_file}: '${_line_pattern}' is missing or inside '${_mode_guard}'")
+        endif()
+        _unguarded("if(${_mode_guard})\n${_text}\nendif()" "${_line_pattern}" "${_mode_guard}" _wrapped)
+        if(_wrapped)
+            message(FATAL_ERROR "test-guards: ${_file}: the check did not see '${_line_pattern}' inside a wrapping guard")
+        endif()
+    endforeach()
+    list(LENGTH _kept _kept_count)
+    message(STATUS "test-guards: ${_count} registrations guarded and ${_kept_count} kept, each check fails without its guard")
+
 elseif(SCENARIO STREQUAL "cli-force-load")
     # pulp-cli force-loads Pulp's own UI archives on macOS. With the mode off it
-    # still does; with it on it must refuse rather than silently drop them.
+    # still does; with it on, the names Vellum serves are shared libraries and are
+    # not force-loaded, and a Pulp UI archive still defined is refused.
     if(NOT CMAKE_HOST_APPLE)
         message(STATUS "SKIP: the CLI force-load is macOS only")
         return()
     endif()
-    function(_cli_fixture name mode out_rc out_text)
+    function(_cli_fixture name mode archives out_rc out_text)
         set(_dir "${FIXTURE_DIR}/${name}")
         file(REMOVE_RECURSE "${_dir}")
         file(WRITE "${_dir}/main.c" "int main(void) { return 0; }\n")
         set(_body "cmake_minimum_required(VERSION 3.25)\nproject(cli_force_load LANGUAGES C)\n")
         string(APPEND _body "set(PULP_UI_FROM_VELLUM_IN_TREE ${mode})\n")
-        foreach(_archive IN ITEMS pulp-view-core pulp-design-import pulp-view-script pulp-canvas pulp-runtime pulp-inspect-protocol)
+        foreach(_archive IN LISTS archives)
             string(APPEND _body
                 "add_library(${_archive} STATIC IMPORTED)\n"
                 "set_target_properties(${_archive} PROPERTIES IMPORTED_LOCATION \"\${CMAKE_CURRENT_SOURCE_DIR}/lib${_archive}.a\")\n")
@@ -224,19 +433,36 @@ elseif(SCENARIO STREQUAL "cli-force-load")
         set(${out_text} "${_out}${_err}" PARENT_SCOPE)
     endfunction()
 
-    _cli_fixture(cli-off OFF _rc _text)
+    set(_ui_archives pulp-view-core pulp-design-import pulp-view-script pulp-canvas)
+    set(_own_archives pulp-runtime pulp-inspect-protocol)
+
+    _cli_fixture(cli-off OFF "${_ui_archives};${_own_archives}" _rc _text)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "cli-force-load: the mode-off control did not configure:\n${_text}")
     endif()
-    foreach(_archive IN ITEMS pulp-view-core pulp-design-import pulp-view-script pulp-canvas)
+    foreach(_archive IN LISTS _ui_archives)
         _expect("${_text}" "-Wl,-force_load,\\$<TARGET_FILE:${_archive}>" "${_archive} force-loaded with the mode off")
     endforeach()
 
-    _cli_fixture(cli-on ON _rc _text)
-    if(_rc EQUAL 0)
-        message(FATAL_ERROR "cli-force-load: configured with the mode on, dropping the UI archives:\n${_text}")
+    # The mode serves the UI names from shared libraries, so only the archives
+    # that stay Pulp's own are loaded whole.
+    _cli_fixture(cli-on ON "${_own_archives}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "cli-force-load: the mode-on CLI did not configure:\n${_text}")
     endif()
-    _expect("${_text}" "force-loads Pulp's own UI archives" "the CLI refusal")
+    foreach(_archive IN LISTS _own_archives)
+        _expect("${_text}" "-Wl,-force_load,\\$<TARGET_FILE:${_archive}>" "${_archive} force-loaded with the mode on")
+    endforeach()
+    foreach(_archive IN LISTS _ui_archives)
+        _reject("${_text}" "force_load,[^;]*${_archive}" "${_archive} force-loaded with the mode on")
+    endforeach()
+
+    # A Pulp UI archive that is still defined means the mode was not applied.
+    _cli_fixture(cli-on-archives ON "${_ui_archives};${_own_archives}" _rc _text)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "cli-force-load: configured with the mode on and Pulp's UI archives defined:\n${_text}")
+    endif()
+    _expect("${_text}" "must not link[ \n]+Pulp's own UI[ \n]+archives" "the CLI refusal")
     message(STATUS "cli-force-load: ok")
 
 elseif(SCENARIO STREQUAL "real")
@@ -269,14 +495,16 @@ elseif(SCENARIO STREQUAL "real")
         set(_generator -G Ninja)
     endif()
     set(_common ${_generator} -DCMAKE_BUILD_TYPE=Release
-        -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=OFF
+        -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=OFF
         -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
         -DVellum_DIR=${VELLUM_DIR})
 
-    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-off" "${FIXTURE_DIR}/real-on")
+    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-off" "${FIXTURE_DIR}/real-on"
+        "${FIXTURE_DIR}/real-on-nogpu")
     # Control: the same profile with the option off is today's build.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-            -B "${FIXTURE_DIR}/real-off" ${_common} -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
+            -B "${FIXTURE_DIR}/real-off" ${_common} -DPULP_ENABLE_GPU=ON
+            -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "real: the option-off control did not configure:\n${_out}${_err}")
@@ -287,10 +515,176 @@ elseif(SCENARIO STREQUAL "real")
     endif()
     message(STATUS "real: option off configured core/view as before")
 
+    # Two option-on profiles. GPU off is the one that generates while consumers
+    # are unported: its CMake errors must all be ones the scan explains. GPU on
+    # keeps Pulp's device layer and leaves only the 2D renderer to Vellum; it is
+    # refused while any consumer is unported and must generate once none is.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-            -B "${FIXTURE_DIR}/real-on" ${_common} -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+            -B "${FIXTURE_DIR}/real-on-nogpu" ${_common} -DPULP_ENABLE_GPU=OFF
+            -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+        RESULT_VARIABLE _nogpu_rc OUTPUT_VARIABLE _nogpu_out ERROR_VARIABLE _nogpu_err)
+    set(_nogpu_text "${_nogpu_out}${_nogpu_err}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
+            -B "${FIXTURE_DIR}/real-on" ${_common} -DPULP_ENABLE_GPU=ON
+            -DPULP_UI_FROM_VELLUM_IN_TREE=ON
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(_text "${_out}${_err}")
+
+    # The module's scan is the list of record. It reads every target's link,
+    # include and definition properties, so it sees plain names (which CMake
+    # links as -l<name> without an error) and every missing name of a target,
+    # not only the first one CMake reports. Both profiles must report the same.
+    function(_scan_of text out)
+        string(REGEX MATCHALL "Pulp UI from Vellum \\(in tree\\): unported [^\n]+" _lines "${text}")
+        set(_entries "")
+        foreach(_line IN LISTS _lines)
+            string(REGEX REPLACE "^.*unported " "" _entry "${_line}")
+            list(APPEND _entries "${_entry}")
+        endforeach()
+        set(${out} "${_entries}" PARENT_SCOPE)
+    endfunction()
+    _scan_of("${_nogpu_text}" _found)
+    _scan_of("${_text}" _gpu_found)
+    if(NOT "${_found}" STREQUAL "${_gpu_found}")
+        message(FATAL_ERROR "real: the GPU-off and GPU-on configures report different consumers:\n"
+            "off: ${_found}\non: ${_gpu_found}")
+    endif()
+    foreach(_entry IN LISTS _found)
+        if(NOT _entry IN_LIST _unported)
+            message(FATAL_ERROR "real: a new consumer links a target this mode leaves out: ${_entry}\n${_nogpu_text}")
+        endif()
+    endforeach()
+    foreach(_entry IN LISTS _unported)
+        if(NOT _entry IN_LIST _found)
+            message(FATAL_ERROR "real: '${_entry}' no longer fails; remove it from the list in this test")
+        endif()
+    endforeach()
+
+    # GPU off: every CMake error is a link to, or a generator expression naming,
+    # a target the scan reported, and it fails exactly when something is listed.
+    string(REGEX MATCHALL "Target \"[^\"]+\" links to:[ \n]+[^ \n]+" _links "${_nogpu_text}")
+    string(REGEX MATCHALL "Error evaluating generator expression:[ \n]+[^\n]+[ \n]+Target \"[^\"]+\" not found" _genex "${_nogpu_text}")
+    string(REGEX MATCHALL "CMake Error at [^\n]+" _errors "${_nogpu_text}")
+    list(LENGTH _errors _error_count)
+    list(LENGTH _links _link_count)
+    list(LENGTH _genex _genex_count)
+    math(EXPR _explained "${_link_count} + ${_genex_count}")
+    if(NOT _error_count EQUAL _explained)
+        message(FATAL_ERROR "real: GPU off: errors other than unported consumers:\n${_nogpu_text}")
+    endif()
+    foreach(_link IN LISTS _links)
+        string(REGEX REPLACE "Target \"([^\"]+)\" links to:[ \n]+([^ \n]+)" "\\1 -> \\2" _entry "${_link}")
+        if(NOT _entry IN_LIST _found)
+            message(FATAL_ERROR "real: CMake reports '${_entry}', which the scan missed:\n${_nogpu_text}")
+        endif()
+    endforeach()
+    foreach(_expr IN LISTS _genex)
+        string(REGEX REPLACE ".*Target \"([^\"]+)\" not found" "\\1" _name "${_expr}")
+        if(NOT _found MATCHES "-> ${_name}(;|$)")
+            message(FATAL_ERROR "real: a generator expression names ${_name}, which the scan missed:\n${_nogpu_text}")
+        endif()
+    endforeach()
+    if(_unported AND _nogpu_rc EQUAL 0)
+        message(FATAL_ERROR "real: GPU off generated although consumers are listed as unported")
+    elseif(NOT _unported AND NOT _nogpu_rc EQUAL 0)
+        message(FATAL_ERROR "real: GPU off failed with no consumer left to port:\n${_nogpu_text}")
+    endif()
+
+    # GPU on: refused while anything is unported, with that refusal as its only
+    # error; generated once nothing is.
+    string(REGEX MATCHALL "CMake Error at [^\n]+" _gpu_errors "${_text}")
+    list(LENGTH _gpu_errors _gpu_error_count)
+    if(_unported)
+        if(_rc EQUAL 0)
+            message(FATAL_ERROR "real: GPU on configured although consumers are unported")
+        endif()
+        _expect("${_text}" "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_GPU=OFF while consumers still"
+            "the GPU-on refusal while consumers are unported")
+        if(NOT _gpu_error_count EQUAL 1)
+            message(FATAL_ERROR "real: GPU on failed for more than the refusal:\n${_text}")
+        endif()
+    else()
+        if(NOT _rc EQUAL 0 OR _gpu_error_count GREATER 0)
+            message(FATAL_ERROR "real: GPU on did not generate with no consumer left to port:\n${_text}")
+        endif()
+        _reject("${_text}" "needs PULP_ENABLE_GPU=OFF" "the GPU-on refusal with nothing unported")
+        # Generated: the device layer is a target and the 2D renderer is not.
+        if(NOT EXISTS "${FIXTURE_DIR}/real-on/core/render/CMakeFiles/pulp-gpu-device.dir")
+            message(FATAL_ERROR "real: Pulp's device layer was not generated with the option on")
+        endif()
+        if(EXISTS "${FIXTURE_DIR}/real-on/core/render/CMakeFiles/pulp-render.dir")
+            message(FATAL_ERROR "real: the 2D renderer target was generated with the option on")
+        endif()
+        # A plain build must not reach the targets that do not build in the mode:
+        # none of their outputs may be an input of `all`, at any depth.
+        if(_ninja)
+            execute_process(COMMAND "${_ninja}" -C "${FIXTURE_DIR}/real-on" -t inputs all
+                RESULT_VARIABLE _qrc OUTPUT_VARIABLE _all_inputs ERROR_QUIET)
+            if(NOT _qrc EQUAL 0)
+                message(FATAL_ERROR "real: ninja could not list the inputs of all")
+            endif()
+            string(REPLACE "\n" ";" _all_inputs "${_all_inputs}")
+            function(_outputs_of target out)
+                execute_process(COMMAND "${_ninja}" -C "${FIXTURE_DIR}/real-on" -t query "${target}"
+                    OUTPUT_VARIABLE _q ERROR_QUIET)
+                string(REGEX MATCH "input: phony\n((    [^\n]+\n)*)" _block "${_q}")
+                string(REGEX REPLACE "^input: phony\n" "" _block "${_block}")
+                string(REGEX REPLACE "[ \t]+" "" _block "${_block}")
+                string(STRIP "${_block}" _block)
+                string(REPLACE "\n" ";" _block "${_block}")
+                set(${out} "${_block}" PARENT_SCOPE)
+            endfunction()
+            foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+                string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+                _outputs_of("${_name}" _outs)
+                foreach(_o IN LISTS _outs)
+                    if(_o IN_LIST _all_inputs)
+                        message(FATAL_ERROR "real: ${_name} is unbuilt in the mode but ${_o} is still in all")
+                    endif()
+                endforeach()
+            endforeach()
+            # Control: the device layer's archive is in all, so the lookup works.
+            _outputs_of(pulp-gpu-device _device_outs)
+            if(NOT _device_outs)
+                message(FATAL_ERROR "real: ninja reported no outputs for pulp-gpu-device")
+            endif()
+            foreach(_o IN LISTS _device_outs)
+                if(NOT _o IN_LIST _all_inputs)
+                    message(FATAL_ERROR "real: the device layer (${_o}) is not in all; the check cannot see all")
+                endif()
+            endforeach()
+        endif()
+    endif()
+
+    _expect("${_text}" "pulp::gpu-device stays Pulp's \\(pulp-gpu-device\\)" "Pulp's own device layer with the GPU on")
+    _reject("${_text}" "pulp::render -> [^\n]*pulp-render" "Pulp's 2D renderer behind pulp::render")
+    # Targets that stay defined but do not build in the mode, each listed by the
+    # module with its reason. The scan reports every listed target that is
+    # defined, so each entry must be reported: a target that is deleted or
+    # renamed must leave the list, and the scan must not report any other.
+    set(_unbuilt "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+        string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+        list(APPEND _unbuilt "${_name}")
+    endforeach()
+    if(NOT _unbuilt)
+        message(FATAL_ERROR "real: PULP_VELLUM_IN_TREE_UNBUILT_TARGETS is empty or was not read")
+    endif()
+    string(REGEX MATCHALL "unbuilt [^:]+:" _unbuilt_lines "${_text}")
+    string(REGEX REPLACE "unbuilt ([^:]+):" "\\1" _unbuilt_found "${_unbuilt_lines}")
+    list(SORT _unbuilt)
+    list(SORT _unbuilt_found)
+    if(NOT "${_unbuilt_found}" STREQUAL "${_unbuilt}")
+        message(FATAL_ERROR "real: unbuilt targets are '${_unbuilt_found}', expected '${_unbuilt}'")
+    endif()
+    # GPU off defines fewer targets, so it may report fewer, but none unlisted.
+    string(REGEX MATCHALL "unbuilt [^:]+:" _nogpu_lines "${_nogpu_text}")
+    string(REGEX REPLACE "unbuilt ([^:]+):" "\\1" _nogpu_unbuilt "${_nogpu_lines}")
+    foreach(_name IN LISTS _nogpu_unbuilt)
+        if(NOT _name IN_LIST _unbuilt)
+            message(FATAL_ERROR "real: the GPU-off configure reports an unlisted unbuilt target: ${_name}")
+        endif()
+    endforeach()
 
     foreach(_dir IN LISTS _skipped)
         _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): skipping ${_dir}:" "${_dir} left out")
@@ -308,56 +702,6 @@ elseif(SCENARIO STREQUAL "real")
         _expect("${_text}" "pulp::${_name} -> [^\n]*(Vellum::|Pulp::vellum)" "pulp::${_name} served from Vellum")
     endforeach()
     _expect("${_text}" "pulp::view-tooling -> [^\n]*Pulp::editor-bridge" "view-tooling on the editor bridge")
-
-    # The module's scan is the list of record. It reads every target's link,
-    # include and definition properties, so it sees plain names (which CMake
-    # links as -l<name> without an error) and every missing name of a target,
-    # not only the first one CMake reports.
-    string(REGEX MATCHALL "Pulp UI from Vellum \\(in tree\\): unported [^\n]+" _scan "${_text}")
-    set(_found "")
-    foreach(_line IN LISTS _scan)
-        string(REGEX REPLACE "^.*unported " "" _entry "${_line}")
-        list(APPEND _found "${_entry}")
-    endforeach()
-    # Every CMake error must be one the scan explains: a link to, or a generator
-    # expression naming, a target it reported as unported.
-    string(REGEX MATCHALL "Target \"[^\"]+\" links to:[ \n]+[^ \n]+" _links "${_text}")
-    string(REGEX MATCHALL "Error evaluating generator expression:[ \n]+[^\n]+[ \n]+Target \"[^\"]+\" not found" _genex "${_text}")
-    string(REGEX MATCHALL "CMake Error at [^\n]+" _errors "${_text}")
-    list(LENGTH _errors _error_count)
-    list(LENGTH _links _link_count)
-    list(LENGTH _genex _genex_count)
-    math(EXPR _explained "${_link_count} + ${_genex_count}")
-    if(NOT _error_count EQUAL _explained)
-        message(FATAL_ERROR "real: errors other than unported consumers:\n${_text}")
-    endif()
-    foreach(_link IN LISTS _links)
-        string(REGEX REPLACE "Target \"([^\"]+)\" links to:[ \n]+([^ \n]+)" "\\1 -> \\2" _entry "${_link}")
-        if(NOT _entry IN_LIST _found)
-            message(FATAL_ERROR "real: CMake reports '${_entry}', which the scan missed:\n${_text}")
-        endif()
-    endforeach()
-    foreach(_expr IN LISTS _genex)
-        string(REGEX REPLACE ".*Target \"([^\"]+)\" not found" "\\1" _name "${_expr}")
-        if(NOT _found MATCHES "-> ${_name}(;|$)")
-            message(FATAL_ERROR "real: a generator expression names ${_name}, which the scan missed:\n${_text}")
-        endif()
-    endforeach()
-    foreach(_entry IN LISTS _found)
-        if(NOT _entry IN_LIST _unported)
-            message(FATAL_ERROR "real: a new consumer links a target this mode leaves out: ${_entry}\n${_text}")
-        endif()
-    endforeach()
-    foreach(_entry IN LISTS _unported)
-        if(NOT _entry IN_LIST _found)
-            message(FATAL_ERROR "real: '${_entry}' no longer fails; remove it from the list in this test")
-        endif()
-    endforeach()
-    if(_unported AND _rc EQUAL 0)
-        message(FATAL_ERROR "real: configured although consumers are listed as unported")
-    elseif(NOT _unported AND NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: the option-on configure failed:\n${_text}")
-    endif()
     list(LENGTH _unported _unported_count)
     message(STATUS "real: six names served from Vellum, ${_skip_count} directories left out, ${_unported_count} consumers still to port")
     message(STATUS "real: ok")
