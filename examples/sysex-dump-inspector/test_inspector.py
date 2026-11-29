@@ -1,11 +1,19 @@
 """Exercise the installed SDK example through its file and process interface."""
 
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 
 HEADER = "frame\toffset\tframe_bytes\tpayload_bytes\tsysex_id\n"
+COMPARE_HEADER = "frame\tstatus\tleft_offset\tright_offset\tfirst_differing_byte\n"
+USAGE = (
+    "usage: pulp-sysex-inspect <dump.syx>\n"
+    "       pulp-sysex-inspect --compare <left.syx> <right.syx>\n"
+    "       pulp-sysex-inspect --extract <dump.syx> <frame> <output.syx>\n"
+)
+PUBLISH_ERROR = "could not publish the extracted frame without replacing the destination\n"
 MAX_FRAME = 1024 * 1024
 MAX_FRAMES = 65536
 
@@ -54,7 +62,7 @@ def check(binary, directory):
         )
     expect(inspect(bytes.fromhex("f0 41 f7 00")), 1, error="offset 3: expected SysEx start (F0)\n")
     expect(run(binary, directory), 1, error="input must be a readable regular file\n")
-    expect(run(binary), 2, error="usage: pulp-sysex-inspect <dump.syx>\n")
+    expect(run(binary), 2, error=USAGE)
 
     largest = b"\xf0\x41" + b"\x01" * (MAX_FRAME - 3) + b"\xf7"
     expect(inspect(largest), 0, HEADER + f"1\t0\t{MAX_FRAME}\t{MAX_FRAME - 2}\t41\n")
@@ -86,6 +94,141 @@ def check(binary, directory):
     )
 
 
+def check_compare(binary, directory):
+    left = directory / "left bank.syx"
+    right = directory / "right bank.syx"
+    first = bytes.fromhex("f0 41 02 f7")
+    second = bytes.fromhex("f0 00 20 33 00 7f f7")
+    changed = bytes.fromhex("f0 00 20 33 01 f7")
+    third = bytes.fromhex("f0 7e f7")
+
+    original = first + second + third
+    alternate = first + changed
+    left.write_bytes(original)
+    right.write_bytes(original)
+    expect(run(binary, "--compare", left, right), 0, COMPARE_HEADER)
+    right.write_bytes(alternate)
+    expect(
+        run(binary, "--compare", left, right),
+        3,
+        COMPARE_HEADER + "2\tchanged\t4\t4\t4\n3\tleft-only\t11\t-\t-\n",
+    )
+    expect(
+        run(binary, "--compare", right, left),
+        3,
+        COMPARE_HEADER + "2\tchanged\t4\t4\t4\n3\tright-only\t-\t11\t-\n",
+    )
+    right.write_bytes(first + changed + third)
+    expect(
+        run(binary, "--compare", left, right),
+        3,
+        COMPARE_HEADER + "2\tchanged\t4\t4\t4\n",
+    )
+    right.write_bytes(first + second + b"\xf0\x41")
+    expect(
+        run(binary, "--compare", left, right),
+        1,
+        error="right: offset 13: unexpected end of file inside SysEx frame\n",
+    )
+    expect(
+        run(binary, "--compare", right, left),
+        1,
+        error="left: offset 13: unexpected end of file inside SysEx frame\n",
+    )
+    if left.read_bytes() != original:
+        raise AssertionError("comparison changed the input")
+
+
+def check_extract(binary, directory):
+    source = directory / "extract input.syx"
+    destination = directory / "new patch.syx"
+    frame = bytes.fromhex("f0 00 20 33 00 0a 0d 7f f7")
+    source_bytes = bytes.fromhex("f0 41 04 f7") + frame + bytes.fromhex("f0 7e f7")
+    source.write_bytes(source_bytes)
+
+    for bad_number in ("0", "-1", "1x", "1 ", "9" * 40):
+        expect(
+            run(binary, "--extract", source, bad_number, destination),
+            2,
+            error="frame must be a positive decimal number\n",
+        )
+    expect(
+        run(binary, "--extract", source, 4, destination),
+        1,
+        error="frame 4 is outside the dump (3 frames)\n",
+    )
+    if destination.exists():
+        raise AssertionError("invalid frame request created output")
+
+    expect(run(binary, "--extract", source, 2, destination), 0)
+    if destination.read_bytes() != frame:
+        raise AssertionError("selected frame changed")
+    expect(run(binary, destination), 0, HEADER + "1\t0\t9\t7\t002033\n")
+    expect(run(binary, "--extract", source, 1, destination), 1, error=PUBLISH_ERROR)
+    expect(run(binary, "--extract", source, 1, source), 1, error=PUBLISH_ERROR)
+    if destination.read_bytes() != frame or source.read_bytes() != source_bytes:
+        raise AssertionError("extraction replaced an existing file")
+
+    late_failure = directory / "late failure.syx"
+    late_failure.write_bytes(source_bytes + b"\xf0\x41")
+    unused = directory / "must not appear.syx"
+    expect(
+        run(binary, "--extract", late_failure, 1, unused),
+        1,
+        error="offset 18: unexpected end of file inside SysEx frame\n",
+    )
+    if unused.exists():
+        raise AssertionError("late corruption left an extracted frame")
+
+    if sys.platform != "win32":
+        alias = directory / "linked destination.syx"
+        alias.symlink_to(unused)
+        expect(run(binary, "--extract", source, 1, alias), 1, error=PUBLISH_ERROR)
+        if not alias.is_symlink() or unused.exists():
+            raise AssertionError("extraction followed or replaced a dangling symlink")
+
+    processes = [
+        subprocess.Popen(
+            [binary, "--extract", str(source), str(ordinal), str(unused)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for ordinal in (1, 2)
+    ]
+    outcomes = [(process, process.communicate(timeout=15)) for process in processes]
+    if sorted(process.returncode for process, _ in outcomes) != [0, 1]:
+        raise AssertionError("exactly one extraction must claim the destination")
+    for index, (process, (output, error)) in enumerate(outcomes):
+        expected = ("", "") if process.returncode == 0 else ("", PUBLISH_ERROR)
+        if (output, error) != expected:
+            raise AssertionError(f"unexpected concurrent extraction output: {(output, error)!r}")
+        if process.returncode == 0:
+            expected_bytes = source_bytes[:4] if index == 0 else frame
+            if unused.read_bytes() != expected_bytes:
+                raise AssertionError("the unsuccessful extraction changed the winner's file")
+    unused.unlink()
+
+    if hasattr(signal, "SIGXFSZ"):
+        import resource
+
+        def limit_file_size():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
+
+        result = subprocess.run(
+            [binary, "--extract", str(source), "2", str(unused)],
+            capture_output=True, text=True, timeout=15, preexec_fn=limit_file_size,
+        )
+        expect(result, 1, error="could not write the extracted frame\n")
+        if unused.exists():
+            raise AssertionError("failed write left a partial destination")
+
+    if any(directory.glob(".pulp-sysex-*")):
+        raise AssertionError("extraction left a staging directory")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        check(sys.argv[1], Path(directory))
+        path = Path(directory)
+        check(sys.argv[1], path)
+        check_compare(sys.argv[1], path)
+        check_extract(sys.argv[1], path)

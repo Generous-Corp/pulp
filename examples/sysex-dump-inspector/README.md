@@ -30,3 +30,25 @@ inspector.
 Apps can call `pulp::midi::SysexDumpView::parse` on bytes they already own.
 A successful view visits complete frame spans in file order and preserves
 exact bytes. Keep the original bytes alive and unchanged while using the view.
+
+## Compare and extract frames
+
+```sh
+build/sysex-inspector/pulp-sysex-inspect --compare before.syx after.syx
+build/sysex-inspector/pulp-sysex-inspect --extract backup.syx 2 selected.syx
+```
+
+Comparison validates both dumps before reporting. It compares corresponding
+frames byte for byte in file order and prints changed or unmatched frames as
+tab-separated rows. Offsets are zero-based within each file. The first
+differing byte is zero-based within the framed message. Identical dumps exit
+0 with only the header. Valid dumps with differences exit 3. Read or
+validation failures exit 1 with no comparison report and identify the left
+or right input.
+
+Extraction takes a one-based frame number and writes its original bytes,
+including F0 and F7, to a new file. It validates the whole dump first. It
+stages the complete frame next to the destination and publishes it without
+overwriting an existing path. The output filesystem must support hard links.
+Successful extraction exits 0. An invalid selection, failed write, or
+destination conflict exits 1 without publishing output.
