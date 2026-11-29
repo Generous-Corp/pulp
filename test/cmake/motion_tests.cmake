@@ -110,8 +110,8 @@ endif()
 # deadlock regression, where the bridge and its UI headers are available.
 if(ANDROID)
     add_executable(pulp-test-motion-android-bridge
-        test_motion_android_bridge.cpp
-        ${CMAKE_SOURCE_DIR}/core/view/platform/android/jni_motion.cpp)
+        ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_motion_android_bridge.cpp
+        ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/android/src/jni_motion.cpp)
     target_include_directories(pulp-test-motion-android-bridge PRIVATE
         ${CMAKE_SOURCE_DIR}/core/platform/include)
     target_link_libraries(pulp-test-motion-android-bridge PRIVATE
