@@ -21,7 +21,7 @@
       },
       "midi": {
         "state": "partial",
-        "capabilities": 17
+        "capabilities": 18
       },
       "music": {
         "state": "partial",
@@ -8853,10 +8853,10 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 116,
+    "total": 117,
     "by_domain": {
       "audio": 9,
-      "midi": 17,
+      "midi": 18,
       "music": 7,
       "offline": 0,
       "sequence": 2,
