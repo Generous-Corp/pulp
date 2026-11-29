@@ -14,7 +14,7 @@ same Pulp source checkout:
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/pulp-sdk
-cmake --build build --target pulp-g11-recording-publication
+cmake --build build --target pulp-g11-recording-publication pulp-triggered-take
 ctest --test-dir build --output-on-failure
 ```
 
@@ -38,6 +38,19 @@ mutation is captured and must be rejected by the independent oracle.
 This is a bounded offline graph fixture. It does not claim device capture,
 callback file I/O, realtime deadline qualification, graph serialization of
 processor-owned recorder state, or a complete sampler UI.
+
+## Armed recording with pre-roll
+
+Build and run the `pulp-triggered-take` target to see the same sample range
+captured under two callback partitions, both directly and through routed
+SignalGraph input. The example classifies the peak
+across both channels, feeds frame decisions to `TriggeredTake`, and retains
+audio in `RollingAudioCaptureBuffer`. It stops appending at completion and
+publishes the selected range to a sample slot after processing. The tracker also works
+with onset and quiet decisions from a caller's own detector.
+
+The fixture checks a right-channel-only onset, wrapped rolling storage and
+a quiet run interrupted one frame before it could end the take.
 
 ## Notation
 
