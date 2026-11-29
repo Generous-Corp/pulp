@@ -529,7 +529,7 @@ class DriftCheckTest(FamilyFixture):
         out = self.root / "expected"
         self.assertEqual(self.check(["tools/scripts/test_a.py"],
                                     extra_args=["--emit-expected", str(out)]), 1)
-        emitted = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+        emitted = sorted(entry.name for entry in out.iterdir())
         self.assertEqual(emitted, [families.FAMILIES_FILE.name])
         # What --write would write for this same inventory (run_against writes render(generate)).
         written = families.render(families.generate(self.root, self.tests, model()))
