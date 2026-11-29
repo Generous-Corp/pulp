@@ -602,10 +602,12 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     int creation_dispatches = 0;
     int settings_after_detach = -1;
     bool enabled_during_detach = false;
-    // The production install path: no menu yet, so the standalone adds its own.
+    // A regular-policy process can already hold AppKit's default main menu,
+    // which the production path keeps; install over it so the item, its
+    // action binding and its shortcut are the standalone's own.
+    options.test_replace_main_menu = true;
     options.on_window_ready = [&](void* native) {
         window = (NSWindow*)native;
-        [NSApp setMainMenu:nil];
     };
     contract_config().on_create = [&](pulp::format::EditorRole role) {
         if (role == pulp::format::EditorRole::settings && creation_dispatches++ == 0)
@@ -667,17 +669,22 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     // plug-in settings action when the factory does not offer that role.
     reset_contract_recording();
     bool unwanted_item = false;
+    bool audio_item = false;
     options.on_open_settings = [] { return true; };
     options.on_idle = [&] {
         NSMenu* menu = [NSApp mainMenu].itemArray.firstObject.submenu;
-        for (NSMenuItem* candidate in menu.itemArray)
+        for (NSMenuItem* candidate in menu.itemArray) {
             unwanted_item |= candidate.action == NSSelectorFromString(@"openPluginSettings:");
+            audio_item |= candidate.action == NSSelectorFromString(@"openSettings:");
+        }
         [window performClose:nil];
     };
     const bool ran_without_settings = pulp::format::detail::run_standalone_contract_editor(
         processor, store, *processor.editor_factory(), options);
     [NSApp setMainMenu:previous];
     REQUIRE(ran_without_settings);
+    // The standalone's own menu was read: it carries the audio settings item.
+    REQUIRE(audio_item);
     REQUIRE_FALSE(unwanted_item);
 
     // An application-owned menu is kept, including one whose only app menu
@@ -688,6 +695,7 @@ TEST_CASE("standalone settings menu dispatches its shortcut and is disarmed duri
     NSMenuItem* lazy = [supplied addItemWithTitle:@"Existing" action:nil keyEquivalent:@""];
     lazy.submenu = [[[NSMenu alloc] initWithTitle:@"Existing"] autorelease];
     bool kept_supplied_menu = false;
+    options.test_replace_main_menu = false;
     options.on_window_ready = [&](void* native) {
         window = (NSWindow*)native;
         [NSApp setMainMenu:supplied];
