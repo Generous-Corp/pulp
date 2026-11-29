@@ -339,6 +339,10 @@ guard on every job.
 deleted, to GitHub-hosted runners on every leg; the gate's verdict for a fork is
 unchanged.
 
+Windows coverage is opt-in: `coverage.yml` skips it unless a dispatch passes a
+Windows `runs-on` selector, and then that leg is required for the run. Pushes and
+schedules need only the Linux and macOS reports.
+
 ### Action-major pins in the gate workflows
 
 The gate workflows (`version-skill-check.yml`, `coverage.yml`) run their scripts

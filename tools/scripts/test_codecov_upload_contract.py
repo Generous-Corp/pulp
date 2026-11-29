@@ -428,6 +428,7 @@ class CoverageRoutingExecutionTests(unittest.TestCase):
                 },
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=10,
                 check=False,
             )
@@ -520,6 +521,7 @@ class CoverageRoutingExecutionTests(unittest.TestCase):
                     },
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     timeout=10,
                     check=False,
                 )
