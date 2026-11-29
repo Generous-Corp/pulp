@@ -225,6 +225,24 @@ print(json.dumps({'data': {'repository': result}}))
                     ])
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_named_release_clears_an_owner_accepted_by_take(self):
+        for owner in ["team@m3", "lane:3", "a/b/c"]:
+            with self.subTest(owner=owner):
+                result = self.run_check([
+                    "repair-claim: lane-a until 2099-01-02T03:04Z",
+                    f"repair-claim-taken: {owner} from lane-a reason=handoff",
+                    f"repair-claim-released: {owner} (pushing now)",
+                ])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result = self.run_check([
+                    "repair-claim: lane-a until 2099-01-02T03:04Z",
+                    "repair-claim: lane-b until 2099-01-02T03:04Z",
+                    f"repair-claim-taken: {owner} from lane-a reason=handoff",
+                    f"repair-claim-released: {owner} (pushing now)",
+                ])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("live repair-claim lane-b", result.stderr)
+
     def test_malformed_named_release_preserves_claims(self):
         for release in ["(lane-a)", "lane/a/extra", "lane-a:"]:
             with self.subTest(release=release):

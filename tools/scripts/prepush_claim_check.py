@@ -204,9 +204,10 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None) -> int:
                     # Only an explicitly bare release clears every claim.
                     claims.clear()
                     continue
-                release_id = tail.split(None, 1)[0]
-                if re.fullmatch(CLAIM_ID, release_id):
-                    claims.pop(release_id, None)
+                # Owners are matched exactly, so an owner `take` accepted (team@m3,
+                # lane:3, a/b/c) can also be released by name. A token that names
+                # no held claim clears nothing.
+                claims.pop(tail.split(None, 1)[0], None)
     now = dt.datetime.now(dt.timezone.utc)
     # This worktree's record exempts one claim: same id, same comment, still held and live.
     record = (records or {}).get((repo.lower(), pr["number"]))
