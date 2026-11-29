@@ -36,7 +36,10 @@ exact bytes. Keep the original bytes alive and unchanged while using the view.
 On macOS, register `MidiInput::set_sysex_callback` before opening the selected
 CoreMIDI input by port ID. Each completed SysEx7 message from that input arrives
 as a payload without `F0` or `F7`. Its timestamp is the completion packet's
-CoreMIDI host time in seconds.
+CoreMIDI host time in seconds. Both are
+defined by `ump_sysex7_reassembler.hpp` (the emit callback receives the payload
+without framing) and `coremidi_device.mm` (the timestamp comes from the packet
+that completes the message).
 
 In the callback, copy the payload and timestamp into a preallocated, bounded
 queue. Leave room for both framing bytes within `SysexDumpLimits::max_frame_bytes`.

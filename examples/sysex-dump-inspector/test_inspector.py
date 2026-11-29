@@ -389,13 +389,23 @@ if __name__ == "__main__":
         if sys.platform == "darwin":
             check_parent_acl(sys.argv[1], path)
             check_cleanup_failure(sys.argv[1], path)
-            if volume := os.environ.get("PULP_SYSEX_TEST_NOOWNERS_DIR"):
+            volume = os.environ.get("PULP_SYSEX_TEST_NOOWNERS_DIR")
+            if volume:
                 check_refused_filesystem(
                     sys.argv[1], path, volume,
                     "extraction requires a destination filesystem that enforces ownership",
                 )
-            if volume := os.environ.get("PULP_SYSEX_TEST_HFS_DIR"):
+            volume = os.environ.get("PULP_SYSEX_TEST_HFS_DIR")
+            if volume:
                 check_refused_filesystem(
                     sys.argv[1], path, volume,
                     "extraction requires a destination outside HFS volumes",
+                )
+        elif sys.platform.startswith("linux"):
+            volume = os.environ.get("PULP_SYSEX_TEST_REMOTE_DIR")
+            if volume:
+                check_refused_filesystem(
+                    sys.argv[1], path, volume,
+                    "extraction requires a destination on a local ext4, xfs, btrfs or tmpfs "
+                    "filesystem whose permissions can be verified",
                 )

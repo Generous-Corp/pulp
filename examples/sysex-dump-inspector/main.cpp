@@ -25,6 +25,9 @@
 #if defined(__APPLE__)
 #include <sys/acl.h>
 #include <sys/mount.h>
+#elif defined(__linux__)
+#include <linux/magic.h>
+#include <sys/vfs.h>
 #endif
 #include <sys/stat.h>
 #include <unistd.h>
@@ -323,6 +326,25 @@ int write_frame(const fs::path& destination, std::span<const std::uint8_t> bytes
         std::cerr << "extraction cannot safely stage files under the destination directory ACL\n";
         return 1;
     }
+#elif defined(__linux__)
+    // Mode bits only prove who can change entries on a filesystem that enforces them locally.
+    // Network and FUSE mounts can report owner-only modes while allowing other users in.
+    struct statfs filesystem{};
+    if (::fstatfs(parent_fd, &filesystem) != 0) {
+        std::cerr << "could not check the extraction destination filesystem\n";
+        return 1;
+    }
+    const auto type = static_cast<unsigned long>(filesystem.f_type);
+    if (type != EXT4_SUPER_MAGIC && type != XFS_SUPER_MAGIC && type != BTRFS_SUPER_MAGIC &&
+        type != TMPFS_MAGIC) {
+        std::cerr << "extraction requires a destination on a local ext4, xfs, btrfs or tmpfs "
+                     "filesystem whose permissions can be verified\n";
+        return 1;
+    }
+#else
+    std::cerr << "extraction requires a destination whose permissions can be verified, "
+                 "which this platform cannot do\n";
+    return 1;
 #endif
 
     std::random_device random;
