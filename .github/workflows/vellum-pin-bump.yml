@@ -67,9 +67,10 @@ jobs:
           fi
 
       - name: Track a refusal in one issue
+        if: steps.update.outputs.failed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          STATE: ${{ steps.update.outputs.failed == 'true' && 'failed' || 'ok' }}
+          STATE: failed
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 tools/ci/vellum_pin_bump_issue.py --state "$STATE" --log "$RUNNER_TEMP/update.log" --run-url "$RUN_URL"
 
@@ -84,6 +85,13 @@ jobs:
             exit 1
           fi
           python3 tools/ci/vellum_pin_bump_pr.py --tag "$PINNED_TAG"
+
+      - name: Close the tracking issue once the run has succeeded
+        if: steps.update.outputs.failed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ci/vellum_pin_bump_issue.py --state ok --run-url "$RUN_URL"
 
       - name: Fail the run when the updater refused
         if: steps.update.outputs.failed == 'true'

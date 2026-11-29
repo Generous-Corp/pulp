@@ -69,6 +69,11 @@ def plan(tag: str, open_prs: list[dict], prs_for_branch: list[dict], branch_exis
     ``branch_matches`` has shown it holds exactly the verified change.
     """
     branch = branch_for(tag)
+    new = tag_key(branch)
+    if any(counts(pr, bot) and (other := tag_key(pr["headRefName"])) is not None and other > new
+           for pr in open_prs):
+        # A newer bump is already open; an older dispatch must not open beside it.
+        return {"action": "skip-newer", "supersede": [], "push": False}
     if any(pr["headRefName"] == branch and counts(pr, bot) for pr in open_prs):
         # Retry closing older bump PRs a failed earlier run left open.
         return {"action": "skip-open", "supersede": older_bump_prs(tag, open_prs, bot), "push": False}
@@ -86,8 +91,9 @@ def body(tag: str, lock: dict) -> str:
         f"- sdk_digest `{v['sdk_digest']}`\n"
         f"- gpu_runtime_digest `{v['gpu_runtime_digest']}`\n"
         f"- renderer lock digest `{lock['render_toolchain']['lock_digest']}`\n\n"
-        "Both archives were downloaded and hashed, and the hashes match the SHA256SUMS "
-        "published in the same release (`tools/deps/pulp_lock_update.py`); the strict "
+        "Both archives were downloaded and hashed, and the hashes match the checksums "
+        "published in the same release (`SHA256SUMS`, or `vellum-gpu-runtime.sha256` for the "
+        "gpu-runtime archive when `SHA256SUMS` omits it; `tools/deps/pulp_lock_update.py`); the strict "
         "dependency audit agrees with the new pin. That is a same-origin checksum, not "
         "proof of authenticity: the release's immutable flag, per-asset API digests and "
         "attestation are not checked, so review the release itself before approving.\n\n"
@@ -130,11 +136,12 @@ def branch_matches(repo: str, branch: str) -> bool:
     """True only if the branch is one commit on main touching only FILES, with the working-tree bytes."""
     cmp = json.loads(run("gh", "api", f"repos/{repo}/compare/main...{branch}") or "{}")
     names = [f.get("filename") for f in cmp.get("files", [])]
-    if cmp.get("ahead_by") != 1 or not names or len(names) > len(FILES) or not set(names) <= set(FILES):
+    commits = cmp.get("commits") or []
+    if cmp.get("ahead_by") != 1 or len(commits) != 1 or not commits[0].get("sha") or not names or len(names) > len(FILES) or not set(names) <= set(FILES):
         return False
     for path in FILES:
         remote = run("gh", "api", "-H", "Accept: application/vnd.github.raw",
-                     f"repos/{repo}/contents/{path}?ref={branch}", check=False)
+                     f"repos/{repo}/contents/{path}?ref={commits[0]['sha']}", check=False)
         if remote != Path(path).read_text(encoding="utf-8"):
             return False
     return True

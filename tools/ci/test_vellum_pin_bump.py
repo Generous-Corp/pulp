@@ -60,16 +60,21 @@ class PlanTests(unittest.TestCase):
     def test_foreign_bump_branch_prs_are_not_closed_as_superseded(self) -> None:
         other = pr(9, bump.branch_for("v1.2.3"), author="someone-else")
         self.assertEqual(bump.plan(TAG, [other], [], bot=BOT)["supersede"], [])
+        self.assertEqual(bump.plan(TAG, [other], [], bot=BOT)["action"], "create")
 
     def test_only_strictly_older_bump_prs_are_superseded(self) -> None:
         newer = pr(8, bump.branch_for("v1.2.5"))
         older = pr(5, bump.branch_for("v1.2.3"))
-        self.assertEqual(bump.plan(TAG, [newer, older], [], bot=BOT)["supersede"], [5])
-        self.assertEqual(bump.plan(TAG, [newer], [], bot=BOT)["supersede"], [])
+        self.assertEqual(bump.plan(TAG, [older], [], bot=BOT)["supersede"], [5])
 
     def test_an_open_replacement_still_retries_closing_older_prs(self) -> None:
         decision = bump.plan(TAG, [pr(1, BRANCH), pr(5, bump.branch_for("v1.2.3"))], [pr(1, BRANCH)], bot=BOT)
         self.assertEqual((decision["action"], decision["supersede"]), ("skip-open", [5]))
+
+    def test_an_older_dispatch_does_not_open_beside_a_newer_bump_pr(self) -> None:
+        newer = pr(8, bump.branch_for("v1.2.5"))
+        self.assertEqual(bump.plan(TAG, [newer], [], bot=BOT)["action"], "skip-newer")
+        self.assertEqual(bump.plan(TAG, [pr(8, bump.branch_for("v1.2.5"), author="x")], [], bot=BOT)["action"], "create")
 
     def test_branch_name_rejects_non_tags(self) -> None:
         for bad in ("1.2.4", "v1.2", "v1.2.4; rm", "../x"):
@@ -193,13 +198,14 @@ class PlanBranchTests(unittest.TestCase):
     def test_an_existing_branch_is_adopted_only_when_it_is_the_verified_commit(self) -> None:
         import os, tempfile
         files = {p: f"content of {p}\n" for p in bump.FILES}
-        compare = {"ahead_by": 1, "files": [{"filename": p} for p in bump.FILES]}
+        compare = {"ahead_by": 1, "commits": [{"sha": "f" * 40}], "files": [{"filename": p} for p in bump.FILES]}
 
         def check(cmp: dict, remote: dict[str, str]) -> bool:
             def fake(*a, **k):
                 if "compare" in a[-1]:
                     return json.dumps(cmp)
-                path = a[-1].split("/contents/")[1].split("?")[0]
+                path, ref = a[-1].split("/contents/")[1].split("?ref=")
+                self.assertEqual(ref, "f" * 40, "contents are read at the commit the compare named, not the branch")
                 return remote[path]
             old = os.getcwd()
             with tempfile.TemporaryDirectory() as d:
@@ -216,8 +222,8 @@ class PlanBranchTests(unittest.TestCase):
         self.assertTrue(check(compare, files))
         self.assertFalse(check(compare, {**files, "pulp.lock": "other digests\n"}))
         self.assertFalse(check({**compare, "ahead_by": 2}, files))
-        self.assertFalse(check({"ahead_by": 1, "files": compare["files"] + [{"filename": "x.sh"}]}, files))
-        self.assertFalse(check({"ahead_by": 1, "files": [{"filename": "evil.py"}]}, files))
+        self.assertFalse(check({**compare, "files": compare["files"] + [{"filename": "x.sh"}]}, files))
+        self.assertFalse(check({**compare, "files": [{"filename": "evil.py"}]}, files))
 
     def test_open_prs_beyond_one_page_are_all_read(self) -> None:
         pages = "\n".join(
@@ -249,7 +255,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_untrusted_downloads_happen_before_any_secret_exists(self) -> None:
         holders = [i for i, step in enumerate(self.steps) if "secrets." in str(step)]
-        self.assertEqual(holders, [len(self.steps) - 2], "only the PR step may reference a secret")
+        self.assertEqual(holders, [self.index("Open or leave")], "only the PR step may reference a secret")
         before = "\n".join(str(step) for step in self.steps[:holders[0]])
         self.assertIn("pulp_lock_update.py", before)
         self.assertLess(self.index("Resolve, download"), holders[0])
@@ -262,6 +268,9 @@ class WorkflowTests(unittest.TestCase):
     def test_a_refusal_is_tracked_and_still_fails_the_run(self) -> None:
         names = [s.get("name", "") for s in self.steps]
         self.assertIn("Track a refusal in one issue", names)
+        close = self.index("Close the tracking issue")
+        self.assertGreater(close, self.index("Open or leave"), "the issue closes only after the PR step succeeded")
+        self.assertEqual(self.steps[close]["if"], "steps.update.outputs.failed != 'true'")
         last = self.steps[-1]
         self.assertEqual(last["if"], "steps.update.outputs.failed == 'true'")
         self.assertEqual(last["run"], "exit 1")
