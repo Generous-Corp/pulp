@@ -69,7 +69,7 @@ functions:
 
   - name: pulp_add_plugin_bundle
     status: usable
-    summary: Package MANY plugins into ONE binary per format (CLAP, VST3) — the multi-plugin counterpart to pulp_add_plugin. In an SDK that serves its UI from Vellum it builds view-free and each bundled plug-in opens the generated Vellum parameter editor.
+    summary: Package MANY plugins into ONE binary per format (CLAP, VST3), the multi-plugin counterpart to pulp_add_plugin. In an SDK that serves its UI from Vellum it builds view-free and each bundled plug-in opens the generated Vellum parameter editor.
     required:
       - FORMATS
     optional:
