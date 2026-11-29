@@ -71,10 +71,18 @@ find_program(_nm NAMES nm llvm-nm)
 if(NOT _nm)
     message(FATAL_ERROR "test_create_templates_in_tree: nm is required")
 endif()
+find_program(_python NAMES python3 python)
+if(NOT _python)
+    message(FATAL_ERROR "test_create_templates_in_tree: python3 is required to read the editor captures")
+endif()
 
 # <class name>|<kind>|<editor>|<pulp create arguments, comma separated>
 #   kind    effect, instrument, standalone (Standalone only) or app
-#   editor  yes when the plug-in opens an editor, no when it has none
+#   editor  yes when the plug-in opens an editor, no when it has none, blank
+#           when it opens one that draws nothing (the instrument's --ui
+#           vellum view template is an empty View); a blank editor must stay
+#           blank, so the test fails once the template draws and the entry
+#           has to become yes
 # `pulp create` derives the AU code from a name's first four letters and the
 # AAX product code from its first three, so each name starts differently
 # (V for --ui vellum, Q for --ui none): two plug-ins sharing an identity are
@@ -85,7 +93,7 @@ set(_variants
     "VeffectProbe|effect|yes|--type,effect,--ui,vellum"
     "QeffectProbe|effect|no|--type,effect,--ui,none"
     "SynthProbe|instrument|yes|--type,instrument"
-    "VsynthProbe|instrument|yes|--type,instrument,--ui,vellum"
+    "VsynthProbe|instrument|blank|--type,instrument,--ui,vellum"
     "QsynthProbe|instrument|no|--type,instrument,--ui,none"
     "MpeSynthProbe|instrument|yes|--type,instrument,--mpe"
     "AgentProbe|standalone|no|--template,agent-toolkit"
@@ -395,7 +403,7 @@ foreach(_variant IN LISTS _selected)
     _target_line(${_name}_AU _au _unused)
     _exports("${_au}" _symbols)
     _expect("${_symbols}" " T _${_name}AUFactory\n" "${_name} AU factory")
-    if(_editor STREQUAL "yes")
+    if(NOT _editor STREQUAL "no")
         _expect("${_symbols}" " S _OBJC_CLASS_\\$_PulpAUContractViewFactory_" "${_name} AU contract view factory")
     elseif(_symbols MATCHES "PulpAUContractViewFactory_")
         _fail("${_name}: an AU without an editor exports a contract view factory")
@@ -415,7 +423,7 @@ foreach(_variant IN LISTS _selected)
     string(APPEND _row ", entry points ok")
 
     # Host load, and the editor through the Vellum route.
-    if(_editor STREQUAL "yes")
+    if(_editor STREQUAL "yes" OR _editor STREQUAL "blank")
         set(_png "${FIXTURE_DIR}/out/${_name}-editor.png")
         execute_process(COMMAND "${_probe}" "${_clap}" --editor "${_png}"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
@@ -424,7 +432,24 @@ foreach(_variant IN LISTS _selected)
         endif()
         _expect("${_out}" "ok: editor [0-9]+x[0-9]+ captured" "${_name} editor captured")
         string(REGEX MATCH "editor [0-9]+x[0-9]+ captured [0-9]+x[0-9]+" _size "${_out}")
-        string(APPEND _row ", dlopen ok, ${_size}")
+        # A blank or single-colour frame is a capture of nothing drawn.
+        execute_process(COMMAND "${_python}" -I
+                "${PULP_SOURCE_DIR}/test/fixtures/create_templates_in_tree/png_colors.py" "${_png}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _colors ERROR_VARIABLE _err)
+        string(STRIP "${_colors}" _colors)
+        string(REGEX REPLACE " .*" "" _distinct "${_colors}")
+        if(_editor STREQUAL "blank")
+            if(_rc EQUAL 0)
+                _fail("${_name}: its editor draws now (${_distinct} colours); mark it yes")
+            elseif(NOT _rc EQUAL 1)
+                _fail("${_name}: the editor frame ${_png} could not be read: ${_err}")
+            endif()
+            string(APPEND _row ", dlopen ok, ${_size}, BLANK (the template's view draws nothing)")
+        elseif(NOT _rc EQUAL 0)
+            _fail("${_name}: the editor frame ${_png} shows nothing drawn (colours, largest share: ${_colors}) ${_err}")
+        else()
+            string(APPEND _row ", dlopen ok, ${_size} (${_distinct} colours)")
+        endif()
     else()
         execute_process(COMMAND "${_probe}" "${_clap}"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
@@ -435,6 +460,10 @@ foreach(_variant IN LISTS _selected)
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
         if(_rc EQUAL 0)
             _fail("${_name}: a plug-in built without an editor opened one:\n${_out}")
+        endif()
+        # Only this reason counts as no editor; a crash also exits non-zero.
+        if(NOT _err MATCHES "FAIL: the plug-in offers no clap.gui extension")
+            _fail("${_name}: the editor probe failed for another reason than no editor:\n${_out}${_err}")
         endif()
         string(APPEND _row ", dlopen ok, no editor (as declared)")
     endif()

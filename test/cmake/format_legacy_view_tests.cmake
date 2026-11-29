@@ -105,6 +105,26 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
     LABELS "format"
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
+# The hot-reload shell's header in the same mode: in an SDK whose UI comes
+# from Vellum, ReloadableShell is the view-free core and must not reach a
+# pulp/view header.
+add_library(pulp-test-format-reloadable-shell-ui-free OBJECT
+    "${_legacy_view_dir}/reloadable_shell_ui_free.cpp")
+_pulp_legacy_view_usage(pulp-test-format-reloadable-shell-ui-free)
+target_compile_definitions(pulp-test-format-reloadable-shell-ui-free PRIVATE
+    PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
+target_compile_options(pulp-test-format-reloadable-shell-ui-free PRIVATE
+    -include "${_legacy_view_poison}")
+add_test(NAME format-reloadable-shell-ui-free-compile
+    COMMAND ${CMAKE_COMMAND}
+        "-DOBJECTS=$<TARGET_OBJECTS:pulp-test-format-reloadable-shell-ui-free>"
+        "-DINPUTS=${_legacy_view_dir}/reloadable_shell_ui_free.cpp;${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/reload/reloadable_shell.hpp"
+        "-DPRESENT=$<TARGET_OBJECTS:pulp-test-format-reloadable-shell-ui-free>"
+        -P "${_legacy_view_dir}/check_objects_built.cmake")
+set_tests_properties(format-reloadable-shell-ui-free-compile PROPERTIES
+    LABELS "format;reload"
+    PULP_SELECT_WITH_TARGETS "pulp-format-core")
+
 # A macro-0 consumer linked against this build's pulp-format-core (built with
 # Pulp's view layer) must fail to link on the marker that names the mismatch.
 # Built only by the test, since its link is meant to fail. With the UI from
