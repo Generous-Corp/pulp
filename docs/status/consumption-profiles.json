@@ -1740,6 +1740,8 @@
       "pulp/vellum_components/inspector_overlay.hpp",
       "pulp/vellum_components/inspector_window.hpp",
       "pulp/vellum_components/lasso.hpp",
+      "pulp/vellum_components/midi_learn_menu.hpp",
+      "pulp/vellum_components/midi_learn_target.hpp",
       "pulp/vellum_components/model_manager_view.hpp",
       "pulp/vellum_components/overlay_geometry.hpp",
       "pulp/vellum_components/overlay_palette.hpp",
