@@ -28,10 +28,10 @@
 #include <pulp/midi/note_delay.hpp>
 #include <pulp/midi/note_repeat.hpp>
 #include <pulp/midi/note_utility_kernels.hpp>
-#include <pulp/midi/parameter_write.hpp>
 #include <pulp/midi/routing_utility_kernels.hpp>
 #include <pulp/midi/step_player.hpp>
 #include <pulp/midi/strum.hpp>
+#include <pulp/midi/sysex_dump.hpp>
 #include <pulp/music/harmony.hpp>
 #include <pulp/music/markov.hpp>
 #include <pulp/music/pattern.hpp>
@@ -226,12 +226,6 @@ int main() {
         pulp::midi::StepPlayer<> probe_value_0{}; (void)probe_value_0.valid();
     }
     {
-        // midi.midi1-parameter-write
-        auto volatile binding_19 = &pulp::midi::MidiParameterWrite::encode;
-        (void)binding_19;
-        (void)pulp::midi::MidiParameterWrite::encode(pulp::midi::MidiParameterWriteRequest{});
-    }
-    {
         // midi.monophonic-note-selection
         static_assert(sizeof(pulp::midi::MonophonicNoteSelector) > 0);
         pulp::midi::MonophonicNoteSelector probe_value_0{}; (void)probe_value_0.pitch_state();
@@ -270,6 +264,12 @@ int main() {
         // midi.strum-spread
         static_assert(sizeof(pulp::midi::Strum<>) > 0);
         pulp::midi::Strum<> probe_value_0{}; (void)probe_value_0.valid();
+    }
+    {
+        // midi.sysex-dump-inspection
+        auto volatile binding_27 = static_cast<pulp::runtime::Result<pulp::midi::SysexDumpView, pulp::midi::SysexDumpFailure> (*)(std::span<const std::uint8_t>, pulp::midi::SysexDumpLimits)>(&pulp::midi::SysexDumpView::parse);
+        (void)binding_27;
+        (void)pulp::midi::SysexDumpView::parse(std::span<const std::uint8_t>{});
     }
     {
         // music.chord-recognition

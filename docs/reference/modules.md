@@ -986,6 +986,7 @@ send_sysex(inquiry);  // Send over MIDI port
 | Device I/O | platform/ | CoreMIDI (macOS/iOS), WinMIDI (Windows), ALSA (Linux); Web MIDI scaffold is not wired into the shipped WASM build |
 | Files | `midi_file.hpp` | Read/write Standard MIDI Files |
 | Messages | via CHOC | `ShortMessage::noteOn(0, 60, 100)` |
+| Raw SysEx dumps | `sysex_dump.hpp` | Validate strict binary dumps under file, frame and count limits, then visit borrowed frame bytes and zero-based source offsets |
 | Parameter writes | `parameter_write.hpp` | Encode a checked MIDI 1.0 RPN or NRPN write as three or four ordered Control Change messages, with exact 7-bit or 14-bit data |
 | Tuning | `tuning.hpp`, `mts_esp_tuning.hpp`, `scala_tuning.hpp` | Provider-neutral note-to-frequency API with 12-TET default, optional MTS-ESP session/SysEx provider, and optional Scala SCL/KBM local-file provider |
 | UMP | `ump.hpp` | MIDI 2.0 Universal MIDI Packets, MPE zones |

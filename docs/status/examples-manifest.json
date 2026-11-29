@@ -620,6 +620,12 @@
    "evidence": "no pulp::view, pulp::render or pulp::canvas link and no pulp/{view,render,canvas} include",
    "editor": "none"
   },
+  "sysex-dump-inspector": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) linking Pulp::midi",
+   "editor": "none"
+  },
   "super-convolver": {
    "class": "moves-to-vellum",
    "platform": "cross",

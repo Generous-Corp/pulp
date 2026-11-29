@@ -2252,6 +2252,13 @@ listed in the Doxyfile INPUT roots plus `doxygen_installed_header_check.py`.
 Adding a package means adding all three, or the installed-header parity check
 fails.
 
+## Offline SysEx dump inspection
+
+`midi.sysex-dump-inspection` binds `SysexDumpView::parse` in
+`pulp/midi/sysex_dump.hpp`. The view validates the whole borrowed byte range
+and exposes source offsets for complete raw frames. File I/O, MIDI endpoint
+selection and runtime grants remain outside this capability.
+
 ## Exact MIDI parameter-write capability
 
 `midi.midi1-parameter-write` binds `MidiParameterWrite::encode` in
