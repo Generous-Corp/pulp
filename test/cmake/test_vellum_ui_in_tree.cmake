@@ -396,8 +396,7 @@ elseif(SCENARIO STREQUAL "real")
     set(_unported
         "pulp-format-core -> pulp-view-core"
         "pulp-format-view -> pulp::view-core"
-        "pulp-format-view -> pulp::view-script"
-        "pulp-inspect-telemetry -> pulp::view-core")
+        "pulp-format-view -> pulp::view-script")
     set(_generator)
     find_program(_ninja ninja)
     if(_ninja)
