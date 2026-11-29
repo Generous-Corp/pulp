@@ -1,5 +1,7 @@
 #include "smf_decode.hpp"
 
+#include <pulp/smf/sysex.hpp>
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -135,11 +137,20 @@ std::size_t channel_message_data_bytes(std::uint8_t status) noexcept {
     }
 }
 
+struct SysexCollector {
+    const smf::SysexExtractionLimits& limits;
+    std::vector<smf::SysexFrame>& frames;
+    std::size_t total_bytes = 0;
+};
+
 struct TrackDecoder {
     ByteReader reader;
     const SmfImportOptions& options;
     std::size_t& total_events;
+    SysexCollector* sysex;
+    std::uint16_t track_index;
     SmfDecodedTrack track{};
+    smf::SysexFrame pending_sysex{};
     std::int64_t tick = 0;
     std::uint32_t order = 0;
     std::uint8_t running_status = 0;
@@ -159,6 +170,8 @@ struct TrackDecoder {
     }
 
     void push(SmfDecodedEvent event) {
+        if (sysex)
+            return;
         event.tick = tick;
         event.order = order++;
         track.events.push_back(event);
@@ -173,6 +186,8 @@ struct TrackDecoder {
 
     std::optional<SmfError> read_meta();
     std::optional<SmfError> read_system_exclusive(std::uint8_t status);
+    std::optional<SmfError> collect_sysex(std::uint8_t status,
+                                          std::span<const std::uint8_t> payload);
     std::optional<SmfError> read_channel_message(std::uint8_t status);
     std::optional<SmfError> run();
 };
@@ -239,7 +254,8 @@ std::optional<SmfError> TrackDecoder::read_meta() {
             return smf_error(SmfErrorCode::MalformedEvent,
                              "track carries more than one name event");
         saw_track_name = true;
-        track.name.assign(reinterpret_cast<const char*>(payload->data()), payload->size());
+        if (!sysex)
+            track.name.assign(reinterpret_cast<const char*>(payload->data()), payload->size());
         return std::nullopt;
     default:
         return ignore_or_reject("meta event " + byte_value(*type));
@@ -258,9 +274,58 @@ std::optional<SmfError> TrackDecoder::read_system_exclusive(std::uint8_t status)
                          "system-exclusive payload of " +
                              decimal(static_cast<std::int64_t>(*length)) +
                              " bytes exceeds max_payload_bytes");
-    if (!reader.read_bytes(*length))
+    const auto payload = reader.read_bytes(*length);
+    if (!payload)
         return smf_error(SmfErrorCode::Truncated, "system-exclusive payload is truncated");
+    if (sysex)
+        return collect_sysex(status, *payload);
     return ignore_or_reject("system-exclusive event " + byte_value(status));
+}
+
+std::optional<SmfError> TrackDecoder::collect_sysex(std::uint8_t status,
+                                                    std::span<const std::uint8_t> payload) {
+    const bool starts = status == kSysExStatus;
+    auto& frame = pending_sysex.bytes;
+    if (!starts && frame.empty())
+        return std::nullopt; // An unpaired F7 event is an arbitrary-byte escape.
+    if (starts && !frame.empty())
+        return smf_error(SmfErrorCode::MalformedEvent,
+                         "new F0 event interrupts an unfinished system-exclusive frame");
+    if (starts && sysex->frames.size() >= sysex->limits.max_frames)
+        return smf_error(SmfErrorCode::LimitExceeded,
+                         "system-exclusive frame count exceeds max_frames");
+
+    const std::size_t prefix = starts ? 1 : 0;
+    const auto frame_remaining = sysex->limits.max_frame_bytes - frame.size();
+    if (prefix > frame_remaining || payload.size() > frame_remaining - prefix)
+        return smf_error(SmfErrorCode::LimitExceeded,
+                         "assembled system-exclusive frame exceeds max_frame_bytes");
+    const auto total_remaining = sysex->limits.max_total_bytes - sysex->total_bytes;
+    if (prefix > total_remaining || payload.size() > total_remaining - prefix)
+        return smf_error(SmfErrorCode::LimitExceeded,
+                         "assembled system-exclusive bytes exceed max_total_bytes");
+
+    const bool complete = !payload.empty() && payload.back() == kSysExEscapeStatus;
+    const auto data_size = payload.size() - static_cast<std::size_t>(complete);
+    for (std::size_t index = 0; index < data_size; ++index) {
+        if (payload[index] >= 0x80u)
+            return smf_error(SmfErrorCode::MalformedEvent,
+                             "system-exclusive packet contains a status byte before its end");
+    }
+
+    if (starts) {
+        pending_sysex.track_index = track_index;
+        pending_sysex.start_tick = tick;
+        frame.push_back(kSysExStatus);
+    }
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    sysex->total_bytes += prefix + payload.size();
+    if (complete) {
+        pending_sysex.end_tick = tick;
+        sysex->frames.push_back(std::move(pending_sysex));
+        pending_sysex = {};
+    }
+    return std::nullopt;
 }
 
 std::optional<SmfError> TrackDecoder::read_channel_message(std::uint8_t status) {
@@ -334,6 +399,9 @@ std::optional<SmfError> TrackDecoder::run() {
                                 "system status byte " + byte_value(status) +
                                     " is not valid inside a track chunk");
         } else {
+            if (!pending_sysex.bytes.empty())
+                return smf_error(SmfErrorCode::MalformedEvent,
+                                 "channel event interrupts an unfinished system-exclusive frame");
             running_status = status;
             failure = read_channel_message(status);
         }
@@ -342,13 +410,14 @@ std::optional<SmfError> TrackDecoder::run() {
     }
     if (!saw_end_of_track)
         return smf_error(SmfErrorCode::MalformedEvent, "track has no end-of-track event");
+    if (!pending_sysex.bytes.empty())
+        return smf_error(SmfErrorCode::MalformedEvent,
+                         "track ends with an unfinished system-exclusive frame");
     return std::nullopt;
 }
 
-} // namespace
-
-DecodeResult decode_smf(std::span<const std::uint8_t> file_bytes,
-                        const SmfImportOptions& options) {
+DecodeResult decode_smf_impl(std::span<const std::uint8_t> file_bytes,
+                             const SmfImportOptions& options, SysexCollector* sysex) {
     if (file_bytes.size() > options.limits.max_file_bytes)
         return Err(smf_error(SmfErrorCode::LimitExceeded,
                              "file of " +
@@ -408,7 +477,8 @@ DecodeResult decode_smf(std::span<const std::uint8_t> file_bytes,
                                  ")"));
 
     std::size_t total_events = 0;
-    file.tracks.reserve(declared_tracks);
+    if (!sysex)
+        file.tracks.reserve(declared_tracks);
     for (std::uint16_t index = 0; index < declared_tracks; ++index) {
         const auto chunk_type = reader.read_bytes(kChunkTypeBytes);
         if (!chunk_type)
@@ -429,12 +499,13 @@ DecodeResult decode_smf(std::span<const std::uint8_t> file_bytes,
                                      decimal(static_cast<std::int64_t>(*chunk_length)) +
                                      " bytes but the file ends first"));
 
-        TrackDecoder decoder{ByteReader(*chunk), options, total_events};
+        TrackDecoder decoder{ByteReader(*chunk), options, total_events, sysex, index};
         if (auto failure = decoder.run()) {
             failure->message = "track " + decimal(index) + ": " + failure->message;
             return Err(*failure);
         }
-        file.tracks.push_back(std::move(decoder.track));
+        if (!sysex)
+            file.tracks.push_back(std::move(decoder.track));
     }
 
     if (!reader.exhausted())
@@ -444,4 +515,49 @@ DecodeResult decode_smf(std::span<const std::uint8_t> file_bytes,
     return Ok(std::move(file));
 }
 
+} // namespace
+
+DecodeResult decode_smf(std::span<const std::uint8_t> file_bytes, const SmfImportOptions& options) {
+    return decode_smf_impl(file_bytes, options, nullptr);
+}
+
 } // namespace pulp::timeline::detail
+
+namespace pulp::smf {
+namespace {
+
+SysexExtractionErrorCode extraction_error_code(timeline::SmfErrorCode code) noexcept {
+    using enum timeline::SmfErrorCode;
+    switch (code) {
+    case Truncated:
+        return SysexExtractionErrorCode::kTruncated;
+    case UnsupportedFormat:
+    case UnsupportedDivision:
+    case UnsupportedFeature:
+        return SysexExtractionErrorCode::kUnsupportedFile;
+    case LimitExceeded:
+        return SysexExtractionErrorCode::kLimitExceeded;
+    default:
+        return SysexExtractionErrorCode::kMalformedFile;
+    }
+}
+
+} // namespace
+
+runtime::Result<SysexExtraction, SysexExtractionError>
+extract_sysex(std::span<const std::uint8_t> file_bytes, const SysexExtractionLimits& limits) {
+    SysexExtraction result{};
+    timeline::detail::SysexCollector collector{limits, result.frames};
+    timeline::SmfImportOptions options;
+    options.unsupported_events = timeline::SmfUnsupportedEventPolicy::IgnoreNonNote;
+    auto decoded = timeline::detail::decode_smf_impl(file_bytes, options, &collector);
+    if (!decoded) {
+        auto& error = decoded.error();
+        return runtime::Err(
+            SysexExtractionError{extraction_error_code(error.code), std::move(error.message)});
+    }
+    result.ticks_per_quarter = decoded.value().division;
+    return runtime::Ok(std::move(result));
+}
+
+} // namespace pulp::smf

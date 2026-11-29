@@ -3024,6 +3024,10 @@ cannot back this path, and the byte-stream traps (running-status cancellation,
 system-exclusive framing, FIFO note matching) a hand-rolled decoder must get
 right.
 
+For a librarian that needs the complete message bytes, call
+`pulp::smf::extract_sysex` on `Pulp::smf-interop`. It uses the same byte decoder
+and exposes track/tick provenance without constructing a Timeline project.
+
 The committed interchange capability data is the authority for both SMF and
 DAWproject admission and loss accounting. Each format JSON carries a stable,
 contiguous `ordinal`; never infer `Format` ABI order from filenames. Reader and

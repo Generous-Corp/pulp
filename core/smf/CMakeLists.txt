@@ -7,6 +7,11 @@ add_library(pulp::smf-interop ALIAS pulp-smf-interop)
 
 target_compile_features(pulp-smf-interop PUBLIC cxx_std_20)
 
+target_include_directories(pulp-smf-interop PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
 # The raw codec compiles against the generated policy table so a widened row
 # cannot outpace its implementation. Keep that dependency private: users of
 # pulp::smf-interop still depend only on the timeline API.
