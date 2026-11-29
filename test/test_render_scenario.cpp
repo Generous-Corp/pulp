@@ -35,7 +35,7 @@ using namespace pulp::test::audio;
 namespace {
 
 class MidiChannelRouter final : public pulp::format::Processor {
-public:
+  public:
     pulp::format::PluginDescriptor descriptor() const override {
         return {.name = "MIDI Channel Router"};
     }
@@ -43,8 +43,7 @@ public:
     void define_parameters(pulp::state::StateStore&) override {}
     void prepare(const pulp::format::PrepareContext&) override {}
 
-    void process(pulp::audio::BufferView<float>&,
-                 const pulp::audio::BufferView<const float>&,
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
                  pulp::midi::MidiBuffer& input, pulp::midi::MidiBuffer& output,
                  const pulp::format::ProcessContext&) override {
         for (const auto& event : input) {
@@ -402,8 +401,10 @@ TEST_CASE("RenderScenario captures emitted MIDI bytes and absolute frames",
           "[audio][scenario][midi]") {
     using pulp::midi::MidiEvent;
     auto scenario = RenderScenario([]() -> std::unique_ptr<pulp::format::Processor> {
-        return std::make_unique<MidiChannelRouter>();
-    }).channels(0, 1).duration_frames(145);
+                        return std::make_unique<MidiChannelRouter>();
+                    })
+                        .channels(0, 1)
+                        .duration_frames(145);
 
     auto timestamped = MidiEvent::cc(0, 99, 36);
     timestamped.timestamp = 0.25;

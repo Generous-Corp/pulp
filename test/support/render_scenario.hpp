@@ -74,7 +74,7 @@ struct LatencyObservation {
 /// A short MIDI message emitted by the processor during an offline render.
 struct ShortMidiOutput {
     std::int64_t frame;
-    pulp::midi::MidiEvent event;  ///< Keeps the processor's block-relative offset and timestamp.
+    pulp::midi::MidiEvent event; ///< Keeps the processor's block-relative offset and timestamp.
 };
 
 /// Output of RenderScenario::render(): the rendered audio, its analyzed
