@@ -676,6 +676,10 @@ release-artifact scan applies). A downstream SDK that staged the scanner
 without its list would fail closed at scan time; this check fails it at
 install time instead.
 
+**Windows coverage is opt-in.** `coverage.yml` runs the Windows leg only when a
+dispatch passes a Windows `runs-on` selector; pushes and schedules skip it, so a
+missing Windows runner cannot stall a coverage refresh.
+
 **The release bot's bump skips the advisory lanes.** `control-shipping-native.yml`,
 `examples-validation.yml`, `intel-portability.yml` and `coverage.yml` AND
 `github.head_ref != 'release/version-bump'` into every job's condition. The

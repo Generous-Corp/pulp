@@ -8,20 +8,27 @@
 # making the installed SDK CLI link deterministic on arm64 macOS.
 #
 # Four of those archives are Pulp's own view, canvas and design-import
-# libraries. PULP_UI_FROM_VELLUM_IN_TREE leaves them out, and skipping them
-# here would hand back exactly the undefined-symbol CLI this exists to prevent,
-# so that mode refuses the CLI until its link is ported to the Vellum-backed
-# names.
+# libraries. PULP_UI_FROM_VELLUM_IN_TREE leaves them out and serves the same
+# names from Vellum's shared libraries, which a linker resolves whole, so there
+# is no archive to load for them and only the two that stay Pulp's own are
+# force-loaded. A Pulp UI archive that is still defined under that mode means
+# the mode was not applied, and the CLI is refused rather than linked against
+# both.
 function(pulp_cli_force_load_archives target)
     if(NOT APPLE)
         return()
     endif()
     set(_ui_archives pulp-view-core pulp-design-import pulp-view-script pulp-canvas)
     if(PULP_UI_FROM_VELLUM_IN_TREE)
-        message(FATAL_ERROR
-            "${target} force-loads Pulp's own UI archives (${_ui_archives}), which "
-            "PULP_UI_FROM_VELLUM_IN_TREE leaves out; without them the CLI links with "
-            "undefined symbols. Port its link to the Vellum-backed names first.")
+        foreach(_archive IN LISTS _ui_archives)
+            if(TARGET ${_archive})
+                message(FATAL_ERROR
+                    "${target}: ${_archive} is defined, but PULP_UI_FROM_VELLUM_IN_TREE "
+                    "serves the UI from Vellum's shared libraries and must not link "
+                    "Pulp's own UI archives (${_ui_archives}) as well.")
+            endif()
+        endforeach()
+        set(_ui_archives)
     endif()
     foreach(_archive IN LISTS _ui_archives ITEMS pulp-runtime pulp-inspect-protocol)
         if(TARGET ${_archive})

@@ -27,6 +27,9 @@ pulp_add_test_suite(pulp-test-sysex-accumulator GROUP pulp-test-group-dsp-rt-mid
     SOURCES test_sysex_accumulator.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::midi)
 
+pulp_add_test_suite(pulp-test-sysex-dump GROUP pulp-test-group-dsp-rt-midi
+    SOURCES test_sysex_dump.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::midi)
 pulp_add_test_suite(pulp-test-ump-sysex7-reassembler GROUP pulp-test-group-dsp-rt-midi
     SOURCES test_ump_sysex7_reassembler.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::midi)
@@ -427,3 +430,12 @@ pulp_add_test_suite(pulp-test-tempo-delay GROUP pulp-test-group-dsp-rt-signal
 # suites can call before asserting an absence of allocations.
 pulp_add_test_suite(pulp-test-rt-allocation-probe-self-check
     SOURCES test_rt_allocation_probe.cpp harness/rt_allocation_probe.cpp)
+
+if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
+    pulp_add_header_weight_test(pulp-sysex-dump-header-weight
+        HEADER pulp/midi/sysex_dump.hpp
+        USAGE pulp::midi
+        FORBID "choc/|pulp/(view|render|canvas|host)/|CoreMIDI/|filesystem"
+        MAX_LINES 90000)
+endif()
