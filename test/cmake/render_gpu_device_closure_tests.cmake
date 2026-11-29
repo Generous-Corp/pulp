@@ -55,6 +55,10 @@ foreach(_pulp_gpu_entry IN ITEMS
     list(GET _pulp_gpu_entry 0 _pulp_gpu_key)
     list(GET _pulp_gpu_entry 1 _pulp_gpu_target)
     list(GET _pulp_gpu_entry 2 _pulp_gpu_property)
+    # The in-tree Vellum UI mode has no pulp-render: Vellum serves the renderer.
+    if(NOT TARGET ${_pulp_gpu_target})
+        continue()
+    endif()
     get_target_property(_pulp_gpu_value ${_pulp_gpu_target} ${_pulp_gpu_property})
     string(APPEND _pulp_gpu_device_props "${_pulp_gpu_key}\t${_pulp_gpu_value}\n")
 endforeach()
@@ -71,17 +75,24 @@ set(_pulp_gpu_device_props_file
 file(WRITE "${_pulp_gpu_device_props_file}" "${_pulp_gpu_device_props}")
 
 if(Python3_Interpreter_FOUND)
-    add_test(NAME gpu-device-link-closure
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_SOURCE_DIR}/tools/scripts/gpu_device_link_closure_check.py
-                --properties "${_pulp_gpu_device_props_file}"
-                --render-include "${CMAKE_SOURCE_DIR}/core/render/include"
-                --cutover-inputs "${CMAKE_SOURCE_DIR}/tools/scripts/cutover_trial_inputs.json"
-                --repo-root "${CMAKE_SOURCE_DIR}")
+    # The renderer-side rules need pulp-render, which the in-tree Vellum UI mode
+    # leaves to Vellum; there the device-layer rules are covered by the two
+    # consumers above and by gpu-compute-link-closure below.
+    if(TARGET pulp-render)
+        add_test(NAME gpu-device-link-closure
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/scripts/gpu_device_link_closure_check.py
+                    --properties "${_pulp_gpu_device_props_file}"
+                    --render-include "${CMAKE_SOURCE_DIR}/core/render/include"
+                    --cutover-inputs "${CMAKE_SOURCE_DIR}/tools/scripts/cutover_trial_inputs.json"
+                    --repo-root "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(gpu-device-link-closure
+            PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+    endif()
     add_test(NAME gpu-device-link-closure-rules
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_device_link_closure_check.py)
-    set_tests_properties(gpu-device-link-closure gpu-device-link-closure-rules
+    set_tests_properties(gpu-device-link-closure-rules
         PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
 endif()
 

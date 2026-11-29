@@ -6,6 +6,11 @@ function(pulp_link_cli_gpu_probe_recipes target)
             "pulp_link_cli_gpu_probe_recipes requires an existing target: ${target}")
     endif()
 
+    # The in-tree Vellum UI mode leaves the native probes out.
+    if(NOT TARGET pulp::tool-gpu-probe-recipes)
+        return()
+    endif()
+
     if(PULP_LINUX AND PULP_ENABLE_SCENE3D)
         # Keep the recipes archive outside the rescan group. It depends on view
         # and gpu-audio, which both carry render; grouping recipes with render

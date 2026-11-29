@@ -44,7 +44,11 @@ else()
         PULP_GPU_PROBE_THREEJS_CALLABLE=0)
 endif()
 
-if(PULP_ENABLE_GPU)
+# The native probes render through Pulp's 2D renderer and view widgets and link
+# Pulp's own device layer. The in-tree Vellum UI mode serves those from Vellum's
+# provider library, which carries its own device layer, so a binary linking both
+# would hold two; the mode leaves the probes out until they are retargeted.
+if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     if(UNIX AND NOT EMSCRIPTEN)
         add_library(pulp-tool-gpu-dpr-measurement STATIC
             src/dpr_measurement.cpp
@@ -150,7 +154,7 @@ if(PULP_BUILD_TESTS)
         pulp::tool-gpu-probe-model Catch2::Catch2WithMain)
     add_test(NAME gpu-probe-result COMMAND pulp-test-gpu-probe-result)
 
-    if(PULP_ENABLE_GPU AND UNIX AND NOT EMSCRIPTEN)
+    if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND UNIX AND NOT EMSCRIPTEN)
         add_executable(pulp-test-gpu-dpr-native-measurement
             ${CMAKE_SOURCE_DIR}/test/test_gpu_dpr_native_measurement.cpp)
         target_link_libraries(pulp-test-gpu-dpr-native-measurement PRIVATE
@@ -160,7 +164,7 @@ if(PULP_BUILD_TESTS)
         pulp_test_spawns(pulp-test-gpu-dpr-native-measurement NONE REASON "forks and runs a temp shell script, nothing the tree builds")
     endif()
 
-    if(PULP_ENABLE_GPU)
+    if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
         add_executable(pulp-test-gpu-probe-native-recipes
             ${CMAKE_SOURCE_DIR}/test/test_gpu_probe_native_recipes.cpp)
         target_link_libraries(pulp-test-gpu-probe-native-recipes PRIVATE

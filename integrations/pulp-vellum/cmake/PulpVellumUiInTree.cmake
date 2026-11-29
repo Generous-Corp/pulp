@@ -51,6 +51,41 @@ set(PULP_VELLUM_IN_TREE_UI_TARGETS
 # The header subsystems those directories install.
 set(PULP_VELLUM_IN_TREE_UI_HEADER_SUBSYSTEMS canvas view)
 
+# <target>|<reason>. Targets that stay defined in this mode but do not build,
+# because they still include the view, canvas or 2D renderer headers that Vellum
+# now serves under its own names, or link a target that does. The scan reports
+# each one that is defined as `unbuilt <target>: <reason>`, and
+# cmake-vellum-ui-in-tree-real requires that report to equal this list, so a
+# target that is removed or renamed must leave it. That test only configures, so
+# it cannot see a target that starts building: the list was measured by building
+# the mode's `all` with `-k 0` once the format and inspect layers no longer link
+# Pulp's view core (nothing else failed), and is re-measured the same way.
+set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
+    # The Standalone application chrome (musical typing, updater) and the control
+    # host and broker built on it.
+    "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
+    "pulp-control-standalone-host|links pulp-standalone"
+    "pulp-control-broker|build-ordered after pulp-control-standalone-host, which the installed broker ships beside"
+    # The GPU-only inspector overlay, screenshot and script inspector port.
+    "pulp-inspect|the overlay, window and domain handlers include pulp/view and pulp/canvas"
+    "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_port.hpp"
+    "pulp-inspect-standalone-runtime|control_standalone_host.cpp includes pulp/view/plugin_view_host.hpp"
+    "pulp-appearance-audit|links the inspector overlay"
+    # The CLI and the design-import, design and screenshot tools.
+    "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
+    "pulp-import-design|includes pulp/view/design_ir.hpp"
+    "pulp-import-design-cli-policy|part of pulp-import-design"
+    "pulp-design-import-bench|includes pulp/view/design_ir.hpp"
+    "pulp-design-ir-observe|includes pulp/view/design_ir.hpp"
+    "pulp-ui-frames-observe|includes pulp/view headers"
+    "pulp-svg-probe|includes pulp/view headers"
+    "pulp-annotated-capture|includes pulp/view headers"
+    "pulp-annotated-capture-import|includes pulp/view headers"
+    "pulp-design-ab|tools/design-ab includes pulp/view headers"
+    "pulp-design-debug|tools/design includes pulp/view headers"
+    "pulp-screenshot|tools/screenshot includes pulp/view headers"
+)
+
 # Sets `out` to TRUE when the in-tree Vellum mode leaves `dir` out.
 function(pulp_vellum_in_tree_skips dir out)
     set(_skip FALSE)
@@ -115,6 +150,17 @@ function(pulp_vellum_in_tree_define_ui_targets)
         get_target_property(_links "Pulp::${_name}" INTERFACE_LINK_LIBRARIES)
         message(STATUS "Pulp UI from Vellum (in tree): pulp::${_name} -> ${_links}")
     endforeach()
+    # With the GPU on, core/render keeps its device layer in this mode and leaves
+    # only the 2D renderer to Vellum, so pulp::gpu-device must stay Pulp's own.
+    if(TARGET pulp::gpu-device)
+        get_target_property(_device "pulp::gpu-device" ALIASED_TARGET)
+        if(NOT _device STREQUAL "pulp-gpu-device")
+            message(FATAL_ERROR
+                "PULP_UI_FROM_VELLUM_IN_TREE: pulp::gpu-device resolves to '${_device}', "
+                "not Pulp's own pulp-gpu-device")
+        endif()
+        message(STATUS "Pulp UI from Vellum (in tree): pulp::gpu-device stays Pulp's (${_device})")
+    endif()
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
         CALL _pulp_vellum_in_tree_report_unported "${CMAKE_SOURCE_DIR}")
     set(PULP_SDK_VELLUM_UI_COMPAT_TARGETS "${PULP_SDK_VELLUM_UI_COMPAT_TARGETS}" PARENT_SCOPE)
@@ -124,6 +170,10 @@ endfunction()
 # a canvas, design-ir, design-import, view or timeline-view target.
 set(_PULP_VELLUM_IN_TREE_UI_NAME
     "^(pulp-|pulp::|Pulp::)(canvas|design-ir|design-import|view|timeline-view)(-[a-z0-9-]+)?$")
+# The raw 2D renderer target. The mode leaves it out and Vellum serves the
+# namespaced pulp::render, so only the plain name is a consumer of something that
+# no longer exists (it would link as -lpulp-render and fail at link time).
+set(_PULP_VELLUM_IN_TREE_RAW_RENDER_NAME "^pulp-render$")
 
 # Reports, once the whole tree is configured, every target that still names a
 # UI target this mode does not define, as
@@ -150,7 +200,8 @@ function(_pulp_vellum_in_tree_report_unported dir)
                 foreach(_item IN LISTS _value)
                     _pulp_vellum_link_tokens("${_item}" _tokens)
                     foreach(_token IN LISTS _tokens)
-                        if(_token MATCHES "${_PULP_VELLUM_IN_TREE_UI_NAME}"
+                        if((_token MATCHES "${_PULP_VELLUM_IN_TREE_UI_NAME}"
+                                OR _token MATCHES "${_PULP_VELLUM_IN_TREE_RAW_RENDER_NAME}")
                                 AND NOT TARGET "${_token}")
                             list(APPEND _found "${_target} -> ${_token}")
                         endif()
@@ -163,6 +214,14 @@ function(_pulp_vellum_in_tree_report_unported dir)
     list(SORT _found)
     foreach(_entry IN LISTS _found)
         message(STATUS "Pulp UI from Vellum (in tree): unported ${_entry}")
+    endforeach()
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+        string(REPLACE "|" ";" _fields "${_entry}")
+        list(GET _fields 0 _target)
+        list(GET _fields 1 _reason)
+        if(TARGET "${_target}")
+            message(STATUS "Pulp UI from Vellum (in tree): unbuilt ${_target}: ${_reason}")
+        endif()
     endforeach()
 endfunction()
 
