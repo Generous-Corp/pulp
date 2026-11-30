@@ -1719,6 +1719,13 @@ the bypass trailer by reflex:
   header install loop must stay the one `doxygen_installed_header_check.py`
   accepts. Entries of those `|`-separated lists must never contain a
   semicolon: it splits the entry, and the smoke then reports a phantom name.
+  The bundled Vellum's provenance is computed when installing, from the copy:
+  `bundle_vellum_sdk.py` writes `pulp-sdk-manifest.txt` (a sha256 per file of
+  `sdk/`) beside its digest marker, and only a copy that matches it file for
+  file is recorded as a verified release. Never trust the marker text alone; it
+  is a plain file anyone can write. The install steps are `install(SCRIPT)`
+  files, not `install(CODE)` with `include()`, because the Doxygen header check
+  allows only two `include()` calls in PulpInstallRules.cmake.
   Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
   lacks `Pulp::render` or `Pulp::design-import` while still shipping Pulp's own

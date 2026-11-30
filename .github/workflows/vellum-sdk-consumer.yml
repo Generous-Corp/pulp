@@ -389,4 +389,16 @@ jobs:
           cmake -DPULP_SOURCE_DIR="$PWD" \
             -DMODE_BUILD_DIR="$PWD/build-vellum-mode" \
             -DREGISTRY_DIR="$PWD/build-consumer-registry" \
-            -P test/cmake/test_vellum_installed_sdk_consumers.cmake
+            -P test/cmake/test_vellum_installed_sdk_consumers.cmake \
+            2>&1 | tee "$RUNNER_TEMP/vellum-sdk/vellum-mode-consumers.log"
+
+      - name: Upload the Vellum-mode logs
+        if: failure() && steps.sdk.outputs.unchanged != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vellum-mode-installed-sdk-logs
+          path: |
+            ${{ runner.temp }}/vellum-sdk/vellum-mode-installed-sdk.log
+            ${{ runner.temp }}/vellum-sdk/vellum-mode-consumers.log
+          if-no-files-found: ignore
+          retention-days: 14

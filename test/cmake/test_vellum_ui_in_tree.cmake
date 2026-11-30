@@ -19,10 +19,14 @@
 #   install-rules  A static read of PulpInstallRules.cmake: every install of a
 #           path under a skipped directory is gated on the mode, and the target
 #           and header drops are wired in.
-#   sdk-provenance  pulp_vellum_in_tree_sdk_provenance() over stand-in SDK
-#           roots: one staged with pulp.lock's digest is the pinned release, one
-#           staged with another digest is a release, and one without the staging
-#           marker (or staged under another version) is local and unverified.
+#   sdk-provenance  PulpVellumSdkProvenance.cmake against a stand-in Vellum
+#           release staged by the real bundle_vellum_sdk.py: a whole copy is the
+#           pinned release (or another release under another lock), and a copy
+#           with a modified dylib or header, an added file or a retargeted
+#           symlink is local and unverified. So are forged stagings (a lock
+#           digest marker without a manifest; an empty, garbage or short
+#           marker; a manifest for another archive) and an unstaged Vellum_DIR.
+#           A Vellum root that also holds another package is refused.
 #           Also checks that every entry of the module's `|`-separated lists
 #           is whole.
 #   cli-force-load  pulp-cli's force-load of Pulp's UI archives (macOS): applied
@@ -483,50 +487,143 @@ elseif(SCENARIO STREQUAL "graph-editor")
 
 elseif(SCENARIO STREQUAL "sdk-provenance")
     include("${_module}")
+    include("${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkProvenance.cmake")
+    find_program(_python NAMES python3 python REQUIRED)
     set(_root "${FIXTURE_DIR}/sdk-provenance")
     file(REMOVE_RECURSE "${_root}")
-    set(_lock_digest "1111111111111111111111111111111111111111111111111111111111111111")
-    file(WRITE "${_root}/pulp.lock"
-        "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", \"sdk_digest\": \"${_lock_digest}\"}}\n")
-    # <case>|<staging dir name>|<digest marker, or - for none>|<source>|<verified>
-    foreach(_case
-            "pinned|0.9.1|${_lock_digest}|pinned-release|ON"
-            "other|0.9.1|2222222222222222222222222222222222222222222222222222222222222222|release|ON"
-            "unstaged|0.9.1|-|local|OFF"
-            "renamed|elsewhere|${_lock_digest}|local|OFF")
-        string(REPLACE "|" ";" _f "${_case}")
-        list(GET _f 0 _name)
-        list(GET _f 1 _dir)
-        list(GET _f 2 _marker)
-        list(GET _f 3 _want_source)
-        list(GET _f 4 _want_verified)
-        set(_sdk "${_root}/${_name}/${_dir}/sdk")
-        file(MAKE_DIRECTORY "${_sdk}/lib/cmake/Vellum")
-        if(NOT _marker STREQUAL "-")
-            file(WRITE "${_root}/${_name}/${_dir}/pulp-sdk-digest.txt" "${_marker}\n")
-        endif()
-        pulp_vellum_in_tree_sdk_provenance("${_sdk}" "0.9.1" "${_root}/pulp.lock" _json)
-        string(JSON _source GET "${_json}" source)
+
+    # A small Vellum release archive: an sdk/ tree (a dylib, a symlink to it, a
+    # header, the CMake package and the notice) plus payload outside sdk/.
+    set(_src "${_root}/archive-src")
+    file(WRITE "${_src}/sdk/lib/cmake/Vellum/VellumConfig.cmake" "set(Vellum_FOUND TRUE)\n")
+    file(WRITE "${_src}/sdk/lib/libvellum-core.1.dylib" "vellum core\n")
+    file(CREATE_LINK "libvellum-core.1.dylib" "${_src}/sdk/lib/libvellum-core.dylib" SYMBOLIC)
+    file(WRITE "${_src}/sdk/include/vellum/core.hpp" "#pragma once\n")
+    file(WRITE "${_src}/sdk/share/doc/Vellum/NOTICE.md" "Vellum notice\n")
+    file(WRITE "${_src}/node/LICENSE" "not bundled\n")
+    set(_archive "${_root}/vellum-sdk-0.9.1-darwin-arm64.tar.gz")
+    # Python's tarfile, because `cmake -E tar` on macOS adds AppleDouble ._
+    # entries for extended attributes, which no Vellum release carries.
+    execute_process(COMMAND "${_python}" -I -c
+            "import sys, tarfile\nwith tarfile.open(sys.argv[1], 'w:gz') as t:\n    t.add('sdk')\n    t.add('node')"
+            "${_archive}"
+        WORKING_DIRECTORY "${_src}" RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: could not build the stand-in archive")
+    endif()
+    file(SHA256 "${_archive}" _archive_digest)
+    function(_provenance_lock path digest)
+        file(WRITE "${path}" "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", "
+            "\"sdk_digest\": \"${digest}\", \"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
+    endfunction()
+    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}")
+    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111")
+    file(MAKE_DIRECTORY "${_root}/integrations")
+
+    # Staged by the real stager, as a release would be.
+    execute_process(COMMAND "${_python}" -I "${PULP_SOURCE_DIR}/tools/scripts/bundle_vellum_sdk.py"
+            --lock "${_root}/pulp.lock" --prefix "${_root}/staged" --platform darwin-arm64
+            --archive "${_archive}" --integrations "${_root}/integrations"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: bundle_vellum_sdk.py did not stage the archive:\n${_out}${_err}")
+    endif()
+    set(_staged "${_root}/staged/share/pulp/vellum-sdk/0.9.1/sdk")
+
+    # Copies an SDK root the way the install does, and returns the copy.
+    function(_provenance_copy from name out)
+        file(REMOVE_RECURSE "${_root}/installs/${name}")
+        file(MAKE_DIRECTORY "${_root}/installs/${name}")
+        file(COPY "${from}" DESTINATION "${_root}/installs/${name}")
+        get_filename_component(_leaf "${from}" NAME)
+        set(${out} "${_root}/installs/${name}/${_leaf}" PARENT_SCOPE)
+    endfunction()
+    # <case> <source root> <copy> <lock> <source> <verified> [reason pattern]
+    function(_provenance_expect case source copy lock want_source want_verified)
+        pulp_vellum_sdk_provenance("${source}" "${copy}" "0.9.1" "${lock}" _json)
+        string(JSON _got GET "${_json}" source)
         string(JSON _verified GET "${_json}" verified)
-        string(JSON _version GET "${_json}" version)
-        string(JSON _lock_tag GET "${_json}" lock_tag)
-        if(NOT _source STREQUAL _want_source OR NOT _verified STREQUAL _want_verified
-                OR NOT _version STREQUAL "0.9.1" OR NOT _lock_tag STREQUAL "v0.9.1")
-            message(FATAL_ERROR "sdk-provenance: ${_name}: expected ${_want_source}/${_want_verified}, got:\n${_json}")
+        if(NOT _got STREQUAL want_source OR NOT _verified STREQUAL want_verified)
+            message(FATAL_ERROR "sdk-provenance: ${case}: expected ${want_source}/${want_verified}, got:\n${_json}")
         endif()
-        if(_source STREQUAL "local")
-            string(JSON _named GET "${_json}" vellum_sdk)
-            if(NOT _named STREQUAL _sdk)
-                message(FATAL_ERROR "sdk-provenance: ${_name}: the local record names '${_named}', not ${_sdk}")
+        if(want_source STREQUAL "local")
+            string(JSON _reason GET "${_json}" reason)
+            if(ARGN AND NOT _reason MATCHES "${ARGN}")
+                message(FATAL_ERROR "sdk-provenance: ${case}: reason '${_reason}' does not match '${ARGN}'")
             endif()
         else()
-            string(JSON _digest GET "${_json}" sdk_digest)
-            if(NOT _digest STREQUAL _marker)
-                message(FATAL_ERROR "sdk-provenance: ${_name}: the record carries '${_digest}', not the staged ${_marker}")
+            string(JSON _digest GET "${_json}" archive_sha256)
+            if(NOT _digest STREQUAL _archive_digest)
+                message(FATAL_ERROR "sdk-provenance: ${case}: records ${_digest}, not the staged ${_archive_digest}")
             endif()
         endif()
-        message(STATUS "sdk-provenance: ${_name} -> ${_source} (verified ${_verified})")
+        message(STATUS "sdk-provenance: ${case} -> ${_got} (verified ${_verified})")
+    endfunction()
+
+    _provenance_copy("${_staged}" pinned _copy)
+    _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
+    _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
+
+    _provenance_copy("${_staged}" dylib _copy)
+    file(APPEND "${_copy}/lib/libvellum-core.1.dylib" "patched\n")
+    _provenance_expect("a modified dylib" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "libvellum-core.1.dylib differs")
+    _provenance_copy("${_staged}" header _copy)
+    file(APPEND "${_copy}/include/vellum/core.hpp" "#error tampered\n")
+    _provenance_expect("a modified header" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "core.hpp differs")
+    _provenance_copy("${_staged}" added _copy)
+    file(WRITE "${_copy}/lib/libvellum-extra.dylib" "added\n")
+    _provenance_expect("an added file" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "not part of the staged release")
+    _provenance_copy("${_staged}" relinked _copy)
+    file(REMOVE "${_copy}/lib/libvellum-core.dylib")
+    file(CREATE_LINK "../include/vellum/core.hpp" "${_copy}/lib/libvellum-core.dylib" SYMBOLIC)
+    _provenance_expect("a retargeted symlink" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "links to")
+
+    # Forged stagings: a marker with the lock's digest but no manifest, and
+    # markers that are not digests.
+    foreach(_forged "forged|${_archive_digest}|no pulp-sdk-manifest|ON"
+            "empty||not a sha256 digest|OFF" "garbage|not a digest at all|not a sha256 digest|OFF"
+            "short|abc123|not a sha256 digest|OFF"
+            "uppercase|16CCADC10CB464A573E518DE7406571DA9B46E5CEA731DC1C8F3899DD0D47B0A|not a sha256 digest|OFF")
+        string(REPLACE "|" ";" _f "${_forged}")
+        list(GET _f 0 _name)
+        list(GET _f 1 _marker)
+        list(GET _f 2 _why)
+        set(_fake "${_root}/${_name}/0.9.1")
+        file(COPY "${_src}/sdk" DESTINATION "${_fake}")
+        file(WRITE "${_fake}/pulp-sdk-digest.txt" "${_marker}\n")
+        _provenance_copy("${_fake}/sdk" "${_name}" _copy)
+        _provenance_expect("marker ${_name}" "${_fake}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "${_why}")
     endforeach()
+    # A manifest that describes another archive than the marker names.
+    set(_mixed "${_root}/mixed/0.9.1")
+    file(COPY "${_staged}" DESTINATION "${_mixed}")
+    file(WRITE "${_mixed}/pulp-sdk-digest.txt" "1111111111111111111111111111111111111111111111111111111111111111\n")
+    file(COPY "${_root}/staged/share/pulp/vellum-sdk/0.9.1/pulp-sdk-manifest.txt" DESTINATION "${_mixed}")
+    _provenance_copy("${_mixed}/sdk" mixed _copy)
+    _provenance_expect("a marker the manifest does not describe" "${_mixed}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "does not describe")
+    _provenance_copy("${_src}/sdk" unstaged _copy)
+    _provenance_expect("an unstaged Vellum_DIR" "${_src}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "not staged")
+
+    # The install copies only a root that is a Vellum SDK and nothing else.
+    pulp_vellum_sdk_dedicated_root("${_staged}" _why)
+    if(_why)
+        message(FATAL_ERROR "sdk-provenance: the staged Vellum SDK was refused as a shared root: ${_why}")
+    endif()
+    set(_shared "${_root}/shared-prefix")
+    file(COPY "${_src}/sdk/" DESTINATION "${_shared}")
+    file(WRITE "${_shared}/lib/cmake/Foo/FooConfig.cmake" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(NOT _why MATCHES "lib/cmake/Foo")
+        message(FATAL_ERROR "sdk-provenance: a prefix that also holds Foo was not refused (${_why})")
+    endif()
+    file(REMOVE_RECURSE "${_shared}/lib/cmake/Foo")
+    file(WRITE "${_shared}/lib/libfoo.dylib" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(NOT _why MATCHES "lib/libfoo.dylib")
+        message(FATAL_ERROR "sdk-provenance: a prefix that also holds libfoo was not refused (${_why})")
+    endif()
+    message(STATUS "sdk-provenance: a shared prefix is refused, the staged SDK is not")
+
     # The `|`-separated lists the install and the smoke read: a semicolon in a
     # reason splits an entry, and the fragment after it has no `|`.
     foreach(_list PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS

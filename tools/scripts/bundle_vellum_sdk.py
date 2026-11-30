@@ -171,6 +171,43 @@ def staged_digest(prefix: Path, tag: str) -> str | None:
     return marker.read_text(encoding="utf-8").strip() or None
 
 
+MANIFEST_NAME = "pulp-sdk-manifest.txt"
+MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v1"
+
+
+def write_sdk_manifest(staged: Path, digest: str) -> Path:
+    """Record every file and symlink under <staged>/sdk, so a copy can be re-checked.
+
+    The archive digest proves what was extracted, once, here. An install that
+    later copies <staged>/sdk into a Pulp SDK re-hashes the copy against this
+    manifest before it records the Vellum as verified (PulpVellumSdkProvenance.cmake).
+    Lines are tab-separated: the schema and archive digest, then one
+    ``file<TAB>sha256<TAB>path`` or ``link<TAB>target<TAB>path`` per entry, with
+    paths relative to sdk/ in sorted order.
+    """
+    sdk = staged / "sdk"
+    lines = [f"{MANIFEST_SCHEMA}\t{digest}"]
+    for root, dirs, files in os.walk(sdk, followlinks=False):
+        here = Path(root)
+        for name in sorted(dirs):
+            path = here / name
+            if path.is_symlink():
+                lines.append(f"link\t{os.readlink(path)}\t{path.relative_to(sdk).as_posix()}")
+        dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
+        for name in sorted(files):
+            path = here / name
+            relative = path.relative_to(sdk).as_posix()
+            if any(ch in relative for ch in "\t\n;"):
+                raise ValueError(f"Vellum SDK path cannot be recorded in the manifest: {relative!r}")
+            if path.is_symlink():
+                lines.append(f"link\t{os.readlink(path)}\t{relative}")
+            else:
+                lines.append(f"file\t{vellum_release.file_digest(path)}\t{relative}")
+    manifest = staged.parent / MANIFEST_NAME
+    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return manifest
+
+
 def _private_copy(source: Path, destination: Path, digest: str) -> Path:
     """Copy <source> while hashing it; the copy is what gets extracted.
 
@@ -222,6 +259,7 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
                 shutil.copy2(prefix / "NOTICE.md", staging_root / "NOTICE.md")
             _merge_notice(staging_root, staged_sdk)
             staged_notice = staging_root / "NOTICE.md"
+            staged_manifest = write_sdk_manifest(staged_sdk, digest)
             staged_digest = staging_root / "pulp-sdk-digest.txt"
             staged_digest.write_text(digest + "\n", encoding="utf-8")
             pending.write_text(sdk_root.name + "\n", encoding="utf-8")
@@ -230,6 +268,9 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
             staged_sdk.rename(sdk_root)
             if staged_notice.exists():
                 os.replace(staged_notice, prefix / "NOTICE.md")
+            # The manifest lands before the digest marker, so a staged SDK
+            # always has one.
+            os.replace(staged_manifest, sdk_root / MANIFEST_NAME)
             os.replace(staged_digest, digest_marker)
             pending.unlink()
     return sdk_root

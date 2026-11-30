@@ -233,32 +233,32 @@ endif()
 # notices travel inside it (share/doc/Vellum).
 # Checked when installing, not when configuring, so a tree built against a
 # Vellum build directory still configures and builds; only its install refuses.
+# The install copies only a root that holds a Vellum SDK and nothing else, then
+# records the copy's provenance (PulpVellumSdkProvenance.cmake): the pinned or
+# another release only when every copied file matches the manifest
+# bundle_vellum_sdk.py staged with it, and otherwise a local, unverified Vellum.
 if(PULP_SDK_UI_FROM_VELLUM)
     get_property(_pulp_vellum_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
     get_filename_component(_pulp_vellum_sdk_root "${_pulp_vellum_sdk_dir}/../../.." ABSOLUTE)
+    set(_pulp_vellum_installed
+        "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}")
+    set(_pulp_vellum_scripts "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake")
     install(CODE "
-        if(\"${PULP_SDK_VELLUM_VERSION}\" STREQUAL \"\"
-                OR NOT EXISTS \"${_pulp_vellum_sdk_root}/lib/cmake/Vellum/VellumConfig.cmake\")
-            message(FATAL_ERROR \"PULP_SDK_UI_FROM_VELLUM: the Vellum package this tree was \"
-                \"built against ('${_pulp_vellum_sdk_dir}', version '${PULP_SDK_VELLUM_VERSION}') \"
-                \"is not an installed SDK root with lib/cmake/Vellum, so the install cannot \"
-                \"carry it. Configure against an installed Vellum SDK.\")
-        endif()")
+        set(PULP_VELLUM_SDK_DIR \"${_pulp_vellum_sdk_dir}\")
+        set(PULP_VELLUM_SDK_ROOT \"${_pulp_vellum_sdk_root}\")
+        set(PULP_VELLUM_SDK_VERSION \"${PULP_SDK_VELLUM_VERSION}\")
+        set(PULP_VELLUM_SDK_DEST \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_pulp_vellum_installed}\")
+        set(PULP_VELLUM_LOCK_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock\")")
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallCheck.cmake")
     install(DIRECTORY "${_pulp_vellum_sdk_root}/"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}/sdk"
+        DESTINATION "${_pulp_vellum_installed}/sdk"
         USE_SOURCE_PERMISSIONS)
-    # Where that Vellum came from: the pinned release (or another release)
-    # staged and verified by bundle_vellum_sdk.py, or a local Vellum_DIR whose
-    # contents nothing verified.
-    pulp_vellum_in_tree_sdk_provenance("${_pulp_vellum_sdk_root}" "${PULP_SDK_VELLUM_VERSION}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock" _pulp_vellum_provenance)
-    file(WRITE "${CMAKE_BINARY_DIR}/pulp-vellum-provenance.json" "${_pulp_vellum_provenance}\n")
-    install(FILES "${CMAKE_BINARY_DIR}/pulp-vellum-provenance.json"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}")
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallRecord.cmake")
     # The headers of the parts that are not ported, which could only fail to
     # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).
     pulp_vellum_in_tree_drop_installed_headers()
-    unset(_pulp_vellum_provenance)
+    unset(_pulp_vellum_installed)
+    unset(_pulp_vellum_scripts)
     unset(_pulp_vellum_sdk_dir)
     unset(_pulp_vellum_sdk_root)
 endif()

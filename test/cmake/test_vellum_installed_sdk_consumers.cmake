@@ -46,15 +46,41 @@ foreach(_dir "${MODE_BUILD_DIR}" "${REGISTRY_DIR}")
     endif()
 endforeach()
 
-# <test>|<reason>. Consumers that do not run against the mode tree yet. A reason
-# must not contain a semicolon, which would split the entry.
+# <test>|<lift>|<reason>[|<unbuilt target>]. Consumers that do not run against
+# the mode tree yet. <lift> names the cutover row or fix that brings each back,
+# or "permanent". When an entry names an unbuilt target, the exclusion holds
+# only while that target is on PULP_VELLUM_IN_TREE_UNBUILT_TARGETS: once it
+# leaves, the driver fails until the consumer runs. Entries must not contain a
+# semicolon, which would split them.
 set(_not_in_mode
-    "cmake-view-audio-sdk-consumer|registers only when Pulp's own pulp-view-audio is built, which the mode serves from Vellum"
-    "cmake-gpu-audio-sdk-consumer|a GPU-audio plug-in with the default Vellum editor links two GPU device layers, which the owner walk refuses (the GPU-audio editor blocker)"
-    "cmake-control-sdk-consumer|requires Pulp::inspect-ui-runtime, which the mode does not build yet (the inspect port), and then the control broker daemon test binary, which only a tests-on build produces. The installed-SDK smoke checks the exported control composition instead"
-    "cmake-g2-processor-restore-sdk-consumer|its consumer test reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
-    "cmake-graph-patch-sdk-consumer|its parity step reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
-    "cmake-g9-isolated-clap-sdk-consumer|needs pulp-isolated-clap-fixture.clap, which only a tests-on build produces")
+    "cmake-view-audio-sdk-consumer|permanent|registers only when Pulp's own pulp-view-audio is built, which the mode serves from Vellum. The mode SDK's Pulp::vellum-audio link is covered by the installed-SDK smoke, but nothing in the mode covers this test's subject, a design-imported meter after register_audio_widgets"
+    "cmake-gpu-audio-sdk-consumer|the GPU owner-walk fix (vellum-move/plans/2026-11-30-gpunam-vellum-editor-port.md)|a GPU-audio plug-in with the default Vellum editor links two GPU device layers, which the owner walk refuses"
+    "cmake-control-sdk-consumer|row 2b follow-up (pulp#13146)|requires Pulp::inspect-ui-runtime, which the mode does not build yet, and then the control broker daemon test binary, which only a tests-on build produces. The installed-SDK smoke checks the exported control composition instead|pulp-inspect-ui-runtime"
+    "cmake-g2-processor-restore-sdk-consumer|row 7 (tests-on in the mode)|its consumer test reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
+    "cmake-graph-patch-sdk-consumer|row 7 (tests-on in the mode)|its parity step reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
+    "cmake-g9-isolated-clap-sdk-consumer|row 7 (tests-on in the mode)|needs pulp-isolated-clap-fixture.clap, which only a tests-on build produces")
+include("${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
+set(_unbuilt_names "")
+foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+    string(REGEX REPLACE "\\|.*" "" _unbuilt_name "${_entry}")
+    list(APPEND _unbuilt_names "${_unbuilt_name}")
+endforeach()
+foreach(_entry IN LISTS _not_in_mode)
+    string(REPLACE "|" ";" _fields "${_entry}")
+    list(LENGTH _fields _field_count)
+    if(_field_count LESS 3 OR _field_count GREATER 4)
+        message(FATAL_ERROR "malformed exclusion '${_entry}' (a semicolon in a reason?)")
+    endif()
+    if(_field_count EQUAL 4)
+        list(GET _fields 0 _name)
+        list(GET _fields 3 _waits_on)
+        if(NOT _waits_on IN_LIST _unbuilt_names)
+            message(FATAL_ERROR "${_name} is excluded while ${_waits_on} does not build in the "
+                "mode, but ${_waits_on} is no longer on PULP_VELLUM_IN_TREE_UNBUILT_TARGETS: run it "
+                "and remove the exclusion")
+        endif()
+    endif()
+endforeach()
 
 execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --show-only=json-v1
     WORKING_DIRECTORY "${REGISTRY_DIR}"
@@ -97,8 +123,8 @@ foreach(_entry IN LISTS _consumers)
     string(REGEX REPLACE "^[0-9]+\\|" "" _name "${_entry}")
     set(_reason "")
     foreach(_listed IN LISTS _not_in_mode)
-        if(_listed MATCHES "^${_name}\\|(.*)$")
-            set(_reason "${CMAKE_MATCH_1}")
+        if(_listed MATCHES "^${_name}\\|([^|]*)\\|([^|]*)")
+            set(_reason "${CMAKE_MATCH_2} (lifts with: ${CMAKE_MATCH_1})")
         endif()
     endforeach()
     if(_reason)
