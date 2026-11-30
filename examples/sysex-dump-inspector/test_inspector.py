@@ -15,6 +15,7 @@ USAGE = (
     "usage: pulp-sysex-inspect <dump.syx>\n"
     "       pulp-sysex-inspect --compare <left.syx> <right.syx>\n"
     "       pulp-sysex-inspect --extract <dump.syx> <frame> <output.syx>\n"
+    "       pulp-sysex-inspect --capture <input-id> <output.syx> [timeout-ms]\n"
 )
 PUBLISH_ERROR = "could not publish the extracted frame without replacing the destination\n"
 FILESYSTEM_ERROR = "extraction requires a supported local destination filesystem\n"
@@ -86,7 +87,25 @@ def check(binary, directory):
     expect(run(binary, directory), 1, error="input must be a readable regular file\n")
     expect(run(binary), 2, error=USAGE)
     expect(run(binary, "--compare"), 2, error=USAGE)
-    for flag in ("--compare", "--extract"):
+    for operands in ((), ("input",), ("input", "capture.syx", "1", "extra")):
+        expect(run(binary, "--capture", *operands), 2, error=USAGE)
+    if os.name == "posix":
+        expect_with_closed_stderr(binary, "--capture", code=2)
+    capture_destination = directory / "capture.syx"
+    for timeout in ("0", "3600001", "-1", "1x", "1 ", "9" * 40):
+        expect(
+            run(binary, "--capture", "missing-input", capture_destination, timeout),
+            2,
+            error="capture timeout must be 1..3600000 milliseconds\n",
+        )
+        if capture_destination.exists():
+            raise AssertionError("invalid capture timeout created output")
+    if sys.platform == "win32":
+        expect(run(binary, "--capture", "missing-input", capture_destination), 1,
+               error="SysEx capture requires POSIX file publication and is unavailable on Windows\n")
+        if capture_destination.exists():
+            raise AssertionError("unsupported capture created output")
+    for flag in ("--compare", "--extract", "--capture"):
         (directory / flag).write_bytes(bytes.fromhex("f0 41 f7"))
         expect(run(binary, f"./{flag}", cwd=directory), 0, HEADER + "1\t0\t3\t1\t41\n")
 
@@ -442,19 +461,84 @@ def check_cleanup_failure(binary, directory):
         subprocess.run(["chmod", "-N", parent], check=True)
 
 
-if __name__ == "__main__":
-    binary = str(Path(sys.argv[1]).resolve())
+def limit_file_size():
+    import resource
+
+    signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
+
+
+def check_capture(binary, directory, framing):
+    destination = directory / "captured.syx"
+    expected = {
+        "selected": bytes.fromhex("f0 7d 00 7f f7"),
+        "empty": bytes.fromhex("f0 f7"),
+        "slow-open": bytes.fromhex("f0 f7"),
+        "maximum": b"\xf0" + b"\x01" * (MAX_FRAME - 2) + b"\xf7",
+    }
+    for port, frame in expected.items():
+        timeout = 20 if port == "slow-open" else 1000
+        expect(run(binary, "--capture", port, destination, timeout), 0)
+        if destination.read_bytes() != frame:
+            raise AssertionError(f"{framing} {port}: published bytes differ from the first frame")
+        if port == "selected":
+            expect(run(binary, "--capture", "empty", destination, 1000), 1, error=PUBLISH_ERROR)
+            if list(directory.iterdir()) != [destination] or destination.read_bytes() != frame:
+                raise AssertionError(f"{framing}: existing output or staging changed")
+        destination.unlink()
+
+    errors = {
+        "malformed": "received malformed SysEx frame",
+        "two-frames": "received malformed SysEx frame",
+        "partial": "received malformed SysEx frame",
+        "overflow": "received SysEx message exceeds the frame limit",
+        "silent": "timed out waiting for one complete SysEx message",
+        "disconnected": "input port disconnected before one complete SysEx message",
+        "offline": "input port is not an online source: offline",
+        "open-failure": "could not open input port",
+        "0": "input port selector is ambiguous or unavailable: 0",
+        "duplicate": "input port selector is ambiguous: duplicate",
+        "stale": "input port selector is ambiguous: stale",
+    }
+    for port, error in errors.items():
+        timeout = 20 if port == "silent" else 1000
+        expect(run(binary, "--capture", port, destination, timeout), 1, error=error + "\n")
+        if list(directory.iterdir()):
+            raise AssertionError(f"{framing} {port}: published or staged a frame on failure")
+
+    arguments = ("--capture", "selected", str(destination), "1000")
+    limited = subprocess.run(
+        [binary, *arguments], capture_output=True, text=True, timeout=15,
+        preexec_fn=limit_file_size,
+    )
+    expect(limited, 1, error="could not write the extracted frame\n")
+    if list(directory.iterdir()):
+        raise AssertionError("capture left files after exceeding the file size limit")
+    expect_with_closed_stderr(binary, *arguments, code=1, setup_child=limit_file_size)
+    if list(directory.iterdir()):
+        raise AssertionError("capture left files after a failed write with closed stderr")
+
+
+def extraction_test_root():
     extraction_root = os.environ.get("PULP_SYSEX_TEST_DIR") or None
     # Container temp directories may use overlayfs. Prefer tmpfs for extraction.
     if extraction_root is None and sys.platform == "linux" and os.access("/dev/shm", os.W_OK | os.X_OK):
         extraction_root = "/dev/shm"
+    return extraction_root
+
+
+if __name__ == "__main__":
+    binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as directory, \
-            tempfile.TemporaryDirectory(dir=extraction_root) as extract_directory:
+            tempfile.TemporaryDirectory(dir=extraction_test_root()) as extract_directory:
         path = Path(directory)
         extract_path = Path(extract_directory)
         check(binary, path)
         check_compare(binary, path)
         check_extract(binary, extract_path)
+        for framing, fixture in zip(("payload", "framed"), sys.argv[2:]):
+            with tempfile.TemporaryDirectory(dir=extract_path) as capture_directory:
+                check_capture(str(Path(fixture).resolve()), Path(capture_directory), framing)
         if sys.platform == "linux":
             check_linux_filesystem(binary, path)
             strace = os.environ.get("PULP_SYSEX_TEST_STRACE")
