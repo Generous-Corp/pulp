@@ -241,10 +241,9 @@ TEST_CASE("validate_gpu_audio_capability ties the unavailable reason to the GPU 
     CHECK(capability_error(c) == CapError::None);
     c.unavailable_reason = Reason::DeviceLost;
     CHECK(capability_error(c) == CapError::None);
-    for (const auto reason :
-         {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
-          Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed,
-          Reason::NoDeviceLayer}) {
+    for (const auto reason : {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
+                              Reason::ForcedUnavailable, Reason::ForcedSoftware,
+                              Reason::DeviceInitFailed, Reason::NoDeviceLayer}) {
         c.unavailable_reason = reason;
         CHECK(capability_error(c) == CapError::GpuKernelWithUnavailableReason);
     }

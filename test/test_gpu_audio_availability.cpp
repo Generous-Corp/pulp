@@ -341,8 +341,8 @@ TEST_CASE("A forced GpuMultiConvolver refuses an injected device",
         CHECK_FALSE(node.gpu_available());
     }
     GpuMultiConvolver node(64, kRate, irs);
-    CHECK(detail::prepare_gpu_multi_convolver_with(
-        node, std::make_unique<pulp::test::FakeGpuCompute>()));
+    CHECK(detail::prepare_gpu_multi_convolver_with(node,
+                                                   std::make_unique<pulp::test::FakeGpuCompute>()));
     CHECK(node.gpu_available());
 }
 #endif
@@ -388,8 +388,7 @@ TEST_CASE("A nested ScopedGpuAudioForce is refused and leaves the outer in force
 }
 #endif
 
-TEST_CASE("A provider's reason follows what it actually prepared",
-          "[gpu_audio][force][reason]") {
+TEST_CASE("A provider's reason follows what it actually prepared", "[gpu_audio][force][reason]") {
     using Reason = GpuAudioUnavailableReason;
     constexpr auto resolve = detail::resolve_provider_unavailable_reason;
     // A prepared shared provider or a staged device leaves nothing to explain.

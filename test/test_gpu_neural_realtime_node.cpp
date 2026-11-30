@@ -477,9 +477,8 @@ TEST_CASE("a forced-unavailable GPU never prepares the injected backend",
     CHECK(validate_gpu_audio_capability(hosted).accepted());
     CHECK(rig.transport.delivery_snapshot().gpu_blocks == 0);
     // The CPU model carries the stream sample for sample.
-    CHECK(max_abs_difference(rig.output,
-                             direct_reference(kWaveNetGpu, std::uint64_t{blocks} * kBlock)) ==
-          0.0f);
+    CHECK(max_abs_difference(
+              rig.output, direct_reference(kWaveNetGpu, std::uint64_t{blocks} * kBlock)) == 0.0f);
 }
 
 // The control for the case above: unforced, the same rig opens an epoch and

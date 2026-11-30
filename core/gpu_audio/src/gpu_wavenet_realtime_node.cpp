@@ -871,10 +871,9 @@ bool GpuWaveNetRealtimeNode::prepare() {
             }
             auto result = GpuWaveNetSession::create(s.config.session);
             if (!result) {
-                s.unavailable_reason =
-                    result.error == GpuWaveNetSessionError::ProviderUnavailable
-                        ? detail::classify_failed_acquisition()
-                        : GpuAudioUnavailableReason::DeviceInitFailed;
+                s.unavailable_reason = result.error == GpuWaveNetSessionError::ProviderUnavailable
+                                           ? detail::classify_failed_acquisition()
+                                           : GpuAudioUnavailableReason::DeviceInitFailed;
                 // Retain a partially prepared session if its physical drain needs retry.
                 if (result.session)
                     s.channels.push_back(std::make_unique<detail::GpuWaveNetSessionChannel<>>(
