@@ -885,13 +885,18 @@ if [ -f "$SCT" ]; then
     esac
 fi
 
-# Dependency attribution drift — fails if manifest entries are missing from
-# DEPENDENCIES.md, NOTICE.md, or docs/reference/licensing.md.
+# Dependency audit — fails if manifest entries are missing from
+# DEPENDENCIES.md, NOTICE.md, or docs/reference/licensing.md, or a pin cannot be read.
 DEPS_AUDIT="$ROOT/tools/deps/audit.py"
 if [ -f "$DEPS_AUDIT" ]; then
-    if ! "$PYTHON" "$DEPS_AUDIT" --strict >/dev/null; then
-        echo "[pre-push] deps-audit: attribution drift detected — run \`python3 tools/deps/audit.py --strict\` for details." >&2
-        prepush_fail "deps audit" "attribution drift; run python3 tools/deps/audit.py --strict"
+    # Show the audit's own words on failure. Discarding them once made a TLS
+    # failure (interpreter without CA certificates) read as attribution drift.
+    _deps_audit_out="$("$PYTHON" "$DEPS_AUDIT" --strict 2>&1)"
+    _deps_audit_rc=$?
+    if [ "$_deps_audit_rc" -ne 0 ]; then
+        echo "[pre-push] deps-audit failed (exit $_deps_audit_rc); last lines of its output:" >&2
+        printf '%s\n' "$_deps_audit_out" | tail -n 40 >&2
+        prepush_fail "deps audit" "failed; output above (run python3 tools/deps/audit.py --strict)"
     fi
 fi
 
