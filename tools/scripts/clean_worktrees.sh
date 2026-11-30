@@ -17,7 +17,7 @@
 # THE GATE — all five must hold, or the worktree is kept:
 #
 #   1. STRUCTURE — not the primary worktree, not bare, directory exists.
-#   2. CLEAN — `git status --porcelain` is empty, except for macOS Finder
+#   2. CLEAN: `git status --porcelain` is empty, except for macOS Finder
 #      noise: an entry whose path's basename is exactly `.DS_Store`, at any
 #      depth, as a file (untracked, or tracked and modified), is ignored.
 #      Nothing else is: a directory named `.DS_Store`, `x.DS_Store`, a rename
