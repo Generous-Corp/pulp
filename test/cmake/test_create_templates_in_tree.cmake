@@ -112,10 +112,22 @@ set(_variants
 # Variants that cannot build in the mode yet, each with the reason. A held
 # variant must still fail to build: once it builds the test fails until it
 # leaves this list, so the list cannot go stale.
+# Variants refused at configure in the mode: <name>|<refusal regex>|<reason>.
+# Each is configured alone in its own scratch root, so the refusal does not
+# stop the others, and must be refused with that message; once it configures,
+# the test fails until it moves to the build hold above or out of both.
+set(_held_configure
+    "AgentProbe|'dev\\.pulp\\.session/control@1' is not yet implemented by the canonical Standalone adapter|its CONTROL_CAPABILITIES ask for session control, and with the UI from Vellum in tree the Standalone control host serves instance and state read only")
 set(_held
-    "AgentProbe|its Standalone links the control standalone host, which links pulp-standalone and the inspector UI runtime; both are left out of the mode until the inspect and control port"
     "AppProbe|the in-tree app template links only pulp::format, which has no StandaloneApp, so its main does not link; the default SDK fails the same way"
     "BareProbe|the in-tree bare template links only pulp::format, which has no StandaloneApp, so its main does not link; the default SDK fails the same way")
+
+# The names held at configure, which the shared configure leaves out.
+set(_configure_held_names "")
+foreach(_entry IN LISTS _held_configure)
+    string(REGEX REPLACE "\\|.*$" "" _held_name "${_entry}")
+    list(APPEND _configure_held_names "${_held_name}")
+endforeach()
 
 function(_fail what)
     message(FATAL_ERROR "create-templates (in-tree mode): ${what}")
@@ -213,6 +225,9 @@ set(_text
 foreach(_variant IN LISTS _selected)
     string(REPLACE "|" ";" _fields "${_variant}")
     list(GET _fields 0 _name)
+    if(_name IN_LIST _configure_held_names)
+        continue()
+    endif()
     string(TOLOWER "${_name}" _dir)
     list(APPEND _text
         "add_subdirectory(${_dir})\n"
@@ -269,11 +284,55 @@ foreach(_variant IN LISTS _selected)
     string(REPLACE "|" ";" _fields "${_variant}")
     list(GET _fields 0 _name)
     list(GET _fields 1 _kind)
-    if(NOT _kind STREQUAL "app")
+    if(NOT _kind STREQUAL "app" AND NOT _name IN_LIST _configure_held_names)
         _expect("${_out}" "Pulp plugin: ${_name} \\(formats: " "${_name} configured as a plug-in")
     endif()
 endforeach()
 message(STATUS "create-templates: ${_selected} configured in the mode")
+
+# Each variant held at configure, alone in its own scratch root: it must still
+# be refused, and with its message.
+set(_configure_held_report "")
+foreach(_entry IN LISTS _held_configure)
+    string(REGEX MATCH "^([^|]+)\\|([^|]+)\\|(.*)$" _ignored "${_entry}")
+    set(_held_name "${CMAKE_MATCH_1}")
+    set(_held_pattern "${CMAKE_MATCH_2}")
+    set(_held_why "${CMAKE_MATCH_3}")
+    if(NOT _selected MATCHES "(^|;)${_held_name}\\|")
+        continue()
+    endif()
+    string(TOLOWER "${_held_name}" _dir)
+    set(_alone "${FIXTURE_DIR}/root-${_dir}")
+    file(REMOVE_RECURSE "${_alone}" "${FIXTURE_DIR}/build-${_dir}")
+    file(MAKE_DIRECTORY "${_alone}/examples" "${_alone}/planning")
+    foreach(_entry_name IN LISTS _entries)
+        if(_entry_name MATCHES "^(\\.|\\.\\.|examples|planning|build.*)$")
+            continue()
+        endif()
+        file(CREATE_LINK "${PULP_SOURCE_DIR}/${_entry_name}" "${_alone}/${_entry_name}" SYMBOLIC)
+    endforeach()
+    file(CREATE_LINK "${_root}/examples/${_dir}" "${_alone}/examples/${_dir}" SYMBOLIC)
+    string(REGEX REPLACE "add_executable\\(pulp-create-template-clap-probe.*$" "" _catch "${_text}")
+    file(WRITE "${_alone}/examples/CMakeLists.txt" "${_catch}add_subdirectory(${_dir})\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_alone}" -B "${FIXTURE_DIR}/build-${_dir}"
+            ${_generator} -DCMAKE_BUILD_TYPE=Release
+            -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=ON -DPULP_ENABLE_GPU=ON
+            -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+            -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+            -DVellum_DIR=${VELLUM_DIR} ${_aax_args}
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _held_out ERROR_VARIABLE _held_err)
+    file(WRITE "${FIXTURE_DIR}/out/configure-${_dir}.log" "${_held_out}${_held_err}")
+    string(REGEX REPLACE "[ \t\r\n]+" " " _held_text "${_held_out}${_held_err}")
+    if(_rc EQUAL 0)
+        _fail("${_held_name} configures in the mode now; take it off the configure hold")
+    endif()
+    if(NOT _held_text MATCHES "${_held_pattern}")
+        _fail("${_held_name} was refused at configure for another reason "
+            "(see ${FIXTURE_DIR}/out/configure-${_dir}.log)")
+    endif()
+    list(APPEND _configure_held_report
+        "${_held_name}: HELD, refused at configure as expected: ${_held_why}")
+endforeach()
 
 # ── Build every declared format and the generated unit tests ───────────────
 file(STRINGS "${FIXTURE_DIR}/targets.txt" _lines)
@@ -399,6 +458,14 @@ foreach(_variant IN LISTS _selected)
             endif()
         endif()
     endforeach()
+    if(_name IN_LIST _configure_held_names)
+        foreach(_line IN LISTS _configure_held_report)
+            if(_line MATCHES "^${_name}: ")
+                list(APPEND _report "${_line}")
+            endif()
+        endforeach()
+        continue()
+    endif()
     set(_held_reason "")
     foreach(_entry IN LISTS _held)
         if(_entry MATCHES "^${_name}\\|(.*)$")
