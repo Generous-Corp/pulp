@@ -7,6 +7,7 @@ pulp_add_app({{TARGET_NAME}}
 )
 target_sources({{TARGET_NAME}} PRIVATE src/main.cpp)
 target_link_libraries({{TARGET_NAME}} PRIVATE pulp::format)
+pulp_link_standalone_host({{TARGET_NAME}})
 target_include_directories({{TARGET_NAME}} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # Optional:
