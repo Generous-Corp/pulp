@@ -80,6 +80,7 @@
         "pulp-dawproject-import",
         "pulp-design-import",
         "pulp-design-import-audio-pack",
+        "pulp-device",
         "pulp-editor-bridge",
         "pulp-events",
         "pulp-format",
