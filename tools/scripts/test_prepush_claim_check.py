@@ -344,6 +344,70 @@ prepush_claim_check_final
                                       ("refs/heads/free", "a" * 40)], "held")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    LANE_CLAIM = "repair-claim: repair-lane/repair until 2099-01-02T03:04Z"
+
+    def test_a_non_repair_pusher_passes_a_repair_lane_claim(self):
+        # pulp#13127 and #13146 (2026-11-30): owner pushes were refused by the repair lane's claim.
+        for lane in ["repair-lane/repair", "drain-operator/operator", "Repair-Lane/repair-2"]:
+            for env in [None, {"SHIPYARD_CLAIM_OWNER": "c4a-row2b"}]:
+                with self.subTest(lane=lane, env=env):
+                    result = self.run_check([{"id": 5, "body": f"repair-claim: {lane} until 2099-01-02T03:04Z"}],
+                                            extra_env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"claim-fence: owner push supersedes repair-lane claim {lane} "
+                                  f"on OWNER/REPO#42 until 2099-01-02T03:04:00Z (comment 5)", result.stderr)
+
+    def test_a_claim_a_repair_lane_took_from_the_owner_gives_way(self):
+        result = self.run_check([
+            {"id": 5, "body": "repair-claim: team-lead until 2099-01-02T03:04Z"},
+            {"id": 6, "body": "repair-claim-taken: repair-lane/repair from team-lead reason=x"}])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("supersedes repair-lane claim repair-lane/repair on OWNER/REPO#42", result.stderr)
+        self.assertIn("(comment 6)", result.stderr)
+
+    def test_a_repair_lane_is_refused_by_another_repair_lanes_claim(self):
+        claim = [{"id": 5, "body": self.LANE_CLAIM}]
+        for owner in ["repair-lane/repair-2", "drain-operator/operator"]:
+            result = self.run_check(claim, extra_env={"SHIPYARD_CLAIM_OWNER": owner})
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("live repair-claim repair-lane/repair", result.stderr)
+            self.assertNotIn("supersedes", result.stderr)
+        # A lane that recorded a claim in its worktree but exported no owner is still a lane.
+        _, lane = self.worktrees()
+        self.record(lane, pr=99, comment_id=9, owner="repair-lane/repair-2")
+        result = self.run_check(claim, cwd=lane)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        # The same claim passes a pusher with no owner and no record.
+        self.assertEqual(self.run_check(claim).returncode, 0)
+        main = self.dir / "main"
+        self.assertEqual(self.run_check(claim, cwd=main).returncode, 0, "record leaked into the main worktree")
+        # Its own claim does not refuse it.
+        own = {"SHIPYARD_CLAIM_OWNER": "repair-lane/repair"}
+        self.assertEqual(self.run_check(claim, extra_env=own).returncode, 0)
+
+    def test_a_non_repair_claim_still_blocks_every_other_pusher(self):
+        claim = [{"id": 6, "body": "repair-claim: team-lead until 2099-01-02T03:04Z"}]
+        for env in [None, {"SHIPYARD_CLAIM_OWNER": "vellum-lead"}, {"SHIPYARD_CLAIM_OWNER": "repair-lane/repair"}]:
+            result = self.run_check(claim, extra_env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("live repair-claim team-lead", result.stderr)
+        # The same pushers pass when the claim is a repair lane's instead.
+        for env in [None, {"SHIPYARD_CLAIM_OWNER": "vellum-lead"}]:
+            self.assertEqual(self.run_check([{"id": 5, "body": self.LANE_CLAIM}], extra_env=env).returncode, 0)
+
+    def test_a_repair_lane_claim_beside_another_owners_claim_refuses(self):
+        comments = [{"id": 5, "body": self.LANE_CLAIM},
+                    {"id": 6, "body": "repair-claim: team-lead until 2099-01-02T03:04Z"}]
+        result = self.run_check(comments, extra_env={"SHIPYARD_CLAIM_OWNER": "vellum-lead"})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("live repair-claim team-lead", result.stderr)
+        self.assertNotIn("supersedes", result.stderr)
+        # The note is for a push that goes ahead: a second PR's refusal prints none.
+        result = self.run_check([], prs=[{"number": 41, "comments": [{"id": 5, "body": self.LANE_CLAIM}]},
+                                         {"number": 42, "comments": [{"id": 6, "body": comments[1]["body"]}]}])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("supersedes", result.stderr)
+
     def test_live_foreign_claim_refuses(self):
         result = self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"])
         self.assertEqual(result.returncode, 1)

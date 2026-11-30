@@ -11,6 +11,11 @@ posted in that comment, on that pull request, not released or taken since. The s
 Shipyard's `shipyard claim check-push`. PULP_REPAIR_CLAIM_ID (or --own-claim), or the fleet
 runner's SHIPYARD_CLAIM_OWNER, still names your own claim by id.
 
+A repair lane's claim gives way to a pusher that is not a repair lane (the PR's owner, a human):
+the push goes ahead with a `claim-fence: owner push supersedes repair-lane claim ...` note, as in
+Shipyard's `claim check-push`. A repair lane is still refused by another lane's claim, and a claim
+by any other owner binds every pusher.
+
 This is a coordination fence, not a trust boundary: the same user could write the record by
 hand, as they could set the environment variable.
 """
@@ -135,6 +140,25 @@ def read_prs(repo: str, branch: str):
         raise RuntimeError(f"invalid GraphQL connection: {exc}") from exc
 
 
+# The signers fleet-pass runs the repair and operator passes as; the same list as Shipyard's
+# REPAIR_LANE_SIGNERS. A claim id is `<signer>` or `<signer>/<tag>`.
+REPAIR_LANE_SIGNERS = ("repair-lane", "drain-operator")
+
+
+def is_repair_lane(owner: str | None) -> bool:
+    signer = (owner or "").split("/", 1)[0].strip().lower()
+    return signer in REPAIR_LANE_SIGNERS
+
+
+def pusher_is_repair_lane(records) -> bool:
+    """Whether this pusher ranks as a repair lane: SHIPYARD_CLAIM_OWNER names a repair signer, or
+    this worktree holds a claim record under one (a lane that ran `claim post` without exporting
+    the owner). Every other pusher outranks a repair lane's claim. Mirrors Shipyard's
+    `ranks_as_repair_lane`; PULP_REPAIR_CLAIM_ID and --own-claim do not count."""
+    return (is_repair_lane(os.environ.get("SHIPYARD_CLAIM_OWNER"))
+            or any(is_repair_lane(claim_id) for claim_id, _ in (records or {}).values()))
+
+
 def worktree_records() -> dict[tuple[str, int], tuple[str, int]]:
     """The claim records in this worktree's own config.worktree: {(repo, pr): (id, comment id)}.
 
@@ -160,7 +184,7 @@ def worktree_records() -> dict[tuple[str, int], tuple[str, int]]:
     return records
 
 
-def check_pr(repo: str, pr: dict, own: str | None, records=None) -> int:
+def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str] | None = None) -> int:
     # claim id -> (expiry, the comment that put the claim in that id's hands)
     claims: dict[str, tuple[dt.datetime, object]] = {}
     for comment in pr.get("comments", {}).get("nodes", []):
@@ -218,6 +242,17 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None) -> int:
               file=sys.stderr)
     live = [(claim_id, until) for claim_id, (until, _) in claims.items()
             if until > now and claim_id != own and not (mine and claim_id == record[0])]
+    # A repair lane helps a pull request and never outranks its owner: a repair-lane claim binds
+    # only another repair lane. Every other live claim binds every pusher, and while one is live
+    # the push is refused with no supersede note.
+    if not pusher_is_repair_lane(records):
+        for claim_id, until in sorted(live, key=lambda item: item[1], reverse=True):
+            if is_repair_lane(claim_id) and notes is not None:
+                comment = claims[claim_id][1]
+                notes.append(
+                    f"claim-fence: owner push supersedes repair-lane claim {claim_id} on {repo}#{pr['number']} "
+                    f"until {until.strftime('%Y-%m-%dT%H:%M:%SZ')} (comment {comment})")
+        live = [item for item in live if not is_repair_lane(item[0])]
     if not live:
         return 0
     claim_id, until = sorted(live, key=lambda item: item[1], reverse=True)[0]
@@ -241,12 +276,16 @@ def main() -> int:
         print("⚠ pre-push: claim check skipped by PULP_SKIP_CLAIM_CHECK=1; CI and the repair lane still check.", file=sys.stderr)
         return 0
     records = worktree_records()
+    notes: list[str] = []
     try:
         for pr in read_prs(args.repo, args.branch):
-            if check_pr(args.repo, pr, own, records):
+            if check_pr(args.repo, pr, own, records, notes):
                 return 1
     except RuntimeError as exc:
         return warning(f"could not read ({exc})")
+    # Noted only when the whole push is allowed.
+    for note in notes:
+        print(note, file=sys.stderr)
     return 0
 
 
