@@ -1135,8 +1135,9 @@ TEST_CASE("new-format reports list new tokens even when the format has no token 
     CHECK(report.additions == std::vector<std::string>{"unexpected-a", "unexpected-b"});
 
     auto json = det::render_new_format_json(report);
-    CHECK(json.find(R"({"kind": "tailwind-config-token", "any-of": ["unexpected-a", "unexpected-b"]})")
-          != std::string::npos);
+    CHECK(json.find(
+              R"({"kind": "tailwind-config-token", "any-of": ["unexpected-a", "unexpected-b"]})") !=
+          std::string::npos);
 }
 
 TEST_CASE("new-format reports draft nothing without a closest match", "[cli][import-detect]") {
@@ -1157,8 +1158,7 @@ TEST_CASE("new-format reports draft nothing without a closest match", "[cli][imp
     CHECK(report.additions.empty());
 }
 
-TEST_CASE("parse_compat_json reads the manifest as one whole document",
-          "[cli][import-detect]") {
+TEST_CASE("parse_compat_json reads the manifest as one whole document", "[cli][import-detect]") {
     const std::string good =
         R"({"imports": {"s": {"parser-version": "1", "detected-formats": []}}})";
     REQUIRE(det::parse_compat_json(good).has_value());
@@ -1206,8 +1206,7 @@ TEST_CASE("directory-files never matches a single file", "[cli][import-detect]")
     CHECK(det::match_clause(c, det::snapshot_input(scratch.path)));
 }
 
-TEST_CASE("directory-files requires regular files, not subdirectories",
-          "[cli][import-detect]") {
+TEST_CASE("directory-files requires regular files, not subdirectories", "[cli][import-detect]") {
     ScratchDir dirs("directory-files-subdirs");
     fs::create_directories(dirs.path / "code.html");
     fs::create_directories(dirs.path / "screen.png");
@@ -1277,13 +1276,12 @@ TEST_CASE("detect prefers confidence over raw match count", "[cli][import-detect
 
 TEST_CASE("snapshot_input detects a DESIGN.md-only directory export", "[cli][import-detect]") {
     ScratchDir scratch("designmd-directory-only");
-    write_text(scratch.path / "DESIGN.md",
-               "---\n"
-               "name: Directory export\n"
-               "colors:\n"
-               "  primary: '#fff'\n"
-               "---\n"
-               "# Design\n");
+    write_text(scratch.path / "DESIGN.md", "---\n"
+                                           "name: Directory export\n"
+                                           "colors:\n"
+                                           "  primary: '#fff'\n"
+                                           "---\n"
+                                           "# Design\n");
 
     auto snap = det::snapshot_input(scratch.path);
     REQUIRE(snap.is_directory);

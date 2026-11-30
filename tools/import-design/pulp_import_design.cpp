@@ -2496,14 +2496,9 @@ int main(int argc, char* argv[]) {
         if (!compat_override.empty()) {
             compat_path = compat_override;
         } else {
-            const bool scan_is_directory = fs::is_directory(scan_path, scan_ec);
-            if (scan_ec) {
-                std::cerr << "Error: cannot inspect input path: " << scan_path << "\n";
-                return 1;
-            }
-            fs::path start = scan_is_directory
-                ? fs::path(scan_path)
-                : fs::path(scan_path).parent_path();
+            fs::path start = fs::is_directory(scan_path, scan_ec)
+                                 ? fs::path(scan_path)
+                                 : fs::path(scan_path).parent_path();
             if (start.empty()) start = fs::current_path();
             compat_path = det::find_compat_json(start);
             if (compat_path.empty())

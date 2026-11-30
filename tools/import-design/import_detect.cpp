@@ -39,21 +39,26 @@ std::string read_text_file(const fs::path& p) {
 // value surrounded by optional whitespace, which callers check before handing
 // the text to the tolerant parser.
 class StrictJsonValidator {
-public:
+  public:
     explicit StrictJsonValidator(std::string_view text) : text_(text) {}
 
     bool valid() {
         skip_ws();
-        if (!value(0)) return false;
+        if (!value(0))
+            return false;
         skip_ws();
         return pos_ == text_.size();
     }
 
-private:
+  private:
     static constexpr int kMaxDepth = 256;
 
-    bool at_end() const { return pos_ >= text_.size(); }
-    char cur() const { return text_[pos_]; }
+    bool at_end() const {
+        return pos_ >= text_.size();
+    }
+    char cur() const {
+        return text_[pos_];
+    }
 
     void skip_ws() {
         while (!at_end() && (cur() == ' ' || cur() == '\t' || cur() == '\n' || cur() == '\r'))
@@ -61,20 +66,24 @@ private:
     }
 
     bool literal(std::string_view word) {
-        if (text_.substr(pos_, word.size()) != word) return false;
+        if (text_.substr(pos_, word.size()) != word)
+            return false;
         pos_ += word.size();
         return true;
     }
 
     bool digits() {
         const size_t start = pos_;
-        while (!at_end() && cur() >= '0' && cur() <= '9') ++pos_;
+        while (!at_end() && cur() >= '0' && cur() <= '9')
+            ++pos_;
         return pos_ > start;
     }
 
     bool number() {
-        if (!at_end() && cur() == '-') ++pos_;
-        if (at_end()) return false;
+        if (!at_end() && cur() == '-')
+            ++pos_;
+        if (at_end())
+            return false;
         if (cur() == '0') {
             ++pos_;
         } else if (!digits()) {
@@ -82,26 +91,34 @@ private:
         }
         if (!at_end() && cur() == '.') {
             ++pos_;
-            if (!digits()) return false;
+            if (!digits())
+                return false;
         }
         if (!at_end() && (cur() == 'e' || cur() == 'E')) {
             ++pos_;
-            if (!at_end() && (cur() == '+' || cur() == '-')) ++pos_;
-            if (!digits()) return false;
+            if (!at_end() && (cur() == '+' || cur() == '-'))
+                ++pos_;
+            if (!digits())
+                return false;
         }
         return true;
     }
 
     bool string() {
-        if (at_end() || cur() != '"') return false;
+        if (at_end() || cur() != '"')
+            return false;
         ++pos_;
         while (!at_end()) {
             const auto c = static_cast<unsigned char>(cur());
             ++pos_;
-            if (c == '"') return true;
-            if (c < 0x20) return false;
-            if (c != '\\') continue;
-            if (at_end()) return false;
+            if (c == '"')
+                return true;
+            if (c < 0x20)
+                return false;
+            if (c != '\\')
+                continue;
+            if (at_end())
+                return false;
             const char esc = cur();
             ++pos_;
             if (esc == 'u') {
@@ -114,54 +131,86 @@ private:
                 return false;
             }
         }
-        return false;  // ran off the end inside the string
+        return false; // ran off the end inside the string
     }
 
     bool array(int depth) {
-        ++pos_;  // '['
+        ++pos_; // '['
         skip_ws();
-        if (!at_end() && cur() == ']') { ++pos_; return true; }
+        if (!at_end() && cur() == ']') {
+            ++pos_;
+            return true;
+        }
         while (true) {
             skip_ws();
-            if (!value(depth + 1)) return false;
+            if (!value(depth + 1))
+                return false;
             skip_ws();
-            if (at_end()) return false;
-            if (cur() == ',') { ++pos_; continue; }
-            if (cur() == ']') { ++pos_; return true; }
+            if (at_end())
+                return false;
+            if (cur() == ',') {
+                ++pos_;
+                continue;
+            }
+            if (cur() == ']') {
+                ++pos_;
+                return true;
+            }
             return false;
         }
     }
 
     bool object(int depth) {
-        ++pos_;  // '{'
+        ++pos_; // '{'
         skip_ws();
-        if (!at_end() && cur() == '}') { ++pos_; return true; }
+        if (!at_end() && cur() == '}') {
+            ++pos_;
+            return true;
+        }
         while (true) {
             skip_ws();
-            if (!string()) return false;
+            if (!string())
+                return false;
             skip_ws();
-            if (at_end() || cur() != ':') return false;
+            if (at_end() || cur() != ':')
+                return false;
             ++pos_;
             skip_ws();
-            if (!value(depth + 1)) return false;
+            if (!value(depth + 1))
+                return false;
             skip_ws();
-            if (at_end()) return false;
-            if (cur() == ',') { ++pos_; continue; }
-            if (cur() == '}') { ++pos_; return true; }
+            if (at_end())
+                return false;
+            if (cur() == ',') {
+                ++pos_;
+                continue;
+            }
+            if (cur() == '}') {
+                ++pos_;
+                return true;
+            }
             return false;
         }
     }
 
     bool value(int depth) {
-        if (depth > kMaxDepth || at_end()) return false;
+        if (depth > kMaxDepth || at_end())
+            return false;
         switch (cur()) {
-            case '{': return object(depth);
-            case '[': return array(depth);
-            case '"': return string();
-            case 't': return literal("true");
-            case 'f': return literal("false");
-            case 'n': return literal("null");
-            default: return number();
+        case '{':
+            return object(depth);
+        case '[':
+            return array(depth);
+        case '"':
+            return string();
+        case 't':
+            return literal("true");
+        case 'f':
+            return literal("false");
+        case 'n':
+            return literal("null");
+        default:
+            return number();
         }
     }
 
@@ -333,7 +382,8 @@ std::vector<std::string> scrape_tailwind_tokens(const std::string& html) {
 // ── Manifest parsing ───────────────────────────────────────────────────
 
 std::optional<ImportsManifest> parse_compat_json(const std::string& text) {
-    if (text.empty() || !is_whole_json_document(text)) return std::nullopt;
+    if (text.empty() || !is_whole_json_document(text))
+        return std::nullopt;
     JsonParser p{text, 0};
     JsonValue root;
     try { root = p.parse(); }
@@ -398,7 +448,8 @@ fs::path find_compat_json(const fs::path& start_dir) {
     for (int i = 0; i < 32; ++i) {
         auto candidate = cur / "compat.json";
         std::error_code ec;
-        if (fs::exists(candidate, ec) && !ec) return candidate;
+        if (fs::exists(candidate, ec) && !ec)
+            return candidate;
         if (!cur.has_parent_path() || cur.parent_path() == cur) break;
         cur = cur.parent_path();
     }
@@ -413,10 +464,12 @@ InputSnapshot snapshot_input(const fs::path& input) {
     // Every filesystem query uses the error_code overloads, so an
     // inaccessible path yields an empty snapshot instead of throwing.
     std::error_code input_ec;
-    if (!fs::exists(input, input_ec) || input_ec) return snap;
+    if (!fs::exists(input, input_ec) || input_ec)
+        return snap;
 
     const bool input_is_directory = fs::is_directory(input, input_ec);
-    if (input_ec) return snap;
+    if (input_ec)
+        return snap;
     if (input_is_directory) {
         snap.is_directory = true;
         std::error_code ec;
@@ -536,7 +589,8 @@ bool match_clause(const FingerprintClause& clause, const InputSnapshot& snap) {
         case FingerprintClause::Kind::directory_files: {
             // Only a directory export has member files; a single file whose
             // name happens to match never satisfies this clause.
-            if (!snap.is_directory || clause.files.empty()) return false;
+            if (!snap.is_directory || clause.files.empty())
+                return false;
             for (const auto& want : clause.files) {
                 bool found = false;
                 for (const auto& have : snap.directory_basenames) {
@@ -590,7 +644,8 @@ bool match_clause(const FingerprintClause& clause, const InputSnapshot& snap) {
         case FingerprintClause::Kind::frontmatter_fence: {
             // The snapshot only recognizes a `---` fence, so a clause asking
             // for any other fence value cannot match. Empty means presence.
-            if (!clause.value.empty() && clause.value != "---") return false;
+            if (!clause.value.empty() && clause.value != "---")
+                return false;
             return snap.has_frontmatter_fence;
         }
         case FingerprintClause::Kind::frontmatter_key: {
@@ -616,7 +671,8 @@ bool match_clause(const FingerprintClause& clause, const InputSnapshot& snap) {
                 return false;
             // A text that is not one whole JSON document never matches, even
             // when its leading bytes parse.
-            if (!is_whole_json_document(snap.html_text)) return false;
+            if (!is_whole_json_document(snap.html_text))
+                return false;
             try {
                 // Brace aggregate-init (NOT parens): JsonParser is an aggregate
                 // with a `const std::string& src` member and no constructor, so
@@ -686,8 +742,8 @@ DetectionResult detect(const ImportsManifest& manifest, const InputSnapshot& sna
             // only breaks exact ties, and manifest order settles the rest.
             const auto lhs = static_cast<long long>(matched) * best.total_clauses;
             const auto rhs = static_cast<long long>(best.matched_clauses) * total;
-            const bool better = best_matched < 0 || lhs > rhs ||
-                                (lhs == rhs && matched > best_matched);
+            const bool better =
+                best_matched < 0 || lhs > rhs || (lhs == rhs && matched > best_matched);
             if (matched > 0 && better) {
                 best.source = src.source;
                 best.format_version = fmt.format_version;
@@ -720,7 +776,8 @@ NewFormatReport build_new_format_report(const ImportsManifest& manifest,
 
     // With no closest match there is no baseline to diff against, and the
     // report stays empty rather than drafting an entry from guessed data.
-    if (closest.source.empty()) return r;
+    if (closest.source.empty())
+        return r;
 
     // Diff tailwind tokens against the closest format's any-of list. A
     // format that fingerprints no tokens at all still reports every input
