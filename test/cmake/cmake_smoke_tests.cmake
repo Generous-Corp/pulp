@@ -1822,8 +1822,10 @@ set_tests_properties(cmake-vellum-ui-in-tree-cli-force-load PROPERTIES
     LABELS "cmake;sdk" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: the CLI force-load is macOS only")
 set(_vellum_ui_in_tree_args "")
+set(_vellum_ui_in_tree_labels "cmake;sdk")
 if(Vellum_DIR)
     set(_vellum_ui_in_tree_args -DVELLUM_DIR=${Vellum_DIR} -DREQUIRE_VELLUM=ON)
+    set(_vellum_ui_in_tree_labels "cmake;sdk;pulp-vellum")
 endif()
 add_test(NAME cmake-vellum-ui-in-tree-real
     COMMAND ${CMAKE_COMMAND}
@@ -1833,7 +1835,7 @@ add_test(NAME cmake-vellum-ui-in-tree-real
         ${_vellum_ui_in_tree_args}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
-    LABELS "cmake;sdk" TIMEOUT 600
+    LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
 if(Vellum_DIR)
     # With a Vellum SDK it configures the tree with the option off and on,
