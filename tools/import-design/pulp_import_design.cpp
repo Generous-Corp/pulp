@@ -2475,11 +2475,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: --detect-only requires --file <path> or --directory <path>\n";
             return 1;
         }
-        if (!fs::exists(scan_path)) {
+        std::error_code scan_ec;
+        if (!fs::exists(scan_path, scan_ec) || scan_ec) {
             std::cerr << "Error: path does not exist: " << scan_path << "\n";
             return 1;
         }
-        if (!report_new_format && fs::is_regular_file(scan_path)) {
+        if (!report_new_format && fs::is_regular_file(scan_path, scan_ec)) {
             const auto explicit_browser = browser_path.empty()
                 ? std::optional<fs::path>{}
                 : std::optional<fs::path>{browser_path};
@@ -2495,15 +2496,15 @@ int main(int argc, char* argv[]) {
         if (!compat_override.empty()) {
             compat_path = compat_override;
         } else {
-            fs::path start = fs::is_directory(scan_path)
-                ? fs::path(scan_path)
-                : fs::path(scan_path).parent_path();
+            fs::path start = fs::is_directory(scan_path, scan_ec)
+                                 ? fs::path(scan_path)
+                                 : fs::path(scan_path).parent_path();
             if (start.empty()) start = fs::current_path();
             compat_path = det::find_compat_json(start);
             if (compat_path.empty())
                 compat_path = det::find_compat_json(fs::current_path());
         }
-        if (compat_path.empty() || !fs::exists(compat_path)) {
+        if (compat_path.empty() || !fs::exists(compat_path, scan_ec) || scan_ec) {
             std::cerr << "Error: compat.json not found"
                          " (pass --compat <path> or run from a Pulp checkout)\n";
             return 1;
@@ -3300,10 +3301,12 @@ int main(int argc, char* argv[]) {
             print_asset_manifest_diagnostics(ir.asset_manifest);
             if (has_blocking_asset_diagnostic(ir.asset_manifest)) return 1;
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
-                                                         &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, output_file, source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                    &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3343,10 +3346,12 @@ int main(int argc, char* argv[]) {
                 ir, ir.asset_manifest,
                 asset_options.base_directory.string());
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(ir, paths.source.string(), source_roots,
-                                                         &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, paths.source.string(), source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(
+                                ir, paths.source.string(), source_roots, &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3545,12 +3550,14 @@ int main(int argc, char* argv[]) {
     // Self-contained JS export: copy referenced assets to `<outdir>/assets/`
     // and rewrite the IR to output-relative paths BEFORE codegen, so the
     // emitted setImageSource/registerFont calls survive the decode scratch
-    // dir's deletion. Skipped for --dry-run (must not write files) and for
+    // dir's deletion. --dry-run only verifies (writes nothing, still refuses an escape); skipped for
     // baked emits (cpp/swiftui codegen does not consume asset paths).
-    if (!dry_run && artifact_emit == ArtifactEmit::js) {
+    if (artifact_emit == ArtifactEmit::js) {
         std::string localization_error;
-        if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
-                                                     &localization_error)) {
+        if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                            ir, output_file, source_roots, &localization_error)
+                      : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                &localization_error))) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }

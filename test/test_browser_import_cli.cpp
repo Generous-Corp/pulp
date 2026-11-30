@@ -1975,3 +1975,75 @@ TEST_CASE("browser CLI detection and direct inference preserve CLI disposition",
         CHECK(source == "stitch");
     }
 }
+
+TEST_CASE("sprite skin resolution judges the path it opens, not a symlink-resolved twin",
+          "[import-design][assets][path-escape]") {
+    TempTree tree;
+    const auto design = tree.root / "design";
+    const auto envelope = design / "scene.pulp.json";
+    tree.write(envelope, "{}");
+    tree.write(design / "real/a/b/keep.txt", "x");
+    tree.write(design / "secret.png", "decoy-inside");
+    tree.write(tree.root / "secret.png", "secret-bytes");
+    std::error_code ec;
+    fs::create_directories(design / "art", ec);
+    fs::create_directory_symlink(design / "real/a/b", design / "art/link", ec);
+    if (ec)
+        SKIP("symlinks unavailable");
+
+    // On disk this reaches design/secret.png (inside); textually it names
+    // <tree>/secret.png (outside). The returned path is what gets opened.
+    const std::string tricky = (design / "art/link").string() + "/../../../secret.png";
+
+    pulp::view::DesignIR ir;
+    pulp::view::IRAssetRef asset;
+    asset.asset_id = "art";
+    asset.local_path = tricky;
+    ir.asset_manifest.assets.push_back(asset);
+    ir.root.attributes["asset_ref"] = "art";
+    id::resolve_sprite_skins(ir, envelope.string(), {design}, true, false, false);
+    CHECK_FALSE(ir.root.attributes.contains("asset_path"));
+}
+
+TEST_CASE("dry-run asset verification refuses what the real run refuses and writes nothing",
+          "[import-design][assets][path-escape][dry-run]") {
+    TempTree tree;
+    const auto design = tree.root / "design";
+    const auto inside = design / "art/logo.png";
+    const auto secret = tree.root / "secret.png";
+    const auto output = tree.root / "published/ui.js";
+    tree.write(inside, "logo-pixels");
+    tree.write(secret, "secret-bytes");
+    const std::vector<fs::path> roots{design};
+
+    const auto manifest_ir = [](const fs::path& source, std::string hash = {}) {
+        pulp::view::DesignIR ir;
+        pulp::view::IRAssetRef asset;
+        asset.asset_id = "logo";
+        asset.local_path = source.string();
+        asset.content_hash = std::move(hash);
+        ir.asset_manifest.assets.push_back(asset);
+        return ir;
+    };
+
+    SECTION("an outside file is refused and nothing is created") {
+        const auto ir = manifest_ir(secret);
+        std::string error;
+        CHECK_FALSE(id::verify_ir_asset_containment(ir, output.string(), roots, &error));
+        CHECK(error.find("outside the design directory") != std::string::npos);
+        CHECK_FALSE(fs::exists(output.parent_path()));
+    }
+    SECTION("a wrong declared digest is refused") {
+        const auto ir = manifest_ir(inside, pulp::runtime::sha256_hex("other"));
+        std::string error;
+        CHECK_FALSE(id::verify_ir_asset_containment(ir, output.string(), roots, &error));
+        CHECK(error.find("does not match declared sha256") != std::string::npos);
+    }
+    SECTION("a contained file passes, leaves the IR alone and writes nothing") {
+        const auto ir = manifest_ir(inside);
+        std::string error;
+        CHECK(id::verify_ir_asset_containment(ir, output.string(), roots, &error));
+        CHECK(*ir.asset_manifest.assets[0].local_path == inside.string());
+        CHECK_FALSE(fs::exists(output.parent_path()));
+    }
+}

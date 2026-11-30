@@ -120,10 +120,9 @@ std::string declared_sha256(std::string_view content_hash) {
 }
 
 // The file a manifest `local_path` names, or nullopt. A relative path resolves
-// against `base_dir` and must stay inside it by text; the path is then resolved
-// through symlinks, checked against `roots`, and that resolved path is what is
-// returned and opened, so a `..` after a symlinked directory cannot be read one
-// way and checked another.
+// against `base_dir` and must stay inside it by text; every path must lie inside
+// `roots` once its `..` is folded and its symlinks are resolved, and that
+// resolved path is what is returned and opened.
 std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs::path& base_dir,
                                                 const std::vector<fs::path>& roots) {
     fs::path path(raw);
@@ -134,6 +133,10 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs
         if (relative.empty() || !relative.is_relative() || *relative.begin() == "..")
             return std::nullopt;
     }
+    // `..` is folded as text first, so it can never climb back out through a
+    // symlinked directory; the folded path is then resolved through symlinks,
+    // and that resolved path is both the one checked and the one returned.
+    path = path.lexically_normal();
     std::error_code ec;
     const auto resolved = fs::weakly_canonical(path, ec);
     if (ec || !within_any_root(resolved, roots))
@@ -463,9 +466,12 @@ std::vector<fs::path> import_asset_source_roots(const pulp::view::DesignIrAssetO
     return roots;
 }
 
-bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file,
-                        const std::vector<fs::path>& source_roots, std::string* error) {
-    if (output_file.empty()) return true;
+namespace {
+bool localize_ir_assets_impl(pulp::view::DesignIR& ir, const std::string& output_file,
+                             const std::vector<fs::path>& source_roots, std::string* error,
+                             bool verify_only) {
+    if (output_file.empty() && !verify_only)
+        return true;
 
     fs::path out_dir = fs::path(output_file).parent_path();
     std::error_code ec;
@@ -560,6 +566,8 @@ bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file
                  + src.extension().string();
         }
 
+        if (verify_only)
+            return; // containment and hash are judged; nothing is written
         if (!dir_ready) {
             fs::create_directories(assets_dir, lec);
             if (lec) {
@@ -645,6 +653,18 @@ bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file
     walk(ir.root);
     for (auto& fa : ir.font_family_assets) localize(fa.resolved_path);
     return succeeded;
+}
+} // namespace
+
+bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file,
+                        const std::vector<fs::path>& source_roots, std::string* error) {
+    return localize_ir_assets_impl(ir, output_file, source_roots, error, false);
+}
+
+bool verify_ir_asset_containment(const pulp::view::DesignIR& ir, const std::string& output_file,
+                                 const std::vector<fs::path>& source_roots, std::string* error) {
+    auto scratch = ir; // verify-only: the caller's IR and the disk stay untouched
+    return localize_ir_assets_impl(scratch, output_file, source_roots, error, true);
 }
 
 }  // namespace pulp::import_design

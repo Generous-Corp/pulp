@@ -987,6 +987,49 @@ TEST_CASE("the editor-automation extension captures the open editor as PNG",
     REQUIRE(data == nullptr);
 }
 
+TEST_CASE("editor-automation/2 forwards observation and input to the open editor",
+          "[clap][editor-host][clap-contract][editor-automation]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    g_processor_has_factory = true;
+    FakeHost host;
+    OpenPlugin p(host);
+    const auto* ext = static_cast<const pulp_clap_plugin_editor_automation_2_t*>(
+        p.plugin->get_extension(p.plugin, PULP_CLAP_EXT_EDITOR_AUTOMATION_2));
+    REQUIRE(ext != nullptr);
+
+    // No editor yet: nothing answers, and the refusal says why.
+    char* reply = nullptr;
+    REQUIRE_FALSE(ext->observe(p.plugin, "{\"what\":\"tree\"}", &reply));
+    REQUIRE(reply == nullptr);
+    char* error = nullptr;
+    REQUIRE_FALSE(ext->inject_input(p.plugin, "{\"type\":\"click\"}", &error));
+    REQUIRE(error != nullptr);
+    CHECK(std::string(error) == "no editor is open");
+    ext->free_text(p.plugin, error);
+
+    REQUIRE(p.gui->create(p.plugin, platform_api(), false));
+    REQUIRE(ext->observe(p.plugin, "{\"what\":\"tree\"}", &reply));
+    REQUIRE(reply != nullptr);
+    CHECK(std::string(reply) == "{\"echo\":{\"what\":\"tree\"}}");
+    ext->free_text(p.plugin, reply);
+    reply = nullptr;
+    // The editor's own refusal reaches the host as false with no reply.
+    REQUIRE_FALSE(ext->observe(p.plugin, "", &reply));
+    REQUIRE(reply == nullptr);
+
+    error = nullptr;
+    REQUIRE(ext->inject_input(p.plugin, "{\"type\":\"click\"}", &error));
+    REQUIRE(error == nullptr);
+    REQUIRE_FALSE(ext->inject_input(p.plugin, "{\"type\":\"zoom\"}", &error));
+    REQUIRE(error != nullptr);
+    CHECK(std::string(error) == "recording editor refuses {\"type\":\"zoom\"}");
+    ext->free_text(p.plugin, error);
+    CHECK(contract_log().saw("observe"));
+    CHECK(contract_log().saw("inject"));
+    p.gui->destroy(p.plugin);
+}
+
 TEST_CASE("the editor-automation extension reports false for an editor that cannot capture",
           "[clap][editor-host][clap-contract][editor-automation]") {
     EditorEnvironment env;
@@ -1016,6 +1059,7 @@ TEST_CASE("the editor-automation extension is absent unless the build opts in",
     OpenPlugin p(host);
     REQUIRE(p.gui != nullptr); // the GUI is offered, only the seam is not
     REQUIRE(p.plugin->get_extension(p.plugin, "pulp.editor-automation/1") == nullptr);
+    REQUIRE(p.plugin->get_extension(p.plugin, "pulp.editor-automation/2") == nullptr);
 }
 
 #endif

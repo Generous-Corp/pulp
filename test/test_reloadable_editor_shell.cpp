@@ -23,9 +23,11 @@
 #include <thread>
 #include <vector>
 
-#if !defined(RELOAD_EDITOR_GEN1) || !defined(RELOAD_EDITOR_GEN2) ||                                \
-    !defined(RELOAD_EDITOR_LEGACY_MODE) || !defined(RELOAD_WATCH_DIR)
-#error "RELOAD_EDITOR_GEN1, _GEN2, _LEGACY_MODE and RELOAD_WATCH_DIR must be defined"
+// RELOAD_EDITOR_LEGACY_MODE is the logic built with PULP_FORMAT_LEGACY_VIEW=1.
+// A build whose format-core has no mode-1 slots cannot produce it and leaves
+// it undefined; the case that loads it is then compiled out.
+#if !defined(RELOAD_EDITOR_GEN1) || !defined(RELOAD_EDITOR_GEN2) || !defined(RELOAD_WATCH_DIR)
+#error "RELOAD_EDITOR_GEN1, RELOAD_EDITOR_GEN2 and RELOAD_WATCH_DIR must be defined"
 #endif
 
 static_assert(!PULP_FORMAT_LEGACY_VIEW, "this test covers the UI-free SDK");
@@ -181,6 +183,7 @@ TEST_CASE("No editor call reaches a retired logic processor", "[reload][editor-s
     CHECK(first_index(context.events, 204) == static_cast<int>(context.events.size()) - 1);
 }
 
+#ifdef RELOAD_EDITOR_LEGACY_MODE
 TEST_CASE("A logic library built in the other view mode is refused", "[reload][editor-shell]") {
     // Control: a logic in this shell's mode loads and offers its editor.
     {
@@ -203,6 +206,7 @@ TEST_CASE("A logic library built in the other view mode is refused", "[reload][e
     CHECK(error.find("fingerprint") != std::string::npos);
     CHECK(live.shell->editor_reload_generation() == 0);
 }
+#endif
 
 TEST_CASE("A hot swap during an editor build neither waits for it nor stalls the audio path",
           "[reload][editor-shell]") {
