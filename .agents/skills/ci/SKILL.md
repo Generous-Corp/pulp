@@ -8085,7 +8085,17 @@ lane runs on that change. `cmake-vellum-ui-in-tree-real` runs only in the
 advisory Vellum SDK consumer lane (it needs a Vellum SDK), so that lane's
 `pull_request.paths` include `core/**/CMakeLists.txt` and
 `inspect/CMakeLists.txt`, where its pinned consumers live. Widen the paths when
-the pin list gains a consumer elsewhere.
+the pin list gains a consumer elsewhere. `cmake-create-templates-default` joins
+the same lane once a Vellum SDK is configured, so its driver and its CLAP host
+probe are trigger paths too.
+
+A runner sets `CI=true`, and a plug-in offers no `clap.gui` (and no AU/VST3
+view) while `CI`, `PULP_HEADLESS`, `PULP_TEST_MODE` or
+`PULP_DISABLE_PLUGIN_EDITOR` is set (`editor_environment.hpp`). A test that
+opens an editor in a host probe must clear them for the probe
+(`cmake -E env --unset=CI ...`), or it passes locally and fails on every
+runner, and a "this plug-in has no editor" check passes for the wrong reason.
+
 Run `tools/scripts/gates.sh <integration-branch>` locally first — the fast gates
 are sub-second and catch all of this before a multi-minute ship cycle. Reconciling
 config you didn't author trips skill-sync/version-bump (config maps to the `ci`

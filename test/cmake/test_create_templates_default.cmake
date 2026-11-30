@@ -15,7 +15,9 @@
 #   - effect and instrument with --ui vellum (when VELLUM_DIR names a Vellum
 #     SDK): the CLAP module loads in a host process and opens its editor with
 #     no parent window, and the editor's first frame, captured through the
-#     opt-in pulp.editor-automation/1 extension, shows drawn content.
+#     opt-in pulp.editor-automation/1 extension, shows drawn content. The
+#     probe runs with the environment flags that suppress a plug-in editor
+#     cleared, CI among them, so the check means the same on a CI runner.
 # "Drawn content" is at least 16 colours with no colour covering more than a
 # per-variant share of the frame (98%, or 99.9% for bare, whose parameterless
 # processor's editor is only a heading; png_colors.py), so a blank editor
@@ -210,7 +212,14 @@ foreach(_variant IN LISTS _variants)
         _drawn("${_png}" "${_name}" "${_max_share}")
         message(STATUS "create-templates: ${_name}: builds, runs headless, capture has ${_distinct} colours")
     else()
-        execute_process(COMMAND "${_probe}" "${_file}" --editor "${_png}"
+        # A plug-in whose editor opens through create_view() offers no
+        # clap.gui while CI, PULP_HEADLESS, PULP_TEST_MODE or
+        # PULP_DISABLE_PLUGIN_EDITOR is set (editor_environment.hpp), so a
+        # runner's CI=true would hide the editor this checks. The probe gives
+        # it no parent window, so clearing them shows nothing on screen.
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=CI --unset=PULP_HEADLESS
+                --unset=PULP_TEST_MODE --unset=PULP_DISABLE_PLUGIN_EDITOR
+                "${_probe}" "${_file}" --editor "${_png}"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err TIMEOUT 120)
         if(NOT _rc EQUAL 0)
             _fail("${_name}: the CLAP host probe failed:\n${_out}${_err}")

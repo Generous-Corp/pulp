@@ -81,6 +81,10 @@ on:
       - 'core/**/CMakeLists.txt'
       - 'inspect/CMakeLists.txt'
       - 'tools/cli/cmake/PulpCliForceLoad.cmake'
+      # The `pulp create` templates whose --ui vellum editors run against the
+      # SDK: their driver and the CLAP host probe it builds.
+      - 'test/cmake/test_create_templates_default.cmake'
+      - 'test/fixtures/create_templates_in_tree/**'
       - '.github/workflows/vellum-sdk-consumer.yml'
   workflow_dispatch:
     inputs:
