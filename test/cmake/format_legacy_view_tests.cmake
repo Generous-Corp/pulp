@@ -40,39 +40,9 @@ function(_pulp_legacy_view_usage target)
     target_compile_features(${target} PRIVATE cxx_std_20)
 endfunction()
 
-add_executable(pulp-test-format-slot-probe-legacy "${_legacy_view_dir}/slot_probe.cpp")
-_pulp_legacy_view_usage(pulp-test-format-slot-probe-legacy)
-target_compile_definitions(pulp-test-format-slot-probe-legacy PRIVATE PULP_FORMAT_LEGACY_VIEW=1)
-
-add_executable(pulp-test-format-slot-probe-ui-free "${_legacy_view_dir}/slot_probe.cpp")
-_pulp_legacy_view_usage(pulp-test-format-slot-probe-ui-free)
-target_compile_definitions(pulp-test-format-slot-probe-ui-free PRIVATE
-    PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
-target_compile_options(pulp-test-format-slot-probe-ui-free PRIVATE
-    -include "${_legacy_view_poison}")
-
-# The control header: processor.hpp without the on_view_opened slot. Configure
-# fails if that line is gone, so the control can never silently become a copy.
+include("${_legacy_view_dir}/slot_probes.cmake")
 set(_legacy_view_shadow "${CMAKE_CURRENT_BINARY_DIR}/format_legacy_view_shadow")
-file(READ "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/processor.hpp" _processor_hpp)
-string(REGEX MATCH "\n[^\n]*virtual void PULP_FORMAT_LEGACY_VIEW_NAME\\(on_view_opened\\)[^\n]*"
-    _legacy_view_slot "${_processor_hpp}")
-if(NOT _legacy_view_slot)
-    message(FATAL_ERROR "format_legacy_view_tests: the on_view_opened slot was not found in "
-        "processor.hpp; update the shifted-layout control")
-endif()
-string(REPLACE "${_legacy_view_slot}" "" _processor_hpp "${_processor_hpp}")
-file(WRITE "${_legacy_view_shadow}/processor.hpp.in" "${_processor_hpp}")
-configure_file("${_legacy_view_shadow}/processor.hpp.in"
-    "${_legacy_view_shadow}/pulp/format/processor.hpp" COPYONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/processor.hpp")
-
-add_executable(pulp-test-format-slot-probe-shifted "${_legacy_view_dir}/slot_probe.cpp")
-target_include_directories(pulp-test-format-slot-probe-shifted BEFORE PRIVATE
-    "${_legacy_view_shadow}")
-_pulp_legacy_view_usage(pulp-test-format-slot-probe-shifted)
-target_compile_definitions(pulp-test-format-slot-probe-shifted PRIVATE PULP_FORMAT_LEGACY_VIEW=0)
+pulp_legacy_view_slot_probes(pulp-test-format-slot-probe "${_legacy_view_shadow}")
 
 add_test(NAME format-legacy-view-slot-layout
     COMMAND ${CMAKE_COMMAND}
@@ -377,8 +347,8 @@ endif()
 # two generations at mode 0 (a swap rebuilds the editor and never calls the
 # retired logic) and one at mode 1 (refused by the build fingerprint). With the
 # UI from Vellum in tree, format-core's interface sets mode 0 and its archive
-# has no mode-1 slots, so the mode-1 fixture cannot be built and its case is
-# compiled out of the test.
+# has no mode-1 slots, so the mode-1 fixture cannot be built: the test gets
+# RELOAD_EDITOR_NO_LEGACY_FIXTURE in its place and compiles that case out.
 if(NOT WIN32 AND TARGET pulp-format-core)
     function(_pulp_reload_editor_fixture target generation legacy_view)
         add_library(${target} MODULE "${CMAKE_SOURCE_DIR}/test/fixtures/reload_logic_editor.cpp")
@@ -394,7 +364,7 @@ if(NOT WIN32 AND TARGET pulp-format-core)
     _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen1 1 0)
     _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen2 2 0)
     set(_reload_editor_fixtures pulp-reload-logic-editor-gen1 pulp-reload-logic-editor-gen2)
-    set(_reload_editor_legacy_definition "")
+    set(_reload_editor_legacy_definition RELOAD_EDITOR_NO_LEGACY_FIXTURE=1)
     if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
         _pulp_reload_editor_fixture(pulp-reload-logic-editor-legacy 1 1)
         list(APPEND _reload_editor_fixtures pulp-reload-logic-editor-legacy)
