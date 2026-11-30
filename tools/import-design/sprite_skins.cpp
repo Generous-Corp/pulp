@@ -137,6 +137,10 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs
     return path.lexically_normal();
 }
 
+// How to repair a refused asset reference, appended to every refusal.
+constexpr const char* kOutsideDesignHint =
+    "; copy the asset into the design's folder and refer to it from there";
+
 }  // namespace
 
 namespace pulp::import_design {
@@ -228,7 +232,8 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir, const std::string& input_fil
                         if (!contained) {
                             std::cerr << "warning: asset '" << ref->asset_id
                                       << "' refused: local_path '" << *ref->local_path
-                                      << "' resolves outside the design directory\n";
+                                      << "' resolves outside the design directory"
+                                      << kOutsideDesignHint << "\n";
                             for (auto& c : n.children)
                                 resolve_node(c);
                             return;
@@ -433,7 +438,8 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir, const std::string& input_fil
                     if (!contained) {
                         std::cerr << "warning: font asset '" << ref->asset_id
                                   << "' refused: local_path '" << *ref->local_path
-                                  << "' resolves outside the design directory\n";
+                                  << "' resolves outside the design directory" << kOutsideDesignHint
+                                  << "\n";
                         continue;
                     }
                     // generic_string() for the same cross-platform reason as the
@@ -497,11 +503,13 @@ bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file
             std::replace(text.begin(), text.end(), '\\', '/');
             const auto folded = fs::path(text).lexically_normal();
             if (!folded.empty() && *folded.begin() == "..")
-                fail("referenced asset is outside the design directory: " + path_ref);
+                fail("referenced asset is outside the design directory: " + path_ref +
+                     kOutsideDesignHint);
             return;
         }
         if (names_foreign_root(raw)) {
-            fail("referenced asset is outside the design directory: " + path_ref);
+            fail("referenced asset is outside the design directory: " + path_ref +
+                 kOutsideDesignHint);
             return;
         }
         // A declared digest is checked on every occurrence, including one
@@ -520,7 +528,8 @@ bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file
         // The design chose this path, so it is copied only from where a
         // design's assets may live; a symlink is judged by its target.
         if (!within_any_root(src, source_roots)) {
-            fail("referenced asset is outside the design directory: " + src.string());
+            fail("referenced asset is outside the design directory: " + src.string() +
+                 kOutsideDesignHint);
             return;
         }
         std::error_code lec;

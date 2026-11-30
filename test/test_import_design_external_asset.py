@@ -71,6 +71,7 @@ class ExternalAssetTests(unittest.TestCase):
         result = self.import_design()
         self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
         self.assertIn("outside the design directory", result.stderr)
+        self.assertIn("copy the asset into the design's folder", result.stderr)
         self.assertIn(str(source.name), result.stderr)
         self.assertFalse((self.output.parent / "assets").exists(),
                          "nothing from outside the design may be copied")
