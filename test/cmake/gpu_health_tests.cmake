@@ -122,8 +122,15 @@ target_link_libraries(pulp-test-control-gpu-health-provider PRIVATE
 catch_discover_tests(pulp-test-control-gpu-health-provider
     PROPERTIES LABELS "inspect;control;gpu;provider;commit-bound")
 
+# The product fixture reads GPU health through the full Standalone control
+# composition, which the in-tree Vellum UI mode does not build.
+set(_pulp_gpu_health_control_composition "")
+if(TARGET pulp-inspect-standalone-runtime)
+    get_target_property(_pulp_gpu_health_control_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+endif()
 if(APPLE AND NOT IOS AND NOT PULP_IOS AND PULP_ENABLE_GPU AND
-        TARGET pulp-inspect-standalone-runtime)
+        _pulp_gpu_health_control_composition STREQUAL "full")
     # This manifest is included before the top-level control-shipping helper
     # discovers its private codesign variable. Resolve the test tool here so
     # the exact copied client is always present for the broker's identity gate.

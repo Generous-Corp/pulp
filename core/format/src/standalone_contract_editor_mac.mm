@@ -187,44 +187,56 @@
 }
 @end
 
-// The target of the app menu's items.
+// What the menu model needs from objects that exist only after the window
+// does: the editor window Quit closes, and the plug-in settings opener. The
+// model is built from the options and factory alone and binds these later, so
+// it can exist before the app finishes launching.
+struct PulpStandaloneMenuLateBound {
+    NSWindow* window = nil;
+    std::function<bool()> open_plugin_settings;
+};
+
+// The target of the app menu's items: each item's tag indexes the menu model.
 @interface PulpStandaloneContractMenuTarget : NSObject {
   @public
-    std::function<bool()> openSettings;
-    std::function<bool()> openPluginSettings;
-    std::vector<pulp::format::StandalonePanel*> panels;
-    NSWindow* editorWindow;
+    std::vector<pulp::format::detail::StandaloneContractMenuItem> items;
+    std::shared_ptr<PulpStandaloneMenuLateBound> late;
 }
-- (void)openSettings:(id)sender;
-- (void)openPluginSettings:(id)sender;
-- (void)togglePanel:(id)sender;
-- (void)closeEditor:(id)sender;
+- (void)invokeItem:(NSMenuItem*)sender;
+// The settings items keep their own selectors, which a menu-path test and an
+// application's menu validation find them by; they run the same model action.
+- (void)openSettings:(NSMenuItem*)sender;
+- (void)openPluginSettings:(NSMenuItem*)sender;
+- (void)closeEditor:(NSMenuItem*)sender;
+- (void)togglePanel:(NSMenuItem*)sender;
 @end
 
 @implementation PulpStandaloneContractMenuTarget
+// The plug-in settings item is enabled only while its action is armed.
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
-    if (item.action == @selector(openPluginSettings:))
-        return static_cast<bool>(openPluginSettings);
+    const auto index = static_cast<std::size_t>(item.tag);
+    if (index < items.size() &&
+        items[index].role ==
+            pulp::format::detail::StandaloneContractMenuItem::Role::plugin_settings)
+        return late != nullptr && static_cast<bool>(late->open_plugin_settings);
     return YES;
 }
-- (void)openSettings:(id)sender {
-    (void)sender;
-    if (openSettings)
-        openSettings();
+- (void)invokeItem:(NSMenuItem*)sender {
+    const auto index = static_cast<std::size_t>(sender.tag);
+    if (index < items.size() && items[index].action)
+        items[index].action();
 }
-- (void)openPluginSettings:(id)sender {
-    (void)sender;
-    if (openPluginSettings)
-        openPluginSettings();
+- (void)openSettings:(NSMenuItem*)sender {
+    [self invokeItem:sender];
 }
-- (void)closeEditor:(id)sender {
-    (void)sender;
-    [editorWindow performClose:nil];
+- (void)openPluginSettings:(NSMenuItem*)sender {
+    [self invokeItem:sender];
+}
+- (void)closeEditor:(NSMenuItem*)sender {
+    [self invokeItem:sender];
 }
 - (void)togglePanel:(NSMenuItem*)sender {
-    const auto index = static_cast<std::size_t>(sender.tag);
-    if (index < panels.size() && panels[index] != nullptr)
-        panels[index]->toggle();
+    [self invokeItem:sender];
 }
 @end
 
@@ -280,11 +292,55 @@ void apply_content_limits(NSWindow* window, const ViewSize& hints) {
         window.contentMaxSize = NSMakeSize(hints.max_width, hints.max_height);
 }
 
-// The app menu a standalone with Audio/MIDI settings or panels shows:
-// "Audio/MIDI Settings…" (Cmd+,), one item per panel on its shortcut, and a
-// Quit that closes the editor window, so the editor detaches in order. With
-// `plugin_settings` it also offers "<Name> Settings…" (Option-Cmd+,), enabled
-// once the target's openPluginSettings is set.
+// The app menu as a model: "Check for Updates…" when the updater offers it,
+// "Audio/MIDI Settings…" (Cmd+,), "<name> Settings…" (Cmd+Option+,) for the
+// plug-in's settings editor, one item per panel on its shortcut, and a Quit
+// that closes the editor window, so the editor detaches in order. Built for
+// every run, headless included, so a test reads the same items the window
+// installs. The window and the settings opener are bound through `late` once
+// they exist, so this can run before the app finishes launching.
+std::vector<StandaloneContractMenuItem>
+build_app_menu_model(const StandaloneContractEditorOptions& options, bool plugin_settings,
+                     const std::string& name, std::shared_ptr<PulpStandaloneMenuLateBound> late) {
+    std::vector<StandaloneContractMenuItem> items;
+    if (options.on_check_for_updates)
+        items.push_back({StandaloneContractMenuItem::Role::updates, "Check for Updates\u2026", "",
+                         false, options.on_check_for_updates});
+    if (options.on_open_settings) {
+        auto open = options.on_open_settings;
+        items.push_back({StandaloneContractMenuItem::Role::audio_settings,
+                         "Audio/MIDI Settings\u2026", ",", false, [open] { open(); }});
+    }
+    if (plugin_settings)
+        items.push_back({StandaloneContractMenuItem::Role::plugin_settings,
+                         name + " Settings\u2026", ",", true, [late] {
+                             if (late->open_plugin_settings)
+                                 late->open_plugin_settings();
+                         }});
+    for (auto* panel : options.panels)
+        items.push_back({StandaloneContractMenuItem::Role::panel, panel->menu_title(),
+                         std::string(1, panel->shortcut()), false, [panel] { panel->toggle(); }});
+    items.push_back({StandaloneContractMenuItem::Role::quit, "Quit " + name, "q", false,
+                     [late] { [late->window performClose:nil]; }});
+    return items;
+}
+
+SEL menu_selector(StandaloneContractMenuItem::Role role) {
+    switch (role) {
+    case StandaloneContractMenuItem::Role::audio_settings:
+        return @selector(openSettings:);
+    case StandaloneContractMenuItem::Role::plugin_settings:
+        return @selector(openPluginSettings:);
+    case StandaloneContractMenuItem::Role::quit:
+        return @selector(closeEditor:);
+    case StandaloneContractMenuItem::Role::panel:
+        return @selector(togglePanel:);
+    default:
+        return @selector(invokeItem:);
+    }
+}
+
+// Install the model as the app's main menu.
 //
 // Returns the installed menu bar, or nil when the process already has a main
 // menu: an application that embeds the standalone and set its own menu keeps
@@ -294,46 +350,33 @@ void apply_content_limits(NSWindow* window, const ViewSize& hints) {
 // `replace_existing` is the test hook that installs it over whatever menu the
 // process has.
 NSMenu* install_app_menu(PulpStandaloneContractMenuTarget* target, NSString* title,
-                         bool plugin_settings, bool replace_existing) {
+                         bool replace_existing) {
     if (!replace_existing && !main_menu_unowned())
         return nil;
     NSMenu* bar = [[[NSMenu alloc] init] autorelease];
     NSMenuItem* appItem = [[[NSMenuItem alloc] init] autorelease];
     [bar addItem:appItem];
     NSMenu* appMenu = [[[NSMenu alloc] initWithTitle:title] autorelease];
-    if (target->openSettings) {
-        NSMenuItem* settings = [[[NSMenuItem alloc] initWithTitle:@"Audio/MIDI Settings\u2026"
-                                                           action:@selector(openSettings:)
-                                                    keyEquivalent:@","] autorelease];
-        settings.target = target;
-        [appMenu addItem:settings];
-    }
-    if (plugin_settings) {
-        NSMenuItem* plugin =
-            [[[NSMenuItem alloc] initWithTitle:[title stringByAppendingString:@" Settings\u2026"]
-                                        action:@selector(openPluginSettings:)
-                                 keyEquivalent:@","] autorelease];
-        plugin.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-        plugin.target = target;
-        [appMenu addItem:plugin];
-    }
-    for (std::size_t i = 0; i < target->panels.size(); ++i) {
-        auto* panel = target->panels[i];
-        const char key[2] = {panel->shortcut(), '\0'};
+    for (std::size_t i = 0; i < target->items.size(); ++i) {
+        const auto& model = target->items[i];
+        using Role = StandaloneContractMenuItem::Role;
+        // Quit sits below a separator.
+        if (model.role == Role::quit && i > 0)
+            [appMenu addItem:[NSMenuItem separatorItem]];
         NSMenuItem* item = [[[NSMenuItem alloc]
-            initWithTitle:[NSString stringWithUTF8String:panel->menu_title().c_str()]
-                   action:@selector(togglePanel:)
-            keyEquivalent:[NSString stringWithUTF8String:key]] autorelease];
+            initWithTitle:[NSString stringWithUTF8String:model.title.c_str()]
+                   action:menu_selector(model.role)
+            keyEquivalent:[NSString stringWithUTF8String:model.key.c_str()]] autorelease];
+        if (model.option_modifier)
+            item.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
         item.tag = static_cast<NSInteger>(i);
         item.target = target;
         [appMenu addItem:item];
+        // So does the updater's item from the settings and panels after it.
+        if (model.role == Role::updates && i + 1 < target->items.size() &&
+            target->items[i + 1].role != Role::quit)
+            [appMenu addItem:[NSMenuItem separatorItem]];
     }
-    [appMenu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* quit = [[[NSMenuItem alloc] initWithTitle:[@"Quit " stringByAppendingString:title]
-                                                   action:@selector(closeEditor:)
-                                            keyEquivalent:@"q"] autorelease];
-    quit.target = target;
-    [appMenu addItem:quit];
     appItem.submenu = appMenu;
     [NSApp setMainMenu:bar];
     return bar;
@@ -360,8 +403,8 @@ struct AppMenuInstallation {
             }
         }
         if (target != nil) {
-            target->editorWindow = nil;
-            target->panels.clear();
+            target->items.clear();
+            target->late.reset();
             [target release];
         }
     }
@@ -418,6 +461,7 @@ class PluginSettingsWindow {
         } opening_guard{opening_};
         ContractEditorSession::HostHooks hooks;
         hooks.keys_after_native_pass = true;
+        hooks.offscreen = headless_;
         hooks.request_resize = [this](const EditorSize& size) {
             if (content_ == nil)
                 return false;
@@ -623,17 +667,22 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
 
     [NSApplication sharedApplication];
     AppMenuInstallation app_menu;
+    auto menu_late = std::make_shared<PulpStandaloneMenuLateBound>();
+    auto menu_items = build_app_menu_model(options, factory.supports(EditorRole::settings),
+                                           processor.descriptor().name, menu_late);
+    if (options.test_on_app_menu)
+        options.test_on_app_menu(menu_items);
     if (!options.headless) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        const bool plugin_settings = factory.supports(EditorRole::settings);
-        if (options.on_open_settings || !options.panels.empty() || plugin_settings) {
+        // A Quit alone is no reason to take over the app's menu.
+        if (menu_items.size() > 1) {
             app_menu.target = [[PulpStandaloneContractMenuTarget alloc] init];
-            app_menu.target->openSettings = options.on_open_settings;
-            app_menu.target->panels = options.panels;
+            app_menu.target->items = std::move(menu_items);
+            app_menu.target->late = menu_late;
             app_menu.bar = install_app_menu(
                 app_menu.target,
                 [NSString stringWithUTF8String:processor.descriptor().name.c_str()],
-                plugin_settings, options.test_replace_main_menu);
+                options.test_replace_main_menu);
         }
         [NSApp finishLaunching];
     }
@@ -645,6 +694,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     // Keys reach the content view from AppKit, after its key-equivalent pass
     // has already shown them to the editor's own view.
     hooks.keys_after_native_pass = true;
+    // A headless run never orders its windows in, so the editor needs no
+    // presentable surface.
+    hooks.offscreen = options.headless;
     hooks.request_resize = [&content](const EditorSize& size) {
         if (content == nil)
             return false;
@@ -704,8 +756,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         panel->set_primary_window((__bridge void*)window);
     session->set_scale(window.backingScaleFactor);
     [window makeFirstResponder:content];
-    if (app_menu.target != nil)
-        app_menu.target->editorWindow = window;
+    menu_late->window = window;
     if (options.on_window_ready)
         options.on_window_ready((__bridge void*)window);
     // The plug-in's own settings, when its factory offers a settings editor.
@@ -718,9 +769,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         plugin_settings->set_main_closing(
             [delegate] { return static_cast<bool>(delegate->closed); });
     }
-    if (plugin_settings && app_menu.target != nil) {
+    if (plugin_settings) {
         auto* settings_window = plugin_settings.get();
-        app_menu.target->openPluginSettings = [settings_window] { return settings_window->open(); };
+        menu_late->open_plugin_settings = [settings_window] { return settings_window->open(); };
     }
 
     if (!options.headless) {
@@ -790,8 +841,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
 
     // Editor callbacks can reenter AppKit during either detach. Disarm the
     // menu before destroying the object captured by its action.
-    if (app_menu.target != nil)
-        app_menu.target->openPluginSettings = {};
+    menu_late->open_plugin_settings = {};
     // The settings editor goes first, while the main editor is still attached.
     plugin_settings.reset();
     // An orderly close: the window still exists while the editor detaches.
@@ -806,8 +856,7 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     session.reset();
     window.delegate = nil;
     [delegate release];
-    if (app_menu.target != nil)
-        app_menu.target->editorWindow = nil;
+    menu_late->window = nil;
     [window orderOut:nil];
     [window release];
     return ok;

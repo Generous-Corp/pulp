@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.251.1
+    VERSION 1.252.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -645,11 +645,12 @@ set(_pulp_standalone_core_sources
     core/format/src/standalone_control_host.cpp
     core/format/src/null_audio_device.cpp
     core/format/src/standalone_settings_model.cpp
+    core/format/src/standalone_updater.cpp
     core/format/src/test_signal.cpp)
 set(_pulp_standalone_view_sources
     core/format/src/standalone_view_layer.cpp
     core/format/src/standalone_musical_typing.cpp
-    core/format/src/standalone_updater.cpp
+    core/format/src/standalone_updater_menu.cpp
     core/format/src/settings_panel.cpp)
 # Synthetic key delivery for the test harness needs AppKit, so the macOS
 # backend is Obj-C++; every other platform links the unsupported stub.
@@ -658,15 +659,15 @@ if(APPLE)
         core/format/src/standalone_key_driver_mac.mm
         core/format/src/standalone_settings_window_mac.mm
         core/format/src/standalone_contract_editor_mac.mm
-        core/format/src/standalone_persistence_mac.mm)
-    list(APPEND _pulp_standalone_view_sources core/format/src/standalone_updater_mac.mm)
+        core/format/src/standalone_persistence_mac.mm
+        core/format/src/standalone_updater_mac.mm)
 else()
     list(APPEND _pulp_standalone_core_sources
         core/format/src/standalone_key_driver_stub.cpp
         core/format/src/standalone_settings_window_stub.cpp
         core/format/src/standalone_contract_editor_stub.cpp
-        core/format/src/standalone_persistence_stub.cpp)
-    list(APPEND _pulp_standalone_view_sources core/format/src/standalone_updater_stub.cpp)
+        core/format/src/standalone_persistence_stub.cpp
+        core/format/src/standalone_updater_stub.cpp)
 endif()
 set(_pulp_standalone_sources ${_pulp_standalone_core_sources} ${_pulp_standalone_view_sources})
 add_library(pulp-standalone STATIC ${_pulp_standalone_sources})
@@ -690,7 +691,8 @@ target_include_directories(pulp-standalone-contract PUBLIC
 target_link_libraries(pulp-standalone-contract PUBLIC pulp::format-core)
 target_compile_definitions(pulp-standalone-contract PRIVATE PULP_ENABLE_INSPECTOR=0)
 if(APPLE AND NOT IOS)
-    target_link_libraries(pulp-standalone-contract PUBLIC "-framework AppKit")
+    # The updater reads the app's own code signature (standalone_updater_mac.mm).
+    target_link_libraries(pulp-standalone-contract PUBLIC "-framework AppKit" "-framework Security")
 endif()
 function(_pulp_configure_standalone_target target view_target)
     target_include_directories(${target} PUBLIC
@@ -1015,13 +1017,27 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
         inspect/src/control_standalone_host_main.cpp)
     set_target_properties(pulp-control-standalone-host PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/inspect")
+    # The host is headless and needs only the Standalone core. Where the UI
+    # comes from Vellum in tree, pulp::standalone (whose chrome is built on
+    # Pulp's own view layer) does not build, so the host links the view-free
+    # core, pulp::standalone-contract.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_control_host_standalone pulp::standalone-contract)
+    else()
+        set(_pulp_control_host_standalone pulp::standalone)
+    endif()
     target_link_libraries(pulp-control-standalone-host PRIVATE
-        pulp::inspect-standalone-runtime pulp::standalone)
+        pulp::inspect-standalone-runtime ${_pulp_control_host_standalone})
     target_link_options(pulp-control-standalone-host PRIVATE
         "LINKER:-dead_strip_dylibs")
     set(_pulp_control_standalone_capabilities
         "dev.pulp.instance/read@1;dev.pulp.state/read@1")
-    if(PULP_ENABLE_GPU)
+    # GPU health is served by the full Standalone composition only
+    # (inspect/CMakeLists.txt). The shipping scan refuses a declared capability
+    # whose implementation is not linked.
+    get_target_property(_pulp_control_standalone_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+    if(_pulp_control_standalone_composition STREQUAL "full")
         list(APPEND _pulp_control_standalone_capabilities
             "dev.pulp.gpu/health.read@1")
     endif()

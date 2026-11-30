@@ -66,15 +66,14 @@ set(PULP_VELLUM_IN_TREE_UI_HEADER_SUBSYSTEMS canvas view)
 # A target that starts building must leave the list: it is out of `all` while
 # listed.
 set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
-    # The Standalone application chrome (musical typing, updater) and the control
-    # host and broker built on it.
+    # The Standalone application chrome (musical typing, updater). The control
+    # host links the view-free pulp-standalone-contract in this mode instead.
     "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
-    "pulp-control-standalone-host|links pulp-standalone"
-    "pulp-control-broker|build-ordered after pulp-control-standalone-host, which the installed broker ships beside"
-    # The GPU-only inspector overlay, screenshot and script inspector port.
+    # The GPU-only inspector overlay, screenshot and script inspector port. The
+    # Standalone control runtime holds its minimal composition in this mode, so
+    # it does not link them.
     "pulp-inspect|the overlay, window and domain handlers include pulp/view and pulp/canvas"
     "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_port.hpp"
-    "pulp-inspect-standalone-runtime|control_standalone_host.cpp includes pulp/view/plugin_view_host.hpp"
     "pulp-appearance-audit|links the inspector overlay"
     "pulp-inspect-ui-runtime|control_standalone_ui_adapter.cpp includes pulp/view/pointer_dispatch.hpp, and builds once the adapter takes Vellum's view mirror in this mode"
     # The CLI and the design-import, design and screenshot tools.

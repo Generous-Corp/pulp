@@ -92,8 +92,10 @@ CONTROL_MANIFEST_PERMISSION_TERMS = (
 )
 # CMake owns this set, not this file. CMakeLists.txt seeds
 # _pulp_control_standalone_capabilities with the operations every build declares,
-# then appends the GPU health probe only under PULP_ENABLE_GPU. Both
-# configurations ship, so any single hardcoded list is wrong for one of them.
+# then appends the GPU health probe only when the host's control runtime holds
+# the full Standalone composition (macOS with the GPU on, outside the in-tree
+# Vellum UI mode). Both configurations ship, so any single hardcoded list is
+# wrong for one of them.
 # Keep the split here identical to the split there; the capability-contract tests
 # parse that CMake block and fail if the two declarations drift apart.
 CONTROL_STANDALONE_HOST_BASE_CAPABILITIES = (

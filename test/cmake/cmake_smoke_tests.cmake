@@ -756,6 +756,22 @@ if(PULP_ENABLE_INSPECTOR)
         LABELS "cmake;control;installer;security"
         TIMEOUT 30)
 
+    # pulp_add_plugin keys a Standalone's control capabilities on this property,
+    # so an installed SDK must export it with the build tree's value.
+    if(TARGET pulp-inspect-standalone-runtime)
+        get_target_property(_pulp_control_composition
+            pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+        add_test(NAME cmake-control-composition-export
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                -DEXPECTED=${_pulp_control_composition}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_composition_export.cmake)
+        set_tests_properties(cmake-control-composition-export PROPERTIES
+            LABELS "cmake;sdk;control"
+            TIMEOUT 30)
+        unset(_pulp_control_composition)
+    endif()
+
 endif()
 
 # Min-OS floor propagation to find_package(Pulp) consumers. PulpMinOs.cmake must
@@ -1821,6 +1837,15 @@ add_test(NAME cmake-vellum-ui-in-tree-real
 set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
     LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
+if(Vellum_DIR)
+    # With a Vellum SDK it configures the tree with the option off and on and,
+    # once the GPU-on mode generates, builds the control broker, its Standalone
+    # control host and a control-enabled probe plug-in in the mode, so it runs
+    # in the Vellum SDK consumer lane (pulp-vellum) and not on the required gate
+    # (slow).
+    set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
+        LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 1800)
+endif()
 unset(_vellum_ui_in_tree_args)
 unset(_vellum_ui_in_tree_labels)
 
