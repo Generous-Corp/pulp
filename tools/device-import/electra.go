@@ -182,7 +182,7 @@ func electraMapping(kind, name string, channel int, entry, message object) (mapp
 	if err != nil {
 		return m, err
 	}
-	m.Max, err = optionalInteger(message, "max", 0, 0, limit)
+	m.Max, err = optionalInteger(message, "max", limit, 0, limit)
 	if err != nil {
 		return m, err
 	}

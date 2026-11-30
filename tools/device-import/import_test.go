@@ -114,6 +114,32 @@ func TestElectraRefusesInvalidOrExecutableInput(t *testing.T) {
 	}
 }
 
+func TestElectraDefaultsMissingMessageMaximumToWireLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, messageFields string
+		wantMax                   int
+	}{
+		{"CC7", "cc7", "", 127},
+		{"CC14", "cc14", "", 16383},
+		{"NRPN", "nrpn", "", 16383},
+		{"7-bit NRPN", "nrpn", `, "bitWidth": 7`, 127},
+		{"explicit zero", "cc7", `, "max": 0`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`{
+				"version": 3, "devices": [{"id": 1, "name": "Aurora"}],
+				"controls": [{"id": 1, "type": "fader", "name": "Shape", "values": [{
+					"id": "amount", "message": {"type": %q, "deviceId": 1, "parameterNumber": 1%s}
+				}]}]
+			}`, tc.kind, tc.messageFields)
+			result, err := electra([]byte(input), "Copper Current")
+			if err != nil || len(result.Mappings) != 1 || result.Mappings[0].Max != tc.wantMax {
+				t.Fatalf("wanted one mapping with max %d, got %+v, %v", tc.wantMax, result, err)
+			}
+		})
+	}
+}
+
 func replace(t *testing.T, input []byte, old, replacement string) []byte {
 	t.Helper()
 	if !bytes.Contains(input, []byte(old)) {

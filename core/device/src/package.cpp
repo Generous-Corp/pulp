@@ -14,6 +14,41 @@ namespace pulp::device {
 namespace {
 using choc::value::ValueView;
 
+enum class JsonPreScan { ok, invalid_encoding, nesting_exceeded };
+
+// CHOC recursively parses each container, so cap the depth before calling it.
+JsonPreScan pre_scan_json(std::string_view json) {
+    constexpr std::size_t max_depth = 32;
+    std::size_t depth = 0;
+    bool in_string = false;
+    bool escaped = false;
+    unsigned char previous = 0;
+    for (unsigned char c : json) {
+        // CHOC accepts overlong UTF-8, which can conceal ASCII delimiters from a byte scan.
+        if (c == 0 || c == 0xc0 || c == 0xc1 || (previous == 0xe0 && c < 0xa0) ||
+            (previous == 0xf0 && c < 0x90))
+            return JsonPreScan::invalid_encoding;
+        previous = c;
+
+        if (in_string) {
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if (c == '"')
+                in_string = false;
+        } else if (c == '"') {
+            in_string = true;
+        } else if (c == '{' || c == '[') {
+            if (++depth > max_depth)
+                return JsonPreScan::nesting_exceeded;
+        } else if ((c == '}' || c == ']') && depth > 0) {
+            --depth;
+        }
+    }
+    return JsonPreScan::ok;
+}
+
 runtime::Result<DevicePackage, PackageError> fail(PackageErrorCode code, std::string path,
                                                   std::string message) {
     return runtime::Result<DevicePackage, PackageError>(
@@ -222,7 +257,16 @@ bool parse_parameter(ValueView object, ParameterDescriptor& parameter, PackageEr
                       "kind must be integer or enum");
         return false;
     }
-    return parse_mapping(object["send"], parameter.send, issue, path + "/send");
+    if (!parse_mapping(object["send"], parameter.send, issue, path + "/send"))
+        return false;
+    const auto max_value = parameter.send.kind == MappingKind::cc7 ? 127 : 16383;
+    if (parameter.domain.kind == DomainKind::integer &&
+        (parameter.domain.minimum < 0 || parameter.domain.maximum > max_value)) {
+        issue = error(PackageErrorCode::invalid_value, path + "/domain",
+                      "integer domain is outside the mapping value range");
+        return false;
+    }
+    return true;
 }
 
 bool parse_operation(ValueView object, OperationDescriptor& operation, PackageError& issue,
@@ -265,8 +309,14 @@ runtime::Result<DevicePackage, PackageError> parse_package(std::string_view json
                                                            const DevicePackageLimits& limits) {
     if (json.size() > limits.max_document_bytes)
         return fail(PackageErrorCode::document_too_large, "/", "document exceeds parse budget");
+    const auto pre_scan = pre_scan_json(json);
+    if (pre_scan == JsonPreScan::nesting_exceeded)
+        return fail(PackageErrorCode::budget_exceeded, "/", "JSON nesting exceeds parse budget");
+    if (pre_scan == JsonPreScan::invalid_encoding)
+        return fail(PackageErrorCode::invalid_json, "/", "JSON contains invalid encoding");
     try {
-        auto root = choc::json::parse(json);
+        // CHOC reads to a NUL terminator, even when called with a string_view.
+        auto root = choc::json::parse(std::string(json));
         if (!root.isObject())
             return fail(PackageErrorCode::wrong_type, "/", "package must be a JSON object");
         std::string unknown;

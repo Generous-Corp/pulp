@@ -90,6 +90,47 @@ TEST_CASE("device package rejects corrupt and unknown declarations", "[device][p
     check_error(parse_package(script), PackageErrorCode::unknown_field, "/operations/0");
 }
 
+TEST_CASE("device package bounds JSON container nesting before decoding", "[device][package]") {
+    constexpr std::size_t max_depth = 32;
+    const auto nested_array = [](std::size_t depth) {
+        return R"({"id":"\\","nested":)" + std::string(depth - 1, '[') + "0" +
+               std::string(depth - 1, ']') + "}";
+    };
+    check_error(parse_package(nested_array(max_depth)), PackageErrorCode::unknown_field, "/nested");
+    check_error(parse_package(nested_array(max_depth + 1)), PackageErrorCode::budget_exceeded, "/");
+
+    std::string nested_objects;
+    for (std::size_t i = 0; i <= max_depth; ++i)
+        nested_objects += R"({"nested":)";
+    nested_objects += "0" + std::string(max_depth + 1, '}');
+    check_error(parse_package(nested_objects), PackageErrorCode::budget_exceeded, "/");
+}
+
+TEST_CASE("device package ignores JSON delimiters in strings when counting nesting",
+          "[device][package]") {
+    const auto delimiters = std::string(64, '[') + std::string(64, '{');
+    const auto document = replace_in_document(R"("Panel")", R"("\")" + delimiters + R"(\\")");
+    const auto parsed = parse_package(document);
+    REQUIRE(parsed);
+    CHECK(parsed.value().model.name == "\"" + delimiters + "\\");
+}
+
+TEST_CASE("device package parses only the given JSON bytes", "[device][package]") {
+    const auto unicode = replace_in_document(R"("Panel")", "\"Pan\xC3\xA9l\"");
+    const auto parsed = parse_package(unicode);
+    REQUIRE(parsed);
+    CHECK(parsed.value().model.name == "Pan\xC3\xA9l");
+
+    check_error(parse_package(valid.substr(0, valid.size() - 1)), PackageErrorCode::invalid_json,
+                "/");
+    check_error(parse_package(std::string(valid) + '\0'), PackageErrorCode::invalid_json, "/");
+    for (const auto overlong : {"\xC1\x81", "\xE0\x81\x81", "\xF0\x80\x81\x81"}) {
+        check_error(
+            parse_package(replace_in_document(R"("Panel")", "\"" + std::string(overlong) + "\"")),
+            PackageErrorCode::invalid_json, "/");
+    }
+}
+
 TEST_CASE("device package rejects duplicate descriptor IDs", "[device][package]") {
     REQUIRE(parse_package(valid));
 
@@ -181,6 +222,25 @@ TEST_CASE("device package enforces parameter domains", "[device][package]") {
             CAPTURE(field);
             check_error(parse_package(replace_in_document(R"("step": 1)", field)),
                         PackageErrorCode::invalid_value, "/parameters/0/domain");
+        }
+    }
+    SECTION("integer domain fits the mapping value range") {
+        constexpr std::string_view domain_and_mapping =
+            R"("min": 0, "max": 127, "step": 1}, "send": {"kind": "cc7", "number": 74)";
+        for (const auto kind : {"cc7", "cc14", "rpn", "nrpn"}) {
+            const auto maximum = std::string_view(kind) == "cc7" ? 127 : 16383;
+            const auto document = [&](int minimum, int max) {
+                return replace_in_document(
+                    domain_and_mapping,
+                    R"("min": )" + std::to_string(minimum) + R"(, "max": )" + std::to_string(max) +
+                        R"(, "step": 1}, "send": {"kind": ")" + kind + R"(", "number": 0)");
+            };
+            CAPTURE(kind);
+            REQUIRE(parse_package(document(0, maximum)));
+            check_error(parse_package(document(0, maximum + 1)), PackageErrorCode::invalid_value,
+                        "/parameters/0/domain");
+            check_error(parse_package(document(-1, maximum)), PackageErrorCode::invalid_value,
+                        "/parameters/0/domain");
         }
     }
     SECTION("enum values must be non-empty and distinct") {
