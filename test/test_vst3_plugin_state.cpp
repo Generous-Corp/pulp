@@ -792,7 +792,7 @@ struct PulpPlugViewTestAccess {
     }
 };
 } // namespace pulp::format::vst3
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("VST3 adapter exposes parameter metadata and lifecycle values",
           "[vst3][issue-493]") {
@@ -920,7 +920,7 @@ TEST_CASE("VST3 retained editor observes processor-owner teardown",
     REQUIRE_FALSE(pulp::format::vst3::PulpPlugViewTestAccess::owner_is_alive(*view));
     view->release();
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 namespace {
 // Records every host begin/end-edit so a test can prove they stay balanced.
@@ -1013,7 +1013,7 @@ TEST_CASE("VST3 editor removed mid-gesture releases the open beginEdit",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 #if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 does not echo host automation back during an open gesture",
@@ -1086,7 +1086,7 @@ TEST_CASE("VST3 does not echo host automation back during an open gesture",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 namespace {
 // Runs one process() block on a non-editor thread, as a host's audio thread
@@ -1403,7 +1403,7 @@ TEST_CASE("VST3 setState reports a preset restore to nobody",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("VST3 survives repeated initialize activate process deactivate terminate cycles",
           "[vst3][lifecycle][churn]") {
@@ -3043,7 +3043,7 @@ TEST_CASE("VST3 editor creation is disabled by automation env",
         REQUIRE(processor.terminate() == Steinberg::kResultOk);
     }
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("VST3 adapter process path maps host events, buses, and outputs",
           "[vst3][process][issue-493]") {
@@ -7109,7 +7109,7 @@ TEST_CASE("VST3 checkSizeConstraint aspect-locked behavior is unchanged (regress
     REQUIRE(rf.getWidth() == 400);
     REQUIRE(rf.getHeight() == 300);
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 // A host component handler that also implements IComponentHandler2, so a test
 // can observe the setDirty(true) the adapter raises for non-parameter state

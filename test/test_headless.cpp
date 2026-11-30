@@ -479,7 +479,7 @@ TEST_CASE("build_editor_ui falls back to AutoUi when no script path is configure
     REQUIRE_FALSE(ui.uses_script_ui);
     REQUIRE(error == "preexisting");
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("HeadlessHost processes audio at unity gain", "[headless]") {
     pulp::format::HeadlessHost host(create_test_gain);

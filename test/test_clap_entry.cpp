@@ -1113,7 +1113,7 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
     plugin->destroy(plugin);
     clap_entry.deinit();
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("CLAP state extension round-trips plugin-owned payload", "[clap][entry][state]") {
     REQUIRE(clap_entry.init("test"));
@@ -1976,7 +1976,7 @@ TEST_CASE("CLAP editor resize handler fails closed after bridge teardown",
     pulp::format::clap_adapter::PulpClapPlugin empty;
     install_editor_resize_handler(empty);
 }
-#endif  // PULP_FORMAT_LEGACY_VIEW
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("CLAP publishes Processor note names to the host",
           "[clap][entry][note-name]") {
