@@ -85,6 +85,20 @@ bool within_any_root(const fs::path& path, const std::vector<fs::path>& roots) {
     return false;
 }
 
+// True for a drive-letter (`C:x`) or UNC (`//server`, `\\server`) root,
+// which a POSIX path would otherwise read as a relative file name.
+// On Windows these are ordinary absolute paths, judged by root containment.
+bool names_foreign_root([[maybe_unused]] std::string_view raw) {
+#ifdef _WIN32
+    return false;
+#else
+    const bool drive = raw.size() >= 2 && raw[1] == ':' && std::isalpha(static_cast<unsigned char>(raw[0]));
+    const bool unc = raw.size() >= 2 && (raw[0] == '\\' || raw[0] == '/') &&
+                     (raw[1] == '\\' || raw[1] == '/');
+    return drive || unc;
+#endif
+}
+
 // The digest a manifest declares: `<hex>` and `sha256:<hex>` both yield the
 // lowercase `<hex>`; a value that is not a SHA-256 digest yields "".
 std::string declared_sha256(std::string_view content_hash) {
@@ -467,10 +481,26 @@ bool localize_ir_assets(
     auto localize = [&](std::string& path_ref,
                         std::string_view content_hash = {}) {
         if (path_ref.empty()) return;
-        const fs::path src(path_ref);
+        // A file:// reference names a host path like an absolute one does.
+        const std::string_view raw = std::string_view(path_ref).starts_with("file://")
+            ? std::string_view(path_ref).substr(7)
+            : std::string_view(path_ref);
+        const fs::path src{std::string(raw)};
         // Already-relative references (an envelope that lives in the output
-        // dir, or a re-run over localized IR) are portable as-is.
-        if (src.is_relative()) return;
+        // dir, or a re-run over localized IR) are portable as-is, provided
+        // they stay beside the artifact rather than climbing out of it.
+        if (src.is_relative() && !names_foreign_root(raw)) {
+            std::string text(raw);
+            std::replace(text.begin(), text.end(), '\\', '/');
+            const auto folded = fs::path(text).lexically_normal();
+            if (!folded.empty() && *folded.begin() == "..")
+                fail("referenced asset is outside the design directory: " + path_ref);
+            return;
+        }
+        if (names_foreign_root(raw)) {
+            fail("referenced asset is outside the design directory: " + path_ref);
+            return;
+        }
         // A declared digest is checked on every occurrence, including one
         // whose path was already copied for an earlier reference.
         const auto declared = declared_sha256(content_hash);

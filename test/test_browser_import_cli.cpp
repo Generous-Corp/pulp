@@ -1802,6 +1802,39 @@ TEST_CASE("asset localization copies only contained sources whose declared hash 
         ir.root.attributes["asset_path"] = secret.string();
         refused(std::move(ir), "outside the design directory");
     }
+    SECTION("a relative node or font path climbing out of the artifact is refused") {
+        pulp::view::DesignIR ir;
+        ir.root.attributes["asset_path"] = "../../secret.png";
+        refused(std::move(ir), "outside the design directory: ../../secret.png");
+        pulp::view::DesignIR fonts;
+        fonts.font_family_assets.push_back({});
+        fonts.font_family_assets.back().resolved_path = "..\\..\\secret.png";
+        refused(std::move(fonts), "outside the design directory");
+    }
+    SECTION("a file:// node or font path naming a host file is refused") {
+        pulp::view::DesignIR ir;
+        ir.root.attributes["asset_path"] = "file://" + secret.generic_string();
+        refused(std::move(ir), "outside the design directory: " + secret.string());
+        pulp::view::DesignIR fonts;
+        fonts.font_family_assets.push_back({});
+        fonts.font_family_assets.back().resolved_path = "file://" + secret.generic_string();
+        refused(std::move(fonts), "outside the design directory");
+    }
+    SECTION("a relative path that stays beside the artifact is kept") {
+        pulp::view::DesignIR ir;
+        ir.root.attributes["asset_path"] = "assets/../assets/logo.png";
+        std::string error;
+        CHECK(id::localize_ir_assets(ir, output.string(), roots, &error));
+        CHECK(ir.root.attributes.at("asset_path") == "assets/../assets/logo.png");
+    }
+    SECTION("a file:// path inside the design is copied") {
+        pulp::view::DesignIR ir;
+        ir.root.attributes["asset_path"] = "file://" + inside.generic_string();
+        std::string error;
+        REQUIRE(id::localize_ir_assets(ir, output.string(), roots, &error));
+        CHECK(tree.read(output.parent_path() / ir.root.attributes.at("asset_path")) ==
+              "logo-pixels");
+    }
     SECTION("a symlink inside the design pointing out is refused") {
         std::error_code ec;
         fs::create_symlink(secret, design / "art/linked.png", ec);
