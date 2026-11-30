@@ -2,7 +2,13 @@
   "id": "smf-sysex-extraction",
   "title": "Extract complete SysEx frames from Standard MIDI Files",
   "classification": "public_sdk",
-  "delivery_state": "pending",
+  "delivery_state": "released",
+  "release": {
+    "pr": 13083,
+    "accepted_head": "b18a37e53b35ae4566a854a4dcef8a5cd24ac3f7",
+    "merge_sha": "2f6dfd5f91dff4db91d4b591a21029a1727ebb30",
+    "integration_mode": "merge"
+  },
   "claim_id": "0db65412-7982-48eb-aab9-58a7fcbe7a01",
   "owned_paths": [
     ".agents/skills/timeline/SKILL.md",
