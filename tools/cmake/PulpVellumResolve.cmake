@@ -1,20 +1,20 @@
 # Find or fetch the Vellum SDK a configure needs.
 #
-# Vellum is resolved only when it is asked for: PULP_UI=vellum, or any
-# PULP_ENABLE_PULP_VELLUM* / PULP_UI_FROM_VELLUM_IN_TREE option ON. Otherwise
+# Vellum is resolved only when it is asked for: PULP_UI=vellum, or one of the
+# integration options in _PULP_VELLUM_REQUEST_OPTIONS ON. Otherwise
 # this module does nothing, touches no network and needs no Python.
 #
 # Settings
 #   PULP_UI       vellum | none, from -D or the environment (the same variable
 #                 and values setup.sh reads); a later change to the environment
 #                 value applies to an existing build directory. Unset asks for
-#                 nothing. vellum
-#                 turns PULP_ENABLE_PULP_VELLUM on; none turns every Vellum
-#                 option off, so nothing is found or fetched and editor-less
-#                 plug-ins build.
+#                 nothing. vellum turns PULP_ENABLE_PULP_VELLUM on, and back on
+#                 whatever none turned off; none turns every integration option
+#                 off, so nothing is found or fetched and editor-less plug-ins
+#                 build.
 #   PULP_VELLUM   pinned (default) | latest | vX.Y.Z, from -D, the environment,
-#                 or a `vellum = "..."` line in the project's pulp.toml, in
-#                 that order. pinned is the pulp.lock release this Pulp was
+#                 or a top-level `vellum = "..."` key in the project's
+#                 pulp.toml, in that order. pinned is the pulp.lock release this Pulp was
 #                 tested with; latest is the newest published non-prerelease
 #                 release with a darwin-arm64 SDK, looked up at most once a day
 #                 per build directory (-DPULP_VELLUM_REFRESH=ON looks again).
@@ -25,13 +25,17 @@
 # Order of precedence
 #   1. A Vellum SDK the developer points at: Vellum_DIR, or a CMAKE_PREFIX_PATH
 #      entry (cache, variable or environment) holding lib/cmake/Vellum. One
-#      warning when its version differs from pulp.lock.
+#      warning when its version differs from pulp.lock; a different major
+#      version stops configure. A prefix-path SDK is forgotten once its entry
+#      is gone.
 #   2. The selected release, already staged under
 #      ~/.local/share/pulp/vellum/<tag> (PULP_VELLUM_SDK_ROOT overrides).
 #   3. The selected release, fetched by tools/scripts/bundle_vellum_sdk.py, the
 #      helper setup.sh uses, into the archive cache ~/.cache/pulp/vellum-sdk
-#      (PULP_VELLUM_SDK_CACHE overrides) and verified against the release's
-#      published SHA256SUMS and, when pinned, pulp.lock's sdk_digest.
+#      (PULP_VELLUM_SDK_CACHE overrides) and verified: pinned against
+#      pulp.lock's sdk_digest and the release's SHA256SUMS; latest and a tag
+#      against an immutable release's SHA256SUMS and GitHub's asset digests.
+#      The helper holds a lock on the staging root while it stages.
 #
 # The prebuilt SDK is darwin-arm64 only. Any other target (Linux, Windows, iOS,
 # x86_64 or universal macOS) without a developer-supplied SDK builds without
