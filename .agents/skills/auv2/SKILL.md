@@ -1782,7 +1782,10 @@ parameters, and expiration through this actual listener.
 
 All three AU v2 classes (effect, instrument, MIDI processor) publish
 `make_runtime_context(WrapperFormat::au_v2, Embedding::plugin)` before
-`define_parameters()`. `host_reported_name` is the in-process host's bundle
+`define_parameters()`. The instrument publishes inside
+`create_au_v2_processor()`, used by its delegating constructor, because the
+`MusicDeviceBase` initializer already calls `descriptor()` for the element
+counts; publishing in the constructor body would be too late. `host_reported_name` is the in-process host's bundle
 identifier from the once-per-process detection (`detected_host_identifier()`),
 and the adapter's host quirks come from `processor_->runtime_context().host`,
 not a fresh `detect_host_info()`. The Cocoa view reads the same context for its

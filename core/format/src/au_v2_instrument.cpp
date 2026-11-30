@@ -59,6 +59,17 @@ UInt32 input_element_count(const Processor* processor) {
         return 0;
     return instrument_input_element_count(processor->descriptor());
 }
+
+// Creates the processor and publishes its runtime context before anything
+// else calls into it: the base-class initializer reads descriptor() for the
+// element counts.
+std::unique_ptr<Processor> create_au_v2_processor(ProcessorFactory factory) {
+    auto processor = factory ? factory() : nullptr;
+    if (processor)
+        processor->set_runtime_context(
+            make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
+    return processor;
+}
 }  // namespace
 
 PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci)
@@ -67,7 +78,7 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci)
 }
 
 PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, ProcessorFactory factory)
-    : PulpAUInstrument(ci, factory ? factory() : nullptr, static_cast<bool>(factory)) {}
+    : PulpAUInstrument(ci, create_au_v2_processor(factory), static_cast<bool>(factory)) {}
 
 PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Processor> processor,
                                    bool has_factory)
@@ -78,10 +89,6 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
         processor_ = std::move(processor);
         render_context_.bind(processor_.get());
         if (processor_) {
-            // Before any call into the processor beyond the bus count the base
-            // class needed.
-            processor_->set_runtime_context(
-                make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
             processor_->set_state_store(&store_);
             processor_->define_parameters(store_);
             request_editor_prewarm(*processor_);

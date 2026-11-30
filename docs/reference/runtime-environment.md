@@ -54,6 +54,8 @@ before any other call into it, so it is already correct in
 | WAM bridge | `wam` | `plugin` | empty |
 | `StandaloneApp` | `standalone` | `standalone_app` | empty |
 | `HeadlessHost` (and so `RenderScenario`, `OfflineRenderHost`, `ValidationHarness`, `.pulpset` replay, in-tree `pulp audio render`) | `none` | `offline_tool` | empty |
+| CLAP scan-time descriptor probe (`clap_entry.hpp`, plug-ins without a static descriptor) | `clap` / `webclap` | `offline_tool` | empty (no host detection) |
+| Swift bridge `pulp_plugin_info()` probe | `none` | `offline_tool` | empty (no host detection) |
 
 A processor nothing published a context for (one a unit test drives directly)
 reads a default context: `WrapperFormat::none`, `Embedding::plugin`, unknown
@@ -63,6 +65,12 @@ A bundle that `pulp audio render --plugin` loads through `PluginSlot` runs its
 own format adapter, so it reports that format with `Embedding::plugin`: the
 renderer cannot reach into another binary's processor.
 
+Hot reload does not pass the context on yet. The reloadable shell is the
+processor the adapter publishes for; the logic processors it loads (the initial
+one and each reload candidate) are separate `Processor` objects, often in
+another image, and read the default context. Read the shell's context and hand
+the logic what it needs until this is wired.
+
 ### Contract
 
 - **Set once.** A second `set_runtime_context()` returns `false`, keeps the
@@ -71,7 +79,12 @@ renderer cannot reach into another binary's processor.
 - **Readable from any thread.** The published context is never modified, the
   returned reference stays valid for the processor's lifetime, and the lookup
   neither locks nor allocates, so reading its fields (strings included) on the
-  audio thread is safe.
+  audio thread is safe. The first 2048 live contexts in one binary sit in a
+  hashed table; beyond that they go to append-only overflow segments that
+  readers walk without locking. A lookup that reaches the overflow scans every
+  overflow slot, and the segments stay allocated until the process exits.
+  Caching the reference in `prepare()` avoids the lookup on the audio thread
+  altogether.
 - **`Processor`'s layout is unchanged.** The context lives in a side table
   keyed by the processor's address, like the editor-resize handlers, so
   plug-ins built against an earlier header keep working.
@@ -102,7 +115,16 @@ format=clap embedding=plugin host.type=REAPER host.version=7.12.0 host_reported_
 ```
 
 It is meant for a run inside a real host, whose own stdout may not be kept.
-Unset, it costs one environment lookup per plug-in instance.
+Unset, it costs one environment lookup per plug-in instance. Its limits:
+
+- Strings are written verbatim, without escaping. A host name containing a
+  quote or a newline makes that line ambiguous; it is a diagnostic, not a
+  format to parse strictly.
+- A file that cannot be opened (a sandboxed AU v3 extension, a read-only
+  path) is skipped silently, so an empty or missing file proves nothing by
+  itself. Check that the host process may write to the path.
+- It records contexts built by `make_runtime_context()`. The WAM bridge and the
+  scan-time probes build theirs directly and do not appear.
 
 ### Editor host kind
 

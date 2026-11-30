@@ -138,29 +138,42 @@ editor_resize_handlers() {
 /// published with release, a published context is never modified, and a slot
 /// is cleared only when its processor is destroyed (or a new one is
 /// constructed at the same address), which no reader of that processor can
-/// observe. Deletion leaves holes, so lookups scan the longest displacement
-/// any insert has used rather than stopping at an empty slot. Writers are rare
-/// (one per processor) and serialize on runtime_context_write_mutex(). When
-/// every slot is taken the context goes to an overflow map, and only lookups
-/// that miss the slots while that map is non-empty take the mutex.
+/// observe.
+///
+/// The first kRuntimeContextSlots contexts live in a hashed table. Deletion
+/// leaves holes, so lookups scan the longest displacement any insert has used
+/// rather than stopping at an empty slot. Beyond that, contexts go to
+/// append-only overflow segments linked through atomic pointers: a segment is
+/// published with release after its first slot is filled and is never freed,
+/// so a reader walks the chain without locking. A lookup that reaches the
+/// overflow costs one pass over every overflow slot, which only processes
+/// holding more than kRuntimeContextSlots live processors in one image pay;
+/// the segments they grew stay allocated until the process exits.
+///
+/// Writers are rare (one publish and one release per processor) and serialize
+/// on runtime_context_write_mutex(). Neither allocation nor deletion happens
+/// under that mutex.
+///
+/// These are inline variables, so two images that share them (a platform that
+/// coalesces weak symbols across images) share one table. Both sizes are
+/// therefore part of the table's layout: never change them.
 struct RuntimeContextSlot {
     std::atomic<const void*> owner{nullptr};
     std::atomic<const RuntimeContext*> context{nullptr};
 };
 inline constexpr std::size_t kRuntimeContextSlots = 2048;
+inline constexpr std::size_t kRuntimeContextSegmentSlots = 1024;
+struct RuntimeContextSegment {
+    RuntimeContextSlot slots[kRuntimeContextSegmentSlots];
+    std::atomic<RuntimeContextSegment*> next{nullptr};
+};
 inline RuntimeContextSlot runtime_context_slots[kRuntimeContextSlots];
 inline std::atomic<std::size_t> runtime_context_max_probe{0};
-inline std::atomic<std::size_t> runtime_context_overflow_count{0};
+inline std::atomic<RuntimeContextSegment*> runtime_context_overflow_head{nullptr};
 
 inline std::mutex& runtime_context_write_mutex() {
     static std::mutex m;
     return m;
-}
-
-inline std::unordered_map<const void*, std::unique_ptr<const RuntimeContext>>&
-runtime_context_overflow() {
-    static std::unordered_map<const void*, std::unique_ptr<const RuntimeContext>> table;
-    return table;
 }
 
 /// What a processor reads when no adapter published a context.
@@ -181,20 +194,43 @@ inline std::size_t runtime_context_home(const void* owner) noexcept {
     return static_cast<std::size_t>(v) & (kRuntimeContextSlots - 1);
 }
 
-inline const RuntimeContext* find_runtime_context(const void* owner) noexcept {
+/// The slot holding @p owner, or null. Lock-free; any thread.
+inline RuntimeContextSlot* find_runtime_context_slot(const void* owner) noexcept {
     const auto home = runtime_context_home(owner);
     const auto probe = runtime_context_max_probe.load(std::memory_order_acquire);
     for (std::size_t i = 0; i <= probe && i < kRuntimeContextSlots; ++i) {
         auto& slot = runtime_context_slots[(home + i) & (kRuntimeContextSlots - 1)];
         if (slot.owner.load(std::memory_order_acquire) == owner)
-            return slot.context.load(std::memory_order_acquire);
+            return &slot;
     }
-    if (runtime_context_overflow_count.load(std::memory_order_acquire) == 0)
-        return nullptr;
+    for (auto* segment = runtime_context_overflow_head.load(std::memory_order_acquire); segment;
+         segment = segment->next.load(std::memory_order_acquire)) {
+        for (auto& slot : segment->slots) {
+            if (slot.owner.load(std::memory_order_acquire) == owner)
+                return &slot;
+        }
+    }
+    return nullptr;
+}
+
+inline const RuntimeContext* find_runtime_context(const void* owner) noexcept {
+    if (auto* slot = find_runtime_context_slot(owner))
+        return slot->context.load(std::memory_order_acquire);
+    return nullptr;
+}
+
+/// How many contexts are published right now. Tests only.
+inline std::size_t runtime_context_published_count_for_test() {
     std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
-    const auto& overflow = runtime_context_overflow();
-    const auto it = overflow.find(owner);
-    return it == overflow.end() ? nullptr : it->second.get();
+    std::size_t count = 0;
+    for (auto& slot : runtime_context_slots)
+        count += slot.owner.load(std::memory_order_relaxed) != nullptr;
+    for (auto* segment = runtime_context_overflow_head.load(std::memory_order_acquire); segment;
+         segment = segment->next.load(std::memory_order_acquire)) {
+        for (auto& slot : segment->slots)
+            count += slot.owner.load(std::memory_order_relaxed) != nullptr;
+    }
+    return count;
 }
 
 inline void report_runtime_context_rewrite(const void* owner) {
@@ -205,60 +241,74 @@ inline void report_runtime_context_rewrite(const void* owner) {
     assert(false && "a processor's RuntimeContext is set once and never rewritten");
 }
 
+inline void fill_runtime_context_slot(RuntimeContextSlot& slot, const void* owner,
+                                      const RuntimeContext* context) noexcept {
+    slot.context.store(context, std::memory_order_relaxed);
+    slot.owner.store(owner, std::memory_order_release);
+}
+
 /// Publish @p context for @p owner. Returns false, keeping the first context,
 /// when @p owner already has one.
 inline bool publish_runtime_context(const void* owner, RuntimeContext context) {
-    {
-        std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
-        const bool exists = [&] {
-            const auto home = runtime_context_home(owner);
-            const auto probe = runtime_context_max_probe.load(std::memory_order_relaxed);
-            for (std::size_t i = 0; i <= probe && i < kRuntimeContextSlots; ++i) {
-                auto& slot = runtime_context_slots[(home + i) & (kRuntimeContextSlots - 1)];
-                if (slot.owner.load(std::memory_order_relaxed) == owner)
-                    return true;
-            }
-            return runtime_context_overflow().count(owner) != 0;
-        }();
-        if (!exists) {
-            auto published = std::make_unique<const RuntimeContext>(std::move(context));
+    // Allocate before taking the lock; on refusal the copy is freed after it.
+    auto published = std::make_unique<const RuntimeContext>(std::move(context));
+    std::unique_ptr<RuntimeContextSegment> spare;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
+            if (find_runtime_context_slot(owner) != nullptr)
+                break;
+
             const auto home = runtime_context_home(owner);
             for (std::size_t i = 0; i < kRuntimeContextSlots; ++i) {
                 auto& slot = runtime_context_slots[(home + i) & (kRuntimeContextSlots - 1)];
                 if (slot.owner.load(std::memory_order_relaxed) != nullptr)
                     continue;
-                slot.context.store(published.release(), std::memory_order_relaxed);
                 if (i > runtime_context_max_probe.load(std::memory_order_relaxed))
                     runtime_context_max_probe.store(i, std::memory_order_release);
-                slot.owner.store(owner, std::memory_order_release);
+                fill_runtime_context_slot(slot, owner, published.release());
                 return true;
             }
-            runtime_context_overflow()[owner] = std::move(published);
-            runtime_context_overflow_count.fetch_add(1, std::memory_order_release);
-            return true;
+
+            std::atomic<RuntimeContextSegment*>* tail = &runtime_context_overflow_head;
+            for (auto* segment = tail->load(std::memory_order_acquire); segment;
+                 segment = tail->load(std::memory_order_acquire)) {
+                for (auto& slot : segment->slots) {
+                    if (slot.owner.load(std::memory_order_relaxed) != nullptr)
+                        continue;
+                    fill_runtime_context_slot(slot, owner, published.release());
+                    return true;
+                }
+                tail = &segment->next;
+            }
+
+            if (spare) {
+                // Fill the first slot before the segment becomes reachable.
+                fill_runtime_context_slot(spare->slots[0], owner, published.release());
+                tail->store(spare.release(), std::memory_order_release);
+                return true;
+            }
         }
+        // Every slot is taken: grow outside the lock, then look again (another
+        // writer may have freed a slot or appended a segment meanwhile).
+        spare = std::make_unique<RuntimeContextSegment>();
     }
     report_runtime_context_rewrite(owner);
     return false;
 }
 
 /// Drop @p owner's context. Called when a processor is destroyed and when a
-/// new one is constructed at a reused address.
+/// new one is constructed at a reused address. The context is freed after the
+/// lock is released.
 inline void release_runtime_context(const void* owner) noexcept {
-    std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
-    const auto home = runtime_context_home(owner);
-    const auto probe = runtime_context_max_probe.load(std::memory_order_relaxed);
-    for (std::size_t i = 0; i <= probe && i < kRuntimeContextSlots; ++i) {
-        auto& slot = runtime_context_slots[(home + i) & (kRuntimeContextSlots - 1)];
-        if (slot.owner.load(std::memory_order_relaxed) != owner)
-            continue;
-        slot.owner.store(nullptr, std::memory_order_release);
-        delete slot.context.exchange(nullptr, std::memory_order_acq_rel);
-        return;
+    std::unique_ptr<const RuntimeContext> doomed;
+    {
+        std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
+        if (auto* slot = find_runtime_context_slot(owner)) {
+            slot->owner.store(nullptr, std::memory_order_release);
+            doomed.reset(slot->context.exchange(nullptr, std::memory_order_acq_rel));
+        }
     }
-    auto& overflow = runtime_context_overflow();
-    if (overflow.erase(owner) != 0)
-        runtime_context_overflow_count.fetch_sub(1, std::memory_order_release);
 }
 
 /// Panic request/state per processor, in a side table for the same layout

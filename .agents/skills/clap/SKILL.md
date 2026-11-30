@@ -1595,7 +1595,10 @@ saved with the full store still load. An empty payload keeps the full store.
 
 `clap_init()` publishes the context before `define_parameters()`, passing
 `clap_host::name` / `clap_host::version` as the host-reported name and version
-(either may be null; a null host is tolerated). A reported name that classifies
+(either may be null; a null host is tolerated). The scan-time descriptor probe in
+`clap_entry.hpp` (plug-ins without a static descriptor) builds a throwaway
+processor; it gets `Embedding::offline_tool` built inline, without host
+detection, so a scan never pays for classifying the process. A reported name that classifies
 (e.g. "Bitwig Studio", "REAPER") wins over the process-name heuristic, and the
 adapter's quirks come from that host. The WebCLAP build of the same adapter
 (`PULP_WCLAP`) reports `WrapperFormat::webclap`. Test:

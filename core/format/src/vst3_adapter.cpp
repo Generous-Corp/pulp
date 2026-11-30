@@ -16,6 +16,7 @@
 #include <pulp/format/detail/vst3_frame_rate.hpp>
 #include <pulp/format/detail/vst3_midi_mapping.hpp>
 #include <pulp/format/detail/vst3_program_list.hpp>
+#include <pulp/format/detail/utf16_to_utf8.hpp>
 #include <pulp/midi/message.hpp>
 #include <pulp/format/max_block_contract.hpp>
 #include <pulp/format/mpe_expression.hpp>
@@ -57,33 +58,7 @@ std::string host_application_name(FUnknown* context) {
     String128 name{};
     if (host_app->getName(name) != kResultOk)
         return {};
-    std::string out;
-    for (std::size_t i = 0; i < 128 && name[i] != 0; ++i) {
-        char32_t cp = static_cast<char16_t>(name[i]);
-        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < 128) {
-            const char32_t low = static_cast<char16_t>(name[i + 1]);
-            if (low >= 0xDC00 && low <= 0xDFFF) {
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
-                ++i;
-            }
-        }
-        if (cp < 0x80) {
-            out += static_cast<char>(cp);
-        } else if (cp < 0x800) {
-            out += static_cast<char>(0xC0 | (cp >> 6));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        } else if (cp < 0x10000) {
-            out += static_cast<char>(0xE0 | (cp >> 12));
-            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        } else {
-            out += static_cast<char>(0xF0 | (cp >> 18));
-            out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        }
-    }
-    return out;
+    return pulp::format::detail::utf16_to_utf8(name, 128);
 }
 
 // Opt-in diagnostics for a host that stalls while instantiating a VST3. The

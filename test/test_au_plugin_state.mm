@@ -5390,3 +5390,53 @@ TEST_CASE("AU v3 adapter resolves the host per instance before the first callbac
     CHECK(pulp::format::host_detection_count_for_test() <= 1);
     pulp::format::reset_host_detection_for_test();
 }
+
+namespace {
+struct AUInstrumentDescriptorSeen {
+    int calls = 0;
+    bool first_call_had_context = false;
+    pulp::format::WrapperFormat first_call_format = pulp::format::WrapperFormat::none;
+};
+AUInstrumentDescriptorSeen g_au_instrument_descriptor_seen;
+
+class AUInstrumentRuntimeContextProbe final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        if (g_au_instrument_descriptor_seen.calls++ == 0) {
+            g_au_instrument_descriptor_seen.first_call_had_context = has_runtime_context();
+            g_au_instrument_descriptor_seen.first_call_format = runtime_context().format;
+        }
+        pulp::format::PluginDescriptor d;
+        d.name = "AUInstrumentRuntimeContextProbe";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = "com.pulp.test.au-instrument-runtime-context";
+        d.category = pulp::format::PluginCategory::Instrument;
+        d.output_buses = {{"Out", 2}};
+        d.accepts_midi = true;
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+};
+
+std::unique_ptr<pulp::format::Processor> make_au_instrument_runtime_context_probe() {
+    return std::make_unique<AUInstrumentRuntimeContextProbe>();
+}
+} // namespace
+
+TEST_CASE("AU v2 instrument publishes the runtime context before its first descriptor() call",
+          "[au][auv2][runtime-context]") {
+    // The base-class initializer asks the processor for its bus layout, so the
+    // context must already be published when descriptor() first runs.
+    ScopedFactoryRegistration registration(make_au_instrument_runtime_context_probe);
+    g_au_instrument_descriptor_seen = {};
+    {
+        pulp::format::au::PulpAUInstrument instrument(nullptr);
+    }
+    REQUIRE(g_au_instrument_descriptor_seen.calls > 0);
+    CHECK(g_au_instrument_descriptor_seen.first_call_had_context);
+    CHECK(g_au_instrument_descriptor_seen.first_call_format == pulp::format::WrapperFormat::au_v2);
+}

@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/format/detail/utf16_to_utf8.hpp>
 #include <pulp/format/headless.hpp>
 #include <pulp/format/host_type.hpp>
 #include <pulp/format/host_version.hpp>
@@ -159,9 +160,12 @@ TEST_CASE("The runtime context is written once; a second write is refused",
 
 TEST_CASE("Each processor reads its own context, past the lock-free slot capacity",
           "[format][runtime-context]") {
-    // More live processors than the slot table holds, so the overflow path
-    // is exercised as well as the slots.
-    const std::size_t count = detail::kRuntimeContextSlots + 16;
+    // More live processors than the hashed table plus one overflow segment
+    // hold, so the slots, the first segment and a second segment all carry
+    // contexts.
+    const std::size_t baseline = detail::runtime_context_published_count_for_test();
+    const std::size_t count =
+        detail::kRuntimeContextSlots + detail::kRuntimeContextSegmentSlots + 16;
     std::vector<std::unique_ptr<PlainProcessor>> processors;
     processors.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -169,13 +173,117 @@ TEST_CASE("Each processor reads its own context, past the lock-free slot capacit
         REQUIRE(processors.back()->set_runtime_context(
             context_for(WrapperFormat::vst3, Embedding::plugin, std::to_string(i))));
     }
-    CHECK(detail::runtime_context_overflow_count.load() > 0);
+    CHECK(detail::runtime_context_published_count_for_test() == baseline + count);
+    auto* first_segment = detail::runtime_context_overflow_head.load();
+    REQUIRE(first_segment != nullptr);
+    CHECK(first_segment->next.load() != nullptr);
     for (std::size_t i = 0; i < count; ++i) {
         INFO(i);
         REQUIRE(processors[i]->runtime_context().host_reported_name == std::to_string(i));
     }
     processors.clear();
-    CHECK(detail::runtime_context_overflow_count.load() == 0);
+    CHECK(detail::runtime_context_published_count_for_test() == baseline);
+}
+
+TEST_CASE("Concurrent publish and release across the slot boundary never disturbs a reader",
+          "[format][runtime-context][rt-safety][stress]") {
+    // Stable processors are published first; reader threads then spin on
+    // their contexts while writer threads repeatedly publish, verify and
+    // release batches large enough that, together, the live count crosses the
+    // hashed-table capacity into the overflow segments every round.
+    constexpr std::size_t kStable = 64;
+    constexpr int kReaders = 4;
+    constexpr int kWriters = 4;
+    constexpr int kRounds = 40;
+    const std::size_t batch = detail::kRuntimeContextSlots / kWriters + 128;
+
+    // Half the stable processors land in the hashed table; the other half are
+    // published while fillers occupy every table slot, so they live in the
+    // overflow segments that the writers keep filling and emptying.
+    std::vector<std::unique_ptr<PlainProcessor>> stable;
+    std::vector<std::unique_ptr<PlainProcessor>> fillers;
+    for (std::size_t i = 0; i < kStable; ++i) {
+        if (i == kStable / 2) {
+            while (detail::runtime_context_published_count_for_test() <
+                   detail::kRuntimeContextSlots) {
+                fillers.push_back(std::make_unique<PlainProcessor>());
+                REQUIRE(fillers.back()->set_runtime_context(
+                    context_for(WrapperFormat::none, Embedding::plugin, "filler")));
+            }
+        }
+        stable.push_back(std::make_unique<PlainProcessor>());
+        REQUIRE(stable.back()->set_runtime_context(
+            context_for(WrapperFormat::clap, Embedding::plugin, "stable-" + std::to_string(i))));
+    }
+    fillers.clear();
+
+    std::atomic<bool> stop{false};
+    std::atomic<std::size_t> reader_mismatches{0};
+    std::atomic<std::size_t> reads{0};
+    std::vector<std::thread> readers;
+    for (int r = 0; r < kReaders; ++r) {
+        readers.emplace_back([&] {
+            std::size_t local = 0;
+            while (!stop.load(std::memory_order_acquire)) {
+                for (std::size_t i = 0; i < kStable; ++i) {
+                    const auto& rt = stable[i]->runtime_context();
+                    if (rt.host_reported_name != "stable-" + std::to_string(i))
+                        reader_mismatches.fetch_add(1);
+                    ++local;
+                }
+            }
+            reads.fetch_add(local);
+        });
+    }
+
+    std::atomic<std::size_t> writer_mismatches{0};
+    std::atomic<std::size_t> crossed_rounds{0};
+    std::atomic<int> published_writers{0};
+    std::atomic<int> released_writers{0};
+    std::vector<std::thread> writers;
+    for (int w = 0; w < kWriters; ++w) {
+        writers.emplace_back([&, w] {
+            for (int round = 0; round < kRounds; ++round) {
+                std::vector<std::unique_ptr<PlainProcessor>> mine;
+                mine.reserve(batch);
+                for (std::size_t i = 0; i < batch; ++i) {
+                    mine.push_back(std::make_unique<PlainProcessor>());
+                    const auto name = std::to_string(w) + ":" + std::to_string(i);
+                    if (!mine.back()->set_runtime_context(
+                            context_for(WrapperFormat::vst3, Embedding::plugin, name)))
+                        writer_mismatches.fetch_add(1);
+                }
+                // Every writer's batch is live at once here.
+                published_writers.fetch_add(1);
+                while (published_writers.load() < (round + 1) * kWriters)
+                    std::this_thread::yield();
+                if (w == 0 && detail::runtime_context_published_count_for_test() >
+                                  detail::kRuntimeContextSlots)
+                    crossed_rounds.fetch_add(1);
+                for (std::size_t i = 0; i < batch; ++i) {
+                    if (mine[i]->runtime_context().host_reported_name !=
+                        std::to_string(w) + ":" + std::to_string(i))
+                        writer_mismatches.fetch_add(1);
+                }
+                mine.clear();
+                released_writers.fetch_add(1);
+                while (released_writers.load() < (round + 1) * kWriters)
+                    std::this_thread::yield();
+            }
+        });
+    }
+    for (auto& t : writers)
+        t.join();
+    stop.store(true, std::memory_order_release);
+    for (auto& t : readers)
+        t.join();
+
+    CHECK(crossed_rounds == static_cast<std::size_t>(kRounds));
+    CHECK(reads > 0);
+    CHECK(reader_mismatches == 0);
+    CHECK(writer_mismatches == 0);
+    for (std::size_t i = 0; i < kStable; ++i)
+        CHECK(stable[i]->runtime_context().host_reported_name == "stable-" + std::to_string(i));
 }
 
 TEST_CASE("The runtime context reads the same from another thread",
@@ -417,4 +525,23 @@ TEST_CASE("PULP_RUNTIME_CONTEXT_LOG records each resolved context", "[format][ru
     CHECK(text.str() == "format=clap embedding=plugin host.type=REAPER host.version=7.12.0 "
                         "host_reported_name=\"REAPER\" host_reported_version=\"7.12\"\n");
     std::filesystem::remove(path);
+}
+
+TEST_CASE("UTF-16 host names convert to UTF-8, lone surrogates to U+FFFD",
+          "[format][runtime-context][vst3]") {
+    const char16_t ascii[] = u"REAPER";
+    CHECK(detail::utf16_to_utf8(ascii, 128) == "REAPER");
+    const char16_t accented[] = u"Ableton Liv\u00e9";
+    CHECK(detail::utf16_to_utf8(accented, 128) == "Ableton Liv\xc3\xa9");
+    const char16_t pair[] = {u'A', 0xD83C, 0xDFB9, 0}; // U+1F3B9 keyboard
+    CHECK(detail::utf16_to_utf8(pair, 128) == "A\xf0\x9f\x8e\xb9");
+    const char16_t lone_high[] = {u'A', 0xD83C, u'B', 0};
+    CHECK(detail::utf16_to_utf8(lone_high, 128) == "A\xef\xbf\xbd"
+                                                   "B");
+    const char16_t lone_low[] = {0xDFB9, u'C', 0};
+    CHECK(detail::utf16_to_utf8(lone_low, 128) == "\xef\xbf\xbd"
+                                                  "C");
+    // A high surrogate in the last unit of the buffer has no partner.
+    const char16_t truncated[] = {u'D', 0xD83C};
+    CHECK(detail::utf16_to_utf8(truncated, 2) == "D\xef\xbf\xbd");
 }

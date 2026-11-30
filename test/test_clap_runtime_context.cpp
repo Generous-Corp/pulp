@@ -26,9 +26,23 @@ struct FirstCallbackSeen {
 };
 FirstCallbackSeen g_seen;
 
+// The first descriptor() call comes from the scan-time probe that builds the
+// plug-in's CLAP descriptor.
+struct ScanSeen {
+    bool called = false;
+    bool had_context = false;
+    RuntimeContext context;
+};
+ScanSeen g_scan_seen;
+
 class ClapRuntimeContextProbe : public Processor {
   public:
     PluginDescriptor descriptor() const override {
+        if (!g_scan_seen.called) {
+            g_scan_seen.called = true;
+            g_scan_seen.had_context = has_runtime_context();
+            g_scan_seen.context = runtime_context();
+        }
         PluginDescriptor d;
         d.name = "ClapRuntimeContextProbe";
         d.manufacturer = "PulpTest";
@@ -94,6 +108,18 @@ PULP_CLAP_PLUGIN(make_probe)
 TEST_CASE("CLAP adapter publishes the runtime context before the first callback",
           "[clap][runtime-context]") {
     REQUIRE(clap_entry.init("test"));
+
+    SECTION("the scan-time descriptor probe is an offline tool") {
+        auto* factory = static_cast<const clap_plugin_factory_t*>(
+            clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+        REQUIRE(factory != nullptr);
+        REQUIRE(factory->get_plugin_descriptor(factory, 0) != nullptr);
+        REQUIRE(g_scan_seen.called);
+        REQUIRE(g_scan_seen.had_context);
+        CHECK(g_scan_seen.context.format == WrapperFormat::clap);
+        CHECK(g_scan_seen.context.embedding == Embedding::offline_tool);
+        CHECK(g_scan_seen.context.host.type == HostType::Unknown);
+    }
 
     SECTION("the host's reported name and version win") {
         g_seen = {};
