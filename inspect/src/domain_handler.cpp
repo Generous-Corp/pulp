@@ -3,7 +3,7 @@
 #include <pulp/inspect/domain_handler.hpp>
 
 #include <pulp/state/param_json.hpp>
-#include <pulp/view/value_channel_json.hpp>
+#include <pulp/dataplane/value_channel_json.hpp>
 #include <pulp/inspect/inspector_overlay.hpp>
 #include <pulp/inspect/state_inspector.hpp>
 #include <pulp/inspect/console_capture.hpp>
@@ -11,11 +11,20 @@
 #include <pulp/inspect/motion_inspector.hpp>
 #include <pulp/inspect/motion_scrubber.hpp>
 #include <pulp/inspect/trace_inspector.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <pulp/vellum_components/view_inspector.hpp>
+#include <vellum/view/view.hpp>
+#include <vellum/render/dirty_tracker.hpp>
+#include <vellum/render/render_pass.hpp>
+#include <vellum/view/live_constant_editor.hpp>
+#else
 #include <pulp/view/inspector.hpp>
 #include <pulp/view/view.hpp>
 #include <pulp/render/dirty_tracker.hpp>
 #include <pulp/render/render_pass.hpp>
 #include <pulp/view/live_constant_editor.hpp>
+#endif
 
 #include <choc/text/choc_JSON.h>
 
@@ -26,7 +35,7 @@
 
 namespace pulp::inspect {
 
-using namespace pulp::view;
+using namespace view;
 
 // ── Config / wiring ─────────────────────────────────────────────────────────
 
@@ -366,8 +375,8 @@ InspectorMessage DomainHandler::handle_state(const InspectorMessage& req) {
         // value_channel_json the scripted-UI bridge's listValueChannels() uses,
         // so the two descriptions of one channel set cannot drift.
         return make_response(
-            req.id,
-            choc::json::toString(view::value_channels_to_value(state_->value_channels()), false));
+            req.id, choc::json::toString(
+                        pulp::dataplane::value_channels_to_value(state_->value_channels()), false));
     }
     if (req.method == methods::kStateSetParameter) {
         try {
@@ -469,7 +478,7 @@ InspectorMessage DomainHandler::handle_audio(const InspectorMessage& req) {
 // is a static singleton, so the inspector reaches it directly.
 
 InspectorMessage DomainHandler::handle_live_constant(const InspectorMessage& req) {
-    auto& registry = pulp::view::LiveConstantRegistry::instance();
+    auto& registry = view::LiveConstantRegistry::instance();
 
     if (req.method == methods::kLiveConstList) {
         auto arr = choc::value::createEmptyArray();

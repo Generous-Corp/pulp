@@ -23,8 +23,14 @@ extern "C" PULP_CONTROL_COMPONENT_MARKER const volatile char
 #include <pulp/inspect/inspector_overlay.hpp>
 #include <pulp/inspect/source_jump.hpp>
 #include <pulp/inspect/tweak_store.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <pulp/vellum_components/view_inspector.hpp>
+#include <vellum/view/view.hpp>
+#else
 #include <pulp/view/inspector.hpp>
 #include <pulp/view/view.hpp>
+#endif
 
 #include <choc/text/choc_JSON.h>
 
@@ -40,7 +46,7 @@ extern "C" PULP_CONTROL_COMPONENT_MARKER const volatile char
 
 namespace pulp::inspect {
 
-using namespace pulp::view;
+using namespace view;
 
 namespace {
 

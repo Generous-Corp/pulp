@@ -412,6 +412,22 @@ retain those fields in the PR/landing evidence.
   fork pull request ignores these variables and runs its darwin-arm64 leg on
   hosted `macos-15` (`--fork-pr-gate-route`), so a fork PR's macOS timing is
   not evidence about the self-hosted gate.
+- A macOS Skia pin and Vellum's gpu-runtime renderer lock move in the SAME
+  PR. At configure, gpu-runtime hashes the archive and `libdawn_combined.a`
+  against its lock and stops with `libdawn_combined.a does not match the
+  lock` on any difference. So a Skia-only move that `audit.py --strict`
+  accepts through `tools/deps/pin_transition.json` still breaks every macOS
+  GPU configure. Move the Skia selectors first in the tree, then run
+  `tools/deps/pulp_lock_update.py --tag <vellum tag>`. It refuses a lock
+  change the Skia pin does not already follow, and once both move, the
+  audit matches directly. A transition entry reads old = Pulp's pinned
+  digest, new = the digest Vellum's lock names. Check its prose against
+  the archive bytes: one entry once called the unpatched archive "the
+  corrected" one. A release tag is no proof of content either. The
+  chrome/m158 universal asset was replaced in place and then restored
+  (see the release's replacement ledger), so compare the
+  `ShaderModuleMTL.mm.o` disassembly, or the published lock's
+  `builder_commit`, before you claim an archive carries a Dawn patch.
 - A Skia milestone name alone does not select a V8 revision. Resolve through Chromium's
   milestone branch, preserve its raw Skia SHA, and separately prove the release's
   validated `built_skia`/`built_dawn` pair equals Pulp's active provider.

@@ -1,6 +1,8 @@
 // domain_handler.hpp — Dispatches inspector protocol requests to data sources
 #pragma once
 
+#include <pulp/inspect/ui_spelling.hpp>
+
 #include <pulp/inspect/agent_context.hpp>
 #include <pulp/inspect/capture_source.hpp>
 #include <pulp/inspect/skp_capture_source.hpp>
@@ -13,8 +15,6 @@
 #include <string>
 #include <utility>
 
-namespace pulp::view { class View; }
-namespace pulp::render { class RenderPassManager; class DirtyTracker; }
 
 namespace pulp::inspect {
 

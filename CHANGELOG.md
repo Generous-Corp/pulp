@@ -9,6 +9,18 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12580"></a>
+## [1.258.0] - 2026-11-30
+
+- release/version bump ([#13149](https://github.com/Generous-Corp/pulp/pull/13149))
+- docs/midi clock workflow 20261130 ([#13152](https://github.com/Generous-Corp/pulp/pull/13152))
+- fix/import asset root ([#13130](https://github.com/Generous-Corp/pulp/pull/13130))
+- release/version bump ([#13147](https://github.com/Generous-Corp/pulp/pull/13147))
+- feature/midi clock chaser 20261130 ([#13144](https://github.com/Generous-Corp/pulp/pull/13144))
+- docs/utility workflows 20261130 ([#13148](https://github.com/Generous-Corp/pulp/pull/13148))
+- feature/c4a cli in tree mode ([#13143](https://github.com/Generous-Corp/pulp/pull/13143))
+- codex/sysex capture final 20261130 ([#13140](https://github.com/Generous-Corp/pulp/pull/13140))
+
 <a id="v12570"></a>
 ## [1.257.0] - 2026-11-30
 
@@ -14143,6 +14155,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.258.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.258.0
 [1.257.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.257.0
 [1.256.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.256.0
 [1.255.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.255.0
