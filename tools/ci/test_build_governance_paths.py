@@ -243,7 +243,7 @@ class BuildGovernancePathTests(unittest.TestCase):
         source = read_source("tools/mcp/mcp_tools.cpp")
         self.assertIn('"tools" / "ci" / "governed-build.sh"', source)
         self.assertIn("exec_with_status(build)", source)
-        self.assertIn("if (result.failed())", source)
+        self.assertIn("classify_command_run(result, \"governed build\", governor)", source)
         self.assertNotRegex(source, r'exec\(\s*"cmake --build')
 
     def test_design_build_keeps_governor_wrapper(self) -> None:

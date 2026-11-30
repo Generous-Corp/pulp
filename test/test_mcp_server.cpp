@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2005,11 +2006,13 @@ TEST_CASE("pulp audio shell-outs say so when no CLI is there to run", "[mcp][too
     const auto compare = handle_request(tool_call(
         "63", "pulp_audio_compare",
         R"JSON({"reference":"/nonexistent/ref.wav","candidate":"/nonexistent/cand.wav"})JSON"));
-    require_contains(compare, "pulp audio compare produced no report");
+    require_contains(compare, "binary-missing");
+    require_contains(compare, R"JSON("isError":true)JSON");
     REQUIRE(compare.find(kCompareRanMarker) == std::string::npos);
     const auto render = handle_request(tool_call(
         "64", "pulp_audio_render", R"({"plugin":"X.clap","duration_ms":100})"));
-    require_contains(render, "pulp audio render did not write a metrics manifest");
+    require_contains(render, "binary-missing");
+    require_contains(render, R"JSON("isError":true)JSON");
     REQUIRE(render.find("pulp audio render: failed to load") == std::string::npos);
 }
 
@@ -3205,9 +3208,10 @@ TEST_CASE("MCP audio probe JSON reports child runs that write no JSON", "[mcp][t
     ScopedCurrentPath cwd(project.path);
     auto response = handle_request(tool_call("55", "pulp_audio_probe_json"));
     require_contains(response, R"JSON("id":55)JSON");
-    require_contains(response, "Error: pulp run did not write audio probe JSON");
+    require_contains(response, "pulp run did not write audio probe JSON");
+    require_contains(response, "missing-artifact");
+    require_contains(response, R"JSON("isError":true)JSON");
     require_contains(response, "probe script ran without output file");
-    REQUIRE(response.find(R"JSON("structuredContent")JSON") == std::string::npos);
 #endif
 }
 
@@ -3773,4 +3777,122 @@ TEST_CASE("pulp_audio_render validates its latency arguments before shelling out
                        "latency_tolerance":0,"latency_expect":512})");
     require_contains(ok, R"JSON("jsonrpc":"2.0")JSON");
     require_contains(ok, "pulp audio render: failed to load 'X.clap'");
+}
+
+namespace {
+
+// A Pulp project root with no build tree, so every source-built binary the
+// tools look for is absent.
+std::filesystem::path make_unbuilt_project(const std::filesystem::path& dir) {
+    std::filesystem::create_directories(dir / "core");
+    std::ofstream(dir / "CMakeLists.txt") << "project(FakePulp VERSION 1.2.3)\n";
+    return dir;
+}
+
+// Stage an executable shell script at `path`.
+void write_script(const std::filesystem::path& path, const std::string& body) {
+    std::filesystem::create_directories(path.parent_path());
+    {
+        std::ofstream script(path);
+        script << "#!/bin/sh\n" << body;
+    }
+    std::filesystem::permissions(path,
+                                 std::filesystem::perms::owner_exec |
+                                     std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::add);
+}
+
+} // namespace
+
+TEST_CASE("pulp_screenshot without a bundle refuses a missing pulp-screenshot",
+          "[mcp][tools][shell]") {
+    TempDir scratch;
+    const auto project = make_unbuilt_project(scratch.path / "Project");
+    // A configured build dir elsewhere must not stand in for this project's.
+    ScopedEnvVar build_dir("PULP_BUILD_DIR", "");
+    ScopedCurrentPath cwd(project);
+
+    const auto response =
+        handle_request(tool_call("120", "pulp_screenshot", R"JSON({"demo":true})JSON"));
+    require_contains(response, R"JSON("isError":true)JSON");
+    require_contains(response, R"JSON("code":"binary-missing")JSON");
+    require_contains(response, "pulp-screenshot");
+    require_contains(response, "vellum-app-host");
+    REQUIRE(response.find(R"JSON("type":"image")JSON") == std::string::npos);
+}
+
+TEST_CASE("pulp_screenshot without a bundle surfaces a failing run's stderr and status",
+          "[mcp][tools][shell]") {
+#if defined(_WIN32)
+    SKIP("POSIX fake script assertions are only used on non-Windows");
+#else
+    TempDir scratch;
+    const auto project = make_unbuilt_project(scratch.path / "Project");
+    const auto binary = project / "build" / "tools" / "screenshot" / "pulp-screenshot";
+    ScopedEnvVar build_dir("PULP_BUILD_DIR", "");
+    ScopedCurrentPath cwd(project);
+
+    write_script(binary, "printf 'renderer refused the demo\\n' >&2\nexit 3\n");
+    const auto failed =
+        handle_request(tool_call("121", "pulp_screenshot", R"JSON({"demo":true})JSON"));
+    require_contains(failed, R"JSON("isError":true)JSON");
+    require_contains(failed, R"JSON("code":"command-failed")JSON");
+    require_contains(failed, R"JSON("exit_code":3)JSON");
+    require_contains(failed, "renderer refused the demo");
+    REQUIRE(failed.find(R"JSON("type":"image")JSON") == std::string::npos);
+
+    write_script(binary, "exit 0\n");
+    const auto silent =
+        handle_request(tool_call("122", "pulp_screenshot", R"JSON({"demo":true})JSON"));
+    require_contains(silent, R"JSON("isError":true)JSON");
+    require_contains(silent, R"JSON("code":"empty-output")JSON");
+    REQUIRE(silent.find(R"JSON("type":"image")JSON") == std::string::npos);
+
+    // Positive control: the same staging with a working binary yields the image.
+    write_script(binary, "printf 'iVBORfakeScreenshot\\n'\n");
+    const auto ok = handle_request(tool_call("123", "pulp_screenshot", R"JSON({"demo":true})JSON"));
+    REQUIRE(ok.find(R"JSON("isError":true)JSON") == std::string::npos);
+    require_contains(ok, R"JSON("data":"iVBORfakeScreenshot")JSON");
+#endif
+}
+
+TEST_CASE("MCP CLI-backed tools return typed errors for a missing or failing CLI",
+          "[mcp][tools][shell]") {
+#if defined(_WIN32)
+    SKIP("POSIX fake script assertions are only used on non-Windows");
+#else
+    TempDir scratch;
+    const auto project = make_unbuilt_project(scratch.path / "Project");
+    ScopedEnvVar build_dir("PULP_BUILD_DIR", "");
+    ScopedCurrentPath cwd(project);
+
+    for (const auto& [id, tool, args] :
+         std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"130", "pulp_validate", "{}"},
+             {"131", "pulp_kit_validate", R"JSON({"path":"kit"})JSON"},
+             {"132", "pulp_content_list", "{}"},
+             {"133", "pulp_docs_search", R"JSON({"query":"gain"})JSON"},
+             {"134", "pulp_audio_probe_json", "{}"}}) {
+        INFO(tool);
+        const auto response = handle_request(tool_call(id, tool, args));
+        require_contains(response, R"JSON("isError":true)JSON");
+        require_contains(response, R"JSON("code":"binary-missing")JSON");
+    }
+
+    write_script(project / "build" / "tools" / "cli" / "pulp",
+                 "printf 'validation report: 2 failures\\n'\n"
+                 "printf 'auval not found\\n' >&2\nexit 1\n");
+    const auto validate = handle_request(tool_call("135", "pulp_validate"));
+    require_contains(validate, R"JSON("isError":true)JSON");
+    require_contains(validate, R"JSON("code":"command-failed")JSON");
+    require_contains(validate, R"JSON("exit_code":1)JSON");
+    require_contains(validate, "validation report: 2 failures");
+    require_contains(validate, "auval not found");
+
+    write_script(project / "build" / "tools" / "cli" / "pulp", "printf '{\"ok\":true}'\n");
+    const auto passing = handle_request(tool_call("136", "pulp_validate"));
+    REQUIRE(passing.find(R"JSON("isError":true)JSON") == std::string::npos);
+    require_contains(passing, R"JSON(\"ok\":true)JSON");
+#endif
 }

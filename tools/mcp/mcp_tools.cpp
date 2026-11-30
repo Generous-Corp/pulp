@@ -1,6 +1,7 @@
 // mcp_tools.cpp — Project build, test, status, and validation MCP handlers.
 
 #include "mcp_tools.hpp"
+#include "mcp_command.hpp"
 #include "mcp_json.hpp"
 #include "mcp_shell.hpp"
 #include "mcp_tools_internal.hpp"
@@ -37,11 +38,9 @@ std::string handle_build(const std::string& /*params_json*/) {
     if (!fs::exists(build_dir / "CMakeCache.txt")) {
         const auto configure = exec_with_status("cmake -B " + shell_quote(build_dir.string()) +
                                                 " -S " + shell_quote(root.string()) + " 2>&1");
+        if (auto failure = classify_command_run(configure, "cmake configure", {}))
+            return command_error_result(*failure);
         output += configure.output;
-        if (configure.failed()) {
-            output += "\n[configure exit status: " + std::to_string(configure.status) + "]\n";
-            return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
-        }
     }
 
     // MCP invokes the same governor as shell and CLI build entry points. Keep
@@ -53,8 +52,9 @@ std::string handle_build(const std::string& /*params_json*/) {
                        shell_quote(build_dir.string()) + " 2>&1";
     const auto result = exec_with_status(build);
     output += result.output;
-    if (result.failed()) {
-        output += "\n[governed build exit status: " + std::to_string(result.status) + "]\n";
+    if (auto failure = classify_command_run(result, "governed build", governor)) {
+        failure->output = output;
+        return command_error_result(*failure);
     }
 
     return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
@@ -73,8 +73,7 @@ std::string handle_test(const std::string& params_json) {
     if (!filter.empty())
         cmd += " -R " + shell_quote(filter);
 
-    auto output = exec(cmd + " 2>&1");
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_path_text_tool(cmd + " 2>&1", "ctest");
 }
 
 std::string handle_status(const std::string& /*params_json*/) {
@@ -131,8 +130,7 @@ std::string handle_validate(const std::string& params_json) {
     }
     cmd += " 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_minos(const std::string& params_json) {
@@ -148,8 +146,7 @@ std::string handle_minos(const std::string& params_json) {
     // and this MCP tool all share one path down to measure_min_os.py.
     std::string cmd = shell_quote(resolve_cli_binary(root).string()) + " minos measure " +
                       shell_quote(binary) + " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 namespace {
