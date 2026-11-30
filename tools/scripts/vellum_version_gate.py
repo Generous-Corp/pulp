@@ -60,14 +60,18 @@ def pinned(root: Path) -> str:
 
 
 def patterns(tag: str) -> list[re.Pattern[str]]:
+    """A line names the pin only when it also names Vellum.
+
+    Other dependencies share version numbers (Yoga v3.2.1, SheenBidi v3.0.0),
+    so the tag or bare version alone is not a finding. A Vellum release URL
+    contains "vellum", so it still counts.
+    """
     version = re.escape(tag.removeprefix("v"))
-    near = r"[^\n]{0,60}"
+    token = rf"(?<![0-9A-Za-z.])v?{version}(?![0-9])"
+    near = r"[^\n]*"
     return [
-        # The tag itself, as written in a release URL, a git ref or prose.
-        re.compile(rf"(?<![0-9A-Za-z.]){re.escape(tag)}(?![0-9])"),
-        # The bare version on a line that names Vellum.
-        re.compile(rf"(?i)vellum{near}(?<![0-9.]){version}(?![0-9])"),
-        re.compile(rf"(?i)(?<![0-9.]){version}(?![0-9]){near}vellum"),
+        re.compile(rf"(?i)vellum{near}{token}"),
+        re.compile(rf"(?i){token}{near}vellum"),
     ]
 
 

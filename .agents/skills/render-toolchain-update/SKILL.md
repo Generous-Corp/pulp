@@ -688,7 +688,24 @@ when it is consumed. Gotchas:
 - A pinned fetch downloads `SHA256SUMS` by URL, not through the GitHub API, and
   needs it to agree with `vellum.sdk_digest`; a release that re-publishes its SDK
   archive is refused until the lock moves. `latest` spends one API call, at most
-  once a day per build directory (`_PULP_VELLUM_LATEST_TAG` in the cache).
+  once a day per build directory (`_PULP_VELLUM_LATEST_TAG` and
+  `_PULP_VELLUM_LATEST_AT` in the cache). Only a real lookup moves
+  `_PULP_VELLUM_LATEST_AT`; re-fetching a remembered tag must not, or the answer
+  never expires. `-DPULP_VELLUM_REFRESH=ON` forces a lookup and turns itself off.
+- `read_release` refuses a release that is not `immutable` or whose assets lack
+  GitHub's `sha256:` digest, and cross-checks that digest against SHA256SUMS. A
+  test fake must publish both, as real releases do; the updater's fake in
+  `tools/deps/test_pulp_lock_update.py` and the resolver's in
+  `tools/scripts/test_vellum_resolve.py` do.
+- Only the integration options request an SDK (the list is
+  `_PULP_VELLUM_REQUEST_OPTIONS`). A sub-option such as
+  `PULP_ENABLE_PULP_VELLUM_SCRIPTED` defaults ON and is cache-sticky; matching a
+  `PULP_ENABLE_PULP_VELLUM*` pattern made `-DPULP_ENABLE_PULP_VELLUM=OFF` still
+  fetch. A new integration option goes in that list.
+- Staging is serialised by a `flock` the helper takes on the staging root, so
+  `setup.sh` and configure share it. The selftest's transport is swapped with
+  `PULP_VELLUM_TEST_FETCHER` (a Python file defining `Fetcher`); there is no
+  command override, so the verifier always runs.
 - Configure records the SDK it chose in `_PULP_VELLUM_RESOLVED_DIR` and treats a
   `Vellum_DIR` equal to it as its own. Without that, find_package's cached
   `Vellum_DIR` would read as a developer override on the next configure and pin

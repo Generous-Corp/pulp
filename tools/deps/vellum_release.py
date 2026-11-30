@@ -8,6 +8,11 @@ asset only if its bytes match the published digest. pulp.lock's updater and the
 configure-time SDK fetch (tools/scripts/bundle_vellum_sdk.py) both use it, so a
 release is judged the same way wherever it is consumed.
 
+These are integrity checks: an asset must match the release's own SHA256SUMS
+and the digest GitHub records for it, and the release must be immutable. They
+do not prove who published the release; a pinned release is anchored by the
+digest pulp.lock records.
+
 Tests replace Fetcher with a fake; nothing here writes outside the destination
 the caller names.
 """
@@ -103,8 +108,12 @@ class Fetcher:
         raise Refusal(f"cannot download {url}: {last}")
 
 
-def latest_tag(fetcher: Fetcher) -> str:
-    """Highest semver among published, non-prerelease releases (not the newest by date)."""
+def latest_tag(fetcher: Fetcher, platform: str = PLATFORM) -> str:
+    """Highest semver among published, non-prerelease releases (not the newest by date).
+
+    A release without an SDK asset for <platform> is skipped, so a release that
+    ships only other platforms (or nothing) is never chosen.
+    """
     best: tuple[tuple[int, int, int], str] | None = None
     for page in range(1, MAX_RELEASE_PAGES + 1):
         releases = fetcher.api(f"repos/{REPOSITORY}/releases?per_page=100&page={page}")
@@ -116,11 +125,14 @@ def latest_tag(fetcher: Fetcher) -> str:
             name = release.get("tag_name", "")
             if release.get("draft") or release.get("prerelease") or not TAG.fullmatch(name):
                 continue
+            names = {a.get("name") for a in release.get("assets", []) if isinstance(a, dict)}
+            if sdk_asset_name(name, platform) not in names:
+                continue
             key = semver(name)
             if best is None or key > best[0]:
                 best = (key, name)
     if best is None:
-        raise Refusal("no published, non-prerelease Vellum release found")
+        raise Refusal(f"no published, non-prerelease Vellum release with a {platform} SDK found")
     return best[1]
 
 
@@ -178,9 +190,12 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
                  need_gpu: bool = True) -> Release:
     """Read a release and its published checksums; downloads only the checksum files.
 
-    SHA256SUMS must list the SDK archive. The gpu-runtime archive's digest comes
-    from SHA256SUMS, from the vellum-gpu-runtime.sha256 sidecar, or both, and the
-    two must agree. Every asset must be served from the release's own download URL.
+    The release must be immutable. SHA256SUMS must list the SDK archive. The
+    gpu-runtime archive's digest comes from SHA256SUMS, from the
+    vellum-gpu-runtime.sha256 sidecar, or both, and the two must agree. Every
+    asset used must be served from the release's own download URL and carry the
+    sha256 digest GitHub records for it; the checksum files must hash to theirs,
+    and each archive's must equal the checksum the release publishes.
     """
     semver(tag)
     release = fetcher.api(f"repos/{REPOSITORY}/releases/tags/{tag}")
@@ -188,6 +203,8 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         raise Refusal(f"release for {tag} not found")
     if release.get("draft") or release.get("prerelease"):
         raise Refusal(f"{tag} is a draft or prerelease")
+    if release.get("immutable") is not True:
+        raise Refusal(f"release {tag} is not immutable, so its assets could be replaced")
     assets = {a["name"]: a for a in release.get("assets", []) if isinstance(a, dict) and "name" in a}
     sdk_name, gpu_name = sdk_asset_name(tag, platform), gpu_asset_name(tag, platform)
     needed = ["SHA256SUMS", sdk_name] + ([gpu_name] if need_gpu else [])
@@ -200,12 +217,21 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         if asset is not None and asset.get("browser_download_url") != canonical + name:
             raise Refusal(f"{name} is not served from {canonical}")
 
+    def recorded(name: str) -> str:
+        """The sha256 GitHub records for an asset; every asset used must have one."""
+        value = assets[name].get("digest")
+        if not isinstance(value, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
+            raise Refusal(f"release {tag} records no sha256 digest for {name}")
+        return value.removeprefix("sha256:")
+
     def text_of(name: str) -> str:
         destination = workdir / name
         fetcher.download(canonical + name, destination)
         size = assets[name].get("size")
         if isinstance(size, int) and destination.stat().st_size != size:
             raise Refusal(f"{name} is {destination.stat().st_size} bytes, the release says {size}")
+        if file_digest(destination) != recorded(name):
+            raise Refusal(f"{name} does not match the digest GitHub records for it")
         return destination.read_text(encoding="utf-8")
 
     sums = parse_sums(text_of("SHA256SUMS"))
@@ -223,4 +249,7 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         digests[gpu_name] = next(iter(expected_gpu))
     elif need_gpu:
         raise Refusal(f"neither SHA256SUMS nor {GPU_SIDECAR} lists {gpu_name}")
+    for name, digest in digests.items():
+        if name in assets and recorded(name) != digest:
+            raise Refusal(f"{name}: SHA256SUMS says {digest}, GitHub records {recorded(name)}")
     return Release(tag, assets, digests)

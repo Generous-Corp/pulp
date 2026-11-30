@@ -3,10 +3,10 @@
 
 Each case configures a small LANGUAGES NONE project that includes
 tools/cmake/PulpVellumResolve.cmake and then calls find_package(Vellum). The
-fetch command is the real tools/scripts/bundle_vellum_sdk.py, run through this
-file with its network layer (vellum_release.Fetcher) replaced by a fake that
-serves releases from a fixture directory, logs every request, and goes offline
-on demand. Verification, staging and the CMake precedence rules are the real
+fetch is the real tools/scripts/bundle_vellum_sdk.py, with only its transport
+replaced (PULP_VELLUM_TEST_FETCHER names this file, whose Fetcher serves
+releases from a fixture directory, logs every request, and goes offline on
+demand). Verification, staging and the CMake precedence rules are the real
 code.
 """
 
@@ -49,43 +49,48 @@ CANONICAL = "https://github.com/Generous-Corp/vellum/releases/download/"
 
 
 # ---------------------------------------------------------------------------
-# The fake network, used when this file runs as the fetch command.
+# The fake network. bundle_vellum_sdk.py loads this file as its transport when
+# PULP_VELLUM_TEST_FETCHER names it; every digest check still runs.
 # ---------------------------------------------------------------------------
 
-def run_as_helper(fixture: Path, argv: list[str]) -> int:
-    import bundle_vellum_sdk
-    import vellum_release
+import vellum_release  # noqa: E402
 
-    class FakeFetcher(vellum_release.Fetcher):
-        def _log(self, what: str) -> None:
-            with (fixture / "calls.log").open("a", encoding="utf-8") as log:
-                log.write(what + "\n")
-            if (fixture / "OFFLINE").exists():
-                raise vellum_release.Refusal(f"cannot reach {what}: network is unreachable")
 
-        def api(self, path: str):
-            self._log(f"api {path}")
-            if path.startswith(f"repos/{vellum_release.REPOSITORY}/releases?"):
-                page = int(path.rsplit("page=", 1)[1])
-                return json.loads((fixture / "releases.json").read_text(encoding="utf-8")) if page == 1 else []
-            tag = path.rsplit("/", 1)[1]
-            release = fixture / "releases" / tag / "release.json"
-            if not release.is_file():
-                raise vellum_release.Refusal(f"cannot read {path}: HTTP Error 404")
-            return json.loads(release.read_text(encoding="utf-8"))
+class Fetcher(vellum_release.Fetcher):
+    """Serves releases from PULP_VELLUM_TEST_FIXTURE, logs requests, goes offline on demand."""
 
-        def download(self, url: str, destination: Path) -> None:
-            self._log(f"download {url}")
-            tag, name = url.removeprefix(CANONICAL).split("/", 1)
-            source = fixture / "releases" / tag / name
-            if not source.is_file():
-                raise vellum_release.Refusal(f"cannot download {url}: HTTP Error 404")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
+    def __init__(self) -> None:
+        super().__init__()
+        self.fixture = Path(os.environ["PULP_VELLUM_TEST_FIXTURE"])
 
-    vellum_release.Fetcher = FakeFetcher  # type: ignore[misc]
-    sys.argv = ["bundle_vellum_sdk.py", *argv]
-    return bundle_vellum_sdk.main()
+    def _log(self, what: str) -> None:
+        with (self.fixture / "calls.log").open("a", encoding="utf-8") as log:
+            log.write(what + "\n")
+        if (self.fixture / "OFFLINE").exists():
+            raise vellum_release.Refusal(f"cannot reach {what}: network is unreachable")
+
+    def api(self, path: str):
+        self._log(f"api {path}")
+        if path.startswith(f"repos/{vellum_release.REPOSITORY}/releases?"):
+            page = int(path.rsplit("page=", 1)[1])
+            return json.loads((self.fixture / "releases.json").read_text(encoding="utf-8")) if page == 1 else []
+        tag = path.rsplit("/", 1)[1]
+        release = self.fixture / "releases" / tag / "release.json"
+        if not release.is_file():
+            raise vellum_release.Refusal(f"cannot read {path}: HTTP Error 404")
+        return json.loads(release.read_text(encoding="utf-8"))
+
+    def download(self, url: str, destination: Path) -> None:
+        self._log(f"download {url}")
+        tag, name = url.removeprefix(CANONICAL).split("/", 1)
+        source = self.fixture / "releases" / tag / name
+        if not source.is_file():
+            raise vellum_release.Refusal(f"cannot download {url}: HTTP Error 404")
+        if (self.fixture / "SLOW").exists():
+            import time
+            time.sleep(1.5)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +118,8 @@ def sdk_archive(tag: str) -> bytes:
 
 
 def publish(fixture: Path, tag: str, *, prerelease: bool = False, draft: bool = False,
-            corrupt_sums: bool = False) -> str:
+            corrupt_sums: bool = False, immutable: bool = True, sdk_asset: bool = True,
+            github_digest: str | None = None) -> str:
     """Publish a fake release and return its SDK archive digest."""
     version = tag.removeprefix("v")
     directory = fixture / "releases" / tag
@@ -122,16 +128,24 @@ def publish(fixture: Path, tag: str, *, prerelease: bool = False, draft: bool = 
     data = sdk_archive(tag)
     (directory / sdk_name).write_bytes(data)
     digest = hashlib.sha256(data).hexdigest()
+    # corrupt_sums: the release metadata is consistent (SHA256SUMS and GitHub's
+    # digest agree) but the archive bytes are not what they describe.
     listed = "0" * 64 if corrupt_sums else digest
     (directory / "SHA256SUMS").write_text(f"{listed}  {sdk_name}\n", encoding="utf-8")
+    recorded = {"SHA256SUMS": hashlib.sha256((directory / "SHA256SUMS").read_bytes()).hexdigest(),
+                sdk_name: github_digest or listed}
+    names = ["SHA256SUMS"] + ([sdk_name] if sdk_asset else [])
     assets = [{"name": name, "size": (directory / name).stat().st_size,
+               "digest": "sha256:" + recorded[name],
                "browser_download_url": f"{CANONICAL}{tag}/{name}"}
-              for name in ("SHA256SUMS", sdk_name)]
-    release = {"tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": assets}
+              for name in names]
+    release = {"tag_name": tag, "draft": draft, "prerelease": prerelease, "immutable": immutable,
+               "assets": assets}
     (directory / "release.json").write_text(json.dumps(release), encoding="utf-8")
     listing_path = fixture / "releases.json"
     listing = json.loads(listing_path.read_text(encoding="utf-8")) if listing_path.exists() else []
-    listing.append({"tag_name": tag, "draft": draft, "prerelease": prerelease})
+    listing.append({"tag_name": tag, "draft": draft, "prerelease": prerelease,
+                    "assets": [{"name": name} for name in names]})
     listing_path.write_text(json.dumps(listing), encoding="utf-8")
     return digest
 
@@ -158,7 +172,9 @@ class Result:
         return lines[-1].split("FIXTURE ", 1)[1] if lines else ""
 
 
-class VellumResolveTests(unittest.TestCase):
+class ResolveCase(unittest.TestCase):
+    """The fixture: a release server, a lock, a project and a staging root."""
+
     def setUp(self) -> None:
         for path in (RESOLVER, LOCK_READER, HELPER, RELEASE):
             self.assertTrue(path.is_file(), path)
@@ -202,12 +218,13 @@ class VellumResolveTests(unittest.TestCase):
         before = len(self.calls())
         environment = {k: v for k, v in os.environ.items()
                        if k not in ("PULP_UI", "PULP_VELLUM", "CMAKE_PREFIX_PATH", "Vellum_DIR")}
-        environment.update(PULP_VELLUM_SDK_ROOT=str(self.sdk_root), PULP_VELLUM_SDK_CACHE=str(self.cache))
+        environment.update(PULP_VELLUM_SDK_ROOT=str(self.sdk_root), PULP_VELLUM_SDK_CACHE=str(self.cache),
+                           PULP_VELLUM_TEST_FETCHER=str(Path(__file__).resolve()),
+                           PULP_VELLUM_TEST_FIXTURE=str(self.fixture))
         environment.update(env or {})
-        fetch = f"{sys.executable};{Path(__file__).resolve()};--as-helper;{self.fixture}"
         proc = subprocess.run(
             [CMAKE, "-S", str(self.project), "-B", str(build),
-             f"-DPULP_VELLUM_LOCK_FILE={self.lock}", f"-DPULP_VELLUM_FETCH_COMMAND={fetch}", *args],
+             f"-DPULP_VELLUM_LOCK_FILE={self.lock}", f"-DPython3_EXECUTABLE={sys.executable}", *args],
             capture_output=True, text=True, encoding="utf-8", env=environment, timeout=300)
         return Result(proc, self.calls()[before:])
 
@@ -219,6 +236,17 @@ class VellumResolveTests(unittest.TestCase):
         for fragment in fragments:
             self.assertIn(fragment, result.output)
 
+    def user_sdk(self, version: str) -> Path:
+        prefix = self.base / f"user-sdk-{version}"
+        with tarfile.open(fileobj=io.BytesIO(sdk_archive(f"v{version}")), mode="r:gz") as tar:
+            if sys.version_info >= (3, 12):
+                tar.extractall(prefix, filter="data")
+            else:
+                tar.extractall(prefix)
+        return prefix / "sdk"
+
+
+class VellumResolveTests(ResolveCase):
     # -- default -------------------------------------------------------------
 
     def test_nothing_requested_resolves_nothing(self) -> None:
@@ -356,32 +384,23 @@ class VellumResolveTests(unittest.TestCase):
 
     # -- a developer-supplied SDK --------------------------------------------
 
-    def user_sdk(self, version: str) -> Path:
-        prefix = self.base / f"user-sdk-{version}"
-        with tarfile.open(fileobj=io.BytesIO(sdk_archive(f"v{version}")), mode="r:gz") as tar:
-            if sys.version_info >= (3, 12):
-                tar.extractall(prefix, filter="data")
-            else:
-                tar.extractall(prefix)
-        return prefix / "sdk"
-
     def test_user_vellum_dir_wins_and_warns_on_version(self) -> None:
-        sdk = self.user_sdk("9.9.9")
+        sdk = self.user_sdk("1.9.9")
         result = self.configure("-DPULP_UI=vellum", f"-DVellum_DIR={sdk}/lib/cmake/Vellum")
         self.assertConfigured(result)
-        self.assertIn("vellum=v9.9.9", result.fixture_line())
+        self.assertIn("vellum=v1.9.9", result.fixture_line())
         self.assertEqual(result.calls, [])
-        self.assertIn("version '9.9.9'", result.output)
+        self.assertIn("version '1.9.9'", result.output)
         self.assertIn(f"tested with Vellum {PINNED}", result.output)
 
     @needs_darwin_arm64
     def test_user_prefix_path_wins_over_an_earlier_resolution(self) -> None:
         build = self.base / "user-build"
         self.assertConfigured(self.configure("-DPULP_UI=vellum", build=build))
-        sdk = self.user_sdk("9.9.9")
+        sdk = self.user_sdk("1.9.9")
         result = self.configure(f"-DCMAKE_PREFIX_PATH={sdk}", build=build)
         self.assertConfigured(result)
-        self.assertIn("vellum=v9.9.9", result.fixture_line())
+        self.assertIn("vellum=v1.9.9", result.fixture_line())
 
     def test_user_sdk_at_the_pinned_version_does_not_warn(self) -> None:
         sdk = self.user_sdk("1.0.0")
@@ -451,6 +470,145 @@ class VellumResolveTests(unittest.TestCase):
         self.assertEqual(result.calls, [])
 
 
+class ReviewFindingTests(ResolveCase):
+    """Cases for the supply-chain review's findings; shares the fixture above."""
+
+    def read_cache(self, build: Path) -> dict[str, str]:
+        values = {}
+        for line in (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith(("#", "//")) and "=" in line and ":" in line.split("=", 1)[0]:
+                key, value = line.split("=", 1)
+                values[key.split(":", 1)[0]] = value
+        return values
+
+    def environment(self) -> dict[str, str]:
+        environment = {k: v for k, v in os.environ.items()
+                       if k not in ("PULP_UI", "PULP_VELLUM", "CMAKE_PREFIX_PATH", "Vellum_DIR")}
+        environment.update(PULP_VELLUM_SDK_ROOT=str(self.sdk_root), PULP_VELLUM_SDK_CACHE=str(self.cache),
+                           PULP_VELLUM_TEST_FETCHER=str(Path(__file__).resolve()),
+                           PULP_VELLUM_TEST_FIXTURE=str(self.fixture))
+        return environment
+
+    def test_review_scripted_suboption_alone_requests_nothing(self) -> None:
+        (self.fixture / "OFFLINE").touch()
+        result = self.configure("-DPULP_ENABLE_PULP_VELLUM=OFF", "-DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON")
+        self.assertConfigured(result)
+        self.assertEqual(result.fixture_line(), "vellum=none")
+        self.assertEqual(result.calls, [])
+
+    @needs_darwin_arm64
+    def test_review_ui_none_round_trip_restores_the_options(self) -> None:
+        build = self.base / "round-trip"
+        options = ("-DPULP_ENABLE_PULP_VELLUM_AUDIO=ON", "-DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON",
+                   "-DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON")
+        self.assertConfigured(self.configure("-DPULP_UI=vellum", *options, build=build))
+        self.assertConfigured(self.configure("-DPULP_UI=none", build=build))
+        off = self.read_cache(build)
+        for option in ("PULP_ENABLE_PULP_VELLUM", "PULP_ENABLE_PULP_VELLUM_AUDIO",
+                       "PULP_ENABLE_PULP_VELLUM_COMPONENTS"):
+            self.assertEqual(off[option], "OFF", option)
+        self.assertConfigured(self.configure("-DPULP_UI=vellum", build=build))
+        on = self.read_cache(build)
+        for option in ("PULP_ENABLE_PULP_VELLUM", "PULP_ENABLE_PULP_VELLUM_AUDIO",
+                       "PULP_ENABLE_PULP_VELLUM_COMPONENTS", "PULP_ENABLE_PULP_VELLUM_SCRIPTED"):
+            self.assertEqual(on[option], "ON", option)
+
+    @needs_darwin_arm64
+    def test_review_mutable_release_is_refused(self) -> None:
+        publish(self.fixture, "v1.0.7", immutable=False)
+        result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=v1.0.7")
+        self.assertRefused(result, "not immutable")
+        self.assertFalse((self.sdk_root / "v1.0.7").exists())
+
+    @needs_darwin_arm64
+    def test_review_github_digest_must_match_sha256sums(self) -> None:
+        publish(self.fixture, "v1.0.8", github_digest="f" * 64)
+        result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=v1.0.8")
+        self.assertRefused(result, "SHA256SUMS says")
+        self.assertFalse((self.sdk_root / "v1.0.8").exists())
+
+    @needs_darwin_arm64
+    def test_review_fetch_command_cannot_be_overridden(self) -> None:
+        result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM_FETCH_COMMAND=false")
+        self.assertConfigured(result)
+        self.assertIn(f"vellum={PINNED}", result.fixture_line())
+        self.assertTrue(any(call.startswith("download") for call in result.calls))
+
+    @needs_darwin_arm64
+    def test_review_concurrent_configures_stage_once(self) -> None:
+        (self.fixture / "SLOW").touch()
+        procs = [subprocess.Popen(
+            [CMAKE, "-S", str(self.project), "-B", str(self.base / f"parallel{n}"),
+             f"-DPULP_VELLUM_LOCK_FILE={self.lock}", f"-DPython3_EXECUTABLE={sys.executable}",
+             "-DPULP_UI=vellum"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+            env=self.environment()) for n in range(2)]
+        outputs = [proc.communicate(timeout=300)[0] for proc in procs]
+        for proc, output in zip(procs, outputs):
+            self.assertEqual(proc.returncode, 0, output)
+        archive = f"download {CANONICAL}{PINNED}/vellum-sdk-1.0.0-darwin-arm64.tar.gz"
+        self.assertEqual(self.calls().count(archive), 1, self.calls())
+
+    @needs_darwin_arm64
+    def test_review_latest_offline_names_the_staged_release(self) -> None:
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        (self.fixture / "OFFLINE").touch()
+        result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest")
+        self.assertRefused(result, f"staged here: {PINNED}", f"PULP_VELLUM={PINNED}")
+
+    @needs_darwin_arm64
+    def test_review_refetching_a_remembered_latest_keeps_its_lookup_time(self) -> None:
+        build = self.base / "latest-time"
+        self.assertConfigured(self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest", build=build))
+        import time
+        earlier = str(int(time.time()) - 3600)
+        shutil.rmtree(self.sdk_root)
+        again = self.configure(f"-D_PULP_VELLUM_LATEST_AT={earlier}", build=build)
+        self.assertConfigured(again)
+        self.assertIn(f"vellum={NEWER}", again.fixture_line())
+        self.assertFalse(any(call.startswith("api repos/Generous-Corp/vellum/releases?") for call in again.calls))
+        self.assertEqual(self.read_cache(build)["_PULP_VELLUM_LATEST_AT"], earlier)
+
+    @needs_darwin_arm64
+    def test_review_refresh_looks_latest_up_again(self) -> None:
+        build = self.base / "latest-refresh"
+        self.assertConfigured(self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest", build=build))
+        again = self.configure("-DPULP_VELLUM_REFRESH=ON", build=build)
+        self.assertConfigured(again)
+        self.assertTrue(any(call.startswith("api repos/Generous-Corp/vellum/releases?") for call in again.calls))
+        self.assertEqual(self.read_cache(build)["PULP_VELLUM_REFRESH"], "OFF")
+
+    @needs_darwin_arm64
+    def test_review_dropping_the_prefix_path_resolves_again(self) -> None:
+        build = self.base / "prefix-drop"
+        sdk = self.user_sdk("1.9.9")
+        first = self.configure("-DPULP_UI=vellum", f"-DCMAKE_PREFIX_PATH={sdk}", build=build)
+        self.assertIn("vellum=v1.9.9", first.fixture_line())
+        dropped = self.configure("-DCMAKE_PREFIX_PATH=", build=build)
+        self.assertConfigured(dropped)
+        self.assertIn(f"vellum={PINNED}", dropped.fixture_line())
+
+    def test_review_user_sdk_with_another_major_is_refused(self) -> None:
+        sdk = self.user_sdk("9.9.9")
+        result = self.configure("-DPULP_UI=vellum", f"-DVellum_DIR={sdk}/lib/cmake/Vellum")
+        self.assertRefused(result, "is version 9.9.9", "needs Vellum 1.x")
+
+    @needs_darwin_arm64
+    def test_review_pulp_toml_reads_only_the_top_level(self) -> None:
+        (self.project / "pulp.toml").write_text(
+            f'sdk_version = "0.1.0"\n\n[dependencies]\nvellum = "{NEWER}"\n', encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum")
+        self.assertConfigured(result)
+        self.assertIn(f"vellum={PINNED}", result.fixture_line())
+
+    @needs_darwin_arm64
+    def test_review_latest_skips_a_release_without_an_sdk(self) -> None:
+        publish(self.fixture, "v1.4.0", sdk_asset=False)
+        result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest")
+        self.assertConfigured(result)
+        self.assertIn(f"vellum={NEWER}", result.fixture_line())
+
+
 class ReleaseVerificationTests(unittest.TestCase):
     """vellum_release rules the configure path depends on."""
 
@@ -463,8 +621,11 @@ class ReleaseVerificationTests(unittest.TestCase):
                 self.files = files
 
             def api(self, path: str):
-                return {"tag_name": "v1.0.0", "assets": [
-                    {"name": name, "browser_download_url": f"{CANONICAL}v1.0.0/{name}"} for name in self.files]}
+                archives = {sdk: "1" * 64, gpu: "3" * 64}
+                return {"tag_name": "v1.0.0", "immutable": True, "assets": [
+                    {"name": name, "browser_download_url": f"{CANONICAL}v1.0.0/{name}",
+                     "digest": "sha256:" + archives.get(name, hashlib.sha256(text.encode()).hexdigest())}
+                    for name, text in self.files.items()]}
 
             def download(self, url: str, destination: Path) -> None:
                 destination.write_text(self.files[url.rsplit("/", 1)[1]], encoding="utf-8")
@@ -486,6 +647,4 @@ class ReleaseVerificationTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2 and sys.argv[1] == "--as-helper":
-        raise SystemExit(run_as_helper(Path(sys.argv[2]), sys.argv[3:]))
     unittest.main()

@@ -16,7 +16,11 @@
 #                 or a `vellum = "..."` line in the project's pulp.toml, in
 #                 that order. pinned is the pulp.lock release this Pulp was
 #                 tested with; latest is the newest published non-prerelease
-#                 release (looked up at most once a day per build directory).
+#                 release with a darwin-arm64 SDK, looked up at most once a day
+#                 per build directory (-DPULP_VELLUM_REFRESH=ON looks again).
+#                 latest and a tag are checked for integrity (the release's
+#                 SHA256SUMS and the digests GitHub records), not for who
+#                 published them; pinned is also anchored by pulp.lock.
 #
 # Order of precedence
 #   1. A Vellum SDK the developer points at: Vellum_DIR, or a CMAKE_PREFIX_PATH
@@ -40,21 +44,26 @@ set(_PULP_VELLUM_RESOLVE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE INTERNAL "
 # The one platform Vellum publishes a prebuilt SDK for.
 set(_PULP_VELLUM_PREBUILT_PLATFORM "darwin-arm64" CACHE INTERNAL "")
 
-# The command that stages a release; replaced only by the resolver's tests.
-set(PULP_VELLUM_FETCH_COMMAND "" CACHE STRING
-    "Command that stages a Vellum release (default: Python and tools/scripts/bundle_vellum_sdk.py)")
-mark_as_advanced(PULP_VELLUM_FETCH_COMMAND)
+# The options that build a Vellum integration, and so ask for a Vellum SDK.
+# Sub-options of an integration (PULP_ENABLE_PULP_VELLUM_SCRIPTED) are not
+# requests: they default ON and only matter once their integration is built.
+set(_PULP_VELLUM_REQUEST_OPTIONS
+    PULP_ENABLE_PULP_VELLUM
+    PULP_ENABLE_PULP_VELLUM_AUDIO
+    PULP_ENABLE_PULP_VELLUM_COMPONENTS
+    PULP_ENABLE_PULP_VELLUM_SCENE
+    PULP_ENABLE_PULP_VELLUM_RENDERER3D
+    PULP_ENABLE_PULP_VELLUM_GRAPH
+    PULP_UI_FROM_VELLUM_IN_TREE
+    CACHE INTERNAL "")
 
 # _pulp_vellum_requested(<out-any> <out-explicit-list>)
 # Whether any Vellum option is ON, and which.
 function(_pulp_vellum_requested out_any out_list)
-    get_cmake_property(_vars CACHE_VARIABLES)
     set(_on "")
-    foreach(_var IN LISTS _vars)
-        if(_var MATCHES "^PULP_ENABLE_PULP_VELLUM(_[A-Z0-9_]+)?$" OR _var STREQUAL "PULP_UI_FROM_VELLUM_IN_TREE")
-            if(${_var})
-                list(APPEND _on "${_var}")
-            endif()
+    foreach(_var IN LISTS _PULP_VELLUM_REQUEST_OPTIONS)
+        if(${_var})
+            list(APPEND _on "${_var}")
         endif()
     endforeach()
     if(_on)
@@ -100,11 +109,31 @@ function(_pulp_vellum_config_version dir out)
     set(${out} "${_version}" PARENT_SCOPE)
 endfunction()
 
+# _pulp_vellum_forget(<sdk-root>)
+# Unset the Vellum*_DIR entries find_package cached inside <sdk-root>.
+function(_pulp_vellum_forget root)
+    if(root STREQUAL "")
+        return()
+    endif()
+    get_cmake_property(_cached CACHE_VARIABLES)
+    foreach(_var IN LISTS _cached)
+        if(_var MATCHES "^Vellum[A-Za-z0-9]*_DIR$")
+            string(FIND "${${_var}}" "${root}" _at)
+            if(_at EQUAL 0)
+                unset(${_var} CACHE)
+            endif()
+        endif()
+    endforeach()
+endfunction()
+
 # _pulp_vellum_user_sdk(<out-dir>)
-# The Vellum package directory the developer supplied, or empty.
+# The Vellum package directory the developer supplied, or empty. A Vellum_DIR
+# that find_package cached from a CMAKE_PREFIX_PATH entry is not an explicit
+# choice: once that entry is gone it is forgotten and Vellum is resolved again.
 function(_pulp_vellum_user_sdk out)
     set(${out} "" PARENT_SCOPE)
     if(Vellum_DIR AND NOT Vellum_DIR STREQUAL "${_PULP_VELLUM_RESOLVED_DIR}"
+       AND NOT Vellum_DIR STREQUAL "${_PULP_VELLUM_USER_PREFIX_DIR}"
        AND EXISTS "${Vellum_DIR}/VellumConfig.cmake")
         set(${out} "${Vellum_DIR}" PARENT_SCOPE)
         return()
@@ -118,11 +147,20 @@ function(_pulp_vellum_user_sdk out)
         foreach(_rel "lib/cmake/Vellum" "share/Vellum/cmake" "cmake" ".")
             get_filename_component(_dir "${_prefix}/${_rel}" ABSOLUTE)
             if(EXISTS "${_dir}/VellumConfig.cmake")
+                set(_PULP_VELLUM_USER_PREFIX_DIR "${_dir}" CACHE INTERNAL "")
                 set(${out} "${_dir}" PARENT_SCOPE)
                 return()
             endif()
         endforeach()
     endforeach()
+    if(_PULP_VELLUM_USER_PREFIX_DIR)
+        get_filename_component(_root "${_PULP_VELLUM_USER_PREFIX_DIR}/../../.." ABSOLUTE)
+        _pulp_vellum_forget("${_root}")
+        if(Vellum_DIR STREQUAL _PULP_VELLUM_USER_PREFIX_DIR)
+            unset(Vellum_DIR CACHE)
+        endif()
+        set(_PULP_VELLUM_USER_PREFIX_DIR "" CACHE INTERNAL "")
+    endif()
 endfunction()
 
 # _pulp_vellum_selection(<out>)
@@ -135,11 +173,18 @@ function(_pulp_vellum_selection out)
         set(_from "the PULP_VELLUM environment variable")
     endif()
     if(_value STREQUAL "" AND EXISTS "${CMAKE_SOURCE_DIR}/pulp.toml")
-        file(STRINGS "${CMAKE_SOURCE_DIR}/pulp.toml" _lines REGEX "^[ \t]*vellum[ \t]*=")
-        if(_lines MATCHES "^[ \t]*vellum[ \t]*=[ \t]*\"([^\"]*)\"")
-            set(_value "${CMAKE_MATCH_1}")
-            set(_from "pulp.toml")
-        endif()
+        # Only a top-level key: the first [table] header ends the search.
+        file(STRINGS "${CMAKE_SOURCE_DIR}/pulp.toml" _lines)
+        foreach(_line IN LISTS _lines)
+            if(_line MATCHES "^[ \t]*\\[")
+                break()
+            endif()
+            if(_line MATCHES "^[ \t]*vellum[ \t]*=[ \t]*\"([^\"]*)\"")
+                set(_value "${CMAKE_MATCH_1}")
+                set(_from "pulp.toml")
+                break()
+            endif()
+        endforeach()
     endif()
     if(_value STREQUAL "")
         set(_value "pinned")
@@ -177,15 +222,7 @@ macro(_pulp_vellum_use _sdk)
     if(DEFINED _PULP_VELLUM_RESOLVED_SDK AND NOT _PULP_VELLUM_RESOLVED_SDK STREQUAL "${_sdk}")
         # A different release was chosen: forget package directories that
         # find_package cached from the previous one.
-        get_cmake_property(_pulp_vellum_cached CACHE_VARIABLES)
-        foreach(_pulp_vellum_var IN LISTS _pulp_vellum_cached)
-            if(_pulp_vellum_var MATCHES "^Vellum[A-Za-z0-9]*_DIR$")
-                string(FIND "${${_pulp_vellum_var}}" "${_PULP_VELLUM_RESOLVED_SDK}" _pulp_vellum_at)
-                if(_pulp_vellum_at EQUAL 0)
-                    unset(${_pulp_vellum_var} CACHE)
-                endif()
-            endif()
-        endforeach()
+        _pulp_vellum_forget("${_PULP_VELLUM_RESOLVED_SDK}")
     endif()
     set(_PULP_VELLUM_RESOLVED_SDK "${_sdk}" CACHE INTERNAL "")
     set(_PULP_VELLUM_RESOLVED_DIR "${_sdk}/lib/cmake/Vellum" CACHE INTERNAL "")
@@ -201,23 +238,15 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
     if(_cache STREQUAL "")
         set(_cache "$ENV{HOME}/.cache/pulp/vellum-sdk")
     endif()
-    set(_command ${PULP_VELLUM_FETCH_COMMAND})
-    if(NOT _command)
-        find_package(Python3 COMPONENTS Interpreter QUIET)
-        if(NOT Python3_Interpreter_FOUND)
-            message(FATAL_ERROR
-                "Pulp: fetching the Vellum SDK needs Python 3. Install python3, or configure "
-                "with -DPULP_UI=none to build without editors.")
-        endif()
-        set(_command "${Python3_EXECUTABLE}" "${_PULP_VELLUM_RESOLVE_ROOT}/tools/scripts/bundle_vellum_sdk.py")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(NOT Python3_Interpreter_FOUND)
+        message(FATAL_ERROR
+            "Pulp: fetching the Vellum SDK needs Python 3. Install python3, or configure "
+            "with -DPULP_UI=none to build without editors.")
     endif()
-    file(MAKE_DIRECTORY "${_cache}")
-    # Concurrent configures (sibling worktrees) stage one at a time.
-    file(LOCK "${_cache}/.pulp-vellum-fetch.lock" GUARD FUNCTION TIMEOUT 1800
-        RESULT_VARIABLE _lock_result)
-    if(NOT _lock_result EQUAL 0)
-        message(FATAL_ERROR "Pulp: could not lock the Vellum SDK cache ${_cache}: ${_lock_result}")
-    endif()
+    # The helper verifies and stages under a lock on the staging root, which
+    # setup.sh takes too, so concurrent configures and setup runs stage once.
+    set(_command "${Python3_EXECUTABLE}" "${_PULP_VELLUM_RESOLVE_ROOT}/tools/scripts/bundle_vellum_sdk.py")
     set(_result "${CMAKE_BINARY_DIR}/pulp-vellum-resolve.json")
     file(REMOVE "${_result}")
     message(STATUS "Pulp: fetching Vellum ${label} into ${_PULP_VELLUM_SDK_ROOT}")
@@ -252,6 +281,18 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
     set(${out_sdk} "${_sdk}" PARENT_SCOPE)
 endfunction()
 
+# _pulp_vellum_enable()
+# Under PULP_UI=vellum: the bridge on, and every option PULP_UI=none turned off
+# back on.
+macro(_pulp_vellum_enable)
+    if(PULP_UI STREQUAL "vellum")
+        foreach(_pulp_vellum_option PULP_ENABLE_PULP_VELLUM ${_PULP_VELLUM_TURNED_OFF})
+            set(${_pulp_vellum_option} ON CACHE BOOL "" FORCE)
+        endforeach()
+        set(_PULP_VELLUM_TURNED_OFF "" CACHE INTERNAL "")
+    endif()
+endmacro()
+
 # pulp_resolve_vellum()
 # Run once from the top-level CMakeLists.txt before any Vellum option is read.
 macro(pulp_resolve_vellum)
@@ -275,6 +316,8 @@ macro(pulp_resolve_vellum)
     endif()
     set(PULP_VELLUM "" CACHE STRING
         "Vellum release: pinned (pulp.lock), latest, or a tag such as v1.2.3 (empty: environment, pulp.toml, then pinned)")
+    option(PULP_VELLUM_REFRESH
+        "Look PULP_VELLUM=latest up again on this configure instead of using the day-old answer (turns itself off)" OFF)
 
     _pulp_vellum_requested(_pulp_vellum_any _pulp_vellum_on)
     if(PULP_UI STREQUAL "none")
@@ -282,6 +325,10 @@ macro(pulp_resolve_vellum)
             message(STATUS "Pulp: PULP_UI=none turns ${_pulp_vellum_option} off")
             set(${_pulp_vellum_option} OFF CACHE BOOL "" FORCE)
         endforeach()
+        # Remember what was on, so going back to PULP_UI=vellum restores it.
+        set(_pulp_vellum_off ${_PULP_VELLUM_TURNED_OFF} ${_pulp_vellum_on})
+        list(REMOVE_DUPLICATES _pulp_vellum_off)
+        set(_PULP_VELLUM_TURNED_OFF "${_pulp_vellum_off}" CACHE INTERNAL "")
     elseif(PULP_UI STREQUAL "vellum" OR _pulp_vellum_any)
         _pulp_vellum_user_sdk(_pulp_vellum_user)
         _pulp_vellum_target_platform(_pulp_vellum_platform)
@@ -289,7 +336,15 @@ macro(pulp_resolve_vellum)
         if(_pulp_vellum_user)
             _pulp_vellum_config_version("${_pulp_vellum_user}" _pulp_vellum_user_version)
             string(REGEX REPLACE "^v" "" _pulp_vellum_pin "${PULP_VELLUM_tag}")
-            if(NOT _pulp_vellum_user_version STREQUAL _pulp_vellum_pin)
+            string(REGEX REPLACE "\\..*" "" _pulp_vellum_pin_major "${_pulp_vellum_pin}")
+            string(REGEX REPLACE "\\..*" "" _pulp_vellum_user_major "${_pulp_vellum_user_version}")
+            if(NOT _pulp_vellum_user_version STREQUAL "" AND
+               NOT _pulp_vellum_user_major STREQUAL _pulp_vellum_pin_major)
+                message(FATAL_ERROR
+                    "Pulp: the Vellum SDK at ${_pulp_vellum_user} is version ${_pulp_vellum_user_version}; "
+                    "this Pulp needs Vellum ${_pulp_vellum_pin_major}.x (pulp.lock pins ${PULP_VELLUM_tag}). "
+                    "Point Vellum_DIR at a ${_pulp_vellum_pin_major}.x SDK, or drop it to use the pinned one.")
+            elseif(NOT _pulp_vellum_user_version STREQUAL _pulp_vellum_pin)
                 message(WARNING
                     "Pulp: using the Vellum SDK at ${_pulp_vellum_user} (version "
                     "'${_pulp_vellum_user_version}'); this Pulp was tested with Vellum "
@@ -302,9 +357,7 @@ macro(pulp_resolve_vellum)
             endif()
             set(_PULP_VELLUM_RESOLVED_SDK "" CACHE INTERNAL "")
             set(_PULP_VELLUM_RESOLVED_DIR "" CACHE INTERNAL "")
-            if(PULP_UI STREQUAL "vellum")
-                set(PULP_ENABLE_PULP_VELLUM ON CACHE BOOL "" FORCE)
-            endif()
+            _pulp_vellum_enable()
         elseif(NOT _pulp_vellum_platform STREQUAL _PULP_VELLUM_PREBUILT_PLATFORM)
             if(_pulp_vellum_any)
                 string(REPLACE ";" ", " _pulp_vellum_on_text "${_pulp_vellum_on}")
@@ -330,7 +383,8 @@ macro(pulp_resolve_vellum)
                 set(_pulp_vellum_digest "${PULP_VELLUM_sdk_digest}")
             elseif(_pulp_vellum_selection STREQUAL "latest")
                 string(TIMESTAMP _pulp_vellum_now "%s" UTC)
-                if(DEFINED _PULP_VELLUM_LATEST_TAG AND DEFINED _PULP_VELLUM_LATEST_AT)
+                if(NOT PULP_VELLUM_REFRESH AND DEFINED _PULP_VELLUM_LATEST_TAG
+                   AND DEFINED _PULP_VELLUM_LATEST_AT)
                     math(EXPR _pulp_vellum_age "${_pulp_vellum_now} - ${_PULP_VELLUM_LATEST_AT}")
                     if(_pulp_vellum_age LESS 86400)
                         set(_pulp_vellum_tag "${_PULP_VELLUM_LATEST_TAG}")
@@ -341,6 +395,11 @@ macro(pulp_resolve_vellum)
             endif()
             if(_pulp_vellum_tag STREQUAL PULP_VELLUM_tag)
                 set(_pulp_vellum_digest "${PULP_VELLUM_sdk_digest}")
+            endif()
+            # Whether this configure asks the release listing (latest, no fresh answer).
+            set(_pulp_vellum_lookup FALSE)
+            if(_pulp_vellum_selection STREQUAL "latest" AND _pulp_vellum_tag STREQUAL "")
+                set(_pulp_vellum_lookup TRUE)
             endif()
             set(_pulp_vellum_sdk "")
             if(NOT _pulp_vellum_tag STREQUAL "")
@@ -358,10 +417,14 @@ macro(pulp_resolve_vellum)
                 endif()
                 _pulp_vellum_fetch("${_pulp_vellum_request}" "${_pulp_vellum_label}"
                     _pulp_vellum_tag _pulp_vellum_sdk)
-                if(_pulp_vellum_selection STREQUAL "latest")
+                # Only an actual lookup restarts the day; fetching a remembered
+                # tag again does not make the answer fresher.
+                if(_pulp_vellum_lookup)
                     set(_PULP_VELLUM_LATEST_TAG "${_pulp_vellum_tag}" CACHE INTERNAL "")
                     string(TIMESTAMP _PULP_VELLUM_LATEST_AT_NOW "%s" UTC)
                     set(_PULP_VELLUM_LATEST_AT "${_PULP_VELLUM_LATEST_AT_NOW}" CACHE INTERNAL "")
+                    set(PULP_VELLUM_REFRESH OFF CACHE BOOL
+                        "Look PULP_VELLUM=latest up again on this configure instead of using the day-old answer (turns itself off)" FORCE)
                 endif()
             endif()
             if(NOT _pulp_vellum_tag STREQUAL PULP_VELLUM_tag)
@@ -370,9 +433,7 @@ macro(pulp_resolve_vellum)
                     "this Pulp was tested with ${PULP_VELLUM_tag} (pulp.lock), so the pairing is untested")
             endif()
             _pulp_vellum_use("${_pulp_vellum_sdk}")
-            if(PULP_UI STREQUAL "vellum")
-                set(PULP_ENABLE_PULP_VELLUM ON CACHE BOOL "" FORCE)
-            endif()
+            _pulp_vellum_enable()
             message(STATUS "Pulp: Vellum ${_pulp_vellum_tag} (${_pulp_vellum_selection}) from ${_pulp_vellum_sdk}")
         endif()
     endif()

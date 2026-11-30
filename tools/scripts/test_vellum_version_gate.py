@@ -69,6 +69,20 @@ class VellumVersionGateTests(unittest.TestCase):
         self.write("docs/guides/ui.md", "Vellum v4.5.60 and v14.5.6 are not the pin.\n")
         self.assertEqual(self.run_gate().returncode, 0)
 
+    def test_same_version_of_another_dependency_is_not_flagged(self) -> None:
+        for pin, line in (("v3.2.1", "    GIT_TAG v3.2.1  # yoga\n"),
+                          ("v3.0.0", "set(SHEENBIDI_VERSION v3.0.0)\n")):
+            with self.subTest(pin=pin):
+                self.write("pulp.lock", json.dumps({"vellum": {"tag": pin}}))
+                self.write("tools/cmake/PulpOther.cmake", line)
+                result = self.run_gate()
+                self.assertEqual(result.returncode, 0, result.stdout)
+                # Control: the same version on a Vellum line is a finding.
+                self.write("tools/cmake/PulpOther.cmake",
+                           f"set(URL https://github.com/Generous-Corp/vellum/releases/download/{pin}/x)\n")
+                self.assertEqual(self.run_gate().returncode, 1)
+                self.write("tools/cmake/PulpOther.cmake", 'set(OTHER_VERSION "1.0")\n')
+
     def test_unreadable_lock_is_an_error(self) -> None:
         self.write("pulp.lock", "{}")
         self.assertEqual(self.run_gate().returncode, 2)

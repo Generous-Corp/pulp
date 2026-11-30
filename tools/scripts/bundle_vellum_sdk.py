@@ -19,13 +19,16 @@ match the lock.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path, PurePosixPath
 
@@ -117,6 +120,8 @@ def _safe_extract(archive: Path, destination: Path) -> None:
                 if _canonical(member.linkname) in symlinks:
                     raise ValueError(f"archive hardlink targets a symlink: {member.name}")
             elif member.issym():
+                if ".." in PurePosixPath(member.linkname).parts or member.linkname.startswith("/"):
+                    raise ValueError(f"archive symlink target is not canonical: {member.name}")
                 link = (target.parent / member.linkname).resolve()
                 if root not in link.parents and link != root:
                     raise ValueError(f"archive link escapes destination: {member.name}")
@@ -166,12 +171,29 @@ def staged_digest(prefix: Path, tag: str) -> str | None:
     return marker.read_text(encoding="utf-8").strip() or None
 
 
+def _private_copy(source: Path, destination: Path, digest: str) -> Path:
+    """Copy <source> while hashing it; the copy is what gets extracted.
+
+    Hashing and extracting the same private bytes means a cached archive that is
+    swapped after its check can never reach the staging tree.
+    """
+    hasher = hashlib.sha256()
+    with source.open("rb") as handle, destination.open("wb") as out:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(chunk)
+            out.write(chunk)
+    if hasher.hexdigest() != digest:
+        raise ValueError(f"Vellum SDK archive {source.name} changed: expected {digest}, "
+                         f"read {hasher.hexdigest()}")
+    return destination
+
+
 def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path) -> Path:
     prefix.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-stage-", dir=prefix.parent) as raw:
         unpacked = Path(raw) / "vellum"
         unpacked.mkdir()
-        _safe_extract(resolved, unpacked)
+        _safe_extract(_private_copy(resolved, Path(raw) / "archive.tar.gz", digest), unpacked)
         sdk_root = staged_sdk_root(prefix, tag)
         sdk_root.parent.mkdir(parents=True, exist_ok=True)
         integration_dest = prefix / "share" / "pulp" / "integrations"
@@ -241,6 +263,44 @@ def _pinned_archive(fetcher: vellum_release.Fetcher, tag: str, digest: str, url:
     return archive
 
 
+LOCK_NAME = ".pulp-vellum-stage.lock"
+
+
+@contextlib.contextmanager
+def staging_lock(root: Path, timeout: float = 1800):
+    """Serialise staging under <root>, which setup.sh and configure share."""
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # no flock; only darwin-arm64 stages a prebuilt SDK
+        yield
+        return
+    with (root / LOCK_NAME).open("a+", encoding="utf-8") as handle:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise vellum_release.Refusal(f"timed out waiting for {root / LOCK_NAME}")
+                time.sleep(0.5)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def staged_tags(prefix_root: Path) -> list[str]:
+    """Tags with a completed staging under <prefix_root>, newest first."""
+    found = []
+    if prefix_root.is_dir():
+        for child in prefix_root.iterdir():
+            if vellum_release.TAG.fullmatch(child.name) and staged_digest(child, child.name):
+                found.append(child.name)
+    return sorted(found, key=vellum_release.semver, reverse=True)
+
+
 def select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Path | None,
            prefix: Path | None, platform: str, integrations: Path,
            fetcher: vellum_release.Fetcher | None = None) -> dict[str, str]:
@@ -253,18 +313,35 @@ def select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pat
     if platform not in SUPPORTED_PLATFORMS:
         raise vellum_release.Refusal(
             f"Vellum publishes no SDK for {platform} yet; only darwin-arm64 is available")
-    fetcher = fetcher or vellum_release.Fetcher()
+    if prefix is None and prefix_root is None:
+        raise vellum_release.Refusal("name --prefix or --prefix-root")
+    with staging_lock(prefix_root if prefix_root is not None else prefix.parent):
+        return _select(selection=selection, lock_path=lock_path, cache_dir=cache_dir,
+                       prefix_root=prefix_root, prefix=prefix, platform=platform,
+                       integrations=integrations, fetcher=fetcher or vellum_release.Fetcher())
+
+
+def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Path | None,
+            prefix: Path | None, platform: str, integrations: Path,
+            fetcher: vellum_release.Fetcher) -> dict[str, str]:
     lock_tag, lock_digest, lock_url = _lock(lock_path)
     if selection == "pinned":
         tag = lock_tag
     elif selection == "latest":
-        tag = vellum_release.latest_tag(fetcher)
+        try:
+            tag = vellum_release.latest_tag(fetcher, platform)
+        except vellum_release.Refusal as error:
+            staged = staged_tags(prefix_root) if prefix_root is not None else []
+            if staged:
+                raise vellum_release.Refusal(
+                    f"{error}; staged here: {', '.join(staged)} "
+                    f"(select one with PULP_VELLUM={staged[0]})") from error
+            raise
     else:
         vellum_release.semver(selection)
         tag = selection
     if prefix is None:
-        if prefix_root is None:
-            raise vellum_release.Refusal("name --prefix or --prefix-root")
+        assert prefix_root is not None
         prefix = prefix_root / tag
     pinned = tag == lock_tag
     recorded = staged_digest(prefix, tag)
@@ -303,6 +380,24 @@ def select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pat
     }
 
 
+def _test_fetcher() -> vellum_release.Fetcher | None:
+    """The fake network the resolver's selftest installs, or None.
+
+    PULP_VELLUM_TEST_FETCHER names a Python file defining ``Fetcher``. It
+    replaces only the transport: every digest check above still runs on what
+    it returns, so it cannot make an unverified archive staged.
+    """
+    path = os.environ.get("PULP_VELLUM_TEST_FETCHER")
+    if not path:
+        return None
+    spec = importlib.util.spec_from_file_location("pulp_vellum_test_fetcher", path)
+    if spec is None or spec.loader is None:
+        raise vellum_release.Refusal(f"cannot load PULP_VELLUM_TEST_FETCHER={path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Fetcher()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--lock", type=Path, required=True)
@@ -323,7 +418,8 @@ def main() -> int:
         try:
             result = select(selection=args.vellum, lock_path=args.lock, cache_dir=args.cache_dir,
                             prefix_root=args.prefix_root, prefix=args.prefix,
-                            platform=args.platform, integrations=args.integrations)
+                            platform=args.platform, integrations=args.integrations,
+                            fetcher=_test_fetcher())
         except (vellum_release.Refusal, OSError, KeyError, json.JSONDecodeError) as exc:
             print(f"bundle-vellum-sdk: {exc}", flush=True)
             return 1
