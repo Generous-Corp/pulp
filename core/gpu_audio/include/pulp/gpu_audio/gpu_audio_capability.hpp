@@ -41,6 +41,32 @@ enum class GpuAudioRecoveryPolicy : std::uint8_t {
     AutoReacquire = 1,
 };
 
+/// Why a node has no usable GPU provider. A live state, set when the node
+/// prepares and updated from the transport's health sample afterwards: device
+/// initialization and device loss are only knowable there. None means a GPU
+/// provider was acquired, or that a CPU-only family never needed one.
+enum class GpuAudioUnavailableReason : std::uint8_t {
+    None = 0,
+    /// No WebGPU adapter was offered at all.
+    NoAdapter = 1,
+    /// The only adapter is a software rasterizer the provider declined.
+    SoftwareAdapterOnly = 2,
+    /// Reserved for a host-level environment switch other than the force
+    /// seam. No in-tree producer emits it.
+    DisabledByEnv = 3,
+    /// `PULP_GPU_AUDIO_FORCE=unavailable` or a ScopedGpuAudioForce.
+    ForcedUnavailable = 4,
+    /// `PULP_GPU_AUDIO_FORCE=software` or a ScopedGpuAudioForce.
+    ForcedSoftware = 5,
+    /// The device or its pipelines did not initialize on an adapter that
+    /// exists, or that this build cannot rule out.
+    DeviceInitFailed = 6,
+    /// The provider's device was lost after preparation.
+    DeviceLost = 7,
+    /// The node has not been prepared. The default.
+    NotPrepared = 8,
+};
+
 /// Backend-neutral, allocation-free capability snapshot for installed SDK
 /// consumers. It intentionally omits queues, rings, callbacks, and handles.
 struct GpuAudioCapabilityReport {
@@ -65,6 +91,9 @@ struct GpuAudioCapabilityReport {
     /// configured for AutoReacquire reports Manual when its prepared node
     /// cannot re-acquire a provider.
     GpuAudioRecoveryPolicy recovery_policy = GpuAudioRecoveryPolicy::Manual;
+    /// Appended: why no GPU provider is in use. NotPrepared until the node
+    /// prepares; None while a GPU kernel is prepared.
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::NotPrepared;
 };
 
 /// Why a capability snapshot is not self-consistent. Like the status
@@ -82,6 +111,11 @@ enum class GpuAudioCapabilityError : std::uint8_t {
     CpuPathWithGpuKernel = 7,
     SharedLeadMissing = 8,
     FallbackUnavailable = 9,
+    /// Appended: a prepared report still says NotPrepared.
+    PreparedReasonNotPrepared = 10,
+    /// Appended: a prepared GPU kernel is reported alongside a reason that
+    /// rules a GPU provider out.
+    GpuKernelWithUnavailableReason = 11,
 };
 
 struct GpuAudioCapabilityValidation {
@@ -93,9 +127,14 @@ struct GpuAudioCapabilityValidation {
 };
 
 /// Validate a capability snapshot. An unprepared report must be the default
-/// snapshot. A prepared report must name an eligible path; the CPU path and
-/// the CPU provider imply each other, and a CPU path has no GPU kernel. A
-/// shared-memory path declares its algorithmic lead.
+/// snapshot, including `unavailable_reason == NotPrepared`. A prepared report
+/// must name an eligible path; the CPU path and the CPU provider imply each
+/// other, and a CPU path has no GPU kernel. A shared-memory path declares its
+/// algorithmic lead. A prepared report never says NotPrepared, and a report
+/// with a prepared GPU kernel says None (or DeviceLost, when the loss raced
+/// the kernel sample). A prepared report without a GPU kernel may carry any
+/// other reason: a node that could not acquire a GPU keeps its path and runs
+/// its CPU fallback behind it, and the reason says why.
 ///
 /// Known gaps, deliberately not checked because a shipped producer emits the
 /// state today:
@@ -129,7 +168,9 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         static_cast<int>(capability.fallback_policy) < 0 ||
         static_cast<int>(capability.fallback_policy) > static_cast<int>(MissPolicy::CpuFallback) ||
         static_cast<std::uint8_t>(capability.recovery_policy) >
-            static_cast<std::uint8_t>(GpuAudioRecoveryPolicy::AutoReacquire))
+            static_cast<std::uint8_t>(GpuAudioRecoveryPolicy::AutoReacquire) ||
+        static_cast<std::uint8_t>(capability.unavailable_reason) >
+            static_cast<std::uint8_t>(GpuAudioUnavailableReason::NotPrepared))
         return {Error::InvalidEnumValue};
 
     if (!capability.prepared) {
@@ -140,7 +181,8 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
             capability.prepared_lead_blocks != 0 || capability.fallback_available ||
             capability.diagnostics_available || capability.prepared_latency_blocks != 0 ||
             capability.gpu_kernel_available ||
-            capability.recovery_policy != GpuAudioRecoveryPolicy::Manual)
+            capability.recovery_policy != GpuAudioRecoveryPolicy::Manual ||
+            capability.unavailable_reason != GpuAudioUnavailableReason::NotPrepared)
             return {Error::UnpreparedStateHasPreparation};
         return {};
     }
@@ -161,6 +203,14 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         return {Error::SharedLeadMissing};
     if (capability.fallback_policy == MissPolicy::CpuFallback && !capability.fallback_available)
         return {Error::FallbackUnavailable};
+    // Checked after every established rule, so a report breaking one of those
+    // keeps its earlier error.
+    if (capability.unavailable_reason == GpuAudioUnavailableReason::NotPrepared)
+        return {Error::PreparedReasonNotPrepared};
+    if (capability.gpu_kernel_available &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::None &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::DeviceLost)
+        return {Error::GpuKernelWithUnavailableReason};
     return {};
 }
 

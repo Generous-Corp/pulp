@@ -1,3 +1,4 @@
+#include "detail/gpu_compute_acquisition.hpp"
 #include "detail/gpu_neural_model.hpp"
 #include "detail/gpu_neural_realtime_test_access.hpp"
 #include "detail/neural_input_sanitizer.hpp"
@@ -70,6 +71,8 @@ struct GpuNeuralRealtimeNode::Impl {
     // fenced shared path; `backend_quiesced` records that the kernel is gone.
     bool backend_active = false;
     bool production_backend = false; // cached at prepare; read by host threads
+    // Why a GPU family runs on the CPU after prepare(); None otherwise.
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::None;
     // Reported by the active backend's provider; cached at prepare.
     detail::SharedIoProviderIdentity provider_identity;
     std::atomic<bool> backend_quiesced{false};
@@ -682,7 +685,13 @@ bool GpuNeuralRealtimeNode::prepare() {
         if (!cpu_fallback_prepared())
             return fail(PrepareError::ShadowUnpublished);
 
-        if (s.model->backend) {
+        s.unavailable_reason = GpuAudioUnavailableReason::None;
+        const auto forced = detail::acquisition_blocked();
+        // A forced process treats an injected GPU backend as absent, so the
+        // CPU model serves the stream exactly as without a GPU.
+        if (s.model->backend && forced != GpuAudioUnavailableReason::None) {
+            s.unavailable_reason = forced;
+        } else if (s.model->backend) {
             auto& backend = *s.model->backend;
             ++s.epoch;
             const auto context = s.context_for(s.model->backend_spec, true);
@@ -695,6 +704,8 @@ bool GpuNeuralRealtimeNode::prepare() {
                 s.backend_quiesced.store(false, std::memory_order_release);
             } else if (!backend.release()) {
                 return fail(PrepareError::ReleaseFailed);
+            } else {
+                s.unavailable_reason = GpuAudioUnavailableReason::DeviceInitFailed;
             }
         }
         // A GPU family whose provider could not be prepared runs on the CPU,
@@ -949,6 +960,13 @@ std::uint64_t GpuNeuralRealtimeNode::recovery_sequence() const noexcept {
     return impl_->cpu_recovery_sequence.load(std::memory_order_acquire);
 }
 
+GpuAudioUnavailableReason GpuNeuralRealtimeNode::gpu_unavailable_reason() const noexcept {
+    const auto& s = *impl_;
+    if (!s.prepared)
+        return GpuAudioUnavailableReason::NotPrepared;
+    return s.backend_active ? GpuAudioUnavailableReason::None : s.unavailable_reason;
+}
+
 GpuAudioCapabilityReport GpuNeuralRealtimeNode::capability_report() const noexcept {
     GpuAudioCapabilityReport report;
     const auto& s = *impl_;
@@ -971,6 +989,9 @@ GpuAudioCapabilityReport GpuNeuralRealtimeNode::capability_report() const noexce
     report.prepared_latency_blocks = s.config.lead_blocks;
     report.gpu_kernel_available = gpu_kernel_available();
     report.recovery_policy = GpuAudioRecoveryPolicy::Manual;
+    report.unavailable_reason = s.backend_active || report.gpu_kernel_available
+                                    ? GpuAudioUnavailableReason::None
+                                    : s.unavailable_reason;
     return report;
 }
 

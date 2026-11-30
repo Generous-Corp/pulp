@@ -1,3 +1,4 @@
+#include "detail/gpu_compute_acquisition.hpp"
 #include "detail/neural_input_sanitizer.hpp"
 #include "detail/realtime_gpu_audio_path.hpp"
 #include "detail/realtime_gpu_health_mirror.hpp"
@@ -338,6 +339,8 @@ struct GpuWaveNetRealtimeNode::Impl {
     // parked or quarantined provider never wakes a transport it outlives.
     detail::SharedIoCompletionNotifier notifier{};
     bool prepared = false, production_provider = false;
+    // Why the last prepare() acquired no provider; host-written there.
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::NotPrepared;
     // Reported by the prepared provider itself; empty for injected channels.
     detail::SharedIoProviderIdentity provider_identity;
     bool fallback_prepared = false;
@@ -664,7 +667,9 @@ struct GpuWaveNetRealtimeNode::Impl {
     // A warm channel for this program, or null. Providers the pool finds lost
     // on the way release within `budget_ns`.
     std::unique_ptr<detail::WaveNetRealtimeChannel> borrow(std::uint64_t budget_ns) noexcept {
-        if (config.provider_pool == nullptr)
+        // A forced process is lent nothing, even a provider warmed before.
+        if (config.provider_pool == nullptr ||
+            detail::acquisition_blocked() != GpuAudioUnavailableReason::None)
             return nullptr;
         try {
             return config.provider_pool->acquire(
@@ -787,6 +792,10 @@ struct GpuWaveNetRealtimeNode::Impl {
 
 std::unique_ptr<detail::WaveNetRealtimeChannel>
 GpuWaveNetRealtimeNode::Impl::make_channel(std::uint64_t budget_ns) noexcept {
+    // The pool-miss path, an injected factory included, acquires nothing in
+    // a forced process.
+    if (detail::acquisition_blocked() != GpuAudioUnavailableReason::None)
+        return nullptr;
     if (auto warm = borrow(budget_ns))
         return warm;
     if (channel_factory != nullptr)
@@ -845,8 +854,14 @@ bool GpuWaveNetRealtimeNode::prepare() {
         return false;
     auto& s = *impl_;
     try {
+        s.unavailable_reason = GpuAudioUnavailableReason::NotPrepared;
         if (!s.valid_config())
             return false;
+        if (const auto forced = detail::acquisition_blocked();
+            forced != GpuAudioUnavailableReason::None) {
+            s.unavailable_reason = forced;
+            return false;
+        }
         for (std::uint32_t ch = 0; ch < s.config.channels; ++ch) {
             // Host thread: the pool's own release budget applies.
             if (auto warm = s.borrow(0)) {
@@ -856,6 +871,10 @@ bool GpuWaveNetRealtimeNode::prepare() {
             }
             auto result = GpuWaveNetSession::create(s.config.session);
             if (!result) {
+                s.unavailable_reason =
+                    result.error == GpuWaveNetSessionError::ProviderUnavailable
+                        ? detail::classify_acquisition_failure(detail::probe_adapter_facts())
+                        : GpuAudioUnavailableReason::DeviceInitFailed;
                 // Retain a partially prepared session if its physical drain needs retry.
                 if (result.session)
                     s.channels.push_back(std::make_unique<detail::GpuWaveNetSessionChannel<>>(
@@ -899,12 +918,16 @@ bool GpuWaveNetRealtimeNode::prepare() {
         if (s.initialize()) {
             s.production_provider = true;
             s.provider_identity = s.channels.front()->provider_identity();
+            s.unavailable_reason = GpuAudioUnavailableReason::None;
             return true;
         }
     } catch (...) {
     }
     (void)release();
     return false;
+}
+GpuAudioUnavailableReason GpuWaveNetRealtimeNode::gpu_unavailable_reason() const noexcept {
+    return impl_->unavailable_reason;
 }
 bool GpuWaveNetRealtimeNode::release() noexcept {
     return release_bounded(UINT64_MAX);

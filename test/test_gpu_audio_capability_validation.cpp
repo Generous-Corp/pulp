@@ -30,6 +30,7 @@ GpuAudioCapabilityReport transport_staged() {
     c.fallback_available = true;
     c.diagnostics_available = true;
     c.prepared_latency_blocks = 2;
+    c.unavailable_reason = GpuAudioUnavailableReason::None;
     return c;
 }
 
@@ -212,6 +213,62 @@ TEST_CASE("validate_gpu_audio_capability requires the default unprepared snapsho
     CHECK(unprepared([](auto& c) { c.gpu_kernel_available = true; }) == kError);
     CHECK(unprepared([](auto& c) { c.recovery_policy = GpuAudioRecoveryPolicy::AutoReacquire; }) ==
           kError);
+    // The default reason is NotPrepared; any other reason on an unprepared
+    // report breaks the default snapshot, None included.
+    CHECK(GpuAudioCapabilityReport{}.unavailable_reason == GpuAudioUnavailableReason::NotPrepared);
+    CHECK(unprepared([](auto& c) { c.unavailable_reason = GpuAudioUnavailableReason::None; }) ==
+          kError);
+    CHECK(unprepared([](auto& c) {
+              c.unavailable_reason = GpuAudioUnavailableReason::ForcedUnavailable;
+          }) == kError);
+}
+
+TEST_CASE("validate_gpu_audio_capability ties the unavailable reason to the GPU kernel",
+          "[gpu_audio][capability][unavailable-reason]") {
+    using Reason = GpuAudioUnavailableReason;
+    // A prepared report always names a live reason.
+    auto c = transport_staged();
+    c.unavailable_reason = Reason::NotPrepared;
+    CHECK(capability_error(c) == CapError::PreparedReasonNotPrepared);
+    c = transport_cpu();
+    c.unavailable_reason = Reason::NotPrepared;
+    CHECK(capability_error(c) == CapError::PreparedReasonNotPrepared);
+
+    // A prepared GPU kernel has nothing missing to explain: only None, or a
+    // device loss that raced the kernel sample.
+    c = neural_shared_unauthenticated();
+    REQUIRE(c.gpu_kernel_available);
+    CHECK(capability_error(c) == CapError::None);
+    c.unavailable_reason = Reason::DeviceLost;
+    CHECK(capability_error(c) == CapError::None);
+    for (const auto reason :
+         {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
+          Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed}) {
+        c.unavailable_reason = reason;
+        CHECK(capability_error(c) == CapError::GpuKernelWithUnavailableReason);
+    }
+
+    // Without a kernel, a node on its CPU fallback says why, on any path.
+    for (auto base : {transport_staged(), transport_shared_dawn(), transport_cpu()}) {
+        REQUIRE_FALSE(base.gpu_kernel_available);
+        for (const auto reason :
+             {Reason::None, Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
+              Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed,
+              Reason::DeviceLost}) {
+            base.unavailable_reason = reason;
+            CHECK(capability_error(base) == CapError::None);
+        }
+    }
+
+    c = transport_staged();
+    c.unavailable_reason = out_of_domain<Reason>();
+    CHECK(capability_error(c) == CapError::InvalidEnumValue);
+
+    // An established error still wins over the reason rules.
+    c = transport_shared_dawn();
+    c.prepared_lead_blocks = 0;
+    c.unavailable_reason = Reason::NotPrepared;
+    CHECK(capability_error(c) == CapError::SharedLeadMissing);
 }
 
 TEST_CASE("validate_gpu_audio_program rejects descriptor enums outside their domain",
@@ -310,6 +367,8 @@ TEST_CASE("GpuAudioTransport refuses a node with no sample rate",
     const auto capability = transport.capability_report();
     CHECK(capability.prepared);
     CHECK(capability.path == GpuAudioExecutionPath::Staged);
+    // A node with no provider to explain reports None once prepared.
+    CHECK(capability.unavailable_reason == GpuAudioUnavailableReason::None);
     CHECK(capability_error(capability) == CapError::None);
     const auto status = transport.status_snapshot();
     CHECK(status.sample_rate == 48000);

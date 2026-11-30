@@ -509,6 +509,53 @@ the API implementation (`Dawn`). `Eligible` means the path was accepted by
 read-only and deliberately exposes no rings, queues, callback hooks, or live
 path-switching controls.
 
+### Why there is no GPU: `unavailable_reason`
+
+The report's `unavailable_reason` says why no GPU provider is in use:
+`NoAdapter`, `SoftwareAdapterOnly`, `DeviceInitFailed`, `DeviceLost`,
+`ForcedUnavailable` or `ForcedSoftware` (`DisabledByEnv` is reserved). It is
+`NotPrepared` before preparation and `None` while a GPU kernel is prepared. A
+node keeps its path when acquisition fails (a `GpuConvolver` still reports
+`Staged` and runs its CPU convolution), so read the reason, not the path, to
+learn whether the GPU is doing the work. `validate_gpu_audio_capability()`
+rejects a prepared report that still says `NotPrepared`, and a prepared GPU
+kernel reported beside any reason other than `None` or `DeviceLost`. A node
+exposes the same value through `GpuAudioNode::gpu_unavailable_reason()`.
+
+### Force the GPU off: the CPU fallback under test
+
+`<pulp/gpu_audio/gpu_audio_availability.hpp>` makes every GPU-audio
+acquisition fail exactly as on a machine without a usable GPU, so the real CPU
+fallback runs and is testable on a host that has a GPU:
+
+```cpp
+// Process-wide, read once at the first acquisition:
+//   PULP_GPU_AUDIO_FORCE=unavailable   (or =software)
+// Or, in a test, one scope at a time:
+pulp::gpu_audio::ScopedGpuAudioForce force(pulp::gpu_audio::GpuAudioForce::Unavailable);
+convolver.prepare();                    // no device is created
+assert(!convolver.gpu_available());
+assert(transport.capability_report().unavailable_reason ==
+       pulp::gpu_audio::GpuAudioUnavailableReason::ForcedUnavailable);
+```
+
+The force covers owned devices, devices lent in through `shared_device`
+parameters, the shared Dawn provider, and the WaveNet provider pool. The
+environment variable wins over a scope, which then logs a warning and changes
+nothing. Scopes do not nest (debug builds assert). An application that creates
+its own GPU device for audio calls `forced_unavailable_reason()` first and
+treats a non-`None` result as having no GPU.
+
+### Static adapter facts
+
+`adapter_facts()` reports the backend, adapter type, whether the adapter is a
+software fallback, and the compute limits `maxStorageBufferBindingSize`,
+`maxComputeWorkgroupSizeX` and `maxComputeInvocationsPerWorkgroup`, from an
+adapter request with no device. It is cached, main-thread only, invalidated by
+a GPU-audio device loss, and re-queried by `refresh_adapter_facts()`. It is not
+proof that a device or provider will create. The query is implemented where GPU
+audio links Dawn directly (macOS); elsewhere `queried` is false.
+
 At present, the authenticated shared provider has concrete `GpuConvolver` and
 one-stream `GpuWaveNetSession` integrations, with `GpuWaveNetRealtimeNode` providing
 a stamped transport adapter for the latter. A custom `GpuAudioNode` passed to

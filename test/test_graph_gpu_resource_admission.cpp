@@ -943,6 +943,7 @@ TEST_CASE("shared admission requires unique consumers and GPU capability",
         o.capability.eligibility = GpuAudioEligibility::Eligible;
         o.capability.prepared = true;
         o.capability.gpu_kernel_available = true;
+        o.capability.unavailable_reason = GpuAudioUnavailableReason::None;
         o.capability.fallback_policy = MissPolicy::CpuFallback;
         o.capability.fallback_available = true;
         o.status.provider_state = GpuAudioProviderState::Ready;

@@ -3,6 +3,8 @@
 
 #include <pulp/gpu_audio/detail/gpu_ola.hpp>
 
+#include "detail/gpu_compute_acquisition.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -52,10 +54,10 @@ bool GpuMultiConvolver::prepare() {
         return false;
     if (std::all_of(irs_.begin(), irs_.end(), [](const auto& ir) { return ir.empty(); }))
         return false;
-    auto gpu = render::GpuCompute::create();
-    if (!gpu || !gpu->initialize_standalone())
+    auto acquired = detail::acquire_compute();
+    if (!acquired.owned)
         return false;
-    return prepare_on(std::move(gpu));
+    return prepare_on(std::move(acquired.owned));
 }
 
 bool GpuMultiConvolver::prepare_on(std::unique_ptr<render::GpuCompute> gpu) {

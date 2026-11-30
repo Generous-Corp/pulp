@@ -79,6 +79,9 @@ namespace detail {
 struct RealtimeGpuNodeBinding;
 } // namespace detail
 
+// Defined in gpu_audio_capability.hpp, which includes this header.
+enum class GpuAudioUnavailableReason : std::uint8_t;
+
 /// A unit of audio work the transport schedules onto a non-real-time worker.
 ///
 /// Lifecycle:
@@ -164,6 +167,15 @@ public:
     /// worker path, which is the default.
     virtual bool bind_realtime_path(detail::RealtimeGpuNodeBinding& /*binding*/) noexcept {
         return false;
+    }
+
+    /// Host thread. Why the last prepare() acquired no GPU provider, or None
+    /// when it did. The transport copies it into its capability report at
+    /// prepare(). The default (None) suits a node with no GPU provider to
+    /// explain; a node that falls back to the CPU when acquisition fails
+    /// overrides it.
+    virtual GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept {
+        return GpuAudioUnavailableReason{};
     }
 };
 
