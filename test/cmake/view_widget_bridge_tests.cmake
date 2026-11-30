@@ -749,6 +749,14 @@ if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS)
         SOURCES test_runtime_eval_component.cpp
         LIBRARIES pulp::inspect-runtime-eval pulp::view)
 
+    # In the in-tree Vellum UI mode pulp-format-view holds no code of its own
+    # (its view half is the Vellum editor adapter) and the CLAP adapter it links
+    # lives in pulp-format-clap-core, so that archive is the view half scanned.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_eval_boundary_format_view pulp-format-clap-core)
+    else()
+        set(_pulp_eval_boundary_format_view pulp-format-view)
+    endif()
     pulp_test_retired_in_vellum_mode(pulp-inspect-runtime-eval-archive-boundary _pulp_retired)
     if(NOT _pulp_retired)
         add_test(NAME pulp-inspect-runtime-eval-archive-boundary
@@ -762,7 +770,7 @@ if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS)
                 # archive is a placeholder object with no code in it, so scanning
                 # it would pass while inspecting nothing.
                 -DBASE_FORMAT_CORE=$<TARGET_FILE:pulp-format-core>
-                -DBASE_FORMAT_VIEW=$<TARGET_FILE:pulp-format-view>
+                -DBASE_FORMAT_VIEW=$<TARGET_FILE:${_pulp_eval_boundary_format_view}>
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/inspect_runtime_eval_archive_check.cmake)
     endif()
 
