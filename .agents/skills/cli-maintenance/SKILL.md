@@ -448,6 +448,17 @@ rebuild. Keep the two sides in step:
   `EXCLUDED_*` filter constants from the projection side: the bounded run's
   base comparison and the authoritative suite both read them.
 
+### Vellum resolution belongs to configure, not to the CLI
+
+`pulp build`, `pulp dev` and `pulp loop` pass no Vellum flags. Whether Vellum is
+needed, which release (`PULP_VELLUM`), and the opt-out (`PULP_UI=none`) are
+decided by `tools/cmake/PulpVellumResolve.cmake`, which reads `-D`, then the
+environment, then the project's `pulp.toml`. The CLIs reach it only through the
+inherited environment, so a CLI change that scrubs the configure environment, or
+adds a default `-DPULP_UI=`, silently changes which Vellum a build gets. Keep
+both CLIs out of it and let a raw `cmake` configure behave the same as
+`pulp build`; `tools/scripts/test_vellum_resolve.py` covers the configure side.
+
 ### The dev-shared link mode is chosen per command, in both CLIs
 
 `PULP_DEV_SHARED_UI` (see `docs/guides/build.md`) is a property of the build

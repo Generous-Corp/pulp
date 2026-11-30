@@ -5,6 +5,7 @@ import json
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 import sys
 
@@ -76,8 +77,40 @@ class BundleVellumSdkTests(unittest.TestCase):
             info.type = tarfile.SYMTYPE
             info.linkname = "../../outside"
             tar.addfile(info)
-        with self.assertRaisesRegex(ValueError, "link escapes destination"):
+        with self.assertRaisesRegex(ValueError, "link escapes destination|not canonical"):
             bundle._safe_extract(archive, self.root / "destination")
+
+    def test_symlink_target_with_parent_segment_is_refused_even_inside(self):
+        archive = self.root / "inside-link.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("sdk/a/link")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "../b"
+            tar.addfile(info)
+        with self.assertRaisesRegex(ValueError, "symlink target is not canonical"):
+            bundle._safe_extract(archive, self.root / "destination")
+
+    def test_staging_extracts_the_bytes_it_hashed(self):
+        seen = []
+        real = bundle._safe_extract
+
+        def record(archive, destination):
+            seen.append((archive, archive.read_bytes()))
+            return real(archive, destination)
+
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        with unittest.mock.patch.object(bundle, "_safe_extract", record):
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+        self.assertEqual(len(seen), 1)
+        self.assertNotEqual(seen[0][0], self.archive)
+        self.assertEqual(seen[0][1], self.archive.read_bytes())
+
+    def test_archive_changed_after_its_check_is_refused(self):
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.archive.write_bytes(self.archive.read_bytes() + b"swapped")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+        self.assertFalse((self.root / "prefix" / "share" / "pulp" / "vellum-sdk").exists())
 
     def test_hardlink_name_is_resolved_from_extraction_root(self):
         archive = self.root / "hardlink.tar.gz"

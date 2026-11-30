@@ -171,6 +171,13 @@ cd pulp
 ./setup.sh --examples                         # ... or include the example projects
 ```
 
+Vellum provides the editor UI. A configure that asks for it (`-DPULP_UI=vellum`,
+or any `PULP_ENABLE_PULP_VELLUM*` option) fetches the release `pulp.lock` pins,
+verifies it and caches it, with or without `setup.sh`.
+
+- Another release: `-DPULP_VELLUM=latest` or `-DPULP_VELLUM=vX.Y.Z`, or point `Vellum_DIR` at your own SDK.
+- No Vellum and no download: `-DPULP_UI=none` (or `PULP_UI=none` in the environment).
+
 On Windows, use the supported PowerShell bootstrap before configuring/building:
 
 ```powershell
