@@ -4531,3 +4531,7 @@ includes no `pulp/render` header. Keep it that way: a new image verb hands its
 pixels to `encode_png_rgba` and never reaches for a surface. The unit test
 parses the bytes by hand (CRCs, IHDR, inflate, filter bytes), so an encoder
 change that a viewer would forgive still fails there.
+
+## `pulp design record` and `lint-adherence` never read a failure as empty
+
+Both verbs read their input through `read_text_file_checked` (`tools/cli/design_file_io.hpp`), which fails for a non-regular file, an unreadable file or a stream error. The older `read_text_file` returns an empty string on any failure, so using it there makes an unreadable file lint clean, or lets `record` rewrite a ledger it could not read. The ledger must also be one whole JSON object whose assets all carry a non-empty `name` (`ledger_json_is_intact`), because `parse_ledger` drops anything else and the next write would lose it. `--reconcile` aborts when an asset path cannot be inspected rather than treating the error as "missing". Files are written through `write_text_file_atomic`, which creates a uniquely named temp file exclusively, so do not reintroduce a fixed `<file>.tmp` sibling.
