@@ -1,0 +1,3 @@
+manufacturer,device,section,parameter_name,parameter_description,cc_msb,cc_lsb,cc_min_value,cc_max_value,cc_default_value,nrpn_msb,nrpn_lsb,nrpn_min_value,nrpn_max_value,nrpn_default_value,orientation,notes,usage
+Copper Current,Aurora,Shape,"Shape, ""coarse""",Original fixture,27,,3,101,33,5,19,20,9000,2050,0-based,,
+Copper Current,Aurora,Mix,Blend,Original fixture,14,46,0,12000,4097,,,,,,0-based,,

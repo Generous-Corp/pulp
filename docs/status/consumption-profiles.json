@@ -231,6 +231,9 @@
     "core/dawproject/include": [
       "pulp/dawproject/dawproject_export.hpp"
     ],
+    "core/device/include": [
+      "pulp/device/package.hpp"
+    ],
     "core/dsl/include": [
       "pulp/dsl/dsl_processor.hpp",
       "pulp/dsl/faust_base.hpp",
@@ -1815,7 +1818,7 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 92,
+        "installed_target_count": 93,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
@@ -2052,6 +2055,10 @@
           {
             "exported_as": "Pulp::timeline",
             "closure_node_count": 22
+          },
+          {
+            "exported_as": "Pulp::device",
+            "closure_node_count": 20
           },
           {
             "exported_as": "Pulp::editor-bridge",
@@ -3267,6 +3274,68 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": []
+        },
+        "device": {
+          "target": "pulp-device",
+          "exported_as": "Pulp::device",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/device",
+          "closure": {
+            "node_count": 20,
+            "pulp_targets": [
+              "pulp-device",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 15,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/device/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
+          ]
         },
         "dsl": {
           "target": "pulp-dsl",
