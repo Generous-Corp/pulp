@@ -102,7 +102,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
     def pinned(self, **changes) -> dict:
         record = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.2",
                   "source": "pinned-release", "tag": "v0.2.2", "archive_sha256": self.DIGEST,
-                  "bundled": "sdk/", "verified": True}
+                  "bundled": ".", "verified": True}
         record.update(changes)
         return record
 
@@ -155,9 +155,14 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         (sdk / "lib/libvellum.1.dylib").chmod(0o644)
         os.symlink("libvellum.1.dylib", sdk / "lib/libvellum.dylib")
         (sdk / "lib/cmake/Vellum/VellumConfig.cmake").chmod(0o644)
+        # The Vellum CLI beside sdk/, as a release archive carries it.
+        cli = sdk.parent / "vellum_cli.py"
+        cli.write_text("print('vellum')\n", encoding="utf-8")
+        cli.chmod(0o644)
         archive = Path(self.tmp.name) / "vellum-sdk.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(sdk, arcname="sdk")
+            tar.add(cli, arcname="vellum_cli.py")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest,
                                                "sdk_url": "https://example.invalid/v.tar.gz"}}),
@@ -216,6 +221,19 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         os.symlink("cmake", link)
         errors = checker.bundled_tree_errors(prefix, lock, archive)
         self.assertTrue(any("lib/libvellum.dylib links elsewhere" in e for e in errors), errors)
+
+    def test_release_refuses_a_changed_vellum_cli(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/vellum_cli.py").write_text("tampered\n",
+                                                                       encoding="utf-8")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("0.2.2/vellum_cli.py differs" in e for e in errors), errors)
+
+    def test_release_refuses_a_bundle_without_the_vellum_cli(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/vellum_cli.py").unlink()
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("vellum_cli.py is missing" in e for e in errors), errors)
 
     def test_release_passes_the_pinned_archive_to_the_gate(self) -> None:
         self.assertIn('check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \\\n'

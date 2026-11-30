@@ -26,9 +26,14 @@ class BundleVellumSdkTests(unittest.TestCase):
         (source / "sdk" / "lib").mkdir()
         (source / "sdk" / "share" / "doc" / "Vellum" / "NOTICE.md").write_text("Vellum notice\n", encoding="utf-8")
         (source / "sdk" / "lib" / "libvellum-gpu.dylib").write_bytes(b"gpu")
+        # The Vellum CLI and its tooling sit beside sdk/ in a release archive.
+        (source / "vellum_cli.py").write_text("print('vellum')\n", encoding="utf-8")
+        (source / "node" / "bin").mkdir(parents=True)
+        (source / "node" / "bin" / "node").write_bytes(b"node")
         self.archive = self.root / "vellum-sdk-0.2.0-darwin-arm64.tar.gz"
         with tarfile.open(self.archive, "w:gz") as tar:
-            tar.add(source / "sdk", arcname="sdk")
+            for name in ("sdk", "vellum_cli.py", "node"):
+                tar.add(source / name, arcname=name)
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.lock = self.root / "pulp.lock"
         self.lock.write_text(json.dumps({"vellum": {"tag": "v0.2.0", "sdk_digest": digest, "sdk_url": "https://example.invalid/vellum-sdk.tar.gz"}}), encoding="utf-8")
@@ -44,7 +49,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         self.assertTrue((prefix / "share/pulp/integrations/pulp-vellum/bridge.hpp").is_file())
         self.assertIn("## Vellum SDK", (prefix / "NOTICE.md").read_text(encoding="utf-8"))
 
-    def test_staging_records_a_manifest_of_the_sdk_tree(self):
+    def test_staging_records_a_manifest_of_the_whole_archive(self):
         prefix = self.root / "prefix"
         staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
                                archive=self.archive, archive_dir=None, integrations=self.integration)
@@ -52,12 +57,16 @@ class BundleVellumSdkTests(unittest.TestCase):
         lines = (staged / bundle.MANIFEST_NAME).read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[0], f"{bundle.MANIFEST_SCHEMA}\t{digest}")
         entries = {line.split("\t")[2]: line.split("\t")[:2] for line in lines[1:]}
-        self.assertEqual(entries["lib/libvellum-gpu.dylib"],
+        self.assertEqual(entries["sdk/lib/libvellum-gpu.dylib"],
                          ["file", hashlib.sha256(b"gpu").hexdigest()])
-        self.assertIn("share/doc/Vellum/NOTICE.md", entries)
-        # Only sdk/ is recorded, every file of it, and nothing else.
-        on_disk = sorted(p.relative_to(staged / "sdk").as_posix()
-                         for p in (staged / "sdk").rglob("*") if p.is_file())
+        self.assertIn("sdk/share/doc/Vellum/NOTICE.md", entries)
+        # The CLI and tooling beside sdk/ are recorded too.
+        self.assertIn("vellum_cli.py", entries)
+        self.assertIn("node/bin/node", entries)
+        # Every file of the archive, and not the marker or the manifest.
+        on_disk = sorted(p.relative_to(staged).as_posix() for p in staged.rglob("*")
+                         if p.is_file() and p.name not in ("pulp-sdk-digest.txt",
+                                                           bundle.MANIFEST_NAME))
         self.assertEqual(sorted(entries), on_disk)
         # The manifest is published before the digest marker that means "staged".
         self.assertTrue((staged / "pulp-sdk-digest.txt").is_file())
@@ -69,7 +78,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         os.symlink("libvellum-a.1.dylib", sdk / "lib" / "libvellum-a.dylib")
         manifest = bundle.write_sdk_manifest(sdk.parent, "0" * 64)
         lines = manifest.read_text(encoding="utf-8").splitlines()
-        self.assertIn("link\tlibvellum-a.1.dylib\tlib/libvellum-a.dylib", lines)
+        self.assertIn("link\tlibvellum-a.1.dylib\tsdk/lib/libvellum-a.dylib", lines)
 
     def install_vellum(self, prefix: Path, **record) -> Path:
         """Stand in for `cmake --install` of a Vellum-mode tree, which carries its Vellum."""
@@ -355,6 +364,20 @@ class BundleVellumSdkTests(unittest.TestCase):
         self.assertFalse((restaged / "sdk" / "stale.txt").exists())
         self.assertEqual(bundle.staged_digest(prefix, tag), digest)
         self.assertEqual((prefix / "NOTICE.md").read_text(encoding="utf-8").count("## Vellum SDK"), 1)
+
+    def test_a_staging_with_an_sdk_only_manifest_is_staged_again(self):
+        prefix = self.root / "prefix"
+        staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                               archive=self.archive, archive_dir=None, integrations=self.integration)
+        # An older staging's manifest covered only sdk/ (schema v1).
+        manifest = staged / bundle.MANIFEST_NAME
+        tag, digest, _ = bundle._lock(self.lock)
+        manifest.write_text(f"pulp.vellum-sdk-manifest.v1\t{digest}\n", encoding="utf-8")
+        self.assertIsNone(bundle.staged_digest(prefix, tag))
+        restaged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                                 archive=self.archive, archive_dir=None, integrations=self.integration)
+        self.assertTrue(bundle.current_manifest(restaged))
+        self.assertEqual(bundle.staged_digest(prefix, tag), digest)
 
     def test_notice_merge_is_idempotent(self):
         prefix = self.root / "prefix"

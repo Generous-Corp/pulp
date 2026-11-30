@@ -203,39 +203,50 @@ def staged_digest(prefix: Path, tag: str) -> str | None:
     marker = staged_sdk_root(prefix, tag) / "pulp-sdk-digest.txt"
     if (prefix / "share" / "pulp" / PUBLISH_PENDING).exists() or not marker.is_file():
         return None
-    # A staging from before the manifest existed cannot be re-checked by an
-    # install, so it does not count; _publish stages it again.
-    if not (staged_sdk_root(prefix, tag) / MANIFEST_NAME).is_file():
+    # A staging from before the current manifest (none, or one that covers only
+    # sdk/) cannot be re-checked whole by an install, so it does not count;
+    # _publish stages it again.
+    if not current_manifest(staged_sdk_root(prefix, tag)):
         return None
     return marker.read_text(encoding="utf-8").strip() or None
 
 
 MANIFEST_NAME = "pulp-sdk-manifest.txt"
-MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v1"
+MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v2"
+
+
+def current_manifest(staged: Path) -> bool:
+    """Whether <staged> has a manifest of the current schema (the whole archive)."""
+    manifest = staged / MANIFEST_NAME
+    if not manifest.is_file():
+        return False
+    with manifest.open(encoding="utf-8") as handle:
+        return handle.readline().startswith(f"{MANIFEST_SCHEMA}\t")
 
 
 def write_sdk_manifest(staged: Path, digest: str) -> Path:
-    """Record every file and symlink under <staged>/sdk, so a copy can be re-checked.
+    """Record every file and symlink of the extracted archive, so a copy can be re-checked.
 
     The archive digest proves what was extracted, once, here. An install that
-    later copies <staged>/sdk into a Pulp SDK re-hashes the copy against this
-    manifest before it records the Vellum as verified (PulpVellumSdkProvenance.cmake).
-    Lines are tab-separated: the schema and archive digest, then one
-    ``file<TAB>sha256<TAB>path`` or ``link<TAB>target<TAB>path`` per entry, with
-    paths relative to sdk/ in sorted order.
+    later copies the staged Vellum (sdk/ and the CLI and tooling beside it) into
+    a Pulp SDK re-hashes the copy against this manifest before it records the
+    Vellum as verified (PulpVellumSdkProvenance.cmake). Lines are tab-separated:
+    the schema and archive digest, then one ``file<TAB>sha256<TAB>path`` or
+    ``link<TAB>target<TAB>path`` per entry, with paths relative to <staged> in
+    sorted order. Call it before the digest marker and the manifest itself are
+    written into <staged>.
     """
-    sdk = staged / "sdk"
     lines = [f"{MANIFEST_SCHEMA}\t{digest}"]
-    for root, dirs, files in os.walk(sdk, followlinks=False):
+    for root, dirs, files in os.walk(staged, followlinks=False):
         here = Path(root)
         for name in sorted(dirs):
             path = here / name
             if path.is_symlink():
-                lines.append(f"link\t{os.readlink(path)}\t{path.relative_to(sdk).as_posix()}")
+                lines.append(f"link\t{os.readlink(path)}\t{path.relative_to(staged).as_posix()}")
         dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
         for name in sorted(files):
             path = here / name
-            relative = path.relative_to(sdk).as_posix()
+            relative = path.relative_to(staged).as_posix()
             if any(ch in relative for ch in "\t\n;"):
                 raise ValueError(f"Vellum SDK path cannot be recorded in the manifest: {relative!r}")
             if path.is_symlink():
@@ -282,11 +293,12 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
         with tempfile.TemporaryDirectory(prefix=f".{sdk_root.name}-", dir=sdk_root.parent) as staging:
             staging_root = Path(staging)
             interrupted = pending.exists() and not digest_marker.exists()
-            # A completed staging from before the manifest existed: its digest
+            # A completed staging from before the current manifest: its digest
             # marker proves this script published it, but no install can
-            # re-check a copy of it, so it is replaced like an interrupted one.
+            # re-check a whole copy of it, so it is replaced like an
+            # interrupted one.
             unmanifested = (not pending.exists() and digest_marker.is_file()
-                            and not (sdk_root / MANIFEST_NAME).is_file())
+                            and not current_manifest(sdk_root))
             if interrupted or unmanifested:
                 for leftover, name in ((sdk_root, "stale-sdk"), (integration_dest, "stale-integrations")):
                     if leftover.exists() or leftover.is_symlink():

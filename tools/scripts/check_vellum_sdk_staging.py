@@ -115,12 +115,15 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
         return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
     root = prefix / "share/pulp/vellum-sdk" / tag.removeprefix("v")
     record_path = root / "pulp-vellum-provenance.json"
+    # The record names the part of the archive the install carries: "." (all of
+    # it, the current layout) or "sdk/" (an install from before the CLI and its
+    # tooling were bundled).
     try:
-        bundled = json.loads(record_path.read_text(encoding="utf-8")).get("bundled", "sdk/")
+        bundled = json.loads(record_path.read_text(encoding="utf-8")).get("bundled", ".")
     except (OSError, json.JSONDecodeError):
-        bundled = "sdk/"
+        bundled = "."
     parts = PurePosixPath(str(bundled)).parts
-    if not parts or any(part in ("..", "/") for part in parts):
+    if any(part in ("..", "/") for part in parts):
         return [f"{record_path.name} names an unusable bundled tree {bundled!r}"]
     installed = root.joinpath(*parts)
     if not installed.is_dir():
@@ -132,8 +135,9 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
             return [f"pulp.lock's {tag} archive has no {bundled} tree"]
         expected = _tree(expected_root)
     present = _tree(installed)
+    present.pop("pulp-vellum-provenance.json", None)
     errors = []
-    label = f"share/pulp/vellum-sdk/{root.name}/{PurePosixPath(*parts)}"
+    label = f"share/pulp/vellum-sdk/{root.name}" + (f"/{PurePosixPath(*parts)}" if parts else "")
     for relative in sorted(expected.keys() - present.keys()):
         errors.append(f"{label}/{relative} is missing from the bundled Vellum")
     for relative in sorted(present.keys() - expected.keys()):

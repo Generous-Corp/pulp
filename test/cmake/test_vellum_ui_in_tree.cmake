@@ -589,19 +589,21 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(REMOVE_RECURSE "${_root}")
 
     # A small Vellum release archive: an sdk/ tree (a dylib, a symlink to it, a
-    # header, the CMake package and the notice) plus payload outside sdk/.
+    # header, the CMake package and the notice) plus the CLI and tooling beside
+    # it, which the install carries too.
     set(_src "${_root}/archive-src")
     file(WRITE "${_src}/sdk/lib/cmake/Vellum/VellumConfig.cmake" "set(Vellum_FOUND TRUE)\n")
     file(WRITE "${_src}/sdk/lib/libvellum-core.1.dylib" "vellum core\n")
     file(CREATE_LINK "libvellum-core.1.dylib" "${_src}/sdk/lib/libvellum-core.dylib" SYMBOLIC)
     file(WRITE "${_src}/sdk/include/vellum/core.hpp" "#pragma once\n")
     file(WRITE "${_src}/sdk/share/doc/Vellum/NOTICE.md" "Vellum notice\n")
-    file(WRITE "${_src}/node/LICENSE" "not bundled\n")
+    file(WRITE "${_src}/node/LICENSE" "node licence\n")
+    file(WRITE "${_src}/vellum_cli.py" "print('vellum')\n")
     set(_archive "${_root}/vellum-sdk-0.9.1-darwin-arm64.tar.gz")
     # Python's tarfile, because `cmake -E tar` on macOS adds AppleDouble ._
     # entries for extended attributes, which no Vellum release carries.
     execute_process(COMMAND "${_python}" -I -c
-            "import sys, tarfile\nwith tarfile.open(sys.argv[1], 'w:gz') as t:\n    t.add('sdk')\n    t.add('node')"
+            "import sys, tarfile\nwith tarfile.open(sys.argv[1], 'w:gz') as t:\n    t.add('sdk')\n    t.add('node')\n    t.add('vellum_cli.py')"
             "${_archive}"
         WORKING_DIRECTORY "${_src}" RESULT_VARIABLE _rc)
     if(NOT _rc EQUAL 0)
@@ -626,13 +628,18 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     endif()
     set(_staged "${_root}/staged/share/pulp/vellum-sdk/0.9.1/sdk")
 
-    # Copies an SDK root the way the install does, and returns the copy.
+    # Copies a Vellum SDK the way the install does (its sdk/ tree, then
+    # PulpVellumSdkInstallArchive.cmake for the rest of a staged archive), and
+    # returns the installed share/pulp/vellum-sdk/<version> root.
     function(_provenance_copy from name out)
+        set(_dest "${_root}/installs/${name}/0.9.1")
         file(REMOVE_RECURSE "${_root}/installs/${name}")
-        file(MAKE_DIRECTORY "${_root}/installs/${name}")
-        file(COPY "${from}" DESTINATION "${_root}/installs/${name}")
-        get_filename_component(_leaf "${from}" NAME)
-        set(${out} "${_root}/installs/${name}/${_leaf}" PARENT_SCOPE)
+        file(MAKE_DIRECTORY "${_dest}")
+        file(COPY "${from}/" DESTINATION "${_dest}/sdk")
+        set(PULP_VELLUM_SDK_ROOT "${from}")
+        set(PULP_VELLUM_SDK_DEST "${_dest}")
+        include("${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstallArchive.cmake")
+        set(${out} "${_dest}" PARENT_SCOPE)
     endfunction()
     # <case> <source root> <copy> <lock> <source> <verified> [reason pattern]
     function(_provenance_expect case source copy lock want_source want_verified)
@@ -657,22 +664,40 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     endfunction()
 
     _provenance_copy("${_staged}" pinned _copy)
+    foreach(_carried vellum_cli.py node/LICENSE sdk/lib/libvellum-core.1.dylib)
+        if(NOT EXISTS "${_copy}/${_carried}")
+            message(FATAL_ERROR "sdk-provenance: the install did not carry the staged archive's ${_carried}")
+        endif()
+    endforeach()
     _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
     _provenance_copy("${_staged}" dylib _copy)
-    file(APPEND "${_copy}/lib/libvellum-core.1.dylib" "patched\n")
+    file(APPEND "${_copy}/sdk/lib/libvellum-core.1.dylib" "patched\n")
     _provenance_expect("a modified dylib" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "libvellum-core.1.dylib differs")
     _provenance_copy("${_staged}" header _copy)
-    file(APPEND "${_copy}/include/vellum/core.hpp" "#error tampered\n")
+    file(APPEND "${_copy}/sdk/include/vellum/core.hpp" "#error tampered\n")
     _provenance_expect("a modified header" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "core.hpp differs")
     _provenance_copy("${_staged}" added _copy)
-    file(WRITE "${_copy}/lib/libvellum-extra.dylib" "added\n")
+    file(WRITE "${_copy}/sdk/lib/libvellum-extra.dylib" "added\n")
     _provenance_expect("an added file" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "not part of the staged release")
     _provenance_copy("${_staged}" relinked _copy)
-    file(REMOVE "${_copy}/lib/libvellum-core.dylib")
-    file(CREATE_LINK "../include/vellum/core.hpp" "${_copy}/lib/libvellum-core.dylib" SYMBOLIC)
+    file(REMOVE "${_copy}/sdk/lib/libvellum-core.dylib")
+    file(CREATE_LINK "../include/vellum/core.hpp" "${_copy}/sdk/lib/libvellum-core.dylib" SYMBOLIC)
     _provenance_expect("a retargeted symlink" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "links to")
+    _provenance_copy("${_staged}" cli _copy)
+    file(APPEND "${_copy}/vellum_cli.py" "import os\n")
+    _provenance_expect("a modified Vellum CLI" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "vellum_cli.py differs")
+    _provenance_copy("${_staged}" nocli _copy)
+    file(REMOVE "${_copy}/vellum_cli.py")
+    _provenance_expect("a missing Vellum CLI" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "vellum_cli.py is missing")
+    # A staging from before the whole-archive manifest (v1 covered only sdk/).
+    set(_older "${_root}/older/0.9.1")
+    file(COPY "${_staged}" DESTINATION "${_older}")
+    file(WRITE "${_older}/pulp-sdk-digest.txt" "${_archive_digest}\n")
+    file(WRITE "${_older}/pulp-sdk-manifest.txt" "pulp.vellum-sdk-manifest.v1\t${_archive_digest}\n")
+    _provenance_copy("${_older}/sdk" older _copy)
+    _provenance_expect("an sdk-only manifest" "${_older}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "predates")
 
     # Forged stagings: a marker with the lock's digest but no manifest, and
     # markers that are not digests.

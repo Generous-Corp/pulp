@@ -2294,9 +2294,12 @@ an SDK unless that record says `pinned-release`, `verified: true`, with
 Vellum, so the gate also takes `--archive` (the pinned archive the release
 already downloaded), re-hashes it against the lock, extracts it and compares
 the bundled tree with it: paths, contents, symlink targets and file modes.
-Without `--archive` it refuses. `bundle_vellum_sdk.py` and configure treat a
-staging that has a digest marker but no `pulp-sdk-manifest.txt` (staged before
-the manifest existed) as not staged and stage it again. `bundle_vellum_sdk.py` leaves a verified pinned
+Without `--archive` it refuses. The bundled tree is the whole archive (sdk/ plus
+the Vellum CLI and its tooling), the same layout a release stages, so a changed
+or missing `vellum_cli.py` is refused like a changed dylib. `bundle_vellum_sdk.py`
+and configure treat a staging whose digest marker has no current (v2,
+whole-archive) `pulp-sdk-manifest.txt` beside it as not staged and stage it
+again. `bundle_vellum_sdk.py` leaves a verified pinned
 installed Vellum in place and only adds `share/pulp/integrations` and the merged
 `NOTICE.md`; never "fix" a refusal there by deleting the installed SDK
 directory, which throws away the install-time verification. Rebuild against the
