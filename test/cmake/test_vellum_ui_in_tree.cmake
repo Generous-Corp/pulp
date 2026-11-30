@@ -642,6 +642,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         file(WRITE "${_dir}/src/CMakeLists.txt"
             "cmake_minimum_required(VERSION 3.24)\n"
             "project(retired_fixture LANGUAGES CXX)\n"
+            "enable_testing()\n"
             "set(PULP_UI_FROM_VELLUM_IN_TREE ${mode})\n"
             "set(PULP_TEST_PCH OFF)\n"
             "add_library(Catch2::Catch2WithMain INTERFACE IMPORTED)\n"
@@ -698,6 +699,13 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _reject("${_text}" "fixture: target gone-group" "a target for the retired group")
     _reject("${_text}" "retired test kept-" "a report for an unlisted test")
     _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 7 tests retired from this mode" "the retired count")
+    # What CTest sees: the unlisted suites' discovery is registered, the
+    # retired suite and the retired catch_discover_tests() target are not.
+    file(READ "${FIXTURE_DIR}/retired-on/build/CTestTestfile.cmake" _ctest)
+    _expect("${_ctest}" "kept-suite" "the unlisted suite's discovery in CTestTestfile")
+    _expect("${_ctest}" "kept-group" "the unlisted group's discovery in CTestTestfile")
+    _reject("${_ctest}" "gone-catch" "the retired catch_discover_tests() target in CTestTestfile")
+    _reject("${_ctest}" "gone-suite" "the retired suite in CTestTestfile")
 
     # The mode off: the same list changes nothing.
     _retired_fixture(off OFF "${_body_ok}" _rc _text)
