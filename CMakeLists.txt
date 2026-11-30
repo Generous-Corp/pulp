@@ -174,6 +174,19 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "the node editor comes from the Vellum graph package, Pulp's own "
             "pulp::view-graph-editor is left out with core/view")
     endif()
+    # The inspector overlay (pulp-inspect, GPU builds) links the package that holds its
+    # component tree walker. The option defaults ON in this mode, but a cache
+    # left by an earlier configure, or an explicit OFF, would otherwise surface
+    # as a missing-target error at generate time.
+    if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS
+            AND DEFINED PULP_ENABLE_PULP_VELLUM_COMPONENTS
+            AND NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs "
+            "PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON: pulp-inspect links "
+            "the retained-components package for its view tree walker. Remove the OFF "
+            "from the configure or from the build directory's cache.")
+    endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
 # Pulp's own UI directories are added through this, so the option above can leave
