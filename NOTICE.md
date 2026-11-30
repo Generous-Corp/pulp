@@ -13,6 +13,18 @@ here. They are recognized in `DEPENDENCIES.md` ("System / OS-Provided
 Dependencies") and on the public licensing page
 (`docs/reference/licensing.md` → generouscorp.com/pulp/licensing).
 
+## Design references
+
+- **MIDIApps**, by Kurt Revis and contributors. SysEx Librarian helped inform
+  multi-message file inspection and the planned capture and transfer workflow:
+  record one or many messages, show message counts, and let users control
+  timing. MIDI Monitor informed the diagnostic workflow around source, time
+  and message details. [MIDIApps](https://github.com/krevis/MIDIApps)
+- **juce-utils**, by Christof Ruch. Its hardware-editor use cases informed the
+  exact integer RPN and NRPN encoder. Pulp's implementation shares the byte
+  encoding with its own MPE builders. The recorder workflow also informed
+  armed capture that finishes after sustained quiet. [juce-utils](https://github.com/christofmuc/juce-utils)
+
 ---
 
 ## AudioUnitSDK
@@ -2558,7 +2570,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `d361ea5b855707391798b7315183d99b6cbe69b6`. It adds no third-party code to a Pulp build; its Dawn is
+commit `2191e8a3ee823ba1946b83e466c2fd20c3494e4d`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License

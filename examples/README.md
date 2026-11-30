@@ -7,6 +7,8 @@ Every directory under `examples/` is listed below, in one of two groups.
 
 The proof consumers are also listed with their intended future home under `test/consumers/`. That move is not done yet; see the end of this page.
 
+Every directory is also classified in `docs/status/examples-manifest.json` for the phased Vellum cut: audio-only, moves to Vellum, quarantined for a later platform phase, or deleted. `tools/scripts/examples_manifest_guard.py` fails when a directory and its entry disagree.
+
 ## Building and running
 
 Examples are off in a default source build. Add `--examples`:
@@ -31,6 +33,8 @@ cmake -S examples/<dir> -B build/<dir> -DPulp_DIR=<sdk>/lib/cmake/Pulp
 |---|---|---|
 | `pulp-gain` | Smallest plugin: gain, bypass, all formats, a golden-file audio test | `pulp build --examples --target PulpGain_Standalone` |
 | `midi-learn-demo` | MIDI Learn end to end: processor, controller feedback, saved mappings, and headless editor pieces (the shipped plug-in has no editor wiring yet) | `pulp build --examples --target MidiLearnDemo_CLAP` |
+| `sysex-dump-inspector` | Validate and inspect raw SysEx backup files (**SDK project**) | Configure as an SDK project, then run `pulp-sysex-inspect backup.syx` |
+| `midi-parameter-write` | Preview an exact MIDI 1.0 parameter write (**SDK project**) | Configure as an SDK project, then run `pulp-midi-parameter-write` |
 | `pulp-effect` | Biquad filter with parameters and state save and restore | `pulp build --examples --target PulpEffect_CLAP` |
 | `pulp-compressor` | Sidechain compressor, multi-bus routing | `pulp build --examples --target PulpCompressor_CLAP` |
 | `pulp-delay` | Stereo character delay with tempo sync and an in-loop tone control | `pulp build --examples --target PulpDelay_Standalone` |

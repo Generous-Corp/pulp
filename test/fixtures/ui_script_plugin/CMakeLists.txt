@@ -45,6 +45,59 @@ if(TARGET PulpUiScriptFixture_Standalone AND PULP_DEV_BUILD)
         NO_DEFINE)
 endif()
 
+# The same plug-in declared with UI_ENGINE vellum: the script and its embedded
+# assets open through the Vellum editor factory, so each format module and the
+# standalone app link no Pulp view layer. Built only where the scripted Vellum
+# bridge is (PULP_ENABLE_PULP_VELLUM with an SDK exporting
+# Vellum::MirrorView_script); nothing here is launched.
+if(TARGET pulp-vellum-scripted AND CMAKE_NM)
+    pulp_add_plugin(PulpUiScriptVellumFixture
+        FORMATS           ${_ui_script_formats}
+        PLUGIN_NAME       "Pulp UI Script Vellum Fixture"
+        BUNDLE_ID         "dev.pulp.test.ui-script-vellum-fixture"
+        MANUFACTURER      "Pulp"
+        VERSION           "1.0.0"
+        CATEGORY          Effect
+        PLUGIN_CODE       "PUiV"
+        MANUFACTURER_CODE "PlUs"
+        SOURCES           ui_script_gain.hpp
+        PROCESSOR_FACTORY pulp::test_fixtures::create_ui_script_gain
+        UI_SCRIPT         ui/main.js
+        UI_ENGINE         vellum
+    )
+    if(TARGET PulpUiScriptVellumFixture_AU)
+        target_compile_definitions(PulpUiScriptVellumFixture_AU PRIVATE
+            PULP_UI_SCRIPT_FIXTURE_AU_CLASS=PulpUiScriptVellumFixtureAU)
+    endif()
+    set(_vellum_route_targets "")
+    foreach(_fmt IN LISTS _ui_script_formats)
+        if(NOT TARGET PulpUiScriptVellumFixture_${_fmt})
+            continue()
+        endif()
+        list(APPEND _vellum_route_targets PulpUiScriptVellumFixture_${_fmt})
+        string(TOLOWER "${_fmt}" _route_format)
+        add_test(NAME ui-script-vellum-route-${_route_format}
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
+                "-DBINARY=$<TARGET_FILE:PulpUiScriptVellumFixture_${_fmt}>" -DROUTE=vellum
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/check_vellum_route.cmake")
+        set_tests_properties(ui-script-vellum-route-${_route_format} PROPERTIES
+            LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 60)
+    endforeach()
+    add_custom_target(pulp-ui-script-vellum-fixture DEPENDS ${_vellum_route_targets})
+    # The census reads built plug-in images, which no labelled test executable
+    # links, so a lane that builds only its test executables would hand the
+    # census a missing file. Build them first, on a governed share of the host.
+    add_test(NAME ui-script-vellum-route-build
+        COMMAND "${PROJECT_SOURCE_DIR}/tools/ci/governed-build.sh"
+            ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target pulp-ui-script-vellum-fixture)
+    set_tests_properties(ui-script-vellum-route-build PROPERTIES
+        LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 1800
+        FIXTURES_SETUP ui-script-vellum-route)
+    get_property(_vellum_route_tests DIRECTORY PROPERTY TESTS)
+    list(FILTER _vellum_route_tests INCLUDE REGEX "^ui-script-vellum-route-(vst3|clap|au|standalone)$")
+    set_tests_properties(${_vellum_route_tests} PROPERTIES FIXTURES_REQUIRED ui-script-vellum-route)
+endif()
+
 add_executable(pulp-ui-script-editor-probe editor_probe.mm)
 target_link_libraries(pulp-ui-script-editor-probe PRIVATE
     pulp::host "-framework AppKit" "-framework AudioToolbox")
@@ -146,4 +199,35 @@ if(PULP_HAS_CLAP)
         COST 30
         TIMEOUT 300
         ENVIRONMENT_MODIFICATION "${_ui_script_editor_env}")
+endif()
+
+# The scripted-editor route census on fixed listings (cat stands in for nm),
+# with symbols taken from real images. A listing with Pulp's editor stack
+# reads as legacy. An image that defines the Vellum factory beside that stack
+# (what a UI_ENGINE vellum plug-in linked to the view layer looks like) fails
+# the vellum verdict, and that case is the negative control: it must be
+# rejected. Undefined references and std instantiations over a pulp::view type
+# do not count against a Vellum image.
+find_program(_ui_script_census_cat cat)
+if(_ui_script_census_cat)
+    foreach(_control legacy-passes mixed-not-vellum vellum-ignores-references)
+        if(_control STREQUAL "legacy-passes")
+            set(_listing legacy_route.nm)
+            set(_route legacy)
+        elseif(_control STREQUAL "mixed-not-vellum")
+            set(_listing mixed_route.nm)
+            set(_route vellum)
+        else()
+            set(_listing vellum_route.nm)
+            set(_route vellum)
+        endif()
+        add_test(NAME ui-script-vellum-route-census-${_control}
+            COMMAND ${CMAKE_COMMAND} -DNM=${_ui_script_census_cat}
+                "-DBINARY=${CMAKE_CURRENT_SOURCE_DIR}/${_listing}" -DROUTE=${_route}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/check_vellum_route.cmake")
+        set_tests_properties(ui-script-vellum-route-census-${_control} PROPERTIES
+            LABELS "format;scripted-ui" TIMEOUT 60)
+    endforeach()
+    set_tests_properties(ui-script-vellum-route-census-mixed-not-vellum PROPERTIES
+        WILL_FAIL TRUE)
 endif()

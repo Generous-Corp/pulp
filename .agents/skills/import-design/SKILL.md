@@ -6228,8 +6228,8 @@ For `--from claude`, the CLI emits a starter C++ file demonstrating how to wire 
 
 - Replace the `MyPluginEditor` placeholder with the editor class that owns the `WebViewPanel`.
 - Register one `bridge_.add_handler("type", ...)` per message type your editor emits. Use `EditorBridge::get_float / get_uint / get_string` for safe payload reads, and `EditorBridge::ok_response() / ok_response(extras) / err_response(msg)` for replies.
-- Call `bridge_.attach_webview(*panel_)` to route WebView messages through the dispatcher.
-- For the native-JS-runtime path, swap `attach_webview(...)` for `bridge_.attach_native_runtime(runtime, "<handler_name>")` once the runtime exposes its postMessage primitive.
+- Call `pulp::view::attach_webview(bridge_, *panel_)` (`pulp/view/editor_bridge_attach.hpp`) to route WebView messages through the dispatcher.
+- For the native-JS-runtime path, swap `attach_webview(...)` for `pulp::view::attach_native_runtime(bridge_, runtime, "<handler_name>")` once the runtime exposes its postMessage primitive.
 
 See `docs/reference/editor-bridge.md` for the full API and the standard envelope-level error vocabulary (`malformed_json`, `unknown_type`, `missing_field`, `wrong_type`, `internal_error`).
 
@@ -8644,3 +8644,13 @@ generated-JS emitter in `design_codegen.cpp` and the native lowering in
 `apply_layout` (`design_import_native_common.cpp`). Change them together;
 `design import screenshot parity compares live and baked native fixtures`
 (the `clipped-stack` fixture) fails when only one lane keeps the height.
+
+## The import CLI needs Skia's ICU data beside it on Windows
+
+`pulp-import-design` shapes text through SkParagraph, whose ICU-backed
+`SkUnicode` is null without `icudtl.dat` and traps on its `fUnicode` check
+(`SkIcuLoader: datafile missing: <dir>\icudtl.dat`). Plug-ins and apps get the
+file from `pulp_stage_runtime_dependencies()`; a command-line tool or test
+executable that renders text calls `pulp_stage_skia_icu_data(<target>)` itself.
+A hosted Windows run that aborts every import test with that message is this,
+not an importer regression.
