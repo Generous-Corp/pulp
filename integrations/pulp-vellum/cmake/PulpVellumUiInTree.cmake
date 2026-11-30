@@ -14,8 +14,10 @@
 # below. A consumer behind a configure-time if(TARGET <UI name>) guard would
 # instead switch itself off, so those guards outside the skipped directories
 # are listed here with what each does in this mode:
-#   tools/cli (pulp_cli_force_load_archives)  refuses: dropping the force-load
-#       would link the CLI with undefined symbols.
+#   tools/cli (pulp_cli_force_load_archives)  force-loads only the archives
+#       that stay Pulp's own (pulp-runtime, pulp-inspect-protocol); the UI names
+#       are Vellum's shared libraries. It refuses only when one of Pulp's own UI
+#       archives is still defined, which means the mode was not applied.
 #   CMakeLists.txt, the lite editor objects   off by design: they replace members
 #       of Pulp's own canvas and view archives, which this mode does not build.
 #   tools/cmake/PulpJsBytecode.cmake          takes Pulp::view first, which is the
@@ -50,6 +52,44 @@ set(PULP_VELLUM_IN_TREE_UI_TARGETS
     pulp-standalone-native)
 # The header subsystems those directories install.
 set(PULP_VELLUM_IN_TREE_UI_HEADER_SUBSYSTEMS canvas view)
+
+# <target>|<reason>. Targets that stay defined in this mode but do not build,
+# because they still include the view, canvas or 2D renderer headers that Vellum
+# now serves under its own names, or link a target that does. The mode takes
+# them out of `all` (EXCLUDE_FROM_ALL) and warns once. The scan reports
+# each one that is defined as `unbuilt <target>: <reason>`, and
+# cmake-vellum-ui-in-tree-real requires that report to equal this list, so a
+# target that is removed or renamed must leave it. That test only configures, so
+# it cannot see a target that starts building: the list was measured by building
+# the mode's `all` with `-k 0` once the format and inspect layers no longer link
+# Pulp's view core (nothing else failed), and is re-measured the same way.
+# A target that starts building must leave the list: it is out of `all` while
+# listed.
+set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
+    # The Standalone application chrome (musical typing, updater). The control
+    # host links the view-free pulp-standalone-contract in this mode instead.
+    "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
+    # The GPU-only inspector overlay, screenshot and script inspector port. The
+    # Standalone control runtime holds its minimal composition in this mode, so
+    # it does not link them.
+    "pulp-inspect|the overlay, window and domain handlers include pulp/view and pulp/canvas"
+    "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_port.hpp"
+    "pulp-appearance-audit|links the inspector overlay"
+    "pulp-inspect-ui-runtime|control_standalone_ui_adapter.cpp includes pulp/view/pointer_dispatch.hpp, and builds once the adapter takes Vellum's view mirror in this mode"
+    # The CLI and the design-import, design and screenshot tools.
+    "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
+    "pulp-import-design|includes pulp/view/design_ir.hpp"
+    "pulp-import-design-cli-policy|part of pulp-import-design"
+    "pulp-design-import-bench|includes pulp/view/design_ir.hpp"
+    "pulp-design-ir-observe|includes pulp/view/design_ir.hpp"
+    "pulp-ui-frames-observe|includes pulp/view headers"
+    "pulp-svg-probe|includes pulp/view headers"
+    "pulp-annotated-capture|includes pulp/view headers"
+    "pulp-annotated-capture-import|includes pulp/view headers"
+    "pulp-design-ab|tools/design-ab includes pulp/view headers"
+    "pulp-design-debug|tools/design includes pulp/view headers"
+    "pulp-screenshot|tools/screenshot includes pulp/view headers"
+)
 
 # Sets `out` to TRUE when the in-tree Vellum mode leaves `dir` out.
 function(pulp_vellum_in_tree_skips dir out)
@@ -115,6 +155,17 @@ function(pulp_vellum_in_tree_define_ui_targets)
         get_target_property(_links "Pulp::${_name}" INTERFACE_LINK_LIBRARIES)
         message(STATUS "Pulp UI from Vellum (in tree): pulp::${_name} -> ${_links}")
     endforeach()
+    # With the GPU on, core/render keeps its device layer in this mode and leaves
+    # only the 2D renderer to Vellum, so pulp::gpu-device must stay Pulp's own.
+    if(TARGET pulp::gpu-device)
+        get_target_property(_device "pulp::gpu-device" ALIASED_TARGET)
+        if(NOT _device STREQUAL "pulp-gpu-device")
+            message(FATAL_ERROR
+                "PULP_UI_FROM_VELLUM_IN_TREE: pulp::gpu-device resolves to '${_device}', "
+                "not Pulp's own pulp-gpu-device")
+        endif()
+        message(STATUS "Pulp UI from Vellum (in tree): pulp::gpu-device stays Pulp's (${_device})")
+    endif()
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
         CALL _pulp_vellum_in_tree_report_unported "${CMAKE_SOURCE_DIR}")
     set(PULP_SDK_VELLUM_UI_COMPAT_TARGETS "${PULP_SDK_VELLUM_UI_COMPAT_TARGETS}" PARENT_SCOPE)
@@ -124,6 +175,10 @@ endfunction()
 # a canvas, design-ir, design-import, view or timeline-view target.
 set(_PULP_VELLUM_IN_TREE_UI_NAME
     "^(pulp-|pulp::|Pulp::)(canvas|design-ir|design-import|view|timeline-view)(-[a-z0-9-]+)?$")
+# The raw 2D renderer target. The mode leaves it out and Vellum serves the
+# namespaced pulp::render, so only the plain name is a consumer of something that
+# no longer exists (it would link as -lpulp-render and fail at link time).
+set(_PULP_VELLUM_IN_TREE_RAW_RENDER_NAME "^pulp-render$")
 
 # Reports, once the whole tree is configured, every target that still names a
 # UI target this mode does not define, as
@@ -150,7 +205,13 @@ function(_pulp_vellum_in_tree_report_unported dir)
                 foreach(_item IN LISTS _value)
                     _pulp_vellum_link_tokens("${_item}" _tokens)
                     foreach(_token IN LISTS _tokens)
-                        if(_token MATCHES "${_PULP_VELLUM_IN_TREE_UI_NAME}"
+                        # Every name the skipped directories would define counts,
+                        # in its pulp-, pulp:: or Pulp:: spelling, not only the
+                        # families the pattern above covers (pulp-standalone-native).
+                        string(REGEX REPLACE "^(pulp::|Pulp::)" "pulp-" _plain "${_token}")
+                        if((_token MATCHES "${_PULP_VELLUM_IN_TREE_UI_NAME}"
+                                OR _token MATCHES "${_PULP_VELLUM_IN_TREE_RAW_RENDER_NAME}"
+                                OR _plain IN_LIST PULP_VELLUM_IN_TREE_UI_TARGETS)
                                 AND NOT TARGET "${_token}")
                             list(APPEND _found "${_target} -> ${_token}")
                         endif()
@@ -164,6 +225,105 @@ function(_pulp_vellum_in_tree_report_unported dir)
     foreach(_entry IN LISTS _found)
         message(STATUS "Pulp UI from Vellum (in tree): unported ${_entry}")
     endforeach()
+    # The unbuilt targets stay defined, so a test or tool that names them still
+    # configures, but they leave `all`, and so does every target that depends on
+    # one (it could not build either): a plain build of a configured tree must
+    # not stop on them.
+    set(_unbuilt "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+        string(REPLACE "|" ";" _fields "${_entry}")
+        list(GET _fields 0 _target)
+        list(GET _fields 1 _reason)
+        if(TARGET "${_target}")
+            message(STATUS "Pulp UI from Vellum (in tree): unbuilt ${_target}: ${_reason}")
+            list(APPEND _unbuilt "${_target}")
+        endif()
+    endforeach()
+    _pulp_vellum_in_tree_dependents("${dir}" "${_unbuilt}" _followers)
+    foreach(_target IN LISTS _unbuilt _followers)
+        set_property(TARGET "${_target}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+    endforeach()
+    if(_unbuilt)
+        list(LENGTH _unbuilt _unbuilt_count)
+        list(JOIN _unbuilt ", " _unbuilt_names)
+        set(_follow_text "")
+        if(_followers)
+            list(LENGTH _followers _follower_count)
+            list(JOIN _followers ", " _follower_names)
+            set(_follow_text ", and ${_follower_count} that depend on them: ${_follower_names}")
+        endif()
+        message(WARNING
+            "PULP_UI_FROM_VELLUM_IN_TREE: ${_unbuilt_count} targets stay defined but are left "
+            "out of `all` because they do not build in this mode yet: ${_unbuilt_names}${_follow_text}")
+    endif()
+    # With the GPU on, the retained device layer is only usable by a tree that
+    # generates, so the GPU stays off while any consumer is unported. The refusal
+    # lifts by itself once the scan above finds none.
+    if(_found AND PULP_ENABLE_GPU)
+        list(JOIN _found "\n  " _list)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_GPU=OFF while consumers still "
+            "link a UI target this mode leaves out:\n  ${_list}\n"
+            "Port them first; the GPU-on mode is allowed once none is left.")
+    endif()
+endfunction()
+
+# Sets `out` to every target under `dir` that depends, directly or through
+# another, on one of `targets`: by linking it (aliases resolved), through
+# add_dependencies(), or as the control-shipping scan of its artifact.
+function(_pulp_vellum_in_tree_dependents dir targets out)
+    _pulp_vellum_directories("${dir}" _dirs)
+    set(_candidates "")
+    foreach(_dir IN LISTS _dirs)
+        get_property(_in_dir DIRECTORY "${_dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        list(APPEND _candidates ${_in_dir})
+    endforeach()
+    set(_excluded ${targets})
+    set(_followers "")
+    set(_changed TRUE)
+    while(_changed)
+        set(_changed FALSE)
+        foreach(_target IN LISTS _excluded)
+            set(_scan_var "PULP_${_target}_CONTROL_SHIPPING_SCAN_TARGET")
+            if(DEFINED ${_scan_var} AND TARGET "${${_scan_var}}"
+                    AND NOT "${${_scan_var}}" IN_LIST _excluded)
+                list(APPEND _excluded "${${_scan_var}}")
+                list(APPEND _followers "${${_scan_var}}")
+                set(_changed TRUE)
+            endif()
+        endforeach()
+        foreach(_target IN LISTS _candidates)
+            if(_target IN_LIST _excluded)
+                continue()
+            endif()
+            set(_deps "")
+            foreach(_property IN ITEMS LINK_LIBRARIES MANUALLY_ADDED_DEPENDENCIES)
+                get_target_property(_value "${_target}" ${_property})
+                if(_value)
+                    foreach(_item IN LISTS _value)
+                        _pulp_vellum_link_tokens("${_item}" _tokens)
+                        list(APPEND _deps ${_tokens})
+                    endforeach()
+                endif()
+            endforeach()
+            foreach(_dep IN LISTS _deps)
+                if(NOT TARGET "${_dep}")
+                    continue()
+                endif()
+                get_target_property(_real "${_dep}" ALIASED_TARGET)
+                if(NOT _real)
+                    set(_real "${_dep}")
+                endif()
+                if(_real IN_LIST _excluded)
+                    list(APPEND _excluded "${_target}")
+                    list(APPEND _followers "${_target}")
+                    set(_changed TRUE)
+                    break()
+                endif()
+            endforeach()
+        endforeach()
+    endwhile()
+    set(${out} "${_followers}" PARENT_SCOPE)
 endfunction()
 
 # Removes the UI targets the skipped directories would have defined from the

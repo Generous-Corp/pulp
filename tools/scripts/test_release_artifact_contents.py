@@ -2328,16 +2328,19 @@ def cmake_standalone_capability_declaration() -> tuple[list[str], list[str]]:
             "in a form this test can read; update the parser with the CMake change"
         )
     base = [entry for entry in seed.group(1).split(";") if entry]
+    # The optional set is declared only when the host's control runtime holds
+    # the full Standalone composition, which needs the GPU (inspect/CMakeLists.txt).
     guarded = re.search(
-        r"if\(PULP_ENABLE_GPU\)\s*"
+        r"if\(_pulp_control_standalone_composition STREQUAL \"full\"\)\s*"
         r"list\(APPEND _pulp_control_standalone_capabilities\s*\"([^\"]*)\"\s*\)\s*"
         r"endif\(\)",
         text,
     )
     if guarded is None:
         raise AssertionError(
-            "CMakeLists.txt no longer guards a capability behind PULP_ENABLE_GPU "
-            "in a form this test can read; update the parser with the CMake change"
+            "CMakeLists.txt no longer guards a capability behind the full Standalone "
+            "composition in a form this test can read; update the parser with the "
+            "CMake change"
         )
     optional = [entry for entry in guarded.group(1).split(";") if entry]
     if not base or not optional:

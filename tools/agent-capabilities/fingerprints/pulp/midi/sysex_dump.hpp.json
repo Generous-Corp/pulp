@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.agent-capability-fingerprint.v1",
+  "include": "pulp/midi/sysex_dump.hpp",
+  "fingerprint": "sha256:97fad9e5638a60db8fe6b723e71fa032541ebcf0c78f7d10dc23d39b2b250468"
+}

@@ -128,6 +128,7 @@
       "pulp/audio/system_audio_codec.hpp",
       "pulp/audio/system_volume.hpp",
       "pulp/audio/transport_source.hpp",
+      "pulp/audio/triggered_take.hpp",
       "pulp/audio/unison_voice_stack.hpp",
       "pulp/audio/voice_modulation_buffer.hpp",
       "pulp/audio/voice_modulation_sources.hpp",
@@ -288,6 +289,7 @@
       "pulp/format/contract_editor_session.hpp",
       "pulp/format/descriptor_agreement.hpp",
       "pulp/format/descriptor_validation.hpp",
+      "pulp/format/detail/app_update_messages.hpp",
       "pulp/format/detail/appkit_contract_key.hpp",
       "pulp/format/detail/au_resize_trace.hpp",
       "pulp/format/detail/au_v2_editor_resize.hpp",
@@ -319,7 +321,9 @@
       "pulp/format/detail/standalone_musical_typing.hpp",
       "pulp/format/detail/standalone_persistence.hpp",
       "pulp/format/detail/standalone_settings_window.hpp",
+      "pulp/format/detail/standalone_test_hooks.hpp",
       "pulp/format/detail/standalone_updater.hpp",
+      "pulp/format/detail/standalone_updater_menu.hpp",
       "pulp/format/detail/standalone_window_factory.hpp",
       "pulp/format/detail/vst3_bus_layout.hpp",
       "pulp/format/detail/vst3_frame_rate.hpp",
@@ -362,6 +366,7 @@
       "pulp/format/host_version.hpp",
       "pulp/format/ios_audio_session.h",
       "pulp/format/ios_audio_session.hpp",
+      "pulp/format/legacy_view.hpp",
       "pulp/format/lv2_adapter.hpp",
       "pulp/format/lv2_entry.hpp",
       "pulp/format/max_block_contract.hpp",
@@ -409,6 +414,7 @@
       "pulp/format/reload/reload_swap_units.hpp",
       "pulp/format/reload/reload_transaction.hpp",
       "pulp/format/reload/reload_trust_policy.hpp",
+      "pulp/format/reload/reloadable_editor_shell.hpp",
       "pulp/format/reload/reloadable_shell.hpp",
       "pulp/format/reload/reloadable_shell_core.hpp",
       "pulp/format/reload/remote_update.hpp",
@@ -613,7 +619,9 @@
       "pulp/midi/controller_utility_kernels.hpp",
       "pulp/midi/detail/arpeggiator_math.hpp",
       "pulp/midi/detail/note_schedule.hpp",
+      "pulp/midi/detail/sysex_bytes.hpp",
       "pulp/midi/device.hpp",
+      "pulp/midi/held_pitch_transpose.hpp",
       "pulp/midi/humanize.hpp",
       "pulp/midi/keyboard_state.hpp",
       "pulp/midi/latch.hpp",
@@ -637,6 +645,7 @@
       "pulp/midi/note_repeat.hpp",
       "pulp/midi/note_utility_kernels.hpp",
       "pulp/midi/panic.hpp",
+      "pulp/midi/parameter_write.hpp",
       "pulp/midi/port_change_watcher.hpp",
       "pulp/midi/raw_midi_parser.hpp",
       "pulp/midi/routing_utility_kernels.hpp",
@@ -648,6 +657,7 @@
       "pulp/midi/synthesiser.hpp",
       "pulp/midi/sysex_accumulator.hpp",
       "pulp/midi/sysex_chunk_assembler.hpp",
+      "pulp/midi/sysex_dump.hpp",
       "pulp/midi/sysex_send_gate.hpp",
       "pulp/midi/tuning.hpp",
       "pulp/midi/ump.hpp",
@@ -965,6 +975,7 @@
       "pulp/audio/system_audio_codec.hpp",
       "pulp/audio/system_volume.hpp",
       "pulp/audio/transport_source.hpp",
+      "pulp/audio/triggered_take.hpp",
       "pulp/audio/unison_voice_stack.hpp",
       "pulp/audio/voice_modulation_buffer.hpp",
       "pulp/audio/voice_modulation_sources.hpp",
@@ -1278,7 +1289,8 @@
       "pulp/simd/simd.hpp"
     ],
     "core/smf/include": [
-      "pulp/smf/interchange.hpp"
+      "pulp/smf/interchange.hpp",
+      "pulp/smf/sysex.hpp"
     ],
     "core/state/include": [
       "pulp/state/binding.hpp",
@@ -7675,7 +7687,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -7933,6 +7947,7 @@
           },
           "direct_dependencies": [
             "framework:AppKit",
+            "framework:Security",
             "pulp-format-core"
           ]
         },
@@ -14954,7 +14969,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -21252,7 +21269,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -28689,7 +28708,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [

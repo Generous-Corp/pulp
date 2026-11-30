@@ -34,6 +34,31 @@ opens inside the screen's usable frame (`detail::fit_size_to_area`). A test
 reaches the delegate and a small screen through `StandaloneConfig`'s
 `test_on_editor_window`, `test_on_editor_frame` and `test_screen_visible_*`.
 
+A factory that offers `EditorRole::settings` gets a "<name> Settings…" item
+(Cmd+Option+,) in the contract window's app menu; it opens the settings editor
+in a second window through its own `ContractEditorSession`
+(`ContractEditorSession::create(..., role)`). The editor window's loop ticks
+it and closes it before the main editor detaches. This is where a plug-in's
+settings sections show once its editor comes from a factory: the
+`settings_sections()` tabs exist only in the create_view() window. Tests open it
+with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
+
+The window's app menu is a model (`StandaloneContractMenuItem`, each item with
+a role) that AppKit and tests both read. `set_test_hooks({.on_app_menu = ...})`
+sees the items in a headless run, which installs no menu, and
+`{.update_service = ...}` plans an updater there so "Check for Updates…" can be
+asserted and invoked; the window removes that service when it closes. A new
+menu item goes into `build_app_menu_model()`, never straight into the NSMenu,
+and separators follow roles, never titles. Both standalones install the updater
+through `install_standalone_updater()`.
+
+Disarm the settings menu action before closing either editor: detach callbacks
+can reenter AppKit. Guard the entire settings open operation as well: factory
+and attach callbacks can dispatch a second action before initialization finishes.
+Both windows set `keys_after_native_pass` because AppKit
+has already offered keys to the native view tree. The standalone contract tests
+exercise menu dispatch, role gating, teardown and settings-window key delivery.
+
 Fixed user sizing does not forbid an editor-origin resize: preserve the
 `EditorContext::request_resize` acknowledgment even when `can_resize` is false.
 Install the pending request before calling the host because an acknowledgment
@@ -41,6 +66,20 @@ may be synchronous (VST3/AU) or deferred (CLAP). A newer editor request cancels
 an older debounced host correction. In standalone, acknowledge the requested
 size before moving the native window and propagate editor refusal; suppress
 only the native frame echo so the editor does not miss its layout update.
+
+The window's app menu (Audio/MIDI Settings, panels, Quit) must be set before
+`-finishLaunching`. On macOS 27 a regular-policy app that reaches
+`-finishLaunching` with no main menu gets AppKit's default one-item menu, and
+a menu installed afterwards with a "keep any existing menu" rule never appears.
+Ownership is decided at entry: no main menu means the standalone owns it; a
+menu that is already set belongs to an embedding app and is kept. Teardown
+clears the menu only while it is still the standalone's own. After launch,
+`-setMainMenu:nil` does not clear the menu: AppKit installs its default one
+again, so the standalone remembers that exact menu as unowned for its next run
+in the same process. A test for this
+must run the real launch order non-headless (headless skips both the menu and
+`-finishLaunching`) in a fresh process, and Accessory policy does not
+reproduce it: AppKit adds no default menu there.
 
 
 ## Native Metal surfaces (`integrations/pulp-native`)
@@ -2478,6 +2517,36 @@ construct, so the slot can only return null or do nothing. Gotchas:
   gets it), and the macOS AU v3 controller compiles its ViewBridge path under
   `PULP_FORMAT_LEGACY_VIEW` only, so its framework links format-core alone.
   The iOS controller still has the ViewBridge path unconditionally.
+- **Any format header that names a view type takes the same switch.**
+  `legacy_view.hpp` defaults the macro; `standalone.hpp` and
+  `standalone_control_host.hpp` declare their view types in `pulp::format::view`
+  when it is 0. The poison found both only once the standalone sources were
+  compiled at mode 0, so a new header-level view name shows up there first.
+- **A ViewProcessor's settings tabs are `settings_sections()`, offered when
+  `has_settings()` says so.** `supports(settings)` asks `has_settings()` and
+  builds nothing; a plug-in overrides both together. One section is shown
+  alone, two or more in a tab panel built in `src/settings_view.cpp`, so
+  `view_processor.hpp` does not pull in `ui_components.hpp`.
+- **Public pulp-vellum headers carry weight tests** (`header-weight` label,
+  `test/support/PulpHeaderWeight.cmake`): each preprocesses on its own within
+  a line budget and fails if it pulls in a header it keeps out.
+- **All of pulp-format-core builds at macro 0 under the poison**
+  (`pulp-test-format-core-ui-free-all`, built with the tests), and so does every
+  public format-core header on its own (`pulp-test-format-core-ui-free-headers`,
+  one generated TU per installed header less the declared view-coupled ones).
+  The per-header build exists because a header-only file that no source
+  includes (`reloadable_shell_core.hpp`, `reload_swap_units.hpp`) is invisible
+  to the source build; `reloadable_shell_core.hpp` still overrode the legacy
+  slots by their plain names until it caught it. AAX headers join only when the
+  Avid SDK is configured.
+- **The in-app updater runs in every standalone.** `install_standalone_updater()`
+  (standalone_updater.hpp, now view-free) installs the plan's service in both
+  the view and the contract standalone; only the WindowHost menu command lives
+  in `standalone_updater_menu.hpp`. The contract window adds "Check for
+  Updates…" itself. `app_update_message_response()` answers the four
+  `pulp_updates_*` messages with no UI type, so a Vellum editor's bridge
+  registers them without Pulp's EditorBridge; `add_app_update_handlers()` is a
+  loop over it. `pulp::vellum::AppUpdatesSettingsView` is the Settings group.
 - **A new view-named virtual goes through the macro too.** `node_abi_gate.py`
   reads `PULP_FORMAT_LEGACY_VIEW_NAME(x)` as `x`, expands no other macro, and
   fails when the macro's default definition is anything but the plain name.

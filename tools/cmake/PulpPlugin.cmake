@@ -21,6 +21,29 @@ if(COMMAND pulp_add_plugin)
     return()
 endif()
 
+# Sets `out` to the composition (full or minimal) that the canonical Standalone
+# control runtime holds, from its exported PULP_CONTROL_STANDALONE_COMPOSITION
+# (inspect/CMakeLists.txt). An SDK installed before the property existed held
+# the full one exactly on macOS with the GPU on.
+function(_pulp_control_standalone_composition out)
+    set(_composition "")
+    if(_PULP_CONTROL_STANDALONE_TARGET AND TARGET "${_PULP_CONTROL_STANDALONE_TARGET}")
+        get_target_property(_runtime "${_PULP_CONTROL_STANDALONE_TARGET}" ALIASED_TARGET)
+        if(NOT _runtime)
+            set(_runtime "${_PULP_CONTROL_STANDALONE_TARGET}")
+        endif()
+        get_target_property(_composition "${_runtime}" PULP_CONTROL_STANDALONE_COMPOSITION)
+    endif()
+    if(NOT _composition)
+        if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+            set(_composition full)
+        else()
+            set(_composition minimal)
+        endif()
+    endif()
+    set(${out} "${_composition}" PARENT_SCOPE)
+endfunction()
+
 # An argument cmake_parse_arguments() did not recognise is a misspelled or
 # unsupported keyword (or a stray value before the first keyword). Ignoring it
 # builds something other than what the caller asked for -- a NO_EDITOR passed to
@@ -359,9 +382,10 @@ function(pulp_add_plugin target)
 
     _pulp_normalize_ui_script_path(_PULP_UI_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}" "${PLUGIN_UI_SCRIPT}")
     set(PULP_${target}_UI_SCRIPT "${_PULP_UI_SCRIPT}" CACHE INTERNAL "")
-    if(PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none")
-        # UI <package> implies a view-free link for the standalone too: its
-        # editor is the package's, so Pulp's view, render and Dawn stay out of
+    if((PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none") OR _pulp_vellum_default_no_editor)
+        # UI <package> implies a view-free link for the standalone too, and so
+        # does an editor from Processor::editor_factory() in an SDK whose UI is
+        # Vellum: its editor is the package's (or the processor's), so Pulp's view, render and Dawn stay out of
         # the app, and a package that draws with Dawn brings the only copy.
         set(PULP_${target}_VIEW_TARGET "${_PULP_VIEW_TARGET}" CACHE INTERNAL "")
         set(PULP_${target}_STANDALONE_TARGET "${_PULP_CONTRACT_STANDALONE_TARGET}" CACHE INTERNAL "")
@@ -377,7 +401,7 @@ function(pulp_add_plugin target)
         set(PULP_${target}_VIEW_TARGET "${_PULP_VIEW_TARGET}" CACHE INTERNAL "")
         set(PULP_${target}_STANDALONE_TARGET "${_PULP_STANDALONE_TARGET}" CACHE INTERNAL "")
     endif()
-    if(NOT PLUGIN_UI OR PLUGIN_UI STREQUAL "none")
+    if((NOT PLUGIN_UI OR PLUGIN_UI STREQUAL "none") AND NOT _pulp_vellum_default_no_editor)
         set(PULP_${target}_VIEW_FREE_STANDALONE FALSE CACHE INTERNAL "")
     endif()
     set(PULP_${target}_CONTENT_CAPABILITIES "${PLUGIN_CONTENT_CAPABILITIES}" CACHE INTERNAL "")
@@ -415,7 +439,10 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): CONTROL_CAPABILITIES require the installed canonical Standalone host adapter")
         endif()
-        if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+        # The minimal composition (the GPU off, or the UI served from Vellum in
+        # tree) serves instance and state read only.
+        _pulp_control_standalone_composition(_pulp_control_composition)
+        if(_pulp_control_composition STREQUAL "full")
             set(_pulp_standalone_control_capabilities
                 dev.pulp.instance/read@1
                 dev.pulp.session/control@1

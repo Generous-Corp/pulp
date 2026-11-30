@@ -156,6 +156,13 @@ class MergeQueueBaseTests(GateFixtureTestCase):
         self.assertEqual(out_file.read_text(encoding="utf-8"), f"ref={self.a_group}\n")
 
 
+class PrTitleIsolationTests(GateFixtureTestCase):
+    """A PR title exported by the caller must not reach fixture subprocesses."""
+
+    def test_inherited_pr_title_is_cleared_for_fixtures(self) -> None:
+        self.assertNotIn("GITHUB_PR_TITLE", os.environ)
+
+
 class WorkflowWiringTests(unittest.TestCase):
     """The required workflow must call the resolver with the queue's base."""
 
