@@ -569,6 +569,8 @@ elseif(SCENARIO STREQUAL "graph-editor")
     # The mode needs the package: the refusal sits in the top-level option block.
     file(READ "${PULP_SOURCE_DIR}/CMakeLists.txt" _root)
     _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_GRAPH\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON" "the graph package requirement")
+    # The inspector overlay needs the components package; an OFF is refused by name.
+    _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs \"[ \n]+\"PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON" "the components package requirement")
     message(STATUS "graph-editor: ok")
 
 elseif(SCENARIO STREQUAL "install-rules")
