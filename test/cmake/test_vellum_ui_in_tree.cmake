@@ -314,7 +314,9 @@ if(SCENARIO STREQUAL "guards")
         "  get_target_property(_f follower_probe EXCLUDE_FROM_ALL)\n"
         "  message(STATUS \"exclude listed=\${_l} unlisted=\${_u} follower=\${_f}\")\n"
         "endfunction()\n"
-        "cmake_language(DEFER CALL _read_back)\n")
+        # The scan defers itself twice (behind test/'s own deferred calls), so
+        # the read-back does too.
+        "cmake_language(DEFER CALL cmake_language DEFER CALL _read_back)\n")
     string(JOIN "" _unbuilt_probe ${_unbuilt_probe})
     string(JOIN "" _read_back ${_read_back})
     _fixture(unbuilt-out-of-all "${_vellum}${_in_tree}${_unbuilt_probe}${_define}${_read_back}" _rc _text)
@@ -364,6 +366,7 @@ elseif(SCENARIO STREQUAL "graph-editor")
             "add_library(pulp::view INTERFACE IMPORTED)\n"
             "function(pulp_add_test_group name)\n  cmake_parse_arguments(A \"\" \"\" LIBRARIES \${ARGN})\n  add_library(\${name} INTERFACE)\n  set_property(TARGET \${name} PROPERTY LINK_LIBRARIES \${A_LIBRARIES})\n  message(STATUS \"registered group \${name}\")\nendfunction()\n"
             "function(pulp_add_test_suite name)\n  message(STATUS \"registered suite \${name}\")\nendfunction()\n"
+            "function(pulp_tests_retired_in_vellum_mode out)\n  set(\${out} FALSE PARENT_SCOPE)\nendfunction()\n"
             "include(\"${_legacy_file}\")\n")
         _fixture(${name} "${_body}" _rc _text)
         if(NOT _rc EQUAL 0)
@@ -1096,6 +1099,37 @@ elseif(SCENARIO STREQUAL "real")
             message(FATAL_ERROR "real: a test target is on the unbuilt list: ${_line}")
         endif()
     endforeach()
+    # A plain build of that tree must not reach an unbuilt target either: the
+    # tests add consumers (the control e2e suites) that test/ registers late.
+    if(_ninja)
+        execute_process(COMMAND "${_ninja}" -C "${FIXTURE_DIR}/real-on-tests" -t inputs all
+            RESULT_VARIABLE _qrc OUTPUT_VARIABLE _tests_all_inputs ERROR_QUIET)
+        if(NOT _qrc EQUAL 0)
+            message(FATAL_ERROR "real: ninja could not list the inputs of all with the tests on")
+        endif()
+        string(REPLACE "\n" ";" _tests_all_inputs "${_tests_all_inputs}")
+        set(_tests_checked 0)
+        foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+            string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+            execute_process(COMMAND "${_ninja}" -C "${FIXTURE_DIR}/real-on-tests" -t query "${_name}"
+                OUTPUT_VARIABLE _q ERROR_QUIET)
+            string(REGEX MATCH "input: phony\n((    [^\n]+\n)*)" _block "${_q}")
+            string(REGEX REPLACE "^input: phony\n" "" _block "${_block}")
+            string(REGEX REPLACE "[ \t]+" "" _block "${_block}")
+            string(STRIP "${_block}" _block)
+            string(REPLACE "\n" ";" _block "${_block}")
+            foreach(_o IN LISTS _block)
+                math(EXPR _tests_checked "${_tests_checked} + 1")
+                if(_o IN_LIST _tests_all_inputs)
+                    message(FATAL_ERROR "real: with the tests on, ${_name} is unbuilt but ${_o} is in all")
+                endif()
+            endforeach()
+        endforeach()
+        # Control: the lookup sees outputs, and the device layer is in all.
+        if(_tests_checked EQUAL 0 OR NOT "core/render/libpulp-gpu-device.a" IN_LIST _tests_all_inputs)
+            message(FATAL_ERROR "real: the tests-on all check saw no unbuilt output or no device layer")
+        endif()
+    endif()
     message(STATUS "real: with the tests on the mode generates and retires the ${_retired_unique_count} listed tests")
 
     # Build in that option-on tree, the full profile with the inspector on:
