@@ -302,7 +302,7 @@ class CleanWorktreesTest(unittest.TestCase):
     def test_ds_store_plus_other_untracked_file_is_kept(self) -> None:
         wt = self._worktree("wt-ds-plus-untracked", self.main_sha)
         (wt / ".DS_Store").write_bytes(b"x")
-        (wt / ".codex-status.md").write_text("notes\n")
+        (wt / ".codex-status.md").write_text("notes\n", encoding="utf-8")
         result = self.run_script("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(wt.is_dir())
@@ -313,17 +313,17 @@ class CleanWorktreesTest(unittest.TestCase):
     def test_ds_store_plus_other_modified_file_is_kept(self) -> None:
         wt = self._worktree("wt-ds-plus-modified", self.main_sha)
         (wt / ".DS_Store").write_bytes(b"x")
-        (wt / "seed.txt").write_text("edited\n")
+        (wt / "seed.txt").write_text("edited\n", encoding="utf-8")
         result = self.run_script("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(wt.is_dir())
-        self.assertEqual((wt / "seed.txt").read_text(), "edited\n")
+        self.assertEqual((wt / "seed.txt").read_text(encoding="utf-8"), "edited\n")
         self.assertTrue((wt / ".DS_Store").is_file())
 
     def test_ds_store_named_directory_is_not_ignored(self) -> None:
         wt = self._worktree("wt-ds-dir", self.main_sha)
         (wt / ".DS_Store").mkdir()
-        (wt / ".DS_Store" / "precious.txt").write_text("work\n")
+        (wt / ".DS_Store" / "precious.txt").write_text("work\n", encoding="utf-8")
         result = self.run_script("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(wt.is_dir())
@@ -331,7 +331,7 @@ class CleanWorktreesTest(unittest.TestCase):
 
     def test_name_merely_ending_in_ds_store_is_not_ignored(self) -> None:
         wt = self._worktree("wt-ds-suffix", self.main_sha)
-        (wt / "x.DS_Store").write_text("work\n")
+        (wt / "x.DS_Store").write_text("work\n", encoding="utf-8")
         result = self.run_script("--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(wt.is_dir())
