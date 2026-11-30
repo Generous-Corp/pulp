@@ -13,27 +13,25 @@
 # The target is macOS+Skia-only because it drives real NSWindow and
 # CAMetalLayer objects rather than a mock platform backend.
 pulp_test_retired_in_vellum_mode(pulp-test-mac-platform-harness _pulp_retired)
-if(NOT _pulp_retired)
-    if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
-        add_executable(pulp-test-mac-platform-harness
-            test_mac_platform_harness.cpp
-            mac_window_harness.mm
-        )
-        target_link_libraries(pulp-test-mac-platform-harness PRIVATE
-            pulp::view
-            pulp::view-script
-            Catch2::Catch2WithMain
-            "-framework AppKit"
-            "-framework Metal"
-            "-framework QuartzCore"
-        )
-        target_include_directories(pulp-test-mac-platform-harness PRIVATE
-            ${CMAKE_SOURCE_DIR}/external/miniz)
-        # The ELYSIUM cases read design fixtures from the planning submodule and
-        # skip when it is not checked out.
-        pulp_test_data(pulp-test-mac-platform-harness PATHS planning)
-        catch_discover_tests(pulp-test-mac-platform-harness)
-    endif()
+if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA AND NOT _pulp_retired)
+    add_executable(pulp-test-mac-platform-harness
+        test_mac_platform_harness.cpp
+        mac_window_harness.mm
+    )
+    target_link_libraries(pulp-test-mac-platform-harness PRIVATE
+        pulp::view
+        pulp::view-script
+        Catch2::Catch2WithMain
+        "-framework AppKit"
+        "-framework Metal"
+        "-framework QuartzCore"
+    )
+    target_include_directories(pulp-test-mac-platform-harness PRIVATE
+        ${CMAKE_SOURCE_DIR}/external/miniz)
+    # The ELYSIUM cases read design fixtures from the planning submodule and
+    # skip when it is not checked out.
+    pulp_test_data(pulp-test-mac-platform-harness PATHS planning)
+    catch_discover_tests(pulp-test-mac-platform-harness)
 endif()
 
 # Grouped executable (pulp_add_test_group in tools/cmake/PulpTestSuite.cmake):
