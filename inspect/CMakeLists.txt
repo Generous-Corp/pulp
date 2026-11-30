@@ -255,6 +255,9 @@ target_include_directories(pulp-inspect-ui-runtime
         $<INSTALL_INTERFACE:include>)
 target_link_libraries(pulp-inspect-ui-runtime
     PUBLIC pulp::inspect-runtime pulp::view)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    target_compile_definitions(pulp-inspect-ui-runtime PUBLIC PULP_INSPECT_VELLUM_SPELLING=1)
+endif()
 
 if(_pulp_inspect_standalone_composition STREQUAL "full")
     target_link_libraries(pulp-inspect-standalone-runtime
@@ -323,6 +326,24 @@ target_include_directories(pulp-inspect-runtime-eval
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
 target_link_libraries(pulp-inspect-runtime-eval PRIVATE pulp::view)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    # ScriptInspectorBridge is Pulp's, kept in core/view, and core/view is not
+    # built here. This archive is its only consumer, so it compiles the kept
+    # source by its own path against Vellum's script engine and port. The header
+    # is staged into the build tree because core/view/include holds the whole
+    # legacy pulp/view tree, which must not reach the include path.
+    set(_pulp_kept_view_dir "${PULP_ROOT_DIR}/core/view")
+    configure_file(
+        "${_pulp_kept_view_dir}/include/pulp/view/script_inspector_bridge.hpp"
+        "${CMAKE_CURRENT_BINARY_DIR}/kept-headers/pulp/view/script_inspector_bridge.hpp"
+        COPYONLY)
+    target_sources(pulp-inspect-runtime-eval PRIVATE
+        "${_pulp_kept_view_dir}/src/script_inspector_bridge.cpp")
+    target_include_directories(pulp-inspect-runtime-eval PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/kept-headers")
+    target_compile_definitions(pulp-inspect-runtime-eval PUBLIC PULP_INSPECT_VELLUM_SPELLING=1)
+    unset(_pulp_kept_view_dir)
+endif()
 
 add_library(pulp-inspect)
 add_library(pulp::inspect ALIAS pulp-inspect)
@@ -372,6 +393,7 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     # Vellum-view tree walker in pulp-vellum-components, and the atlas
     # inventory is a Pulp-owned header in the retained GPU device include root.
     target_link_libraries(pulp-inspect PUBLIC pulp::vellum-components pulp::gpu-device-api)
+    target_compile_definitions(pulp-inspect PUBLIC PULP_INSPECT_VELLUM_SPELLING=1)
 endif()
 endif()
 

@@ -1059,12 +1059,43 @@ elseif(SCENARIO STREQUAL "real")
     # outright also proves the list above does not hide one that stopped building.
     execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
             "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-on"
-            --target pulp-inspect pulp-inspect-ui-runtime pulp-appearance-audit
+            --target pulp-inspect pulp-inspect-ui-runtime pulp-inspect-runtime-eval pulp-appearance-audit
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: pulp-inspect, pulp-inspect-ui-runtime or pulp-appearance-audit did not build in the mode:\n${_out}${_err}")
+        message(FATAL_ERROR "real: pulp-inspect, pulp-inspect-ui-runtime, pulp-inspect-runtime-eval or pulp-appearance-audit did not build in the mode:\n${_out}${_err}")
     endif()
-    message(STATUS "real: the inspector overlay, its UI adapter and the appearance audit build in the mode")
+    # What the in-mode archive holds. ViewInspector must be the Vellum-view
+    # walker in pulp-vellum-components (not a Pulp pulp::view one), and the
+    # archive must define none of Pulp's texture atlas classes: the atlas
+    # inventory header only reads atlas-shaped types, and a second definition
+    # beside Vellum's would be an ODR mix. Each check runs against a control
+    # that must report the opposite.
+    find_program(_nm_inspect NAMES nm llvm-nm)
+    if(NOT _nm_inspect)
+        message(FATAL_ERROR "real: nm is required to read pulp-inspect's archive")
+    endif()
+    file(GLOB_RECURSE _inspect_archive "${FIXTURE_DIR}/real-on/inspect/libpulp-inspect.a")
+    list(LENGTH _inspect_archive _inspect_archive_count)
+    if(NOT _inspect_archive_count EQUAL 1)
+        message(FATAL_ERROR "real: expected one pulp-inspect archive, found [${_inspect_archive}]")
+    endif()
+    execute_process(COMMAND "${_nm_inspect}" "${_inspect_archive}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _inspect_symbols ERROR_QUIET)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: nm could not read ${_inspect_archive}")
+    endif()
+    _expect("${_inspect_symbols}" "pulp17vellum_components13ViewInspector"
+        "the overlay's ViewInspector calls in pulp-vellum-components")
+    _reject("${_inspect_symbols}" "pulp4view13ViewInspector" "a Pulp pulp::view::ViewInspector reference")
+    _reject("${_inspect_symbols}" "\n[0-9a-f]+ [TtDdBbSs] [^\n]*(GlyphAtlas|ImageAtlas|GradientAtlas|PathAtlas)"
+        "a Pulp texture atlas definition")
+    # The checks can only fail if the patterns can match: a synthetic nm line.
+    set(_atlas_pattern "\n[0-9a-f]+ [TtDdBbSs] [^\n]*(GlyphAtlas|ImageAtlas|GradientAtlas|PathAtlas)")
+    if(NOT "\n0000000000001000 T __ZN5pulp6render10GlyphAtlas3fooEv" MATCHES "${_atlas_pattern}")
+        message(FATAL_ERROR "real: the texture atlas pattern does not match a defined atlas symbol")
+    endif()
+    message(STATUS "real: the in-mode inspector archive uses the components ViewInspector and defines no Pulp texture atlas")
+    message(STATUS "real: the inspector overlay, its UI adapter, the script inspector bridge and the appearance audit build in the mode")
     find_program(_nm NAMES nm llvm-nm)
     if(NOT _nm)
         message(FATAL_ERROR "real: nm is required to read pulp-format-core's archive")

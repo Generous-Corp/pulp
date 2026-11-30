@@ -11,7 +11,8 @@
 // measured a fraction of the text on screen is not evidence of absence, and
 // the tool exits non-zero rather than let that read as a pass.
 
-#if __has_include(<pulp/view/view.hpp>)
+// PULP_INSPECT_VELLUM_SPELLING is set by CMake only in the in-tree Vellum UI mode.
+#if !defined(PULP_INSPECT_VELLUM_SPELLING)
 #include <pulp/state/store.hpp>
 #include <pulp/view/appearance_defects.hpp>
 #include <pulp/view/screenshot.hpp>

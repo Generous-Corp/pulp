@@ -2,9 +2,15 @@
 
 #include <pulp/view/script_inspector_bridge.hpp>
 
+#if defined(PULP_INSPECT_VELLUM_SPELLING)
+#include <vellum/view/js_engine.hpp>
+#include <vellum/view/script_engine.hpp>
+#include <vellum/view/scripted_ui.hpp>
+#else
 #include <pulp/view/js_engine.hpp>
 #include <pulp/view/script_engine.hpp>
 #include <pulp/view/scripted_ui.hpp>
+#endif
 
 #include <algorithm>
 

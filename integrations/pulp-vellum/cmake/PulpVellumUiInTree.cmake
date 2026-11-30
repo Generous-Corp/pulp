@@ -69,9 +69,6 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     # The Standalone application chrome (musical typing, updater). The control
     # host links the view-free pulp-standalone-contract in this mode instead.
     "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
-    # The script inspector port: pulp-inspect-runtime-eval needs the kept
-    # ScriptInspectorBridge, which is built from core/view.
-    "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_bridge.hpp, which core/view builds"
     # The CLI and the design-import, design and screenshot tools.
     "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
     "pulp-import-design|includes pulp/view/design_ir.hpp"

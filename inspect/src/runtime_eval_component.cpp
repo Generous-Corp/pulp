@@ -14,7 +14,7 @@ extern "C" PULP_CONTROL_COMPONENT_MARKER const volatile char
 
 #undef PULP_CONTROL_COMPONENT_MARKER
 
-#include <pulp/view/script_inspector_bridge.hpp>
+#include <pulp/view/script_inspector_bridge.hpp> // Pulp-kept; the mode stages it, see inspect/CMakeLists.txt
 #include <pulp/inspect/ui_spelling.hpp>
 #if PULP_INSPECT_VELLUM_UI
 #include <vellum/view/scripted_ui.hpp>

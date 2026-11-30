@@ -17,10 +17,16 @@
 //   #include <pulp/view/view.hpp>
 //   #endif
 
-#if __has_include(<pulp/view/view.hpp>)
-#define PULP_INSPECT_VELLUM_UI 0
-#else
+// The mode sets PULP_INSPECT_VELLUM_SPELLING from CMake on every target that
+// compiles this layer; it is never inferred from which headers are on the path.
+#if defined(PULP_INSPECT_VELLUM_SPELLING)
+#if !__has_include(<vellum/view/view.hpp>)
+#error                                                                                             \
+    "PULP_INSPECT_VELLUM_SPELLING is set but the Vellum view mirror headers are not on the include path"
+#endif
 #define PULP_INSPECT_VELLUM_UI 1
+#else
+#define PULP_INSPECT_VELLUM_UI 0
 #endif
 
 #if PULP_INSPECT_VELLUM_UI

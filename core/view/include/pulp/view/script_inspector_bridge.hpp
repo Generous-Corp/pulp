@@ -2,7 +2,17 @@
 // inspector and the single-threaded scripted-UI JS engine.
 #pragma once
 
+// In the in-tree Vellum UI mode (PULP_INSPECT_VELLUM_SPELLING, set by CMake) the
+// port and the engine types are Vellum's mirror; the bridge itself stays Pulp's,
+// in pulp::view.
+#if defined(PULP_INSPECT_VELLUM_SPELLING)
+#include <vellum/view/script_inspector_port.hpp>
+namespace vellum::view {
+class ScriptedUiSession;
+}
+#else
 #include <pulp/view/script_inspector_port.hpp>
+#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -14,7 +24,14 @@
 
 namespace pulp::view {
 
+#if defined(PULP_INSPECT_VELLUM_SPELLING)
+using ::vellum::view::CapabilitySet;
+using ::vellum::view::ScriptedUiSession;
+using ::vellum::view::ScriptEngine;
+using ::vellum::view::ScriptInspectorPort;
+#else
 class ScriptEngine;
+#endif
 
 // Lets an inspector running on a *background* thread evaluate expressions
 // against a ScriptEngine that lives on the UI / engine-owner thread, query the
@@ -198,7 +215,9 @@ private:
     std::function<std::string(EvaluationDeadline)> post_evaluation_reset_;
 };
 
+#if !defined(PULP_INSPECT_VELLUM_SPELLING)
 class ScriptedUiSession;
+#endif
 
 /// Make every ScriptedUiSession constructed afterwards carry a
 /// ScriptInspectorBridge as its inspector port. Process-wide and idempotent; a

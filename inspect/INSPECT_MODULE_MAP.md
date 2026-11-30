@@ -38,15 +38,17 @@ window, motion tools, script inspector and the Standalone UI adapters, in
 or reads the view tree and goes with the UI layer.
 
 The view side builds against Pulp's own layer or, in a tree that serves the UI
-from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), against Vellum's view mirror. It
-names the layer through `pulp/inspect/ui_spelling.hpp`, which picks `<vellum/...>`
-over `<pulp/view/...>` when the latter is absent and gives `pulp::inspect` the
-aliases `view`, `canvas`, `render` and `design`; a source that includes a UI
-header does it inside the same `#if PULP_INSPECT_VELLUM_UI` switch. The tree
-walker the overlay and domain handler call (`ViewInspector`) is
+from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), against Vellum's view mirror. CMake
+sets `PULP_INSPECT_VELLUM_SPELLING` on the inspect targets only in that mode;
+`pulp/inspect/ui_spelling.hpp` then selects `<vellum/...>` over `<pulp/view/...>`
+(an `#error` if the mirror is missing) and gives `pulp::inspect` the aliases
+`view`, `canvas`, `render` and `design`. A source that includes a UI header does
+it inside the same `#if PULP_INSPECT_VELLUM_UI` switch. The tree walker the
+overlay and domain handler call (`ViewInspector`) is
 `pulp::vellum_components::ViewInspector` there, and `pulp-inspect` links that
-package. The script inspector bridge is still built from `core/view`, so
-`pulp-inspect-runtime-eval` is not part of the mode yet. The `guards` scenario of
+package. In the mode `pulp-inspect-runtime-eval` compiles the Pulp-kept
+`core/view/src/script_inspector_bridge.cpp` by its own path, with the header
+staged into the build tree. The `guards` scenario of
 `cmake-vellum-ui-in-tree-guards` reads every inspector source and refuses a
 Pulp-layer name outside the `#else` branch.
 
