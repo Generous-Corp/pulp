@@ -25,6 +25,21 @@ struct ComputeAcquisition {
 };
 ComputeAcquisition acquire_compute(render::GpuCompute* leased = nullptr);
 
+/// The reason a node reports after preparing with up to two providers: a
+/// shared provider it may have attached (and may have retained unprepared, to
+/// drain it), and a staged device. A prepared shared provider or a staged
+/// device leaves nothing to explain; a retained but unprepared shared provider
+/// failed to initialize; otherwise the staged acquisition's own reason stands.
+constexpr GpuAudioUnavailableReason
+resolve_provider_unavailable_reason(bool shared_attached, bool shared_prepared, bool staged_device,
+                                    GpuAudioUnavailableReason acquisition) noexcept {
+    if (shared_prepared || staged_device)
+        return GpuAudioUnavailableReason::None;
+    if (shared_attached)
+        return GpuAudioUnavailableReason::DeviceInitFailed;
+    return acquisition;
+}
+
 /// The force reason for a provider path that creates its own Dawn device (the
 /// shared-I/O provider, the WaveNet provider-pool lend and miss paths), or
 /// None when acquisition may proceed. Same source as acquire_compute().
@@ -36,6 +51,14 @@ inline GpuAudioUnavailableReason acquisition_blocked() noexcept {
 /// adapter, only a software adapter, or an adapter whose device did not
 /// initialize. Host thread; uncached.
 GpuAudioUnavailableReason classify_acquisition_failure(const GpuAdapterFacts& facts) noexcept;
+
+/// Name the reason a device acquisition failed, from the cached adapter
+/// facts: one adapter probe per process (until a device loss invalidates it),
+/// not one per failed acquisition. Host thread.
+GpuAudioUnavailableReason classify_failed_acquisition();
+
+/// How many adapter probes the facts cache has run; a test seam for the cache.
+std::uint64_t adapter_probe_count() noexcept;
 
 /// Query the adapter without creating a device. Implemented where GPU audio
 /// links Dawn directly; elsewhere it returns `queried == false`.

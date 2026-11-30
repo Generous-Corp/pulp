@@ -16,6 +16,7 @@
 #include <climits>
 #include <cmath>
 #include <limits>
+#include <pulp/gpu_audio/gpu_audio_availability.hpp>
 #include <pulp/gpu_audio/gpu_audio_program.hpp>
 #include <pulp/gpu_audio/gpu_audio_provider_pool.hpp>
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
@@ -3527,4 +3528,64 @@ TEST_CASE("WaveNet transport routes completion events from every channel or none
         for (const auto& control : h.controls)
             CHECK(control.notifier.notify == nullptr);
     }
+}
+
+// The force seam reaches every WaveNet provider path: a forced prepare()
+// acquires nothing and borrows nothing warm, and a forced re-acquire makes no
+// replacement channel. Each case runs in its own process.
+TEST_CASE("Forced-unavailable WaveNet prepare borrows and creates nothing",
+          "[gpu_audio][wavenet][realtime][force]") {
+    using Access = detail::GpuAudioProviderPoolTestAccess;
+    Control warm; // declared before the pool that holds a channel reading it
+    warm.recyclable = true;
+    Shape shape;
+    auto config = shape.config(1);
+    GpuAudioProviderPool pool;
+    config.provider_pool = &pool;
+    const auto key = detail::GpuWaveNetSessionPoolAccess::requested_provider_key();
+    warm.pool_key = key;
+    std::unique_ptr<detail::WaveNetRealtimeChannel> channel = std::make_unique<Channel>(warm);
+    REQUIRE(Access::give(pool, config.session, key, channel));
+    REQUIRE(pool.stats().warm_entries == 1);
+    {
+        ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
+        REQUIRE(force.engaged());
+        GpuWaveNetRealtimeNode node(config);
+        CHECK_FALSE(node.prepare());
+        CHECK(node.gpu_unavailable_reason() == GpuAudioUnavailableReason::ForcedUnavailable);
+        // The pool was never consulted: no hit, no miss, the provider stays warm.
+        CHECK(pool.stats().hits == 0);
+        CHECK(pool.stats().misses == 0);
+        CHECK(pool.stats().warm_entries == 1);
+    }
+    // Control: unforced, the same prepare() borrows the warm provider.
+    GpuWaveNetRealtimeNode node(config);
+    (void)node.prepare();
+    CHECK(pool.stats().hits == 1);
+    (void)node.release();
+    pool.clear();
+}
+
+TEST_CASE("Forced-unavailable WaveNet re-acquire makes no replacement channel",
+          "[gpu_audio][wavenet][realtime][reacquire][force]") {
+    Harness h;
+    ChannelFactory factory{.control = &h.controls[1]};
+    factory.install(h.node);
+    for (int block = 0; block < 3; ++block) {
+        h.callback(float(h.sequence + 1));
+        h.service();
+        h.service();
+    }
+    h.controls[0].lost = true;
+    h.service();
+    REQUIRE(h.node.recovery_reason() == GpuAudioRecoveryReason::ProviderLost);
+    {
+        ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
+        REQUIRE(force.engaged());
+        CHECK_FALSE(h.path.reprepare(h.path.context, 1'000'000'000));
+        CHECK(factory.created == 0);
+    }
+    // Control: with the force gone the same re-acquire creates a channel.
+    CHECK(h.path.reprepare(h.path.context, 1'000'000'000));
+    CHECK(factory.created == 1);
 }

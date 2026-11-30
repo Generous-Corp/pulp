@@ -705,7 +705,7 @@ bool GpuNeuralRealtimeNode::prepare() {
             } else if (!backend.release()) {
                 return fail(PrepareError::ReleaseFailed);
             } else {
-                s.unavailable_reason = GpuAudioUnavailableReason::DeviceInitFailed;
+                s.unavailable_reason = detail::classify_failed_acquisition();
             }
         }
         // A GPU family whose provider could not be prepared runs on the CPU,

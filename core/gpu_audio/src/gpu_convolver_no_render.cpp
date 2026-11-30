@@ -145,11 +145,11 @@ bool GpuConvolver::prepare() {
     init_fallback();
 
     gpu_.reset();
-    // No device layer in this build: the same answer as a machine without an
-    // adapter, unless a force names itself.
+    // No device layer in this build, unless a force names itself.
     const auto forced = forced_unavailable_reason();
-    staged_readback_->unavailable_reason =
-        forced != GpuAudioUnavailableReason::None ? forced : GpuAudioUnavailableReason::NoAdapter;
+    staged_readback_->unavailable_reason = forced != GpuAudioUnavailableReason::None
+                                               ? forced
+                                               : GpuAudioUnavailableReason::NoDeviceLayer;
     prepared_ = true;
     return true;
 }

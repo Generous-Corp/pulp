@@ -63,6 +63,10 @@ bool GpuMultiConvolver::prepare() {
 bool GpuMultiConvolver::prepare_on(std::unique_ptr<render::GpuCompute> gpu) {
     prepared_ = false;
     gpu_.reset();
+    // An injected device goes through the same acquisition as an owned one,
+    // so a forced process refuses it; the node has no CPU fallback.
+    if (!gpu || detail::acquire_compute(gpu.get()).device == nullptr)
+        return false;
     blocks_seen_.store(0, std::memory_order_relaxed);
     loss_block_.store(UINT64_MAX, std::memory_order_relaxed);
     if (block_ == 0 || num_ir_ == 0) return false;

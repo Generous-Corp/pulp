@@ -1,62 +1,99 @@
-# Fails when a GPU-audio source creates a render::GpuCompute device anywhere but
-# the acquisition helper. Every device GPU audio uses must come through
-# detail::acquire_compute(), because that is where the force seam
-# (PULP_GPU_AUDIO_FORCE / ScopedGpuAudioForce) is applied; a direct
-# GpuCompute::create() would silently bypass it and leave the CPU fallback
-# untested under the force.
+# Fails when GPU-audio code obtains a GPU device anywhere but the places that
+# apply the force seam (PULP_GPU_AUDIO_FORCE / ScopedGpuAudioForce). A device
+# created elsewhere would silently bypass the force and leave the CPU fallback
+# untested under it.
 #
-#   cmake -DSOURCE_DIR=<repo>/core/gpu_audio/src -P check_gpu_audio_acquisition_seam.cmake
+#   - GpuCompute::create( and initialize_standalone( belong only to
+#     detail/gpu_compute_acquisition.cpp (detail::acquire_compute()).
+#   - initialize_from_device( and initialize_from_surface( belong nowhere in
+#     GPU audio: a lent device comes in already initialized, through
+#     acquire_compute(leased).
+#   - Raw Dawn device creation (RequestDevice( / CreateDevice() belongs only to
+#     detail/dawn_shared_io_provider.cpp, which must call acquisition_blocked(.
+#
+#   cmake -DSOURCE_DIR=<repo>/core/gpu_audio/src
+#         -DINCLUDE_DIR=<repo>/core/gpu_audio/include
+#         -P check_gpu_audio_acquisition_seam.cmake
 
-if(NOT IS_DIRECTORY "${SOURCE_DIR}")
-    message(FATAL_ERROR "GPU-audio source directory not found: ${SOURCE_DIR}")
-endif()
+foreach(_dir SOURCE_DIR INCLUDE_DIR)
+    if(NOT IS_DIRECTORY "${${_dir}}")
+        message(FATAL_ERROR "GPU-audio ${_dir} not found: ${${_dir}}")
+    endif()
+endforeach()
 
 set(_helper "${SOURCE_DIR}/detail/gpu_compute_acquisition.cpp")
+set(_dawn "${SOURCE_DIR}/detail/dawn_shared_io_provider.cpp")
+
 # The patterns are built from a suffix list: a literal source glob here would
 # read to dead_test_guard.py as a reference to every test source in the tree.
 set(_patterns "")
-foreach(_suffix cpp mm hpp h)
-    list(APPEND _patterns "${SOURCE_DIR}/*.${_suffix}")
+foreach(_root "${SOURCE_DIR}" "${INCLUDE_DIR}")
+    foreach(_suffix cpp mm hpp h)
+        list(APPEND _patterns "${_root}/*.${_suffix}")
+    endforeach()
 endforeach()
 file(GLOB_RECURSE _sources ${_patterns})
 
-# Control: the helper itself must call GpuCompute::create(), and the scan must
-# see it. If it does not, the glob or the pattern is broken and the absence
-# check below would pass vacuously.
-list(FIND _sources "${_helper}" _helper_index)
-if(_helper_index EQUAL -1)
-    message(FATAL_ERROR "the scan did not find ${_helper}; cannot trust an empty result")
-endif()
-file(READ "${_helper}" _helper_text)
-string(FIND "${_helper_text}" "GpuCompute::create(" _helper_hit)
-if(_helper_hit EQUAL -1)
-    message(FATAL_ERROR
-        "${_helper} no longer calls GpuCompute::create(); the check cannot tell a clean "
-        "tree from a broken pattern")
-endif()
+# Controls: each allowed creator must be in the scan and must still contain
+# the call it is allowed to make. If not, the glob or a pattern is broken and
+# every absence check below would pass vacuously.
+function(_require_contains file needle)
+    list(FIND _sources "${file}" _index)
+    if(_index EQUAL -1)
+        message(FATAL_ERROR "the scan did not find ${file}; cannot trust an empty result")
+    endif()
+    file(READ "${file}" _text)
+    string(FIND "${_text}" "${needle}" _hit)
+    if(_hit EQUAL -1)
+        message(FATAL_ERROR
+            "${file} no longer contains `${needle}`; the check cannot tell a clean tree "
+            "from a broken pattern")
+    endif()
+endfunction()
+set(_sources "${_sources}")
+_require_contains("${_helper}" "GpuCompute::create(")
+_require_contains("${_helper}" "initialize_standalone(")
+_require_contains("${_dawn}" "RequestDevice(")
+# The Dawn provider must apply the force before creating its device.
+_require_contains("${_dawn}" "acquisition_blocked(")
+
+# <regex>|<the one file allowed to match, or NONE>
+set(_rules
+    "GpuCompute::create\\(|${_helper}"
+    "initialize_standalone\\(|${_helper}"
+    "initialize_from_device\\(|NONE"
+    "initialize_from_surface\\(|NONE"
+    "RequestDevice\\(|${_dawn}"
+    "CreateDevice\\(|${_dawn}")
 
 list(LENGTH _sources _count)
 set(_violations "")
 foreach(_source IN LISTS _sources)
-    if(_source STREQUAL _helper)
-        continue()
-    endif()
-    file(STRINGS "${_source}" _hits REGEX "GpuCompute::create\\(")
-    foreach(_line IN LISTS _hits)
-        string(STRIP "${_line}" _line)
-        # Comments may name the call they forbid.
-        if(_line MATCHES "^//" OR _line MATCHES "^\\*" OR _line MATCHES "^/\\*")
+    foreach(_rule IN LISTS _rules)
+        string(FIND "${_rule}" "|" _bar REVERSE)
+        string(SUBSTRING "${_rule}" 0 ${_bar} _regex)
+        math(EXPR _after "${_bar} + 1")
+        string(SUBSTRING "${_rule}" ${_after} -1 _allowed)
+        if(_source STREQUAL _allowed)
             continue()
         endif()
-        file(RELATIVE_PATH _rel "${SOURCE_DIR}" "${_source}")
-        list(APPEND _violations "${_rel}: ${_line}")
+        file(STRINGS "${_source}" _hits REGEX "${_regex}")
+        foreach(_line IN LISTS _hits)
+            string(STRIP "${_line}" _line)
+            # Comments may name the call they forbid.
+            if(_line MATCHES "^//" OR _line MATCHES "^\\*" OR _line MATCHES "^/\\*")
+                continue()
+            endif()
+            list(APPEND _violations "${_source}: ${_line}")
+        endforeach()
     endforeach()
 endforeach()
 
 if(_violations)
     list(JOIN _violations "\n  " _report)
     message(FATAL_ERROR
-        "GpuCompute::create() outside detail/gpu_compute_acquisition.cpp; route it through "
-        "detail::acquire_compute():\n  ${_report}")
+        "GPU-audio device acquisition outside its seam; route an owned or lent "
+        "GpuCompute through detail::acquire_compute(), and a Dawn device through a "
+        "path that checks detail::acquisition_blocked():\n  ${_report}")
 endif()
-message(STATUS "gpu-audio acquisition seam: ${_count} sources scanned, helper is the only creator")
+message(STATUS "gpu-audio acquisition seam: ${_count} files scanned, every device creator is allowed")

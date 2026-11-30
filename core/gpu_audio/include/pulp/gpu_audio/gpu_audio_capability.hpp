@@ -91,6 +91,9 @@ enum class GpuAudioCapabilityError : std::uint8_t {
     /// Appended: a prepared GPU kernel is reported alongside a reason that
     /// rules a GPU provider out.
     GpuKernelWithUnavailableReason = 11,
+    /// Appended: a named GPU provider (Dawn, Metal) is reported alongside a
+    /// reason that says no provider was ever acquired.
+    GpuProviderWithUnavailableReason = 12,
 };
 
 struct GpuAudioCapabilityValidation {
@@ -107,8 +110,9 @@ struct GpuAudioCapabilityValidation {
 /// other, and a CPU path has no GPU kernel. A shared-memory path declares its
 /// algorithmic lead. A prepared report never says NotPrepared, and a report
 /// with a prepared GPU kernel says None (or DeviceLost, when the loss raced
-/// the kernel sample). A prepared report without a GPU kernel may carry any
-/// other reason: a node that could not acquire a GPU keeps its path and runs
+/// the kernel sample). A report naming a GPU provider (Dawn or Metal) allows
+/// only None, DeviceLost or DeviceInitFailed. A prepared report without a GPU
+/// kernel may carry any other reason: a node that could not acquire a GPU keeps its path and runs
 /// its CPU fallback behind it, and the reason says why.
 ///
 /// Known gaps, deliberately not checked because a shipped producer emits the
@@ -145,7 +149,7 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         static_cast<std::uint8_t>(capability.recovery_policy) >
             static_cast<std::uint8_t>(GpuAudioRecoveryPolicy::AutoReacquire) ||
         static_cast<std::uint8_t>(capability.unavailable_reason) >
-            static_cast<std::uint8_t>(GpuAudioUnavailableReason::NotPrepared))
+            static_cast<std::uint8_t>(GpuAudioUnavailableReason::NoDeviceLayer))
         return {Error::InvalidEnumValue};
 
     if (!capability.prepared) {
@@ -186,6 +190,14 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         capability.unavailable_reason != GpuAudioUnavailableReason::None &&
         capability.unavailable_reason != GpuAudioUnavailableReason::DeviceLost)
         return {Error::GpuKernelWithUnavailableReason};
+    // A named GPU provider was acquired, so only a later failure explains its
+    // absence: initialization of its kernel, or the loss of its device.
+    if ((capability.provider == GpuAudioProvider::Dawn ||
+         capability.provider == GpuAudioProvider::Metal) &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::None &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::DeviceLost &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::DeviceInitFailed)
+        return {Error::GpuProviderWithUnavailableReason};
     return {};
 }
 

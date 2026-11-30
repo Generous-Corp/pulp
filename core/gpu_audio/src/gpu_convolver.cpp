@@ -680,7 +680,12 @@ bool GpuConvolver::prepare() {
     } else {
         gpu_.reset();
     }
-    staged_readback_->unavailable_reason = unavailable;
+    bool shared_ready = false;
+#if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    shared_ready = shared_io_ && shared_io_->session && shared_io_->session->prepared();
+#endif
+    staged_readback_->unavailable_reason = detail::resolve_provider_unavailable_reason(
+        shared_io_ != nullptr, shared_ready, gpu_ != nullptr, unavailable);
 
 #if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     if (trial_configured_ && requested_path == detail::SharedIoRequest::RequireStaged && gpu_ &&

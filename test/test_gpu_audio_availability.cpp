@@ -14,8 +14,18 @@
 #include "detail/gpu_compute_acquisition.hpp"
 
 #if PULP_TEST_HAS_GPU_COMPUTE
+#include <pulp/gpu_audio/gpu_multi_convolver.hpp>
+#include <pulp/gpu_audio/gpu_stft.hpp>
+#include <pulp/gpu_audio/spectral_stack.hpp>
 #include <pulp/render/gpu_compute.hpp>
+
+#include "support/fake_gpu_compute.hpp"
 #endif
+#if PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO
+#include "detail/dawn_shared_io_provider.hpp"
+#endif
+
+#include <memory>
 
 #include <cmath>
 #include <cstdint>
@@ -225,7 +235,7 @@ TEST_CASE("A forced acquisition refuses an owned and a leased device alike",
 
 TEST_CASE("Adapter facts describe the adapter without creating a device",
           "[gpu_audio][adapter-facts]") {
-    const auto& facts = adapter_facts();
+    const auto facts = adapter_facts();
     if (!facts.queried)
         SKIP("this build cannot query an adapter without a device");
     if (!facts.adapter_found)
@@ -244,17 +254,22 @@ TEST_CASE("Adapter facts describe the adapter without creating a device",
     CHECK(facts.backend == "metal");
 #endif
 
-    // Cached: the same object until refreshed, and a refresh re-queries the
-    // same hardware.
-    CHECK(&adapter_facts() == &facts);
-    const auto backend = facts.backend;
-    const auto limit = facts.max_storage_buffer_binding_size;
+    // Cached: one probe until a device loss or a refresh invalidates it,
+    // and each copy keeps its values whatever later calls do.
+    const auto probes = detail::adapter_probe_count();
+    const auto again = adapter_facts();
+    CHECK(detail::adapter_probe_count() == probes);
+    CHECK(again.backend == facts.backend);
     detail::note_device_lost();
-    const auto& after_loss = adapter_facts();
-    CHECK(after_loss.backend == backend);
-    CHECK(after_loss.max_storage_buffer_binding_size == limit);
-    const auto& refreshed = refresh_adapter_facts();
-    CHECK(refreshed.backend == backend);
+    const auto after_loss = adapter_facts();
+    CHECK(detail::adapter_probe_count() == probes + 1);
+    CHECK(after_loss.max_storage_buffer_binding_size == facts.max_storage_buffer_binding_size);
+    const auto refreshed = refresh_adapter_facts();
+    CHECK(detail::adapter_probe_count() == probes + 2);
+    CHECK(refreshed.backend == facts.backend);
+    // A failed acquisition reads the same cache instead of probing again.
+    (void)detail::classify_failed_acquisition();
+    CHECK(detail::adapter_probe_count() == probes + 2);
 
     // The facts report hardware, not policy: a force does not hide them.
     ScopedGpuAudioForce scope(GpuAudioForce::Unavailable);
@@ -280,4 +295,110 @@ TEST_CASE("The force environment variable wins over a scope",
     const auto report = hosted_report(node);
     CHECK(report.unavailable_reason == GpuAudioUnavailableReason::ForcedUnavailable);
     CHECK(validate_gpu_audio_capability(report).accepted());
+}
+
+#if PULP_TEST_HAS_GPU_COMPUTE
+// A lent device is refused under the force exactly like an owned one; each
+// case's unforced control shows the same lease is otherwise used.
+TEST_CASE("A forced GpuStft and GpuSpectralStack refuse a lent device",
+          "[gpu_audio][force][leased]") {
+    REQUIRE(std::getenv("PULP_GPU_AUDIO_FORCE") == nullptr);
+    std::vector<float> frame(256, 0.25f), spectrum(512, 0.0f);
+    pulp::test::FakeGpuCompute lease;
+    {
+        ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
+        REQUIRE(force.engaged());
+        GpuStft stft;
+        REQUIRE(stft.prepare(256, pulp::signal::WindowFunction::Type::hann, 0.0f, &lease));
+        CHECK_FALSE(stft.gpu_available());
+        CHECK_FALSE(stft.analyze(frame.data(), spectrum.data()));
+        GpuSpectralStack stack;
+        REQUIRE(stack.prepare(256, 64, 2, &lease));
+        CHECK_FALSE(stack.available());
+        CHECK(lease.fft_calls() == 0);
+        CHECK(lease.stack_calls() == 0);
+    }
+    GpuStft stft;
+    REQUIRE(stft.prepare(256, pulp::signal::WindowFunction::Type::hann, 0.0f, &lease));
+    CHECK(stft.gpu_available());
+    CHECK(stft.analyze(frame.data(), spectrum.data()));
+    CHECK(lease.fft_calls() == 1);
+    GpuSpectralStack stack;
+    REQUIRE(stack.prepare(256, 64, 2, &lease));
+    CHECK(stack.available());
+}
+
+TEST_CASE("A forced GpuMultiConvolver refuses an injected device",
+          "[gpu_audio][force][prepare-on]") {
+    REQUIRE(std::getenv("PULP_GPU_AUDIO_FORCE") == nullptr);
+    const std::vector<std::vector<float>> irs{{1.0f, 0.5f}, {0.25f}};
+    {
+        ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
+        REQUIRE(force.engaged());
+        GpuMultiConvolver node(64, kRate, irs);
+        CHECK_FALSE(detail::prepare_gpu_multi_convolver_with(
+            node, std::make_unique<pulp::test::FakeGpuCompute>()));
+        CHECK_FALSE(node.gpu_available());
+    }
+    GpuMultiConvolver node(64, kRate, irs);
+    CHECK(detail::prepare_gpu_multi_convolver_with(
+        node, std::make_unique<pulp::test::FakeGpuCompute>()));
+    CHECK(node.gpu_available());
+}
+#endif
+
+#if PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO
+TEST_CASE("A forced shared Dawn provider creates no device", "[gpu_audio][force][dawn-shared]") {
+    REQUIRE(std::getenv("PULP_GPU_AUDIO_FORCE") == nullptr);
+    {
+        ScopedGpuAudioForce force(GpuAudioForce::Software);
+        REQUIRE(force.engaged());
+        const auto created = detail::DawnSharedIoProvider::create({});
+        CHECK(created.provider == nullptr);
+        CHECK(created.reason == "forced_software");
+    }
+    {
+        ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
+        REQUIRE(force.engaged());
+        const auto created = detail::DawnSharedIoProvider::create({});
+        CHECK(created.provider == nullptr);
+        CHECK(created.reason == "forced_unavailable");
+    }
+    // Control: unforced, the reason is never a force (a provider may or may
+    // not create on this host).
+    const auto created = detail::DawnSharedIoProvider::create({});
+    CHECK(created.reason.rfind("forced_", 0) != 0);
+}
+#endif
+
+#if defined(NDEBUG)
+// Release builds refuse a nested scope rather than asserting; the outer
+// scope stays in effect and the inner one changes nothing, even on exit.
+TEST_CASE("A nested ScopedGpuAudioForce is refused and leaves the outer in force",
+          "[gpu_audio][force][nesting]") {
+    REQUIRE(std::getenv("PULP_GPU_AUDIO_FORCE") == nullptr);
+    ScopedGpuAudioForce outer(GpuAudioForce::Unavailable);
+    REQUIRE(outer.engaged());
+    {
+        ScopedGpuAudioForce inner(GpuAudioForce::Software);
+        CHECK_FALSE(inner.engaged());
+        CHECK(forced_unavailable_reason() == GpuAudioUnavailableReason::ForcedUnavailable);
+    }
+    CHECK(forced_unavailable_reason() == GpuAudioUnavailableReason::ForcedUnavailable);
+}
+#endif
+
+TEST_CASE("A provider's reason follows what it actually prepared",
+          "[gpu_audio][force][reason]") {
+    using Reason = GpuAudioUnavailableReason;
+    constexpr auto resolve = detail::resolve_provider_unavailable_reason;
+    // A prepared shared provider or a staged device leaves nothing to explain.
+    STATIC_REQUIRE(resolve(true, true, false, Reason::ForcedUnavailable) == Reason::None);
+    STATIC_REQUIRE(resolve(false, false, true, Reason::NoAdapter) == Reason::None);
+    // A shared provider retained unprepared (kept to drain it) failed to
+    // initialize, whatever the staged path said.
+    STATIC_REQUIRE(resolve(true, false, false, Reason::None) == Reason::DeviceInitFailed);
+    // Otherwise the staged acquisition's own reason stands.
+    STATIC_REQUIRE(resolve(false, false, false, Reason::ForcedSoftware) == Reason::ForcedSoftware);
+    STATIC_REQUIRE(resolve(false, false, false, Reason::NoDeviceLayer) == Reason::NoDeviceLayer);
 }

@@ -31,6 +31,9 @@ enum class GpuAudioUnavailableReason : std::uint8_t {
     DeviceLost = 7,
     /// The node has not been prepared. The default.
     NotPrepared = 8,
+    /// Appended: this build has no GPU device layer at all (a GPU-off
+    /// configuration), so no adapter could be asked for.
+    NoDeviceLayer = 9,
 };
 
 } // namespace pulp::gpu_audio

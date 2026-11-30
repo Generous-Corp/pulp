@@ -111,6 +111,7 @@ struct AdapterFactsCache {
     std::mutex mutex;
     bool valid = false;
     GpuAdapterFacts facts;
+    std::uint64_t probes = 0;
 };
 
 AdapterFactsCache& facts_cache() {
@@ -120,33 +121,43 @@ AdapterFactsCache& facts_cache() {
 
 std::atomic<bool> g_facts_stale{false};
 
-} // namespace
-
-const GpuAdapterFacts& adapter_facts() {
+GpuAdapterFacts cached_facts(bool refresh) {
     auto& cache = facts_cache();
     std::lock_guard lock(cache.mutex);
-    if (g_facts_stale.exchange(false, std::memory_order_acq_rel))
+    if (g_facts_stale.exchange(false, std::memory_order_acq_rel) || refresh)
         cache.valid = false;
     if (!cache.valid) {
         cache.facts = detail::probe_adapter_facts();
+        ++cache.probes;
         cache.valid = true;
     }
     return cache.facts;
 }
 
-const GpuAdapterFacts& refresh_adapter_facts() {
-    {
-        auto& cache = facts_cache();
-        std::lock_guard lock(cache.mutex);
-        cache.valid = false;
-    }
-    return adapter_facts();
+} // namespace
+
+GpuAdapterFacts adapter_facts() {
+    return cached_facts(false);
+}
+
+GpuAdapterFacts refresh_adapter_facts() {
+    return cached_facts(true);
 }
 
 namespace detail {
 
 void note_device_lost() noexcept {
     g_facts_stale.store(true, std::memory_order_release);
+}
+
+std::uint64_t adapter_probe_count() noexcept {
+    auto& cache = facts_cache();
+    std::lock_guard lock(cache.mutex);
+    return cache.probes;
+}
+
+GpuAudioUnavailableReason classify_failed_acquisition() {
+    return classify_acquisition_failure(adapter_facts());
 }
 
 GpuAudioUnavailableReason classify_acquisition_failure(const GpuAdapterFacts& facts) noexcept {

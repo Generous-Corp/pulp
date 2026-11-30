@@ -513,14 +513,25 @@ path-switching controls.
 
 The report's `unavailable_reason` says why no GPU provider is in use:
 `NoAdapter`, `SoftwareAdapterOnly`, `DeviceInitFailed`, `DeviceLost`,
-`ForcedUnavailable` or `ForcedSoftware` (`DisabledByEnv` is reserved). It is
-`NotPrepared` before preparation and `None` while a GPU kernel is prepared. A
-node keeps its path when acquisition fails (a `GpuConvolver` still reports
-`Staged` and runs its CPU convolution), so read the reason, not the path, to
-learn whether the GPU is doing the work. `validate_gpu_audio_capability()`
-rejects a prepared report that still says `NotPrepared`, and a prepared GPU
-kernel reported beside any reason other than `None` or `DeviceLost`. A node
-exposes the same value through `GpuAudioNode::gpu_unavailable_reason()`.
+`ForcedUnavailable`, `ForcedSoftware` or `NoDeviceLayer` (a build with no GPU
+device layer); `DisabledByEnv` is reserved. It is `NotPrepared` before
+preparation and `None` while a GPU kernel is prepared.
+
+**The GPU is doing the work only when `gpu_kernel_available` is true and
+`unavailable_reason == None`.** Do not infer it from `path`: a node keeps its
+path when acquisition fails (a `GpuConvolver` still reports `Staged` and runs
+its CPU convolution behind it).
+
+`validate_gpu_audio_capability()` rejects:
+
+- a prepared report that still says `NotPrepared`;
+- a prepared GPU kernel beside any reason other than `None` or `DeviceLost`;
+- a named Dawn or Metal provider beside any reason other than `None`,
+  `DeviceLost` or `DeviceInitFailed`.
+
+A prepared report you build by hand must therefore set the field (see the
+migration note). A node exposes the same value through
+`GpuAudioNode::gpu_unavailable_reason()`.
 
 ### Force the GPU off: the CPU fallback under test
 
@@ -540,7 +551,8 @@ assert(transport.capability_report().unavailable_reason ==
 ```
 
 The force covers owned devices, devices lent in through `shared_device`
-parameters, the shared Dawn provider, and the WaveNet provider pool. The
+parameters or `GpuMultiConvolver`'s injected device, the shared Dawn provider,
+the WaveNet provider pool, and the neural node's injected GPU backend. The
 environment variable wins over a scope, which then logs a warning and changes
 nothing. Scopes do not nest (debug builds assert). An application that creates
 its own GPU device for audio calls `forced_unavailable_reason()` first and
@@ -550,11 +562,16 @@ treats a non-`None` result as having no GPU.
 
 `adapter_facts()` reports the backend, adapter type, whether the adapter is a
 software fallback, and the compute limits `maxStorageBufferBindingSize`,
-`maxComputeWorkgroupSizeX` and `maxComputeInvocationsPerWorkgroup`, from an
-adapter request with no device. It is cached, main-thread only, invalidated by
-a GPU-audio device loss, and re-queried by `refresh_adapter_facts()`. It is not
-proof that a device or provider will create. The query is implemented where GPU
-audio links Dawn directly (macOS); elsewhere `queried` is false.
+`maxComputeWorkgroupSizeX` and
+`maxComputeInvocationsPerWorkgroup`, from an adapter request with no device,
+returned by value. The first query waits up to about two seconds, so call it
+from a host thread, never an audio or worker thread. It is cached, invalidated
+by a GPU-audio device loss, and re-queried by `refresh_adapter_facts()`. A
+failed GPU-audio acquisition reads the same cache to name its reason. On macOS
+the first query installs Dawn's process-wide proc table if nothing has yet, as
+the first GPU-audio provider would. It is not proof that a device or provider
+will create. The query is implemented where GPU audio links Dawn directly
+(macOS); elsewhere `queried` is false.
 
 At present, the authenticated shared provider has concrete `GpuConvolver` and
 one-stream `GpuWaveNetSession` integrations, with `GpuWaveNetRealtimeNode` providing

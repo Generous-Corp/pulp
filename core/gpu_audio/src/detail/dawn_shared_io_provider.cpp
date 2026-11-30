@@ -2814,7 +2814,10 @@ GpuAdapterFacts probe_adapter_facts() {
                     request->adapter = std::move(result);
                 request->done.store(true, std::memory_order_release);
             });
-        const auto deadline = std::chrono::steady_clock::now() + kDrainLimit;
+        // A bounded wait: an adapter request that has not resolved in this
+        // time is reported as no adapter rather than stalling the caller.
+        constexpr auto kAdapterProbeLimit = std::chrono::seconds(2);
+        const auto deadline = std::chrono::steady_clock::now() + kAdapterProbeLimit;
         while (!request->done.load(std::memory_order_acquire) &&
                std::chrono::steady_clock::now() < deadline) {
             instance.ProcessEvents();

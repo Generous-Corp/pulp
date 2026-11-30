@@ -80,15 +80,25 @@ struct GpuAdapterFacts {
     std::uint32_t max_compute_invocations_per_workgroup = 0;
 };
 
-/// The adapter facts, queried on first call and cached. Main thread only: the
-/// first call creates a WebGPU instance and waits for an adapter request, so
-/// never call it from an audio or worker thread. A device-lost notification
+/// The adapter facts, queried on first call and cached; returned by value,
+/// so a later refresh never changes a copy a caller holds.
+///
+/// The first call (and the first after an invalidation) creates a WebGPU
+/// instance and waits up to about two seconds for an adapter request, so call
+/// it from the main thread or another host thread, never from an audio or
+/// worker thread. Calls are serialized internally. A device-lost notification
 /// from a GPU-audio provider invalidates the cache, and the next call queries
-/// again. Not affected by the force seam: it reports the hardware, not policy.
-const GpuAdapterFacts& adapter_facts();
+/// again. GPU audio also reads these facts, through the same cache, to name
+/// the reason a device acquisition failed.
+///
+/// Side effect: on macOS the query installs Dawn's process-wide proc table
+/// (through the gpu-runtime coordinator) if nothing has yet, exactly as the
+/// first GPU-audio provider would. Not affected by the force seam: it
+/// reports the hardware, not policy.
+GpuAdapterFacts adapter_facts();
 
 /// Discard the cached facts and query again, for example after an external
-/// GPU is attached. Main thread only, like adapter_facts().
-const GpuAdapterFacts& refresh_adapter_facts();
+/// GPU is attached. The same threading rule as adapter_facts().
+GpuAdapterFacts refresh_adapter_facts();
 
 } // namespace pulp::gpu_audio

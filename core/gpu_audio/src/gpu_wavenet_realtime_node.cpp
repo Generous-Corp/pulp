@@ -873,7 +873,7 @@ bool GpuWaveNetRealtimeNode::prepare() {
             if (!result) {
                 s.unavailable_reason =
                     result.error == GpuWaveNetSessionError::ProviderUnavailable
-                        ? detail::classify_acquisition_failure(detail::probe_adapter_facts())
+                        ? detail::classify_failed_acquisition()
                         : GpuAudioUnavailableReason::DeviceInitFailed;
                 // Retain a partially prepared session if its physical drain needs retry.
                 if (result.session)

@@ -20,11 +20,11 @@ ComputeAcquisition acquire_compute(render::GpuCompute* leased) {
     auto owned = render::GpuCompute::create();
     if (!owned) {
         // No device layer in this build at all.
-        result.reason = GpuAudioUnavailableReason::NoAdapter;
+        result.reason = GpuAudioUnavailableReason::NoDeviceLayer;
         return result;
     }
     if (!owned->initialize_standalone()) {
-        result.reason = classify_acquisition_failure(probe_adapter_facts());
+        result.reason = classify_failed_acquisition();
         return result;
     }
     result.device = owned.get();

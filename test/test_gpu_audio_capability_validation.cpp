@@ -243,20 +243,40 @@ TEST_CASE("validate_gpu_audio_capability ties the unavailable reason to the GPU 
     CHECK(capability_error(c) == CapError::None);
     for (const auto reason :
          {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
-          Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed}) {
+          Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed,
+          Reason::NoDeviceLayer}) {
         c.unavailable_reason = reason;
         CHECK(capability_error(c) == CapError::GpuKernelWithUnavailableReason);
     }
 
-    // Without a kernel, a node on its CPU fallback says why, on any path.
-    for (auto base : {transport_staged(), transport_shared_dawn(), transport_cpu()}) {
+    // Without a kernel, a node on its CPU fallback says why, on a path with no
+    // named GPU provider.
+    for (auto base : {transport_staged(), transport_cpu()}) {
         REQUIRE_FALSE(base.gpu_kernel_available);
         for (const auto reason :
              {Reason::None, Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
               Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed,
-              Reason::DeviceLost}) {
+              Reason::DeviceLost, Reason::NoDeviceLayer}) {
             base.unavailable_reason = reason;
             CHECK(capability_error(base) == CapError::None);
+        }
+    }
+
+    // A named GPU provider was acquired: only a later failure can explain a
+    // missing kernel, never a reason that says no provider was acquired.
+    for (const auto provider : {GpuAudioProvider::Dawn, GpuAudioProvider::Metal}) {
+        auto named = transport_shared_dawn();
+        named.provider = provider;
+        REQUIRE_FALSE(named.gpu_kernel_available);
+        for (const auto reason : {Reason::None, Reason::DeviceLost, Reason::DeviceInitFailed}) {
+            named.unavailable_reason = reason;
+            CHECK(capability_error(named) == CapError::None);
+        }
+        for (const auto reason :
+             {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
+              Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::NoDeviceLayer}) {
+            named.unavailable_reason = reason;
+            CHECK(capability_error(named) == CapError::GpuProviderWithUnavailableReason);
         }
     }
 

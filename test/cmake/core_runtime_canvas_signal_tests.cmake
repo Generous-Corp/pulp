@@ -1224,9 +1224,17 @@ pulp_add_test_suite(pulp-test-gpu-convolver GROUP pulp-test-group-core-gpu-audio
 
 # The GPU-audio force seam is process-global, so its suite is its own binary
 # rather than a group member: no other suite's cases share a force scope.
-set(_pulp_gpu_audio_availability_defs "")
+set(_pulp_gpu_audio_availability_def_list "")
 if(TARGET pulp::gpu-device)
-    set(_pulp_gpu_audio_availability_defs COMPILE_DEFINITIONS PULP_TEST_HAS_GPU_COMPUTE=1)
+    list(APPEND _pulp_gpu_audio_availability_def_list PULP_TEST_HAS_GPU_COMPUTE=1)
+endif()
+if(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    list(APPEND _pulp_gpu_audio_availability_def_list PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+endif()
+set(_pulp_gpu_audio_availability_defs "")
+if(_pulp_gpu_audio_availability_def_list)
+    set(_pulp_gpu_audio_availability_defs
+        COMPILE_DEFINITIONS ${_pulp_gpu_audio_availability_def_list})
 endif()
 pulp_add_test_suite(pulp-test-gpu-audio-availability
     SOURCES test_gpu_audio_availability.cpp
@@ -1245,6 +1253,7 @@ set_tests_properties(gpu-audio-force-env PROPERTIES
 add_test(NAME gpu-audio-acquisition-seam
     COMMAND "${CMAKE_COMMAND}"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}/core/gpu_audio/src"
+        "-DINCLUDE_DIR=${CMAKE_SOURCE_DIR}/core/gpu_audio/include"
         -P "${CMAKE_CURRENT_LIST_DIR}/check_gpu_audio_acquisition_seam.cmake")
 
 if(PULP_HAS_SKIA)
