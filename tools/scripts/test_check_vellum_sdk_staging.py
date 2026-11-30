@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import re
 import tempfile
 import unittest
@@ -77,6 +78,70 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             "share/pulp/vellum-sdk/<version>/sdk has no VellumConfig.cmake package",
             checker.check(prefix),
         )
+
+    # A Vellum-mode SDK (PULP_SDK_UI_FROM_VELLUM ON) is released only with the
+    # verified pinned Vellum.
+    DIGEST = "16ccadc10cb464a573e518de7406571da9b46e5cea731dc1c8f3899dd0d47b0a"
+
+    def make_mode_prefix(self, record: dict | None) -> tuple[Path, Path]:
+        prefix = self.make_prefix()
+        config = prefix / "lib/cmake/Pulp/PulpConfig.cmake"
+        config.write_text('set(PULP_SDK_UI_FROM_VELLUM "ON")\n', encoding="utf-8")
+        if record is not None:
+            path = prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+        lock = Path(self.tmp.name) / "pulp.lock"
+        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": self.DIGEST,
+                                               "sdk_url": "https://example.invalid/v.tar.gz"}}),
+                        encoding="utf-8")
+        return prefix, lock
+
+    def pinned(self, **changes) -> dict:
+        record = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.2",
+                  "source": "pinned-release", "tag": "v0.2.2", "archive_sha256": self.DIGEST,
+                  "bundled": "sdk/", "verified": True}
+        record.update(changes)
+        return record
+
+    def gate(self, prefix: Path, lock: Path) -> list[str]:
+        return checker.provenance_errors(prefix, lock) if checker.ui_from_vellum(prefix) else []
+
+    def test_release_accepts_the_verified_pinned_vellum(self) -> None:
+        self.assertEqual(self.gate(*self.make_mode_prefix(self.pinned())), [])
+
+    def test_release_refuses_a_local_vellum(self) -> None:
+        record = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.2",
+                  "source": "local", "vellum_sdk": "/Users/dev/vellum/sdk", "verified": False,
+                  "reason": "not staged by bundle_vellum_sdk.py"}
+        errors = self.gate(*self.make_mode_prefix(record))
+        self.assertTrue(any("'local'" in e and "not staged" in e for e in errors), errors)
+
+    def test_release_refuses_another_release(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(source="release")))
+        self.assertTrue(any("'release'" in e for e in errors), errors)
+
+    def test_release_refuses_an_unverified_pinned_claim(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(verified=False)))
+        self.assertTrue(any("verified=False" in e for e in errors), errors)
+
+    def test_release_refuses_a_digest_other_than_the_lock(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(archive_sha256="0" * 64)))
+        self.assertTrue(any("not pulp.lock's" in e for e in errors), errors)
+
+    def test_release_refuses_another_tag(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(tag="v0.2.1", version="0.2.2")))
+        self.assertTrue(any("not pulp.lock's v0.2.2" in e for e in errors), errors)
+
+    def test_release_refuses_a_missing_record(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(None))
+        self.assertTrue(any("pulp-vellum-provenance.json is missing" in e for e in errors), errors)
+
+    def test_an_sdk_with_pulps_own_ui_needs_no_record(self) -> None:
+        prefix = self.make_prefix()
+        self.assertFalse(checker.ui_from_vellum(prefix))
+
+    def test_release_runs_the_gate_with_the_lock(self) -> None:
+        self.assertIn("check_vellum_sdk_staging.py sdk-staging --lock pulp.lock", WORKFLOW)
 
     def test_missing_target_fails(self) -> None:
         prefix = self.make_prefix()

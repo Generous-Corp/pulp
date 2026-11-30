@@ -2284,6 +2284,18 @@ checked) and `check_vellum_sdk_staging.py` fails the release when the headers,
 library or `Pulp::vellum` target are missing. Check an SDK by hand with
 `python3 tools/scripts/check_vellum_sdk_staging.py <sdk-prefix>`.
 
+An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) is different:
+`cmake --install` already carries its Vellum and writes
+`pulp-vellum-provenance.json` beside it. The release runs
+`check_vellum_sdk_staging.py sdk-staging --lock pulp.lock`, which refuses such
+an SDK unless that record says `pinned-release`, `verified: true`, with
+`pulp.lock`'s tag and archive digest. A developer's local Vellum is recorded
+`local` and can never ship. `bundle_vellum_sdk.py` leaves a verified pinned
+installed Vellum in place and only adds `share/pulp/integrations` and the merged
+`NOTICE.md`; never "fix" a refusal there by deleting the installed SDK
+directory, which throws away the install-time verification. Rebuild against the
+pin instead.
+
 ## cmd_ship shells out with shell_quote(), never concatenated quotes
 
 Every shell-out in `tools/cli/cmd_ship.cpp` goes through `shell_quote()` from

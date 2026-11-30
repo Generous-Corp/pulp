@@ -71,6 +71,44 @@ class BundleVellumSdkTests(unittest.TestCase):
         lines = manifest.read_text(encoding="utf-8").splitlines()
         self.assertIn("link\tlibvellum-a.1.dylib\tlib/libvellum-a.dylib", lines)
 
+    def install_vellum(self, prefix: Path, **record) -> Path:
+        """Stand in for `cmake --install` of a Vellum-mode tree, which carries its Vellum."""
+        root = prefix / "share/pulp/vellum-sdk/0.2.0"
+        (root / "sdk/share/doc/Vellum").mkdir(parents=True)
+        (root / "sdk/share/doc/Vellum/NOTICE.md").write_text("Vellum notice\n", encoding="utf-8")
+        (root / "sdk/lib").mkdir()
+        (root / "sdk/lib/libvellum-gpu.dylib").write_bytes(b"installed")
+        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
+        values = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.0",
+                  "source": "pinned-release", "tag": "v0.2.0", "archive_sha256": digest,
+                  "verified": True}
+        values.update(record)
+        (root / "pulp-vellum-provenance.json").write_text(json.dumps(values), encoding="utf-8")
+        return root
+
+    def test_an_installed_pinned_vellum_is_kept_and_completed(self):
+        prefix = self.root / "prefix"
+        root = self.install_vellum(prefix)
+        staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                               archive=None, archive_dir=self.root / "missing",
+                               integrations=self.integration)
+        self.assertEqual(staged, root)
+        # The installed tree is untouched; only the integrations and NOTICE are added.
+        self.assertEqual((root / "sdk/lib/libvellum-gpu.dylib").read_bytes(), b"installed")
+        self.assertTrue((prefix / "share/pulp/integrations/pulp-vellum/bridge.hpp").is_file())
+        self.assertIn("## Vellum SDK", (prefix / "NOTICE.md").read_text(encoding="utf-8"))
+
+    def test_an_installed_unverified_vellum_is_refused(self):
+        for record in ({"source": "local", "verified": False},
+                       {"verified": False},
+                       {"archive_sha256": "0" * 64}):
+            prefix = self.root / f"prefix-{len(list(self.root.iterdir()))}"
+            self.install_vellum(prefix, **record)
+            with self.assertRaisesRegex(ValueError, "not pulp.lock's verified pinned release"):
+                bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                              archive=self.archive, archive_dir=None,
+                              integrations=self.integration)
+
     def test_changed_archive_fails_closed(self):
         self.archive.write_bytes(self.archive.read_bytes() + b"changed")
         with self.assertRaisesRegex(ValueError, "vellum.sdk_digest"):

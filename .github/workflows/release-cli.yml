@@ -1338,7 +1338,11 @@ jobs:
               --platform darwin-arm64 \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz" \
               --integrations integrations
-            python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging
+            # An SDK whose UI comes from Vellum must carry pulp.lock's pinned
+            # Vellum, verified when it was installed (pulp-vellum-provenance.json);
+            # --lock refuses any other. bundle_vellum_sdk.py above leaves such an
+            # installed Vellum in place and only adds the integrations and NOTICE.
+            python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock
             # Configure-level proof: a consumer given only the SDK prefix must
             # resolve both find_package(Pulp) and the staged Vellum package, the
             # way a `pulp create --ui vellum` project does.

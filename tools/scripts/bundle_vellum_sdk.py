@@ -151,8 +151,43 @@ def _merge_notice(prefix: Path, vellum_root: Path) -> None:
         notice.write_text(existing, encoding="utf-8")
 
 
+def installed_pinned_sdk(prefix: Path, tag: str, digest: str) -> bool:
+    """Whether ``cmake --install`` already carried the verified pinned Vellum into <prefix>.
+
+    An SDK installed from a tree built with PULP_UI_FROM_VELLUM_IN_TREE stages
+    its own Vellum and records it in pulp-vellum-provenance.json. When that
+    record is the verified pinned release, staging only adds what the install
+    does not: the integrations and the merged NOTICE.
+    """
+    record_path = staged_sdk_root(prefix, tag) / "pulp-vellum-provenance.json"
+    if not record_path.is_file():
+        return False
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if (record.get("source") == "pinned-release" and record.get("verified") is True
+            and record.get("tag") == tag and record.get("archive_sha256") == digest):
+        return True
+    raise ValueError(
+        f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)} is "
+        f"{record.get('source')!r} (verified={record.get('verified')!r}), not pulp.lock's "
+        f"verified pinned release {tag}; reinstall from a tree built against that release")
+
+
+def _finish_installed(prefix: Path, tag: str, integrations: Path) -> Path:
+    sdk_root = staged_sdk_root(prefix, tag)
+    integration_dest = prefix / "share" / "pulp" / "integrations"
+    if integration_dest.exists():
+        raise FileExistsError(f"refusing to overwrite staged integrations: {integration_dest}")
+    shutil.copytree(integrations, integration_dest, symlinks=True)
+    _merge_notice(prefix, sdk_root)
+    return sdk_root
+
+
 def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None,
            archive_dir: Path | None, integrations: Path, fetch: bool = False) -> Path:
+    if platform in SUPPORTED_PLATFORMS:
+        tag, lock_digest, _ = _lock(lock_path)
+        if installed_pinned_sdk(prefix, tag, lock_digest):
+            return _finish_installed(prefix, tag, integrations)
     resolved, digest = resolve_archive(lock_path, platform, archive, archive_dir, fetch)
     if resolved is None:
         raise FileNotFoundError(digest)
