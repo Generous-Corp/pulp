@@ -7,6 +7,7 @@
 #include "../cli/json_parser.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <iomanip>
 #include <regex>
@@ -29,6 +30,147 @@ std::string read_text_file(const fs::path& p) {
     std::ostringstream ss;
     ss << f.rdbuf();
     return ss.str();
+}
+
+// Strict JSON syntax check over a whole document. The shared tolerant parser
+// reads as much of a malformed text as it can and stops quietly, so a manifest
+// or probe such as `{"a": 1} trailing` or one with an unterminated string would
+// be read as its valid prefix. This validator accepts only one complete JSON
+// value surrounded by optional whitespace, which callers check before handing
+// the text to the tolerant parser.
+class StrictJsonValidator {
+public:
+    explicit StrictJsonValidator(std::string_view text) : text_(text) {}
+
+    bool valid() {
+        skip_ws();
+        if (!value(0)) return false;
+        skip_ws();
+        return pos_ == text_.size();
+    }
+
+private:
+    static constexpr int kMaxDepth = 256;
+
+    bool at_end() const { return pos_ >= text_.size(); }
+    char cur() const { return text_[pos_]; }
+
+    void skip_ws() {
+        while (!at_end() && (cur() == ' ' || cur() == '\t' || cur() == '\n' || cur() == '\r'))
+            ++pos_;
+    }
+
+    bool literal(std::string_view word) {
+        if (text_.substr(pos_, word.size()) != word) return false;
+        pos_ += word.size();
+        return true;
+    }
+
+    bool digits() {
+        const size_t start = pos_;
+        while (!at_end() && cur() >= '0' && cur() <= '9') ++pos_;
+        return pos_ > start;
+    }
+
+    bool number() {
+        if (!at_end() && cur() == '-') ++pos_;
+        if (at_end()) return false;
+        if (cur() == '0') {
+            ++pos_;
+        } else if (!digits()) {
+            return false;
+        }
+        if (!at_end() && cur() == '.') {
+            ++pos_;
+            if (!digits()) return false;
+        }
+        if (!at_end() && (cur() == 'e' || cur() == 'E')) {
+            ++pos_;
+            if (!at_end() && (cur() == '+' || cur() == '-')) ++pos_;
+            if (!digits()) return false;
+        }
+        return true;
+    }
+
+    bool string() {
+        if (at_end() || cur() != '"') return false;
+        ++pos_;
+        while (!at_end()) {
+            const auto c = static_cast<unsigned char>(cur());
+            ++pos_;
+            if (c == '"') return true;
+            if (c < 0x20) return false;
+            if (c != '\\') continue;
+            if (at_end()) return false;
+            const char esc = cur();
+            ++pos_;
+            if (esc == 'u') {
+                for (int i = 0; i < 4; ++i) {
+                    if (at_end() || !std::isxdigit(static_cast<unsigned char>(cur())))
+                        return false;
+                    ++pos_;
+                }
+            } else if (std::string_view("\"\\/bfnrt").find(esc) == std::string_view::npos) {
+                return false;
+            }
+        }
+        return false;  // ran off the end inside the string
+    }
+
+    bool array(int depth) {
+        ++pos_;  // '['
+        skip_ws();
+        if (!at_end() && cur() == ']') { ++pos_; return true; }
+        while (true) {
+            skip_ws();
+            if (!value(depth + 1)) return false;
+            skip_ws();
+            if (at_end()) return false;
+            if (cur() == ',') { ++pos_; continue; }
+            if (cur() == ']') { ++pos_; return true; }
+            return false;
+        }
+    }
+
+    bool object(int depth) {
+        ++pos_;  // '{'
+        skip_ws();
+        if (!at_end() && cur() == '}') { ++pos_; return true; }
+        while (true) {
+            skip_ws();
+            if (!string()) return false;
+            skip_ws();
+            if (at_end() || cur() != ':') return false;
+            ++pos_;
+            skip_ws();
+            if (!value(depth + 1)) return false;
+            skip_ws();
+            if (at_end()) return false;
+            if (cur() == ',') { ++pos_; continue; }
+            if (cur() == '}') { ++pos_; return true; }
+            return false;
+        }
+    }
+
+    bool value(int depth) {
+        if (depth > kMaxDepth || at_end()) return false;
+        switch (cur()) {
+            case '{': return object(depth);
+            case '[': return array(depth);
+            case '"': return string();
+            case 't': return literal("true");
+            case 'f': return literal("false");
+            case 'n': return literal("null");
+            default: return number();
+        }
+    }
+
+    std::string_view text_;
+    size_t pos_ = 0;
+};
+
+bool is_whole_json_document(const std::string& text) {
+    return StrictJsonValidator(text).valid();
 }
 
 std::string json_escape(std::string_view input) {
@@ -191,7 +333,7 @@ std::vector<std::string> scrape_tailwind_tokens(const std::string& html) {
 // ── Manifest parsing ───────────────────────────────────────────────────
 
 std::optional<ImportsManifest> parse_compat_json(const std::string& text) {
-    if (text.empty()) return std::nullopt;
+    if (text.empty() || !is_whole_json_document(text)) return std::nullopt;
     JsonParser p{text, 0};
     JsonValue root;
     try { root = p.parse(); }
@@ -255,7 +397,8 @@ fs::path find_compat_json(const fs::path& start_dir) {
     fs::path cur = fs::absolute(start_dir);
     for (int i = 0; i < 32; ++i) {
         auto candidate = cur / "compat.json";
-        if (fs::exists(candidate)) return candidate;
+        std::error_code ec;
+        if (fs::exists(candidate, ec) && !ec) return candidate;
         if (!cur.has_parent_path() || cur.parent_path() == cur) break;
         cur = cur.parent_path();
     }
@@ -267,21 +410,31 @@ fs::path find_compat_json(const fs::path& start_dir) {
 InputSnapshot snapshot_input(const fs::path& input) {
     InputSnapshot snap;
     snap.root = input;
-    if (!fs::exists(input)) return snap;
+    // Every filesystem query uses the error_code overloads, so an
+    // inaccessible path yields an empty snapshot instead of throwing.
+    std::error_code input_ec;
+    if (!fs::exists(input, input_ec) || input_ec) return snap;
 
-    if (fs::is_directory(input)) {
+    const bool input_is_directory = fs::is_directory(input, input_ec);
+    if (input_ec) return snap;
+    if (input_is_directory) {
         snap.is_directory = true;
         std::error_code ec;
         std::vector<fs::path> html_candidates;
+        std::vector<fs::path> markdown_candidates;
         for (auto& entry : fs::directory_iterator(input, ec)) {
             if (ec) break;
             auto path = entry.path();
-            snap.directory_basenames.push_back(path.filename().string());
+            // directory-files names files, so a subdirectory that happens to
+            // be called code.html does not count as one.
             std::error_code file_ec;
             if (entry.is_regular_file(file_ec)) {
+                snap.directory_basenames.push_back(path.filename().string());
                 auto ext = lower_trim(path.extension().string());
                 if (ext == ".html" || ext == ".htm")
                     html_candidates.push_back(path);
+                else if (lower_trim(path.filename().string()) == "design.md")
+                    markdown_candidates.push_back(path);
             }
         }
         std::sort(snap.directory_basenames.begin(), snap.directory_basenames.end());
@@ -290,13 +443,22 @@ InputSnapshot snapshot_input(const fs::path& input) {
         // Prefer code.html (Stitch-style), then index.html.
         for (auto candidate : {"code.html", "index.html"}) {
             auto p = input / candidate;
-            if (fs::exists(p)) {
+            std::error_code candidate_ec;
+            if (fs::is_regular_file(p, candidate_ec)) {
                 snap.html_text = read_text_file(p);
                 break;
             }
         }
         if (snap.html_text.empty() && !html_candidates.empty())
             snap.html_text = read_text_file(html_candidates.front());
+        // A DESIGN.md-only export has no HTML primary. Promote its Markdown
+        // member to the primary text so filename and frontmatter fingerprints
+        // detect the directory just like a direct DESIGN.md input.
+        if (snap.html_text.empty() && !markdown_candidates.empty()) {
+            std::sort(markdown_candidates.begin(), markdown_candidates.end());
+            snap.filename = markdown_candidates.front().filename().string();
+            snap.html_text = read_text_file(markdown_candidates.front());
+        }
     } else {
         snap.filename = input.filename().string();
         snap.directory_basenames.push_back(snap.filename);
@@ -372,7 +534,9 @@ InputSnapshot snapshot_input(const fs::path& input) {
 bool match_clause(const FingerprintClause& clause, const InputSnapshot& snap) {
     switch (clause.kind) {
         case FingerprintClause::Kind::directory_files: {
-            if (clause.files.empty()) return false;
+            // Only a directory export has member files; a single file whose
+            // name happens to match never satisfies this clause.
+            if (!snap.is_directory || clause.files.empty()) return false;
             for (const auto& want : clause.files) {
                 bool found = false;
                 for (const auto& have : snap.directory_basenames) {
@@ -424,7 +588,9 @@ bool match_clause(const FingerprintClause& clause, const InputSnapshot& snap) {
             return std::regex_search(snap.filename, re);
         }
         case FingerprintClause::Kind::frontmatter_fence: {
-            // Either value="---" (literal) or empty (presence-only check).
+            // The snapshot only recognizes a `---` fence, so a clause asking
+            // for any other fence value cannot match. Empty means presence.
+            if (!clause.value.empty() && clause.value != "---") return false;
             return snap.has_frontmatter_fence;
         }
         case FingerprintClause::Kind::frontmatter_key: {
@@ -448,6 +614,9 @@ bool match_clause(const FingerprintClause& clause, const InputSnapshot& snap) {
             // mismatch.
             if (clause.path.empty() || clause.value.empty() || snap.html_text.empty())
                 return false;
+            // A text that is not one whole JSON document never matches, even
+            // when its leading bytes parse.
+            if (!is_whole_json_document(snap.html_text)) return false;
             try {
                 // Brace aggregate-init (NOT parens): JsonParser is an aggregate
                 // with a `const std::string& src` member and no constructor, so
@@ -511,12 +680,14 @@ DetectionResult detect(const ImportsManifest& manifest, const InputSnapshot& sna
             // with `---fence---` from masquerading as DESIGN.md.
             if (fmt.match == "all-of" && matched < total) continue;
             if (fmt.min_confidence_pct > 0 && confidence < fmt.min_confidence_pct) continue;
-            // Prefer (a) more matches, then (b) higher confidence ratio.
-            const bool better =
-                matched > best_matched ||
-                (matched == best_matched && matched > 0 &&
-                 total > 0 && best.total_clauses > 0 &&
-                 matched * best.total_clauses > best.matched_clauses * total);
+            // Prefer the highest confidence ratio first: a format with a
+            // small fingerprint can be a much stronger match than one with
+            // more raw matches inside a larger fingerprint. Raw match count
+            // only breaks exact ties, and manifest order settles the rest.
+            const auto lhs = static_cast<long long>(matched) * best.total_clauses;
+            const auto rhs = static_cast<long long>(best.matched_clauses) * total;
+            const bool better = best_matched < 0 || lhs > rhs ||
+                                (lhs == rhs && matched > best_matched);
             if (matched > 0 && better) {
                 best.source = src.source;
                 best.format_version = fmt.format_version;
@@ -547,7 +718,13 @@ NewFormatReport build_new_format_report(const ImportsManifest& manifest,
     else
         r.candidate_format_version.clear();
 
-    // Diff tailwind tokens against the closest format's any-of list.
+    // With no closest match there is no baseline to diff against, and the
+    // report stays empty rather than drafting an entry from guessed data.
+    if (closest.source.empty()) return r;
+
+    // Diff tailwind tokens against the closest format's any-of list. A
+    // format that fingerprints no tokens at all still reports every input
+    // token as an addition.
     std::set<std::string> known;
     for (const auto& src : manifest.sources) {
         if (src.source != closest.source) continue;
@@ -560,7 +737,7 @@ NewFormatReport build_new_format_report(const ImportsManifest& manifest,
         }
     }
     for (const auto& tok : snap.tailwind_tokens) {
-        if (!known.empty() && known.count(tok) == 0)
+        if (known.count(tok) == 0)
             r.additions.push_back(tok);
     }
     // Cap suggestions so the output stays human-readable.
