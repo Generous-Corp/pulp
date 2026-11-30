@@ -192,9 +192,9 @@ void GpuAudioTransport::publish_prepared_configuration() noexcept {
         // The node is prepared, so it cannot still be NotPrepared; a node
         // that says so reports nothing more specific than None.
         const auto reason = node_->gpu_unavailable_reason();
-        configuration.unavailable_reason =
-            reason == GpuAudioUnavailableReason::NotPrepared ? GpuAudioUnavailableReason::None
-                                                             : reason;
+        configuration.unavailable_reason = reason == GpuAudioUnavailableReason::NotPrepared
+                                               ? GpuAudioUnavailableReason::None
+                                               : reason;
     }
     diagnostics_->cpu_primary = configuration.provider == GpuAudioProvider::Cpu;
     // Host-only writer, while neither the worker nor a pump caller runs.

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <pulp/gpu_audio/gpu_audio_availability.hpp>
-#include <pulp/gpu_audio/gpu_audio_capability.hpp>
 
 #include <pulp/platform/gpu_fwd.hpp>
 

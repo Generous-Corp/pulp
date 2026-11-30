@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
+#include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 
 namespace pulp::gpu_audio {
 
@@ -39,32 +40,6 @@ enum class GpuAudioEligibility : std::uint8_t {
 enum class GpuAudioRecoveryPolicy : std::uint8_t {
     Manual = 0,
     AutoReacquire = 1,
-};
-
-/// Why a node has no usable GPU provider. A live state, set when the node
-/// prepares and updated from the transport's health sample afterwards: device
-/// initialization and device loss are only knowable there. None means a GPU
-/// provider was acquired, or that a CPU-only family never needed one.
-enum class GpuAudioUnavailableReason : std::uint8_t {
-    None = 0,
-    /// No WebGPU adapter was offered at all.
-    NoAdapter = 1,
-    /// The only adapter is a software rasterizer the provider declined.
-    SoftwareAdapterOnly = 2,
-    /// Reserved for a host-level environment switch other than the force
-    /// seam. No in-tree producer emits it.
-    DisabledByEnv = 3,
-    /// `PULP_GPU_AUDIO_FORCE=unavailable` or a ScopedGpuAudioForce.
-    ForcedUnavailable = 4,
-    /// `PULP_GPU_AUDIO_FORCE=software` or a ScopedGpuAudioForce.
-    ForcedSoftware = 5,
-    /// The device or its pipelines did not initialize on an adapter that
-    /// exists, or that this build cannot rule out.
-    DeviceInitFailed = 6,
-    /// The provider's device was lost after preparation.
-    DeviceLost = 7,
-    /// The node has not been prepared. The default.
-    NotPrepared = 8,
 };
 
 /// Backend-neutral, allocation-free capability snapshot for installed SDK

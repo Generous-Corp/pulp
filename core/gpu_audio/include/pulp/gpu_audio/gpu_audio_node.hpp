@@ -72,15 +72,13 @@ struct GpuAudioNodeDescriptor {
 // After MissPolicy: the status header forward-declares it, and the class below
 // needs GpuAudioStatus complete for status_snapshot().
 #include <pulp/gpu_audio/gpu_audio_status.hpp>
+#include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 
 namespace pulp::gpu_audio {
 
 namespace detail {
 struct RealtimeGpuNodeBinding;
 } // namespace detail
-
-// Defined in gpu_audio_capability.hpp, which includes this header.
-enum class GpuAudioUnavailableReason : std::uint8_t;
 
 /// A unit of audio work the transport schedules onto a non-real-time worker.
 ///
@@ -175,7 +173,7 @@ public:
     /// explain; a node that falls back to the CPU when acquisition fails
     /// overrides it.
     virtual GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept {
-        return GpuAudioUnavailableReason{};
+        return GpuAudioUnavailableReason::None;
     }
 };
 

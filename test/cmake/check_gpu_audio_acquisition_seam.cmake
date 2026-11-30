@@ -12,8 +12,13 @@ if(NOT IS_DIRECTORY "${SOURCE_DIR}")
 endif()
 
 set(_helper "${SOURCE_DIR}/detail/gpu_compute_acquisition.cpp")
-file(GLOB_RECURSE _sources
-    "${SOURCE_DIR}/*.cpp" "${SOURCE_DIR}/*.mm" "${SOURCE_DIR}/*.hpp" "${SOURCE_DIR}/*.h")
+# The patterns are built from a suffix list: a literal source glob here would
+# read to dead_test_guard.py as a reference to every test source in the tree.
+set(_patterns "")
+foreach(_suffix cpp mm hpp h)
+    list(APPEND _patterns "${SOURCE_DIR}/*.${_suffix}")
+endforeach()
+file(GLOB_RECURSE _sources ${_patterns})
 
 # Control: the helper itself must call GpuCompute::create(), and the scan must
 # see it. If it does not, the glob or the pattern is broken and the absence

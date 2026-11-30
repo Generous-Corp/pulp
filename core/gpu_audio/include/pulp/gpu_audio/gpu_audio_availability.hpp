@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-#include <pulp/gpu_audio/gpu_audio_capability.hpp>
+#include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 
 namespace pulp::gpu_audio {
 

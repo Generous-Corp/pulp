@@ -230,14 +230,12 @@ TEST_CASE("Adapter facts describe the adapter without creating a device",
         SKIP("this build cannot query an adapter without a device");
     if (!facts.adapter_found)
         SKIP("no WebGPU adapter on this host");
-    WARN("adapter_facts: backend=" << facts.backend << " type=" << facts.adapter_type
-                                   << " fallback=" << facts.is_fallback_adapter
-                                   << " maxStorageBufferBindingSize="
-                                   << facts.max_storage_buffer_binding_size
-                                   << " maxComputeWorkgroupSizeX="
-                                   << facts.max_compute_workgroup_size_x
-                                   << " maxComputeInvocationsPerWorkgroup="
-                                   << facts.max_compute_invocations_per_workgroup);
+    WARN("adapter_facts: backend="
+         << facts.backend << " type=" << facts.adapter_type
+         << " fallback=" << facts.is_fallback_adapter
+         << " maxStorageBufferBindingSize=" << facts.max_storage_buffer_binding_size
+         << " maxComputeWorkgroupSizeX=" << facts.max_compute_workgroup_size_x
+         << " maxComputeInvocationsPerWorkgroup=" << facts.max_compute_invocations_per_workgroup);
     CHECK_FALSE(facts.backend.empty());
     CHECK(facts.max_storage_buffer_binding_size > 0);
     CHECK(facts.max_compute_workgroup_size_x > 0);

@@ -1123,7 +1123,7 @@ DawnSharedIoProvider::CreateResult DawnSharedIoProvider::create(const Options& o
     if (const auto forced = acquisition_blocked(); forced != GpuAudioUnavailableReason::None) {
         result.availability = Availability::Unsupported;
         result.reason = forced == GpuAudioUnavailableReason::ForcedSoftware ? "forced_software"
-                                                                             : "forced_unavailable";
+                                                                            : "forced_unavailable";
         return result;
     }
     try {
@@ -2807,13 +2807,13 @@ GpuAdapterFacts probe_adapter_facts() {
             wgpu::Adapter adapter;
         };
         auto request = std::make_shared<Request>();
-        instance.RequestAdapter(&options, wgpu::CallbackMode::AllowProcessEvents,
-                                [request](wgpu::RequestAdapterStatus status, wgpu::Adapter result,
-                                          wgpu::StringView) {
-                                    if (status == wgpu::RequestAdapterStatus::Success)
-                                        request->adapter = std::move(result);
-                                    request->done.store(true, std::memory_order_release);
-                                });
+        instance.RequestAdapter(
+            &options, wgpu::CallbackMode::AllowProcessEvents,
+            [request](wgpu::RequestAdapterStatus status, wgpu::Adapter result, wgpu::StringView) {
+                if (status == wgpu::RequestAdapterStatus::Success)
+                    request->adapter = std::move(result);
+                request->done.store(true, std::memory_order_release);
+            });
         const auto deadline = std::chrono::steady_clock::now() + kDrainLimit;
         while (!request->done.load(std::memory_order_acquire) &&
                std::chrono::steady_clock::now() < deadline) {
