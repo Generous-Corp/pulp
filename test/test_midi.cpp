@@ -586,7 +586,7 @@ TEST_CASE("MidiClockChaser rejects invalid clock timestamps without moving its a
             MidiClockProcessResult::InvalidTimestamp);
     REQUIRE(chaser.process_status(0xF8, 1.1) == MidiClockProcessResult::Clock);
     REQUIRE(chaser.snapshot().invalid_timestamp_count == 2);
-    REQUIRE(chaser.snapshot().pulse_count == 4);
+    REQUIRE(chaser.snapshot().pulse_count == 1);
 }
 
 TEST_CASE("MidiClockChaser continue preserves phase and stop freezes it",
@@ -615,6 +615,49 @@ TEST_CASE("MidiClockChaser rejects invalid configuration and non-realtime events
     REQUIRE(chaser.config().pulses_per_quarter_note == original.pulses_per_quarter_note);
     REQUIRE(chaser.process(MidiEvent::cc(0, 1, 2)) == MidiClockProcessResult::Ignored);
     REQUIRE(chaser.process_status(0x7F, 0.0) == MidiClockProcessResult::Ignored);
+}
+
+TEST_CASE("MidiClockChaser follows song position and UMP system realtime",
+          "[midi][clock]") {
+    MidiClockChaser chaser;
+    REQUIRE(chaser.process_status(0xFA, 1.0) == MidiClockProcessResult::Start);
+    REQUIRE(chaser.process_song_position(8, 1, 1.1) == MidiClockProcessResult::SongPosition);
+    REQUIRE(chaser.snapshot().pulse_count == ((1u << 7u) + 8u) * 24u / 4u);
+    REQUIRE(chaser.snapshot().lock == MidiClockLockState::Discontinuous);
+
+    const auto clock = UmpPacket{.words = {(0x1u << 28u) | (0xF8u << 16u)}, .word_count = 1};
+    REQUIRE(chaser.process(clock, 1.2) == MidiClockProcessResult::Clock);
+    REQUIRE(chaser.snapshot().pulse_count == ((1u << 7u) + 8u) * 24u / 4u + 1u);
+
+    const auto song_position = UmpPacket{.words = {(0x1u << 28u) | (0xF2u << 16u) |
+                                                   (0x08u << 8u) | 0x01u},
+                                         .word_count = 1};
+    REQUIRE(chaser.process(song_position, 1.3) == MidiClockProcessResult::SongPosition);
+    const auto jr_clock = make_jr_clock(0, 32);
+    REQUIRE(chaser.process(jr_clock, 1.4) == MidiClockProcessResult::Ignored);
+}
+
+TEST_CASE("MidiClockChaser exposes timeout and discontinuity without stale tempo",
+          "[midi][clock]") {
+    MidiClockChaser chaser({.pulses_per_quarter_note = 24,
+                            .tempo_window_pulses = 2,
+                            .minimum_bpm = 20.0,
+                            .maximum_bpm = 400.0,
+                            .timeout_seconds = 0.5});
+    REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);
+    chaser.process_status(0xF8, 0.01);
+    chaser.process_status(0xF8, 0.02);
+    chaser.process_status(0xF8, 0.03);
+    REQUIRE(chaser.snapshot().has_tempo);
+    REQUIRE(chaser.process_status(0xF8, 1.0) == MidiClockProcessResult::Clock);
+    REQUIRE(chaser.snapshot().lock == MidiClockLockState::TimedOut);
+    REQUIRE_FALSE(chaser.snapshot().has_tempo);
+    REQUIRE(chaser.snapshot().pulse_count == 1);
+
+    REQUIRE(chaser.process_status(0xF8, 0.5) == MidiClockProcessResult::InvalidTimestamp);
+    REQUIRE(chaser.snapshot().lock == MidiClockLockState::Discontinuous);
+    REQUIRE_FALSE(chaser.snapshot().has_tempo);
+    REQUIRE(chaser.snapshot().pulse_count == 0);
 }
 
 TEST_CASE("MidiMessageSequence preserves same-timestamp insertion and SysEx events",
