@@ -3058,8 +3058,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_product_matrix.json",
           "state": "pulp-owned-retained",
-          "revision": "5aadc606e6b0eb46458bb4791acd593fdea0ca8f",
-          "object_id": "1f9674dab373fd7ab2c433211fab3b331893be65",
+          "revision": "da4eae2bafbf456ee6ce22752c8ef9694c2d1680",
+          "object_id": "7fb3fae951ce71baf06b7083d167b38dca791738",
           "object_type": "blob"
         },
         {

@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""pulp-import-design copies an external local asset into the saved document.
+"""pulp-import-design refuses to copy a local asset from outside the design.
 
-A design may name an asset by a path outside its own directory
-(`../external/art.png`). The saved DesignIR is loaded later with the
-document's directory as its only asset root, and the loader refuses any path
-that leaves it. So the importer must carry such a file into the output's
-`assets/` under its content hash and record that relative path, or the saved
-document loses the image.
+A design names its assets by path, so a crafted one could name any file on
+the host (`../external/art.png`, `../../.ssh/id_rsa`) and have the importer
+copy it into the saved document's `assets/`. The importer copies a local
+asset only from inside the design's own directory (or the host's asset
+cache), so such an import fails with an error naming the file and writes no
+asset.
 
-The cases, end to end through the CLI and the observer:
-  - the external file lands in `<output>/assets/<sha256>.png`, the manifest
-    names it relatively, and its bytes hash to the recorded content_hash;
-  - with the external source deleted, the saved document still renders the
-    image, so the render reads nothing outside the document;
-  - a missing external file still reports `asset-unresolved` and records no
-    path.
+The cases, end to end through the CLI:
+  - a design naming a file outside its directory fails, names the file, and
+    copies nothing, even when that file exists;
+  - a missing external file is refused the same way, before any lookup, so
+    the answer reveals nothing about which outside files exist;
+  - a dry run is refused too, and prints neither the path nor the file's hash.
 
 Usage: test_import_design_external_asset.py --importer <pulp-import-design>
                                             --observer <pulp-design-ir-observe>
@@ -44,10 +43,6 @@ DESIGN = {
 }
 
 
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 class ExternalAssetTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -60,60 +55,48 @@ class ExternalAssetTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def import_design(self) -> subprocess.CompletedProcess[str]:
+    def import_design(self, *extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(IMPORTER), "--from", "stitch", "--file", str(self.root / "src" / "design.json"),
-             "--emit", "ir-json", "--output", str(self.output)],
+             "--emit", "ir-json", "--output", str(self.output), *extra],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-
-    def render(self, name: str) -> tuple[bytes, str]:
-        png = self.root / f"{name}.png"
-        result = subprocess.run(
-            [str(OBSERVER), "--input", str(self.output), "--render", str(png),
-             "--layout", str(self.root / f"{name}.json"), "--width", "120", "--height", "120"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr[-400:])
-        return png.read_bytes(), result.stderr
 
     def manifest_asset(self) -> dict:
         assets = json.loads(self.output.read_text(encoding="utf-8"))["assetManifest"]["assets"]
         self.assertEqual(len(assets), 1, assets)
         return assets[0]
 
-    def test_external_asset_is_copied_in_and_renders_without_its_source(self) -> None:
+    def test_external_asset_is_refused_and_not_copied(self) -> None:
         source = self.root / "external" / "art.png"
         shutil.copy2(IMAGE, source)
-        expected_hash = sha256(source)
 
         result = self.import_design()
-        self.assertEqual(result.returncode, 0, result.stderr[-400:])
+        self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
+        self.assertIn("outside the design directory", result.stderr)
+        self.assertIn("copy the asset into the design's folder", result.stderr)
+        self.assertIn(str(source.name), result.stderr)
+        self.assertFalse((self.output.parent / "assets").exists(),
+                         "nothing from outside the design may be copied")
+        self.assertFalse(self.output.exists(), "a refused import must not save a document")
 
-        asset = self.manifest_asset()
-        self.assertEqual(asset["content_hash"], expected_hash)
-        self.assertEqual(asset["local_path"], f"assets/{expected_hash}.png",
-                         "the external file must be recorded by a document-relative path")
-        copied = self.output.parent / asset["local_path"]
-        self.assertTrue(copied.is_file(), "the external file must be copied into the document")
-        self.assertEqual(sha256(copied), expected_hash, "the copy must keep the recorded hash")
-        self.assertNotIn(str(self.root / "external"), self.output.read_text(encoding="utf-8"),
-                         "no manifest path may point at the external source")
-
-        # Delete the source, so any read outside the document finds nothing.
-        shutil.rmtree(self.root / "external")
-        painted, stderr = self.render("painted")
-        self.assertNotIn("refused", stderr)
-        shutil.rmtree(self.output.parent / "assets")
-        absent, _ = self.render("absent")
-        self.assertNotEqual(painted, absent,
-                            "the saved document must paint the copied asset after reload")
-
-    def test_missing_external_file_still_reports_unresolved(self) -> None:
+    def test_missing_external_file_is_refused_the_same_way(self) -> None:
+        # Refused before any lookup, so the answer does not reveal whether an
+        # outside file exists.
         result = self.import_design()
-        self.assertEqual(result.returncode, 0, result.stderr[-400:])
-        self.assertIn("asset-unresolved", result.stderr)
-        asset = self.manifest_asset()
-        self.assertNotIn("local_path", asset)
-        self.assertFalse((self.output.parent / "assets").exists())
+        self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
+        self.assertIn("outside the design directory", result.stderr)
+        self.assertNotIn("asset-unresolved", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_dry_run_refuses_without_reading_the_file(self) -> None:
+        source = self.root / "external" / "art.png"
+        shutil.copy2(IMAGE, source)
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        result = self.import_design("--dry-run")
+        self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
+        self.assertIn("outside the design directory", result.stderr)
+        self.assertNotIn(digest, result.stdout + result.stderr)
+        self.assertNotIn(str(source), result.stdout)
 
 
 def main() -> int:

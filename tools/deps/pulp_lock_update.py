@@ -26,47 +26,37 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
 import audit
 import pulp_lock
+import vellum_release
+from vellum_release import (REPOSITORY, REPOSITORY_URL, Refusal, file_digest,
+                            latest_tag, parse_sums, semver)
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "Generous-Corp/vellum"
-REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
-PLATFORM = "darwin-arm64"
 RENDERER_LOCK_PATH = "gpu-runtime/renderer-lock.json"
-TAG = re.compile(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
-SUMS_LINE = re.compile(r"^([0-9a-f]{64}) [ *]([A-Za-z0-9._-]+)$")
-MAX_RELEASE_PAGES = 10
-CHUNK = 1 << 20
 
-
-class Refusal(Exception):
-    """The update was refused; nothing was written."""
-
-
-def semver(tag: str) -> tuple[int, int, int]:
-    match = TAG.fullmatch(tag)
-    if not match:
-        raise Refusal(f"{tag!r} is not a release tag such as v0.2.4")
-    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+__all__ = ["Fetcher", "Refusal", "file_digest", "latest_tag", "parse_sums", "semver", "update"]
 
 
 # ---------------------------------------------------------------------------
 # Read-only access to the release. Tests replace Fetcher with a fake.
+# Release lookup and checksum rules live in vellum_release.py, shared with the
+# configure-time SDK fetch.
 # ---------------------------------------------------------------------------
 
-class Fetcher:
+class Fetcher(vellum_release.Fetcher):
     """Network access: GitHub API reads, asset downloads, and raw file bytes."""
 
+    user_agent = "pulp-lock-update"
+
     def __init__(self, use_ghread: bool = False) -> None:
+        super().__init__(timeout=300)
         self.use_ghread = use_ghread
 
     def api(self, path: str) -> Any:
@@ -76,25 +66,7 @@ class Fetcher:
             if result.returncode != 0:
                 raise Refusal(f"ghread api {path} failed: {result.stderr.strip() or result.returncode}")
             return json.loads(result.stdout)
-        request = urllib.request.Request(
-            f"https://api.github.com/{path}",
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "pulp-lock-update"})
-        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-        if token:
-            request.add_header("Authorization", f"Bearer {token}")
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return json.load(response)
-        except (OSError, ValueError) as error:
-            raise Refusal(f"cannot read {path}: {error}") from error
-
-    def download(self, url: str, destination: Path) -> None:
-        request = urllib.request.Request(url, headers={"User-Agent": "pulp-lock-update"})
-        try:
-            with urllib.request.urlopen(request, timeout=300) as response, destination.open("wb") as out:
-                shutil.copyfileobj(response, out, CHUNK)
-        except OSError as error:
-            raise Refusal(f"cannot download {url}: {error}") from error
+        return super().api(path)
 
     def raw(self, repository: str, commit: str, path: str) -> bytes:
         try:
@@ -106,51 +78,6 @@ class Fetcher:
 # ---------------------------------------------------------------------------
 # Resolution and verification.
 # ---------------------------------------------------------------------------
-
-def latest_tag(fetcher: Fetcher) -> str:
-    """Highest semver among published, non-prerelease releases (not the newest by date)."""
-    best: tuple[tuple[int, int, int], str] | None = None
-    for page in range(1, MAX_RELEASE_PAGES + 1):
-        releases = fetcher.api(f"repos/{REPOSITORY}/releases?per_page=100&page={page}")
-        if not isinstance(releases, list):
-            raise Refusal("releases listing is not a list")
-        if not releases:
-            break
-        for release in releases:
-            name = release.get("tag_name", "")
-            if release.get("draft") or release.get("prerelease") or not TAG.fullmatch(name):
-                continue
-            key = semver(name)
-            if best is None or key > best[0]:
-                best = (key, name)
-    if best is None:
-        raise Refusal("no published, non-prerelease Vellum release found")
-    return best[1]
-
-
-def parse_sums(text: str) -> dict[str, str]:
-    """SHA256SUMS as {file name: digest}; any malformed or repeated line refuses."""
-    sums: dict[str, str] = {}
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
-        match = SUMS_LINE.fullmatch(line)
-        if not match:
-            raise Refusal(f"SHA256SUMS line {number} is not '<64 hex>  <name>'")
-        digest, name = match.groups()
-        if name in sums:
-            raise Refusal(f"SHA256SUMS lists {name} twice")
-        sums[name] = digest
-    return sums
-
-
-def file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(CHUNK), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
 
 def tag_commit(fetcher: Fetcher, tag: str) -> str:
     """The commit a tag points at, dereferencing annotated (and nested) tag objects."""
@@ -182,56 +109,15 @@ class Verified:
 
 
 def verify_release(fetcher: Fetcher, tag: str, workdir: Path) -> Verified:
-    semver(tag)
-    version = tag.removeprefix("v")
-    release = fetcher.api(f"repos/{REPOSITORY}/releases/tags/{tag}")
-    if not isinstance(release, dict) or release.get("tag_name") != tag:
-        raise Refusal(f"release for {tag} not found")
-    if release.get("draft") or release.get("prerelease"):
-        raise Refusal(f"{tag} is a draft or prerelease")
-    assets = {a["name"]: a for a in release.get("assets", []) if isinstance(a, dict) and "name" in a}
-    sdk_name = f"vellum-sdk-{version}-{PLATFORM}.tar.gz"
-    gpu_name = f"vellum-gpu-runtime-{version}-{PLATFORM}.tar.gz"
-    for needed in ("SHA256SUMS", sdk_name, gpu_name):
-        if needed not in assets:
-            raise Refusal(f"release {tag} has no {needed} asset")
-    canonical = f"{REPOSITORY_URL}/releases/download/{tag}/"
-    for name in ("SHA256SUMS", sdk_name, gpu_name, "vellum-gpu-runtime.sha256"):
-        asset = assets.get(name)
-        if asset is not None and asset.get("browser_download_url") != canonical + name:
-            raise Refusal(f"{name} is not served from {canonical}")
-
-    def fetch(name: str) -> Path:
-        destination = workdir / name
-        fetcher.download(canonical + name, destination)
-        size = assets[name].get("size")
-        if isinstance(size, int) and destination.stat().st_size != size:
-            raise Refusal(f"{name} is {destination.stat().st_size} bytes, the release says {size}")
-        return destination
-
-    sums = parse_sums(fetch("SHA256SUMS").read_text(encoding="utf-8"))
-    if sdk_name not in sums:
-        raise Refusal(f"SHA256SUMS does not list {sdk_name}")
-    expected_gpu = {sums[gpu_name]} if gpu_name in sums else set()
-    if "vellum-gpu-runtime.sha256" in assets:
-        side = parse_sums(fetch("vellum-gpu-runtime.sha256").read_text(encoding="utf-8"))
-        if gpu_name in side:
-            expected_gpu.add(side[gpu_name])
-    if not expected_gpu:
-        raise Refusal(f"neither SHA256SUMS nor vellum-gpu-runtime.sha256 lists {gpu_name}")
-    if len(expected_gpu) != 1:
-        raise Refusal(f"SHA256SUMS and vellum-gpu-runtime.sha256 disagree on {gpu_name}")
-
-    sdk_archive, gpu_archive = fetch(sdk_name), fetch(gpu_name)
-    sdk_digest, gpu_digest = file_digest(sdk_archive), file_digest(gpu_archive)
-    if sdk_digest != sums[sdk_name]:
-        raise Refusal(f"{sdk_name} digest mismatch: published {sums[sdk_name]}, downloaded {sdk_digest}")
-    if gpu_digest != next(iter(expected_gpu)):
-        raise Refusal(f"{gpu_name} digest mismatch: published {next(iter(expected_gpu))}, downloaded {gpu_digest}")
-
+    release = vellum_release.read_release(fetcher, tag, workdir)
+    sdk_name = vellum_release.sdk_asset_name(tag)
+    gpu_name = vellum_release.gpu_asset_name(tag)
+    sdk_archive = release.fetch(fetcher, sdk_name, workdir / sdk_name)
+    gpu_archive = release.fetch(fetcher, gpu_name, workdir / gpu_name)
     sha = tag_commit(fetcher, tag)
     renderer_lock = fetcher.raw(REPOSITORY_URL, sha, RENDERER_LOCK_PATH)
-    return Verified(tag, sha, canonical + sdk_name, sdk_digest, gpu_digest, renderer_lock,
+    return Verified(tag, sha, vellum_release.download_url(tag, sdk_name),
+                    release.digests[sdk_name], release.digests[gpu_name], renderer_lock,
                     sdk_archive, gpu_archive)
 
 

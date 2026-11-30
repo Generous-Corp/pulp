@@ -2329,7 +2329,9 @@ base64 payload as placeholder text instead of decoding the captured pixels.
 **Self-contained JS export (relative asset paths).** The emitted `ui.js`
 never references decode-time locations: after `resolve_sprite_skins` stamps
 absolute paths, `localize_ir_assets` (`sprite_skins.cpp`) copies every
-referenced image/font into `assets/` NEXT TO the `--output` file and rewrites
+referenced image/font (from inside the design, the asset cache, or the capture
+workspace only; see "A document-loaded asset stays inside its document")
+into `assets/` NEXT TO the `--output` file and rewrites
 `attributes["asset_path"]` / `font.resolved_path` to output-relative
 `assets/<file>` before codegen. This is load-bearing for the `.fig` lane,
 whose scratch dir (`$TMPDIR/pulp-fig-*`) is deleted when the run exits — an
@@ -3785,13 +3787,18 @@ Lessons from the di-1..di-5 closeout review — keep these invariants:
   loads only if its resolved file is in the cache and matches the hash. A refusal logs `asset '…' refused — … resolves
   outside the document directory` and reads as unresolved. It is decided
   before any lookup on purpose: refusing only files that exist would tell a
-  crafted manifest which outside files are present. `collect_design_ir_assets`
-  records an external local file by absolute path, so a document that keeps
-  that path will not load the asset. Every `pulp import-design` lane that
-  writes a document (js, ir-json, cpp, browser import) runs
-  `localize_ir_assets`, which copies it to `assets/<sha256><ext>` first; a
-  library caller that serializes DesignIR itself must do the same.
-  `import-design-external-asset-localized` pins the CLI behaviour end to end.
+  crafted manifest which outside files are present. Recovery by content hash
+  uses the hash as a file name only when it is a bare SHA-256 digest, and
+  admits the file only when its bytes match and it stays inside the search
+  root it was found under. `collect_design_ir_assets` records an external
+  local file by absolute path, and `localize_ir_assets` refuses to copy it:
+  an export copies an absolute source only from inside the design's
+  directory, the host asset cache or the capture workspace (judged after
+  symlinks), and checks a declared SHA-256 in both `<hex>` and
+  `sha256:<hex>` forms. So a design must keep its local assets beside itself;
+  `import-design-external-asset-localized` pins the refusal end to end.
+  `resolve_sprite_skins` likewise leaves a manifest `local_path` outside the
+  design unresolved, with a warning.
 - **Pencil stroke lives in an attribute.** Shape stroke can arrive as
   `attributes["stroke_color"]` (+ `stroke_width`/`stroke-width`), NOT
   `style.border_color`. `synthesize_primitive_paths` consumes both, else a
