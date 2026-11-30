@@ -62,6 +62,7 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
 
 # Filled from the measured build of the mode, one entry per test.
 set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
+    "pulp-test-control-installed-host-lifecycle|control-full:pulp-standalone"
     "AgentToolkitSynth|control-full:pulp-standalone"
     "pulp-test-control-gpu-health-standalone-product|control-full:pulp-standalone"
     "script-test-inputs-drift|gate-inventory"

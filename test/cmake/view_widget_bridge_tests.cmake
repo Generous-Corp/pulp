@@ -363,7 +363,10 @@ endif()
 catch_discover_tests(pulp-test-control-trusted-host-e2e
     PROPERTIES LABELS "inspect;control;e2e;t1;security")
 
-if(TARGET pulp::inspect)
+# The fixture opens a Pulp view under the motion inspector, which needs the full
+# control composition; the in-tree Vellum UI mode reports the suite as pending.
+pulp_test_retired_in_vellum_mode(pulp-test-control-installed-host-lifecycle _pulp_retired)
+if(TARGET pulp::inspect AND NOT _pulp_retired)
     add_executable(pulp-control-installed-host-e2e-fixture
         fixtures/control_installed_host_e2e_fixture.cpp)
     target_link_libraries(pulp-control-installed-host-e2e-fixture PRIVATE pulp::inspect)
