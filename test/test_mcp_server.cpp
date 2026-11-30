@@ -1252,6 +1252,40 @@ TEST_CASE("MCP GPU doctor preserves typed evidence and status", "[mcp][tools][gp
     REQUIRE(capped.find(R"JSON("structuredContent")JSON") == std::string::npos);
 }
 
+TEST_CASE("MCP GPU doctor reports a CLI that prints no evidence instead of aborting",
+          "[mcp][tools][gpu-doctor]") {
+#if defined(_WIN32)
+    SKIP("POSIX fake script assertions are only used on non-Windows");
+#else
+    TempDir install;
+    const auto bin = install.path / "bin";
+    std::filesystem::create_directories(bin);
+    const auto cli = bin / "pulp-cpp";
+    {
+        std::ofstream script(cli);
+        script << "#!/bin/sh\n"
+               << "printf 'pulp doctor gpu: unavailable in this SDK\\n' >&2\n"
+               << "exit 2\n";
+    }
+    std::filesystem::permissions(cli,
+                                 std::filesystem::perms::owner_exec |
+                                     std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::add);
+    configure_gpu_doctor_executable((bin / "pulp-mcp").string());
+
+    const auto response = handle_request(tool_call("140", "pulp_gpu_doctor", "{}"));
+    require_contains(response, R"JSON("id":140)JSON");
+    require_contains(response, R"JSON("isError":true)JSON");
+    require_contains(response, "malformed-cli-output");
+    require_contains(response, "unavailable in this SDK");
+
+    // The server still answers the next request.
+    require_contains(handle_request(R"JSON({"jsonrpc":"2.0","id":141,"method":"ping"})JSON"),
+                     R"JSON("id":141)JSON");
+#endif
+}
+
 TEST_CASE("MCP GPU probe preserves argv and typed status evidence", "[mcp][tools][gpu-probe]") {
     const auto advertised =
         handle_request(R"JSON({"jsonrpc":"2.0","id":57,"method":"tools/list"})JSON");
@@ -3773,38 +3807,4 @@ TEST_CASE("pulp_audio_render validates its latency arguments before shelling out
                        "latency_tolerance":0,"latency_expect":512})");
     require_contains(ok, R"JSON("jsonrpc":"2.0")JSON");
     require_contains(ok, "pulp audio render: failed to load 'X.clap'");
-}
-
-TEST_CASE("MCP GPU doctor reports a CLI that prints no evidence instead of aborting",
-          "[mcp][tools][gpu-doctor]") {
-#if defined(_WIN32)
-    SKIP("POSIX fake script assertions are only used on non-Windows");
-#else
-    TempDir install;
-    const auto bin = install.path / "bin";
-    std::filesystem::create_directories(bin);
-    const auto cli = bin / "pulp-cpp";
-    {
-        std::ofstream script(cli);
-        script << "#!/bin/sh\n"
-               << "printf 'pulp doctor gpu: unavailable in this SDK\\n' >&2\n"
-               << "exit 2\n";
-    }
-    std::filesystem::permissions(cli,
-                                 std::filesystem::perms::owner_exec |
-                                     std::filesystem::perms::owner_read |
-                                     std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::add);
-    configure_gpu_doctor_executable((bin / "pulp-mcp").string());
-
-    const auto response = handle_request(tool_call("140", "pulp_gpu_doctor", "{}"));
-    require_contains(response, R"JSON("id":140)JSON");
-    require_contains(response, R"JSON("isError":true)JSON");
-    require_contains(response, "malformed-cli-output");
-    require_contains(response, "unavailable in this SDK");
-
-    // The server still answers the next request.
-    require_contains(handle_request(R"JSON({"jsonrpc":"2.0","id":141,"method":"ping"})JSON"),
-                     R"JSON("id":141)JSON");
-#endif
 }
