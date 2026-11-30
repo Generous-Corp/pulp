@@ -506,7 +506,7 @@ int extract(const char* input_path, std::size_t ordinal, const char* destination
 #ifndef _WIN32
 
 // ALSA delivers wire frames, including BLE delivery through its port registry.
-#if defined(PULP_SYSEX_TEST_FRAMED_INPUT) || \
+#if defined(PULP_SYSEX_TEST_FRAMED_INPUT) ||                                                       \
     (defined(__linux__) && !defined(PULP_SYSEX_TEST_PAYLOAD_INPUT))
 constexpr std::size_t kFramingBytes = 0;
 #else
@@ -558,9 +558,8 @@ int capture(const char* port_id, const char* destination, std::chrono::milliseco
         return 1;
     }
     const auto ports = system->enumerate_inputs();
-    const auto total_matches = std::count_if(ports.begin(), ports.end(), [&](const auto& port) {
-        return port.id == requested_id;
-    });
+    const auto total_matches = std::count_if(
+        ports.begin(), ports.end(), [&](const auto& port) { return port.id == requested_id; });
     if (total_matches != 1) {
         std::cerr << "input port selector is ambiguous: " << requested_id << '\n';
         return 1;
@@ -580,9 +579,8 @@ int capture(const char* port_id, const char* destination, std::chrono::milliseco
     }
     // Backends may retain a callback after close(), so the slot owns its lifetime.
     const auto state = std::make_shared<CaptureState>();
-    input->set_sysex_callback([state](const std::vector<std::uint8_t>& bytes, double) {
-        state->receive(bytes);
-    });
+    input->set_sysex_callback(
+        [state](const std::vector<std::uint8_t>& bytes, double) { state->receive(bytes); });
     if (!input->open(port_id, {})) {
         // A failed open can still leave a backend-held callback.
         state->status.exchange(CaptureState::Status::kClosed, std::memory_order_relaxed);
@@ -657,8 +655,7 @@ int main(int argc, char** argv) {
 #endif
         }
 #endif
-        if (argc == 2 && command != "--compare" && command != "--extract" &&
-            command != "--capture")
+        if (argc == 2 && command != "--compare" && command != "--extract" && command != "--capture")
             return inspect(argv[1]);
         if (argc == 4 && command == "--compare")
             return compare(argv[2], argv[3]);
@@ -679,14 +676,16 @@ int main(int argc, char** argv) {
                 long long value = 0;
                 const auto end = argument.data() + argument.size();
                 const auto result = std::from_chars(argument.data(), end, value);
-                if (result.ec != std::errc{} || result.ptr != end || value <= 0 || value > 3600000) {
+                if (result.ec != std::errc{} || result.ptr != end || value <= 0 ||
+                    value > 3600000) {
                     std::cerr << "capture timeout must be 1..3600000 milliseconds\n";
                     return 2;
                 }
                 timeout = std::chrono::milliseconds(value);
             }
 #ifdef _WIN32
-            std::cerr << "SysEx capture requires POSIX file publication and is unavailable on Windows\n";
+            std::cerr
+                << "SysEx capture requires POSIX file publication and is unavailable on Windows\n";
             return 1;
 #else
             return capture(argv[2], argv[3], timeout);

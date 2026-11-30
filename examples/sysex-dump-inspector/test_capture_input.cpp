@@ -114,11 +114,15 @@ class FixtureSystem final : public MidiSystem {
         return ports;
     }
 
-    std::vector<MidiPortInfo> enumerate_outputs() override { return {}; }
+    std::vector<MidiPortInfo> enumerate_outputs() override {
+        return {};
+    }
     std::unique_ptr<MidiInput> create_input() override {
         return std::make_unique<FixtureInput>(late_callback_);
     }
-    std::unique_ptr<MidiOutput> create_output() override { return {}; }
+    std::unique_ptr<MidiOutput> create_output() override {
+        return {};
+    }
 
   private:
     MidiSysexCallback late_callback_;
