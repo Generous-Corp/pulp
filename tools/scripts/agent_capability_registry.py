@@ -312,6 +312,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     {'include': 'pulp/midi/mpe_config_messages.hpp', 'fingerprint': 'sha256:98d399eb90e025b668456f52eb7e940f96e41314b9543a0c1b4943fbea620543', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free builders for MPE zone layout and pitch-bend-range messages sent to a device; not a generator-facing capability.'},
     {'include': 'pulp/midi/port_change_watcher.hpp', 'fingerprint': 'sha256:dd44aa22142690a6a679adcce7dbdc386128fa381381268ba3c813d0d95398a0', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Port-list diffing and polling notifier for backends without native hotplug events; not a generator-facing capability.'},
     {'include': 'pulp/midi/sysex_chunk_assembler.hpp', 'fingerprint': 'sha256:01c367d4c8c832ec83ca837901b08da9b4a8195a3caa8d06cc37f03113bc6c08', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Joins driver receive buffers of one long SysEx message for the Windows multimedia backend; not a generator-facing capability.'},
+    {'include': 'pulp/midi/clock_chaser.hpp', 'fingerprint': 'sha256:e1b6552f9cf34727bc4686759741eec33ea8f64d75ce84b048d0b424c3d9a27a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free MIDI 1 realtime clock and UMP-System phase/tempo follower. It is a provider adapter over caller-owned transport state and telemetry, not an independent scheduler or generator-facing capability until graph integration is qualified.'},
 
     {'include': 'pulp/audio/live_dsp_telemetry.hpp', 'fingerprint': 'sha256:17577e193b6c51d5596fe6b556630a8c93732eb185eb7bb71e22c7bf988acfe5', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Coherent bounded diagnostic transport, not a generator DSP capability.'},
     {'include': 'pulp/audio/sample_resource.hpp', 'fingerprint': 'sha256:4c733ef0cfae35564705ba3eea27f79c8c01d87600ba31a6c8d513fe0476a6a2', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Background sample decode service and snapshot handle; reviewed when a zero-frame decode became a load failure with a reason instead of an empty Loaded snapshot. Host infrastructure behind the sampler capabilities, not a generator-facing capability.'},
@@ -923,7 +924,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/midi/midi.hpp",
-        "fingerprint": "sha256:874271b4160eac446ab91943b192f7652c4e340afbb373b70c3affc8ee6a49e8",
+        "fingerprint": "sha256:7369d3f5b1f68d62d6cd679371f24ac4aa1fa80435c9162c81084c830c163a41",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": "Convenience umbrella include only; operation-owning headers are bound directly.",

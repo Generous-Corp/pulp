@@ -61,6 +61,11 @@ struct MidiClockChaserSnapshot {
 
 /// Follows MIDI real-time clock without owning a transport or allocating.
 ///
+/// The caller owns one instance on one control or event-processing thread.
+/// `process`, `reset`, `configure`, and `snapshot` must not run concurrently.
+/// Publish a copied snapshot through the host's existing control/telemetry
+/// handoff when another thread needs to observe it.
+///
 /// The chaser accepts the real-time statuses `F8` (clock), `FA` (start),
 /// `FB` (continue), `FC` (stop), `FF` (system reset), and timestamped Song
 /// Position Pointer messages (`F2`). It also accepts UMP System packets that

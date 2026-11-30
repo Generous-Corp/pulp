@@ -619,6 +619,7 @@
       "pulp/midi/block_ops.hpp",
       "pulp/midi/buffer.hpp",
       "pulp/midi/chord_memory.hpp",
+      "pulp/midi/clock_chaser.hpp",
       "pulp/midi/controller_utility_kernels.hpp",
       "pulp/midi/detail/arpeggiator_math.hpp",
       "pulp/midi/detail/note_schedule.hpp",
