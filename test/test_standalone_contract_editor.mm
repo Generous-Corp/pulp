@@ -12,6 +12,7 @@
 
 #include "support/recording_contract_editor.hpp"
 
+#include <pulp/format/app_updates.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/detail/standalone_contract_editor.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
@@ -29,6 +30,7 @@
 #include <memory>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using pulp::test_support::contract_config;
@@ -40,7 +42,9 @@ using pulp::test_support::reset_contract_recording;
 // The contract window's test controls live in detail::StandaloneTestHooks,
 // not in the public StandaloneConfig an app fills in.
 template <class C>
-concept ConfigCarriesWindowTestHooks = requires(C c) { c.test_open_plugin_settings_frame; };
+concept ConfigCarriesWindowTestHooks = requires(C c) {
+    c.test_open_plugin_settings_frame;
+} || requires(C c) { c.test_update_service; } || requires(C c) { c.test_on_app_menu; };
 static_assert(!ConfigCarriesWindowTestHooks<pulp::format::StandaloneConfig>,
               "StandaloneConfig must not carry the contract window's test hooks");
 
@@ -1178,6 +1182,39 @@ TEST_CASE("a standalone contract window builds no settings editor the factory do
     std::filesystem::remove(png);
 }
 
+namespace {
+
+class CountingUpdateService final : public pulp::format::AppUpdateService {
+  public:
+    int checks = 0;
+    pulp::format::AppUpdateStatus status() const override {
+        pulp::format::AppUpdateStatus status;
+        status.available = true;
+        status.can_check_now = true;
+        status.app_name = "Contract Standalone";
+        return status;
+    }
+    bool check_for_updates() override {
+        ++checks;
+        return true;
+    }
+    bool set_automatic_checks(bool) override {
+        return true;
+    }
+};
+
+using MenuItem = pulp::format::detail::StandaloneContractMenuItem;
+using MenuItems = std::vector<MenuItem>;
+
+const MenuItem* find_item(const MenuItems& items, MenuItem::Role role) {
+    for (const auto& item : items)
+        if (item.role == role)
+            return &item;
+    return nullptr;
+}
+
+} // namespace
+
 // ── The standalone's app menu ───────────────────────────────────────────────
 //
 // These run the production launch order: a regular-policy app that finishes
@@ -1225,6 +1262,70 @@ NSMenu* make_host_menu() {
 }
 
 } // namespace
+
+TEST_CASE("the contract window offers Check for Updates and it drives the update service",
+          "[standalone][editor-host][standalone-contract][updater]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    const auto png = temp_png("pulp-standalone-contract-updater");
+    std::filesystem::remove(png);
+
+    auto service = std::make_shared<CountingUpdateService>();
+    pulp::format::StandaloneApp app(create_contract_processor);
+    auto config = headless_config(png);
+    MenuItems items;
+    bool saw_service = false;
+    app.set_test_hooks({.update_service = service, .on_app_menu = [&](const MenuItems& menu) {
+                            items = menu;
+                            saw_service = pulp::format::app_update_status().available;
+                        }});
+    app.set_config(config);
+    REQUIRE(app.run_with_editor(false));
+
+    // The service was installed before the editor's menu was built, and does
+    // not outlive the window.
+    CHECK(saw_service);
+    CHECK_FALSE(pulp::format::app_update_status().available);
+    const auto* check = find_item(items, MenuItem::Role::updates);
+    REQUIRE(check != nullptr);
+    CHECK(check->title == "Check for Updates\u2026");
+    REQUIRE(static_cast<bool>(check->action));
+    // The item runs a check on whatever service is installed.
+    pulp::format::set_app_update_service(service);
+    check->action();
+    CHECK(service->checks == 1);
+    pulp::format::set_app_update_service(nullptr);
+    // The updater's item comes first and Quit last.
+    REQUIRE_FALSE(items.empty());
+    CHECK(items.front().role == MenuItem::Role::updates);
+    CHECK(items.back().role == MenuItem::Role::quit);
+    CHECK(items.back().title == "Quit Contract Standalone");
+    std::filesystem::remove(png);
+}
+
+TEST_CASE("the contract window offers no Check for Updates when no updater is planned",
+          "[standalone][editor-host][standalone-contract][updater]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    const auto png = temp_png("pulp-standalone-contract-no-updater");
+    std::filesystem::remove(png);
+
+    // Headless, with no test service: the plan has no backend.
+    pulp::format::StandaloneApp app(create_contract_processor);
+    auto config = headless_config(png);
+    MenuItems items;
+    bool called = false;
+    app.set_test_hooks({.on_app_menu = [&](const MenuItems& menu) {
+        items = menu;
+        called = true;
+    }});
+    app.set_config(config);
+    REQUIRE(app.run_with_editor(false));
+    REQUIRE(called);
+    CHECK(find_item(items, MenuItem::Role::updates) == nullptr);
+    CHECK_FALSE(pulp::format::app_update_status().available);
+    std::filesystem::remove(png);
+}
 
 TEST_CASE("a standalone launched as a regular app shows its own app menu",
           "[standalone][editor-host][standalone-contract][app-menu]") {

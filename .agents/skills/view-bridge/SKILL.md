@@ -43,6 +43,15 @@ settings sections show once its editor comes from a factory: the
 `settings_sections()` tabs exist only in the create_view() window. Tests open it
 with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
 
+The window's app menu is a model (`StandaloneContractMenuItem`, each item with
+a role) that AppKit and tests both read. `set_test_hooks({.on_app_menu = ...})`
+sees the items in a headless run, which installs no menu, and
+`{.update_service = ...}` plans an updater there so "Check for Updates…" can be
+asserted and invoked; the window removes that service when it closes. A new
+menu item goes into `build_app_menu_model()`, never straight into the NSMenu,
+and separators follow roles, never titles. Both standalones install the updater
+through `install_standalone_updater()`.
+
 Disarm the settings menu action before closing either editor: detach callbacks
 can reenter AppKit. Guard the entire settings open operation as well: factory
 and attach callbacks can dispatch a second action before initialization finishes.
@@ -2524,6 +2533,14 @@ construct, so the slot can only return null or do nothing. Gotchas:
 - **All of pulp-format-core builds at macro 0 under the poison**
   (`pulp-test-format-core-ui-free-all`, built with the tests). A core source or
   header that names `pulp::view` fails that build before any SDK sees it.
+- **The in-app updater runs in every standalone.** `install_standalone_updater()`
+  (standalone_updater.hpp, now view-free) installs the plan's service in both
+  the view and the contract standalone; only the WindowHost menu command lives
+  in `standalone_updater_menu.hpp`. The contract window adds "Check for
+  Updates…" itself. `app_update_message_response()` answers the four
+  `pulp_updates_*` messages with no UI type, so a Vellum editor's bridge
+  registers them without Pulp's EditorBridge; `add_app_update_handlers()` is a
+  loop over it. `pulp::vellum::AppUpdatesSettingsView` is the Settings group.
 - **A new view-named virtual goes through the macro too.** `node_abi_gate.py`
   reads `PULP_FORMAT_LEGACY_VIEW_NAME(x)` as `x`, expands no other macro, and
   fails when the macro's default definition is anything but the plain name.
