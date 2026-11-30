@@ -100,8 +100,8 @@ bool parse(int argc, char** argv, Options& options) {
     return !options.drag || options.param_name != nullptr;
 }
 
-bool param_value(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
-                 const char* name, double& value) {
+bool param_value(const clap_plugin_t* plugin, const clap_plugin_params_t* params, const char* name,
+                 double& value) {
     for (std::uint32_t i = 0; i < params->count(plugin); ++i) {
         clap_param_info_t info{};
         if (params->get_info(plugin, i, &info) && std::strcmp(info.name, name) == 0)
@@ -210,8 +210,8 @@ int run_editor(const clap_plugin_t* plugin, const Options& options) {
                                   std::to_string(png_height));
                 else
                     ok("editor " + std::to_string(width) + "x" + std::to_string(height) +
-                       " captured " + std::to_string(png_width) + "x" +
-                       std::to_string(png_height) + " PNG");
+                       " captured " + std::to_string(png_width) + "x" + std::to_string(png_height) +
+                       " PNG");
             }
             automation->free_png(plugin, data);
         }
