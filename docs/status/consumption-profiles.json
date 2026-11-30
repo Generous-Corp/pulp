@@ -624,6 +624,7 @@
       "pulp/midi/detail/note_schedule.hpp",
       "pulp/midi/detail/sysex_bytes.hpp",
       "pulp/midi/device.hpp",
+      "pulp/midi/held_pitch_transpose.hpp",
       "pulp/midi/humanize.hpp",
       "pulp/midi/keyboard_state.hpp",
       "pulp/midi/latch.hpp",
