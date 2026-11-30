@@ -1013,9 +1013,17 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(deferred-admission-selftest PROPERTIES TIMEOUT 60)
         # The diff-scoped drift checks must carry PULP_DIFF_SCOPED in this
         # configure's inventory, or their base re-run is believed again.
+        # The in-tree Vellum UI mode retires some diff-scoped checks by name; it
+        # writes the list it applied (PulpVellumUiInTreeTests.cmake).
+        set(_pulp_diff_scoped_retired_args "")
+        if(PULP_UI_FROM_VELLUM_IN_TREE)
+            set(_pulp_diff_scoped_retired_args
+                --retired-file "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-tests.txt")
+        endif()
         add_test(NAME pr-head-diff-scoped-registrations COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/pr_head_affected_tests.py"
-            --build-dir "${CMAKE_BINARY_DIR}" --check-diff-scoped)
+            --build-dir "${CMAKE_BINARY_DIR}" --check-diff-scoped
+            ${_pulp_diff_scoped_retired_args})
         set_tests_properties(pr-head-diff-scoped-registrations PROPERTIES TIMEOUT 60)
         set_tests_properties(governed-build-selftest PROPERTIES TIMEOUT 120)
         # Shadow flake-exoneration verdict the merge-group macos job annotates
@@ -1763,21 +1771,24 @@ if(Python3_Interpreter_FOUND)
         # for the macOS target only, and the script-inputs list is written
         # from the macOS configuration.
         if(APPLE)
-            add_test(NAME changed-surface-script-families-drift COMMAND ${Python3_EXECUTABLE}
-                "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
-                --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
-            # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
-            set_tests_properties(changed-surface-script-families-drift PROPERTIES
-                TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
-            # gate-inventory: see script-test-inputs-drift.
-            set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
-                LABELS gate-inventory)
-            # Emit the expected families file for the CI failure artifact from
-            # this real check only (never from the selftests, which run the
-            # same main() on fixtures). See .github/workflows/build.yml.
-            if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+            pulp_test_retired_in_vellum_mode(changed-surface-script-families-drift _pulp_retired)
+            if(NOT _pulp_retired)
+                add_test(NAME changed-surface-script-families-drift COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_SOURCE_DIR}/tools/scripts/changed_surface_script_families.py"
+                    --repo-root "${CMAKE_SOURCE_DIR}" --build-dir "${CMAKE_BINARY_DIR}" --check)
+                # Diff-scoped like script-test-inputs-drift; see PULP_DIFF_SCOPED there.
+                set_tests_properties(changed-surface-script-families-drift PROPERTIES
+                    TIMEOUT 120 SKIP_RETURN_CODE 77 PULP_DIFF_SCOPED TRUE)
+                # gate-inventory: see script-test-inputs-drift.
                 set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
-                    ENVIRONMENT "PULP_FAMILIES_EMIT_DIR=$ENV{RUNNER_TEMP}/changed-surface-families-expected")
+                    LABELS gate-inventory)
+                # Emit the expected families file for the CI failure artifact from
+                # this real check only (never from the selftests, which run the
+                # same main() on fixtures). See .github/workflows/build.yml.
+                if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+                    set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
+                        ENVIRONMENT "PULP_FAMILIES_EMIT_DIR=$ENV{RUNNER_TEMP}/changed-surface-families-expected")
+                endif()
             endif()
             # A bounded run's base configure is FetchContent-disconnected, so a
             # marked dependency must download only through FetchContent. This

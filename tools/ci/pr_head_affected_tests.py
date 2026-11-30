@@ -899,14 +899,20 @@ def _diff_scoped(props: dict) -> bool:
     return str(props.get("PULP_DIFF_SCOPED", "")).strip().upper() in ("TRUE", "ON", "1")
 
 
-def diff_scoped_registration_problems(tests: list[dict]) -> list[str]:
+def diff_scoped_registration_problems(tests: list[dict],
+                                      retired: frozenset[str] = frozenset()) -> list[str]:
     """Each known diff-scoped check registered in this configure must carry
     PULP_DIFF_SCOPED. A check this configure does not register is not judged,
     but script-test-inputs-drift registers everywhere, so its absence means
-    the inventory was not read."""
+    the inventory was not read. A configure that retires checks by name (the
+    in-tree Vellum UI mode) names them in ``retired``; the first diff-scoped
+    check it keeps is then the one that must be there."""
     by_name = {t.get("name"): t for t in tests}
-    if DIFF_SCOPED_TESTS[0] not in by_name:
-        return [f"{DIFF_SCOPED_TESTS[0]} is not registered here; wrong build directory?"]
+    anchors = [name for name in DIFF_SCOPED_TESTS if name not in retired]
+    if not anchors:
+        return ["every diff-scoped check is retired here, so the inventory cannot be judged"]
+    if anchors[0] not in by_name:
+        return [f"{anchors[0]} is not registered here; wrong build directory?"]
     problems = []
     for name in DIFF_SCOPED_TESTS:
         test = by_name.get(name)
@@ -1015,6 +1021,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
     parser.add_argument("--check-diff-scoped", action="store_true",
                         help="only check that the diff-scoped checks carry PULP_DIFF_SCOPED")
+    parser.add_argument("--retired-file", type=Path,
+                        help="with --check-diff-scoped: one test name per line that this "
+                             "configure retired instead of registering")
     args = parser.parse_args(argv)
 
     build = args.build_dir.resolve()
@@ -1025,7 +1034,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pr-head-affected-tests: cannot read the ctest inventory: {out.stderr.strip()}",
                   file=sys.stderr)
             return 2
-        problems = diff_scoped_registration_problems(json.loads(out.stdout).get("tests", []))
+        retired: frozenset[str] = frozenset()
+        if args.retired_file:
+            try:
+                retired = frozenset(line.strip() for line in
+                                    args.retired_file.read_text(encoding="utf-8").splitlines()
+                                    if line.strip())
+            except OSError as exc:
+                print(f"pr-head-affected-tests: cannot read the retired-test list: {exc}",
+                      file=sys.stderr)
+                return 2
+        problems = diff_scoped_registration_problems(
+            json.loads(out.stdout).get("tests", []), retired)
         for problem in problems:
             print(f"pr-head-affected-tests: {problem}", file=sys.stderr)
         if not problems:

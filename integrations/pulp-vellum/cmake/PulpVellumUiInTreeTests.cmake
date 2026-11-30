@@ -52,6 +52,7 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
     "view-free-control|retired|its positive control is a plug-in linking Pulp's own view, which no plug-in does in this mode, so the control cannot fire"
     "no-pulp-view-archive|retired|checks how pulp-format-view's archive closes over Pulp's own view archives; in this mode it holds only the Vellum editor route"
     "extraction-graph|default-only|grades the extraction of Pulp's own UI targets into Vellum (the D3 closure manifest); this mode builds none of those targets"
+    "gate-inventory|default-only|compares a manifest generated from the default gate configure against this build's test registrations, which this mode changes by design"
     "sdk-census|default-only|checks the committed consumption census, which describes the SDK the default build installs"
     "unbuilt-tool|pending|drives or links a target this mode does not build yet"
     "sdk-install|pending|stages a cmake --install of this tree, which needs every installed target to build"
@@ -60,6 +61,8 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
 
 # Filled from the measured build of the mode, one entry per test.
 set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
+    "script-test-inputs-drift|gate-inventory"
+    "changed-surface-script-families-drift|gate-inventory"
     "cmake-rt-allocation-probe-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-control-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g6-voice-bank-sdk-consumer|sdk-install:pulp-import-design"
