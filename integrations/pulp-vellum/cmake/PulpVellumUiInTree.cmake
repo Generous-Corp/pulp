@@ -69,13 +69,6 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     # The Standalone application chrome (musical typing, updater). The control
     # host links the view-free pulp-standalone-contract in this mode instead.
     "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
-    # The GPU-only inspector overlay, screenshot and script inspector port. The
-    # Standalone control runtime holds its minimal composition in this mode, so
-    # it does not link them.
-    "pulp-inspect|the overlay, window and domain handlers include pulp/view and pulp/canvas"
-    "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_port.hpp"
-    "pulp-appearance-audit|links the inspector overlay"
-    "pulp-inspect-ui-runtime|control_standalone_ui_adapter.cpp includes pulp/view/pointer_dispatch.hpp, and builds once the adapter takes Vellum's view mirror in this mode"
     # The design-import, design and screenshot tools.
     "pulp-import-design|includes pulp/view/design_ir.hpp"
     "pulp-import-design-cli-policy|part of pulp-import-design"
