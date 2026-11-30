@@ -181,6 +181,9 @@ function(_vellum_in_tree_cli_build build_dir)
             message(FATAL_ERROR "real: otool could not read ${_cli}:\n${_err}")
         endif()
         _expect("${_loads}" "libSystem" "the CLI's load commands (control: libSystem)")
+        # otool -L opens with the binary's own path, which names the build tree
+        # (CI's is build-vellum-bridge); only the load commands below it count.
+        string(REGEX REPLACE "^[^\n]*\n" "" _loads "${_loads}")
         _reject("${_loads}" "[Vv]ellum" "a Vellum library among pulp-cpp's load commands")
     endif()
     set(_scratch "${FIXTURE_DIR}/real-cli")
