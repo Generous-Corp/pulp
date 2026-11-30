@@ -291,3 +291,129 @@ endforeach()
 target_compile_definitions(pulp-test-format-core-ui-free-all PRIVATE
     PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
 target_compile_options(pulp-test-format-core-ui-free-all PRIVATE -include "${_legacy_view_poison}")
+
+# Every public pulp-format-core header on its own at PULP_FORMAT_LEGACY_VIEW=0,
+# under the view poison: one generated translation unit per header, so a
+# header-only file no source includes is still compiled. The list is what the
+# SDK installs from core/format/include (PulpInstallRules.cmake installs every
+# *.hpp and *.h there) minus the headers format_header_view_boundary.py
+# declares view-coupled, which belong to pulp-format-view. A new header joins
+# at the next configure. The generated sources live in the build tree, which
+# the header fan-out guard does not count.
+file(GLOB_RECURSE _format_public_headers CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_SOURCE_DIR}/core/format/include"
+    "${CMAKE_SOURCE_DIR}/core/format/include/pulp/*.hpp"
+    "${CMAKE_SOURCE_DIR}/core/format/include/pulp/*.h")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/format_header_view_boundary.py"
+        --repo "${CMAKE_SOURCE_DIR}" --print-view-headers
+    OUTPUT_VARIABLE _format_view_headers
+    RESULT_VARIABLE _format_view_headers_rc)
+if(NOT _format_view_headers_rc EQUAL 0)
+    message(FATAL_ERROR "format_legacy_view_tests: could not read the view-coupled header list")
+endif()
+string(STRIP "${_format_view_headers}" _format_view_headers)
+string(REPLACE "\n" ";" _format_view_headers "${_format_view_headers}")
+set(_header_tu_dir "${CMAKE_CURRENT_BINARY_DIR}/format_core_ui_free_headers")
+set(_header_tus "")
+foreach(_header IN LISTS _format_public_headers)
+    if(_header IN_LIST _format_view_headers)
+        continue()
+    endif()
+    # The AAX headers need the developer-supplied Avid SDK, which is off by
+    # default; they compile here only when it is configured.
+    if(_header MATCHES "^pulp/format/aax_" AND NOT TARGET pulp-aax-sdk-interface)
+        list(APPEND _format_view_headers "${_header}")
+        continue()
+    endif()
+    string(MAKE_C_IDENTIFIER "${_header}" _id)
+    set(_tu "${_header_tu_dir}/${_id}.cpp")
+    file(CONFIGURE OUTPUT "${_tu}" CONTENT "#include <${_header}>\n")
+    list(APPEND _header_tus "${_tu}")
+endforeach()
+list(LENGTH _header_tus _header_tu_count)
+list(LENGTH _format_view_headers _format_view_header_count)
+list(LENGTH _format_public_headers _format_public_header_count)
+math(EXPR _expected "${_format_public_header_count} - ${_format_view_header_count}")
+if(NOT _header_tu_count EQUAL _expected OR _header_tu_count LESS 50)
+    message(FATAL_ERROR "format_legacy_view_tests: ${_header_tu_count} format-core header TUs from "
+        "${_format_public_header_count} headers less ${_format_view_header_count} view-coupled; "
+        "the header list is wrong")
+endif()
+add_library(pulp-test-format-core-ui-free-headers OBJECT ${_header_tus})
+target_include_directories(pulp-test-format-core-ui-free-headers PRIVATE ${_core_includes})
+if(_core_definitions)
+    target_compile_definitions(pulp-test-format-core-ui-free-headers PRIVATE ${_core_definitions})
+endif()
+if(_core_links)
+    target_link_libraries(pulp-test-format-core-ui-free-headers PRIVATE ${_core_links})
+endif()
+# Headers that format-core installs for its sibling targets name those
+# targets' third-party and Pulp dependencies: the CLAP adapter's clap headers,
+# the transport projection's pulp::playback, the AAX SDK.
+foreach(_header_dep IN ITEMS clap pulp::playback pulp-aax-sdk-interface)
+    if(TARGET ${_header_dep})
+        target_link_libraries(pulp-test-format-core-ui-free-headers PRIVATE ${_header_dep})
+    endif()
+endforeach()
+target_compile_features(pulp-test-format-core-ui-free-headers PRIVATE cxx_std_20)
+target_compile_definitions(pulp-test-format-core-ui-free-headers PRIVATE
+    PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
+target_compile_options(pulp-test-format-core-ui-free-headers PRIVATE
+    -include "${_legacy_view_poison}")
+if(APPLE)
+    # Some format headers declare Objective-C classes for the AU adapters.
+    set_source_files_properties(${_header_tus} PROPERTIES COMPILE_OPTIONS "-xobjective-c++")
+endif()
+
+# ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
+# two generations at mode 0 (a swap rebuilds the editor and never calls the
+# retired logic) and one at mode 1 (refused by the build fingerprint).
+if(NOT WIN32 AND TARGET pulp-format-core)
+    function(_pulp_reload_editor_fixture target generation legacy_view)
+        add_library(${target} MODULE "${CMAKE_SOURCE_DIR}/test/fixtures/reload_logic_editor.cpp")
+        set_target_properties(${target} PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON)
+        target_link_libraries(${target} PRIVATE pulp::format-core)
+        target_compile_definitions(${target} PRIVATE
+            PULP_RELOAD_FIXTURE_GEN=${generation} PULP_FORMAT_LEGACY_VIEW=${legacy_view})
+        if(NOT legacy_view)
+            # Processor's mode-0 slots are defined by format.cpp built in that mode.
+            target_sources(${target} PRIVATE "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
+        endif()
+    endfunction()
+    _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen1 1 0)
+    _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen2 2 0)
+    _pulp_reload_editor_fixture(pulp-reload-logic-editor-legacy 1 1)
+
+    add_executable(pulp-test-reloadable-editor-shell
+        "${CMAKE_SOURCE_DIR}/test/test_reloadable_editor_shell.cpp"
+        # Built here at mode 0, like format.cpp, rather than taken from
+        # format-core's archive.
+        "${CMAKE_SOURCE_DIR}/core/format/src/reloadable_editor_shell.cpp"
+        "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
+    target_link_libraries(pulp-test-reloadable-editor-shell PRIVATE
+        pulp::format-core Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    find_package(Threads REQUIRED)
+    target_link_libraries(pulp-test-reloadable-editor-shell PRIVATE Threads::Threads)
+    target_compile_definitions(pulp-test-reloadable-editor-shell PRIVATE
+        PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1
+        RELOAD_EDITOR_GEN1="$<TARGET_FILE:pulp-reload-logic-editor-gen1>"
+        RELOAD_EDITOR_GEN2="$<TARGET_FILE:pulp-reload-logic-editor-gen2>"
+        RELOAD_EDITOR_LEGACY_MODE="$<TARGET_FILE:pulp-reload-logic-editor-legacy>"
+        # In the build tree: macOS dyld refuses an unsigned image from a
+        # world-writable temp directory.
+        RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_options(pulp-test-reloadable-editor-shell PRIVATE -include "${_legacy_view_poison}")
+    add_dependencies(pulp-test-reloadable-editor-shell
+        pulp-reload-logic-editor-gen1 pulp-reload-logic-editor-gen2 pulp-reload-logic-editor-legacy)
+    catch_discover_tests(pulp-test-reloadable-editor-shell PROPERTIES LABELS "format;reload")
+
+    # The shell's public header is an interface: the reload stack it is built
+    # on stays in its .cpp, out of every TU that names the shell.
+    include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
+    pulp_add_header_weight_test(format-header-weight-reloadable-editor-shell
+        HEADER pulp/format/reload/reloadable_editor_shell.hpp USAGE pulp-format-core
+        DEFINITIONS PULP_FORMAT_LEGACY_VIEW=0
+        FORBID "reload/(reloadable_shell_core|processor_hotswap_slot|reload_controller|reload_library|reload_transaction)\\.hpp"
+        MAX_LINES 85000 LABELS "format;reload;header-weight")
+endif()
