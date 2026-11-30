@@ -3300,10 +3300,12 @@ int main(int argc, char* argv[]) {
             print_asset_manifest_diagnostics(ir.asset_manifest);
             if (has_blocking_asset_diagnostic(ir.asset_manifest)) return 1;
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
-                                                         &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, output_file, source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(
+                                ir, output_file, source_roots, &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3343,10 +3345,12 @@ int main(int argc, char* argv[]) {
                 ir, ir.asset_manifest,
                 asset_options.base_directory.string());
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(ir, paths.source.string(), source_roots,
-                                                         &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, paths.source.string(), source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(
+                                ir, paths.source.string(), source_roots, &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3545,12 +3549,14 @@ int main(int argc, char* argv[]) {
     // Self-contained JS export: copy referenced assets to `<outdir>/assets/`
     // and rewrite the IR to output-relative paths BEFORE codegen, so the
     // emitted setImageSource/registerFont calls survive the decode scratch
-    // dir's deletion. Skipped for --dry-run (must not write files) and for
+    // dir's deletion. --dry-run only verifies (writes nothing, still refuses an escape); skipped for
     // baked emits (cpp/swiftui codegen does not consume asset paths).
-    if (!dry_run && artifact_emit == ArtifactEmit::js) {
+    if (artifact_emit == ArtifactEmit::js) {
         std::string localization_error;
-        if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
-                                                     &localization_error)) {
+        if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                            ir, output_file, source_roots, &localization_error)
+                      : pulp::import_design::localize_ir_assets(
+                            ir, output_file, source_roots, &localization_error))) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }
