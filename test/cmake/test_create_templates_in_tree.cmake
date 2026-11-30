@@ -89,8 +89,9 @@ endif()
 #           has to become yes
 #   controls  each `id:<id>` or `<kind>:<label>` (knob, fader, toggle, label)
 #             must be in the editor's element tree (pulp.editor-automation/2)
-#   drag      `<control>><parameter>`: a drag up from the control's centre
-#             must change that parameter and the control's value
+#   drag      `<control>><parameter>`: a vertical drag from the control's
+#             centre, away from the end its value sits nearer, must change
+#             that parameter and the control's value
 # `pulp create` derives the AU code from a name's first four letters and the
 # AAX product code from its first three, so each name starts differently
 # (V for --ui vellum, Q for --ui none): two plug-ins sharing an identity are
@@ -538,7 +539,14 @@ foreach(_variant IN LISTS _selected)
             endforeach()
             math(EXPR _cx "${_x} + ${_w} / 2")
             math(EXPR _cy "${_y} + ${_h} / 2")
-            math(EXPR _ty "${_cy} - 60")
+            # Away from the end the value sits nearer: up from the lower
+            # half, down from the upper (a Mix that opens at 100% cannot
+            # move up).
+            if(_value_before GREATER 0.5)
+                math(EXPR _ty "${_cy} + 60")
+            else()
+                math(EXPR _ty "${_cy} - 60")
+            endif()
             set(_after_file "${FIXTURE_DIR}/out/${_name}-tree-after-drag.json")
             execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-after-drag.png"
                     --drag ${_cx} ${_cy} ${_cx} ${_ty} --param "${_param}" --tree "${_after_file}"
