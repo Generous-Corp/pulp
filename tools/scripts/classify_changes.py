@@ -296,6 +296,9 @@ IOS_COMPILE_REQUIRED_PATTERNS = (
     "test/cmake/check_plugin_module_no_script_runtime.cmake",
     "test/cmake/check_plugin_module_no_unresolved.cmake",
     "test/cmake/x9_hosted_format_receipt.cmake",
+    # examples/vellum_mode.cmake reads it to pick the examples a tree with the
+    # UI from Vellum in tree adds.
+    "docs/status/examples-manifest.json",
     # The isolated CLAP consumer and its worker/protocol tests are compiled
     # by the hosted-worker CMake registration reached by the iOS configure.
     "test/cmake/test_g9_isolated_clap_sdk_consumer.cmake",
