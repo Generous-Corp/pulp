@@ -9,6 +9,18 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12550"></a>
+## [1.255.0] - 2026-11-30
+
+- release/version bump ([#13131](https://github.com/Generous-Corp/pulp/pull/13131))
+- fix/deps audit tls visible ([#13126](https://github.com/Generous-Corp/pulp/pull/13126))
+- fix/import detect script tokenizer ([#13124](https://github.com/Generous-Corp/pulp/pull/13124))
+- fix/import detect vellum port ([#13123](https://github.com/Generous-Corp/pulp/pull/13123))
+- fix/tweak store typed fields ([#13122](https://github.com/Generous-Corp/pulp/pull/13122))
+- fix/design verbs ledger io ([#13125](https://github.com/Generous-Corp/pulp/pull/13125))
+- feature/editor automation v2 ([#13121](https://github.com/Generous-Corp/pulp/pull/13121))
+- feature/c4a row1 format core ui free ([#13120](https://github.com/Generous-Corp/pulp/pull/13120))
+
 <a id="v12540"></a>
 ## [1.254.0] - 2026-11-30
 
@@ -14116,6 +14128,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.255.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.255.0
 [1.254.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.254.0
 [1.253.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.253.0
 [1.252.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.252.0
