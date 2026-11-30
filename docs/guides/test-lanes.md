@@ -318,8 +318,10 @@ stopped compiling and no Pulp check noticed.
   the smoke requires a Vellum-mode SDK (`PULP_SDK_UI_FROM_VELLUM` ON) that
   carries the Vellum it was built against under `share/pulp/vellum-sdk`, ships
   `libpulp-editor-bridge.a` and no archive of a Pulp UI target or of a target
-  the mode does not build, and lists every header whose Pulp includes do not
-  resolve in `PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS`. A consumer and a CLAP
+  the mode does not build, installs none of `PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS`,
+  lists every remaining header whose Pulp includes do not resolve in
+  `PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS`, and records the carried Vellum's
+  provenance. A consumer and a CLAP
   plug-in that names no editor build from the Pulp prefix alone, and without
   Vellum a `NO_EDITOR` plug-in still configures while the default one is refused
   with the Vellum version it needs. The same job then runs every

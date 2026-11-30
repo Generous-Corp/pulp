@@ -90,15 +90,18 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     "pulp-screenshot|tools/screenshot includes pulp/view headers"
 )
 
-# <header>|<reason>. Headers an SDK installed from this mode still ships although
-# a Pulp header they include is not installed (the view, canvas and design
-# headers this mode leaves out), so including one fails to compile. Each belongs
-# to a part of the format, inspect or render layers that is not ported to
-# Vellum. The installed-SDK smoke (test_vellum_installed_sdk_smoke.cmake)
-# requires the headers it finds this way to equal this list: a header that is
-# ported or stops being installed must leave it, and a new one fails the smoke.
-set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
+# <header>|<reason>. Headers the install rules would ship in an SDK installed
+# from this mode, although a Pulp header they include is not installed there
+# (the view, canvas and design headers this mode leaves out) or is itself on
+# this list, so including one could only fail to compile. They belong to the
+# parts of the format, inspect and render layers that are not ported to Vellum,
+# and the install removes them (pulp_vellum_in_tree_drop_installed_headers).
+# The installed-SDK smoke requires every one to be absent from the install and
+# still present in the source tree, so a ported or deleted header must leave the
+# list.
+set(PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS
     "pulp/format/app_updates_settings_view.hpp|the native Updates settings group, on Pulp views"
+    "pulp/format/detail/au_v2_editor_resize.hpp|AU v2 resize over a ViewBridge editor"
     "pulp/format/detail/standalone_editor_chrome.hpp|the Standalone window chrome"
     "pulp/format/detail/standalone_musical_typing.hpp|the Standalone musical typing keyboard"
     "pulp/format/detail/standalone_updater_menu.hpp|the Standalone updater menu"
@@ -111,16 +114,92 @@ set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
     "pulp/format/reload/scripted_ui_swap_unit.hpp|the Pulp scripted UI swap unit"
     "pulp/format/settings_panel.hpp|the Pulp-view settings panel"
     "pulp/format/standalone_settings.hpp|the Pulp-view Standalone settings"
-    "pulp/format/view_bridge.hpp|ViewBridge"
+    "pulp/format/view_bridge.hpp|ViewBridge, which format-view does not build in this mode"
     "pulp/format/vst3_plug_view.hpp|the VST3 ViewBridge plug view"
     "pulp/inspect/inspector_overlay.hpp|the inspector overlay (pulp-inspect, unbuilt)"
     "pulp/inspect/inspector_window.hpp|the inspector window (pulp-inspect, unbuilt)"
     "pulp/inspect/motion_inspector.hpp|the motion inspector (pulp-inspect, unbuilt)"
     "pulp/inspect/motion_scrubber.hpp|the motion scrubber (pulp-inspect, unbuilt)"
+    "pulp/render/headless_surface.hpp|the 2D renderer's headless surface, which Vellum serves"
+    "pulp/render/renderer3d.hpp|the 3D renderer over the 2D renderer's headless surface"
     "pulp/render/skia_surface.hpp|the 2D renderer, which Vellum serves"
     "pulp/render/skp_capture.hpp|the 2D renderer, which Vellum serves"
-    "pulp/view/editor_bridge.hpp|includes editor_bridge_attach.hpp only under PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS, which pulp::view-tooling sets in Pulp's own UI"
 )
+
+# Entries in the lists below are `|`-separated and must not contain a semicolon,
+# which would split one entry into two.
+#
+# <header>|<row>|<reason>. Headers an SDK installed from this mode keeps although
+# one of their Pulp includes is not installed, because a library it ships needs
+# them. Each names the cutover row that removes it. The installed-SDK smoke
+# requires the headers it finds with unresolved Pulp includes to equal this
+# list, so the list only shrinks.
+set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
+    "pulp/view/editor_bridge.hpp|row 11 (b)|libpulp-editor-bridge.a's header, which includes editor_bridge_attach.hpp only under PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS, which only Pulp's own pulp::view-tooling sets"
+)
+
+# Removes PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS from an install of this tree.
+# Deferred to the end of the top-level directory, so it runs after every
+# directory's header installs.
+function(pulp_vellum_in_tree_drop_installed_headers)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL _pulp_vellum_in_tree_drop_installed_headers_now)
+endfunction()
+
+function(_pulp_vellum_in_tree_drop_installed_headers_now)
+    include(GNUInstallDirs)
+    set(_code "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS)
+        string(REGEX REPLACE "\\|.*" "" _header "${_entry}")
+        string(APPEND _code "file(REMOVE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_INCLUDEDIR}/${_header}\")\n")
+    endforeach()
+    install(CODE "${_code}")
+endfunction()
+
+# Sets `out` to a JSON record of where the Vellum SDK at `sdk_root` (version
+# `version`) came from, for an SDK installed from this tree:
+#   pinned-release  staged by bundle_vellum_sdk.py with pulp.lock's digest (the
+#                   pulp-sdk-digest.txt beside it equals lock_file's sdk_digest)
+#   release         staged by bundle_vellum_sdk.py, another release's digest
+#   local           any other Vellum_DIR; its contents are not verified
+function(pulp_vellum_in_tree_sdk_provenance sdk_root version lock_file out)
+    get_filename_component(_root "${sdk_root}" ABSOLUTE)
+    get_filename_component(_staging "${_root}/.." ABSOLUTE)
+    set(_lock_tag "")
+    set(_lock_digest "")
+    if(EXISTS "${lock_file}")
+        file(READ "${lock_file}" _lock)
+        string(JSON _lock_tag ERROR_VARIABLE _ignored GET "${_lock}" vellum tag)
+        string(JSON _lock_digest ERROR_VARIABLE _ignored GET "${_lock}" vellum sdk_digest)
+    endif()
+    set(_json "{}")
+    string(JSON _json SET "${_json}" schema "\"pulp.vellum-sdk-provenance.v1\"")
+    string(JSON _json SET "${_json}" version "\"${version}\"")
+    set(_marker "${_staging}/pulp-sdk-digest.txt")
+    get_filename_component(_staging_name "${_staging}" NAME)
+    if(EXISTS "${_marker}" AND _staging_name STREQUAL version)
+        file(READ "${_marker}" _digest)
+        string(STRIP "${_digest}" _digest)
+        if(_digest STREQUAL _lock_digest AND _lock_tag STREQUAL "v${version}")
+            set(_source "pinned-release")
+        else()
+            set(_source "release")
+        endif()
+        string(JSON _json SET "${_json}" source "\"${_source}\"")
+        string(JSON _json SET "${_json}" tag "\"v${version}\"")
+        string(JSON _json SET "${_json}" sdk_digest "\"${_digest}\"")
+        string(JSON _json SET "${_json}" verified "true")
+    else()
+        string(JSON _json SET "${_json}" source "\"local\"")
+        string(JSON _json SET "${_json}" vellum_sdk "\"${_root}\"")
+        string(JSON _json SET "${_json}" verified "false")
+    endif()
+    if(_lock_tag)
+        string(JSON _json SET "${_json}" lock_tag "\"${_lock_tag}\"")
+        string(JSON _json SET "${_json}" lock_sdk_digest "\"${_lock_digest}\"")
+    endif()
+    set(${out} "${_json}" PARENT_SCOPE)
+endfunction()
 
 # Sets `out` to TRUE when the in-tree Vellum mode leaves `dir` out.
 function(pulp_vellum_in_tree_skips dir out)

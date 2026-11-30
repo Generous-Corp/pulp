@@ -247,6 +247,18 @@ if(PULP_SDK_UI_FROM_VELLUM)
     install(DIRECTORY "${_pulp_vellum_sdk_root}/"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}/sdk"
         USE_SOURCE_PERMISSIONS)
+    # Where that Vellum came from: the pinned release (or another release)
+    # staged and verified by bundle_vellum_sdk.py, or a local Vellum_DIR whose
+    # contents nothing verified.
+    pulp_vellum_in_tree_sdk_provenance("${_pulp_vellum_sdk_root}" "${PULP_SDK_VELLUM_VERSION}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock" _pulp_vellum_provenance)
+    file(WRITE "${CMAKE_BINARY_DIR}/pulp-vellum-provenance.json" "${_pulp_vellum_provenance}\n")
+    install(FILES "${CMAKE_BINARY_DIR}/pulp-vellum-provenance.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}")
+    # The headers of the parts that are not ported, which could only fail to
+    # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).
+    pulp_vellum_in_tree_drop_installed_headers()
+    unset(_pulp_vellum_provenance)
     unset(_pulp_vellum_sdk_dir)
     unset(_pulp_vellum_sdk_root)
 endif()

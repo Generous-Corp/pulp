@@ -1713,6 +1713,12 @@ the bypass trailer by reflex:
   `PULP_VELLUM_IN_TREE_UNBUILT_TARGETS` and every target that depends on one,
   and refuse, once the tree is configured, any exported target the mode left
   out of `all`; the design importer's installs are skipped in the mode too.
+  The install also removes the headers of the parts that are not ported
+  (`PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS`). That runs as an `install(CODE)`
+  step deferred to the end of the top-level directory, because the canonical
+  header install loop must stay the one `doxygen_installed_header_check.py`
+  accepts. Entries of those `|`-separated lists must never contain a
+  semicolon: it splits the entry, and the smoke then reports a phantom name.
   Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
   lacks `Pulp::render` or `Pulp::design-import` while still shipping Pulp's own

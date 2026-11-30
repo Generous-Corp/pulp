@@ -19,6 +19,12 @@
 #   install-rules  A static read of PulpInstallRules.cmake: every install of a
 #           path under a skipped directory is gated on the mode, and the target
 #           and header drops are wired in.
+#   sdk-provenance  pulp_vellum_in_tree_sdk_provenance() over stand-in SDK
+#           roots: one staged with pulp.lock's digest is the pinned release, one
+#           staged with another digest is a release, and one without the staging
+#           marker (or staged under another version) is local and unverified.
+#           Also checks that every entry of the module's `|`-separated lists
+#           is whole.
 #   cli-force-load  pulp-cli's force-load of Pulp's UI archives (macOS): applied
 #           with the mode off. With it on, only the archives that stay Pulp's own
 #           are force-loaded and the UI names (Vellum's shared libraries) are not;
@@ -474,6 +480,67 @@ elseif(SCENARIO STREQUAL "graph-editor")
     file(READ "${PULP_SOURCE_DIR}/CMakeLists.txt" _root)
     _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_GRAPH\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON" "the graph package requirement")
     message(STATUS "graph-editor: ok")
+
+elseif(SCENARIO STREQUAL "sdk-provenance")
+    include("${_module}")
+    set(_root "${FIXTURE_DIR}/sdk-provenance")
+    file(REMOVE_RECURSE "${_root}")
+    set(_lock_digest "1111111111111111111111111111111111111111111111111111111111111111")
+    file(WRITE "${_root}/pulp.lock"
+        "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", \"sdk_digest\": \"${_lock_digest}\"}}\n")
+    # <case>|<staging dir name>|<digest marker, or - for none>|<source>|<verified>
+    foreach(_case
+            "pinned|0.9.1|${_lock_digest}|pinned-release|ON"
+            "other|0.9.1|2222222222222222222222222222222222222222222222222222222222222222|release|ON"
+            "unstaged|0.9.1|-|local|OFF"
+            "renamed|elsewhere|${_lock_digest}|local|OFF")
+        string(REPLACE "|" ";" _f "${_case}")
+        list(GET _f 0 _name)
+        list(GET _f 1 _dir)
+        list(GET _f 2 _marker)
+        list(GET _f 3 _want_source)
+        list(GET _f 4 _want_verified)
+        set(_sdk "${_root}/${_name}/${_dir}/sdk")
+        file(MAKE_DIRECTORY "${_sdk}/lib/cmake/Vellum")
+        if(NOT _marker STREQUAL "-")
+            file(WRITE "${_root}/${_name}/${_dir}/pulp-sdk-digest.txt" "${_marker}\n")
+        endif()
+        pulp_vellum_in_tree_sdk_provenance("${_sdk}" "0.9.1" "${_root}/pulp.lock" _json)
+        string(JSON _source GET "${_json}" source)
+        string(JSON _verified GET "${_json}" verified)
+        string(JSON _version GET "${_json}" version)
+        string(JSON _lock_tag GET "${_json}" lock_tag)
+        if(NOT _source STREQUAL _want_source OR NOT _verified STREQUAL _want_verified
+                OR NOT _version STREQUAL "0.9.1" OR NOT _lock_tag STREQUAL "v0.9.1")
+            message(FATAL_ERROR "sdk-provenance: ${_name}: expected ${_want_source}/${_want_verified}, got:\n${_json}")
+        endif()
+        if(_source STREQUAL "local")
+            string(JSON _named GET "${_json}" vellum_sdk)
+            if(NOT _named STREQUAL _sdk)
+                message(FATAL_ERROR "sdk-provenance: ${_name}: the local record names '${_named}', not ${_sdk}")
+            endif()
+        else()
+            string(JSON _digest GET "${_json}" sdk_digest)
+            if(NOT _digest STREQUAL _marker)
+                message(FATAL_ERROR "sdk-provenance: ${_name}: the record carries '${_digest}', not the staged ${_marker}")
+            endif()
+        endif()
+        message(STATUS "sdk-provenance: ${_name} -> ${_source} (verified ${_verified})")
+    endforeach()
+    # The `|`-separated lists the install and the smoke read: a semicolon in a
+    # reason splits an entry, and the fragment after it has no `|`.
+    foreach(_list PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
+            PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS)
+        if(NOT ${_list})
+            message(FATAL_ERROR "sdk-provenance: ${_list} is empty or was not read")
+        endif()
+        foreach(_entry IN LISTS ${_list})
+            if(NOT _entry MATCHES "^[^|]+\\|.+")
+                message(FATAL_ERROR "sdk-provenance: ${_list} has a malformed entry '${_entry}' (a semicolon in a reason?)")
+            endif()
+        endforeach()
+    endforeach()
+    message(STATUS "sdk-provenance: ok")
 
 elseif(SCENARIO STREQUAL "install-rules")
     # A static read of the install rules: every install of a path under a
