@@ -9,13 +9,21 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/midi/device.hpp>
+#include <pulp/midi/sysex_dump.hpp>
+#include <pulp/midi/ump_sysex7_reassembler.hpp>
 
 #include <CoreMIDI/CoreMIDI.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -25,7 +33,7 @@ struct VirtualSource {
     MIDIClientRef client = 0;
     MIDIEndpointRef source = 0;
 
-    bool create() {
+    bool create(SInt32 id = kVirtualId) {
         if (client == 0 &&
             MIDIClientCreate(CFSTR("PulpReconnectTest"), nullptr, nullptr, &client) != noErr) {
             return false;
@@ -33,8 +41,7 @@ struct VirtualSource {
         if (MIDISourceCreate(client, CFSTR("Pulp Reconnect Source"), &source) != noErr) {
             return false;
         }
-        MIDIObjectSetIntegerProperty(source, kMIDIPropertyUniqueID, kVirtualId);
-        return true;
+        return id == 0 || MIDIObjectSetIntegerProperty(source, kMIDIPropertyUniqueID, id) == noErr;
     }
 
     void destroy() {
@@ -66,7 +73,144 @@ void send_note(MIDIEndpointRef source) {
     MIDIReceivedEventList(source, &list);
 }
 
+void send_words(MIDIEndpointRef source, std::span<const UInt32> words) {
+    MIDIEventList list;
+    auto* packet = MIDIEventListInit(&list, kMIDIProtocol_1_0);
+    REQUIRE(MIDIEventListAdd(&list, sizeof(list), packet, 0,
+                             static_cast<UInt32>(words.size()), words.data()));
+    REQUIRE(MIDIReceivedEventList(source, &list) == noErr);
+}
+
+std::string endpoint_id(MIDIEndpointRef source) {
+    SInt32 id = 0;
+    REQUIRE(MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &id) == noErr);
+    REQUIRE(id != 0);
+    return std::to_string(id);
+}
+
 } // namespace
+
+TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump frames",
+          "[midi][coremidi][sysex][backup]") {
+    using pulp::midi::MidiEvent;
+    using pulp::midi::SysexDumpView;
+    using pulp::midi::UmpSysex7Reassembler;
+
+    VirtualSource selected;
+    if (!selected.create(0))
+        SKIP("CoreMIDI server not reachable; skipping");
+    VirtualSource other;
+    REQUIRE(other.create(0));
+    const auto selected_id = endpoint_id(selected.source);
+    const auto other_id = endpoint_id(other.source);
+    REQUIRE(selected_id != other_id);
+
+    // The short message follows the SysEx words in the same dispatch stream,
+    // so negative checks observe consumption rather than sleeping for silence.
+    constexpr UInt32 marker = 0x20903c64;
+    constexpr std::array<UInt32, 3> start{0x30167d01, 0x02030405, marker};
+    constexpr std::array<UInt32, 3> end{0x30320607, 0, marker};
+    constexpr std::array<UInt32, 3> empty{0x30000000, 0, marker};
+    constexpr std::array<UInt32, 3> foreign{0x30017e00, 0, marker};
+    constexpr std::array<unsigned char, 10> frame{
+        0xf0, 0x7d, 1, 2, 3, 4, 5, 6, 7, 0xf7};
+    constexpr std::array<unsigned char, 2> empty_frame{0xf0, 0xf7};
+
+    int markers = 0;
+    std::atomic<int> foreign_frames{0};
+    std::vector<std::uint8_t> dump;
+    std::mutex mutex;
+    std::condition_variable received_marker;
+    const auto snapshot = [&] {
+        std::lock_guard lock(mutex);
+        return dump;
+    };
+    int expected_markers = 0;
+    const auto send_selected = [&](std::span<const UInt32> words) {
+        send_words(selected.source, words);
+        std::unique_lock lock(mutex);
+        ++expected_markers;
+        REQUIRE(received_marker.wait_for(lock, std::chrono::seconds(2),
+                                         [&] { return markers >= expected_markers; }));
+    };
+    auto midi = pulp::midi::create_midi_system();
+    REQUIRE(midi);
+    auto capture = midi->create_input();
+    auto observe_other = midi->create_input();
+    capture->set_sysex_callback([&](const std::vector<std::uint8_t>& payload, double) {
+        std::lock_guard lock(mutex);
+        dump.push_back(0xf0);
+        dump.insert(dump.end(), payload.begin(), payload.end());
+        dump.push_back(0xf7);
+    });
+    const auto mark = [&](const MidiEvent&) {
+        std::lock_guard lock(mutex);
+        ++markers;
+        received_marker.notify_one();
+    };
+    REQUIRE(capture->open(selected_id, mark));
+    observe_other->set_sysex_callback(
+        [&](const std::vector<std::uint8_t>&, double) { ++foreign_frames; });
+    REQUIRE(observe_other->open(other_id, [](const MidiEvent&) {}));
+
+    send_selected(start);
+    CHECK(snapshot().empty());
+    send_words(other.source, foreign);
+    REQUIRE(wait_for(foreign_frames, 1));
+    send_selected(end);
+    REQUIRE(std::ranges::equal(snapshot(), frame));
+
+    send_selected(empty);
+    const auto expected_dump = snapshot();
+    REQUIRE(expected_dump.size() == frame.size() + empty_frame.size());
+    CHECK(std::ranges::equal(std::span(expected_dump).subspan(frame.size()), empty_frame));
+
+    // Use the same path for the exact limit and the first byte over it.
+    const auto send_long = [&](std::size_t payload_size) {
+        send_selected(start);
+        auto remaining = payload_size - 6;
+        std::array<UInt32, 61> words{};
+        while (remaining > 6) {
+            const auto count = std::min((remaining - 1) / 6, words.size() / 2);
+            for (std::size_t i = 0; i < count; ++i)
+                words[i * 2] = 0x30260102;
+            words[count * 2] = marker;
+            send_selected(std::span(words).first(count * 2 + 1));
+            words[count * 2] = 0;
+            remaining -= count * 6;
+        }
+        const std::array<UInt32, 3> finish{
+            0x30300100 | (static_cast<UInt32>(remaining) << 16), 0, marker};
+        send_selected(finish);
+    };
+    constexpr auto limit = UmpSysex7Reassembler::default_maximum_payload_bytes;
+    send_long(limit + 1);
+    CHECK(snapshot() == expected_dump);
+    send_long(limit);
+    const auto with_long_frame = snapshot();
+    REQUIRE(with_long_frame.size() == expected_dump.size() + limit + 2);
+    CHECK(with_long_frame[expected_dump.size()] == 0xf0);
+    CHECK(with_long_frame.back() == 0xf7);
+
+    send_selected(start);
+    selected.destroy();
+    REQUIRE_FALSE(capture->is_open());
+    capture->close();
+    CHECK(snapshot() == with_long_frame);
+    REQUIRE(selected.create(0));
+    REQUIRE(capture->open(endpoint_id(selected.source), mark));
+    send_selected(end);
+    CHECK(snapshot() == with_long_frame);
+    send_selected(start);
+    send_selected(end);
+    capture->close();
+
+    const auto view = SysexDumpView::parse(dump);
+    REQUIRE(view);
+    REQUIRE(view.value().frame_count() == 4);
+    REQUIRE(dump.size() == with_long_frame.size() + frame.size());
+    CHECK(std::ranges::equal(std::span(dump).subspan(with_long_frame.size()), frame));
+}
 
 TEST_CASE("CoreMIDI input reports closed when its source is replaced, and reopens",
           "[midi][coremidi][reconnect]") {
@@ -135,11 +279,9 @@ TEST_CASE("CoreMIDI output stops reporting open when its destination is replaced
 
 #include <unistd.h>
 
-#include <condition_variable>
 #include <functional>
 #include <future>
 #include <memory>
-#include <mutex>
 
 namespace {
 
