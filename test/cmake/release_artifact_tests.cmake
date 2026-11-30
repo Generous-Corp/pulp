@@ -90,6 +90,12 @@ if(_pulp_pra_gates)
         _pulp_release_artifact_class_scan(cli pulp-cli)
         _pulp_release_artifact_class_scan(plugin-bundle PulpUiScriptFixture_CLAP)
         _pulp_release_artifact_class_scan(standalone PulpUiScriptFixture_Standalone)
+        # The in-tree Vellum UI mode does not build every SDK library yet
+        # (pulp-standalone), so it reports the SDK-library scan as pending.
+        pulp_test_retired_in_vellum_mode(release-artifact-scan-sdk-libraries _pulp_sdk_scan_retired)
+        if(_pulp_sdk_scan_retired)
+            return()
+        endif()
         if(NOT DEFINED PULP_SDK_TARGETS)
             message(FATAL_ERROR
                 "release-artifact scan: PULP_SDK_TARGETS is undefined at the end of the root directory")

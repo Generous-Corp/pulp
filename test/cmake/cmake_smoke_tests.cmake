@@ -574,20 +574,23 @@ endif()
 # Pulp with COMPONENTS rt-allocation-probe, links it into a test executable and
 # counts its own allocations.
 if(TARGET pulp-rt-allocation-probe)
-    add_test(NAME cmake-rt-allocation-probe-sdk-consumer
-        COMMAND ${CMAKE_COMMAND}
-            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
-            "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-            "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-            "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
-            "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
-            "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
-            "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_rt_allocation_probe_sdk_consumer.cmake)
-    set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
-        LABELS "cmake;sdk"
-        COST 60
-        TIMEOUT 600)
+    pulp_test_retired_in_vellum_mode(cmake-rt-allocation-probe-sdk-consumer _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME cmake-rt-allocation-probe-sdk-consumer
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+                "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
+                "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
+                "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_rt_allocation_probe_sdk_consumer.cmake)
+        set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
+            LABELS "cmake;sdk"
+            COST 60
+            TIMEOUT 600)
+    endif()
 endif()
 
 if(TARGET pulp-host)
@@ -728,24 +731,27 @@ set_tests_properties(cmake-clean-consumer-auditor-selftest PROPERTIES
 # runtime, which is deliberately absent from headless GPU-off builds.
 if(PULP_ENABLE_INSPECTOR)
     if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
-        add_test(NAME cmake-control-sdk-consumer
-            COMMAND ${CMAKE_COMMAND}
-                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
-                "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-                "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
-                "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-                "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
-                "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
-                "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
-                "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_sdk_consumer.cmake)
-        # The installed control Standalone's runtime evaluator registers only
-        # when its generated factory installs the script-inspector bridge, so
-        # this test is also that install's end-to-end coverage.
-        set_tests_properties(cmake-control-sdk-consumer PROPERTIES
-            LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
-            COST 60
-            TIMEOUT 300)
+        pulp_test_retired_in_vellum_mode(cmake-control-sdk-consumer _pulp_retired)
+        if(NOT _pulp_retired)
+            add_test(NAME cmake-control-sdk-consumer
+                COMMAND ${CMAKE_COMMAND}
+                    -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                    "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                    "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+                    "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+                    "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                    "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+                    "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
+                    "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_sdk_consumer.cmake)
+            # The installed control Standalone's runtime evaluator registers only
+            # when its generated factory installs the script-inspector bridge, so
+            # this test is also that install's end-to-end coverage.
+            set_tests_properties(cmake-control-sdk-consumer PROPERTIES
+                LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
+                COST 60
+                TIMEOUT 300)
+        endif()
     endif()
 
     add_test(NAME cmake-control-host-catalog-transaction

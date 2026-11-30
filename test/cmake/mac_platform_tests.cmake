@@ -353,7 +353,8 @@ if(APPLE AND TARGET pulp-native)
         pulp::native Catch2::Catch2WithMain "-framework AppKit" "-framework Metal")
     catch_discover_tests(pulp-test-native-surface-input)
 endif()
-if(TARGET pulp-native)
+pulp_test_retired_in_vellum_mode(cmake-native-sdk-consumer _pulp_retired)
+if(TARGET pulp-native AND NOT _pulp_retired)
     # The installed SDK carries the native surface: an outside project finds
     # Pulp with COMPONENTS native and links MetalSurface, FramePump and input
     # on macOS, and the input and GL surface parts elsewhere.
