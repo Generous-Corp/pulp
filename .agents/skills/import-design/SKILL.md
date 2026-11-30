@@ -6217,6 +6217,12 @@ pulp import-design --from figma --file design.json --format css-variables --toke
 pulp export-tokens --format css-variables                 # built-in dark theme → theme.css
 ```
 
+Script fingerprints (`html-script-src`, `html-script-type`, `tailwind-config-token`) come from
+walking the page's tags with HTML quoting rules, not from a substring search. Text inside another
+attribute's value, a comment, a JS string or a `<style>`/`<textarea>`/`<title>` body is never a
+script, and Tailwind tokens are read only from an inline script that assigns `tailwind.config` or
+`window.tailwind`. A fixture that needs a script type or token must put it on a real element.
+
 Detect-only directory inputs (`pulp import-design --detect-only --directory <dir>`) prefer
 `code.html`, then `index.html`, then the first sorted `.html` / `.htm` payload. Keep fixture
 tests on that deterministic order; raw `std::filesystem::directory_iterator` order differs
