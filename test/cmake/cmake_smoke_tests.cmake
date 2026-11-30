@@ -1838,13 +1838,15 @@ set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
     LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
 if(Vellum_DIR)
-    # With a Vellum SDK it configures the tree with the option off and on and,
-    # once the GPU-on mode generates, builds the control broker, its Standalone
-    # control host and a control-enabled probe plug-in in the mode, so it runs
-    # in the Vellum SDK consumer lane (pulp-vellum) and not on the required gate
-    # (slow).
+    # With a Vellum SDK it configures the tree with the option off and on,
+    # builds format-core, format-view, pulp-vellum and a CLAP probe plug-in in
+    # the in-tree mode and, once the GPU-on mode generates, the control broker,
+    # its Standalone control host and a control-enabled probe plug-in, so it
+    # runs in the Vellum SDK consumer lane (pulp-vellum) and not on the
+    # required gate (slow). The whole scenario took about 26 minutes on a
+    # loaded M5 with a warm compiler cache, so it gets 45.
     set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
-        LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 1800)
+        LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 2700)
 endif()
 unset(_vellum_ui_in_tree_args)
 
