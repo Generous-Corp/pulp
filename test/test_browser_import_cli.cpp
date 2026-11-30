@@ -1852,33 +1852,44 @@ TEST_CASE("sprite skin resolution leaves a manifest path outside the design unre
     tree.write(design / "assets/inside.png", "inside-pixels");
     tree.write(tree.root / "secret.png", "secret-bytes");
 
-    const auto resolved_path = [&](std::string local_path) -> std::optional<std::string> {
+    tree.write(tree.root / "shared/art.png", "shared-pixels");
+
+    const auto resolved_path = [&](std::string local_path,
+                                   std::vector<fs::path> roots) -> std::optional<std::string> {
         pulp::view::DesignIR ir;
         pulp::view::IRAssetRef asset;
         asset.asset_id = "art";
         asset.local_path = std::move(local_path);
         ir.asset_manifest.assets.push_back(asset);
         ir.root.attributes["asset_ref"] = "art";
-        id::resolve_sprite_skins(ir, envelope.string(), {design}, true, false, false);
+        id::resolve_sprite_skins(ir, envelope.string(), roots, true, false, false);
         if (auto it = ir.root.attributes.find("asset_path"); it != ir.root.attributes.end())
             return it->second;
         return std::nullopt;
     };
 
-    CHECK(resolved_path("assets/inside.png").has_value());
-    CHECK_FALSE(resolved_path("../secret.png").has_value());
-    CHECK_FALSE(resolved_path((tree.root / "secret.png").string()).has_value());
+    CHECK(resolved_path("assets/inside.png", {design}).has_value());
+    CHECK_FALSE(resolved_path("../secret.png", {design}).has_value());
+    CHECK_FALSE(resolved_path((tree.root / "secret.png").string(), {design}).has_value());
+
+    // An allowed root admits a path that leaves the design, and nothing more.
+    const std::vector<fs::path> with_shared{design, tree.root / "shared"};
+    CHECK(resolved_path("../shared/art.png", with_shared).has_value());
+    CHECK_FALSE(resolved_path("../secret.png", with_shared).has_value());
+    std::error_code ec;
+    fs::create_symlink(tree.root / "secret.png", tree.root / "shared/linked.png", ec);
+    REQUIRE_FALSE(ec);
+    CHECK_FALSE(resolved_path("../shared/linked.png", with_shared).has_value());
 
     // A sibling whose name starts with the design's name is still outside it.
     tree.write(tree.root / "design-evil/art.png", "evil-pixels");
-    CHECK_FALSE(resolved_path((tree.root / "design-evil/art.png").string()).has_value());
+    CHECK_FALSE(resolved_path((tree.root / "design-evil/art.png").string(), {design}).has_value());
 
     // A file symlink inside the design pointing out is refused.
-    std::error_code ec;
     fs::create_symlink(tree.root / "secret.png", design / "assets/linked.png", ec);
     REQUIRE_FALSE(ec);
-    CHECK_FALSE(resolved_path("assets/linked.png").has_value());
-    CHECK_FALSE(resolved_path((design / "assets/linked.png").string()).has_value());
+    CHECK_FALSE(resolved_path("assets/linked.png", {design}).has_value());
+    CHECK_FALSE(resolved_path((design / "assets/linked.png").string(), {design}).has_value());
 
     // `..` after a symlinked directory: the kernel resolves deep/../.. to the
     // design itself while the text folds it to the design's parent. The path
@@ -1886,7 +1897,7 @@ TEST_CASE("sprite skin resolution leaves a manifest path outside the design unre
     fs::create_directories(design / "a/b");
     fs::create_directory_symlink(design / "a/b", design / "deep", ec);
     REQUIRE_FALSE(ec);
-    const auto escaped = resolved_path(design.string() + "/deep/../../secret.png");
+    const auto escaped = resolved_path(design.string() + "/deep/../../secret.png", {design});
     if (escaped) {
         CHECK(fs::weakly_canonical(*escaped) != fs::weakly_canonical(tree.root / "secret.png"));
         CHECK(fs::weakly_canonical(*escaped).string().rfind(fs::weakly_canonical(design).string(),

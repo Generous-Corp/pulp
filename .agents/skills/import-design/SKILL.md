@@ -3788,8 +3788,12 @@ Lessons from the di-1..di-5 closeout review — keep these invariants:
   an export copies an absolute source only from inside the design's
   directory, the host asset cache or the capture workspace (judged after
   symlinks), and checks a declared SHA-256 in both `<hex>` and
-  `sha256:<hex>` forms. So a design must keep its local assets beside itself;
-  `import-design-external-asset-localized` pins the refusal end to end.
+  `sha256:<hex>` forms. So a design keeps its local assets beside itself, or
+  the user names another folder with `--asset-root <dir>` (repeatable,
+  relative to the working directory, still judged after symlinks so a link
+  inside it cannot point out). The refusal names the asset and both fixes;
+  `import-design-external-asset-localized` pins the refusal, the opt-in and
+  the symlink case end to end.
   `resolve_sprite_skins` likewise leaves a manifest `local_path` outside the
   design unresolved, with a warning.
 - **Pencil stroke lives in an attribute.** Shape stroke can arrive as

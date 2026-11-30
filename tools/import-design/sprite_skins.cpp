@@ -120,19 +120,14 @@ std::string declared_sha256(std::string_view content_hash) {
 }
 
 // The file a manifest `local_path` names, or nullopt. A relative path resolves
-// against `base_dir` and must stay inside it by text; every path must lie inside
-// `roots` once its `..` is folded and its symlinks are resolved, and that
-// resolved path is what is returned and opened.
+// against `base_dir`; every path must lie inside `roots` once its `..` is
+// folded as text and its symlinks are resolved, so a `..` reaches only a
+// directory the caller allowed, and that resolved path is returned and opened.
 std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs::path& base_dir,
                                                 const std::vector<fs::path>& roots) {
     fs::path path(raw);
-    if (path.is_relative()) {
-        const auto base = base_dir.lexically_normal();
-        path = (base / path).lexically_normal();
-        const auto relative = path.lexically_relative(base);
-        if (relative.empty() || !relative.is_relative() || *relative.begin() == "..")
-            return std::nullopt;
-    }
+    if (path.is_relative())
+        path = base_dir.lexically_normal() / path;
     // `..` is folded as text first, so it can never climb back out through a
     // symlinked directory; the folded path is then resolved through symlinks,
     // and that resolved path is both the one checked and the one returned.
@@ -146,7 +141,8 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs
 
 // How to repair a refused asset reference, appended to every refusal.
 constexpr const char* kOutsideDesignHint =
-    "; copy the asset into the design's folder and refer to it from there";
+    "; copy the asset into the design's folder, or pass --asset-root <dir> to allow the "
+    "folder that holds it";
 
 }  // namespace
 
@@ -463,6 +459,7 @@ std::vector<fs::path> import_asset_source_roots(const pulp::view::DesignIrAssetO
     std::vector<fs::path> roots{pulp::view::effective_asset_cache_directory(options)};
     if (!options.base_directory.empty())
         roots.push_back(options.base_directory);
+    roots.insert(roots.end(), options.extra_asset_roots.begin(), options.extra_asset_roots.end());
     return roots;
 }
 

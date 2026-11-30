@@ -876,10 +876,9 @@ static void cache_network_asset(const std::string& url,
     asset.local_path = cache_path.string();
 }
 
-static std::optional<std::vector<uint8_t>> resolve_local_asset(
-    const std::string& uri,
-    const fs::path& base_directory,
-    IRAssetRef& asset) {
+static std::optional<std::vector<uint8_t>>
+resolve_local_asset(const std::string& uri, const fs::path& base_directory,
+                    const std::vector<fs::path>& extra_roots, IRAssetRef& asset) {
     fs::path path;
     if (has_prefix(uri, "file://")) {
         path = fs::path(uri.substr(7));
@@ -890,11 +889,14 @@ static std::optional<std::vector<uint8_t>> resolve_local_asset(
     }
     // Judged before any lookup or read, so the outcome is the same whether the
     // file exists, and a dry run reveals nothing about it either.
-    if (!base_directory.empty() && !asset_path_within(path, base_directory)) {
+    const bool in_extra_root =
+        std::any_of(extra_roots.begin(), extra_roots.end(),
+                    [&](const fs::path& root) { return asset_path_within(path, root); });
+    if (!base_directory.empty() && !asset_path_within(path, base_directory) && !in_extra_root) {
         asset.diagnostics.push_back(make_import_diagnostic(
             ImportDiagnosticSeverity::error, "asset-outside-design", asset.original_uri,
             "asset path resolves outside the design directory; copy the asset into the design's "
-            "folder and refer to it from there",
+            "folder, or pass --asset-root <dir> to allow the folder that holds it",
             ImportDiagnosticKind::unresolved_asset));
         return std::nullopt;
     }
@@ -1324,7 +1326,8 @@ IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
             bytes = fetch_network_asset(resolved_uri, cache_dir, options.network_timeout_ms,
                                         options.allow_network_fetch, asset);
         } else {
-            bytes = resolve_local_asset(resolved_uri, options.base_directory, asset);
+            bytes = resolve_local_asset(resolved_uri, options.base_directory,
+                                        options.extra_asset_roots, asset);
         }
 
         if (bytes && !bytes->empty()) {
