@@ -1801,7 +1801,7 @@ add_test(NAME cmake-vellum-ui-in-tree-real
         ${_vellum_ui_in_tree_args}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
-    LABELS "cmake;sdk" TIMEOUT 600
+    LABELS "cmake;sdk" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
 if(Vellum_DIR)
     # With a Vellum SDK it configures the tree with the option off and on and
