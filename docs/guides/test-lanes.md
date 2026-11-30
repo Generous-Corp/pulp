@@ -267,8 +267,13 @@ stopped compiling and no Pulp check noticed.
   requests that touch the slice, the acceptance runner or the lane; and manual
   dispatch, optionally pinned to one Vellum run id. Pull requests that touch any
   `core/**/CMakeLists.txt`, `inspect/CMakeLists.txt`, or the
-  `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, because
-  `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) pins the in-tree
+  `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, as do
+  pull requests that touch test registration (`test/CMakeLists.txt`,
+  `test/cmake/*_tests.cmake`, `PulpTestSuite.cmake`, `PulpCatch.cmake` and
+  `PulpTestData.cmake`), because the same test compares the mode's full
+  `ctest -N` set with the default build's and refuses any test that is neither
+  registered nor listed as retired. It runs as
+  `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) and also pins the in-tree
   consumers that still name a UI target the mode leaves out, and a change that
   ports or adds one must be judged by it before it lands. So do pull requests
   that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
