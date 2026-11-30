@@ -480,6 +480,15 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
         ${CMAKE_SOURCE_DIR}/inspect/src)
     target_link_libraries(pulp-control-broker-crash-fixture PRIVATE
         pulp::inspect-control)
+    # The installed Standalone control host serves GPU health only when its
+    # control runtime holds the full composition (inspect/CMakeLists.txt).
+    get_target_property(_pulp_installed_control_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+    if(_pulp_installed_control_composition STREQUAL "full")
+        set(_pulp_installed_control_gpu_health 1)
+    else()
+        set(_pulp_installed_control_gpu_health 0)
+    endif()
     add_executable(pulp-test-control-broker-daemon
         test_control_broker_daemon.cpp
         ${CMAKE_SOURCE_DIR}/inspect/src/control_broker_daemon.cpp)
@@ -491,7 +500,7 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
     target_compile_definitions(pulp-test-control-broker-daemon PRIVATE
         PULP_CONTROL_TRUSTED_HOST_E2E_FIXTURE="$<TARGET_FILE:pulp-control-trusted-host-e2e-fixture>"
         PULP_CONTROL_BROKER_DAEMON="$<TARGET_FILE:pulp-control-broker>"
-        PULP_TEST_INSTALLED_CONTROL_GPU_HEALTH=$<BOOL:${PULP_ENABLE_GPU}>
+        PULP_TEST_INSTALLED_CONTROL_GPU_HEALTH=${_pulp_installed_control_gpu_health}
         $<$<BOOL:${PULP_SANITIZER}>:PULP_TEST_WITH_SANITIZER=1>
         PULP_CONTROL_BROKER_CRASH_FIXTURE="$<TARGET_FILE:pulp-control-broker-crash-fixture>")
     add_dependencies(pulp-test-control-broker-daemon

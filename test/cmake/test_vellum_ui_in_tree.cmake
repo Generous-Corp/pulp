@@ -83,6 +83,136 @@ function(_fixture name body out_rc out_text)
     set(${out_text} "${_out}${_err}" PARENT_SCOPE)
 endfunction()
 
+# Builds the control broker in an option-on tree with the GPU on. The broker is
+# build-ordered after the installed Standalone control host, so the host and the
+# Standalone control runtime build with it, and the host's control-shipping scan
+# runs on the linked binary. In the mode the host holds the minimal Standalone
+# composition, so it must link the view-free Standalone core and declare no
+# capability that composition does not serve (the scan refuses one). `ninja` is
+# the scenario's ninja, or empty when it configured with the default generator;
+# the link-line check reads Ninja's build graph and is skipped without it.
+function(_vellum_in_tree_control_build build_dir ninja)
+    file(STRINGS "${build_dir}/CMakeCache.txt" _scan_line
+        REGEX "^PULP_pulp-control-standalone-host_CONTROL_SHIPPING_SCAN_TARGET:")
+    file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
+        REGEX "^PULP_pulp-control-standalone-host_INSPECTOR_MANIFEST:")
+    string(REGEX REPLACE "^[^=]*=" "" _scan_target "${_scan_line}")
+    string(REGEX REPLACE "^[^=]*=" "" _manifest "${_manifest_line}")
+    if(NOT _scan_target OR NOT _manifest)
+        message(FATAL_ERROR "real: the Standalone control host has no shipping scan or manifest in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}"
+            --target pulp-control-broker "${_scan_target}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the control broker or its Standalone control host did not build in the mode:\n${_out}${_err}")
+    endif()
+    foreach(_artifact IN ITEMS inspect/pulp-control-broker inspect/pulp-control-standalone-host)
+        if(NOT EXISTS "${build_dir}/${_artifact}")
+            message(FATAL_ERROR "real: the build succeeded but ${_artifact} is missing")
+        endif()
+    endforeach()
+    file(READ "${_manifest}" _capabilities)
+    _expect("${_capabilities}" "\"dev\\.pulp\\.state/read@1\"" "state read declared by the Standalone control host")
+    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the minimal Standalone control host")
+    if(ninja)
+        execute_process(COMMAND "${ninja}" -C "${build_dir}" -t commands pulp-control-standalone-host
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _commands ERROR_QUIET)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: ninja could not list the Standalone control host's commands")
+        endif()
+        string(REGEX MATCH "[^\n]*-o inspect/pulp-control-standalone-host [^\n]*" _link "${_commands}")
+        if(NOT _link)
+            message(FATAL_ERROR "real: no link command for the Standalone control host in:\n${_commands}")
+        endif()
+        _expect("${_link}" "libpulp-standalone-contract\\.a" "the view-free Standalone core in the host's link")
+        _reject("${_link}" "libpulp-standalone\\.a" "the Standalone chrome archive in the host's link")
+        message(STATUS "real: the control broker and its Standalone control host build in the mode, on the view-free Standalone core")
+    else()
+        message(STATUS "real: the control broker and its Standalone control host build in the mode; "
+            "the host's link line is not read (it needs Ninja's build graph)")
+    endif()
+endfunction()
+
+# A plug-in shaped like a `pulp create` one, with control capabilities, added to
+# the same option-on tree through a deferred project include, so no file in the
+# source tree changes. It names no editor, so in the mode it gets the generated
+# Vellum editor and the view-free Standalone core. Its capability allow-list
+# follows the Standalone control composition: a capability only the full one
+# serves is refused at configure, and with instance and state read it builds its
+# Standalone and its control host, which declare exactly those.
+function(_vellum_in_tree_control_plugin build_dir)
+    set(_src "${FIXTURE_DIR}/real-control-probe")
+    file(REMOVE_RECURSE "${_src}")
+    file(WRITE "${_src}/probe.cpp"
+        "#include \"${PULP_SOURCE_DIR}/test/fixtures/no_editor_link_floor/no_editor_gain.hpp\"\n"
+        "std::unique_ptr<pulp::format::Processor> create_in_tree_control_probe() {\n"
+        "    return pulp::test_fixtures::create_no_editor_gain();\n"
+        "}\n")
+    file(WRITE "${_src}/main.cpp"
+        "#include <pulp/format/standalone.hpp>\n"
+        "#include <memory>\n"
+        "std::unique_ptr<pulp::format::Processor> create_in_tree_control_probe();\n"
+        "int main() {\n"
+        "    pulp::format::StandaloneApp app(&create_in_tree_control_probe);\n"
+        "    return app.run_with_editor(false) ? 0 : 1;\n"
+        "}\n")
+    # Runs deferred in the top-level directory, so its paths are absolute and the
+    # Standalone entry is added to the app target directly.
+    file(WRITE "${_src}/probe.cmake"
+        "string(REPLACE \",\" \";\" _caps \"\${PULP_IN_TREE_CONTROL_PROBE_CAPABILITIES}\")\n"
+        "pulp_add_plugin(InTreeControlProbe FORMATS Standalone\n"
+        "    PLUGIN_NAME InTreeControlProbe BUNDLE_ID dev.pulp.in-tree-control-probe\n"
+        "    SOURCES \"${_src}/probe.cpp\" PROCESSOR_FACTORY create_in_tree_control_probe\n"
+        "    CONTROL_PROFILE developer-local CONTROL_CAPABILITIES \${_caps})\n"
+        "target_sources(InTreeControlProbe_Standalone PRIVATE \"${_src}/main.cpp\")\n")
+    set(_include "${FIXTURE_DIR}/real-control-probe-include.cmake")
+    file(WRITE "${_include}"
+        "if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)\n"
+        "    cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL include\n"
+        "        \"${_src}/probe.cmake\")\n"
+        "endif()\n")
+
+    # Refused: session control is served by the full composition only.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
+            "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.session/control@1"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_out}${_err}")
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: a plug-in declaring session control configured against the minimal Standalone composition:\n${_text}")
+    endif()
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.session/control@1' is not yet implemented by the canonical Standalone adapter"
+        "session control refused against the minimal Standalone composition")
+
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
+            "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.state/read@1"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: a plug-in declaring instance and state read did not configure in the mode:\n${_out}${_err}")
+    endif()
+    file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
+        REGEX "^PULP_InTreeControlProbe_INSPECTOR_MANIFEST:")
+    string(REGEX REPLACE "^[^=]*=" "" _manifest "${_manifest_line}")
+    if(NOT _manifest)
+        message(FATAL_ERROR "real: the control probe plug-in has no capability manifest in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}"
+            --target InTreeControlProbe_Standalone InTreeControlProbe_ControlHost
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the control probe plug-in's Standalone or control host did not build in the mode:\n${_out}${_err}")
+    endif()
+    file(READ "${_manifest}" _capabilities)
+    _expect("${_capabilities}" "\"capabilities\": \\[\"dev\\.pulp\\.instance/read@1\", \"dev\\.pulp\\.state/read@1\"\\]"
+        "exactly instance and state read declared by the control probe plug-in")
+    message(STATUS "real: a pulp create-shaped plug-in builds its Standalone and control host in the mode "
+        "with instance and state read, and a capability of the full Standalone composition is refused")
+endfunction()
+
 if(SCENARIO STREQUAL "guards")
     # The installed Vellum targets as GLOBAL imported stand-ins, and the
     # in-tree targets the mapping reaches through Pulp:: aliases.
@@ -680,6 +810,7 @@ elseif(SCENARIO STREQUAL "real")
         if(NOT _gpu_error_count EQUAL 1)
             message(FATAL_ERROR "real: GPU on failed for more than the refusal:\n${_text}")
         endif()
+        message(STATUS "real: control build not reached: the GPU-on mode does not generate while consumers are unported")
     else()
         if(NOT _rc EQUAL 0 OR _gpu_error_count GREATER 0)
             message(FATAL_ERROR "real: GPU on did not generate with no consumer left to port:\n${_text}")
@@ -730,7 +861,24 @@ elseif(SCENARIO STREQUAL "real")
                     message(FATAL_ERROR "real: the device layer (${_o}) is not in all; the check cannot see all")
                 endif()
             endforeach()
+            # The control broker, the installed Standalone control host it ships
+            # beside, and the Standalone control runtime build in the mode, so
+            # they stay in all rather than following an unbuilt target out.
+            foreach(_name IN ITEMS pulp-control-broker pulp-control-standalone-host
+                    pulp-inspect-standalone-runtime)
+                _outputs_of("${_name}" _outs)
+                if(NOT _outs)
+                    message(FATAL_ERROR "real: ninja reported no outputs for ${_name}")
+                endif()
+                foreach(_o IN LISTS _outs)
+                    if(NOT _o IN_LIST _all_inputs)
+                        message(FATAL_ERROR "real: ${_name} builds in the mode but ${_o} is not in all")
+                    endif()
+                endforeach()
+            endforeach()
         endif()
+        _vellum_in_tree_control_build("${FIXTURE_DIR}/real-on" "${_ninja}")
+        _vellum_in_tree_control_plugin("${FIXTURE_DIR}/real-on")
     endif()
 
     _expect("${_text}" "pulp::gpu-device stays Pulp's \\(pulp-gpu-device\\)" "Pulp's own device layer with the GPU on")
