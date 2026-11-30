@@ -1633,7 +1633,9 @@ TEST_CASE("value_channels() defaults to null and costs the vtable nothing",
     // An overriding processor is reachable through the base pointer.
     struct WithChannels : Bare {
         pulp::dataplane::ValueChannelSet set;
-        pulp::dataplane::ValueChannelSet* value_channels() override { return &set; }
+        pulp::dataplane::ValueChannelSet* value_channels() override {
+            return &set;
+        }
     };
     WithChannels declared;
     pulp::format::Processor& as_base = declared;
