@@ -11,7 +11,8 @@
 // --tree writes the editor's element tree (pulp.editor-automation/2 observe)
 // after any drag. --drag drags the pointer across the editor, in its logical
 // coordinates, and prints the named parameter's value before and after as
-// "[clap-probe] param <name> before=<v> after=<v>".
+// "[clap-probe] param <name> before=<v> after=<v>"; a drag that leaves it
+// unchanged fails.
 //
 // Prints one "[clap-probe] ok: ..." line per check and exits 0, or prints
 // "[clap-probe] FAIL: ..." and exits 1.
@@ -173,6 +174,8 @@ int run_editor(const clap_plugin_t* plugin, const Options& options) {
             } else {
                 std::printf("[clap-probe] param %s before=%.9g after=%.9g\n", options.param_name,
                             before, after);
+                if (after == before)
+                    status = fail(std::string("the drag left ") + options.param_name + " unchanged");
             }
         }
     }
