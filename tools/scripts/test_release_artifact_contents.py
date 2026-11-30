@@ -124,9 +124,10 @@ def installed_sdk_targets(text: str | None = None) -> set[str]:
             "PULP_SDK_TARGETS",
         ]:
             continue
-        elif command == "PULP_VELLUM_IN_TREE_DROP_UI_TARGETS" and tokens == [
-            "PULP_SDK_TARGETS"
-        ]:
+        elif command in (
+            "PULP_VELLUM_IN_TREE_DROP_UI_TARGETS",
+            "PULP_VELLUM_IN_TREE_DROP_UNBUILT_TARGETS",
+        ) and tokens == ["PULP_SDK_TARGETS"]:
             # The in-tree Vellum mode only ever removes targets from the set.
             continue
         elif (
@@ -803,6 +804,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 set(PULP_SDK_TARGETS pulp-one pulp-two)
                 if(PULP_UI_FROM_VELLUM_IN_TREE)
                     pulp_vellum_in_tree_drop_ui_targets(PULP_SDK_TARGETS)
+                    pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS)
                 endif()
                 install(TARGETS ${PULP_SDK_TARGETS})
                 """
@@ -814,6 +816,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
         for mutation in (
             "list(PREPEND PULP_SDK_TARGETS pulp-two)",
             "pulp_vellum_in_tree_drop_ui_targets(PULP_SDK_TARGETS pulp-two)",
+            "pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS pulp-two)",
             "pulp_other_helper(PULP_SDK_TARGETS)",
             "set(pulp_sdk_targets pulp-two)",
             "list(APPEND pulp_sdk_targets pulp-two)",

@@ -1707,9 +1707,13 @@ the bypass trailer by reflex:
   `PULP_UI_FROM_VELLUM_IN_TREE` reuses the same mapping inside the source tree
   (`PulpVellumUiInTree.cmake`), where the package names are aliases of in-tree
   targets: GPU-owner marks go on an alias's real target, and the install rules
-  drop the skipped directories' targets and headers. With the GPU on, `core/render` keeps `pulp-gpu-device`, `pulp-gpu-compute` and the diagnostics and leaves out only the `pulp-render` target (its headers still install whole). The installed `PulpConfig`
-  still records `PULP_SDK_UI_FROM_VELLUM` OFF, so installing such a tree does not
-  yet produce a Vellum-mode SDK. Never
+  drop the skipped directories' targets and headers. With the GPU on, `core/render` keeps `pulp-gpu-device`, `pulp-gpu-compute` and the diagnostics and leaves out only the `pulp-render` target (its headers still install whole). The install rules
+  record `PULP_SDK_UI_FROM_VELLUM` ON for such a tree, so `cmake --install` of it
+  is a Vellum-mode SDK. They also leave out of the export set every target on
+  `PULP_VELLUM_IN_TREE_UNBUILT_TARGETS` and every target that depends on one,
+  and refuse, once the tree is configured, any exported target the mode left
+  out of `all`; the design importer's installs are skipped in the mode too.
+  Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
   lacks `Pulp::render` or `Pulp::design-import` while still shipping Pulp's own
   view. It installs no header and adds no archive, so no covered root

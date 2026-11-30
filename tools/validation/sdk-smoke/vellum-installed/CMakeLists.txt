@@ -80,6 +80,17 @@ if(NOT "Vellum::MirrorView_core" IN_LIST _closure)
     message(FATAL_ERROR "the closure never reaches Vellum::MirrorView_core: ${_closure}")
 endif()
 
+# An SDK whose UI comes from Vellum (PULP_SDK_UI_FROM_VELLUM) resolves every UI
+# name to the Vellum it carries, and its Standalone control runtime holds the
+# composition that needs no Pulp view layer. The smoke reads this line.
+if(PULP_SDK_UI_FROM_VELLUM)
+    _pulp_ui_provider(_provider)
+    get_target_property(_view_provider Pulp::view PULP_UI_PROVIDER)
+    _pulp_control_standalone_composition(_composition)
+    message(STATUS "vellum-mode SDK: ui-provider=${_provider} view-provider=${_view_provider} "
+        "control-composition=${_composition} Vellum_DIR=${Vellum_DIR}")
+endif()
+
 add_executable(pulp_vellum_installed_consumer main.cpp)
 target_link_libraries(pulp_vellum_installed_consumer PRIVATE Pulp::vellum-audio Pulp::vellum)
 add_custom_command(TARGET pulp_vellum_installed_consumer POST_BUILD

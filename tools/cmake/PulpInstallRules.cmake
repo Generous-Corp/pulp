@@ -214,14 +214,41 @@ endif()
 get_property(PULP_SDK_VELLUM_VERSION GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
 # Whether the installed Pulp::view, Pulp::canvas, Pulp::render,
 # Pulp::view-native and Pulp::design-import come from Vellum
-# (PulpVellumUiCompat.cmake). Off while Pulp builds its own UI libraries; the
-# change that removes them turns it on. It needs the bridge and must not
-# coexist with Pulp's own view core.
+# (PulpVellumUiCompat.cmake). On in a tree configured with
+# PULP_UI_FROM_VELLUM_IN_TREE, which builds none of Pulp's own UI libraries, so
+# `cmake --install` of such a tree is a Vellum-mode SDK. It needs the bridge
+# and must not coexist with Pulp's own view core.
 set(PULP_SDK_UI_FROM_VELLUM OFF)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(PULP_SDK_UI_FROM_VELLUM ON)
+endif()
 if(PULP_SDK_UI_FROM_VELLUM AND (NOT TARGET pulp-vellum OR TARGET pulp-view-core))
     message(FATAL_ERROR
         "PULP_SDK_UI_FROM_VELLUM needs the Vellum bridge (pulp-vellum) and no "
         "Pulp view core (pulp-view-core) in the same SDK")
+endif()
+# Such an SDK carries the Vellum it was compiled against, at the path PulpConfig
+# hints (share/pulp/vellum-sdk/<version>/sdk), so a consumer given only the Pulp
+# prefix resolves the exact Vellum its archives need. The Vellum SDK's own
+# notices travel inside it (share/doc/Vellum).
+# Checked when installing, not when configuring, so a tree built against a
+# Vellum build directory still configures and builds; only its install refuses.
+if(PULP_SDK_UI_FROM_VELLUM)
+    get_property(_pulp_vellum_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
+    get_filename_component(_pulp_vellum_sdk_root "${_pulp_vellum_sdk_dir}/../../.." ABSOLUTE)
+    install(CODE "
+        if(\"${PULP_SDK_VELLUM_VERSION}\" STREQUAL \"\"
+                OR NOT EXISTS \"${_pulp_vellum_sdk_root}/lib/cmake/Vellum/VellumConfig.cmake\")
+            message(FATAL_ERROR \"PULP_SDK_UI_FROM_VELLUM: the Vellum package this tree was \"
+                \"built against ('${_pulp_vellum_sdk_dir}', version '${PULP_SDK_VELLUM_VERSION}') \"
+                \"is not an installed SDK root with lib/cmake/Vellum, so the install cannot \"
+                \"carry it. Configure against an installed Vellum SDK.\")
+        endif()")
+    install(DIRECTORY "${_pulp_vellum_sdk_root}/"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}/sdk"
+        USE_SOURCE_PERMISSIONS)
+    unset(_pulp_vellum_sdk_dir)
+    unset(_pulp_vellum_sdk_root)
 endif()
 if(TARGET pulp-vellum-scripted)
     list(APPEND PULP_SDK_TARGETS pulp-vellum-scripted)
@@ -268,6 +295,7 @@ endif()
 # are not in this tree to export (PulpVellumUiInTree.cmake).
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     pulp_vellum_in_tree_drop_ui_targets(PULP_SDK_TARGETS)
+    pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS)
 endif()
 
 foreach(_sdk_target IN LISTS PULP_SDK_TARGETS)
@@ -961,6 +989,14 @@ write_basic_package_version_file(
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
+
+# Whether PulpConfig verifies the installed Three.js runtime and its AUv3 build
+# assets. A Vellum-mode SDK ships no web-compat shim (a core/view script), and
+# nothing it builds consumes the runtime, so it does not advertise one.
+set(PULP_SDK_HAS_THREEJS_RUNTIME "${PULP_HAS_THREEJS}")
+if(PULP_SDK_UI_FROM_VELLUM)
+    set(PULP_SDK_HAS_THREEJS_RUNTIME FALSE)
+endif()
 
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpConfig.cmake.in"
