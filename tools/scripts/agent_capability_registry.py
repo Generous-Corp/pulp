@@ -47,6 +47,7 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/audio/voice_runtime_facade.hpp": "Pulp::audio",
     "pulp/audio/wavetable_authoring.hpp": "Pulp::audio",
     "pulp/midi/arpeggiator.hpp": "Pulp::midi",
+    "pulp/midi/held_pitch_transpose.hpp": "Pulp::midi",
     "pulp/midi/parameter_write.hpp": "Pulp::midi",
     "pulp/midi/ump_sysex7_reassembler.hpp": "Pulp::midi",
     "pulp/midi/raw_midi_parser.hpp": "Pulp::midi",

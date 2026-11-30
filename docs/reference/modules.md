@@ -989,12 +989,13 @@ send_sysex(inquiry);  // Send over MIDI port
 | Messages | via CHOC | `ShortMessage::noteOn(0, 60, 100)` |
 | Raw SysEx dumps | `sysex_dump.hpp` | Validate strict binary dumps under file, frame and count limits, then visit borrowed frame bytes and zero-based source offsets |
 | Parameter writes | `parameter_write.hpp` | Encode a checked MIDI 1.0 RPN or NRPN write as three or four ordered Control Change messages, with exact 7-bit or 14-bit data |
+| Held-note transpose | `held_pitch_transpose.hpp` | Change the shift for new MIDI 1.0 notes while releasing each held note at the pitch it sounded |
 | Tuning | `tuning.hpp`, `mts_esp_tuning.hpp`, `scala_tuning.hpp` | Provider-neutral note-to-frequency API with 12-TET default, optional MTS-ESP session/SysEx provider, and optional Scala SCL/KBM local-file provider |
 | UMP | `ump.hpp` | MIDI 2.0 Universal MIDI Packets, MPE zones |
 | MPE | `mpe_voice_tracker.hpp`, `mpe_buffer.hpp`, `mpe_synth_voice.hpp` | Per-note pitch bend / pressure / timbre tracking, opt-in sidecar buffer, and voice/allocator helpers. See [docs/guides/mpe.md](../guides/mpe.md) |
 | Utility kernels | `utility_kernels.hpp` umbrella; `routing_utility_kernels.hpp`, `note_utility_kernels.hpp`, `controller_utility_kernels.hpp` | Fixed-capacity channel routing, note-range filtering, keyboard splitting, balanced note-length shaping, low/high/last monophonic priority with legato/glide state, CC mapping/smoothing, and scale-aware MPE bend/glide |
 
-Every utility kernel publishes a `MidiUtilityContract` describing maximum event
+The kernels in `utility_kernels.hpp` publish a `MidiUtilityContract` describing maximum event
 amplification, fixed state capacity, overflow behavior, same-sample ordering,
 and transport requirements. Stateful note kernels retain release debt when an
 output buffer fills: stop, seek, loop, reset, and spec replacement call
@@ -1016,6 +1017,17 @@ packets. Note-addressed expression (poly pressure plus MIDI 2 per-note
 controllers, bend, and management) follows the addressed note through a range
 or split. A split duplicates channel-wide voice messages onto both configured
 output channels. Other UMP message types and SysEx retain their exact payloads.
+
+`HeldPitchTranspose` appends to the caller's MIDI 1.0 output and keeps a
+bounded record of each attack. Reserve and limit the output buffer before
+realtime processing. Shift changes apply to subsequent attacks. Releases
+keep their original status and velocity and use the stored pitch. If the
+output fills, call `process()` on the next block to retry owned releases at
+offset zero. Choose clamp or drop for keys shifted outside 0–127. The caller
+handles SysEx and UMP sidecars. All Sound Off and All Notes Off end ownership
+for their channel. If refused, they retry before individual releases and
+new attacks. Call `queue_releases()` on an in-place host reset and `reset()`
+after downstream silence or teardown.
 
 `audio/midi_voice_modulation_adapter.hpp` projects a caller-selected voice slot's
 note/MPE state into the existing `VoiceModulationBuffer`. Voice ownership stays

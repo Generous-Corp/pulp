@@ -1,0 +1,11 @@
+{
+  "domain": "midi",
+  "source": "core/midi/include/pulp/midi/held_pitch_transpose.hpp",
+  "fingerprint": "sha256:f6e9e45121fc432c84ad26490c54c6b8d4b74d3ec7c479ba1bef390670277435",
+  "include": "pulp/midi/held_pitch_transpose.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "midi.held-pitch-transpose"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}
