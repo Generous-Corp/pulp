@@ -34,6 +34,20 @@ exact bytes. Keep the original bytes alive and unchanged while using the view.
 
 ## Save a dump from CoreMIDI input
 
+The inspector also provides a bounded one-message capture on platforms whose
+installed MIDI backend delivers SysEx callbacks:
+
+```sh
+build/sysex-inspector/pulp-sysex-inspect --capture <input-port-id> backup.syx 30000
+```
+
+The command selects the exact online input ID, waits for one complete message,
+and publishes `backup.syx` only after framing validation. The timeout defaults
+to 30 seconds and is capped at one hour. A timeout, disconnect, queue/frame
+overflow, malformed payload, or an existing destination leaves no replacement
+file. Publication uses the same owner-only directory and no-replace checks as
+frame extraction.
+
 On macOS, register `MidiInput::set_sysex_callback` before opening the selected
 CoreMIDI input by port ID. Each completed SysEx7 message from that input arrives
 as a payload without `F0` or `F7`. Its timestamp is the completion packet's

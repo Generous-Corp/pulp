@@ -1,3 +1,4 @@
+#include <pulp/midi/device.hpp>
 #include <pulp/midi/sysex_dump.hpp>
 
 #include <algorithm>
@@ -18,6 +19,10 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <condition_variable>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -499,6 +504,101 @@ int extract(const char* input_path, std::size_t ordinal, const char* destination
     return write_frame(destination, selected);
 }
 
+struct CaptureState {
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::vector<std::uint8_t> frame;
+    bool overflow = false;
+    bool received = false;
+};
+
+int capture(const char* port_id, const char* destination, std::chrono::milliseconds timeout) {
+    auto system = pulp::midi::create_midi_system();
+    if (!system) {
+        std::cerr << "no MIDI system on this platform\n";
+        return 1;
+    }
+    const auto ports = system->enumerate_inputs();
+    const auto it = std::find_if(ports.begin(), ports.end(), [&](const auto& port) {
+        return port.id == port_id && port.online;
+    });
+    if (it == ports.end()) {
+        std::cerr << "input port is not an online source: " << port_id << '\n';
+        return 1;
+    }
+
+    const auto state = std::make_shared<CaptureState>();
+    state->frame.reserve(kLimits.max_frame_bytes);
+    auto input = system->create_input();
+    if (!input) {
+        std::cerr << "MIDI input is unavailable\n";
+        return 1;
+    }
+    input->set_sysex_callback([state](const std::vector<std::uint8_t>& payload, double) {
+        std::lock_guard lock(state->mutex);
+        if (state->received || state->overflow)
+            return;
+        if (payload.size() > kLimits.max_frame_bytes - 2) {
+            state->overflow = true;
+        } else {
+            state->frame.push_back(0xF0);
+            state->frame.insert(state->frame.end(), payload.begin(), payload.end());
+            state->frame.push_back(0xF7);
+            state->received = true;
+        }
+        state->ready.notify_one();
+    });
+    if (!input->open(port_id, {})) {
+        std::cerr << "could not open input port\n";
+        return 1;
+    }
+
+    std::unique_lock lock(state->mutex);
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    bool signaled = false;
+    bool disconnected = false;
+    while (!state->received && !state->overflow) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            break;
+        const auto interval = std::min(std::chrono::milliseconds(100),
+                                       std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
+        state->ready.wait_for(lock, interval);
+        if (!input->is_open() && !state->received && !state->overflow) {
+            disconnected = true;
+            break;
+        }
+    }
+    signaled = state->received || state->overflow;
+    const bool received = state->received;
+    const bool overflow = state->overflow;
+    const auto captured_frame = state->frame;
+    lock.unlock();
+    input->close();
+    if (disconnected) {
+        std::cerr << "input port disconnected before one complete SysEx message\n";
+        return 1;
+    }
+    if (!signaled) {
+        std::cerr << "timed out waiting for one complete SysEx message\n";
+        return 1;
+    }
+    if (overflow) {
+        std::cerr << "received SysEx message exceeds the frame limit\n";
+        return 1;
+    }
+    if (!received) {
+        std::cerr << "capture ended without a complete SysEx message\n";
+        return 1;
+    }
+    const auto parsed = SysexDumpView::parse(captured_frame);
+    if (!parsed) {
+        std::cerr << "received malformed SysEx frame\n";
+        return 1;
+    }
+    return write_frame(destination, captured_frame);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -530,12 +630,28 @@ int main(int argc, char** argv) {
             std::cerr << "frame must be a positive decimal number\n";
             return 2;
         }
+        if ((argc == 4 || argc == 5) && command == "--capture") {
+            std::chrono::milliseconds timeout(30000);
+            if (argc == 5) {
+                const std::string_view argument(argv[4]);
+                long long value = 0;
+                const auto end = argument.data() + argument.size();
+                const auto result = std::from_chars(argument.data(), end, value);
+                if (result.ec != std::errc{} || result.ptr != end || value <= 0 || value > 3600000) {
+                    std::cerr << "capture timeout must be 1..3600000 milliseconds\n";
+                    return 2;
+                }
+                timeout = std::chrono::milliseconds(value);
+            }
+            return capture(argv[2], argv[3], timeout);
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }
     std::cerr << "usage: pulp-sysex-inspect <dump.syx>\n"
                  "       pulp-sysex-inspect --compare <left.syx> <right.syx>\n"
-                 "       pulp-sysex-inspect --extract <dump.syx> <frame> <output.syx>\n";
+                 "       pulp-sysex-inspect --extract <dump.syx> <frame> <output.syx>\n"
+                 "       pulp-sysex-inspect --capture <input-id> <output.syx> [timeout-ms]\n";
     return 2;
 }
