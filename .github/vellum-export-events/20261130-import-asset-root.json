@@ -5,7 +5,8 @@
   "created_at": "2026-11-30T12:14:54Z",
   "receipt_export_id": "20261107-f0ac0a4ff392",
   "paths": [
-    "core/view/include/pulp/view/design_ir.hpp"
+    "core/view/include/pulp/view/design_ir.hpp",
+    "core/view/src/design_import.cpp"
   ],
   "vellum_inherits": false,
   "rationale": "Pulp-only edit: pulp import-design gains --asset-root, carried as DesignIrAssetOptions::extra_asset_roots, which the asset collector honours alongside the design folder after resolving symlinks. The Vellum framework transfer is in effect, so Vellum takes any equivalent as its own change in framework/."
