@@ -226,6 +226,11 @@ endif()
 pulp_add_test_suite(pulp-test-midi GROUP pulp-test-group-cap-midi
     LIBRARIES pulp::midi)
 
+# Standalone clock follower suite owns the allocation probe global operators.
+pulp_add_test_suite(pulp-test-midi-clock
+    SOURCES test_midi_clock_chaser.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::midi)
+
 pulp_add_test_suite(pulp-test-midi-file GROUP pulp-test-group-cap-midi
     LIBRARIES pulp::midi)
 

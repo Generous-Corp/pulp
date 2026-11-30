@@ -619,6 +619,7 @@
       "pulp/midi/block_ops.hpp",
       "pulp/midi/buffer.hpp",
       "pulp/midi/chord_memory.hpp",
+      "pulp/midi/clock_chaser.hpp",
       "pulp/midi/controller_utility_kernels.hpp",
       "pulp/midi/detail/arpeggiator_math.hpp",
       "pulp/midi/detail/note_schedule.hpp",
@@ -1729,6 +1730,7 @@
       "pulp/inspect/test_input.hpp",
       "pulp/inspect/trace_inspector.hpp",
       "pulp/inspect/tweak_store.hpp",
+      "pulp/inspect/ui_spelling.hpp",
       "pulp/inspect/value_channel_telemetry_broker.hpp"
     ],
     "integrations/legacy-platform-hosts/linux/include": [

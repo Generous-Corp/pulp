@@ -23,9 +23,8 @@ namespace pulp::import_design {
 /// `input_file` anchors relative `local_path` manifest entries (the envelope's
 /// parent directory); empty input or an empty asset manifest reduces the pass
 /// to the knob-hoist step alone. A manifest path is used only when it lies
-/// inside one of `source_roots` once symlinks are resolved, and a relative one
-/// must also stay inside the envelope's directory; any other path is left
-/// unresolved with a warning. `use_silver_knobs` keeps the native vector
+/// inside one of `source_roots` once symlinks are resolved; any other path is
+/// left unresolved with a warning. `use_silver_knobs` keeps the native vector
 /// knob (the sprite hoist only runs when it is false); `skin_faders` /
 /// `skin_meters` gate the PNG-sampled skin derivation per widget kind.
 void resolve_sprite_skins(pulp::view::DesignIR& ir, const std::string& input_file,
@@ -49,7 +48,8 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir, const std::string& input_fil
 /// A design names the files it wants copied, so a crafted one could name any
 /// file on the host. An absolute source is copied only when, once symlinks
 /// are resolved, it lies inside one of `source_roots` (the design's own
-/// directory, the host's asset cache, a capture workspace). When the manifest
+/// directory, the host's asset cache, a capture workspace, and any directory
+/// the user allowed with `--asset-root`). When the manifest
 /// declares a SHA-256 (`<hex>` or `sha256:<hex>`), the source bytes must match
 /// it. Anything else fails localization with an error naming the asset.
 /// Where an export may copy asset bytes from: the design's own directory
