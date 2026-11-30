@@ -147,7 +147,6 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("test/test_accessibility_tree.cpp", "linux", "include"): (1, _REASON_TEST),
     ("test/test_drag_drop.cpp", "linux", "include"): (1, _REASON_TEST),
     ("test/test_plugin_frame_renderer.cpp", "win", "include"): (1, _REASON_TEST),
-    ("test/cmake/test_sdk_provenance_contract.cmake", "linux", "path"): (1, _REASON_SHAPE),
     ("test/cmake/view_host_tests.cmake", "tests", "path"): (8, _REASON_TEST),
     ("test/test_view_pool.cpp", "win", "include"): (1, _REASON_TEST),
     ("tools/cmake/PulpAndroid.cmake", "android", "path"): (6, _REASON_HOST),
