@@ -2475,11 +2475,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: --detect-only requires --file <path> or --directory <path>\n";
             return 1;
         }
-        if (!fs::exists(scan_path)) {
+        std::error_code scan_ec;
+        if (!fs::exists(scan_path, scan_ec) || scan_ec) {
             std::cerr << "Error: path does not exist: " << scan_path << "\n";
             return 1;
         }
-        if (!report_new_format && fs::is_regular_file(scan_path)) {
+        if (!report_new_format && fs::is_regular_file(scan_path, scan_ec)) {
             const auto explicit_browser = browser_path.empty()
                 ? std::optional<fs::path>{}
                 : std::optional<fs::path>{browser_path};
@@ -2495,15 +2496,15 @@ int main(int argc, char* argv[]) {
         if (!compat_override.empty()) {
             compat_path = compat_override;
         } else {
-            fs::path start = fs::is_directory(scan_path)
-                ? fs::path(scan_path)
-                : fs::path(scan_path).parent_path();
+            fs::path start = fs::is_directory(scan_path, scan_ec)
+                                 ? fs::path(scan_path)
+                                 : fs::path(scan_path).parent_path();
             if (start.empty()) start = fs::current_path();
             compat_path = det::find_compat_json(start);
             if (compat_path.empty())
                 compat_path = det::find_compat_json(fs::current_path());
         }
-        if (compat_path.empty() || !fs::exists(compat_path)) {
+        if (compat_path.empty() || !fs::exists(compat_path, scan_ec) || scan_ec) {
             std::cerr << "Error: compat.json not found"
                          " (pass --compat <path> or run from a Pulp checkout)\n";
             return 1;

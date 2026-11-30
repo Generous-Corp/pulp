@@ -1104,7 +1104,7 @@ TEST_CASE("snapshot_input prefers code html over sorted html fallbacks",
     fs::remove_all(dir);
 }
 
-TEST_CASE("new-format reports keep empty additions when no baseline tokens exist",
+TEST_CASE("new-format reports list new tokens even when the format has no token clause",
           "[cli][import-detect]") {
     det::ImportsManifest manifest;
     det::SourceEntry source;
@@ -1130,12 +1130,204 @@ TEST_CASE("new-format reports keep empty additions when no baseline tokens exist
     CHECK(report.candidate_format_version == "2024.10+next");
     CHECK(report.based_on_source == "claude");
     CHECK(report.based_on_format_version == "2024.10");
-    CHECK(report.additions.empty());
+    // A Tailwind category the closest format does not fingerprint is still a
+    // new-format signal, so every token is listed.
+    CHECK(report.additions == std::vector<std::string>{"unexpected-a", "unexpected-b"});
 
     auto json = det::render_new_format_json(report);
-    CHECK(json.find("\"fingerprint-additions\": []") != std::string::npos);
-    CHECK(json.find("unexpected-a") == std::string::npos);
+    CHECK(json.find(
+              R"({"kind": "tailwind-config-token", "any-of": ["unexpected-a", "unexpected-b"]})") !=
+          std::string::npos);
 }
+
+TEST_CASE("new-format reports draft nothing without a closest match", "[cli][import-detect]") {
+    det::ImportsManifest manifest;
+    det::SourceEntry source;
+    source.source = "claude";
+    det::FormatEntry fmt;
+    fmt.format_version = "2024.10";
+    source.formats.push_back(fmt);
+    manifest.sources.push_back(source);
+
+    det::InputSnapshot snap;
+    snap.tailwind_tokens = {"unexpected-a"};
+
+    auto report = det::build_new_format_report(manifest, snap, det::DetectionResult{});
+    CHECK(report.candidate_source.empty());
+    CHECK(report.candidate_format_version.empty());
+    CHECK(report.additions.empty());
+}
+
+TEST_CASE("parse_compat_json reads the manifest as one whole document", "[cli][import-detect]") {
+    const std::string good =
+        R"({"imports": {"s": {"parser-version": "1", "detected-formats": []}}})";
+    REQUIRE(det::parse_compat_json(good).has_value());
+    REQUIRE(det::parse_compat_json("  \n" + good + "\n ").has_value());
+
+    // A valid prefix followed by anything else is not the manifest.
+    CHECK_FALSE(det::parse_compat_json(good + " trailing").has_value());
+    CHECK_FALSE(det::parse_compat_json(good + good).has_value());
+    CHECK_FALSE(det::parse_compat_json(good + ",").has_value());
+    // Unterminated or malformed structure is rejected, not read as its prefix.
+    CHECK_FALSE(det::parse_compat_json(R"({"imports": {"s": {"parser-version": "1)").has_value());
+    CHECK_FALSE(det::parse_compat_json(R"({"imports": {"s": {}})").has_value());
+    CHECK_FALSE(det::parse_compat_json(R"({"imports": {"s": {} "t": {}}})").has_value());
+    CHECK_FALSE(det::parse_compat_json(R"({"imports": {"s": {}},})").has_value());
+    CHECK_FALSE(det::parse_compat_json(R"({"imports": {"s": "bad \q escape"}})").has_value());
+}
+
+TEST_CASE("json-key-equals needs a whole JSON document", "[cli][import-detect]") {
+    det::FingerprintClause c;
+    c.kind = det::FingerprintClause::Kind::json_key_equals;
+    c.path = "meta.kind";
+    c.value = "plugin";
+
+    det::InputSnapshot snap;
+    snap.html_text = R"({"meta": {"kind": "plugin"}})";
+    CHECK(det::match_clause(c, snap));
+
+    snap.html_text = R"({"meta": {"kind": "plugin"}} extra)";
+    CHECK_FALSE(det::match_clause(c, snap));
+    snap.html_text = R"({"meta": {"kind": "plugin"})";
+    CHECK_FALSE(det::match_clause(c, snap));
+}
+
+TEST_CASE("directory-files never matches a single file", "[cli][import-detect]") {
+    ScratchDir scratch("directory-files-single");
+    write_text(scratch.path / "code.html", "<html></html>");
+
+    det::FingerprintClause c;
+    c.kind = det::FingerprintClause::Kind::directory_files;
+    c.files = {"code.html"};
+
+    auto file = det::snapshot_input(scratch.path / "code.html");
+    REQUIRE_FALSE(file.is_directory);
+    CHECK_FALSE(det::match_clause(c, file));
+    CHECK(det::match_clause(c, det::snapshot_input(scratch.path)));
+}
+
+TEST_CASE("directory-files requires regular files, not subdirectories", "[cli][import-detect]") {
+    ScratchDir dirs("directory-files-subdirs");
+    fs::create_directories(dirs.path / "code.html");
+    fs::create_directories(dirs.path / "screen.png");
+    det::FingerprintClause c;
+    c.kind = det::FingerprintClause::Kind::directory_files;
+    c.files = {"code.html", "screen.png"};
+    auto dirs_only = det::snapshot_input(dirs.path);
+    REQUIRE(dirs_only.is_directory);
+    CHECK(dirs_only.directory_basenames.empty());
+    CHECK(dirs_only.html_text.empty());
+    CHECK_FALSE(det::match_clause(c, dirs_only));
+
+    // Real files with the same names do match.
+    ScratchDir files("directory-files-files");
+    write_text(files.path / "code.html", "<html></html>");
+    write_text(files.path / "screen.png", "png");
+    CHECK(det::match_clause(c, det::snapshot_input(files.path)));
+}
+
+TEST_CASE("frontmatter-fence honors its value", "[cli][import-detect]") {
+    det::InputSnapshot snap;
+    snap.has_frontmatter_fence = true;
+
+    det::FingerprintClause c;
+    c.kind = det::FingerprintClause::Kind::frontmatter_fence;
+    CHECK(det::match_clause(c, snap));
+    c.value = "---";
+    CHECK(det::match_clause(c, snap));
+    c.value = "+++";
+    CHECK_FALSE(det::match_clause(c, snap));
+}
+
+TEST_CASE("detect prefers confidence over raw match count", "[cli][import-detect]") {
+    det::ImportsManifest manifest;
+    det::SourceEntry source;
+    source.source = "ratio";
+    source.parser_version = "1.0";
+
+    det::FingerprintClause hit;
+    hit.kind = det::FingerprintClause::Kind::html_script_type;
+    hit.raw_kind = "html-script-type";
+    hit.value = "module";
+    det::FingerprintClause miss = hit;
+    miss.value = "missing";
+
+    det::FormatEntry broad;
+    broad.format_version = "broad";
+    broad.parser_version = source.parser_version;
+    broad.fingerprint = {hit, hit, miss, miss, miss, miss, miss, miss, miss, miss};
+
+    det::FormatEntry exact;
+    exact.format_version = "exact";
+    exact.parser_version = source.parser_version;
+    exact.fingerprint = {hit};
+
+    source.formats = {broad, exact};
+    manifest.sources.push_back(source);
+
+    det::InputSnapshot snap;
+    snap.script_types = {"module"};
+    auto result = det::detect(manifest, snap);
+    CHECK(result.format_version == "exact");
+    CHECK(result.matched_clauses == 1);
+    CHECK(result.total_clauses == 1);
+    CHECK(result.confidence_pct == 100);
+}
+
+TEST_CASE("snapshot_input detects a DESIGN.md-only directory export", "[cli][import-detect]") {
+    ScratchDir scratch("designmd-directory-only");
+    write_text(scratch.path / "DESIGN.md", "---\n"
+                                           "name: Directory export\n"
+                                           "colors:\n"
+                                           "  primary: '#fff'\n"
+                                           "---\n"
+                                           "# Design\n");
+
+    auto snap = det::snapshot_input(scratch.path);
+    REQUIRE(snap.is_directory);
+    CHECK(snap.filename == "DESIGN.md");
+    CHECK(snap.has_frontmatter_fence);
+    CHECK(std::find(snap.frontmatter_keys.begin(), snap.frontmatter_keys.end(), "name") !=
+          snap.frontmatter_keys.end());
+
+    auto manifest = det::parse_compat_json(slurp(locate_compat_json()));
+    REQUIRE(manifest.has_value());
+    auto result = det::detect(*manifest, snap);
+    CHECK(result.source == "designmd");
+    CHECK(result.confidence_pct == 100);
+}
+
+#if !defined(_WIN32)
+TEST_CASE("detection tolerates paths it cannot inspect", "[cli][import-detect]") {
+    ScratchDir scratch("inaccessible");
+    write_text(scratch.path / "compat.json", "{}");
+    const auto locked = scratch.path / "locked";
+    fs::create_directories(locked);
+    write_text(locked / "inner" / "x.html", "<html></html>");
+    std::error_code ec;
+    fs::permissions(locked, fs::perms::none, ec);
+    REQUIRE_FALSE(ec);
+    // Permission bits do not bind a privileged user, so confirm the
+    // directory is genuinely unreadable before asserting anything.
+    std::error_code probe;
+    (void)fs::exists(locked / "inner", probe);
+    if (!probe) {
+        fs::permissions(locked, fs::perms::owner_all, ec);
+        SKIP("permission bits do not restrict this user");
+    }
+
+    // Neither lookup may throw on a path the process cannot stat.
+    fs::path found;
+    CHECK_NOTHROW(found = det::find_compat_json(locked / "inner"));
+    CHECK(found == scratch.path / "compat.json");
+    det::InputSnapshot snap;
+    CHECK_NOTHROW(snap = det::snapshot_input(locked / "inner" / "x.html"));
+    CHECK_FALSE(snap.is_directory);
+    CHECK(snap.html_text.empty());
+
+    fs::permissions(locked, fs::perms::owner_all, ec);
+}
+#endif
 
 TEST_CASE("detect picks the highest-confidence format", "[cli][import-detect][issue-1031]") {
     auto compat = locate_compat_json();
