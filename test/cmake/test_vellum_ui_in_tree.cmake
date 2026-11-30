@@ -547,22 +547,25 @@ elseif(SCENARIO STREQUAL "test-guards")
         endif()
     endforeach()
     set(_mode_guard "NOT PULP_UI_FROM_VELLUM_IN_TREE")
+    # Blocks the mode retires by name (PulpVellumUiInTreeTests.cmake) sit
+    # inside if(... NOT _pulp_retired) after pulp_test(s)_retired_in_vellum_mode.
+    set(_retire_guard "NOT _pulp_retired")
     # file | registration that needs pulp-render or the probes | guard that must enclose it
     set(_probe_guard "_pulp_gpu_probe_native")
     set(_cases
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-skia-surface-readback-macos |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-surface-swapchain-macos |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-plugin-view-resize-macos |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-skia-surface |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-text-raster-policy |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-headless-surface |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|pulp_add_test_suite\\(pulp-test-gpu-capabilities |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-pass |${_mode_guard}"
-        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-runtime-effect-names-gpu |${_mode_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-skia-surface-readback-macos |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-surface-swapchain-macos |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-plugin-view-resize-macos |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-skia-surface |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-text-raster-policy |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-headless-surface |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|pulp_add_test_suite\\(pulp-test-gpu-capabilities |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-gpu-pass |${_retire_guard}"
+        "test/cmake/render_gpu_surface_tests.cmake|add_executable\\(pulp-test-runtime-effect-names-gpu |${_retire_guard}"
         "test/cmake/render_gpu_surface_tests.cmake|target_link_libraries\\(pulp-test-native-metal-audio-comparator PRIVATE pulp::render|${_mode_guard}"
-        "test/cmake/render_gpu_tests.cmake|include.*renderer3d_core_tests|${_mode_guard}"
-        "test/cmake/render_gpu_tests.cmake|include.*renderer3d_probe_tests|${_mode_guard}"
-        "test/cmake/gpu_health_tests.cmake|add_test\\(NAME gpu-dpr-calibration-failure-proof|${_mode_guard}"
+        "test/cmake/render_gpu_tests.cmake|include.*renderer3d_core_tests|${_retire_guard}"
+        "test/cmake/render_gpu_tests.cmake|include.*renderer3d_probe_tests|${_retire_guard}"
+        "test/cmake/gpu_health_tests.cmake|add_test\\(NAME gpu-dpr-calibration-failure-proof|${_retire_guard}"
         "tools/cli/gpu_health/CMakeLists.txt|add_library\\(pulp-tool-gpu-health-probes|${_mode_guard}"
         "tools/cli/gpu_health/CMakeLists.txt|add_executable\\(pulp-test-gpu-health-provider|${_mode_guard}"
         "tools/cli/gpu_probe/CMakeLists.txt|add_library\\(pulp-tool-gpu-probe-recipes|${_probe_guard}"
@@ -607,9 +610,9 @@ elseif(SCENARIO STREQUAL "test-guards")
         file(READ "${PULP_SOURCE_DIR}/${_file}" _text)
         # _unguarded lists matching lines with no enclosing mode guard, so a kept
         # registration must be listed.
-        _unguarded("${_text}" "${_line_pattern}" "${_mode_guard}" _free)
+        _unguarded("${_text}" "${_line_pattern}" "NOT (PULP_UI_FROM_VELLUM_IN_TREE|_pulp_retired)" _free)
         if(NOT _free)
-            message(FATAL_ERROR "test-guards: ${_file}: '${_line_pattern}' is missing or inside '${_mode_guard}'")
+            message(FATAL_ERROR "test-guards: ${_file}: '${_line_pattern}' is missing or inside a mode or retire guard")
         endif()
         _unguarded("if(${_mode_guard})\n${_text}\nendif()" "${_line_pattern}" "${_mode_guard}" _wrapped)
         if(_wrapped)
@@ -618,6 +621,113 @@ elseif(SCENARIO STREQUAL "test-guards")
     endforeach()
     list(LENGTH _kept _kept_count)
     message(STATUS "test-guards: ${_count} registrations guarded and ${_kept_count} kept, each check fails without its guard")
+
+elseif(SCENARIO STREQUAL "retired-tests")
+    # The tests the mode retires by name (PulpVellumUiInTreeTests.cmake), driven
+    # through the real pulp_add_test_suite, pulp_add_test_group and retire
+    # helpers in small fixture projects: a listed test is skipped and reported,
+    # an unlisted one is registered, the mode off registers everything, and a
+    # stale entry, a group with no member left, a half-retired block and an
+    # unknown reason each fail the configure.
+    find_program(_ninja ninja)
+    set(_generator)
+    if(_ninja)
+        set(_generator -G Ninja)
+    endif()
+    function(_retired_fixture name mode body out_rc out_text)
+        set(_dir "${FIXTURE_DIR}/retired-${name}")
+        file(REMOVE_RECURSE "${_dir}")
+        file(MAKE_DIRECTORY "${_dir}/src")
+        file(WRITE "${_dir}/src/a.cpp" "int main() { return 0; }\n")
+        file(WRITE "${_dir}/src/CMakeLists.txt"
+            "cmake_minimum_required(VERSION 3.24)\n"
+            "project(retired_fixture LANGUAGES CXX)\n"
+            "set(PULP_UI_FROM_VELLUM_IN_TREE ${mode})\n"
+            "set(PULP_TEST_PCH OFF)\n"
+            "add_library(Catch2::Catch2WithMain INTERFACE IMPORTED)\n"
+            "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpCatch.cmake\")\n"
+            "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpTestSuite.cmake\")\n"
+            "if(PULP_UI_FROM_VELLUM_IN_TREE)\n"
+            "  include(\"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake\")\n"
+            "  cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL _pulp_vellum_in_tree_check_retired_tests)\n"
+            "endif()\n"
+            "${body}")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_dir}/src" -B "${_dir}/build" ${_generator}
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        set(${out_rc} "${_rc}" PARENT_SCOPE)
+        set(${out_text} "${_out}${_err}" PARENT_SCOPE)
+    endfunction()
+
+    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\")\n")
+    set(_body_ok "${_list_ok}"
+        "pulp_add_test_suite(gone-suite SOURCES a.cpp)\n"
+        "pulp_add_test_group(gone-group)\n"
+        "pulp_add_test_suite(gone-member GROUP gone-group SOURCES a.cpp)\n"
+        "pulp_add_test_suite(kept-suite SOURCES a.cpp)\n"
+        "pulp_add_test_group(kept-group)\n"
+        "pulp_add_test_suite(kept-member GROUP kept-group SOURCES a.cpp)\n"
+        "pulp_test_retired_in_vellum_mode(gone-raw _r)\n"
+        "message(STATUS \"fixture: gone-raw retired=\${_r}\")\n"
+        "pulp_test_retired_in_vellum_mode(kept-raw _r)\n"
+        "message(STATUS \"fixture: kept-raw retired=\${_r}\")\n"
+        "add_executable(gone-catch a.cpp)\n"
+        "catch_discover_tests(gone-catch)\n"
+        "pulp_tests_retired_in_vellum_mode(_r block-a block-b)\n"
+        "message(STATUS \"fixture: block retired=\${_r}\")\n"
+        "foreach(_t IN ITEMS gone-suite gone-group kept-suite kept-group)\n"
+        "  if(TARGET \${_t})\n    message(STATUS \"fixture: target \${_t}\")\n  endif()\n"
+        "endforeach()\n"
+        "cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL get_target_property _x gone-catch EXCLUDE_FROM_ALL)\n"
+        "cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL message STATUS \"fixture: gone-catch excluded=\${_x}\")\n")
+    string(JOIN "" _body_ok ${_body_ok})
+
+    _retired_fixture(on ON "${_body_ok}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: the listed fixture did not configure:\n${_text}")
+    endif()
+    foreach(_name IN ITEMS gone-suite gone-group gone-raw gone-catch block-a block-b)
+        _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): retired test ${_name}: " "the report for ${_name}")
+    endforeach()
+    _expect("${_text}" "retired test gone-raw: tests Pulp's design importer" "the design-import reason text")
+    _expect("${_text}" "fixture: gone-raw retired=TRUE" "a listed raw registration retired")
+    _expect("${_text}" "fixture: kept-raw retired=FALSE" "an unlisted raw registration kept")
+    _expect("${_text}" "fixture: block retired=TRUE" "a fully listed block retired")
+    _expect("${_text}" "fixture: target kept-suite" "the unlisted suite registered")
+    _expect("${_text}" "fixture: target kept-group" "the unlisted group created")
+    _reject("${_text}" "fixture: target gone-suite" "a target for the retired suite")
+    _reject("${_text}" "fixture: target gone-group" "a target for the retired group")
+    _reject("${_text}" "retired test kept-" "a report for an unlisted test")
+    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 7 tests retired from this mode" "the retired count")
+
+    # The mode off: the same list changes nothing.
+    _retired_fixture(off OFF "${_body_ok}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: the mode-off fixture did not configure:\n${_text}")
+    endif()
+    _reject("${_text}" "Pulp UI from Vellum" "a mode report with the mode off")
+    _expect("${_text}" "fixture: gone-raw retired=FALSE" "nothing retired with the mode off")
+    _expect("${_text}" "fixture: block retired=FALSE" "no block retired with the mode off")
+    _expect("${_text}" "fixture: target gone-suite" "every suite registered with the mode off")
+    _expect("${_text}" "fixture: target gone-group" "every group created with the mode off")
+
+    # Each refusal, with the mode on.
+    set(_refusals
+        "stale|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"ghost|pulp-ui\")\n|stale: ghost"
+        "empty-group|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"only-member|pulp-ui\")\npulp_add_test_group(left-empty)\npulp_add_test_suite(only-member GROUP left-empty SOURCES a.cpp)\n|retire the group too: left-empty"
+        "half-block|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"half-a|pulp-ui\")\npulp_tests_retired_in_vellum_mode(_r half-a half-b)\n|half-b are not retired, but the rest of their block is"
+        "unknown-reason|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"odd|no-such-reason\")\npulp_test_retired_in_vellum_mode(odd _r)\n|names the unknown reason 'no-such-reason'")
+    foreach(_case IN LISTS _refusals)
+        string(REGEX MATCH "^([^|]+)\\|(.*)\\|([^|]+)$" _m "${_case}")
+        set(_name "${CMAKE_MATCH_1}")
+        set(_body "${CMAKE_MATCH_2}")
+        string(REPLACE " " "[ \n]+" _pattern "${CMAKE_MATCH_3}")
+        _retired_fixture(${_name} ON "${_body}" _rc _text)
+        if(_rc EQUAL 0)
+            message(FATAL_ERROR "retired-tests: ${_name} configured; it must be refused:\n${_text}")
+        endif()
+        _expect("${_text}" "${_pattern}" "the ${_name} refusal")
+    endforeach()
+    message(STATUS "retired-tests: listed tests retired and reported, unlisted kept, mode off inert, 4 refusals")
 
 elseif(SCENARIO STREQUAL "cli-force-load")
     # pulp-cli force-loads Pulp's own UI archives on macOS. With the mode off it

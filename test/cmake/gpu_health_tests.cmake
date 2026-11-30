@@ -35,8 +35,10 @@ endif()
 
 # The product measurement producer is a tooling-only target on the same Apple
 # GPU guard that declares it, so resolve it through a generator expression
-# rather than if(TARGET): tools/cli/gpu_probe is configured after test/.
-if(APPLE AND NOT IOS AND NOT PULP_IOS AND PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE
+# rather than if(TARGET): tools/cli/gpu_probe is configured after test/. The
+# in-tree Vellum UI mode does not define the native probes, so it retires this.
+pulp_test_retired_in_vellum_mode(gpu-dpr-calibration-failure-proof _pulp_retired)
+if(APPLE AND NOT IOS AND NOT PULP_IOS AND PULP_ENABLE_GPU AND NOT _pulp_retired
         AND PROJECT_IS_TOP_LEVEL AND Python3_EXECUTABLE)
     add_test(NAME gpu-dpr-calibration-failure-proof
         COMMAND "${Python3_EXECUTABLE}"

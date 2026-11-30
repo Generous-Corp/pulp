@@ -63,7 +63,8 @@
     pulp_tests_retired_in_vellum_mode(_pulp_retired
         pulp-test-skia-surface-readback-macos pulp-test-gpu-surface-swapchain-macos
         pulp-test-plugin-view-resize-macos pulp-test-skia-surface
-        pulp-test-text-raster-policy pulp-test-headless-surface pulp-test-gpu-pass)
+        pulp-test-text-raster-policy pulp-test-headless-surface pulp-test-gpu-pass
+        pulp-test-gpu-capabilities)
     if(NOT _pulp_retired)
         # SkiaSurface readback size on a real CAMetalLayer swapchain.
         if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
