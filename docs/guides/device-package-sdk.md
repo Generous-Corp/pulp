@@ -12,3 +12,7 @@ for (const auto& parameter : package.value().parameters)
 ```
 
 An installed SDK exports `Pulp::device` and installs `share/pulp/device/pulp-device-package.schema.json`. The converter contract is deterministic JSON in this schema, with all source rights and importer identity recorded in `source`. Unknown fields, duplicate identifiers, unsupported mappings, invalid ranges, path traversal, executable declarations, and oversized documents are rejected.
+
+`load_package` reads regular files relative to the current working directory.
+It rejects absolute paths, `..` path components, and symbolic links it finds
+while checking the path before opening the file.

@@ -57,6 +57,5 @@ build/device-import/pulp-device-import -format pencil-csv \
 ```
 
 The SDK consumer receipt was `org.pulp.fixture.aurora cc7=27 nrpn=659 cc14=14`
-for both packages. The loader was compiled against the SDK's current
-`pulp::device` source. Its local compile probe needed the SDK's in-progress
-`max_frames`/`max_bytes` spelling correction, which belongs to that SDK branch.
+for both packages. The loader was compiled against the SDK's `pulp::device`
+source.

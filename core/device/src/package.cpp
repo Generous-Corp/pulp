@@ -3,8 +3,8 @@
 #include <choc/text/choc_JSON.h>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
-#include <iterator>
 #include <limits>
 #include <set>
 #include <string>
@@ -278,17 +278,23 @@ runtime::Result<DevicePackage, PackageError> parse_package(std::string_view json
         DevicePackage package;
         PackageError issue{};
         std::int64_t schema = 0;
-        if (!required_int(root, "schemaVersion", schema, issue, "/") || schema != 1)
-            return fail(issue.code, issue.path,
-                        schema == 0 ? issue.message : "schemaVersion must be 1");
+        if (!required_int(root, "schemaVersion", schema, issue, ""))
+            return fail(issue.code, issue.path, issue.message);
+        if (schema != 1)
+            return fail(PackageErrorCode::invalid_value, "/schemaVersion",
+                        "schemaVersion must be 1");
         package.schema_version = 1;
-        if (!required_string(root, "revision", package.revision, issue, "/") ||
-            !safe_id(package.revision))
-            return fail(issue.code, issue.path, "revision must be a safe identifier");
-        if (!required_string(root, "id", package.id, issue, "/") || !safe_id(package.id))
-            return fail(issue.code, issue.path, "id must be a safe identifier");
-        if (!required_string(root, "packageVersion", package.package_version, issue, "/") ||
-            !required_string(root, "minSdk", package.minimum_sdk, issue, "/"))
+        if (!required_string(root, "revision", package.revision, issue, ""))
+            return fail(issue.code, issue.path, issue.message);
+        if (!safe_id(package.revision))
+            return fail(PackageErrorCode::invalid_value, "/revision",
+                        "revision must be a safe identifier");
+        if (!required_string(root, "id", package.id, issue, ""))
+            return fail(issue.code, issue.path, issue.message);
+        if (!safe_id(package.id))
+            return fail(PackageErrorCode::invalid_value, "/id", "id must be a safe identifier");
+        if (!required_string(root, "packageVersion", package.package_version, issue, "") ||
+            !required_string(root, "minSdk", package.minimum_sdk, issue, ""))
             return fail(issue.code, issue.path, issue.message);
         auto model = root["model"];
         if (!model.isObject() || !has_only(model, {"manufacturer", "name"}, unknown))
@@ -364,18 +370,46 @@ runtime::Result<DevicePackage, PackageError> parse_package(std::string_view json
 
 runtime::Result<DevicePackage, PackageError> load_package(const std::filesystem::path& path,
                                                           const DevicePackageLimits& limits) {
-    if (path.empty() || path.is_absolute() ||
-        path.lexically_normal().string().find("..") != std::string::npos)
+    namespace fs = std::filesystem;
+    if (path.empty() || path.has_root_path() ||
+        std::find(path.begin(), path.end(), "..") != path.end())
         return fail(PackageErrorCode::unsafe_path, "/", "absolute and traversal paths are refused");
+
+    fs::path prefix;
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec))
+    for (const auto& component : path) {
+        prefix /= component;
+        const auto status = fs::symlink_status(prefix, ec);
+        if (ec)
+            return fail(PackageErrorCode::file_unreadable, "/", "package path is inaccessible");
+        if (fs::is_symlink(status))
+            return fail(PackageErrorCode::unsafe_path, "/",
+                        "symlinks in package paths are refused");
+    }
+    if (!fs::is_regular_file(path, ec))
         return fail(PackageErrorCode::file_unreadable, "/", "package path is not a regular file");
-    if (std::filesystem::file_size(path, ec) > limits.max_document_bytes)
-        return fail(PackageErrorCode::document_too_large, "/", "document exceeds parse budget");
+    const auto size = fs::file_size(path, ec);
+    if (ec)
+        return fail(PackageErrorCode::file_unreadable, "/", "package file size is unavailable");
+    if (size > limits.max_document_bytes)
+        return fail(PackageErrorCode::document_too_large, "/", "package file exceeds byte budget");
     std::ifstream stream(path, std::ios::binary);
     if (!stream)
         return fail(PackageErrorCode::file_unreadable, "/", "package file cannot be opened");
-    std::string text((std::istreambuf_iterator<char>(stream)), {});
+
+    std::string text;
+    text.reserve(static_cast<std::size_t>(size));
+    std::array<char, 4096> buffer;
+    while (stream) {
+        stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto count = static_cast<std::size_t>(stream.gcount());
+        if (count > limits.max_document_bytes - text.size())
+            return fail(PackageErrorCode::document_too_large, "/",
+                        "package file exceeds byte budget");
+        text.append(buffer.data(), count);
+    }
+    if (stream.bad() || !stream.eof())
+        return fail(PackageErrorCode::file_unreadable, "/", "package file cannot be read");
     return parse_package(text, limits);
 }
 
