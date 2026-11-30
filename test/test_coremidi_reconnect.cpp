@@ -38,17 +38,20 @@ struct VirtualSource {
             MIDIClientCreate(CFSTR("PulpReconnectTest"), nullptr, nullptr, &client) != noErr) {
             return false;
         }
-        if (MIDISourceCreate(client, CFSTR("Pulp Reconnect Source"), &source) != noErr) {
+        if (MIDISourceCreateWithProtocol(client, CFSTR("Pulp Reconnect Source"), kMIDIProtocol_1_0,
+                                         &source) != noErr) {
             return false;
         }
         return id == 0 || MIDIObjectSetIntegerProperty(source, kMIDIPropertyUniqueID, id) == noErr;
     }
 
-    void destroy() {
-        if (source) {
-            MIDIEndpointDispose(source);
+    OSStatus destroy() {
+        if (!source)
+            return noErr;
+        const auto status = MIDIEndpointDispose(source);
+        if (status == noErr)
             source = 0;
-        }
+        return status;
     }
 
     ~VirtualSource() {
@@ -76,8 +79,8 @@ void send_note(MIDIEndpointRef source) {
 void send_words(MIDIEndpointRef source, std::span<const UInt32> words) {
     MIDIEventList list;
     auto* packet = MIDIEventListInit(&list, kMIDIProtocol_1_0);
-    REQUIRE(MIDIEventListAdd(&list, sizeof(list), packet, 0,
-                             static_cast<UInt32>(words.size()), words.data()));
+    REQUIRE(MIDIEventListAdd(&list, sizeof(list), packet, 0, static_cast<UInt32>(words.size()),
+                             words.data()));
     REQUIRE(MIDIReceivedEventList(source, &list) == noErr);
 }
 
@@ -111,9 +114,8 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
     constexpr std::array<UInt32, 3> start{0x30167d01, 0x02030405, marker};
     constexpr std::array<UInt32, 3> end{0x30320607, 0, marker};
     constexpr std::array<UInt32, 3> empty{0x30000000, 0, marker};
-    constexpr std::array<UInt32, 3> foreign{0x30017e00, 0, marker};
-    constexpr std::array<unsigned char, 10> frame{
-        0xf0, 0x7d, 1, 2, 3, 4, 5, 6, 7, 0xf7};
+    constexpr std::array<UInt32, 2> foreign{0x30017e00, 0};
+    constexpr std::array<unsigned char, 10> frame{0xf0, 0x7d, 1, 2, 3, 4, 5, 6, 7, 0xf7};
     constexpr std::array<unsigned char, 2> empty_frame{0xf0, 0xf7};
 
     int markers = 0;
@@ -179,8 +181,8 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
             words[count * 2] = 0;
             remaining -= count * 6;
         }
-        const std::array<UInt32, 3> finish{
-            0x30300100 | (static_cast<UInt32>(remaining) << 16), 0, marker};
+        const std::array<UInt32, 3> finish{0x30300100 | (static_cast<UInt32>(remaining) << 16), 0,
+                                           marker};
         send_selected(finish);
     };
     constexpr auto limit = UmpSysex7Reassembler::default_maximum_payload_bytes;
@@ -193,7 +195,7 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
     CHECK(with_long_frame.back() == 0xf7);
 
     send_selected(start);
-    selected.destroy();
+    REQUIRE(selected.destroy() == noErr);
     REQUIRE_FALSE(capture->is_open());
     capture->close();
     CHECK(snapshot() == with_long_frame);
