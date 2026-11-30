@@ -88,9 +88,18 @@ if(NOT _pulp_retired)
         ${CMAKE_SOURCE_DIR}/inspect/src/state_inspector.cpp)
     target_include_directories(pulp-test-inspector-domain-helpers PRIVATE
         ${CMAKE_SOURCE_DIR}/inspect/include)
-    target_link_libraries(pulp-test-inspector-domain-helpers PRIVATE
-        pulp::audio pulp::canvas pulp::state pulp::runtime pulp::view-core
-        Catch2::Catch2WithMain)
+    # In the in-tree Vellum UI mode the inspector builds on Vellum's view mirror,
+    # spelled through PULP_INSPECT_VELLUM_SPELLING (inspect/CMakeLists.txt).
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        target_link_libraries(pulp-test-inspector-domain-helpers PRIVATE
+            pulp::audio pulp::state pulp::runtime pulp::view Catch2::Catch2WithMain)
+        target_compile_definitions(pulp-test-inspector-domain-helpers PRIVATE
+            PULP_INSPECT_VELLUM_SPELLING=1)
+    else()
+        target_link_libraries(pulp-test-inspector-domain-helpers PRIVATE
+            pulp::audio pulp::canvas pulp::state pulp::runtime pulp::view-core
+            Catch2::Catch2WithMain)
+    endif()
     catch_discover_tests(pulp-test-inspector-domain-helpers)
 endif()
 
