@@ -10,10 +10,18 @@
 
 #include <pulp/inspect/inspector_overlay.hpp>
 #include <pulp/inspect/tweak_store.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <pulp/vellum_components/view_inspector.hpp>
+#include <vellum/view/widgets.hpp>
+#include <vellum/view/text_editor.hpp>
+#include <vellum/render/render_pass.hpp>
+#else
 #include <pulp/view/inspector.hpp>
 #include <pulp/view/widgets.hpp>
 #include <pulp/view/text_editor.hpp>
 #include <pulp/render/render_pass.hpp>
+#endif
 #include <pulp/render/atlas_inventory.hpp>
 
 #include <choc/text/choc_JSON.h>

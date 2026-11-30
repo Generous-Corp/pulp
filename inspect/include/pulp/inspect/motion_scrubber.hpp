@@ -23,7 +23,12 @@
 #pragma once
 
 #include <pulp/inspect/inspector_delivery.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/motion.hpp>
+#else
 #include <pulp/view/motion.hpp>
+#endif
 
 #include <cstdint>
 #include <mutex>
