@@ -55,6 +55,12 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
 /// directory, the host's asset cache, a capture workspace). When the manifest
 /// declares a SHA-256 (`<hex>` or `sha256:<hex>`), the source bytes must match
 /// it. Anything else fails localization with an error naming the asset.
+/// Where an export may copy asset bytes from: the design's own directory
+/// (`options.base_directory`) and the host's asset cache, never a path the
+/// design names elsewhere.
+std::vector<std::filesystem::path> import_asset_source_roots(
+    const pulp::view::DesignIrAssetOptions& options);
+
 bool localize_ir_assets(
     pulp::view::DesignIR& ir,
     const std::string& output_file,

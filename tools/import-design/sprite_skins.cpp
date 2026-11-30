@@ -3,6 +3,7 @@
 #include "import_png_codec.hpp"
 
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/view/design_ir_io.hpp>
 #include <pulp/view/widget_skin_derive.hpp>
 
 #include <algorithm>
@@ -424,6 +425,12 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
             }
         }
     }
+}
+
+std::vector<fs::path> import_asset_source_roots(const pulp::view::DesignIrAssetOptions& options) {
+    std::vector<fs::path> roots{pulp::view::effective_asset_cache_directory(options)};
+    if (!options.base_directory.empty()) roots.push_back(options.base_directory);
+    return roots;
 }
 
 bool localize_ir_assets(
