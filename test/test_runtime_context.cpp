@@ -239,6 +239,7 @@ TEST_CASE("Concurrent publish and release across the slot boundary never disturb
     std::atomic<std::size_t> writer_mismatches{0};
     std::atomic<std::size_t> crossed_rounds{0};
     std::atomic<int> published_writers{0};
+    std::atomic<int> counted_writers{0};
     std::atomic<int> released_writers{0};
     std::vector<std::thread> writers;
     for (int w = 0; w < kWriters; ++w) {
@@ -260,6 +261,10 @@ TEST_CASE("Concurrent publish and release across the slot boundary never disturb
                 if (w == 0 && detail::runtime_context_published_count_for_test() >
                                   detail::kRuntimeContextSlots)
                     crossed_rounds.fetch_add(1);
+                // Nobody releases until the live count has been read.
+                counted_writers.fetch_add(1);
+                while (counted_writers.load() < (round + 1) * kWriters)
+                    std::this_thread::yield();
                 for (std::size_t i = 0; i < batch; ++i) {
                     if (mine[i]->runtime_context().host_reported_name !=
                         std::to_string(w) + ":" + std::to_string(i))
