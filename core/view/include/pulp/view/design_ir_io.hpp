@@ -68,11 +68,15 @@ DesignIR parse_design_ir_json(const std::string& json);
 ///
 /// A local file outside options.base_directory is recorded by its absolute
 /// path. A loader resolves assets only inside the saved document's directory
-/// and refuses that path, so a caller that serializes the IR must first copy
-/// such files beside the document and record relative paths, as
-/// `pulp import-design` does for every lane that writes a document.
+/// and refuses that path, and `pulp import-design` refuses to export it, so a
+/// design must keep its local assets beside itself.
 IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
                                          const DesignIrAssetOptions& options = {});
+
+/// The directory network-fetched assets are cached in: options.cache_directory
+/// when set, else PULP_IMPORT_ASSET_CACHE, else the per-user cache. The host
+/// chooses it; a document never does.
+std::filesystem::path effective_asset_cache_directory(const DesignIrAssetOptions& options = {});
 
 /// Refresh ir.asset_manifest from the current tree while preserving embedded
 /// manifest entries whose stable asset_id may already be referenced by nodes.

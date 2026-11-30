@@ -4,7 +4,9 @@
 #include "browser_html_import.hpp"
 #include "browser_import_cli.hpp"
 
+#include <filesystem>
 #include <functional>
+#include <vector>
 
 namespace pulp::import_design::internal {
 
@@ -17,7 +19,8 @@ struct BrowserImportCliOperations {
         const pulp::view::DesignIR&,
         const BrowserCaptureValidationOptions&)> validate_capture;
     std::function<bool(
-        pulp::view::DesignIR&, const std::string&, std::string*)>
+        pulp::view::DesignIR&, const std::string&,
+        const std::vector<std::filesystem::path>&, std::string*)>
         localize_assets;
 };
 

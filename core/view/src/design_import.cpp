@@ -910,8 +910,8 @@ static std::optional<std::vector<uint8_t>> resolve_local_asset(
     }
     // A packaged DesignIR loads its document directory as the asset base, so
     // keep paths inside it portable. An external file keeps its absolute path;
-    // the loader refuses paths outside the document, so whoever writes the
-    // document must copy the file in first (see collect_design_ir_assets).
+    // the loader refuses paths outside the document and the exporter refuses
+    // to copy them (see collect_design_ir_assets).
     if (!base_directory.empty()) {
         const auto canonical_base = fs::weakly_canonical(base_directory, ec);
         const auto canonical_path = fs::weakly_canonical(path, ec);
@@ -1265,6 +1265,11 @@ static void collect_font_family_metadata_from_node(
         collect_font_family_metadata_from_node(child, font_family_by_uri);
 }
 
+fs::path effective_asset_cache_directory(const DesignIrAssetOptions& options) {
+    return options.cache_directory.empty() ? design_import_asset_cache_directory()
+                                           : options.cache_directory;
+}
+
 IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
                                          const DesignIrAssetOptions& options) {
     IRAssetManifest manifest;
@@ -1274,8 +1279,7 @@ IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
     collect_font_family_metadata_from_node(ir.root, font_family_by_uri);
 
     std::unordered_map<std::string, size_t> asset_index_by_key;
-    const auto cache_dir = options.cache_directory.empty() ? design_import_asset_cache_directory()
-                                                           : options.cache_directory;
+    const auto cache_dir = effective_asset_cache_directory(options);
 
     for (const auto& uri : uris) {
         const auto resolved_uri = (!is_data_uri(uri) && !is_network_url(uri)

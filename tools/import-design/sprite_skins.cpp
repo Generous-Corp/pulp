@@ -6,6 +6,7 @@
 #include <pulp/view/widget_skin_derive.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -15,8 +16,10 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -64,12 +67,61 @@ static bool compute_opaque_core(const std::string& path, OpaqueCore& out,
     return true;
 }
 
+// True when `path`, once symlinks in it and in a root are resolved, lies
+// inside one of `roots`, so neither `..` nor a symlink can leave them.
+bool within_any_root(const fs::path& path, const std::vector<fs::path>& roots) {
+    std::error_code ec;
+    const auto real_path = fs::weakly_canonical(path, ec);
+    if (ec) return false;
+    for (const auto& root : roots) {
+        if (root.empty()) continue;
+        const auto real_root = fs::weakly_canonical(root, ec);
+        if (ec) continue;
+        const auto relative = real_path.lexically_relative(real_root);
+        if (!relative.empty() && relative.is_relative() && *relative.begin() != "..")
+            return true;
+    }
+    return false;
+}
+
+// The digest a manifest declares: `<hex>` and `sha256:<hex>` both yield the
+// lowercase `<hex>`; a value that is not a SHA-256 digest yields "".
+std::string declared_sha256(std::string_view content_hash) {
+    if (content_hash.rfind("sha256:", 0) == 0) content_hash.remove_prefix(7);
+    if (content_hash.size() != 64) return {};
+    std::string digest;
+    for (unsigned char c : content_hash) {
+        if (!std::isxdigit(c)) return {};
+        digest += static_cast<char>(std::tolower(c));
+    }
+    return digest;
+}
+
+// The file a manifest `local_path` names, or nullopt. A relative path resolves
+// against `base_dir` and must stay inside it by text; every path must also lie
+// inside `roots` once symlinks are resolved.
+std::optional<fs::path> contained_manifest_path(const std::string& raw,
+                                                const fs::path& base_dir,
+                                                const std::vector<fs::path>& roots) {
+    fs::path path(raw);
+    if (path.is_relative()) {
+        const auto base = base_dir.lexically_normal();
+        path = (base / path).lexically_normal();
+        const auto relative = path.lexically_relative(base);
+        if (relative.empty() || !relative.is_relative() || *relative.begin() == "..")
+            return std::nullopt;
+    }
+    if (!within_any_root(path, roots)) return std::nullopt;
+    return path.lexically_normal();
+}
+
 }  // namespace
 
 namespace pulp::import_design {
 
 void resolve_sprite_skins(pulp::view::DesignIR& ir,
                           const std::string& input_file,
+                          const std::vector<fs::path>& source_roots,
                           bool use_silver_knobs,
                           bool skin_faders,
                           bool skin_meters) {
@@ -152,8 +204,16 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
             if (it != n.attributes.end() && !it->second.empty()) {
                 if (auto* ref = ir.asset_manifest.resolve(it->second)) {
                     if (ref->local_path && !ref->local_path->empty()) {
-                        fs::path p(*ref->local_path);
-                        if (p.is_relative()) p = base_dir / p;
+                        const auto contained =
+                            contained_manifest_path(*ref->local_path, base_dir, source_roots);
+                        if (!contained) {
+                            std::cerr << "warning: asset '" << ref->asset_id
+                                      << "' refused: local_path '" << *ref->local_path
+                                      << "' resolves outside the design directory\n";
+                            for (auto& c : n.children) resolve_node(c);
+                            return;
+                        }
+                        const fs::path& p = *contained;
                         // generic_string() (forward slashes) so the path baked
                         // into the generated JS is identical on every platform.
                         // fs::path::string() would emit native backslashes on
@@ -348,12 +408,18 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
             if (fa.asset_id.empty()) continue;
             if (auto* ref = ir.asset_manifest.resolve(fa.asset_id)) {
                 if (ref->local_path && !ref->local_path->empty()) {
-                    fs::path p(*ref->local_path);
-                    if (p.is_relative()) p = base_dir / p;
+                    const auto contained =
+                        contained_manifest_path(*ref->local_path, base_dir, source_roots);
+                    if (!contained) {
+                        std::cerr << "warning: font asset '" << ref->asset_id
+                                  << "' refused: local_path '" << *ref->local_path
+                                  << "' resolves outside the design directory\n";
+                        continue;
+                    }
                     // generic_string() for the same cross-platform reason as the
                     // node asset-path pass above: the resolved font path is baked
                     // into the generated JS (registerFont) and must use '/'.
-                    fa.resolved_path = p.lexically_normal().generic_string();
+                    fa.resolved_path = contained->generic_string();
                 }
             }
         }
@@ -363,6 +429,7 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
 bool localize_ir_assets(
     pulp::view::DesignIR& ir,
     const std::string& output_file,
+    const std::vector<fs::path>& source_roots,
     std::string* error) {
     if (output_file.empty()) return true;
 
@@ -397,8 +464,22 @@ bool localize_ir_assets(
         // Already-relative references (an envelope that lives in the output
         // dir, or a re-run over localized IR) are portable as-is.
         if (src.is_relative()) return;
+        // A declared digest is checked on every occurrence, including one
+        // whose path was already copied for an earlier reference.
+        const auto declared = declared_sha256(content_hash);
+        auto mismatched = [&] {
+            fail("source asset hash mismatch: " + src.string() +
+                 " does not match declared sha256 " + declared);
+        };
         if (auto hit = rel_by_source.find(path_ref); hit != rel_by_source.end()) {
+            if (!declared.empty() && file_sha256(src) != declared) return mismatched();
             path_ref = hit->second;
+            return;
+        }
+        // The design chose this path, so it is copied only from where a
+        // design's assets may live; a symlink is judged by its target.
+        if (!within_any_root(src, source_roots)) {
+            fail("referenced asset is outside the design directory: " + src.string());
             return;
         }
         std::error_code lec;
@@ -406,11 +487,17 @@ bool localize_ir_assets(
             fail("referenced asset is missing: " + src.string());
             return;
         }
+        const auto expected_hash = file_sha256(src);
+        if (expected_hash.empty()) {
+            fail("referenced asset is unreadable: " + src.string());
+            return;
+        }
+        if (!declared.empty() && expected_hash != declared) return mismatched();
 
         // Asset filenames are content hashes in the export lanes, so clashes
         // only happen for genuinely different files; suffix those.
-        std::string name = content_hash.size() == 64
-            ? std::string(content_hash) + src.extension().string()
+        std::string name = !declared.empty()
+            ? declared + src.extension().string()
             : src.filename().string();
         for (int n = 2;; ++n) {
             auto used = source_by_name.find(name);
@@ -429,13 +516,6 @@ bool localize_ir_assets(
             dir_ready = true;
         }
         const fs::path dst = assets_dir / name;
-        const auto expected_hash = content_hash.size() == 64
-            ? std::string(content_hash)
-            : file_sha256(src);
-        if (expected_hash.empty() || file_sha256(src) != expected_hash) {
-            fail("source asset hash mismatch: " + src.string());
-            return;
-        }
         const bool destination_exists = fs::exists(dst, lec) && !lec;
         const bool same_file = destination_exists &&
                                fs::equivalent(src, dst, lec) && !lec;

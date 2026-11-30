@@ -9,6 +9,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <choc/text/choc_JSON.h>
+#include <pulp/runtime/crypto.hpp>
 #include <pulp/view/design_import.hpp>
 #include <pulp/view/screenshot.hpp>
 #include <pulp/view/screenshot_compare.hpp>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -129,7 +131,7 @@ TEST_CASE("browser CLI adapter tags non-browser input as not applicable",
             return id::BrowserCaptureValidationResult{};
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("non-browser input must not localize");
             return false;
         };
@@ -167,7 +169,7 @@ TEST_CASE("browser CLI reads the materialized document only for the imports that
                                          const id::BrowserCaptureValidationOptions&) {
             return id::BrowserCaptureValidationResult{};
         };
-        operations.localize_assets = [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        operations.localize_assets = [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             return true;
         };
 
@@ -194,7 +196,7 @@ TEST_CASE("required canvas ink rejects non-browser dispatch",
         FAIL("non-browser input must not validate");
         return id::BrowserCaptureValidationResult{};
     };
-    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&, std::string*) {
+    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
         FAIL("non-browser input must not localize");
         return false;
     };
@@ -273,7 +275,7 @@ TEST_CASE("browser CLI forwards a plan and rejects non-browser input",
             return id::BrowserCaptureValidationResult{};
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("non-browser input must not localize");
             return false;
         };
@@ -343,7 +345,7 @@ TEST_CASE("browser-only capture policy cannot select the offline parser",
             return id::BrowserCaptureValidationResult{};
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("offline input must not localize");
             return false;
         };
@@ -424,7 +426,7 @@ TEST_CASE("browser CLI adapter fails before localization when validation fails",
             return result;
         };
     operations.localize_assets =
-        [&](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [&](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             ++localization_calls;
             return true;
         };
@@ -471,7 +473,7 @@ TEST_CASE("browser CLI refuses unsupported gradient repeat before publication",
             return result;
         };
     operations.localize_assets =
-        [&](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [&](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             ++localization_calls;
             return true;
         };
@@ -528,7 +530,7 @@ TEST_CASE("browser validation is required with and without --validate",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             return true;
         };
 
@@ -597,7 +599,7 @@ TEST_CASE("browser CLI adapter stages proof and commits evidence once",
         };
     operations.localize_assets =
         [&](pulp::view::DesignIR& ir, const std::string& output,
-            std::string*) {
+            const std::vector<fs::path>&, std::string*) {
             order.push_back("localize");
             const auto staged_output = fs::path(output);
             CHECK(staged_output.parent_path() ==
@@ -724,7 +726,7 @@ TEST_CASE("browser CLI adapter attributes every lane stage in import-timings.jso
         result.stages = {{"render", 250.0, {}}, {"diff", 50.0, {}}};
         return result;
     };
-    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&, std::string*) {
+    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
         return true;
     };
 
@@ -815,7 +817,7 @@ TEST_CASE("browser CLI adapter rejects unowned evidence before localization",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("unowned evidence must fail before asset localization");
             return false;
         };
@@ -860,7 +862,7 @@ TEST_CASE("browser CLI adapter validates dry-run fail-below in transient state",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("dry-run must not localize output assets");
             return false;
         };
@@ -903,7 +905,7 @@ TEST_CASE("browser CLI adapter separates same-basename proof staging",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             return true;
         };
 
@@ -938,7 +940,7 @@ TEST_CASE("browser CLI adapter rejects proof publication collisions",
             return id::BrowserCaptureValidationResult{};
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("colliding destinations must fail before localization");
             return false;
         };
@@ -1040,7 +1042,7 @@ TEST_CASE("browser CLI adapter protects localized assets from publication",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR& ir, const std::string&, std::string*) {
+        [](pulp::view::DesignIR& ir, const std::string&, const std::vector<fs::path>&, std::string*) {
             pulp::view::IRAssetRef asset;
             asset.asset_id = "capture";
             asset.local_path = "assets/capture.png";
@@ -1080,7 +1082,7 @@ TEST_CASE("evidence commit rechecks filesystem aliases",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             return true;
         };
 
@@ -1127,7 +1129,7 @@ TEST_CASE("evidence commit rechecks aliases against the interaction plan",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             return true;
         };
 
@@ -1170,7 +1172,7 @@ TEST_CASE("browser primary output cannot replace the interaction plan",
             return id::BrowserCaptureValidationResult{};
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             FAIL("colliding primary output must not localize");
             return false;
         };
@@ -1213,7 +1215,7 @@ TEST_CASE("late evidence failure restores primary, tokens, and required assets",
         };
     operations.localize_assets =
         [&](pulp::view::DesignIR& ir, const std::string& output,
-            std::string*) {
+            const std::vector<fs::path>&, std::string*) {
             const auto asset =
                 fs::path(output).parent_path() / "assets/reference.png";
             tree.write(asset, "new-asset");
@@ -1291,7 +1293,7 @@ TEST_CASE("browser output transaction rejects non-file primary destinations",
             return result;
         };
     operations.localize_assets =
-        [](pulp::view::DesignIR&, const std::string&, std::string*) {
+        [](pulp::view::DesignIR&, const std::string&, const std::vector<fs::path>&, std::string*) {
             return true;
         };
     auto result =
@@ -1720,7 +1722,7 @@ TEST_CASE("asset localization stamps a portable path from asset_ref",
 
     std::string error;
     REQUIRE(id::localize_ir_assets(
-        ir, output.string(), &error));
+        ir, output.string(), {tree.root / "capture"}, &error));
     REQUIRE(ir.asset_manifest.assets[0].local_path.has_value());
     CHECK(fs::path(*ir.asset_manifest.assets[0].local_path).is_relative());
     REQUIRE(ir.root.attributes.contains("asset_path"));
@@ -1744,13 +1746,100 @@ TEST_CASE("asset localization preserves split captured fader art",
     ir.root.attributes["fader_indicator_asset_path"] = indicator.string();
 
     std::string error;
-    REQUIRE(id::localize_ir_assets(ir, output.string(), &error));
+    REQUIRE(id::localize_ir_assets(ir, output.string(), {tree.root / "capture"}, &error));
     for (const char* key : {"fader_body_asset_path",
                             "fader_indicator_asset_path"}) {
         const auto& localized = ir.root.attributes.at(key);
         CHECK(fs::path(localized).is_relative());
         CHECK(fs::is_regular_file(output.parent_path() / localized));
     }
+}
+
+TEST_CASE("asset localization copies only contained sources whose declared hash matches",
+          "[import-design][assets][path-escape]") {
+    TempTree tree;
+    const auto design = tree.root / "design";
+    const auto inside = design / "art/logo.png";
+    const auto secret = tree.root / "secret.png";
+    const auto output = tree.root / "published/ui.js";
+    tree.write(inside, "logo-pixels");
+    tree.write(secret, "secret-bytes");
+    const std::vector<fs::path> roots{design};
+
+    const auto manifest_ir = [](const fs::path& source, std::string hash = {}) {
+        pulp::view::DesignIR ir;
+        pulp::view::IRAssetRef asset;
+        asset.asset_id = "logo";
+        asset.local_path = source.string();
+        asset.content_hash = std::move(hash);
+        ir.asset_manifest.assets.push_back(asset);
+        return ir;
+    };
+    const auto refused = [&](pulp::view::DesignIR ir, std::string_view expected) {
+        std::string error;
+        CHECK_FALSE(id::localize_ir_assets(ir, output.string(), roots, &error));
+        INFO(error);
+        CHECK(error.find(expected) != std::string::npos);
+        CHECK_FALSE(fs::exists(output.parent_path() / "assets" / "secret.png"));
+    };
+
+    SECTION("a contained source with a matching sha256: digest is copied") {
+        auto ir = manifest_ir(inside, "sha256:" + pulp::runtime::sha256_hex("logo-pixels"));
+        std::string error;
+        REQUIRE(id::localize_ir_assets(ir, output.string(), roots, &error));
+        const auto& localized = *ir.asset_manifest.assets[0].local_path;
+        CHECK(fs::path(localized).is_relative());
+        CHECK(tree.read(output.parent_path() / localized) == "logo-pixels");
+    }
+    SECTION("an absolute path elsewhere on the host is refused") {
+        refused(manifest_ir(secret), "outside the design directory: " + secret.string());
+    }
+    SECTION("a .. escape spelled inside the design directory is refused") {
+        refused(manifest_ir(design / ".." / "secret.png"), "outside the design directory");
+    }
+    SECTION("a node asset_path naming a host file is refused") {
+        pulp::view::DesignIR ir;
+        ir.root.attributes["asset_path"] = secret.string();
+        refused(std::move(ir), "outside the design directory");
+    }
+    SECTION("a symlink inside the design pointing out is refused") {
+        std::error_code ec;
+        fs::create_symlink(secret, design / "art/linked.png", ec);
+        REQUIRE_FALSE(ec);
+        refused(manifest_ir(design / "art/linked.png"), "outside the design directory");
+    }
+    SECTION("a declared digest that does not match the bytes is refused") {
+        const auto other = pulp::runtime::sha256_hex("other-bytes");
+        refused(manifest_ir(inside, other), "does not match declared sha256");
+        refused(manifest_ir(inside, "sha256:" + other), "does not match declared sha256");
+    }
+}
+
+TEST_CASE("sprite skin resolution leaves a manifest path outside the design unresolved",
+          "[import-design][assets][path-escape]") {
+    TempTree tree;
+    const auto design = tree.root / "design";
+    const auto envelope = design / "scene.pulp.json";
+    tree.write(envelope, "{}");
+    tree.write(design / "assets/inside.png", "inside-pixels");
+    tree.write(tree.root / "secret.png", "secret-bytes");
+
+    const auto resolved_path = [&](std::string local_path) -> std::optional<std::string> {
+        pulp::view::DesignIR ir;
+        pulp::view::IRAssetRef asset;
+        asset.asset_id = "art";
+        asset.local_path = std::move(local_path);
+        ir.asset_manifest.assets.push_back(asset);
+        ir.root.attributes["asset_ref"] = "art";
+        id::resolve_sprite_skins(ir, envelope.string(), {design}, true, false, false);
+        if (auto it = ir.root.attributes.find("asset_path"); it != ir.root.attributes.end())
+            return it->second;
+        return std::nullopt;
+    };
+
+    CHECK(resolved_path("assets/inside.png").has_value());
+    CHECK_FALSE(resolved_path("../secret.png").has_value());
+    CHECK_FALSE(resolved_path((tree.root / "secret.png").string()).has_value());
 }
 
 TEST_CASE("browser CLI detection and direct inference preserve CLI disposition",

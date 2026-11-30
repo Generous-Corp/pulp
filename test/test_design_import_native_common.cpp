@@ -945,8 +945,8 @@ TEST_CASE("shared asset_uri prefers a local file and rejects remote", "[design-i
 // reads the manifest) dropped the image with no error at all.
 TEST_CASE("runtime asset resolution recovers a manifest asset by content hash",
           "[design-ir-helpers][asset-resolution]") {
-    const std::string hash =
-        "713d7f1edd0000000000000000000000000000000000000000000000000f5a9a";
+    // A content-addressed file is named by the SHA-256 of its own bytes.
+    const std::string hash = pulp::runtime::sha256_hex("pulp-test-asset-bytes");
 
     TempTree tree;
     const auto document_directory = tree.path / "1785608386335-001";
@@ -1181,6 +1181,48 @@ TEST_CASE("runtime asset resolution verifies a packaged asset before recovering 
     CHECK(resolved_asset_uri(asset, document_directory).empty());
 }
 
+TEST_CASE("runtime asset recovery by content hash stays inside its root and checks the bytes",
+          "[design-ir-helpers][asset-resolution][path-escape]") {
+    TempTree tree;
+    const auto document_directory = tree.path / "doc";
+    fs::create_directories(document_directory);
+    const std::string bytes_text = "recovered-asset-bytes";
+    const std::string hash = pulp::runtime::sha256_hex(bytes_text);
+
+    IRAssetRef asset;
+    asset.asset_id = "swatch";
+    asset.local_path = "missing.png";  // never resolves, so recovery runs
+    asset.mime = "image/png";
+
+    SECTION("a matching hash-named file inside the document is recovered") {
+        const auto file = write_bytes(document_directory / (hash + ".png"), bytes_text);
+        asset.content_hash = hash;
+        CHECK(resolve_asset_file(asset, document_directory) == file.lexically_normal());
+    }
+    SECTION("a hash that is not a bare digest is never used as a file name") {
+        // The stem is document text; a separator or `..` in it would name a
+        // file outside every search root.
+        write_bytes(tree.path / "outside.png", bytes_text);
+        asset.content_hash = "../outside";
+        CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
+        asset.content_hash = "sha256:../outside";
+        CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
+    }
+    SECTION("a hash-named file whose bytes do not match is refused") {
+        write_bytes(document_directory / (hash + ".png"), "different-bytes");
+        asset.content_hash = hash;
+        CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
+    }
+    SECTION("a hash-named symlink pointing outside the document is refused") {
+        const auto outside = write_bytes(tree.path / "secret.png", bytes_text);
+        std::error_code ec;
+        fs::create_symlink(outside, document_directory / (hash + ".png"), ec);
+        REQUIRE_FALSE(ec);
+        asset.content_hash = hash;
+        CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
+    }
+}
+
 TEST_CASE("an unresolvable manifest asset reports empty and logs",
           "[design-ir-helpers][asset-resolution]") {
     TempTree tree;
@@ -1212,8 +1254,8 @@ TEST_CASE("an unresolvable manifest asset reports empty and logs",
 
 TEST_CASE("the native materializer renders a hash-recovered manifest asset",
           "[design-ir-helpers][asset-resolution][native-materializer]") {
-    const std::string hash =
-        "713d7f1edd0000000000000000000000000000000000000000000000000f5a9a";
+    // A content-addressed file is named by the SHA-256 of its own bytes.
+    const std::string hash = pulp::runtime::sha256_hex("pulp-test-asset-bytes");
 
     TempTree tree;
     const auto document_directory = tree.path / "1785608386335-001";

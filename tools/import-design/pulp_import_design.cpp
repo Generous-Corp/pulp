@@ -658,6 +658,14 @@ DesignIrAssetOptions make_asset_options(const std::string& input_file,
     return asset_options;
 }
 
+// Where an export may copy asset bytes from: the design's own directory and
+// the host's asset cache, never a path the design names elsewhere.
+std::vector<fs::path> asset_source_roots(const DesignIrAssetOptions& options) {
+    std::vector<fs::path> roots{pulp::view::effective_asset_cache_directory(options)};
+    if (!options.base_directory.empty()) roots.push_back(options.base_directory);
+    return roots;
+}
+
 struct CppOutputPaths {
     fs::path source;
     fs::path header;
@@ -3301,7 +3309,11 @@ int main(int argc, char* argv[]) {
         if (!dry_run) {
             std::string localization_error;
             if (!pulp::import_design::localize_ir_assets(
-                    ir, output_file, &localization_error)) {
+                    ir, output_file,
+                    asset_source_roots(make_asset_options(
+                        input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                        asset_cache_dir, expected_asset_hashes)),
+                    &localization_error)) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3344,7 +3356,11 @@ int main(int argc, char* argv[]) {
         if (!dry_run) {
             std::string localization_error;
             if (!pulp::import_design::localize_ir_assets(
-                    ir, paths.source.string(), &localization_error)) {
+                    ir, paths.source.string(),
+                    asset_source_roots(make_asset_options(
+                        input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                        asset_cache_dir, expected_asset_hashes)),
+                    &localization_error)) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3535,9 +3551,12 @@ int main(int argc, char* argv[]) {
     // hoists captured knob body art onto recognized knobs, resolves asset_ref →
     // absolute asset_path, stamps true PNG dims / opaque-core / asset-bleed
     // metadata, derives sampled fader+meter skins, and resolves bundled fonts.
+    const auto source_roots = asset_source_roots(make_asset_options(
+        input_file, input_url, allow_network_fetch, asset_timeout_ms, asset_cache_dir,
+        expected_asset_hashes));
     if (import_preparation.runs_source_analysis()) {
         pulp::import_design::resolve_sprite_skins(
-            ir, input_file, use_silver_knobs, skin_faders, skin_meters);
+            ir, input_file, source_roots, use_silver_knobs, skin_faders, skin_meters);
     }
 
     // Self-contained JS export: copy referenced assets to `<outdir>/assets/`
@@ -3548,7 +3567,7 @@ int main(int argc, char* argv[]) {
     if (!dry_run && artifact_emit == ArtifactEmit::js) {
         std::string localization_error;
         if (!pulp::import_design::localize_ir_assets(
-                ir, output_file, &localization_error)) {
+                ir, output_file, source_roots, &localization_error)) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }
