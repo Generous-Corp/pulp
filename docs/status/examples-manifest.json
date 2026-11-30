@@ -122,6 +122,12 @@
    "evidence": "links pulp::canvas, pulp::view; includes pulp/view",
    "gate": "PULP_ENABLE_DESIGN_IMPORT"
   },
+  "device-package-consumer": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) with no view, render or canvas reference",
+   "editor": "none"
+  },
   "eq-curve-demo": {
    "class": "moves-to-vellum",
    "platform": "cross",
@@ -330,6 +336,12 @@
    "editor": "none"
   },
   "graph-spatial-cookbook": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) with no view, render or canvas reference",
+   "editor": "none"
+  },
+  "hardware-graph-virtual-pilot": {
    "class": "audio-only",
    "platform": "cross",
    "evidence": "SDK consumer project (find_package(Pulp)) with no view, render or canvas reference",
