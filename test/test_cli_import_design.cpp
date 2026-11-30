@@ -1736,7 +1736,10 @@ TEST_CASE("pulp design record refuses ledgers that would lose history",
     auto tmp = unique_temp_dir("pulp-record-unsafe");
     auto ledger = tmp / ".pulp-design-meta.json";
     auto ui = tmp / "ui.js";
-    { std::ofstream f(ui); f << "export const el = 1;\n"; }
+    {
+        std::ofstream f(ui);
+        f << "export const el = 1;\n";
+    }
 
     const char* bodies[] = {
         R"({"assets":"corrupt"})",
@@ -1745,9 +1748,12 @@ TEST_CASE("pulp design record refuses ledgers that would lose history",
     };
     for (const char* body : bodies) {
         INFO(body);
-        { std::ofstream f(ledger, std::ios::binary); f << body; }
-        auto r = run_pulp({"design", "record", "--ledger", ledger.string(),
-                           "--name", "new", "--asset", ui.string()});
+        {
+            std::ofstream f(ledger, std::ios::binary);
+            f << body;
+        }
+        auto r = run_pulp({"design", "record", "--ledger", ledger.string(), "--name", "new",
+                           "--asset", ui.string()});
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code == 1);
         REQUIRE(read_text(ledger) == body);
@@ -1756,8 +1762,8 @@ TEST_CASE("pulp design record refuses ledgers that would lose history",
     // A directory in the ledger's place is refused and left alone.
     fs::remove(ledger);
     fs::create_directories(ledger);
-    auto dir = run_pulp({"design", "record", "--ledger", ledger.string(),
-                         "--name", "new", "--asset", ui.string()});
+    auto dir = run_pulp(
+        {"design", "record", "--ledger", ledger.string(), "--name", "new", "--asset", ui.string()});
     REQUIRE(dir.exit_code == 1);
     REQUIRE(fs::is_directory(ledger));
     fs::remove_all(tmp);

@@ -544,7 +544,8 @@ int run_record(const std::vector<std::string>& rest) {
             const bool present = fs::exists(fp, ec);
             // An inspection error is not proof the asset is gone: abort
             // rather than drop it from the recorded history.
-            if (ec) probe_failed = true;
+            if (ec)
+                probe_failed = true;
             return present || ec.value() != 0;
         });
         if (probe_failed) {

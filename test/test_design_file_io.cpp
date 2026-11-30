@@ -45,7 +45,7 @@ std::string slurp(const fs::path& p) {
     return ss.str();
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("checked read reports every failure it can see", "[cli][design-file-io]") {
     Scratch s;
@@ -73,14 +73,16 @@ TEST_CASE("checked read reports every failure it can see", "[cli][design-file-io
         const auto f = s.path / "hidden.js";
         write_raw(f, "el.style.color = \"#ff0000\";\n");
         fs::permissions(f, fs::perms::none);
-        if (::access(f.c_str(), R_OK) == 0) SKIP("permission bits do not restrict this user");
+        if (::access(f.c_str(), R_OK) == 0)
+            SKIP("permission bits do not restrict this user");
         CHECK_FALSE(read_text_file_checked(f, out));
         CHECK(out.empty());
     }
     SECTION("a stream read error is a failure, not empty content") {
         // A directory opened through stdio opens but fails on read with EISDIR.
         std::FILE* fp = std::fopen(s.path.c_str(), "rb");
-        if (!fp) SKIP("directories cannot be opened for reading here");
+        if (!fp)
+            SKIP("directories cannot be opened for reading here");
         CHECK_FALSE(read_stream_checked(fp, out));
         CHECK(out.empty());
         std::fclose(fp);
@@ -91,8 +93,7 @@ TEST_CASE("checked read reports every failure it can see", "[cli][design-file-io
     }
 }
 
-TEST_CASE("atomic write replaces content and keeps the destination mode",
-          "[cli][design-file-io]") {
+TEST_CASE("atomic write replaces content and keeps the destination mode", "[cli][design-file-io]") {
     Scratch s;
     const auto dest = s.path / "ledger.json";
 
@@ -143,7 +144,8 @@ TEST_CASE("atomic write fails cleanly when the directory cannot be written",
           "[cli][design-file-io]") {
     Scratch s;
     fs::permissions(s.path, fs::perms::owner_read | fs::perms::owner_exec);
-    if (::access(s.path.c_str(), W_OK) == 0) SKIP("permission bits do not restrict this user");
+    if (::access(s.path.c_str(), W_OK) == 0)
+        SKIP("permission bits do not restrict this user");
     CHECK_FALSE(write_text_file_atomic(s.path / "x.json", "data"));
 }
 #endif
