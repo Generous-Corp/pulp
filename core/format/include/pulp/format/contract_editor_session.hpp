@@ -106,6 +106,9 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// key-equivalent pass over the editor's view; the context then
         /// answers `editor_keys_after_native_pass_extension_id`.
         bool keys_after_native_pass = false;
+        /// The host never shows the editor's window; the context then answers
+        /// `editor_offscreen_extension_id`.
+        bool offscreen = false;
     };
 
     /// Who calls `tick()` while attached.

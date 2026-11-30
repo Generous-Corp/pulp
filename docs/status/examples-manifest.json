@@ -421,6 +421,12 @@
    "platform": "cross",
    "evidence": "midi_learn_demo_ui.hpp includes pulp/view/{midi_learn_menu,parameter_binding,view,widgets}.hpp"
   },
+  "midi-parameter-write": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) linking Pulp::midi",
+   "editor": "none"
+  },
   "modal-specs": {
    "class": "audio-only",
    "platform": "cross",
@@ -612,6 +618,12 @@
    "class": "audio-only",
    "platform": "cross",
    "evidence": "no pulp::view, pulp::render or pulp::canvas link and no pulp/{view,render,canvas} include",
+   "editor": "none"
+  },
+  "sysex-dump-inspector": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) linking Pulp::midi",
    "editor": "none"
   },
   "super-convolver": {

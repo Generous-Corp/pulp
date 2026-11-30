@@ -756,6 +756,22 @@ if(PULP_ENABLE_INSPECTOR)
         LABELS "cmake;control;installer;security"
         TIMEOUT 30)
 
+    # pulp_add_plugin keys a Standalone's control capabilities on this property,
+    # so an installed SDK must export it with the build tree's value.
+    if(TARGET pulp-inspect-standalone-runtime)
+        get_target_property(_pulp_control_composition
+            pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+        add_test(NAME cmake-control-composition-export
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                -DEXPECTED=${_pulp_control_composition}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_composition_export.cmake)
+        set_tests_properties(cmake-control-composition-export PROPERTIES
+            LABELS "cmake;sdk;control"
+            TIMEOUT 30)
+        unset(_pulp_control_composition)
+    endif()
+
 endif()
 
 # Min-OS floor propagation to find_package(Pulp) consumers. PulpMinOs.cmake must
@@ -1772,6 +1788,14 @@ add_test(NAME cmake-vellum-ui-in-tree-guards
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-guards PROPERTIES
     LABELS "cmake;sdk" TIMEOUT 120)
+add_test(NAME cmake-vellum-ui-in-tree-graph-editor
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=graph-editor
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-graph-editor PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 120)
 add_test(NAME cmake-vellum-ui-in-tree-install-rules
     COMMAND ${CMAKE_COMMAND}
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
@@ -1779,6 +1803,14 @@ add_test(NAME cmake-vellum-ui-in-tree-install-rules
         -DSCENARIO=install-rules
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-install-rules PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 60)
+add_test(NAME cmake-vellum-ui-in-tree-test-guards
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=test-guards
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-test-guards PROPERTIES
     LABELS "cmake;sdk" TIMEOUT 60)
 add_test(NAME cmake-vellum-ui-in-tree-cli-force-load
     COMMAND ${CMAKE_COMMAND}
@@ -1790,8 +1822,10 @@ set_tests_properties(cmake-vellum-ui-in-tree-cli-force-load PROPERTIES
     LABELS "cmake;sdk" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: the CLI force-load is macOS only")
 set(_vellum_ui_in_tree_args "")
+set(_vellum_ui_in_tree_labels "cmake;sdk")
 if(Vellum_DIR)
     set(_vellum_ui_in_tree_args -DVELLUM_DIR=${Vellum_DIR} -DREQUIRE_VELLUM=ON)
+    set(_vellum_ui_in_tree_labels "cmake;sdk;pulp-vellum")
 endif()
 add_test(NAME cmake-vellum-ui-in-tree-real
     COMMAND ${CMAKE_COMMAND}
@@ -1801,17 +1835,20 @@ add_test(NAME cmake-vellum-ui-in-tree-real
         ${_vellum_ui_in_tree_args}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
-    LABELS "cmake;sdk" TIMEOUT 120
+    LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
     SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
 if(Vellum_DIR)
-    # With a Vellum SDK it configures the tree with the option off and on and
+    # With a Vellum SDK it configures the tree with the option off and on,
     # builds format-core, format-view, pulp-vellum and a CLAP probe plug-in in
-    # the in-tree mode, so it runs in the Vellum SDK consumer lane (pulp-vellum)
-    # and not on the required gate (slow).
+    # the in-tree mode and, once the GPU-on mode generates, the control broker,
+    # its Standalone control host and a control-enabled probe plug-in, so it
+    # runs in the Vellum SDK consumer lane (pulp-vellum) and not on the
+    # required gate (slow).
     set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
         LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 1800)
 endif()
 unset(_vellum_ui_in_tree_args)
+unset(_vellum_ui_in_tree_labels)
 
 # The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view
 # never has Pulp's view, render or editor-adapter sources compiled against it.
@@ -1852,4 +1889,34 @@ if(UNIX)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_module_probe.cmake)
     set_tests_properties(cmake-plugin-module-probe-exit-status PROPERTIES
         LABELS "cmake;format" TIMEOUT 60)
+endif()
+
+if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME sysex-dump-inspector-installed-sdk
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            -DPULP_EXAMPLE_NAME=sysex-dump-inspector
+            -DPULP_EXPECTED_TESTS=1
+            -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
+            "-DPULP_PARENT_GENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_g11_recording_publication_consumer.cmake")
+    set_tests_properties(sysex-dump-inspector-installed-sdk PROPERTIES
+        LABELS "cmake;examples;installed-sdk;midi;slow"
+        TIMEOUT 1800)
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME midi-parameter-write-installed-sdk
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            -DPULP_EXAMPLE_NAME=midi-parameter-write
+            -DPULP_EXPECTED_TESTS=1
+            -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
+            "-DPULP_PARENT_GENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_g11_recording_publication_consumer.cmake")
+    set_tests_properties(midi-parameter-write-installed-sdk PROPERTIES
+        LABELS "cmake;examples;installed-sdk;midi;slow"
+        TIMEOUT 1800)
 endif()

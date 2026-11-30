@@ -194,15 +194,29 @@ endif()
 # Standalone archive and every production-stripped plugin artifact. Only an
 # explicitly control-enabled executable links this archive and installs its
 # lifecycle factory.
-if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+#
+# The full composition drives Pulp's own view layer: ViewBridge, the inspector
+# overlay, UI capture and input, and GPU health read from the editor's frames.
+# Where the UI comes from Vellum in tree that layer is not built, so the archive
+# holds the minimal composition (session describe and state read), as it does
+# with the GPU off. PULP_CONTROL_STANDALONE_COMPOSITION records which one it
+# holds; the installed control host declares its capabilities from it.
+if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS
+        AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_inspect_standalone_composition full)
     set(_pulp_inspect_standalone_runtime_source src/control_standalone_host.cpp)
 else()
+    set(_pulp_inspect_standalone_composition minimal)
     set(_pulp_inspect_standalone_runtime_source src/control_standalone_host_minimal.cpp)
 endif()
 add_library(pulp-inspect-standalone-runtime
     ${_pulp_inspect_standalone_runtime_source})
 add_library(pulp::inspect-standalone-runtime ALIAS
     pulp-inspect-standalone-runtime)
+# Exported, so pulp_add_plugin reads the same answer from an installed SDK.
+set_target_properties(pulp-inspect-standalone-runtime PROPERTIES
+    PULP_CONTROL_STANDALONE_COMPOSITION "${_pulp_inspect_standalone_composition}"
+    EXPORT_PROPERTIES PULP_CONTROL_STANDALONE_COMPOSITION)
 target_include_directories(pulp-inspect-standalone-runtime
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -242,7 +256,7 @@ target_include_directories(pulp-inspect-ui-runtime
 target_link_libraries(pulp-inspect-ui-runtime
     PUBLIC pulp::inspect-runtime pulp::view)
 
-if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+if(_pulp_inspect_standalone_composition STREQUAL "full")
     target_link_libraries(pulp-inspect-standalone-runtime
         PUBLIC pulp-inspect pulp-inspect-ui-runtime)
 endif()
