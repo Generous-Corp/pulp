@@ -105,14 +105,16 @@ std::string lower_trim(std::string s) {
     return s;
 }
 
-bool is_html_space(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
+bool is_html_space(char c) {
+    return std::isspace(static_cast<unsigned char>(c)) != 0;
+}
 
 // The attributes of one opening tag, read with HTML's quoting rules so text
 // inside one attribute's quoted value never counts as another attribute.
 struct OpenTag {
-    std::vector<std::pair<std::string, std::string>> attrs;  // lowercase name, raw value
-    size_t end = std::string::npos;  // index past the closing '>'; npos if it never closes
-    bool self_closing = false;       // the tag ends in "/>"
+    std::vector<std::pair<std::string, std::string>> attrs; // lowercase name, raw value
+    size_t end = std::string::npos; // index past the closing '>'; npos if it never closes
+    bool self_closing = false;      // the tag ends in "/>"
 };
 
 // Parse the attributes that follow a tag name ending at `name_end`.
@@ -125,41 +127,47 @@ OpenTag parse_open_tag(const std::string& html, size_t name_end) {
             slash = html[i] == '/';
             ++i;
         }
-        if (i >= html.size()) break;
+        if (i >= html.size())
+            break;
         if (html[i] == '>') {
             tag.end = i + 1;
             tag.self_closing = slash;
             return tag;
         }
         const size_t name_start = i;
-        while (i < html.size() && !is_html_space(html[i]) && html[i] != '=' &&
-               html[i] != '>' && html[i] != '/')
+        while (i < html.size() && !is_html_space(html[i]) && html[i] != '=' && html[i] != '>' &&
+               html[i] != '/')
             ++i;
-        if (i == name_start) {  // a stray '=' with no attribute name
+        if (i == name_start) { // a stray '=' with no attribute name
             ++i;
             continue;
         }
         std::string name = lower_trim(html.substr(name_start, i - name_start));
         const size_t after_name = i;
-        while (i < html.size() && is_html_space(html[i])) ++i;
+        while (i < html.size() && is_html_space(html[i]))
+            ++i;
         if (i >= html.size() || html[i] != '=') {
-            i = after_name;  // a bare attribute carries no value
+            i = after_name; // a bare attribute carries no value
             continue;
         }
         // Whitespace is allowed on both sides of the equals sign.
         ++i;
-        while (i < html.size() && is_html_space(html[i])) ++i;
-        if (i >= html.size()) break;
+        while (i < html.size() && is_html_space(html[i]))
+            ++i;
+        if (i >= html.size())
+            break;
         std::string value;
         if (html[i] == '"' || html[i] == '\'') {
             const char quote = html[i++];
             const auto close = html.find(quote, i);
-            if (close == std::string::npos) return tag;  // unterminated value
+            if (close == std::string::npos)
+                return tag; // unterminated value
             value = html.substr(i, close - i);
             i = close + 1;
         } else {
             const size_t start = i;
-            while (i < html.size() && !is_html_space(html[i]) && html[i] != '>') ++i;
+            while (i < html.size() && !is_html_space(html[i]) && html[i] != '>')
+                ++i;
             value = html.substr(start, i - start);
         }
         tag.attrs.emplace_back(std::move(name), std::move(value));
@@ -172,47 +180,51 @@ OpenTag parse_open_tag(const std::string& html, size_t name_end) {
 // so script-shaped text inside another tag's attribute, a comment, a
 // <style>/<textarea>/<title>/<xmp> body or a script body is never mistaken for
 // a script. Hand-rolled to keep a full HTML parser out of the CLI build.
-template <typename Visit>
-void for_each_script(const std::string& html, Visit&& visit) {
+template <typename Visit> void for_each_script(const std::string& html, Visit&& visit) {
     std::string lower = html;
     for (auto& c : lower)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     size_t i = 0;
     while (true) {
         const auto lt = lower.find('<', i);
-        if (lt == std::string::npos || lt + 1 >= lower.size()) break;
+        if (lt == std::string::npos || lt + 1 >= lower.size())
+            break;
         if (lower.compare(lt, 4, "<!--") == 0) {
             const auto comment_end = lower.find("-->", lt + 4);
-            if (comment_end == std::string::npos) break;
+            if (comment_end == std::string::npos)
+                break;
             i = comment_end + 3;
             continue;
         }
         if (!std::isalpha(static_cast<unsigned char>(lower[lt + 1]))) {
-            i = lt + 1;  // a closing tag, doctype or stray '<'
+            i = lt + 1; // a closing tag, doctype or stray '<'
             continue;
         }
         size_t name_end = lt + 1;
-        while (name_end < lower.size() &&
-               (std::isalnum(static_cast<unsigned char>(lower[name_end])) ||
-                lower[name_end] == '-'))
+        while (
+            name_end < lower.size() &&
+            (std::isalnum(static_cast<unsigned char>(lower[name_end])) || lower[name_end] == '-'))
             ++name_end;
         const std::string name = lower.substr(lt + 1, name_end - lt - 1);
         const auto tag = parse_open_tag(html, name_end);
-        if (tag.end == std::string::npos) break;
+        if (tag.end == std::string::npos)
+            break;
 
         const bool is_script = name == "script";
-        const bool raw_text = is_script || name == "style" || name == "textarea" ||
-                              name == "title" || name == "xmp";
+        const bool raw_text =
+            is_script || name == "style" || name == "textarea" || name == "title" || name == "xmp";
         // `<script/>` is an empty element; searching for its closing tag would
         // swallow the next script.
         if (!raw_text || (is_script && tag.self_closing)) {
-            if (is_script) visit(tag, std::string_view{});
+            if (is_script)
+                visit(tag, std::string_view{});
             i = tag.end;
             continue;
         }
         // A raw-text body is not markup: resume after its closing tag.
         auto body_end = lower.find("</" + name, tag.end);
-        if (body_end == std::string::npos) body_end = html.size();
+        if (body_end == std::string::npos)
+            body_end = html.size();
         if (is_script)
             visit(tag, std::string_view(html).substr(tag.end, body_end - tag.end));
         i = body_end;
@@ -225,7 +237,7 @@ std::vector<std::string> scrape_script_attr(const std::string& html, const std::
     const std::string wanted = lower_trim(attr);
     for_each_script(html, [&](const OpenTag& tag, std::string_view) {
         for (const auto& [name, value] : tag.attrs) {
-            if (name == wanted) {  // HTML keeps the first of duplicate attributes
+            if (name == wanted) { // HTML keeps the first of duplicate attributes
                 out.push_back(value);
                 break;
             }
@@ -245,7 +257,8 @@ std::string strip_js_comments(const std::string& code) {
         if (c == '"' || c == '\'' || c == '`') {
             size_t j = i + 1;
             while (j < code.size() && code[j] != c) {
-                if (code[j] == '\\' && j + 1 < code.size()) ++j;
+                if (code[j] == '\\' && j + 1 < code.size())
+                    ++j;
                 ++j;
             }
             j = std::min(j + 1, code.size());
@@ -253,10 +266,12 @@ std::string strip_js_comments(const std::string& code) {
             i = j;
         } else if (c == '/' && i + 1 < code.size() && code[i + 1] == '/') {
             i = code.find('\n', i);
-            if (i == std::string::npos) break;
+            if (i == std::string::npos)
+                break;
         } else if (c == '/' && i + 1 < code.size() && code[i + 1] == '*') {
             const auto close = code.find("*/", i + 2);
-            if (close == std::string::npos) break;
+            if (close == std::string::npos)
+                break;
             out.push_back(' ');
             i = close + 2;
         } else {
@@ -277,15 +292,14 @@ std::vector<std::string> scrape_tailwind_tokens(const std::string& html) {
     std::set<std::string> seen;
     // Quoted identifier-like keys ("<ident>": or '<ident>':), loose enough to
     // handle Material 3 hyphenated tokens like "surface-container".
-    static const std::regex token_re(
-        R"REX((["'])([a-zA-Z][a-zA-Z0-9_-]{1,40})\1\s*:)REX",
-        std::regex::ECMAScript);
-    static const std::regex config_re(
-        R"REX((^|[^A-Za-z0-9_$])tailwind(\.config)?\s*=[^=])REX",
-        std::regex::ECMAScript);
+    static const std::regex token_re(R"REX((["'])([a-zA-Z][a-zA-Z0-9_-]{1,40})\1\s*:)REX",
+                                     std::regex::ECMAScript);
+    static const std::regex config_re(R"REX((^|[^A-Za-z0-9_$])tailwind(\.config)?\s*=[^=])REX",
+                                      std::regex::ECMAScript);
     for_each_script(html, [&](const OpenTag&, std::string_view raw) {
         const auto body = strip_js_comments(std::string(raw));
-        if (!std::regex_search(body, config_re)) return;
+        if (!std::regex_search(body, config_re))
+            return;
         auto begin = std::sregex_iterator(body.begin(), body.end(), token_re);
         for (auto it = begin; it != std::sregex_iterator{}; ++it)
             seen.insert((*it)[2].str());

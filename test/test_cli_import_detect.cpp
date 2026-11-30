@@ -822,8 +822,7 @@ TEST_CASE("snapshot_input accepts script tag and attribute whitespace boundaries
     fs::remove_all(dir);
 }
 
-TEST_CASE("script attributes accept whitespace around the equals sign",
-          "[cli][import-detect]") {
+TEST_CASE("script attributes accept whitespace around the equals sign", "[cli][import-detect]") {
     ScratchDir scratch("script-attr-equals");
     write_text(scratch.path / "spaced.html",
                "<script src = \"equals-space.js\" type = \"equals/module\"></script>\n"
@@ -873,8 +872,7 @@ TEST_CASE("script scanning skips raw-text bodies and honours empty script elemen
     CHECK(snap.script_types == std::vector<std::string>{"module"});
 }
 
-TEST_CASE("tailwind tokens come only from a live Tailwind config script",
-          "[cli][import-detect]") {
+TEST_CASE("tailwind tokens come only from a live Tailwind config script", "[cli][import-detect]") {
     ScratchDir scratch("tailwind-scope");
     auto has = [](const det::InputSnapshot& snap, const char* token) {
         return std::find(snap.tailwind_tokens.begin(), snap.tailwind_tokens.end(), token) !=
