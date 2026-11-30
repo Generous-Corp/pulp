@@ -278,6 +278,13 @@ pulp_add_test_suite(pulp-test-widget-bridge-dispatch-global-key GROUP pulp-test-
 pulp_add_test_suite(pulp-test-widget-bridge-dispatch-document-event GROUP pulp-test-group-design-import-tool
     LIBRARIES pulp::view pulp::runtime)
 
+# File IO and ledger-shape checks behind `pulp design record` and
+# `pulp design lint-adherence`; header-only, so no CLI binary is needed.
+pulp_add_test_suite(pulp-test-design-file-io GROUP pulp-test-group-design-import-tool
+    LIBRARIES pulp::view
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}
+    LABELS "parser-import")
+
 # `pulp import-design --from claude` classnames.json
 # emission. Combines library-level fixture coverage (no binary
 # dependency) with a shell-out against the built CLI when available.

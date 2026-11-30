@@ -1294,7 +1294,7 @@ TEST_CASE("pulp design record refuses a corrupt ledger instead of overwriting it
     auto r = run_pulp({"design", "record", "--ledger", ledger.string(),
                        "--name", "footer", "--asset", "footer.js"});
     REQUIRE(r.exit_code == 1);
-    REQUIRE(r.stderr_output.find("not valid JSON") != std::string::npos);
+    REQUIRE(r.stderr_output.find("not a valid ledger") != std::string::npos);
     // The corrupt file is left exactly as it was — no data loss.
     REQUIRE(read_text(ledger) == corrupt);
     fs::remove_all(tmp);
@@ -1726,4 +1726,55 @@ TEST_CASE("cli-import-design runs against an isolated, empty PULP_HOME", "[cli][
     const char* check = std::getenv("PULP_UPDATE_CHECK_DISABLED");
     REQUIRE(check != nullptr);
     REQUIRE(std::string(check) == "1");
+}
+
+TEST_CASE("pulp design record refuses ledgers that would lose history",
+          "[cli][design-record][shellout]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    auto tmp = unique_temp_dir("pulp-record-unsafe");
+    auto ledger = tmp / ".pulp-design-meta.json";
+    auto ui = tmp / "ui.js";
+    { std::ofstream f(ui); f << "export const el = 1;\n"; }
+
+    const char* bodies[] = {
+        R"({"assets":"corrupt"})",
+        R"({"assets":[{"version":"1"}]})",
+        R"({"assets":[]} trailing)",
+    };
+    for (const char* body : bodies) {
+        INFO(body);
+        { std::ofstream f(ledger, std::ios::binary); f << body; }
+        auto r = run_pulp({"design", "record", "--ledger", ledger.string(),
+                           "--name", "new", "--asset", ui.string()});
+        REQUIRE_FALSE(r.timed_out);
+        REQUIRE(r.exit_code == 1);
+        REQUIRE(read_text(ledger) == body);
+    }
+
+    // A directory in the ledger's place is refused and left alone.
+    fs::remove(ledger);
+    fs::create_directories(ledger);
+    auto dir = run_pulp({"design", "record", "--ledger", ledger.string(),
+                         "--name", "new", "--asset", ui.string()});
+    REQUIRE(dir.exit_code == 1);
+    REQUIRE(fs::is_directory(ledger));
+    fs::remove_all(tmp);
+}
+
+TEST_CASE("pulp design lint-adherence refuses an input it cannot read",
+          "[cli][design-adherence][shellout]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    auto tmp = unique_temp_dir("pulp-lint-unreadable");
+    auto dir_input = tmp / "dir.js";
+    fs::create_directories(dir_input);
+    auto r = run_pulp({"design", "lint-adherence", dir_input.string()});
+    REQUIRE_FALSE(r.timed_out);
+    REQUIRE(r.exit_code == 1);
+    REQUIRE(r.stderr_output.find("cannot read") != std::string::npos);
+    REQUIRE(r.stdout_output.find("Adherence:") == std::string::npos);
+    fs::remove_all(tmp);
 }
