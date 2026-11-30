@@ -1703,6 +1703,7 @@ struct CliOptions {
     bool fit_authored_frame = false, offline = false;
     int asset_timeout_ms = 30000;
     std::string asset_cache_dir;
+    std::vector<fs::path> extra_asset_roots;
     std::unordered_map<std::string, std::string> expected_asset_hashes;
     // User recognition mappings are merged over the built-in Figma library.
     std::string recognition_manifest_path;
@@ -2030,6 +2031,13 @@ static std::optional<int> parse_cli_args(int argc, char* argv[], CliOptions& opt
             }
             if (!parse_positive_int_arg("--asset-timeout-ms", argv[++i], opt.asset_timeout_ms))
                 return 2;
+        } else if (std::strcmp(argv[i], "--asset-root") == 0) {
+            std::error_code root_ec;
+            if (i + 1 >= argc || !fs::is_directory(argv[i + 1], root_ec)) {
+                std::cerr << "Error: --asset-root requires an existing directory\n";
+                return 2;
+            }
+            opt.extra_asset_roots.push_back(fs::absolute(argv[++i], root_ec));
         } else if (std::strcmp(argv[i], "--asset-hash") == 0) {
             if (i + 1 >= argc) {
                 std::cerr << "Error: --asset-hash requires <uri=sha256-hex>\n";
@@ -2290,6 +2298,7 @@ int main(int argc, char* argv[]) {
     auto& offline = cli.offline;
     auto& asset_timeout_ms = cli.asset_timeout_ms;
     auto& asset_cache_dir = cli.asset_cache_dir;
+    auto& extra_asset_roots = cli.extra_asset_roots;
     auto& expected_asset_hashes = cli.expected_asset_hashes;
     auto& recognition_manifest_path = cli.recognition_manifest_path;
     auto& param_binding_manifest_path = cli.param_binding_manifest_path;
@@ -3065,8 +3074,9 @@ int main(int argc, char* argv[]) {
         input_file = pulp_zip_keepalive->scene_json_path.string();
         std::cout << "Persisted ZIP assets → " << pulp_zip_keepalive->final_dir << "\n";
     }
-    const auto source_roots = pulp::import_design::import_asset_source_roots(make_asset_options(
+    auto source_roots = pulp::import_design::import_asset_source_roots(make_asset_options(
         input_file, input_url, allow_network_fetch, asset_timeout_ms, asset_cache_dir, {}));
+    source_roots.insert(source_roots.end(), extra_asset_roots.begin(), extra_asset_roots.end());
 
     if (execute_bundle && !runtime_error.empty()) {
         // Surface the harness-fallback reason so users can tell when the

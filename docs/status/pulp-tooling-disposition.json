@@ -2611,6 +2611,10 @@
             "kind": "option"
           },
           {
+            "name": "--asset-root",
+            "kind": "option"
+          },
+          {
             "name": "--asset-timeout-ms",
             "kind": "option"
           },

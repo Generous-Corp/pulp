@@ -81,6 +81,9 @@ void print_usage() {
     std::cout << "                    of executing HTML in Chromium\n";
     std::cout << "  --asset-cache <path>\n";
     std::cout << "                    Asset cache directory (default: PULP_IMPORT_ASSET_CACHE or user cache)\n";
+    std::cout << "  --asset-root <dir>\n";
+    std::cout << "                    Also allow local assets under <dir> (symlinks resolved);\n";
+    std::cout << "                    may be repeated. Default: only the design's own folder\n";
     std::cout << "  --asset-timeout-ms <ms>\n";
     std::cout << "                    Per-request asset fetch timeout (default: 30000)\n";
     std::cout << "  --asset-hash <uri=sha256>\n";

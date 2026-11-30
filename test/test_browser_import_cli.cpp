@@ -1840,22 +1840,34 @@ TEST_CASE("sprite skin resolution leaves a manifest path outside the design unre
     tree.write(design / "assets/inside.png", "inside-pixels");
     tree.write(tree.root / "secret.png", "secret-bytes");
 
-    const auto resolved_path = [&](std::string local_path) -> std::optional<std::string> {
+    tree.write(tree.root / "shared/art.png", "shared-pixels");
+
+    const auto resolved_path = [&](std::string local_path,
+                                   std::vector<fs::path> roots) -> std::optional<std::string> {
         pulp::view::DesignIR ir;
         pulp::view::IRAssetRef asset;
         asset.asset_id = "art";
         asset.local_path = std::move(local_path);
         ir.asset_manifest.assets.push_back(asset);
         ir.root.attributes["asset_ref"] = "art";
-        id::resolve_sprite_skins(ir, envelope.string(), {design}, true, false, false);
+        id::resolve_sprite_skins(ir, envelope.string(), roots, true, false, false);
         if (auto it = ir.root.attributes.find("asset_path"); it != ir.root.attributes.end())
             return it->second;
         return std::nullopt;
     };
 
-    CHECK(resolved_path("assets/inside.png").has_value());
-    CHECK_FALSE(resolved_path("../secret.png").has_value());
-    CHECK_FALSE(resolved_path((tree.root / "secret.png").string()).has_value());
+    CHECK(resolved_path("assets/inside.png", {design}).has_value());
+    CHECK_FALSE(resolved_path("../secret.png", {design}).has_value());
+    CHECK_FALSE(resolved_path((tree.root / "secret.png").string(), {design}).has_value());
+
+    // An allowed root admits a path that leaves the design, and nothing more.
+    const std::vector<fs::path> with_shared{design, tree.root / "shared"};
+    CHECK(resolved_path("../shared/art.png", with_shared).has_value());
+    CHECK_FALSE(resolved_path("../secret.png", with_shared).has_value());
+    std::error_code ec;
+    fs::create_symlink(tree.root / "secret.png", tree.root / "shared/linked.png", ec);
+    REQUIRE_FALSE(ec);
+    CHECK_FALSE(resolved_path("../shared/linked.png", with_shared).has_value());
 }
 
 TEST_CASE("browser CLI detection and direct inference preserve CLI disposition",

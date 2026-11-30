@@ -120,18 +120,13 @@ std::string declared_sha256(std::string_view content_hash) {
 }
 
 // The file a manifest `local_path` names, or nullopt. A relative path resolves
-// against `base_dir` and must stay inside it by text; every path must also lie
-// inside `roots` once symlinks are resolved.
+// against `base_dir`; every path must lie inside `roots` once symlinks are
+// resolved, so a `..` reaches only a directory the caller allowed.
 std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs::path& base_dir,
                                                 const std::vector<fs::path>& roots) {
     fs::path path(raw);
-    if (path.is_relative()) {
-        const auto base = base_dir.lexically_normal();
-        path = (base / path).lexically_normal();
-        const auto relative = path.lexically_relative(base);
-        if (relative.empty() || !relative.is_relative() || *relative.begin() == "..")
-            return std::nullopt;
-    }
+    if (path.is_relative())
+        path = (base_dir.lexically_normal() / path).lexically_normal();
     if (!within_any_root(path, roots))
         return std::nullopt;
     return path.lexically_normal();
@@ -139,7 +134,8 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs
 
 // How to repair a refused asset reference, appended to every refusal.
 constexpr const char* kOutsideDesignHint =
-    "; copy the asset into the design's folder and refer to it from there";
+    "; copy the asset into the design's folder, or pass --asset-root <dir> to allow the "
+    "folder that holds it";
 
 }  // namespace
 

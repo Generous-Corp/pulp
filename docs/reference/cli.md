@@ -2065,6 +2065,7 @@ exit codes, diagnostics, and current limitations).
 | `--offline` | Explicitly use the lower-fidelity static HTML parser instead of Chromium. |
 | `--allow-browser-network` | Permit only public HTTPS origins declared by the source document during browser evaluation; local/private destinations remain blocked and fetched content is recorded in capture provenance. |
 | `--asset-cache <path>` | Asset cache directory for HTTP(S) imports. Defaults to `PULP_IMPORT_ASSET_CACHE` or the user cache. |
+| `--asset-root <dir>` | Also allow local assets under `<dir>` (relative to the working directory; symlinks are resolved, so a link cannot leave it). May be repeated. By default an import reads and copies local assets only from the design's own folder and the asset cache, and refuses any other path. |
 | `--asset-timeout-ms <ms>` | Per-request network asset timeout. |
 | `--asset-hash <uri=sha256>` | Expected content hash for an asset URI; may be repeated. |
 | `--classnames <path>` | Where to write the classname artifact (default: `classnames.json`). Only emitted for `--from claude`. |
