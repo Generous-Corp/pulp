@@ -1812,6 +1812,14 @@ add_test(NAME cmake-vellum-ui-in-tree-test-guards
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-test-guards PROPERTIES
     LABELS "cmake;sdk" TIMEOUT 60)
+add_test(NAME cmake-vellum-ui-in-tree-retired-tests
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=retired-tests
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-retired-tests PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 180)
 add_test(NAME cmake-vellum-ui-in-tree-cli-force-load
     COMMAND ${CMAKE_COMMAND}
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}

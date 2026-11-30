@@ -1057,6 +1057,47 @@ elseif(SCENARIO STREQUAL "real")
     list(LENGTH _unported _unported_count)
     message(STATUS "real: six names served from Vellum, ${_skip_count} directories left out, ${_unported_count} consumers still to port")
 
+    # The same mode with the tests on. It must generate with nothing unported,
+    # and report as retired exactly the tests PulpVellumUiInTreeTests.cmake
+    # lists, each once. No test target may be on the unbuilt list.
+    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-on-tests")
+    set(_tests_common ${_common})
+    list(REMOVE_ITEM _tests_common -DPULP_BUILD_TESTS=OFF)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
+            -B "${FIXTURE_DIR}/real-on-tests" ${_tests_common} -DPULP_BUILD_TESTS=ON
+            -DPULP_ENABLE_GPU=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+        RESULT_VARIABLE _tests_rc OUTPUT_VARIABLE _tests_out ERROR_VARIABLE _tests_err)
+    set(_tests_text "${_tests_out}${_tests_err}")
+    if(NOT _tests_rc EQUAL 0)
+        message(FATAL_ERROR "real: the mode with the tests on did not generate:\n${_tests_text}")
+    endif()
+    _reject("${_tests_text}" "unported " "an unported consumer with the tests on")
+    string(REGEX MATCHALL "retired test [^:]+:" _retired_lines "${_tests_text}")
+    string(REGEX REPLACE "retired test ([^:]+):" "\\1" _retired_found "${_retired_lines}")
+    set(_retired_listed "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
+        string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+        list(APPEND _retired_listed "${_name}")
+    endforeach()
+    list(LENGTH _retired_found _retired_found_count)
+    list(REMOVE_DUPLICATES _retired_found)
+    list(LENGTH _retired_found _retired_unique_count)
+    if(NOT _retired_found_count EQUAL _retired_unique_count)
+        message(FATAL_ERROR "real: a retired test was reported more than once")
+    endif()
+    list(SORT _retired_found)
+    list(SORT _retired_listed)
+    if(NOT "${_retired_found}" STREQUAL "${_retired_listed}")
+        message(FATAL_ERROR "real: the retired tests reported with the tests on differ from the list")
+    endif()
+    string(REGEX MATCHALL "unbuilt [^:]+:" _tests_unbuilt_lines "${_tests_text}")
+    foreach(_line IN LISTS _tests_unbuilt_lines)
+        if(_line MATCHES "unbuilt pulp-test-")
+            message(FATAL_ERROR "real: a test target is on the unbuilt list: ${_line}")
+        endif()
+    endforeach()
+    message(STATUS "real: with the tests on the mode generates and retires the ${_retired_unique_count} listed tests")
+
     # Build in that option-on tree, the full profile with the inspector on:
     # pulp-format-core, pulp-format-view and the Vellum editor adapter that
     # serves the view half must build. format-core must be the UI-free one:
