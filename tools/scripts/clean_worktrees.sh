@@ -50,6 +50,7 @@
 #   tools/scripts/clean_worktrees.sh --yes              # remove the safe set
 #   tools/scripts/clean_worktrees.sh --repo path/to/co  # sweep another checkout
 #   tools/scripts/clean_worktrees.sh --json             # machine-readable counts
+#   tools/scripts/clean_worktrees.sh --json --yes       # remove, then report removed/refused
 #
 # Exit: 0 ok, 2 usage or precondition failure. A worktree that refuses removal
 # is reported and does not fail the run.
@@ -66,7 +67,7 @@ while [[ $# -gt 0 ]]; do
             shift
             REPO_ARG="${1:-}"
             [[ -n "${REPO_ARG}" ]] || { echo "clean_worktrees: --repo requires a value" >&2; exit 2; } ;;
-        -h|--help) sed -n '2,55p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
         *) echo "clean_worktrees: unknown argument '$1'" >&2; exit 2 ;;
     esac
     shift
@@ -243,10 +244,67 @@ done < <(git -C "${REPO}" worktree list --porcelain | awk '
     /^branch /{b=substr($0,8); sub(/^refs\/heads\//,"",b); print p"\t"h"\t"b; p=""; h=""}
     /^detached$/{print p"\t"h"\t(detached)"; p=""; h=""}')
 
+removed=0
+refused=0
+# Removal loop, shared by the text and --json paths so that --json --yes removes
+# exactly what --yes removes. Its output is the human log.
+apply_removals() {
+echo "Removing ${#removable[@]}:"
+for i in "${!removable[@]}"; do
+    p="${removable[$i]}"
+    b="${branches[$i]}"
+    [[ -d "${p}" ]] || continue
+    # Re-check at the moment of removal. The scan is a snapshot, and a long
+    # sweep gives an agent time to start work in a tree classified idle.
+    if has_real_dirt "${p}" || is_live "${p}"; then
+        echo "  skip (changed since scan)  ${p}"
+        refused=$((refused + 1))
+        continue
+    fi
+    # The only dirt left is `.DS_Store`. git refuses to remove a tree with
+    # untracked files, so delete exactly those files (tracked ones are restored
+    # to HEAD) and require a fully empty status before going on.
+    if (( ${#DS_UNTRACKED[@]} + ${#DS_TRACKED[@]} > 0 )); then
+        for f in ${DS_UNTRACKED[@]+"${DS_UNTRACKED[@]}"}; do
+            rm -f -- "${p}/${f}"
+        done
+        for f in ${DS_TRACKED[@]+"${DS_TRACKED[@]}"}; do
+            git -C "${p}" checkout HEAD -- "${f}" >/dev/null 2>&1 || true
+        done
+        if [[ -n "$(git -C "${p}" status --porcelain 2>/dev/null | head -1)" ]]; then
+            echo "  skip (not clean after .DS_Store cleanup)  ${p}"
+            refused=$((refused + 1))
+            continue
+        fi
+    fi
+    # Record the disposition before removing: the lineage record is branch-local
+    # and outlives the directory, so this is the last moment it can be written.
+    if [[ "${b}" != "(detached)" && -x "${SCRIPT_DIR}/worktree_lineage.sh" ]]; then
+        ( cd "${p}" && "${SCRIPT_DIR}/worktree_lineage.sh" mark --status merged \
+            --note "clean_worktrees: HEAD contained in origin/main ${MAIN}" ) >/dev/null 2>&1 || true
+    fi
+    # No --force: git's own dirty check is an independent second gate.
+    if git -C "${REPO}" worktree remove "${p}" 2>/dev/null; then
+        echo "  removed  ${p}"
+        removed=$((removed + 1))
+    else
+        echo "  REFUSED  ${p}"
+        refused=$((refused + 1))
+    fi
+done
+echo
+echo "removed ${removed}, refused ${refused}"
+}
+
 if (( JSON )); then
-    printf '{"repo":"%s","baseline":"%s","registered":%d,"removable":%d,"dirty":%d,"unmerged":%d,"busy":%d,"active":%d,"applied":%s}\n' \
+    if (( APPLY && ${#removable[@]} > 0 )); then
+        # Log to stderr so stdout stays a single JSON document.
+        apply_removals >&2
+    fi
+    printf '{"repo":"%s","baseline":"%s","registered":%d,"removable":%d,"dirty":%d,"unmerged":%d,"busy":%d,"active":%d,"applied":%s,"removed":%d,"refused":%d}\n' \
         "${REPO}" "${MAIN}" "${total}" "${#removable[@]}" "${#dirty[@]}" "${#unmerged[@]}" \
-        "${#busy[@]}" "${#active[@]}" "$( ((APPLY)) && echo true || echo false )"
+        "${#busy[@]}" "${#active[@]}" "$( ((APPLY)) && echo true || echo false )" \
+        "${removed}" "${refused}"
     exit 0
 fi
 
@@ -292,50 +350,4 @@ if (( ! APPLY )); then
     exit 0
 fi
 
-echo "Removing ${#removable[@]}:"
-removed=0
-refused=0
-for i in "${!removable[@]}"; do
-    p="${removable[$i]}"
-    b="${branches[$i]}"
-    [[ -d "${p}" ]] || continue
-    # Re-check at the moment of removal. The scan is a snapshot, and a long
-    # sweep gives an agent time to start work in a tree classified idle.
-    if has_real_dirt "${p}" || is_live "${p}"; then
-        echo "  skip (changed since scan)  ${p}"
-        refused=$((refused + 1))
-        continue
-    fi
-    # The only dirt left is `.DS_Store`. git refuses to remove a tree with
-    # untracked files, so delete exactly those files (tracked ones are restored
-    # to HEAD) and require a fully empty status before going on.
-    if (( ${#DS_UNTRACKED[@]} + ${#DS_TRACKED[@]} > 0 )); then
-        for f in ${DS_UNTRACKED[@]+"${DS_UNTRACKED[@]}"}; do
-            rm -f -- "${p}/${f}"
-        done
-        for f in ${DS_TRACKED[@]+"${DS_TRACKED[@]}"}; do
-            git -C "${p}" checkout HEAD -- "${f}" >/dev/null 2>&1 || true
-        done
-        if [[ -n "$(git -C "${p}" status --porcelain 2>/dev/null | head -1)" ]]; then
-            echo "  skip (not clean after .DS_Store cleanup)  ${p}"
-            refused=$((refused + 1))
-            continue
-        fi
-    fi
-    # Record the disposition before removing: the lineage record is branch-local
-    # and outlives the directory, so this is the last moment it can be written.
-    if [[ "${b}" != "(detached)" && -x "${SCRIPT_DIR}/worktree_lineage.sh" ]]; then
-        ( cd "${p}" && "${SCRIPT_DIR}/worktree_lineage.sh" mark --status merged \
-            --note "clean_worktrees: HEAD contained in origin/main ${MAIN}" ) >/dev/null 2>&1 || true
-    fi
-    # No --force: git's own dirty check is an independent second gate.
-    if git -C "${REPO}" worktree remove "${p}" 2>/dev/null; then
-        echo "  removed  ${p}"
-        removed=$((removed + 1))
-    else
-        echo "  REFUSED  ${p}"
-        refused=$((refused + 1))
-    fi
-done
-echo
-echo "removed ${removed}, refused ${refused}"
+apply_removals

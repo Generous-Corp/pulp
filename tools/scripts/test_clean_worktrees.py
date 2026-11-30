@@ -19,11 +19,13 @@ Covered:
   7. The primary worktree is never a candidate.
   8. Preconditions refuse rather than guess: a repo with no origin/main exits 2
      without removing anything.
-  9. Finder noise: a worktree dirty only by `.DS_Store` files (untracked or
+  9. `--json --yes` removes exactly what `--yes` removes and reports the
+     removed and refused counts, with stdout a single JSON document.
+ 10. Finder noise: a worktree dirty only by `.DS_Store` files (untracked or
      tracked-modified, any depth) is removed, with the files deleted first;
      any other dirt alongside them, a `.DS_Store` directory, or `x.DS_Store`
      keeps it.
- 10. Unknown argument exits 2; --help exits 0; --repo requires a value.
+ 11. Unknown argument exits 2; --help exits 0; --repo requires a value.
 
 Run:
     python3 tools/scripts/test_clean_worktrees.py
@@ -216,6 +218,26 @@ class CleanWorktreesTest(unittest.TestCase):
         self.assertEqual(report["busy"], 1)
         self.assertEqual(report["active"], 1)
         self.assertFalse(report["applied"])
+
+    def test_json_with_yes_removes_and_reports_counts(self) -> None:
+        result = self.run_script("--json", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["applied"])
+        # wt-merged and wt-busy (no process staged here) are both removable.
+        self.assertEqual(report["removable"], 2)
+        self.assertEqual(report["removed"], 2)
+        self.assertEqual(report["refused"], 0)
+        self.assertFalse(self.merged.is_dir(), "--json --yes must remove, like --yes")
+        self.assertNotIn(str(self.merged), git(self.primary, "worktree", "list"))
+        self.assert_survivors()
+
+    def test_json_without_yes_removes_nothing(self) -> None:
+        result = self.run_script("--json")
+        report = json.loads(result.stdout)
+        self.assertFalse(report["applied"])
+        self.assertEqual(report["removed"], 0)
+        self.assertTrue(self.merged.is_dir())
 
     def test_missing_baseline_refuses_rather_than_guesses(self) -> None:
         solo = self.root / "solo"
