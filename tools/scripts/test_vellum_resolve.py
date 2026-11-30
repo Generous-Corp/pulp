@@ -562,8 +562,16 @@ class ReviewFindingTests(ResolveCase):
         self.assertConfigured(self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest", build=build))
         import time
         earlier = str(int(time.time()) - 3600)
+        # Age the remembered answer in the cache file itself: a -D for an
+        # INTERNAL entry would also win over the module's own write.
+        cache_file = build / "CMakeCache.txt"
+        text = cache_file.read_text(encoding="utf-8")
+        current = self.read_cache(build)["_PULP_VELLUM_LATEST_AT"]
+        cache_file.write_text(text.replace(f"_PULP_VELLUM_LATEST_AT:INTERNAL={current}",
+                                           f"_PULP_VELLUM_LATEST_AT:INTERNAL={earlier}"), encoding="utf-8")
+        self.assertEqual(self.read_cache(build)["_PULP_VELLUM_LATEST_AT"], earlier)
         shutil.rmtree(self.sdk_root)
-        again = self.configure(f"-D_PULP_VELLUM_LATEST_AT={earlier}", build=build)
+        again = self.configure(build=build)
         self.assertConfigured(again)
         self.assertIn(f"vellum={NEWER}", again.fixture_line())
         self.assertFalse(any(call.startswith("api repos/Generous-Corp/vellum/releases?") for call in again.calls))
