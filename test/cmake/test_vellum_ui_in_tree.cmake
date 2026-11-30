@@ -38,8 +38,10 @@
 #           pulp-format-core, pulp-format-view and pulp-vellum; nm confirms
 #           format-core is the PULP_FORMAT_LEGACY_VIEW=0 build. A probe
 #           plug-in added to the same profile builds its CLAP module without
-#           PULP_CLAP_GUI, each Pulp view editor keyword is refused, and a
-#           program linking pulp::format-view alone reaches both adapters.
+#           PULP_CLAP_GUI, the tree's UI provider is Vellum (so each Pulp view
+#           editor keyword is refused), a program linking pulp::format-view
+#           alone reaches both adapters, and Processor's slot probes built
+#           against the mode's format-core interface match the mode-1 build.
 #
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR.
 
@@ -233,8 +235,11 @@ if(SCENARIO STREQUAL "guards")
     endforeach()
     set(_define "pulp_vellum_in_tree_define_ui_targets()\n")
 
+    # The UI provider pulp_add_plugin reads (_pulp_ui_provider) is the
+    # PULP_UI_PROVIDER mark on pulp::view: "vellum" is what refuses every Pulp
+    # view editor keyword, which cmake-ui-provider-editor proves per keyword.
     _fixture(complete
-        "${_vellum}${_in_tree}${_define}get_target_property(_owner pulp-gpu-device PULP_GPU_RUNTIME_OWNER)\nmessage(STATUS \"gpu-device owner=\${_owner}\")\n"
+        "${_vellum}${_in_tree}${_define}get_target_property(_owner pulp-gpu-device PULP_GPU_RUNTIME_OWNER)\nmessage(STATUS \"gpu-device owner=\${_owner}\")\nget_target_property(_provider pulp::view PULP_UI_PROVIDER)\nmessage(STATUS \"view provider=\${_provider}\")\n"
         _rc _text)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "guards: a complete stand-in set did not configure:\n${_text}")
@@ -246,6 +251,7 @@ if(SCENARIO STREQUAL "guards")
     _expect("${_text}" "pulp::view-audio -> Pulp::vellum-audio" "view-audio on the audio package")
     _expect("${_text}" "pulp::view-tooling -> Vellum::MirrorView_core;Pulp::vellum;Pulp::editor-bridge;Vellum::MirrorView_script" "view-tooling on the editor bridge")
     _expect("${_text}" "gpu-device owner=static" "the GPU owner mark on the alias's real target")
+    _expect("${_text}" "view provider=vellum" "the Vellum UI provider mark on pulp::view")
 
     _fixture(view-core "${_vellum}${_in_tree}add_library(pulp-view-core INTERFACE)\n${_define}" _rc _text)
     if(_rc EQUAL 0)
@@ -985,13 +991,21 @@ elseif(SCENARIO STREQUAL "real")
     #     The same configure builds a program that links pulp::format-view
     #     alone and calls the CLAP adapter and the Vellum editor adapter, so
     #     each of those links of pulp-format-view is proved.
-    #   - Every keyword that selects Pulp's own view editor, the only routes
-    #     that compile a CLAP entry with PULP_CLAP_GUI, is refused at
-    #     configure time.
+    #   - The tree's UI provider is Vellum, so every keyword that selects
+    #     Pulp's own view editor (the only routes that compile a CLAP entry
+    #     with PULP_CLAP_GUI) reaches _pulp_refuse_view_editor_from_vellum and
+    #     is refused. Each keyword's refusal is proved against stand-in targets
+    #     in cmake-ui-provider-editor, which needs no reconfigure of this tree.
+    #   - Processor's slot probes build from the same configure: legacy and
+    #     shifted set the macro themselves, and the ui-free probe takes
+    #     pulp-format-core's interface definitions unchanged, so it compiles in
+    #     the mode this tree's format-core publishes. compare_slots.cmake then
+    #     requires the two layouts to agree, the shifted control to move, and
+    #     the ui-free fingerprint to read legacyview=0. The full
+    #     format_legacy_view_tests suite needs a tests-on configure in the mode.
     set(_probe_src "${FIXTURE_DIR}/real-probe-src")
     set(_probe_fixture "${PULP_SOURCE_DIR}/test/fixtures/no_editor_link_floor")
     file(REMOVE_RECURSE "${_probe_src}" "${FIXTURE_DIR}/real-probe")
-    file(WRITE "${_probe_src}/ui.js" "// stand-in scripted UI\n")
     file(WRITE "${_probe_src}/format_view_links.cpp"
         "#include <pulp/format/clap_contract_gui.hpp>\n"
         "#include <pulp/state/parameter.hpp>\n"
@@ -1003,16 +1017,26 @@ elseif(SCENARIO STREQUAL "real")
         "        && pulp::vellum::to_normalized(info, 0.0f) > 0.0;\n"
         "}\n")
     file(WRITE "${_probe_src}/probe.cmake"
-        "string(REPLACE \"=\" \";\" _keyword \"\${PULP_IN_TREE_PROBE_KEYWORD}\")\n"
         "set(PULP_PLUGIN_ENTRY_DIR \"${_probe_fixture}\")\n"
         "pulp_add_plugin(InTreeProbe BUNDLE_ID dev.pulp.in-tree-probe FORMATS CLAP\n"
         "    PLUGIN_NAME InTreeProbe\n"
         "    SOURCES \"${_probe_fixture}/no_editor_gain.hpp\"\n"
-        "    PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain \${_keyword})\n"
+        "    PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain)\n"
         "get_target_property(_definitions InTreeProbe_CLAP COMPILE_DEFINITIONS)\n"
         "message(STATUS \"in-tree probe: CLAP definitions=[\${_definitions}]\")\n"
         "add_executable(pulp-in-tree-format-view-links \"${_probe_src}/format_view_links.cpp\")\n"
-        "target_link_libraries(pulp-in-tree-format-view-links PRIVATE pulp::format-view)\n")
+        "target_link_libraries(pulp-in-tree-format-view-links PRIVATE pulp::format-view)\n"
+        "_pulp_ui_provider(_provider)\n"
+        "message(STATUS \"in-tree probe: UI provider=[\${_provider}]\")\n"
+        "include(\"${PULP_SOURCE_DIR}/test/format_legacy_view/slot_probes.cmake\")\n"
+        "foreach(_kind legacy ui-free shifted)\n"
+        "    add_executable(pulp-in-tree-slot-probe-\${_kind}\n"
+        "        \"${PULP_SOURCE_DIR}/test/format_legacy_view/slot_probe.cpp\")\n"
+        "    pulp_legacy_view_slot_probe(pulp-in-tree-slot-probe-\${_kind} \${_kind}\n"
+        "        SHADOW_DIR \"\${CMAKE_BINARY_DIR}/in-tree-slot-probe-shadow\" UI_FREE_FROM_INTERFACE)\n"
+        "endforeach()\n"
+        "file(GENERATE OUTPUT \"\${CMAKE_BINARY_DIR}/in-tree-slot-probes.cmake\" CONTENT\n"
+        "    \"set(LEGACY [[$<TARGET_FILE:pulp-in-tree-slot-probe-legacy>]])\nset(UI_FREE [[$<TARGET_FILE:pulp-in-tree-slot-probe-ui-free>]])\nset(SHIFTED [[$<TARGET_FILE:pulp-in-tree-slot-probe-shifted>]])\n\")\n")
     set(_probe_include "${FIXTURE_DIR}/real-probe-include.cmake")
     file(WRITE "${_probe_include}"
         "if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)\n"
@@ -1023,7 +1047,7 @@ elseif(SCENARIO STREQUAL "real")
         -DCMAKE_PROJECT_Pulp_INCLUDE=${_probe_include})
 
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-            -B "${FIXTURE_DIR}/real-probe" ${_probe_common} "-DPULP_IN_TREE_PROBE_KEYWORD="
+            -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "real: a CLAP plug-in with no editor keyword did not configure in the mode:\n${_out}${_err}")
@@ -1034,6 +1058,8 @@ elseif(SCENARIO STREQUAL "real")
     if(CMAKE_MATCH_1 MATCHES "PULP_CLAP_GUI")
         message(FATAL_ERROR "real: the default CLAP module compiles PULP_CLAP_GUI in the mode: ${CMAKE_MATCH_1}")
     endif()
+    _expect("${_out}" "in-tree probe: UI provider=\\[vellum\\]"
+        "the Vellum UI provider, which refuses every Pulp view editor keyword")
     execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
             "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-probe"
             --target pulp-in-tree-format-view-links
@@ -1063,19 +1089,25 @@ elseif(SCENARIO STREQUAL "real")
         message(FATAL_ERROR "real: nm failed on ${_clap_binary}:\n${_err}")
     endif()
     _expect("${_clap_symbols}" " [DST] _?clap_entry\n" "clap_entry exported by the CLAP probe")
-    foreach(_keyword IN ITEMS NATIVE_UI GPU_UI FULL_EDITOR LITE_EDITOR "UI_SCRIPT=${_probe_src}/ui.js")
-        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-                -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
-                "-DPULP_IN_TREE_PROBE_KEYWORD=${_keyword}"
-            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-        string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_out}${_err}")
-        if(_rc EQUAL 0)
-            message(FATAL_ERROR "real: a CLAP plug-in with ${_keyword} configured in the mode:\n${_text}")
-        endif()
-        _expect("${_text}" "pulp_add_plugin\\(InTreeProbe\\): this Pulp SDK serves Pulp::view from Vellum"
-            "${_keyword} refused as Pulp's own view editor")
-    endforeach()
-    message(STATUS "real: CLAP plug-ins build view-free in the mode, every Pulp view editor keyword is refused, and pulp::format-view reaches both adapters")
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-probe"
+            --target pulp-in-tree-slot-probe-legacy pulp-in-tree-slot-probe-ui-free
+                pulp-in-tree-slot-probe-shifted
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: Processor's slot probes did not build in the mode:\n${_out}${_err}")
+    endif()
+    include("${FIXTURE_DIR}/real-probe/in-tree-slot-probes.cmake")
+    execute_process(COMMAND "${CMAKE_COMMAND}"
+            "-DLEGACY=${LEGACY}" "-DUI_FREE=${UI_FREE}" "-DSHIFTED=${SHIFTED}"
+            -P "${PULP_SOURCE_DIR}/test/format_legacy_view/compare_slots.cmake"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: Processor's slots disagree between the mode's interface and the "
+            "mode-1 build:\n${_out}${_err}")
+    endif()
+    message(STATUS "real: Processor's slots built against the mode's format-core interface match the mode-1 build")
+    message(STATUS "real: CLAP plug-ins build view-free in the mode, the UI provider refuses Pulp view editors, and pulp::format-view reaches both adapters")
     message(STATUS "real: ok")
 
 else()

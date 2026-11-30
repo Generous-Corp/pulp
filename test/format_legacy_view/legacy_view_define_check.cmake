@@ -11,6 +11,17 @@
 # (pulp-format-core). Every buildsystem target of <directory> is checked, and
 # a target links that interface when it directly names a pulp format target
 # (pulp-format*, pulp::format*).
+#
+# What it does not see:
+#   - Transitive links. A target that reaches format-core only through another
+#     library, or through a generator expression in LINK_LIBRARIES, is not
+#     checked.
+#   - Other directories. format_legacy_view_tests.cmake runs it over its own
+#     directory (test/), so plug-ins, examples and core/ targets are not
+#     checked.
+#   - Definitions outside COMPILE_DEFINITIONS. A value passed through
+#     COMPILE_OPTIONS (-D...), a source file's COMPILE_DEFINITIONS, a
+#     directory-level definition or a generator expression is not read.
 function(pulp_legacy_view_check_definitions core_target directory)
     set(_core_value "")
     if(TARGET ${core_target})
