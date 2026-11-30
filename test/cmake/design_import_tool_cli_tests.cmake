@@ -549,9 +549,9 @@ if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
         SKIP_RETURN_CODE 77)
 endif()
 
-# pulp-import-design carries a local asset named outside the source design's
-# directory into the saved document's assets/, so the document still renders
-# under the loader's document-root containment after the source is gone.
+# pulp-import-design refuses to copy a local asset named outside the source
+# design's directory into the saved document, so a crafted design cannot pull
+# an arbitrary host file into an exported artifact.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
     add_test(NAME import-design-external-asset-localized
         COMMAND ${Python3_EXECUTABLE}
