@@ -1201,12 +1201,21 @@ TEST_CASE("runtime asset recovery by content hash stays inside its root and chec
     }
     SECTION("a hash that is not a bare digest is never used as a file name") {
         // The stem is document text; a separator or `..` in it would name a
-        // file outside every search root.
+        // file outside every search root. It is never looked up, so the
+        // answer cannot reveal whether that outside file exists.
         write_bytes(tree.path / "outside.png", bytes_text);
-        asset.content_hash = "../outside";
-        CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
-        asset.content_hash = "sha256:../outside";
-        CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
+        for (const char* crafted : {"../outside", "sha256:../outside"}) {
+            asset.content_hash = crafted;
+            std::string logged;
+            std::optional<fs::path> resolved;
+            {
+                StderrCapture capture(tree.path / "stderr.log");
+                resolved = resolve_asset_file(asset, document_directory);
+                logged = capture.text();
+            }
+            CHECK(resolved == std::nullopt);
+            CHECK(logged.find("outside.png") == std::string::npos);
+        }
     }
     SECTION("a hash-named file whose bytes do not match is refused") {
         write_bytes(document_directory / (hash + ".png"), "different-bytes");
