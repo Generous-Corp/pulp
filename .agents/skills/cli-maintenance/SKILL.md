@@ -640,10 +640,17 @@ renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
 names would make it load Vellum's shared libraries for no command). Four
 command paths need what the mode leaves out, and each says so and exits 2
 rather than failing to compile or linking around it:
-- `pulp gpu probe` and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
+- `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
+  `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
   `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
-  `pulp::tool-gpu-health-probes` is not defined). The CLI then links the result
-  models alone, so `pulp gpu recipes` still lists the catalog.
+  `pulp::tool-gpu-health-probes` is not defined). The renderer recipes' refusal
+  names the Vellum issue that tracks their coverage. The compute and STFT
+  recipes live in `pulp::tool-gpu-compute-recipes`
+  (`tools/cli/gpu_probe/src/compute_recipes.cpp`), which links only the GPU
+  device layer and GPU audio, so they still run in the mode;
+  `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
+  files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
+  catalog either way.
 - `pulp design`, which treats design import as off in the mode.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check.
