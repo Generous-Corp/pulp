@@ -681,7 +681,7 @@ execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${FIXTURE_DIR}/buil
         -R "^(no-editor-plugin-link-floor-artifacts|plugin-third-party-notices)$" --output-on-failure
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
 file(WRITE "${FIXTURE_DIR}/out/link-floor.log" "${_out}${_err}")
-if(NOT _rc EQUAL 0 OR NOT _out MATCHES "100% tests passed, 0 tests failed out of 2")
+if(NOT _rc EQUAL 0 OR NOT _out MATCHES "100% tests passed(, 0 tests failed)? out of 2")
     _fail("the editor-less link floor failed in the mode:\n${_out}${_err}")
 endif()
 list(APPEND _report "link floor: NO_EDITOR modules clean, Vellum-editor control seen, notices ok")
