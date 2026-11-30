@@ -18,9 +18,8 @@ struct BrowserImportCliOperations {
     std::function<BrowserCaptureValidationResult(
         const pulp::view::DesignIR&,
         const BrowserCaptureValidationOptions&)> validate_capture;
-    std::function<bool(
-        pulp::view::DesignIR&, const std::string&,
-        const std::vector<std::filesystem::path>&, std::string*)>
+    std::function<bool(pulp::view::DesignIR&, const std::string&,
+                       const std::vector<std::filesystem::path>&, std::string*)>
         localize_assets;
 };
 

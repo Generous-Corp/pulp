@@ -73,11 +73,14 @@ static bool compute_opaque_core(const std::string& path, OpaqueCore& out,
 bool within_any_root(const fs::path& path, const std::vector<fs::path>& roots) {
     std::error_code ec;
     const auto real_path = fs::weakly_canonical(path, ec);
-    if (ec) return false;
+    if (ec)
+        return false;
     for (const auto& root : roots) {
-        if (root.empty()) continue;
+        if (root.empty())
+            continue;
         const auto real_root = fs::weakly_canonical(root, ec);
-        if (ec) continue;
+        if (ec)
+            continue;
         const auto relative = real_path.lexically_relative(real_root);
         if (!relative.empty() && relative.is_relative() && *relative.begin() != "..")
             return true;
@@ -92,9 +95,10 @@ bool names_foreign_root([[maybe_unused]] std::string_view raw) {
 #ifdef _WIN32
     return false;
 #else
-    const bool drive = raw.size() >= 2 && raw[1] == ':' && std::isalpha(static_cast<unsigned char>(raw[0]));
-    const bool unc = raw.size() >= 2 && (raw[0] == '\\' || raw[0] == '/') &&
-                     (raw[1] == '\\' || raw[1] == '/');
+    const bool drive =
+        raw.size() >= 2 && raw[1] == ':' && std::isalpha(static_cast<unsigned char>(raw[0]));
+    const bool unc =
+        raw.size() >= 2 && (raw[0] == '\\' || raw[0] == '/') && (raw[1] == '\\' || raw[1] == '/');
     return drive || unc;
 #endif
 }
@@ -102,11 +106,14 @@ bool names_foreign_root([[maybe_unused]] std::string_view raw) {
 // The digest a manifest declares: `<hex>` and `sha256:<hex>` both yield the
 // lowercase `<hex>`; a value that is not a SHA-256 digest yields "".
 std::string declared_sha256(std::string_view content_hash) {
-    if (content_hash.rfind("sha256:", 0) == 0) content_hash.remove_prefix(7);
-    if (content_hash.size() != 64) return {};
+    if (content_hash.rfind("sha256:", 0) == 0)
+        content_hash.remove_prefix(7);
+    if (content_hash.size() != 64)
+        return {};
     std::string digest;
     for (unsigned char c : content_hash) {
-        if (!std::isxdigit(c)) return {};
+        if (!std::isxdigit(c))
+            return {};
         digest += static_cast<char>(std::tolower(c));
     }
     return digest;
@@ -115,8 +122,7 @@ std::string declared_sha256(std::string_view content_hash) {
 // The file a manifest `local_path` names, or nullopt. A relative path resolves
 // against `base_dir` and must stay inside it by text; every path must also lie
 // inside `roots` once symlinks are resolved.
-std::optional<fs::path> contained_manifest_path(const std::string& raw,
-                                                const fs::path& base_dir,
+std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs::path& base_dir,
                                                 const std::vector<fs::path>& roots) {
     fs::path path(raw);
     if (path.is_relative()) {
@@ -126,7 +132,8 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw,
         if (relative.empty() || !relative.is_relative() || *relative.begin() == "..")
             return std::nullopt;
     }
-    if (!within_any_root(path, roots)) return std::nullopt;
+    if (!within_any_root(path, roots))
+        return std::nullopt;
     return path.lexically_normal();
 }
 
@@ -134,12 +141,9 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw,
 
 namespace pulp::import_design {
 
-void resolve_sprite_skins(pulp::view::DesignIR& ir,
-                          const std::string& input_file,
-                          const std::vector<fs::path>& source_roots,
-                          bool use_silver_knobs,
-                          bool skin_faders,
-                          bool skin_meters) {
+void resolve_sprite_skins(pulp::view::DesignIR& ir, const std::string& input_file,
+                          const std::vector<fs::path>& source_roots, bool use_silver_knobs,
+                          bool skin_faders, bool skin_meters) {
     // Sprite knob style = pixel-exact Figma reproduction that still TURNS.
     // When a recognized knob ships a captured graphic child (an image with an
     // asset_ref — e.g. a silver-knob body group), HOIST that body art onto the
@@ -225,7 +229,8 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
                             std::cerr << "warning: asset '" << ref->asset_id
                                       << "' refused: local_path '" << *ref->local_path
                                       << "' resolves outside the design directory\n";
-                            for (auto& c : n.children) resolve_node(c);
+                            for (auto& c : n.children)
+                                resolve_node(c);
                             return;
                         }
                         const fs::path& p = *contained;
@@ -443,15 +448,13 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
 
 std::vector<fs::path> import_asset_source_roots(const pulp::view::DesignIrAssetOptions& options) {
     std::vector<fs::path> roots{pulp::view::effective_asset_cache_directory(options)};
-    if (!options.base_directory.empty()) roots.push_back(options.base_directory);
+    if (!options.base_directory.empty())
+        roots.push_back(options.base_directory);
     return roots;
 }
 
-bool localize_ir_assets(
-    pulp::view::DesignIR& ir,
-    const std::string& output_file,
-    const std::vector<fs::path>& source_roots,
-    std::string* error) {
+bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file,
+                        const std::vector<fs::path>& source_roots, std::string* error) {
     if (output_file.empty()) return true;
 
     fs::path out_dir = fs::path(output_file).parent_path();
@@ -483,8 +486,8 @@ bool localize_ir_assets(
         if (path_ref.empty()) return;
         // A file:// reference names a host path like an absolute one does.
         const std::string_view raw = std::string_view(path_ref).starts_with("file://")
-            ? std::string_view(path_ref).substr(7)
-            : std::string_view(path_ref);
+                                         ? std::string_view(path_ref).substr(7)
+                                         : std::string_view(path_ref);
         const fs::path src{std::string(raw)};
         // Already-relative references (an envelope that lives in the output
         // dir, or a re-run over localized IR) are portable as-is, provided
@@ -509,7 +512,8 @@ bool localize_ir_assets(
                  " does not match declared sha256 " + declared);
         };
         if (auto hit = rel_by_source.find(path_ref); hit != rel_by_source.end()) {
-            if (!declared.empty() && file_sha256(src) != declared) return mismatched();
+            if (!declared.empty() && file_sha256(src) != declared)
+                return mismatched();
             path_ref = hit->second;
             return;
         }
@@ -529,13 +533,13 @@ bool localize_ir_assets(
             fail("referenced asset is unreadable: " + src.string());
             return;
         }
-        if (!declared.empty() && expected_hash != declared) return mismatched();
+        if (!declared.empty() && expected_hash != declared)
+            return mismatched();
 
         // Asset filenames are content hashes in the export lanes, so clashes
         // only happen for genuinely different files; suffix those.
-        std::string name = !declared.empty()
-            ? declared + src.extension().string()
-            : src.filename().string();
+        std::string name =
+            !declared.empty() ? declared + src.extension().string() : src.filename().string();
         for (int n = 2;; ++n) {
             auto used = source_by_name.find(name);
             if (used == source_by_name.end() || used->second == path_ref) break;

@@ -390,7 +390,8 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
     // bare SHA-256 digest could carry a separator or `..` out of the search
     // root, so nothing else is looked up by hash.
     const auto stem = asset_content_hash_stem(asset);
-    if (!is_sha256_hex(stem)) return std::nullopt;
+    if (!is_sha256_hex(stem))
+        return std::nullopt;
 
     std::vector<std::string> extensions;
     for (std::string_view candidate :
@@ -407,7 +408,8 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
     for (const auto& root : asset_search_roots(asset_base_directory)) {
         for (const auto& extension : extensions) {
             auto found = existing_asset_file(root / (stem + extension));
-            if (!found) continue;
+            if (!found)
+                continue;
             // A hash-named file is admitted only when its bytes carry that
             // hash and it lies inside the root it was found under, so neither
             // a mislabelled file nor a symlink pointing out can satisfy it.
@@ -420,13 +422,11 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
                     root.generic_string());
                 continue;
             }
-            runtime::log_warn(
-                "design-import: asset '{}' recovered by content hash at '{}' — "
-                "manifest local_path '{}' does not resolve under '{}'",
-                asset.asset_id,
-                found->generic_string(),
-                asset.local_path.value_or(std::string{}),
-                asset_base_directory.generic_string());
+            runtime::log_warn("design-import: asset '{}' recovered by content hash at '{}' — "
+                              "manifest local_path '{}' does not resolve under '{}'",
+                              asset.asset_id, found->generic_string(),
+                              asset.local_path.value_or(std::string{}),
+                              asset_base_directory.generic_string());
             return found;
         }
     }

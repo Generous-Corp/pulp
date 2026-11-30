@@ -1191,7 +1191,7 @@ TEST_CASE("runtime asset recovery by content hash stays inside its root and chec
 
     IRAssetRef asset;
     asset.asset_id = "swatch";
-    asset.local_path = "missing.png";  // never resolves, so recovery runs
+    asset.local_path = "missing.png"; // never resolves, so recovery runs
     asset.mime = "image/png";
 
     SECTION("a matching hash-named file inside the document is recovered") {

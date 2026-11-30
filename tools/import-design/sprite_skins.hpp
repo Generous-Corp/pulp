@@ -28,12 +28,9 @@ namespace pulp::import_design {
 /// unresolved with a warning. `use_silver_knobs` keeps the native vector
 /// knob (the sprite hoist only runs when it is false); `skin_faders` /
 /// `skin_meters` gate the PNG-sampled skin derivation per widget kind.
-void resolve_sprite_skins(pulp::view::DesignIR& ir,
-                          const std::string& input_file,
+void resolve_sprite_skins(pulp::view::DesignIR& ir, const std::string& input_file,
                           const std::vector<std::filesystem::path>& source_roots,
-                          bool use_silver_knobs,
-                          bool skin_faders,
-                          bool skin_meters);
+                          bool use_silver_knobs, bool skin_faders, bool skin_meters);
 
 /// Make the generated artifact self-contained: copy every filesystem asset
 /// the IR references (manifest `local_path`, image/sprite `asset_path`, split
@@ -58,13 +55,11 @@ void resolve_sprite_skins(pulp::view::DesignIR& ir,
 /// Where an export may copy asset bytes from: the design's own directory
 /// (`options.base_directory`) and the host's asset cache, never a path the
 /// design names elsewhere.
-std::vector<std::filesystem::path> import_asset_source_roots(
-    const pulp::view::DesignIrAssetOptions& options);
+std::vector<std::filesystem::path>
+import_asset_source_roots(const pulp::view::DesignIrAssetOptions& options);
 
-bool localize_ir_assets(
-    pulp::view::DesignIR& ir,
-    const std::string& output_file,
-    const std::vector<std::filesystem::path>& source_roots,
-    std::string* error = nullptr);
+bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file,
+                        const std::vector<std::filesystem::path>& source_roots,
+                        std::string* error = nullptr);
 
 }  // namespace pulp::import_design

@@ -3302,8 +3302,8 @@ int main(int argc, char* argv[]) {
         }
         if (!dry_run) {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(
-                    ir, output_file, source_roots, &localization_error)) {
+            if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                         &localization_error)) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3345,8 +3345,8 @@ int main(int argc, char* argv[]) {
         }
         if (!dry_run) {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(
-                    ir, paths.source.string(), source_roots, &localization_error)) {
+            if (!pulp::import_design::localize_ir_assets(ir, paths.source.string(), source_roots,
+                                                         &localization_error)) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3538,8 +3538,8 @@ int main(int argc, char* argv[]) {
     // absolute asset_path, stamps true PNG dims / opaque-core / asset-bleed
     // metadata, derives sampled fader+meter skins, and resolves bundled fonts.
     if (import_preparation.runs_source_analysis()) {
-        pulp::import_design::resolve_sprite_skins(
-            ir, input_file, source_roots, use_silver_knobs, skin_faders, skin_meters);
+        pulp::import_design::resolve_sprite_skins(ir, input_file, source_roots, use_silver_knobs,
+                                                  skin_faders, skin_meters);
     }
 
     // Self-contained JS export: copy referenced assets to `<outdir>/assets/`
@@ -3549,8 +3549,8 @@ int main(int argc, char* argv[]) {
     // baked emits (cpp/swiftui codegen does not consume asset paths).
     if (!dry_run && artifact_emit == ArtifactEmit::js) {
         std::string localization_error;
-        if (!pulp::import_design::localize_ir_assets(
-                ir, output_file, source_roots, &localization_error)) {
+        if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                     &localization_error)) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }
