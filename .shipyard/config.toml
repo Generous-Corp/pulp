@@ -882,6 +882,8 @@ known_flaky_tests = []
 # 10:04Z, about 54 min before its actual re-enqueue).
 flake_requeue = "apply"
 flake_max_requeues = 1
+# shadow records the merge-queue stall recovery the steward would take, with no reads or writes added; it does not act.
+mq_stall_recover = "shadow"
 
 [base_health]
 # Red-main fix-first is on (Shipyard PR 1279; docs/automated-draining.md in
