@@ -12,25 +12,28 @@
 # synthetic mouse, wheel, and context-menu consumers.
 # The target is macOS+Skia-only because it drives real NSWindow and
 # CAMetalLayer objects rather than a mock platform backend.
-if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
-    add_executable(pulp-test-mac-platform-harness
-        test_mac_platform_harness.cpp
-        mac_window_harness.mm
-    )
-    target_link_libraries(pulp-test-mac-platform-harness PRIVATE
-        pulp::view
-        pulp::view-script
-        Catch2::Catch2WithMain
-        "-framework AppKit"
-        "-framework Metal"
-        "-framework QuartzCore"
-    )
-    target_include_directories(pulp-test-mac-platform-harness PRIVATE
-        ${CMAKE_SOURCE_DIR}/external/miniz)
-    # The ELYSIUM cases read design fixtures from the planning submodule and
-    # skip when it is not checked out.
-    pulp_test_data(pulp-test-mac-platform-harness PATHS planning)
-    catch_discover_tests(pulp-test-mac-platform-harness)
+pulp_test_retired_in_vellum_mode(pulp-test-mac-platform-harness _pulp_retired)
+if(NOT _pulp_retired)
+    if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
+        add_executable(pulp-test-mac-platform-harness
+            test_mac_platform_harness.cpp
+            mac_window_harness.mm
+        )
+        target_link_libraries(pulp-test-mac-platform-harness PRIVATE
+            pulp::view
+            pulp::view-script
+            Catch2::Catch2WithMain
+            "-framework AppKit"
+            "-framework Metal"
+            "-framework QuartzCore"
+        )
+        target_include_directories(pulp-test-mac-platform-harness PRIVATE
+            ${CMAKE_SOURCE_DIR}/external/miniz)
+        # The ELYSIUM cases read design fixtures from the planning submodule and
+        # skip when it is not checked out.
+        pulp_test_data(pulp-test-mac-platform-harness PATHS planning)
+        catch_discover_tests(pulp-test-mac-platform-harness)
+    endif()
 endif()
 
 # Grouped executable (pulp_add_test_group in tools/cmake/PulpTestSuite.cmake):
@@ -46,13 +49,16 @@ endif()
 # hover-cursor suite, which drives the real system pointer.
 if(APPLE AND NOT PULP_IOS)
     pulp_add_test_group(pulp-test-group-mac-view LIBRARIES pulp::view)
-    target_link_libraries(pulp-test-group-mac-view PRIVATE
-        "-framework AppKit"
-        "-framework CoreVideo"
-        "-framework QuartzCore")
-    target_link_options(pulp-test-group-mac-view PRIVATE
-        "LINKER:-u,_OBJC_CLASS_$_PulpView"
-        "LINKER:-u,_OBJC_CLASS_$_PulpPluginView")
+    pulp_test_retired_in_vellum_mode(pulp-test-group-mac-view _pulp_retired)
+    if(NOT _pulp_retired)
+        target_link_libraries(pulp-test-group-mac-view PRIVATE
+            "-framework AppKit"
+            "-framework CoreVideo"
+            "-framework QuartzCore")
+        target_link_options(pulp-test-group-mac-view PRIVATE
+            "LINKER:-u,_OBJC_CLASS_$_PulpView"
+            "LINKER:-u,_OBJC_CLASS_$_PulpPluginView")
+    endif()
 endif()
 if(APPLE AND NOT PULP_IOS)
     # Frame-timing seam of the CVDisplayLink-driven macOS hosts: the nominal

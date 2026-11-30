@@ -218,7 +218,8 @@ if(Python3_Interpreter_FOUND)
 
     # The Python decoder reads PNG sequences the C++ painter rendered (a live
     # sequence and a frozen one), so a layout drift between them fails here.
-    if(PULP_HAS_SKIA)
+    pulp_test_retired_in_vellum_mode(pulp-test-frame-stamp _pulp_retired)
+    if(PULP_HAS_SKIA AND NOT _pulp_retired)
         set(_pulp_frame_stamp_out "${CMAKE_CURRENT_BINARY_DIR}/frame-stamp-frames")
         add_test(
             NAME pulp-motion-frame-stamp-emit

@@ -87,7 +87,8 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
 # Built only by the test, since its link is meant to fail. With the UI from
 # Vellum in tree, format-core is itself the macro-0 build, so there is no
 # mismatch to provoke and the test is not registered.
-if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+pulp_test_retired_in_vellum_mode(format-core-mode-mismatch-link _pulp_retired)
+if(NOT _pulp_retired)
     add_executable(pulp-test-format-mode-mismatch-consumer EXCLUDE_FROM_ALL
         "${_legacy_view_dir}/mode_mismatch_consumer.cpp")
     target_link_libraries(pulp-test-format-mode-mismatch-consumer PRIVATE pulp::format-core)

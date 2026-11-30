@@ -1274,11 +1274,23 @@ include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpConsumerClosure.cmake)
 function(_pulp_assert_format_core_consumers_ui_free)
     # Controls: the walk must follow edges (view-core reaches canvas) and must
     # see the data plane these consumers are supposed to reach.
-    pulp_consumer_link_closure(_control pulp-view-core)
-    if(NOT "pulp-canvas" IN_LIST _control)
+    # In the in-tree Vellum UI mode the UI names are Vellum's imported targets,
+    # so the control walks the Vellum-backed Pulp::view to Vellum's view core
+    # and the forbidden set includes Vellum's targets.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_control_root Pulp::view)
+        set(_control_reached Vellum::MirrorView_core)
+        set(_forbidden "^(pulp-(view|canvas|render|vellum)|Pulp::(view|canvas|render|design-import|vellum)|Vellum::)")
+    else()
+        set(_control_root pulp-view-core)
+        set(_control_reached pulp-canvas)
+        set(_forbidden "^pulp-(view|canvas|render)")
+    endif()
+    pulp_consumer_link_closure(_control ${_control_root})
+    if(NOT "${_control_reached}" IN_LIST _control)
         message(FATAL_ERROR
-            "format-core consumer closure: the walk did not reach pulp-canvas from "
-            "pulp-view-core, so it cannot be trusted to find a UI edge")
+            "format-core consumer closure: the walk did not reach ${_control_reached} from "
+            "${_control_root}, so it cannot be trusted to find a UI edge")
     endif()
     pulp_consumer_link_closure(_closure
         pulp-test-format-core-only-consumer pulp-test-value-channel-visual-port)
@@ -1288,7 +1300,7 @@ function(_pulp_assert_format_core_consumers_ui_free)
             "VisualPort proof is not exercising the data plane: ${_closure}")
     endif()
     foreach(_target IN LISTS _closure)
-        if(_target MATCHES "^pulp-(view|canvas|render)")
+        if(_target MATCHES "${_forbidden}")
             message(FATAL_ERROR
                 "format-core consumer closure reaches ${_target}; the data plane and "
                 "the editor-host contract must link no UI layer: ${_closure}")

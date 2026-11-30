@@ -192,7 +192,9 @@ if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
         COMPILE_DEFINITIONS PULP_VIEW_LITE_HOST=1 PULP_VIEW_OBJC_SUFFIX=_LiteHostTest)
     unset(_pulp_mac_view_dir)
     # The same face-identity table against the full and the lite text stack.
-    if(TARGET pulp-canvas-lite-objects)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        pulp-test-face-identity-full pulp-test-face-identity-lite)
+    if(TARGET pulp-canvas-lite-objects AND NOT _pulp_retired)
         pulp_add_test_suite(pulp-test-face-identity-full
             SOURCES test_face_identity_stacks.cpp
             LIBRARIES pulp::canvas
@@ -349,23 +351,26 @@ pulp_add_test_suite(pulp-test-tracing-badge GROUP pulp-test-group-view-host
 pulp_add_test_suite(pulp-test-plugin-key-routing GROUP pulp-test-group-view-host
     LIBRARIES pulp::view)
 
-if(APPLE AND NOT PULP_IOS)
-    add_executable(pulp-test-plugin-view-host-design-viewport
-        test_plugin_view_host_design_viewport.mm
-        test_plugin_view_host_key_focus.mm
-        test_plugin_view_host_script_keys.mm
-        test_plugin_view_host_text_input.mm)
-    target_link_libraries(pulp-test-plugin-view-host-design-viewport PRIVATE
-        pulp::view pulp::view-script pulp::canvas Catch2::Catch2WithMain "-framework AppKit")
-    if(PULP_HAS_SKIA)
-        target_link_libraries(pulp-test-plugin-view-host-design-viewport
-            PRIVATE pulp::render skia::skia)
-        target_compile_definitions(pulp-test-plugin-view-host-design-viewport
-            PRIVATE PULP_HAS_SKIA=1)
-        target_include_directories(pulp-test-plugin-view-host-design-viewport
-            PRIVATE ${SKIA_INCLUDE_DIRS})
+pulp_test_retired_in_vellum_mode(pulp-test-plugin-view-host-design-viewport _pulp_retired)
+if(NOT _pulp_retired)
+    if(APPLE AND NOT PULP_IOS)
+        add_executable(pulp-test-plugin-view-host-design-viewport
+            test_plugin_view_host_design_viewport.mm
+            test_plugin_view_host_key_focus.mm
+            test_plugin_view_host_script_keys.mm
+            test_plugin_view_host_text_input.mm)
+        target_link_libraries(pulp-test-plugin-view-host-design-viewport PRIVATE
+            pulp::view pulp::view-script pulp::canvas Catch2::Catch2WithMain "-framework AppKit")
+        if(PULP_HAS_SKIA)
+            target_link_libraries(pulp-test-plugin-view-host-design-viewport
+                PRIVATE pulp::render skia::skia)
+            target_compile_definitions(pulp-test-plugin-view-host-design-viewport
+                PRIVATE PULP_HAS_SKIA=1)
+            target_include_directories(pulp-test-plugin-view-host-design-viewport
+                PRIVATE ${SKIA_INCLUDE_DIRS})
+        endif()
+        catch_discover_tests(pulp-test-plugin-view-host-design-viewport)
     endif()
-    catch_discover_tests(pulp-test-plugin-view-host-design-viewport)
 endif()
 
 # Design-tool viewport resolver probe-layout pattern. Locks in the
@@ -862,7 +867,8 @@ endif()
 # library links pulp::view-audio PRIVATE, which does not forward the shim's
 # INTERFACE_SOURCES to the executable, so the only registration is the explicit
 # call. The executable fails if anything registered before main().
-if(TARGET pulp-view-audio)
+pulp_test_retired_in_vellum_mode(pulp-test-audio-registration _pulp_retired)
+if(TARGET pulp-view-audio AND NOT _pulp_retired)
     add_library(pulp-test-audio-registration-support STATIC
         support/audio_registration_check.cpp)
     target_link_libraries(pulp-test-audio-registration-support PRIVATE pulp::view-audio)
@@ -929,12 +935,16 @@ endif()
 # alone and drives a host through the View back-pointer; the symbol floor reads
 # the archives, because an edge-closed view-core can still hold an object (an
 # Objective-C category on a hosted editor view, say) that needs tooling's code.
-add_executable(pulp-test-view-core-plugin-host-seam test_view_core_plugin_host_seam.cpp)
-target_link_libraries(pulp-test-view-core-plugin-host-seam
-    PRIVATE pulp::view-core Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-view-core-plugin-host-seam
-    PROPERTIES LABELS "pr;view")
-if(NOT WIN32 AND TARGET pulp-view-tooling AND TARGET pulp-canvas)
+pulp_test_retired_in_vellum_mode(pulp-test-view-core-plugin-host-seam _pulp_retired)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-view-core-plugin-host-seam test_view_core_plugin_host_seam.cpp)
+    target_link_libraries(pulp-test-view-core-plugin-host-seam
+        PRIVATE pulp::view-core Catch2::Catch2WithMain)
+    catch_discover_tests(pulp-test-view-core-plugin-host-seam
+        PROPERTIES LABELS "pr;view")
+endif()
+pulp_test_retired_in_vellum_mode(pulp-view-tooling-symbol-floor _pulp_retired)
+if(NOT WIN32 AND TARGET pulp-view-tooling AND TARGET pulp-canvas AND NOT _pulp_retired)
     add_test(NAME pulp-view-tooling-symbol-floor
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/archive_symbol_closure_check.py"
@@ -984,8 +994,11 @@ if(PULP_HAS_CLAP AND NOT IOS AND NOT ANDROID)
 endif()
 
 if(PULP_HAS_SDL3)
-    add_executable(pulp-test-sdl-native-input test_sdl_native_input.cpp)
-    target_link_libraries(pulp-test-sdl-native-input PRIVATE pulp::view-core SDL3::SDL3-static)
-    add_test(NAME sdl-native-input COMMAND pulp-test-sdl-native-input)
-    set_tests_properties(sdl-native-input PROPERTIES LABELS "view;host;gate" TIMEOUT 30)
+    pulp_test_retired_in_vellum_mode(pulp-test-sdl-native-input _pulp_retired)
+    if(NOT _pulp_retired)
+        add_executable(pulp-test-sdl-native-input test_sdl_native_input.cpp)
+        target_link_libraries(pulp-test-sdl-native-input PRIVATE pulp::view-core SDL3::SDL3-static)
+        add_test(NAME sdl-native-input COMMAND pulp-test-sdl-native-input)
+        set_tests_properties(sdl-native-input PROPERTIES LABELS "view;host;gate" TIMEOUT 30)
+    endif()
 endif()
