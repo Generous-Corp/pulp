@@ -446,6 +446,22 @@ temporary owner-private runtime directory. Durable receipts and artifacts live
 separately under `~/.pulp/state/control-broker/v1`; stopping or uninstalling the
 service does not remove that state. The legacy Inspector session/server is not
 exposed as a compatibility transport or second authority path.
+The broker is build-ordered after `pulp-control-standalone-host`, the installed
+headless host it launches. That host links `pulp::inspect-standalone-runtime`,
+whose `PULP_CONTROL_STANDALONE_COMPOSITION` property says which composition it
+holds. The full one drives Pulp's own view layer (UI capture and input, the
+inspector overlay, GPU health from the editor's frames) and is built on macOS
+with the GPU on. Otherwise the archive holds the minimal one, which serves
+session describe and state read. The host declares `dev.pulp.gpu/health.read@1`
+only with the full composition, and the control-shipping scan refuses a declared
+capability whose implementation is not linked. The property is exported, and
+`pulp_add_plugin` reads it for a plug-in's `CONTROL_CAPABILITIES`: against the
+minimal composition only `dev.pulp.instance/read@1` and `dev.pulp.state/read@1`
+are accepted, and any other capability is refused at configure time. With
+`PULP_UI_FROM_VELLUM_IN_TREE`, Pulp's view layer is not built, so the archive
+holds the minimal composition and the host links the view-free
+`pulp::standalone-contract` in place of `pulp::standalone`. The broker and the
+host then build in that mode too.
 Each service session must negotiate its own protocol version and mandatory
 receipt support. The broker validates operation input JSON before admission and
 successful output JSON before terminal completion. A started operation that
