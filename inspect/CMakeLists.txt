@@ -355,6 +355,10 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
         endif()
     endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/kept/pulp/view/script_inspector_bridge.hpp" "${_pulp_kept_text}")
+    # The installed SDK ships this rewritten copy; the install rules read the
+    # path from here rather than repeating it.
+    set_property(GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER
+        "${CMAKE_CURRENT_BINARY_DIR}/kept/pulp/view/script_inspector_bridge.hpp")
     file(READ "${_pulp_kept_cpp}" _pulp_kept_text)
     foreach(_pulp_kept_header IN ITEMS js_engine script_engine scripted_ui)
         string(REPLACE "#include <pulp/view/${_pulp_kept_header}.hpp>"
