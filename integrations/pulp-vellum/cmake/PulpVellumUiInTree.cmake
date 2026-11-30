@@ -69,8 +69,7 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     # The Standalone application chrome (musical typing, updater). The control
     # host links the view-free pulp-standalone-contract in this mode instead.
     "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
-    # The CLI and the design-import, design and screenshot tools.
-    "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
+    # The design-import, design and screenshot tools.
     "pulp-import-design|includes pulp/view/design_ir.hpp"
     "pulp-import-design-cli-policy|part of pulp-import-design"
     "pulp-design-import-bench|includes pulp/view/design_ir.hpp"

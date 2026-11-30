@@ -6,6 +6,12 @@
 
 #include <pulp/runtime/crypto.hpp>
 #include <pulp_tooling/gpu_probe/recipes.hpp>
+
+// 0 in a tree without the native recipes (the in-tree Vellum UI mode), which
+// render through Pulp's 2D renderer. The catalog and result model stay.
+#ifndef PULP_CLI_NATIVE_GPU_PROBES
+#define PULP_CLI_NATIVE_GPU_PROBES 1
+#endif
 #if PULP_ENABLE_PROJECT_PACKAGE
 #include <pulp/project_package/atomic_publisher.hpp>
 #endif
@@ -443,6 +449,7 @@ bool path_chain_contains_symlink(const fs::path& path) {
     return false;
 }
 
+#if PULP_CLI_NATIVE_GPU_PROBES
 void write_artifacts(const fs::path& directory, const RecipeRun& run) {
     auto pinned = pulp::cli::gpu_artifacts::PinnedArtifactDirectory::open_or_create(directory);
     for (const auto& payload : run.payloads)
@@ -466,6 +473,7 @@ RecipeRun run_recipe(const std::string& recipe_id, const RunOptions& options,
     }
     throw std::runtime_error("recipe is registered but not available in this build: " + recipe_id);
 }
+#endif
 
 int cmd_gpu_probe(const std::vector<std::string>& args) {
     bool json = false;
@@ -509,6 +517,11 @@ int cmd_gpu_probe(const std::vector<std::string>& args) {
         std::cerr << "pulp gpu probe: unknown recipe '" << recipe_id << "'\n";
         return 2;
     }
+#if !PULP_CLI_NATIVE_GPU_PROBES
+    return report_probe_command_failure(
+        json, *recipe, options, "unavailable in this SDK", "native_probes_unavailable",
+        "this SDK serves its UI from Vellum and builds no native GPU probe recipes");
+#else
 
     try {
         const auto evidence_id = secure_gpu_evidence_id();
@@ -574,6 +587,7 @@ int cmd_gpu_probe(const std::vector<std::string>& args) {
         return report_probe_command_failure(json, *recipe, options, "runtime failure",
                                             "probe_runtime_failed", error.what());
     }
+#endif
 }
 
 } // namespace
