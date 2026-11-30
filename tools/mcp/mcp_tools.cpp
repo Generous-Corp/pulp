@@ -126,6 +126,13 @@ std::string handle_validate(const std::string& params_json) {
         cmd += " --all";
     }
     if (extract_bool(params_json, "screenshot", false)) {
+        if (ui_from_vellum())
+            return capability_unavailable_result(
+                "pulp validate --screenshot captures the editor through Pulp's view layer, which "
+                "this SDK does not build: its UI comes from Vellum",
+                "`vellum screenshot --bundle B --output shot.png` for a Vellum authoring bundle; "
+                "capturing a built plug-in's Vellum editor is not available yet",
+                "https://github.com/Generous-Corp/vellum/issues/894");
         cmd += " --screenshot";
     }
     cmd += " 2>&1";

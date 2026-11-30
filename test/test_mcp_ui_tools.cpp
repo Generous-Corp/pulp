@@ -12,14 +12,17 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "mcp_server_test_support.hpp"
 
 #include "mcp_json.hpp"
 #include "mcp_server.hpp"
 #include "mcp_tools.hpp"
+#include "mcp_tools_internal.hpp"
 
 using namespace mcp_test;
 using namespace pulp_mcp;
@@ -307,6 +310,85 @@ TEST_CASE("pulp_simulate_click rejects an absent target and ambiguous arguments"
 
     response = call("pulp_simulate_click", "{" + bundle + ",\"x\":10}");
     CHECK(is_error(response));
+}
+
+// Answers ui_from_vellum() as the Vellum mode for one scope.
+struct ScopedVellumMode {
+    explicit ScopedVellumMode(bool on) {
+        configure_ui_from_vellum_for_testing(on);
+    }
+    ~ScopedVellumMode() {
+        configure_ui_from_vellum_for_testing(std::nullopt);
+    }
+    ScopedVellumMode(const ScopedVellumMode&) = delete;
+    ScopedVellumMode& operator=(const ScopedVellumMode&) = delete;
+};
+
+TEST_CASE("pulp_screenshot demo renders on the Vellum host where the UI comes from Vellum",
+          "[mcp][tools][ui]") {
+    FakeHost host;
+    ScopedHostEnv env(host.script.string());
+    // No Pulp project and no pulp-screenshot: the demo must not need either.
+    TempDir elsewhere;
+    ScopedCurrentPath cwd(elsewhere.path);
+
+    {
+        ScopedVellumMode mode(true);
+        const auto response = call("pulp_screenshot", "{\"demo\":true,\"scale\":2}");
+        REQUIRE_FALSE(is_error(response));
+        const auto parsed = choc::json::parse(response);
+        CHECK(parsed["result"]["content"][0]["data"].getString() == kPixelPngBase64);
+        const auto log = host.log();
+        CHECK(log.find("demo.js") != std::string::npos);
+        CHECK(log.find("--capture-scale 2") != std::string::npos);
+
+        // Options the host has no control for are refused, not dropped.
+        const auto themed = call("pulp_screenshot", "{\"demo\":true,\"theme\":\"light\"}");
+        CHECK(is_error(themed));
+        require_contains(themed, "takes no theme");
+
+        // A Pulp JS UI script has no Vellum renderer: a typed refusal names
+        // what replaces it.
+        const auto script = call("pulp_screenshot", "{\"script\":\"ui.js\"}");
+        CHECK(is_error(script));
+        require_contains(script, R"JSON("code":"capability-unavailable")JSON");
+        require_contains(script, "vellum screenshot --bundle");
+    }
+
+    // Control: outside the mode the same call goes to pulp-screenshot, which
+    // this cwd does not have, so the host is never run.
+    const auto before = host.log();
+    ScopedVellumMode mode(false);
+    const auto response = call("pulp_screenshot", "{\"demo\":true}");
+    CHECK(is_error(response));
+    require_contains(response, "not in a Pulp project");
+    CHECK(host.log() == before);
+}
+
+TEST_CASE("screenshot flags on validate and kit verify name their replacement in the Vellum mode",
+          "[mcp][tools][ui]") {
+    TempDir scratch;
+    const auto project = scratch.path / "Project";
+    fs::create_directories(project / "core");
+    std::ofstream(project / "CMakeLists.txt") << "project(FakePulp VERSION 1.2.3)\n";
+    ScopedCurrentPath cwd(project);
+    ScopedVellumMode mode(true);
+
+    for (const auto& [tool, args] :
+         {std::pair<std::string, std::string>{"pulp_validate", "{\"screenshot\":true}"},
+          {"pulp_kit_verify", "{\"path\":\"kit\",\"execute_screenshots\":true}"}}) {
+        INFO(tool);
+        const auto response = call(tool, args);
+        CHECK(is_error(response));
+        require_contains(response, R"JSON("code":"capability-unavailable")JSON");
+        require_contains(response, "vellum/issues/894");
+        require_contains(response, "vellum screenshot --bundle");
+    }
+
+    // Without the screenshot flag the tool still runs its CLI: the refusal is
+    // scoped to the capability.
+    const auto plain = call("pulp_validate", "{}");
+    CHECK(plain.find("capability-unavailable") == std::string::npos);
 }
 
 #endif // !_WIN32
