@@ -446,6 +446,22 @@ temporary owner-private runtime directory. Durable receipts and artifacts live
 separately under `~/.pulp/state/control-broker/v1`; stopping or uninstalling the
 service does not remove that state. The legacy Inspector session/server is not
 exposed as a compatibility transport or second authority path.
+The broker is build-ordered after `pulp-control-standalone-host`, the installed
+headless host it launches. That host links `pulp::inspect-standalone-runtime`,
+whose `PULP_CONTROL_STANDALONE_COMPOSITION` property says which composition it
+holds. The full one drives Pulp's own view layer (UI capture and input, the
+inspector overlay, GPU health from the editor's frames) and is built on macOS
+with the GPU on. Otherwise the archive holds the minimal one, which serves
+session describe and state read. The host declares `dev.pulp.gpu/health.read@1`
+only with the full composition, and the control-shipping scan refuses a declared
+capability whose implementation is not linked. The property is exported, and
+`pulp_add_plugin` reads it for a plug-in's `CONTROL_CAPABILITIES`: against the
+minimal composition only `dev.pulp.instance/read@1` and `dev.pulp.state/read@1`
+are accepted, and any other capability is refused at configure time. With
+`PULP_UI_FROM_VELLUM_IN_TREE`, Pulp's view layer is not built, so the archive
+holds the minimal composition and the host links the view-free
+`pulp::standalone-contract` in place of `pulp::standalone`. The broker and the
+host then build in that mode too.
 Each service session must negotiate its own protocol version and mandatory
 receipt support. The broker validates operation input JSON before admission and
 successful output JSON before terminal completion. A started operation that
@@ -739,6 +755,7 @@ character path, live cyclic stage, and offline record-commit transaction.
 | Feature | Headers | Description |
 |---------|---------|-------------|
 | Stream handoff and rolling capture | `audio_stream_handoff.hpp`, `planar_audio_ring_buffer.hpp`, `rolling_audio_capture_buffer.hpp`, `realtime_sample_recorder.hpp` | Bridge generated/live/model audio into host-paced processing, keep bounded rolling history, freeze stable windows, and materialize captures off the audio thread |
+| Armed take selection | `triggered_take.hpp` | Select pre-roll and take length from caller-provided onset and quiet decisions, then retain the selected range through rolling capture |
 | Resident publication and shared paged storage | `published_sample_store.hpp`, `sample_slot_bank.hpp`, `sample_slot_materializer.hpp`, `sample_pool.hpp`, `sample_asset.hpp`, `sample_stream_window.hpp`, `sample_stream_scheduler.hpp`, `sample_stream_service.hpp`, `sample_stream_async_service.hpp`, `sample_stream_decode_pool.hpp`, `sample_memory_governor.hpp`, `sample_preload_contract.hpp`, `sample_stream_voice_reader.hpp`, `sample_stream_loop_voice_reader.hpp` | Publish resident generations or build immutable assets over a shared page cache; bounded commands, fixed-scratch decode, shared memory budgeting, and narrow or loop-aware voice readers keep the two ownership models explicit |
 | Sample interpolation | `sample_interpolation.hpp`, `sample_sinc_kernel.hpp` | Share hold, nearest, linear, Hermite, Lagrange, and prepared ratio-tracking sinc footprints across resident and paged playback; build normalized immutable cutoff tables off the callback |
 | Sampler octave mips | `sample_mip_builder.hpp`, `sample_mip_sidecar.hpp` | Build resident or persisted octave levels with the sampler decimator; authenticate source and payload identities, then publish sidecar manifests transactionally for strict runtime admission |
@@ -987,12 +1004,14 @@ send_sysex(inquiry);  // Send over MIDI port
 | Files | `midi_file.hpp` | Read/write Standard MIDI Files |
 | Messages | via CHOC | `ShortMessage::noteOn(0, 60, 100)` |
 | Raw SysEx dumps | `sysex_dump.hpp` | Validate strict binary dumps under file, frame and count limits, then visit borrowed frame bytes and zero-based source offsets |
+| Parameter writes | `parameter_write.hpp` | Encode a checked MIDI 1.0 RPN or NRPN write as three or four ordered Control Change messages, with exact 7-bit or 14-bit data |
+| Held-note transpose | `held_pitch_transpose.hpp` | Change the shift for new MIDI 1.0 notes while releasing each held note at the pitch it sounded |
 | Tuning | `tuning.hpp`, `mts_esp_tuning.hpp`, `scala_tuning.hpp` | Provider-neutral note-to-frequency API with 12-TET default, optional MTS-ESP session/SysEx provider, and optional Scala SCL/KBM local-file provider |
 | UMP | `ump.hpp` | MIDI 2.0 Universal MIDI Packets, MPE zones |
 | MPE | `mpe_voice_tracker.hpp`, `mpe_buffer.hpp`, `mpe_synth_voice.hpp` | Per-note pitch bend / pressure / timbre tracking, opt-in sidecar buffer, and voice/allocator helpers. See [docs/guides/mpe.md](../guides/mpe.md) |
 | Utility kernels | `utility_kernels.hpp` umbrella; `routing_utility_kernels.hpp`, `note_utility_kernels.hpp`, `controller_utility_kernels.hpp` | Fixed-capacity channel routing, note-range filtering, keyboard splitting, balanced note-length shaping, low/high/last monophonic priority with legato/glide state, CC mapping/smoothing, and scale-aware MPE bend/glide |
 
-Every utility kernel publishes a `MidiUtilityContract` describing maximum event
+The kernels in `utility_kernels.hpp` publish a `MidiUtilityContract` describing maximum event
 amplification, fixed state capacity, overflow behavior, same-sample ordering,
 and transport requirements. Stateful note kernels retain release debt when an
 output buffer fills: stop, seek, loop, reset, and spec replacement call
@@ -1014,6 +1033,18 @@ packets. Note-addressed expression (poly pressure plus MIDI 2 per-note
 controllers, bend, and management) follows the addressed note through a range
 or split. A split duplicates channel-wide voice messages onto both configured
 output channels. Other UMP message types and SysEx retain their exact payloads.
+
+`HeldPitchTranspose` appends to the caller's MIDI 1.0 output and keeps a
+bounded record of each attack. Reserve and limit the output buffer before
+realtime processing. Shift changes apply to subsequent attacks. Releases
+keep their original status and velocity and use the stored pitch. If the
+output fills, call `process()` on the next block to retry owned releases at
+offset zero. Choose clamp or drop for keys shifted outside 0–127. The caller
+handles SysEx and UMP sidecars. All Sound Off and All Notes Off end ownership
+for their channel. If refused, they retry before individual releases and
+new attacks. Call `queue_releases()` on an in-place host reset and `reset()`
+after downstream silence or teardown. A host reset consumes late releases
+for retired input keys until each key next receives an attack.
 
 `audio/midi_voice_modulation_adapter.hpp` projects a caller-selected voice slot's
 note/MPE state into the existing `VoiceModulationBuffer`. Voice ownership stays

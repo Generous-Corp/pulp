@@ -9,6 +9,57 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12520"></a>
+## [1.252.0] - 2026-11-30
+
+- release/version bump ([#13104](https://github.com/Generous-Corp/pulp/pull/13104))
+- test/triggered take history capacity ([#13101](https://github.com/Generous-Corp/pulp/pull/13101))
+- feature/sysex virtual backup ([#13100](https://github.com/Generous-Corp/pulp/pull/13100))
+- feature/c4a row2 inspect control ([#13099](https://github.com/Generous-Corp/pulp/pull/13099))
+- feature/app updates vellum ([#13069](https://github.com/Generous-Corp/pulp/pull/13069))
+- test/standalone app menu titles ([#13098](https://github.com/Generous-Corp/pulp/pull/13098))
+- fix/gain template editor fill ([#13097](https://github.com/Generous-Corp/pulp/pull/13097))
+
+<a id="v12511"></a>
+## [1.251.1] - 2026-11-29
+
+- release/version bump ([#13096](https://github.com/Generous-Corp/pulp/pull/13096))
+
+<a id="v12510"></a>
+## [1.251.0] - 2026-11-29
+
+- release/version bump ([#13094](https://github.com/Generous-Corp/pulp/pull/13094))
+- fix/standalone app menu ([#13093](https://github.com/Generous-Corp/pulp/pull/13093))
+- feature/d19 vellum graph tests ([#13059](https://github.com/Generous-Corp/pulp/pull/13059))
+- feature/triggered audio take ([#13092](https://github.com/Generous-Corp/pulp/pull/13092))
+
+<a id="v12500"></a>
+## [1.250.0] - 2026-11-29
+
+- release/version bump ([#13091](https://github.com/Generous-Corp/pulp/pull/13091))
+- feature/format core ui free chrome ([#13065](https://github.com/Generous-Corp/pulp/pull/13065))
+
+<a id="v12490"></a>
+## [1.249.0] - 2026-11-29
+
+- release/version bump ([#13089](https://github.com/Generous-Corp/pulp/pull/13089))
+- feature/standalone ui free settings ([#13064](https://github.com/Generous-Corp/pulp/pull/13064))
+
+<a id="v12480"></a>
+## [1.248.0] - 2026-11-29
+
+- release/version bump ([#13087](https://github.com/Generous-Corp/pulp/pull/13087))
+- feature/sysex descriptor bound publication ([#13086](https://github.com/Generous-Corp/pulp/pull/13086))
+- feature/midi parameter write ([#13085](https://github.com/Generous-Corp/pulp/pull/13085))
+- fix/setup shared source relink ([#13033](https://github.com/Generous-Corp/pulp/pull/13033))
+- feature/sysex offline compare ([#13082](https://github.com/Generous-Corp/pulp/pull/13082))
+
+<a id="v12470"></a>
+## [1.247.0] - 2026-11-29
+
+- release/version bump ([#13084](https://github.com/Generous-Corp/pulp/pull/13084))
+- feature/smf sysex extraction ([#13083](https://github.com/Generous-Corp/pulp/pull/13083))
+
 <a id="v12460"></a>
 ## [1.246.0] - 2026-11-29
 
@@ -14043,6 +14094,13 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.252.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.252.0
+[1.251.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.251.1
+[1.251.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.251.0
+[1.250.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.250.0
+[1.249.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.249.0
+[1.248.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.248.0
+[1.247.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.247.0
 [1.246.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.246.0
 [1.244.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.244.0
 [1.243.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.243.0

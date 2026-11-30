@@ -2,7 +2,7 @@
   "$schema": "agent-capabilities.schema.json",
   "schema": "pulp.agent-capabilities.v1",
   "schema_minor": 1,
-  "manifest_revision": 95,
+  "manifest_revision": 98,
   "required_features": [
     "capability-contract-version-v1",
     "coverage-state-v1",
@@ -17,11 +17,11 @@
     "domains": {
       "audio": {
         "state": "partial",
-        "capabilities": 9
+        "capabilities": 10
       },
       "midi": {
         "state": "partial",
-        "capabilities": 17
+        "capabilities": 19
       },
       "music": {
         "state": "partial",
@@ -304,6 +304,64 @@
         }
       },
       "contract_digest": "sha256:9cb9cc93d1fba2405fe1d30e1b8c8ea76f8f3e9b6775697bf2b34540a1e366c9"
+    },
+    {
+      "key": "audio.triggered-take",
+      "domain": "audio",
+      "summary": "Select a bounded audio take with pre-roll and completion after uninterrupted quiet.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "arm on the capture owner with a frame budget and available pre-roll",
+        "prepare": "caller prepares rolling audio storage and its onset detector",
+        "process": "observe each input frame and return a completed take extent",
+        "reset": "cancel on the capture owner",
+        "release": "caller owns all audio storage and publication"
+      },
+      "state_model": "Fixed counters for one armed take. No audio ownership or allocation.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "invariant",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Per-frame onset and quiet decisions and explicit pre-roll, quiet and take limits.",
+      "output_domain": "Optional completed extent ending at the current input frame with a reason.",
+      "units": [
+        "frames"
+      ],
+      "latency": "configured quiet run or take frame limit",
+      "tail": "none",
+      "scheduling": "Once per input frame on the capture owner.",
+      "bindings": [
+        {
+          "role": "process",
+          "kind": "cpp_function",
+          "include": "pulp/audio/triggered_take.hpp",
+          "qualified_name": "pulp::audio::TriggeredTake::process_frame",
+          "target": "Pulp::audio",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:d3e90465a9cc3a411698c531fc5c24eac8ef3eb79e22ae8364f923ea85653da8"
     },
     {
       "key": "audio.unison-voice-stack",
@@ -854,6 +912,66 @@
       "contract_digest": "sha256:bb10c5a5d34f7f201defb44c5a9b87ff7b63a149dcd6a7728b57630e50f02cc0"
     },
     {
+      "key": "midi.held-pitch-transpose",
+      "domain": "midi",
+      "summary": "Transpose MIDI 1 notes while preserving each held note's sounding pitch on release.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "choose the pitch-range and poly-pressure policies",
+        "prepare": "reserve and bound the caller's output MIDI buffer before realtime use",
+        "process": "append MIDI 1 output and retry blocked owned releases before new output",
+        "reset": "queue held releases on host reset; clear ownership after panic or output teardown",
+        "release": "the caller owns transport and downstream note cleanup"
+      },
+      "state_model": "Bounded FIFO pitch ownership, suppressed attacks and pending releases.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "MIDI 1 events in input order and a semitone shift for the current block.",
+      "output_domain": "Appended MIDI 1 events and an output-completeness result. Sidecars stay with the caller.",
+      "units": [
+        "MIDI note",
+        "semitones",
+        "samples"
+      ],
+      "latency": "none for admitted events; blocked releases retry in a later block",
+      "tail": "pending channel terminations and owned note releases",
+      "scheduling": "Input sample offsets for normal delivery and offset zero for retried releases.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/midi/held_pitch_transpose.hpp",
+          "qualified_name": "pulp::midi::HeldPitchTranspose<>",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:9f4edd11c7872c6096989f1f0e88f895d3f37cc6f834f3f5052ca4d68db97974"
+    },
+    {
       "key": "midi.humanize",
       "domain": "midi",
       "contract_version": {
@@ -1108,6 +1226,65 @@
         }
       },
       "contract_digest": "sha256:f644902c6194883b17263fc5a4c51548b7c917a9ecde8cbb880f6667e401174c"
+    },
+    {
+      "key": "midi.midi1-parameter-write",
+      "domain": "midi",
+      "summary": "Encode an exact MIDI 1.0 RPN or NRPN value as ordered Control Change bytes.",
+      "rt_class": "any",
+      "lifecycle": {
+        "construction": "validate channel, parameter number and exact-width integer value",
+        "prepare": "none",
+        "process": "return three or four ordered Control Change messages",
+        "reset": "none",
+        "release": "value owns fixed-capacity storage"
+      },
+      "state_model": "Stateless fixed-capacity encoding. Sequence leaves the parameter selected.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "MIDI 1.0 channel 0 to 15, RPN or NRPN address, and exact 7-bit or 14-bit value.",
+      "output_domain": "Three or four complete MIDI Control Change packets, or no sequence for invalid input.",
+      "units": [
+        "MIDI channel",
+        "MIDI data bytes"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "Synchronous bounded encoding. The caller owns transport timing.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/parameter_write.hpp",
+          "qualified_name": "pulp::midi::MidiParameterWrite::encode",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:a9abed66cfc4744aec92fb5ccdfec8bfae57ab7189c6f0fa2df22c18e7c1eac0"
     },
     {
       "key": "midi.monophonic-note-selection",
@@ -8794,10 +8971,10 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 116,
+    "total": 119,
     "by_domain": {
-      "audio": 9,
-      "midi": 17,
+      "audio": 10,
+      "midi": 19,
       "music": 7,
       "offline": 0,
       "sequence": 2,

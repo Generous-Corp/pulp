@@ -71,6 +71,20 @@ PULP_FORMAT_IMAGE_LOCAL inline bool register_editor_dawn_bootstrap(std::string_v
     return failure.empty();
 }
 
+namespace detail {
+/// Ask a `PluginViewHost` for an offscreen-only GPU surface. True when the
+/// installed Vellum host takes the request; an older host has no such option
+/// and keeps its presentable surface.
+template <typename Options> bool request_offscreen_host(Options& options) {
+    if constexpr (requires(Options& o) { o.offscreen = true; }) {
+        options.offscreen = true;
+        return true;
+    } else {
+        return false;
+    }
+}
+} // namespace detail
+
 template <typename ViewType>
 class Editor final : public format::Editor, public format::EditorAttachDiagnostics {
     static_assert(std::is_base_of_v<::vellum::view::View, ViewType>,
@@ -133,6 +147,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         ::vellum::view::PluginViewHost::Options options;
         options.size = {size_.width, size_.height};
         options.use_gpu = true;
+        // A host that never shows the window (a headless capture) needs no
+        // presentable surface; the editor renders for frame capture only.
+        if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
+            detail::request_offscreen_host(options);
         if constexpr (
             requires(const ViewType& view) {
                 { view.editor_defers_presentation() } -> std::convertible_to<bool>;

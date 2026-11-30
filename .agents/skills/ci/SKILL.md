@@ -14129,3 +14129,17 @@ runner cannot stall a refresh. It runs only when a dispatch passes a Windows
 `runs-on` selector, and then it is required for that run. The contract is
 pinned by `tools/scripts/test_codecov_upload_contract.py` and
 `tools/scripts/test_windows_x64_routing.py`.
+
+## The Vellum pin bump workflow downloads before it holds a credential
+
+`vellum-pin-bump.yml` runs `tools/deps/pulp_lock_update.py` (which downloads
+Vellum archives and hashes them) in steps that reference no secret;
+`RELEASE_BOT_TOKEN` (the PAT version-at-land uses, so the PR's checks run) is
+referenced only by the last substantive step, which runs
+`tools/ci/vellum_pin_bump_pr.py` to push `bot/vellum-pin-<tag>` and open the
+one `chore(deps)` PR. Keep that order: `test_vellum_pin_bump.py` fails if a
+secret appears anywhere else. A refusal opens or comments on one "Vellum pin
+bump failed" issue and the next success closes it, and the run still goes red.
+The workflow never arms or merges, closes a superseded older bump PR, and does
+not reopen a bump PR a human closed. Its cron is slower than hourly on purpose,
+so it needs no `schedule-backstop.json` entry.

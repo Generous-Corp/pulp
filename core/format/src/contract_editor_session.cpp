@@ -108,6 +108,8 @@ class ContractEditorSession::Context final : public EditorContext {
             return as_extension(native_surface_);
         if (id == editor_keys_after_native_pass_extension_id && hooks_.keys_after_native_pass)
             return &hooks_;
+        if (id == editor_offscreen_extension_id && hooks_.offscreen)
+            return &hooks_;
         return nullptr;
     }
     NativeSurfaceHostState& native_surface() {

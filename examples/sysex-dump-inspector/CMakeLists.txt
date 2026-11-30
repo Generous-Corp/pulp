@@ -9,7 +9,7 @@ target_link_libraries(pulp-sysex-inspect PRIVATE Pulp::midi)
 
 include(CTest)
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_package(Python3 3.7 REQUIRED COMPONENTS Interpreter)
     add_test(NAME sysex-dump-inspector
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_inspector.py"
             "$<TARGET_FILE:pulp-sysex-inspect>")

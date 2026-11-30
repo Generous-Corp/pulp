@@ -9,6 +9,13 @@
 #           alias's real target; a defined pulp-view-core, a lower-case
 #           pulp::render left on Pulp's own renderer, and a missing editor
 #           bridge are each refused.
+#   graph-editor  The node editor in this mode. Stand-in targets, no Vellum
+#           needed. The legacy GraphEditorView suites register only while
+#           pulp::view-graph-editor exists (control: they do when it does),
+#           pulp::vellum-graph's closure passes the package's link-edge check
+#           without that target (control: the same closure with it added is
+#           refused), and the option refuses to configure without
+#           PULP_ENABLE_PULP_VELLUM_GRAPH.
 #   install-rules  A static read of PulpInstallRules.cmake: every install of a
 #           path under a skipped directory is gated on the mode, and the target
 #           and header drops are wired in.
@@ -82,6 +89,136 @@ function(_fixture name body out_rc out_text)
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(${out_rc} "${_rc}" PARENT_SCOPE)
     set(${out_text} "${_out}${_err}" PARENT_SCOPE)
+endfunction()
+
+# Builds the control broker in an option-on tree with the GPU on. The broker is
+# build-ordered after the installed Standalone control host, so the host and the
+# Standalone control runtime build with it, and the host's control-shipping scan
+# runs on the linked binary. In the mode the host holds the minimal Standalone
+# composition, so it must link the view-free Standalone core and declare no
+# capability that composition does not serve (the scan refuses one). `ninja` is
+# the scenario's ninja, or empty when it configured with the default generator;
+# the link-line check reads Ninja's build graph and is skipped without it.
+function(_vellum_in_tree_control_build build_dir ninja)
+    file(STRINGS "${build_dir}/CMakeCache.txt" _scan_line
+        REGEX "^PULP_pulp-control-standalone-host_CONTROL_SHIPPING_SCAN_TARGET:")
+    file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
+        REGEX "^PULP_pulp-control-standalone-host_INSPECTOR_MANIFEST:")
+    string(REGEX REPLACE "^[^=]*=" "" _scan_target "${_scan_line}")
+    string(REGEX REPLACE "^[^=]*=" "" _manifest "${_manifest_line}")
+    if(NOT _scan_target OR NOT _manifest)
+        message(FATAL_ERROR "real: the Standalone control host has no shipping scan or manifest in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}"
+            --target pulp-control-broker "${_scan_target}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the control broker or its Standalone control host did not build in the mode:\n${_out}${_err}")
+    endif()
+    foreach(_artifact IN ITEMS inspect/pulp-control-broker inspect/pulp-control-standalone-host)
+        if(NOT EXISTS "${build_dir}/${_artifact}")
+            message(FATAL_ERROR "real: the build succeeded but ${_artifact} is missing")
+        endif()
+    endforeach()
+    file(READ "${_manifest}" _capabilities)
+    _expect("${_capabilities}" "\"dev\\.pulp\\.state/read@1\"" "state read declared by the Standalone control host")
+    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the minimal Standalone control host")
+    if(ninja)
+        execute_process(COMMAND "${ninja}" -C "${build_dir}" -t commands pulp-control-standalone-host
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _commands ERROR_QUIET)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: ninja could not list the Standalone control host's commands")
+        endif()
+        string(REGEX MATCH "[^\n]*-o inspect/pulp-control-standalone-host [^\n]*" _link "${_commands}")
+        if(NOT _link)
+            message(FATAL_ERROR "real: no link command for the Standalone control host in:\n${_commands}")
+        endif()
+        _expect("${_link}" "libpulp-standalone-contract\\.a" "the view-free Standalone core in the host's link")
+        _reject("${_link}" "libpulp-standalone\\.a" "the Standalone chrome archive in the host's link")
+        message(STATUS "real: the control broker and its Standalone control host build in the mode, on the view-free Standalone core")
+    else()
+        message(STATUS "real: the control broker and its Standalone control host build in the mode; "
+            "the host's link line is not read (it needs Ninja's build graph)")
+    endif()
+endfunction()
+
+# A plug-in shaped like a `pulp create` one, with control capabilities, added to
+# the same option-on tree through a deferred project include, so no file in the
+# source tree changes. It names no editor, so in the mode it gets the generated
+# Vellum editor and the view-free Standalone core. Its capability allow-list
+# follows the Standalone control composition: a capability only the full one
+# serves is refused at configure, and with instance and state read it builds its
+# Standalone and its control host, which declare exactly those.
+function(_vellum_in_tree_control_plugin build_dir)
+    set(_src "${FIXTURE_DIR}/real-control-probe")
+    file(REMOVE_RECURSE "${_src}")
+    file(WRITE "${_src}/probe.cpp"
+        "#include \"${PULP_SOURCE_DIR}/test/fixtures/no_editor_link_floor/no_editor_gain.hpp\"\n"
+        "std::unique_ptr<pulp::format::Processor> create_in_tree_control_probe() {\n"
+        "    return pulp::test_fixtures::create_no_editor_gain();\n"
+        "}\n")
+    file(WRITE "${_src}/main.cpp"
+        "#include <pulp/format/standalone.hpp>\n"
+        "#include <memory>\n"
+        "std::unique_ptr<pulp::format::Processor> create_in_tree_control_probe();\n"
+        "int main() {\n"
+        "    pulp::format::StandaloneApp app(&create_in_tree_control_probe);\n"
+        "    return app.run_with_editor(false) ? 0 : 1;\n"
+        "}\n")
+    # Runs deferred in the top-level directory, so its paths are absolute and the
+    # Standalone entry is added to the app target directly.
+    file(WRITE "${_src}/probe.cmake"
+        "string(REPLACE \",\" \";\" _caps \"\${PULP_IN_TREE_CONTROL_PROBE_CAPABILITIES}\")\n"
+        "pulp_add_plugin(InTreeControlProbe FORMATS Standalone\n"
+        "    PLUGIN_NAME InTreeControlProbe BUNDLE_ID dev.pulp.in-tree-control-probe\n"
+        "    SOURCES \"${_src}/probe.cpp\" PROCESSOR_FACTORY create_in_tree_control_probe\n"
+        "    CONTROL_PROFILE developer-local CONTROL_CAPABILITIES \${_caps})\n"
+        "target_sources(InTreeControlProbe_Standalone PRIVATE \"${_src}/main.cpp\")\n")
+    set(_include "${FIXTURE_DIR}/real-control-probe-include.cmake")
+    file(WRITE "${_include}"
+        "if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)\n"
+        "    cmake_language(DEFER DIRECTORY \"\${CMAKE_SOURCE_DIR}\" CALL include\n"
+        "        \"${_src}/probe.cmake\")\n"
+        "endif()\n")
+
+    # Refused: session control is served by the full composition only.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
+            "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.session/control@1"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_out}${_err}")
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: a plug-in declaring session control configured against the minimal Standalone composition:\n${_text}")
+    endif()
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.session/control@1' is not yet implemented by the canonical Standalone adapter"
+        "session control refused against the minimal Standalone composition")
+
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
+            "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.state/read@1"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: a plug-in declaring instance and state read did not configure in the mode:\n${_out}${_err}")
+    endif()
+    file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
+        REGEX "^PULP_InTreeControlProbe_INSPECTOR_MANIFEST:")
+    string(REGEX REPLACE "^[^=]*=" "" _manifest "${_manifest_line}")
+    if(NOT _manifest)
+        message(FATAL_ERROR "real: the control probe plug-in has no capability manifest in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}"
+            --target InTreeControlProbe_Standalone InTreeControlProbe_ControlHost
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the control probe plug-in's Standalone or control host did not build in the mode:\n${_out}${_err}")
+    endif()
+    file(READ "${_manifest}" _capabilities)
+    _expect("${_capabilities}" "\"capabilities\": \\[\"dev\\.pulp\\.instance/read@1\", \"dev\\.pulp\\.state/read@1\"\\]"
+        "exactly instance and state read declared by the control probe plug-in")
+    message(STATUS "real: a pulp create-shaped plug-in builds its Standalone and control host in the mode "
+        "with instance and state read, and a capability of the full Standalone composition is refused")
 endfunction()
 
 if(SCENARIO STREQUAL "guards")
@@ -208,6 +345,75 @@ if(SCENARIO STREQUAL "guards")
     endif()
 
     message(STATUS "guards: ok")
+
+elseif(SCENARIO STREQUAL "graph-editor")
+    set(_legacy_file "${PULP_SOURCE_DIR}/test/cmake/graph_editor_legacy_tests.cmake")
+    set(_check "${PULP_SOURCE_DIR}/integrations/pulp-vellum-graph/tests/check_link_edges.cmake")
+    # Registers the real legacy-suite file against stand-in test helpers and
+    # reports which suites it asked for.
+    function(_legacy_fixture name with_legacy_target out_text)
+        set(_body "")
+        if(with_legacy_target)
+            string(APPEND _body "add_library(pulp-view-graph-editor INTERFACE)\nadd_library(pulp::view-graph-editor ALIAS pulp-view-graph-editor)\n")
+        endif()
+        string(APPEND _body
+            "add_library(pulp::view INTERFACE IMPORTED)\n"
+            "function(pulp_add_test_group name)\n  cmake_parse_arguments(A \"\" \"\" LIBRARIES \${ARGN})\n  add_library(\${name} INTERFACE)\n  set_property(TARGET \${name} PROPERTY LINK_LIBRARIES \${A_LIBRARIES})\n  message(STATUS \"registered group \${name}\")\nendfunction()\n"
+            "function(pulp_add_test_suite name)\n  message(STATUS \"registered suite \${name}\")\nendfunction()\n"
+            "include(\"${_legacy_file}\")\n")
+        _fixture(${name} "${_body}" _rc _text)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "graph-editor: fixture ${name} did not configure:\n${_text}")
+        endif()
+        set(${out_text} "${_text}" PARENT_SCOPE)
+    endfunction()
+    _legacy_fixture(legacy-present TRUE _text)
+    _expect("${_text}" "registered suite pulp-test-graph-editor-view" "the legacy suite with its target (control)")
+    _expect("${_text}" "registered suite pulp-test-graph-editor-open" "the legacy open suite with its target (control)")
+    _legacy_fixture(legacy-absent FALSE _text)
+    _reject("${_text}" "registered (group|suite)" "a legacy graph-editor suite without its target")
+
+    # The closure of pulp::vellum-graph as the package's own test walks it.
+    function(_graph_fixture name extra out_text)
+        set(_dir "${FIXTURE_DIR}/${name}")
+        file(REMOVE_RECURSE "${_dir}")
+        file(WRITE "${_dir}/CMakeLists.txt"
+            "cmake_minimum_required(VERSION 3.25)\nproject(g LANGUAGES NONE)\n"
+            "add_library(pulp::host INTERFACE IMPORTED)\n"
+            "add_library(Vellum::MirrorView_core INTERFACE IMPORTED)\n"
+            "add_library(pulp-vellum-graph INTERFACE)\n"
+            "add_library(pulp::vellum-graph ALIAS pulp-vellum-graph)\n"
+            "${extra}"
+            "target_link_libraries(pulp-vellum-graph INTERFACE pulp::host Vellum::MirrorView_core)\n"
+            "get_target_property(_links pulp-vellum-graph INTERFACE_LINK_LIBRARIES)\n"
+            "string(REPLACE \";\" \"\\n\" _text \"pulp::vellum-graph;\${_links}\")\n"
+            "file(WRITE \"\${CMAKE_BINARY_DIR}/closure.txt\" \"\${_text}\\n\")\n")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_dir}" -B "${_dir}/build"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _o ERROR_VARIABLE _e)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "graph-editor: closure fixture ${name} failed:\n${_o}${_e}")
+        endif()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -DCLOSURE_FILE=${_dir}/build/closure.txt -P "${_check}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _o ERROR_VARIABLE _e)
+        set(${out_text} "${_o}${_e}" PARENT_SCOPE)
+        set(_graph_rc ${_rc} PARENT_SCOPE)
+    endfunction()
+    _graph_fixture(graph-clean "" _text)
+    if(NOT _graph_rc EQUAL 0)
+        message(FATAL_ERROR "graph-editor: pulp::vellum-graph's closure was refused:\n${_text}")
+    endif()
+    _graph_fixture(graph-legacy
+        "add_library(pulp::view-graph-editor INTERFACE IMPORTED)\ntarget_link_libraries(pulp-vellum-graph INTERFACE pulp::view-graph-editor)\n"
+        _text)
+    if(_graph_rc EQUAL 0)
+        message(FATAL_ERROR "graph-editor: a closure reaching pulp::view-graph-editor was accepted")
+    endif()
+    _expect("${_text}" "the graph editor reaches pulp::view-graph-editor" "the legacy-target refusal")
+
+    # The mode needs the package: the refusal sits in the top-level option block.
+    file(READ "${PULP_SOURCE_DIR}/CMakeLists.txt" _root)
+    _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_GRAPH\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON" "the graph package requirement")
+    message(STATUS "graph-editor: ok")
 
 elseif(SCENARIO STREQUAL "install-rules")
     # A static read of the install rules: every install of a path under a
@@ -502,6 +708,7 @@ elseif(SCENARIO STREQUAL "real")
     set(_common ${_generator} -DCMAKE_BUILD_TYPE=Release
         -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=OFF
         -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+        -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
         -DVellum_DIR=${VELLUM_DIR})
 
     file(REMOVE_RECURSE "${FIXTURE_DIR}/real-off" "${FIXTURE_DIR}/real-on"
@@ -608,6 +815,7 @@ elseif(SCENARIO STREQUAL "real")
         if(NOT _gpu_error_count EQUAL 1)
             message(FATAL_ERROR "real: GPU on failed for more than the refusal:\n${_text}")
         endif()
+        message(STATUS "real: control build not reached: the GPU-on mode does not generate while consumers are unported")
     else()
         if(NOT _rc EQUAL 0 OR _gpu_error_count GREATER 0)
             message(FATAL_ERROR "real: GPU on did not generate with no consumer left to port:\n${_text}")
@@ -658,7 +866,24 @@ elseif(SCENARIO STREQUAL "real")
                     message(FATAL_ERROR "real: the device layer (${_o}) is not in all; the check cannot see all")
                 endif()
             endforeach()
+            # The control broker, the installed Standalone control host it ships
+            # beside, and the Standalone control runtime build in the mode, so
+            # they stay in all rather than following an unbuilt target out.
+            foreach(_name IN ITEMS pulp-control-broker pulp-control-standalone-host
+                    pulp-inspect-standalone-runtime)
+                _outputs_of("${_name}" _outs)
+                if(NOT _outs)
+                    message(FATAL_ERROR "real: ninja reported no outputs for ${_name}")
+                endif()
+                foreach(_o IN LISTS _outs)
+                    if(NOT _o IN_LIST _all_inputs)
+                        message(FATAL_ERROR "real: ${_name} builds in the mode but ${_o} is not in all")
+                    endif()
+                endforeach()
+            endforeach()
         endif()
+        _vellum_in_tree_control_build("${FIXTURE_DIR}/real-on" "${_ninja}")
+        _vellum_in_tree_control_plugin("${FIXTURE_DIR}/real-on")
     endif()
 
     _expect("${_text}" "pulp::gpu-device stays Pulp's \\(pulp-gpu-device\\)" "Pulp's own device layer with the GPU on")

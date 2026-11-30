@@ -87,6 +87,9 @@ struct StandaloneContractEditorOptions {
     /// Called once with the app menu's items, before the loop, headless runs
     /// included (a headless window installs no menu). For tests.
     std::function<void(const std::vector<StandaloneContractMenuItem>&)> test_on_app_menu;
+    /// Install the app menu even when the process already has a main menu
+    /// (a test's AppKit can supply one). Off: an existing menu is kept.
+    bool test_replace_main_menu = false;
     /// Called once with the native window (an `NSWindow*` on macOS) before
     /// the loop runs, so a test can reach its delegate.
     std::function<void(void* native_window)> on_window_ready;

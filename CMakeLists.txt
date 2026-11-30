@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.247.0
+    VERSION 1.253.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -160,6 +160,14 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM=ON and "
             "PULP_ENABLE_PULP_VELLUM_AUDIO=ON, the packages behind pulp::view-tooling "
             "and pulp::view-audio")
+    endif()
+    # core/view/audio (pulp::view-graph-editor) is left out with core/view, so
+    # the SignalGraph node editor in this mode is pulp::vellum-graph.
+    if(NOT PULP_ENABLE_PULP_VELLUM_GRAPH)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
+            "the node editor comes from the Vellum graph package, Pulp's own "
+            "pulp::view-graph-editor is left out with core/view")
     endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
@@ -1005,13 +1013,27 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
         inspect/src/control_standalone_host_main.cpp)
     set_target_properties(pulp-control-standalone-host PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/inspect")
+    # The host is headless and needs only the Standalone core. Where the UI
+    # comes from Vellum in tree, pulp::standalone (whose chrome is built on
+    # Pulp's own view layer) does not build, so the host links the view-free
+    # core, pulp::standalone-contract.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_control_host_standalone pulp::standalone-contract)
+    else()
+        set(_pulp_control_host_standalone pulp::standalone)
+    endif()
     target_link_libraries(pulp-control-standalone-host PRIVATE
-        pulp::inspect-standalone-runtime pulp::standalone)
+        pulp::inspect-standalone-runtime ${_pulp_control_host_standalone})
     target_link_options(pulp-control-standalone-host PRIVATE
         "LINKER:-dead_strip_dylibs")
     set(_pulp_control_standalone_capabilities
         "dev.pulp.instance/read@1;dev.pulp.state/read@1")
-    if(PULP_ENABLE_GPU)
+    # GPU health is served by the full Standalone composition only
+    # (inspect/CMakeLists.txt). The shipping scan refuses a declared capability
+    # whose implementation is not linked.
+    get_target_property(_pulp_control_standalone_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+    if(_pulp_control_standalone_composition STREQUAL "full")
         list(APPEND _pulp_control_standalone_capabilities
             "dev.pulp.gpu/health.read@1")
     endif()

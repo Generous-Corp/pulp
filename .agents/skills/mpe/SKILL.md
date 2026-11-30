@@ -467,3 +467,13 @@ For a raw SysEx dump already in memory, use `pulp/midi/sysex_dump.hpp`.
 spans with source offsets. Keep the bytes alive and unchanged. The dump path
 requires strict F0/F7 framing and rejects realtime bytes. The live transport
 accumulator handles realtime interleaving and aborts before delivering frames.
+
+## Exact parameter writes
+
+Use `pulp/midi/parameter_write.hpp` for MIDI 1.0 RPN/NRPN writes with
+integer values. `MidiParameterWrite::encode` checks the zero-based channel,
+14-bit parameter and requested 7- or 14-bit data value. It produces ordered
+Control Change bytes, leaves the parameter selected and reserves 0x3fff in
+both families to match `RpnParser`. Send the sequence together on its channel
+so a different parameter selection cannot interleave. The MPE configuration
+and pitch-bend helpers use this encoder and retain their domain-specific ranges.
