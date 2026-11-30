@@ -105,7 +105,7 @@ class FixtureSystem final : public MidiSystem {
         std::vector<MidiPortInfo> ports;
         for (const auto* id : {"selected", "empty", "slow-open", "maximum", "overflow", "malformed",
                                "two-frames", "partial", "disconnected", "silent", "open-failure",
-                               "offline"}) {
+                               "offline", "0", "duplicate", "duplicate"}) {
             MidiPortInfo port;
             port.id = id;
             port.online = port.id != "offline";

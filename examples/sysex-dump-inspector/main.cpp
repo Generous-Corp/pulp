@@ -547,17 +547,26 @@ struct CaptureState {
 };
 
 int capture(const char* port_id, const char* destination, std::chrono::milliseconds timeout) {
+    const std::string_view requested_id(port_id != nullptr ? port_id : "");
+    if (requested_id.empty() || requested_id == "0") {
+        std::cerr << "input port selector is ambiguous or unavailable: " << requested_id << '\n';
+        return 1;
+    }
     auto system = pulp::midi::create_midi_system();
     if (!system) {
         std::cerr << "no MIDI system on this platform\n";
         return 1;
     }
     const auto ports = system->enumerate_inputs();
-    const auto it = std::find_if(ports.begin(), ports.end(), [&](const auto& port) {
-        return port.id == port_id && port.online;
+    const auto matches = std::count_if(ports.begin(), ports.end(), [&](const auto& port) {
+        return port.id == requested_id && port.online;
     });
-    if (it == ports.end()) {
+    if (matches == 0) {
         std::cerr << "input port is not an online source: " << port_id << '\n';
+        return 1;
+    }
+    if (matches != 1) {
+        std::cerr << "input port selector is ambiguous: " << requested_id << '\n';
         return 1;
     }
 
