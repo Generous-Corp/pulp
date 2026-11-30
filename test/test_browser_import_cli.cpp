@@ -1919,7 +1919,8 @@ TEST_CASE("sprite skin resolution judges the path it opens, not a symlink-resolv
     std::error_code ec;
     fs::create_directories(design / "art", ec);
     fs::create_directory_symlink(design / "real/a/b", design / "art/link", ec);
-    if (ec) SKIP("symlinks unavailable");
+    if (ec)
+        SKIP("symlinks unavailable");
 
     // On disk this reaches design/secret.png (inside); textually it names
     // <tree>/secret.png (outside). The returned path is what gets opened.

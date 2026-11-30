@@ -3305,8 +3305,8 @@ int main(int argc, char* argv[]) {
             std::string localization_error;
             if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
                                 ir, output_file, source_roots, &localization_error)
-                          : pulp::import_design::localize_ir_assets(
-                                ir, output_file, source_roots, &localization_error))) {
+                          : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                    &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3556,8 +3556,8 @@ int main(int argc, char* argv[]) {
         std::string localization_error;
         if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
                             ir, output_file, source_roots, &localization_error)
-                      : pulp::import_design::localize_ir_assets(
-                            ir, output_file, source_roots, &localization_error))) {
+                      : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                &localization_error))) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }
