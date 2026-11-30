@@ -76,8 +76,7 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_port.hpp"
     "pulp-appearance-audit|links the inspector overlay"
     "pulp-inspect-ui-runtime|control_standalone_ui_adapter.cpp includes pulp/view/pointer_dispatch.hpp, and builds once the adapter takes Vellum's view mirror in this mode"
-    # The CLI and the design-import, design and screenshot tools.
-    "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
+    # The design-import, design and screenshot tools.
     "pulp-import-design|includes pulp/view/design_ir.hpp"
     "pulp-import-design-cli-policy|part of pulp-import-design"
     "pulp-design-import-bench|includes pulp/view/design_ir.hpp"

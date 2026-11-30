@@ -635,6 +635,24 @@ The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
 sibling importer is not found, and runs it against a stub `vellum` that records
 its argv.
 
+With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
+renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
+names would make it load Vellum's shared libraries for no command). Four
+command paths need what the mode leaves out, and each says so and exits 2
+rather than failing to compile or linking around it:
+- `pulp gpu probe` and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
+  `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
+  `pulp::tool-gpu-health-probes` is not defined). The CLI then links the result
+  models alone, so `pulp gpu recipes` still lists the catalog.
+- `pulp design`, which treats design import as off in the mode.
+- `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
+  failed check.
+
+The macros are only defined when 0, and each source defaults it to 1, so the
+default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
+builds `pulp-cli` in the mode, checks `otool -L` for no Vellum library, and runs
+those commands.
+
 ## Adding a CLI Command — Full Checklist
 
 ### 1. Implement in CLI source
