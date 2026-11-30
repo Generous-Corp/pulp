@@ -354,15 +354,30 @@ prepush_claim_check_final
                     result = self.run_check([{"id": 5, "body": f"repair-claim: {lane} until 2099-01-02T03:04Z"}],
                                             extra_env=env)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(f"claim-fence: owner push supersedes repair-lane claim {lane} "
+                    self.assertIn(f"claim-fence: a pusher that is not a repair lane supersedes repair-lane claim {lane} "
                                   f"on OWNER/REPO#42 until 2099-01-02T03:04:00Z (comment 5)", result.stderr)
+
+    def test_an_unset_owner_passing_a_repair_lane_claim_is_warned_it_may_be_a_lane(self):
+        claim = [{"id": 5, "body": self.LANE_CLAIM}]
+        warning = ("claim-fence: SHIPYARD_CLAIM_OWNER is unset. If you are a repair lane, "
+                   "your owner export is missing: do not push.")
+        result = self.run_check(claim)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("a pusher that is not a repair lane supersedes repair-lane claim repair-lane/repair",
+                      result.stderr)
+        self.assertNotIn("owner push", result.stderr)
+        self.assertIn(warning, result.stderr)
+        # A named non-repair pusher gets no such warning.
+        result = self.run_check(claim, extra_env={"SHIPYARD_CLAIM_OWNER": "c4a-row2b"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("is unset", result.stderr)
 
     def test_a_claim_a_repair_lane_took_from_the_owner_gives_way(self):
         result = self.run_check([
             {"id": 5, "body": "repair-claim: team-lead until 2099-01-02T03:04Z"},
             {"id": 6, "body": "repair-claim-taken: repair-lane/repair from team-lead reason=x"}])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("supersedes repair-lane claim repair-lane/repair on OWNER/REPO#42", result.stderr)
+        self.assertIn("a pusher that is not a repair lane supersedes repair-lane claim repair-lane/repair on OWNER/REPO#42", result.stderr)
         self.assertIn("(comment 6)", result.stderr)
 
     def test_a_repair_lane_is_refused_by_another_repair_lanes_claim(self):

@@ -12,7 +12,7 @@ Shipyard's `shipyard claim check-push`. PULP_REPAIR_CLAIM_ID (or --own-claim), o
 runner's SHIPYARD_CLAIM_OWNER, still names your own claim by id.
 
 A repair lane's claim gives way to a pusher that is not a repair lane (the PR's owner, a human):
-the push goes ahead with a `claim-fence: owner push supersedes repair-lane claim ...` note, as in
+the push goes ahead with a `claim-fence: a pusher that is not a repair lane supersedes repair-lane claim ...` note, as in
 Shipyard's `claim check-push`. A repair lane is still refused by another lane's claim, and a claim
 by any other owner binds every pusher.
 
@@ -249,9 +249,16 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
         for claim_id, until in sorted(live, key=lambda item: item[1], reverse=True):
             if is_repair_lane(claim_id) and notes is not None:
                 comment = claims[claim_id][1]
-                notes.append(
-                    f"claim-fence: owner push supersedes repair-lane claim {claim_id} on {repo}#{pr['number']} "
-                    f"until {until.strftime('%Y-%m-%dT%H:%M:%SZ')} (comment {comment})")
+                # The pusher is never checked to be the owner, only not to be a repair lane.
+                note = (f"claim-fence: a pusher that is not a repair lane supersedes repair-lane claim "
+                        f"{claim_id} on {repo}#{pr['number']} until {until.strftime('%Y-%m-%dT%H:%M:%SZ')} "
+                        f"(comment {comment})")
+                # A repair lane that lost its owner export used to be refused by its own claim; now it
+                # would pass, so tell it.
+                if not (os.environ.get("SHIPYARD_CLAIM_OWNER") or "").strip():
+                    note += ("\nclaim-fence: SHIPYARD_CLAIM_OWNER is unset. If you are a repair lane, "
+                             "your owner export is missing: do not push.")
+                notes.append(note)
         live = [item for item in live if not is_repair_lane(item[0])]
     if not live:
         return 0
