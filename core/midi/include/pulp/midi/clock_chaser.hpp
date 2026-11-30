@@ -27,6 +27,7 @@ enum class MidiClockProcessResult : std::uint8_t {
     Continue,
     Stop,
     Reset,
+    TimedOut,
     InvalidTimestamp,
 };
 
@@ -116,8 +117,8 @@ class MidiClockChaser {
         if (packet.word_count != 1 || packet.message_type() != UmpMessageType::System)
             return MidiClockProcessResult::Ignored;
         if (packet.status() == 0xF2)
-            return process_song_position(static_cast<std::uint8_t>((packet.words[0] >> 8) & 0x7F),
-                                         static_cast<std::uint8_t>(packet.words[0] & 0x7F),
+            return process_song_position(static_cast<std::uint8_t>((packet.words[0] >> 8) & 0xFF),
+                                         static_cast<std::uint8_t>(packet.words[0] & 0xFF),
                                          timestamp_seconds);
         return process_status(packet.status(), timestamp_seconds);
     }
@@ -143,6 +144,23 @@ class MidiClockChaser {
         clear_tempo();
         lock_ = MidiClockLockState::Discontinuous;
         return MidiClockProcessResult::SongPosition;
+    }
+
+    /// Advance the observation clock when no MIDI message has arrived.
+    /// This lets a host report a timeout during a silent interval.
+    MidiClockProcessResult advance_time(double timestamp_seconds) noexcept {
+        if (!accept_input_timestamp(timestamp_seconds)) {
+            mark_discontinuity();
+            return MidiClockProcessResult::InvalidTimestamp;
+        }
+        if (!has_last_clock_timestamp_ ||
+            timestamp_seconds - last_clock_timestamp_ <= config_.timeout_seconds)
+            return MidiClockProcessResult::Ignored;
+        lock_ = MidiClockLockState::TimedOut;
+        clear_tempo();
+        pulse_count_ = 0;
+        clear_timing_anchor();
+        return MidiClockProcessResult::TimedOut;
     }
 
     /// Consume a one-byte MIDI real-time status at an absolute timestamp.
@@ -255,6 +273,7 @@ class MidiClockChaser {
                         lock_ = MidiClockLockState::Locked;
                     } else {
                         ++rejected_tempo_count_;
+                        clear_tempo();
                         lock_ = MidiClockLockState::Unlocked;
                     }
                     window_start_timestamp_ = timestamp_seconds;

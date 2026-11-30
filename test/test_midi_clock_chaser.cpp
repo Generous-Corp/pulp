@@ -86,6 +86,34 @@ TEST_CASE("MidiClockChaser follows song position and UMP system realtime", "[mid
     REQUIRE(chaser.process(song_position, 1.3) == MidiClockProcessResult::SongPosition);
     const auto jr_clock = make_jr_clock(0, 32);
     REQUIRE(chaser.process(jr_clock, 1.4) == MidiClockProcessResult::Ignored);
+
+    const auto malformed_song_position = UmpPacket{
+        .words = {(0x1u << 28u) | (0xF2u << 16u) | (0x88u << 8u) | 0x01u}, .word_count = 1};
+    REQUIRE(chaser.process(malformed_song_position, 1.5) ==
+            MidiClockProcessResult::InvalidTimestamp);
+}
+
+TEST_CASE("MidiClockChaser clears rejected tempo and advances silent timeouts", "[midi][clock]") {
+    MidiClockChaser chaser({.pulses_per_quarter_note = 24,
+                            .tempo_window_pulses = 2,
+                            .minimum_bpm = 100.0,
+                            .maximum_bpm = 300.0,
+                            .timeout_seconds = 0.5});
+    REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);
+    chaser.process_status(0xF8, 0.01);
+    chaser.process_status(0xF8, 0.02);
+    chaser.process_status(0xF8, 0.03);
+    REQUIRE(chaser.snapshot().has_tempo);
+
+    chaser.process_status(0xF8, 0.50);
+    chaser.process_status(0xF8, 1.00);
+    REQUIRE_FALSE(chaser.snapshot().has_tempo);
+    REQUIRE(chaser.snapshot().bpm == 0.0);
+    REQUIRE(chaser.snapshot().lock == MidiClockLockState::Unlocked);
+
+    REQUIRE(chaser.advance_time(2.0) == MidiClockProcessResult::TimedOut);
+    REQUIRE(chaser.snapshot().lock == MidiClockLockState::TimedOut);
+    REQUIRE_FALSE(chaser.snapshot().has_tempo);
 }
 
 TEST_CASE("MidiClockChaser exposes timeout and discontinuity without stale tempo",
