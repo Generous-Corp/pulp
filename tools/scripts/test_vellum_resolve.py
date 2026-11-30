@@ -26,8 +26,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "tools" / "deps"))
-sys.path.insert(0, str(HERE))
+# What the cases exercise, named so the script-inputs scanner can see them.
+RESOLVER = ROOT / "tools/cmake/PulpVellumResolve.cmake"
+LOCK_READER = ROOT / "tools/cmake/PulpVellumLock.cmake"
+HELPER = ROOT / "tools/scripts/bundle_vellum_sdk.py"
+RELEASE = ROOT / "tools/deps/vellum_release.py"
+sys.path.insert(0, str(RELEASE.parent))
+sys.path.insert(0, str(HELPER.parent))
 
 PINNED, NEWER, OTHER, PRERELEASE, DRAFT = "v1.0.0", "v1.1.0", "v1.0.5", "v1.2.0", "v1.3.0"
 GPU_DIGEST = "e" * 64
@@ -124,7 +129,7 @@ def publish(fixture: Path, tag: str, *, prerelease: bool = False, draft: bool = 
 
 PROJECT = """cmake_minimum_required(VERSION 3.24)
 project(vellum_resolve_fixture LANGUAGES NONE)
-include("{root}/tools/cmake/PulpVellumResolve.cmake")
+include("{resolver}")
 pulp_resolve_vellum()
 if(PULP_ENABLE_PULP_VELLUM)
     find_package(Vellum CONFIG REQUIRED)
@@ -146,6 +151,8 @@ class Result:
 
 class VellumResolveTests(unittest.TestCase):
     def setUp(self) -> None:
+        for path in (RESOLVER, LOCK_READER, HELPER, RELEASE):
+            self.assertTrue(path.is_file(), path)
         self.tmp = tempfile.TemporaryDirectory(prefix="pulp-vellum-resolve-")
         self.base = Path(self.tmp.name)
         self.fixture = self.base / "fixture"
@@ -167,7 +174,7 @@ class VellumResolveTests(unittest.TestCase):
         }, indent=2) + "\n")
         self.project = self.base / "project"
         self.project.mkdir()
-        (self.project / "CMakeLists.txt").write_text(PROJECT.format(root=ROOT.as_posix()))
+        (self.project / "CMakeLists.txt").write_text(PROJECT.format(resolver=RESOLVER.as_posix()))
         self.sdk_root = self.base / "share-vellum"
         self.cache = self.base / "cache"
         self.builds = 0

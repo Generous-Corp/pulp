@@ -29,7 +29,8 @@ import tempfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deps"))
+RELEASE_MODULE = Path(__file__).resolve().parents[2] / "tools/deps/vellum_release.py"
+sys.path.insert(0, str(RELEASE_MODULE.parent))
 import vellum_release  # noqa: E402
 
 SUPPORTED_PLATFORMS = {"darwin-arm64"}
