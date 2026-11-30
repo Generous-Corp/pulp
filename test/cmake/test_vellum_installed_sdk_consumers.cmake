@@ -46,11 +46,12 @@ foreach(_dir "${MODE_BUILD_DIR}" "${REGISTRY_DIR}")
     endif()
 endforeach()
 
-# <test>|<reason>. Consumers that do not run against the mode tree yet.
+# <test>|<reason>. Consumers that do not run against the mode tree yet. A reason
+# must not contain a semicolon, which would split the entry.
 set(_not_in_mode
     "cmake-view-audio-sdk-consumer|registers only when Pulp's own pulp-view-audio is built, which the mode serves from Vellum"
     "cmake-gpu-audio-sdk-consumer|a GPU-audio plug-in with the default Vellum editor links two GPU device layers, which the owner walk refuses (the GPU-audio editor blocker)"
-    "cmake-control-sdk-consumer|requires Pulp::inspect-ui-runtime, which the mode does not build yet (the inspect port), and then the control broker daemon test binary, which only a tests-on build produces; the exported control composition is checked by the installed-SDK smoke"
+    "cmake-control-sdk-consumer|requires Pulp::inspect-ui-runtime, which the mode does not build yet (the inspect port), and then the control broker daemon test binary, which only a tests-on build produces. The installed-SDK smoke checks the exported control composition instead"
     "cmake-g2-processor-restore-sdk-consumer|its consumer test reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
     "cmake-graph-patch-sdk-consumer|its parity step reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
     "cmake-g9-isolated-clap-sdk-consumer|needs pulp-isolated-clap-fixture.clap, which only a tests-on build produces")
