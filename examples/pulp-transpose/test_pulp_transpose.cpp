@@ -129,3 +129,23 @@ TEST_CASE("PulpTranspose declares a MIDI-effect descriptor with no audio buses",
     REQUIRE(desc.input_buses.empty());
     REQUIRE(desc.output_buses.empty());
 }
+
+TEST_CASE("PulpTranspose releases the held pitch after automation", "[example][transpose][midi]") {
+    Harness h;
+    h.set_shift(7.0f, 0.0f);
+    h.in.add(short_message(0x92, 60, 101));
+    h.run();
+    REQUIRE(h.out.size() == 1);
+    REQUIRE(h.message(0) == std::vector<std::uint8_t>{0x92, 67, 101});
+
+    h.in.clear();
+    h.set_shift(12.0f, 0.0f);
+    auto release = short_message(0x82, 60, 17, 23);
+    release.timestamp = 1.25;
+    h.in.add(release);
+    h.run();
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x82, 67, 17});
+    CHECK(h.out[0].sample_offset == 23);
+    CHECK(h.out[0].timestamp == 1.25);
+}
