@@ -124,4 +124,3 @@ TEST_CASE("MidiClockChaser realtime processing is allocation-free",
         REQUIRE(chaser.process_status(0xF8, pulse * 0.01) == MidiClockProcessResult::Clock);
     REQUIRE(probe.allocation_count() == 0);
 }
-
