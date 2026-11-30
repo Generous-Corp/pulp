@@ -1818,6 +1818,18 @@ TEST_CASE("asset localization copies only contained sources whose declared hash 
         CHECK(tree.read(output.parent_path() / ir.root.attributes.at("asset_path")) ==
               "logo-pixels");
     }
+    SECTION("a sibling directory sharing the design's name prefix is refused") {
+        tree.write(tree.root / "design-evil/art.png", "evil-bytes");
+        refused(manifest_ir(tree.root / "design-evil/art.png"), "outside the design directory");
+    }
+    SECTION("drive-letter and UNC references are refused") {
+        for (const char* raw : {"C:secret.png", "C:\\secret.png", "//server/share/secret.png",
+                                "\\\\server\\share\\secret.png"}) {
+            pulp::view::DesignIR ir;
+            ir.root.attributes["asset_path"] = raw;
+            refused(std::move(ir), "outside the design directory");
+        }
+    }
     SECTION("a symlink inside the design pointing out is refused") {
         std::error_code ec;
         fs::create_symlink(secret, design / "art/linked.png", ec);
@@ -1856,6 +1868,63 @@ TEST_CASE("sprite skin resolution leaves a manifest path outside the design unre
     CHECK(resolved_path("assets/inside.png").has_value());
     CHECK_FALSE(resolved_path("../secret.png").has_value());
     CHECK_FALSE(resolved_path((tree.root / "secret.png").string()).has_value());
+
+    // A sibling whose name starts with the design's name is still outside it.
+    tree.write(tree.root / "design-evil/art.png", "evil-pixels");
+    CHECK_FALSE(resolved_path((tree.root / "design-evil/art.png").string()).has_value());
+
+    // A file symlink inside the design pointing out is refused.
+    std::error_code ec;
+    fs::create_symlink(tree.root / "secret.png", design / "assets/linked.png", ec);
+    REQUIRE_FALSE(ec);
+    CHECK_FALSE(resolved_path("assets/linked.png").has_value());
+    CHECK_FALSE(resolved_path((design / "assets/linked.png").string()).has_value());
+
+    // `..` after a symlinked directory: the kernel resolves deep/../.. to the
+    // design itself while the text folds it to the design's parent. The path
+    // that was checked is the one returned, so the outside file is never named.
+    fs::create_directories(design / "a/b");
+    fs::create_directory_symlink(design / "a/b", design / "deep", ec);
+    REQUIRE_FALSE(ec);
+    const auto escaped = resolved_path(design.string() + "/deep/../../secret.png");
+    if (escaped) {
+        CHECK(fs::weakly_canonical(*escaped) != fs::weakly_canonical(tree.root / "secret.png"));
+        CHECK(fs::weakly_canonical(*escaped).string().rfind(fs::weakly_canonical(design).string(),
+                                                            0) == 0);
+    }
+
+    // A font local_path outside the design is left unresolved too.
+    pulp::view::DesignIR fonts;
+    pulp::view::IRAssetRef face;
+    face.asset_id = "face";
+    face.local_path = (tree.root / "secret.png").string();
+    fonts.asset_manifest.assets.push_back(face);
+    fonts.font_family_assets.push_back({});
+    fonts.font_family_assets.back().asset_id = "face";
+    id::resolve_sprite_skins(fonts, envelope.string(), {design}, true, false, false);
+    CHECK(fonts.font_family_assets.back().resolved_path.empty());
+}
+
+TEST_CASE("sprite skin resolution follows a symlinked parent of the design directory",
+          "[import-design][assets][path-escape]") {
+    TempTree tree;
+    tree.write(tree.root / "real/design/scene.pulp.json", "{}");
+    tree.write(tree.root / "real/design/assets/inside.png", "inside-pixels");
+    std::error_code ec;
+    fs::create_directory_symlink(tree.root / "real", tree.root / "link", ec);
+    REQUIRE_FALSE(ec);
+    const auto design = tree.root / "link/design";
+
+    pulp::view::DesignIR ir;
+    pulp::view::IRAssetRef asset;
+    asset.asset_id = "art";
+    asset.local_path = "assets/inside.png";
+    ir.asset_manifest.assets.push_back(asset);
+    ir.root.attributes["asset_ref"] = "art";
+    id::resolve_sprite_skins(ir, (design / "scene.pulp.json").string(), {design}, true, false,
+                             false);
+    REQUIRE(ir.root.attributes.contains("asset_path"));
+    CHECK(tree.read(ir.root.attributes.at("asset_path")) == "inside-pixels");
 }
 
 TEST_CASE("browser CLI detection and direct inference preserve CLI disposition",

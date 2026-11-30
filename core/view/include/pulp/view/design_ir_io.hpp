@@ -66,10 +66,10 @@ DesignIR parse_design_ir_json(const std::string& json);
 /// Collect all external resources referenced by the IR into a manifest.
 /// Network fetches require explicit opt-in through options.
 ///
-/// A local file outside options.base_directory is recorded by its absolute
-/// path. A loader resolves assets only inside the saved document's directory
-/// and refuses that path, and `pulp import-design` refuses to export it, so a
-/// design must keep its local assets beside itself.
+/// A local file outside options.base_directory (judged after resolving
+/// symlinks, before any read) is refused with an `asset-outside-design` error
+/// diagnostic and is never read, so a design must keep its local assets beside
+/// itself. Without a base directory a local file is recorded by absolute path.
 IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
                                          const DesignIrAssetOptions& options = {});
 

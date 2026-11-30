@@ -1181,6 +1181,25 @@ TEST_CASE("runtime asset resolution verifies a packaged asset before recovering 
     CHECK(resolved_asset_uri(asset, document_directory).empty());
 }
 
+TEST_CASE("runtime packaged-asset recovery refuses a symlink pointing outside the document",
+          "[design-ir-helpers][asset-resolution][package][path-escape]") {
+    TempTree tree;
+    const auto document_directory = tree.path / "bundle";
+    fs::create_directories(document_directory / "assets");
+    const auto outside = write_bytes(tree.path / "secret.png", "outside-bytes");
+    std::error_code ec;
+    fs::create_symlink(outside, document_directory / "assets" / "illustration.png", ec);
+    REQUIRE_FALSE(ec);
+
+    IRAssetRef asset;
+    asset.asset_id = "illustration";
+    asset.local_path = "/tmp/export-host/assets/illustration.png";
+    // The document controls the hash, so a match proves nothing about access.
+    asset.content_hash = pulp::runtime::sha256_hex("outside-bytes");
+    asset.mime = "image/png";
+    CHECK(resolve_asset_file(asset, document_directory) == std::nullopt);
+}
+
 TEST_CASE("runtime asset recovery by content hash stays inside its root and checks the bytes",
           "[design-ir-helpers][asset-resolution][path-escape]") {
     TempTree tree;

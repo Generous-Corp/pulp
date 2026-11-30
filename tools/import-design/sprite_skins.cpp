@@ -120,8 +120,10 @@ std::string declared_sha256(std::string_view content_hash) {
 }
 
 // The file a manifest `local_path` names, or nullopt. A relative path resolves
-// against `base_dir` and must stay inside it by text; every path must also lie
-// inside `roots` once symlinks are resolved.
+// against `base_dir` and must stay inside it by text; the path is then resolved
+// through symlinks, checked against `roots`, and that resolved path is what is
+// returned and opened, so a `..` after a symlinked directory cannot be read one
+// way and checked another.
 std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs::path& base_dir,
                                                 const std::vector<fs::path>& roots) {
     fs::path path(raw);
@@ -132,9 +134,11 @@ std::optional<fs::path> contained_manifest_path(const std::string& raw, const fs
         if (relative.empty() || !relative.is_relative() || *relative.begin() == "..")
             return std::nullopt;
     }
-    if (!within_any_root(path, roots))
+    std::error_code ec;
+    const auto resolved = fs::weakly_canonical(path, ec);
+    if (ec || !within_any_root(resolved, roots))
         return std::nullopt;
-    return path.lexically_normal();
+    return resolved;
 }
 
 // How to repair a refused asset reference, appended to every refusal.

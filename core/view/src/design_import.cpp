@@ -888,6 +888,16 @@ static std::optional<std::vector<uint8_t>> resolve_local_asset(
         if (path.is_relative() && !base_directory.empty())
             path = base_directory / path;
     }
+    // Judged before any lookup or read, so the outcome is the same whether the
+    // file exists, and a dry run reveals nothing about it either.
+    if (!base_directory.empty() && !asset_path_within(path, base_directory)) {
+        asset.diagnostics.push_back(make_import_diagnostic(
+            ImportDiagnosticSeverity::error, "asset-outside-design", asset.original_uri,
+            "asset path resolves outside the design directory; copy the asset into the design's "
+            "folder and refer to it from there",
+            ImportDiagnosticKind::unresolved_asset));
+        return std::nullopt;
+    }
     std::error_code ec;
     if (!fs::exists(path, ec) || fs::is_directory(path, ec)) {
         asset.diagnostics.push_back(make_import_diagnostic(
@@ -909,9 +919,8 @@ static std::optional<std::vector<uint8_t>> resolve_local_asset(
         return std::nullopt;
     }
     // A packaged DesignIR loads its document directory as the asset base, so
-    // keep paths inside it portable. An external file keeps its absolute path;
-    // the loader refuses paths outside the document and the exporter refuses
-    // to copy them (see collect_design_ir_assets).
+    // keep paths inside it portable. Without a base directory a file keeps its
+    // absolute path.
     if (!base_directory.empty()) {
         const auto canonical_base = fs::weakly_canonical(base_directory, ec);
         const auto canonical_path = fs::weakly_canonical(path, ec);
