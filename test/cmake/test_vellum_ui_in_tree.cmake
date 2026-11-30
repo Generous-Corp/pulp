@@ -42,6 +42,11 @@
 #           editor keyword is refused), a program linking pulp::format-view
 #           alone reaches both adapters, and Processor's slot probes built
 #           against the mode's format-core interface match the mode-1 build.
+#           The inspector overlay (pulp-inspect), its UI adapter and the
+#           appearance audit build in the same tree on Vellum's view mirror.
+#   guards also reads the inspector sources: each must name Pulp's own view,
+#           canvas and design layer only in the else branch of
+#           #if PULP_INSPECT_VELLUM_UI (with a fixture that is refused).
 #
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR.
 
@@ -347,6 +352,97 @@ if(SCENARIO STREQUAL "guards")
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "guards: a consumer added before the names were defined did not resolve them:\n${_text}")
     endif()
+
+    # The inspector builds against Vellum's view layer in this mode, so a source
+    # that names Pulp's own view, canvas or design layer outside the `#else` of
+    # `#if PULP_INSPECT_VELLUM_UI` would not compile there, and nothing in the
+    # default build would say so. This reads the sources (the build proof is the
+    # `real` scenario) and runs on a fixture that must be refused first.
+    # Pulp-kept names that stay in namespace pulp::view or pulp::render are not
+    # the layer: the script inspector bridge, and the render layer's atlas
+    # inventory. control_standalone_host.* is the full Standalone composition,
+    # which this mode does not build.
+    function(_inspect_spelling_violations text out)
+        string(REPLACE ";" "<semicolon>" _text "${text}")
+        string(REPLACE "\n" ";" _lines "${_text}")
+        set(_in_vellum_branch FALSE)
+        set(_in_pulp_branch FALSE)
+        set(_bad "")
+        foreach(_line IN LISTS _lines)
+            if(_line MATCHES "^#[ \t]*if[ \t]+PULP_INSPECT_VELLUM_UI")
+                set(_in_vellum_branch TRUE)
+                set(_in_pulp_branch FALSE)
+                continue()
+            elseif(_line MATCHES "^#[ \t]*else" AND _in_vellum_branch)
+                set(_in_vellum_branch FALSE)
+                set(_in_pulp_branch TRUE)
+                continue()
+            elseif(_line MATCHES "^#[ \t]*endif" AND (_in_vellum_branch OR _in_pulp_branch))
+                set(_in_vellum_branch FALSE)
+                set(_in_pulp_branch FALSE)
+                continue()
+            endif()
+            if(_in_pulp_branch)
+                continue()
+            endif()
+            string(REGEX REPLACE "//.*$" "" _code "${_line}")
+            if(_code MATCHES "#[ \t]*include[ \t]*[<\"]pulp/(view|canvas|design)/"
+                    OR _code MATCHES "#[ \t]*include[ \t]*[<\"]pulp/render/(render_pass|dirty_tracker|gpu_surface)"
+                    OR _code MATCHES "pulp::(view|canvas|design)::"
+                    OR _code MATCHES "pulp::render::(RenderPassManager|DirtyTracker)"
+                    OR _code MATCHES "using[ \t]+namespace[ \t]+pulp::(view|canvas|render|design)")
+                set(_kept FALSE)
+                foreach(_name IN ITEMS ScriptInspectorBridge script_inspector
+                        install_script_inspector_bridge)
+                    if(_code MATCHES "${_name}")
+                        set(_kept TRUE)
+                    endif()
+                endforeach()
+                if(NOT _kept)
+                    list(APPEND _bad "${_line}")
+                endif()
+            endif()
+        endforeach()
+        set(${out} "${_bad}" PARENT_SCOPE)
+    endfunction()
+
+    set(_good_spelling
+        "#include <pulp/inspect/ui_spelling.hpp>\n#if PULP_INSPECT_VELLUM_UI\n#include <vellum/view/view.hpp>\n#else\n#include <pulp/view/view.hpp>\n#endif\nview::View* v();\n")
+    set(_bad_spelling
+        "#include <pulp/inspect/ui_spelling.hpp>\n#if PULP_INSPECT_VELLUM_UI\n#include <vellum/view/view.hpp>\n#else\n#include <pulp/view/view.hpp>\n#endif\n#include <pulp/view/widgets.hpp>\npulp::view::View* v();\n")
+    _inspect_spelling_violations("${_good_spelling}" _control_ok)
+    if(_control_ok)
+        message(FATAL_ERROR "guards: the spelling check refused a source spelled through both layers: ${_control_ok}")
+    endif()
+    _inspect_spelling_violations("${_bad_spelling}" _control_bad)
+    list(LENGTH _control_bad _control_bad_count)
+    if(NOT _control_bad_count EQUAL 2)
+        message(FATAL_ERROR "guards: the spelling check missed a Pulp-layer include or name outside the else branch (found ${_control_bad_count} of 2): ${_control_bad}")
+    endif()
+    file(GLOB_RECURSE _inspect_ui_sources
+        "${PULP_SOURCE_DIR}/inspect/src/*.cpp" "${PULP_SOURCE_DIR}/inspect/src/*.hpp"
+        "${PULP_SOURCE_DIR}/inspect/include/*.hpp")
+    set(_inspect_checked 0)
+    foreach(_source IN LISTS _inspect_ui_sources)
+        if(_source MATCHES "/control_standalone_host\\.[ch]pp$")
+            continue()
+        endif()
+        file(READ "${_source}" _source_text)
+        if(NOT _source_text MATCHES "pulp/(view|canvas|render|design)/|pulp::(view|canvas|render|design)")
+            continue()
+        endif()
+        math(EXPR _inspect_checked "${_inspect_checked} + 1")
+        _inspect_spelling_violations("${_source_text}" _violations)
+        if(_violations)
+            list(JOIN _violations "\n  " _violations_text)
+            message(FATAL_ERROR "guards: ${_source} names Pulp's own view, canvas or design layer outside the else branch of #if PULP_INSPECT_VELLUM_UI, so it does not build in the in-tree Vellum mode:\n  ${_violations_text}")
+        endif()
+    endforeach()
+    # A check that scanned nothing is not a pass.
+    if(_inspect_checked LESS 10)
+        message(FATAL_ERROR "guards: the inspector spelling check read only ${_inspect_checked} sources")
+    endif()
+    message(STATUS "guards: inspector sources spelled through both layers (${_inspect_checked} read)")
 
     message(STATUS "guards: ok")
 
@@ -958,6 +1054,17 @@ elseif(SCENARIO STREQUAL "real")
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "real: format-core, format-view or pulp-vellum did not build in the mode:\n${_out}${_err}")
     endif()
+    # The inspector overlay, its UI adapter and the appearance audit build on
+    # Vellum's view mirror in this mode. They are in `all`, but a target named
+    # outright also proves the list above does not hide one that stopped building.
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-on"
+            --target pulp-inspect pulp-inspect-ui-runtime pulp-appearance-audit
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: pulp-inspect, pulp-inspect-ui-runtime or pulp-appearance-audit did not build in the mode:\n${_out}${_err}")
+    endif()
+    message(STATUS "real: the inspector overlay, its UI adapter and the appearance audit build in the mode")
     find_program(_nm NAMES nm llvm-nm)
     if(NOT _nm)
         message(FATAL_ERROR "real: nm is required to read pulp-format-core's archive")

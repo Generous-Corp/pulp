@@ -1729,6 +1729,7 @@
       "pulp/inspect/test_input.hpp",
       "pulp/inspect/trace_inspector.hpp",
       "pulp/inspect/tweak_store.hpp",
+      "pulp/inspect/ui_spelling.hpp",
       "pulp/inspect/value_channel_telemetry_broker.hpp"
     ],
     "integrations/legacy-platform-hosts/linux/include": [

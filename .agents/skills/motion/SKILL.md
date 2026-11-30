@@ -899,3 +899,9 @@ or set an override for deterministic tests.
   later dereference. If you add another long-lived observer of a caller-owned
   clock, observe it the same way — a raw pointer parked in a singleton is a
   use-after-free waiting for the second test in the binary.
+- `inspect/src/motion_inspector.cpp` and `motion_scrubber.cpp` name the motion
+  types as `view::motion::...` inside `pulp::inspect`, never `pulp::view::motion`.
+  In a tree that serves the UI from Vellum, `pulp/inspect/ui_spelling.hpp` makes
+  `view` mean `vellum::view` there, and the includes sit in an
+  `#if PULP_INSPECT_VELLUM_UI` block; a hard-spelled `pulp::view` would compile
+  in the default build and fail only in that mode.

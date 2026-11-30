@@ -365,6 +365,14 @@ target_link_libraries(pulp-inspect
         pulp::inspect-runtime
         pulp::inspect-telemetry
         pulp::inspect-authoring)
+
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    # No <pulp/view> headers here: the overlay builds on Vellum's view mirror
+    # (inspect/include/pulp/inspect/ui_spelling.hpp). ViewInspector is the
+    # Vellum-view tree walker in pulp-vellum-components, and the atlas
+    # inventory is a Pulp-owned header in the retained GPU device include root.
+    target_link_libraries(pulp-inspect PUBLIC pulp::vellum-components pulp::gpu-device-api)
+endif()
 endif()
 
 # Configure-time dependency proof: these base targets must remain usable
