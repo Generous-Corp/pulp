@@ -577,8 +577,6 @@ inline const void* get_static_extension(const clap_plugin_t* plugin, const char*
     // Test-automation seam, compiled in only when the plug-in opts in.
     if (strcmp(id, PULP_CLAP_EXT_EDITOR_AUTOMATION) == 0)
         return clap_adapter::editor_automation_extension();
-    if (strcmp(id, PULP_CLAP_EXT_EDITOR_AUTOMATION_2) == 0)
-        return clap_adapter::editor_automation_extension_2();
 #endif
 #if defined(PULP_CLAP_CONTRACT_GUI)
     if (strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0)

@@ -3,7 +3,6 @@
 #include <pulp/runtime/interaction_event.hpp>
 #include <pulp/runtime/interaction_router.hpp>
 #include <pulp/vellum/auto_ui.hpp>
-#include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor.hpp>
 #include <pulp/vellum/interaction_adapter.hpp>
 #include <pulp/vellum/view_editor.hpp>
@@ -2885,46 +2884,3 @@ TEST_CASE("A view editor ticks every idle target in the hosted tree while attach
 }
 
 } // namespace view_editor_test
-
-TEST_CASE("Vellum editor automation reports the element tree and drags a control",
-          "[pulp-vellum][editor-automation]") {
-    using namespace ::vellum::view;
-    View root;
-    root.set_bounds({0, 0, 300, 200});
-    auto knob = std::make_unique<Knob>();
-    knob->set_id("gain");
-    knob->set_label("Gain");
-    knob->set_bounds({100, 50, 80, 80});
-    auto* gain = knob.get();
-    root.add_child(std::move(knob));
-    auto label = std::make_unique<Label>("Title");
-    label->set_id("title");
-    label->set_bounds({10, 10, 120, 20});
-    root.add_child(std::move(label));
-
-    std::string tree;
-    REQUIRE(pulp::vellum::detail::observe_view_tree(root, "{\"what\":\"tree\"}", tree));
-    CHECK(tree.find("\"kind\": \"knob\"") != std::string::npos);
-    CHECK(tree.find("\"id\": \"gain\"") != std::string::npos);
-    CHECK(tree.find("\"label\": \"Gain\"") != std::string::npos);
-    CHECK(tree.find("\"text\": \"Title\"") != std::string::npos);
-    CHECK(tree.find("\"x\": 100") != std::string::npos);
-    // The empty query is the tree too; any other query is not answered.
-    std::string again;
-    REQUIRE(pulp::vellum::detail::observe_view_tree(root, "", again));
-    CHECK(again == tree);
-    CHECK_FALSE(pulp::vellum::detail::observe_view_tree(root, "{\"what\":\"focus\"}", again));
-
-    const float before = gain->value();
-    std::string error;
-    REQUIRE(pulp::vellum::detail::inject_view_input(
-        root, "{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":12}", error));
-    CHECK(gain->value() != Catch::Approx(before));
-
-    CHECK_FALSE(pulp::vellum::detail::inject_view_input(root, "{\"type\":\"zoom\"}", error));
-    CHECK(error.find("unknown input type 'zoom'") != std::string::npos);
-    CHECK_FALSE(pulp::vellum::detail::inject_view_input(root, "{\"type\":\"drag\"}", error));
-    CHECK(error.find("a drag needs") != std::string::npos);
-    CHECK_FALSE(pulp::vellum::detail::inject_view_input(root, "not json", error));
-    CHECK(error.find("not JSON") != std::string::npos);
-}

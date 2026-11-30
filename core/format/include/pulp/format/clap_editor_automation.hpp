@@ -22,7 +22,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <string>
 #include <vector>
 
 #define PULP_CLAP_EXT_EDITOR_AUTOMATION "pulp.editor-automation/1"
@@ -36,22 +35,6 @@ typedef struct pulp_clap_plugin_editor_automation {
     // Releases a buffer returned by capture_png().
     void (*free_png)(const clap_plugin_t* plugin, uint8_t* data);
 } pulp_clap_plugin_editor_automation_t;
-
-// The same seam with the editor's observation and input surface as well, for a
-// host that checks what the editor shows and drives it. Both calls forward to
-// the open editor's EditorAutomation and are main-thread. `observe` answers a
-// JSON query (the element tree, for an editor that supports it) with a JSON
-// reply; `inject_input` applies one synthetic input request and, on failure,
-// sets `*error`. Every returned string is released with free_text().
-#define PULP_CLAP_EXT_EDITOR_AUTOMATION_2 "pulp.editor-automation/2"
-
-typedef struct pulp_clap_plugin_editor_automation_2 {
-    bool (*capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
-    void (*free_png)(const clap_plugin_t* plugin, uint8_t* data);
-    bool (*observe)(const clap_plugin_t* plugin, const char* query_json, char** reply_json);
-    bool (*inject_input)(const clap_plugin_t* plugin, const char* request_json, char** error);
-    void (*free_text)(const clap_plugin_t* plugin, char* text);
-} pulp_clap_plugin_editor_automation_2_t;
 
 #if defined(PULP_EDITOR_AUTOMATION_EXTENSION)
 
@@ -84,59 +67,6 @@ inline const pulp_clap_plugin_editor_automation_t* editor_automation_extension()
     static const pulp_clap_plugin_editor_automation_t ext = {
         .capture_png = editor_automation_capture_png,
         .free_png = editor_automation_free_png,
-    };
-    return &ext;
-}
-
-inline ::pulp::format::EditorAutomation* editor_automation_of(const clap_plugin_t* plugin) {
-    auto* session = plugin != nullptr ? contract_gui_session(plugin) : nullptr;
-    auto* editor = session != nullptr ? session->editor() : nullptr;
-    return editor != nullptr ? editor->automation() : nullptr;
-}
-
-inline char* editor_automation_copy_text(const std::string& text) {
-    auto* out = new char[text.size() + 1];
-    std::memcpy(out, text.c_str(), text.size() + 1);
-    return out;
-}
-
-inline bool editor_automation_observe(const clap_plugin_t* plugin, const char* query_json,
-                                      char** reply_json) {
-    auto* automation = editor_automation_of(plugin);
-    if (automation == nullptr || reply_json == nullptr)
-        return false;
-    std::string reply;
-    if (!automation->observe(query_json != nullptr ? query_json : "", reply))
-        return false;
-    *reply_json = editor_automation_copy_text(reply);
-    return true;
-}
-
-inline bool editor_automation_inject_input(const clap_plugin_t* plugin, const char* request_json,
-                                           char** error) {
-    auto* automation = editor_automation_of(plugin);
-    std::string message;
-    bool ok = false;
-    if (automation == nullptr)
-        message = "no editor is open";
-    else
-        ok = automation->inject_input(request_json != nullptr ? request_json : "", message);
-    if (!ok && error != nullptr)
-        *error = editor_automation_copy_text(message);
-    return ok;
-}
-
-inline void editor_automation_free_text(const clap_plugin_t*, char* text) {
-    delete[] text;
-}
-
-inline const pulp_clap_plugin_editor_automation_2_t* editor_automation_extension_2() {
-    static const pulp_clap_plugin_editor_automation_2_t ext = {
-        .capture_png = editor_automation_capture_png,
-        .free_png = editor_automation_free_png,
-        .observe = editor_automation_observe,
-        .inject_input = editor_automation_inject_input,
-        .free_text = editor_automation_free_text,
     };
     return &ext;
 }
