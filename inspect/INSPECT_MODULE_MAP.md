@@ -47,8 +47,8 @@ it inside the same `#if PULP_INSPECT_VELLUM_UI` switch. The tree walker the
 overlay and domain handler call (`ViewInspector`) is
 `pulp::vellum_components::ViewInspector` there, and `pulp-inspect` links that
 package. In the mode `pulp-inspect-runtime-eval` compiles the Pulp-kept
-`core/view/src/script_inspector_bridge.cpp` by its own path, with the header
-staged into the build tree. The `guards` scenario of
+`core/view/src/script_inspector_bridge.cpp` through a configure-time rewrite of
+its includes into the build tree (core/ may not name a Vellum header). The `guards` scenario of
 `cmake-vellum-ui-in-tree-guards` reads every inspector source and refuses a
 Pulp-layer name outside the `#else` branch.
 
