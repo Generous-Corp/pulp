@@ -19,7 +19,7 @@ using FixtureShell = pulp::format::reload::ReloadableShellCore;
 #endif
 
 int main() {
-    FixtureShell shell;  // force class emission
+    FixtureShell shell; // force class emission
     (void)shell.descriptor();
     return 0;
 }

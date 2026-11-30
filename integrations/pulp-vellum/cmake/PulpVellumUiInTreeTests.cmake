@@ -498,6 +498,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-standalone-editor-chrome|pulp-ui"
     "pulp-test-standalone-key-sequence|pulp-ui"
     "pulp-test-standalone-musical-typing|pulp-ui"
+    "pulp-test-standalone-recording|unbuilt-tool"
     "pulp-test-stationary-hover|pulp-ui"
     "pulp-test-step-grid-view|pulp-ui"
     "pulp-test-step-sequencer-roundtrip|pulp-ui"

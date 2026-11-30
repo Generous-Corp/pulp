@@ -149,7 +149,7 @@ pulp_add_test_suite(pulp-test-standalone-recording
     SOURCES test_standalone_recording.cpp
         $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
-    LIBRARIES ${PULP_TEST_STANDALONE} pulp::playback pulp::native-components ${CMAKE_DL_LIBS}
+    LIBRARIES pulp::standalone pulp::playback pulp::native-components ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 pulp_add_test_suite(pulp-test-playback-program-wire
     SOURCES test_playback_program_wire.cpp
