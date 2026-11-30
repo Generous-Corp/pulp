@@ -1843,9 +1843,10 @@ if(Vellum_DIR)
     # the in-tree mode and, once the GPU-on mode generates, the control broker,
     # its Standalone control host and a control-enabled probe plug-in, so it
     # runs in the Vellum SDK consumer lane (pulp-vellum) and not on the
-    # required gate (slow).
+    # required gate (slow). The whole scenario took about 26 minutes on a
+    # loaded M5 with a warm compiler cache, so it gets 45.
     set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
-        LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 1800)
+        LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 2700)
 endif()
 unset(_vellum_ui_in_tree_args)
 unset(_vellum_ui_in_tree_labels)
