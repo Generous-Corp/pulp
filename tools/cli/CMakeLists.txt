@@ -385,6 +385,23 @@ if(PULP_BUILD_TESTS)
     target_link_libraries(pulp-test-cli-au-info-plist PRIVATE Catch2::Catch2WithMain)
     add_test(NAME pulp-test-cli-au-info-plist COMMAND pulp-test-cli-au-info-plist)
 
+    # The dynamics catalog moved its factory bodies out of the public header.
+    # Keep a focused regression on source mapping, descriptor exclusion, and
+    # the exact dynamics factory/parameter surface.
+    add_test(NAME cli-dsp-capabilities-dynamics-regression
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_dsp_capability_registry.py"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+    # Every test below shells out to, or links, the built CLI. The in-tree Vellum
+    # UI mode does not build pulp-cli yet, so it retires them as one block
+    # (integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake); nothing
+    # follows them in this file.
+    pulp_test_retired_in_vellum_mode(pulp-cli-tests _pulp_retired)
+    if(_pulp_retired)
+        return()
+    endif()
+
     # End-to-end swap-pack signing: shell out to the built CLI, verify the manifest.
     add_executable(pulp-test-cli-swap-pack ${CMAKE_SOURCE_DIR}/test/test_cli_swap_pack.cpp)
     target_include_directories(pulp-test-cli-swap-pack PRIVATE ${CMAKE_SOURCE_DIR})
@@ -842,14 +859,6 @@ if(PULP_BUILD_TESTS)
             "-DSCRIPT_SOURCE=${CMAKE_SOURCE_DIR}/tools/scripts/dsp_capability_registry.py"
             "-DFIXTURE_ROOT=${CMAKE_BINARY_DIR}/test-tmp/cli-dsp-capabilities-write"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/test_dsp_capabilities_write.cmake")
-
-    # The dynamics catalog moved its factory bodies out of the public header.
-    # Keep a focused regression on source mapping, descriptor exclusion, and
-    # the exact dynamics factory/parameter surface.
-    add_test(NAME cli-dsp-capabilities-dynamics-regression
-        COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_SOURCE_DIR}/tools/scripts/test_dsp_capability_registry.py"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     # Exercise the `pulp minos` dispatch (cmd_minos.cpp): usage banner,
     # help alias, unknown-subcommand error, the measure->script handoff

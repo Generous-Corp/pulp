@@ -747,6 +747,28 @@ if(Python3_Interpreter_FOUND)
     list(APPEND _pulp_pch_expect
         --expect pulp-test-group-design-import-bridge=pulp-test-pch-cxx20
         --expect pulp-test-group-design-import-tool=pulp-test-pch-cxx20)
+    # In the in-tree Vellum UI mode a group the mode retires has no compile
+    # line, and pulp::view reaches pulp-format-core through the Vellum editor
+    # adapter, so the groups that still link it compile at format-core's
+    # standard.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_pch_mode_expect "")
+        foreach(_pulp_pch_item IN LISTS _pulp_pch_expect)
+            if(_pulp_pch_item STREQUAL "--expect")
+                continue()
+            endif()
+            string(REGEX REPLACE "=.*$" "" _pulp_pch_group "${_pulp_pch_item}")
+            pulp_vellum_in_tree_test_retired(${_pulp_pch_group} _pulp_pch_retired)
+            if(_pulp_pch_retired)
+                continue()
+            endif()
+            if(_pulp_pch_group MATCHES "^pulp-test-group-(view-host|design-import-tool)$")
+                set(_pulp_pch_item "${_pulp_pch_group}=pulp-test-pch-cxx${_pulp_pch_format_std}")
+            endif()
+            list(APPEND _pulp_pch_mode_expect --expect "${_pulp_pch_item}")
+        endforeach()
+        set(_pulp_pch_expect ${_pulp_pch_mode_expect})
+    endif()
     add_test(NAME test-pch-wiring COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/pch_wiring_check.py"
         --build-dir "${CMAKE_BINARY_DIR}" --option ${_pulp_pch_option}

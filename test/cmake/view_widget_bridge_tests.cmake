@@ -813,7 +813,7 @@ endif()
 add_executable(pulp-test-inspector-stripped-artifact
     fixtures/inspector_stripped_artifact.cpp)
 target_link_libraries(pulp-test-inspector-stripped-artifact PRIVATE
-    pulp::standalone)
+    ${PULP_TEST_STANDALONE})
 set(PULP_pulp-test-inspector-stripped-artifact_INSPECTOR_MANIFEST_DIRECTORY
     "${CMAKE_BINARY_DIR}/pulp-inspector-test-manifests")
 _pulp_configure_inspector_shipping(

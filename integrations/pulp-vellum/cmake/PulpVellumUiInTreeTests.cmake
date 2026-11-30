@@ -9,10 +9,15 @@
 # or to switch itself off through an if(TARGET) guard. The default build still
 # registers every one of them.
 #
-# Each entry is "<test target>|<reason key>". A test target is a
+# Each entry is "<test>|<reason key>". A test is a
 # pulp_add_test_suite() suite, a pulp_add_test_group() group, a target passed
-# to catch_discover_tests() (it stays defined, out of `all`), or a target a
-# manifest registers itself behind pulp_test_retired_in_vellum_mode(). In the
+# to catch_discover_tests() (it stays defined, out of `all`), a target or block a
+# manifest registers itself behind pulp_test_retired_in_vellum_mode(), or a
+# plain add_test() name, which the final check disables. The
+# catch_discover_tests() hook covers only calls made while Pulp's definition is
+# the current one: a later include(Catch) of the upstream module replaces it, so
+# registrations made after that (deferred ones among them) check explicitly. A
+# listed name that slips past is still caught, as a stale entry. In the
 # mode each retired name is reported as
 #   Pulp UI from Vellum (in tree): retired test <name>: <reason>
 # and the configure fails when a listed name is never registered (the entry is
@@ -25,6 +30,12 @@ include_guard(GLOBAL)
 set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
     "pulp-ui|tests Pulp's own view, canvas, timeline-view or 2D renderer code, which this mode does not build; Vellum's mirror carries that code and its tests"
     "design-import|tests Pulp's design importer (core/view design import and tools/import-design), which this mode does not build; Vellum::MirrorDesign_import serves it"
+    "extraction-graph|grades the extraction of Pulp's own UI targets into Vellum (the D3 closure manifest); this mode builds none of those targets, and Vellum's own export checks hold the extracted side"
+    "sdk-census|checks the committed consumption census, which describes the SDK the default build installs; this mode exports a different set of targets, recorded once the macOS SDK serves its UI from Vellum"
+    "view-free-control|its positive control is a plug-in linking Pulp's own view, which no plug-in does in this mode, so the view-free property it checks holds by construction and the control cannot fire"
+    "sdk-install|stages a cmake --install of this tree, which installs pulp-cli; this mode does not build pulp-cli yet, so the installed-SDK consumers wait on the installed SDK from this mode"
+    "legacy-control|compares a UI-free build against a legacy (PULP_FORMAT_LEGACY_VIEW=1) control build of the same source; in this mode every format-core build is UI-free, so there is no legacy control to tell them apart"
+    "no-pulp-view-archive|checks how pulp-format-view's archive closes over Pulp's own view archives; in this mode it holds only the Vellum editor route and references none of them, so the check sees nothing"
     "view-seam|includes Pulp's view headers through the format layer's create_view() editor seam, which this mode compiles out (PULP_FORMAT_LEGACY_VIEW=0); lifts when the test moves to the editor-host contract"
     "control-full|needs the full Standalone control composition (the inspector overlay, screenshot and script inspector port), which this mode does not build; lifts with the inspector port to Vellum's view mirror"
     "plugin-editor|builds a plug-in with Pulp's own view editor, which this mode refuses; lifts when plug-in packaging takes the Vellum editor route in this mode"
@@ -40,13 +51,53 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
 # Filled from the measured build of the mode (see the module header).
 set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "AgentToolkitSynth|control-full"
+    "cmake-a3-spectral-replay-sdk-consumer|sdk-install"
+    "cmake-control-sdk-consumer|sdk-install"
+    "cmake-g2-processor-restore-sdk-consumer|sdk-install"
+    "cmake-g3-d4-prepared-export-consumer|sdk-install"
+    "cmake-g3-resolved-identity-consumer|sdk-install"
+    "cmake-g4-voice-bank-sdk-consumer|sdk-install"
+    "cmake-g6-voice-bank-sdk-consumer|sdk-install"
+    "cmake-g6-voice-contract-sdk-consumer|sdk-install"
+    "cmake-g9-isolated-clap-sdk-consumer|sdk-install"
+    "cmake-graph-control-event-probe-sdk-consumer|sdk-install"
+    "cmake-graph-edge-probe-sdk-consumer|sdk-install"
+    "cmake-graph-file-reload-sdk-consumer|sdk-install"
+    "cmake-graph-patch-sdk-consumer|sdk-install"
+    "cmake-native-sdk-consumer|sdk-install"
+    "cmake-pulp-utils-compat|sdk-install"
+    "cmake-rt-allocation-probe-sdk-consumer|sdk-install"
+    "consumption-census-drift|sdk-census"
+    "consumption-census-negative-contract|sdk-census"
     "design-unit-boundary|design-import"
+    "editor-ui-package-links-no-view|view-free-control"
+    "editor-ui-package-standalone-gpu-check-control|view-free-control"
+    "format-adapters-ui-free-symbols|legacy-control"
     "format-core-mode-mismatch-link|mode-mismatch"
     "format-core-poison-control|view-core-control"
+    "g11-live-retune-consumer-notation-refusal|unbuilt-tool"
+    "g11-recording-publication-notation-refusal|unbuilt-tool"
+    "g11-tuning-cookbook-notation-refusal|unbuilt-tool"
     "gpu-dpr-calibration-failure-proof|native-probe"
+    "graph-guide-format-version|unbuilt-tool"
+    "graph-guide-format-version-stale-control|unbuilt-tool"
+    "graph-named-bus-cookbook-notation-refusal|unbuilt-tool"
+    "graph-spatial-cookbook-notation-refusal|unbuilt-tool"
+    "import-design-external-asset-localized|unbuilt-tool"
+    "import-design-ir-observe-asset-escape|unbuilt-tool"
+    "import-design-ir-observe-font-smoothing-label|unbuilt-tool"
+    "import-design-ir-observe-gpu|unbuilt-tool"
+    "import-design-ir-observe-half-pixel-label|unbuilt-tool"
+    "import-design-ir-observe-interactions|unbuilt-tool"
+    "import-design-ir-observe-malformed|unbuilt-tool"
+    "import-ui-frames-observe|unbuilt-tool"
+    "importer-lab-capture-scale|unbuilt-tool"
     "inspect-control-link-closure-control|view-core-control"
     "pulp-bridge-exec-ship-symbol-absence|pulp-ui"
     "pulp-canvas-native-no-ganesh|pulp-ui"
+    "pulp-cli-tests|unbuilt-tool"
+    "pulp-format-view-symbol-closure|no-pulp-view-archive"
+    "pulp-inspect-runtime-eval-archive-boundary|unbuilt-tool"
     "pulp-test-ab-compare|pulp-ui"
     "pulp-test-accessibility-provider|pulp-ui"
     "pulp-test-accessibility-tree|pulp-ui"
@@ -118,6 +169,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-cli-import|unbuilt-tool"
     "pulp-test-cli-import-design|design-import"
     "pulp-test-cli-import-emit|unbuilt-tool"
+    "pulp-test-cli-import-figma-url|unbuilt-tool"
     "pulp-test-cli-import-terms|unbuilt-tool"
     "pulp-test-cli-inspect-shellout|unbuilt-tool"
     "pulp-test-cli-overflow-shellout|unbuilt-tool"
@@ -136,11 +188,18 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-component-dragger|design-import"
     "pulp-test-context-menu|design-import"
     "pulp-test-continuous-frames|pulp-ui"
+    "pulp-test-control-broker-daemon|unbuilt-tool"
+    "pulp-test-control-dspx04-graph-product-e2e|unbuilt-tool"
+    "pulp-test-control-endpoint-enrollment|unbuilt-tool"
     "pulp-test-control-gpu-health-provider|pulp-ui"
+    "pulp-test-control-graph_file_reload-graph-product-e2e|unbuilt-tool"
     "pulp-test-control-host-ui-executor|pulp-ui"
     "pulp-test-control-installed-host-lifecycle|unbuilt-tool"
     "pulp-test-control-motion-executor|pulp-ui"
+    "pulp-test-control-phase15-aggregate-e2e|unbuilt-tool"
+    "pulp-test-control-sample-region-e2e|unbuilt-tool"
     "pulp-test-control-trusted-host-e2e|unbuilt-tool"
+    "pulp-test-control-vendor-operations-e2e|unbuilt-tool"
     "pulp-test-coretext-text|pulp-ui"
     "pulp-test-create-template-agent-toolkit|unbuilt-tool"
     "pulp-test-css-backdrop-opacity|pulp-ui"
@@ -590,6 +649,10 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-yoga-layout-bench|pulp-ui"
     "pulp-test-yoga-tree-reuse|pulp-ui"
     "pulp-view-tooling-symbol-floor|pulp-ui"
+    "pulp.vellum-closure-gate|extraction-graph"
+    "pulp.vellum-view-core-pulp-kept|extraction-graph"
+    "release-artifact-scan-cli-pulp-cli|unbuilt-tool"
+    "release-artifact-scan-sdk-libraries|sdk-install"
     "renderer3d-probe-tests|renderer3d"
     "test/fixtures/bundle_name_quoting|plugin-editor"
     "test/fixtures/data_display_editor|pulp-ui"
@@ -638,6 +701,23 @@ endfunction()
 # Runs once the whole tree is configured: every listed name was registered (or
 # the entry is stale), and every group that exists has a member.
 function(_pulp_vellum_in_tree_check_retired_tests)
+    # A listed name registered with a plain add_test() is not skipped at its
+    # registration; it is disabled here, so CTest lists it as Disabled by name
+    # instead of running a test of code this mode does not build.
+    get_property(_seen GLOBAL PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN)
+    _pulp_vellum_directories("${CMAKE_SOURCE_DIR}" _test_dirs)
+    foreach(_dir IN LISTS _test_dirs)
+        get_property(_dir_tests DIRECTORY "${_dir}" PROPERTY TESTS)
+        foreach(_test IN LISTS _dir_tests)
+            if(_test IN_LIST _seen)
+                continue()
+            endif()
+            pulp_vellum_in_tree_test_retired("${_test}" _is_retired)
+            if(_is_retired)
+                set_property(TEST "${_test}" DIRECTORY "${_dir}" PROPERTY DISABLED TRUE)
+            endif()
+        endforeach()
+    endforeach()
     get_property(_seen GLOBAL PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN)
     set(_stale "")
     foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)

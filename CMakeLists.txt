@@ -842,6 +842,14 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     # reporting them as missing would turn an out-of-scope graph into a false
     # failure. The policy and negative controls below remain enabled for every
     # desktop test configuration.
+    # The gate and the Pulp-kept check grade the extraction of Pulp's own UI
+    # targets into Vellum. The in-tree Vellum UI mode builds none of them, so it
+    # retires both (PulpVellumUiInTreeTests.cmake).
+    set(_pulp_closure_retired FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_test_retired(pulp.vellum-closure-gate _pulp_closure_retired)
+        pulp_vellum_in_tree_test_retired(pulp.vellum-view-core-pulp-kept _pulp_closure_retired)
+    endif()
     if(PULP_ENABLE_GPU)
         add_test(NAME pulp.vellum-closure-boundary
             COMMAND "${Python3_EXECUTABLE}"
@@ -858,28 +866,30 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         set_tests_properties(pulp.vellum-closure-boundary PROPERTIES
             FIXTURES_SETUP pulp-vellum-closure-manifest
             LABELS "pr")
-        add_test(NAME pulp.vellum-closure-gate
-            COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_closure.py"
-                gate
-                --manifest "${CMAKE_BINARY_DIR}/vellum-closure.json"
-                --allowlist "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_closure_allowlist.json"
-                --generate
-                --source-root "${CMAKE_CURRENT_SOURCE_DIR}"
-                --build-dir "${CMAKE_BINARY_DIR}"
-                --unit-manifest "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json")
-        set_tests_properties(pulp.vellum-closure-gate PROPERTIES
-            FIXTURES_REQUIRED pulp-vellum-closure-manifest
-            LABELS "pr")
-        add_test(NAME pulp.vellum-view-core-pulp-kept
-            COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_view_core_pulp_kept_check.py"
-                --manifest "${CMAKE_BINARY_DIR}/vellum-closure.json"
-                --unit-manifest "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json"
-                --source-root "${CMAKE_CURRENT_SOURCE_DIR}")
-        set_tests_properties(pulp.vellum-view-core-pulp-kept PROPERTIES
-            FIXTURES_REQUIRED pulp-vellum-closure-manifest
-            LABELS "pr")
+        if(NOT _pulp_closure_retired)
+            add_test(NAME pulp.vellum-closure-gate
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_closure.py"
+                    gate
+                    --manifest "${CMAKE_BINARY_DIR}/vellum-closure.json"
+                    --allowlist "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_closure_allowlist.json"
+                    --generate
+                    --source-root "${CMAKE_CURRENT_SOURCE_DIR}"
+                    --build-dir "${CMAKE_BINARY_DIR}"
+                    --unit-manifest "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json")
+            set_tests_properties(pulp.vellum-closure-gate PROPERTIES
+                FIXTURES_REQUIRED pulp-vellum-closure-manifest
+                LABELS "pr")
+            add_test(NAME pulp.vellum-view-core-pulp-kept
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_view_core_pulp_kept_check.py"
+                    --manifest "${CMAKE_BINARY_DIR}/vellum-closure.json"
+                    --unit-manifest "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json"
+                    --source-root "${CMAKE_CURRENT_SOURCE_DIR}")
+            set_tests_properties(pulp.vellum-view-core-pulp-kept PROPERTIES
+                FIXTURES_REQUIRED pulp-vellum-closure-manifest
+                LABELS "pr")
+        endif()
         # The units exported so far, and render, hold no forbidden mirror
         # edge in any file, comments included; export refuses one.
         add_test(NAME pulp.vellum-closure-export-mentions
@@ -917,18 +927,20 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         set_tests_properties(pulp.vellum-closure-boundary PROPERTIES
             SKIP_RETURN_CODE 77
             LABELS "pr")
-        add_test(NAME pulp.vellum-closure-gate
-            COMMAND "${Python3_EXECUTABLE}" -c
-                "import sys; print('SKIP: Vellum closure gate needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
-        set_tests_properties(pulp.vellum-closure-gate PROPERTIES
-            SKIP_RETURN_CODE 77
-            LABELS "pr")
-        add_test(NAME pulp.vellum-view-core-pulp-kept
-            COMMAND "${Python3_EXECUTABLE}" -c
-                "import sys; print('SKIP: Vellum view-core Pulp-kept check needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
-        set_tests_properties(pulp.vellum-view-core-pulp-kept PROPERTIES
-            SKIP_RETURN_CODE 77
-            LABELS "pr")
+        if(NOT _pulp_closure_retired)
+            add_test(NAME pulp.vellum-closure-gate
+                COMMAND "${Python3_EXECUTABLE}" -c
+                    "import sys; print('SKIP: Vellum closure gate needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
+            set_tests_properties(pulp.vellum-closure-gate PROPERTIES
+                SKIP_RETURN_CODE 77
+                LABELS "pr")
+            add_test(NAME pulp.vellum-view-core-pulp-kept
+                COMMAND "${Python3_EXECUTABLE}" -c
+                    "import sys; print('SKIP: Vellum view-core Pulp-kept check needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
+            set_tests_properties(pulp.vellum-view-core-pulp-kept PROPERTIES
+                SKIP_RETURN_CODE 77
+                LABELS "pr")
+        endif()
         add_test(NAME pulp.vellum-closure-export-mentions
             COMMAND "${Python3_EXECUTABLE}" -c
                 "import sys; print('SKIP: Vellum export mention check needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
@@ -1212,9 +1224,14 @@ endif()
 # The Phase 15 aggregate exercises the real CLI and MCP binaries, so define it
 # only after both tool subdirectories have had a chance to create their targets.
 # CPU-only and embedded configurations intentionally omit this process-level
-# test while retaining the transport-free control suites under test/.
+# test while retaining the transport-free control suites under test/, and the
+# in-tree Vellum UI mode, which does not build pulp-cli yet, retires it.
+set(_pulp_retired FALSE)
+if(PULP_BUILD_TESTS)
+    pulp_test_retired_in_vellum_mode(pulp-test-control-phase15-aggregate-e2e _pulp_retired)
+endif()
 if(PULP_BUILD_TESTS AND APPLE AND NOT IOS AND NOT PULP_IOS
-   AND TARGET pulp-cli AND TARGET pulp-mcp)
+   AND TARGET pulp-cli AND TARGET pulp-mcp AND NOT _pulp_retired)
     add_executable(pulp-test-control-phase15-aggregate-e2e
         test/test_control_phase15_aggregate_e2e.cpp
         ${CMAKE_SOURCE_DIR}/inspect/src/control_broker_daemon.cpp)

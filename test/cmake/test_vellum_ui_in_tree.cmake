@@ -662,7 +662,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         set(${out_text} "${_out}${_err}" PARENT_SCOPE)
     endfunction()
 
-    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\")\n")
+    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\" \"gone-plain|pulp-ui\")\n")
     set(_body_ok "${_list_ok}"
         "pulp_add_test_suite(gone-suite SOURCES a.cpp)\n"
         "pulp_add_test_group(gone-group)\n"
@@ -675,6 +675,8 @@ elseif(SCENARIO STREQUAL "retired-tests")
         "pulp_test_retired_in_vellum_mode(kept-raw _r)\n"
         "message(STATUS \"fixture: kept-raw retired=\${_r}\")\n"
         "add_executable(gone-catch a.cpp)\n"
+        "add_test(NAME gone-plain COMMAND \${CMAKE_COMMAND} -E true)\n"
+        "add_test(NAME kept-plain COMMAND \${CMAKE_COMMAND} -E true)\n"
         "catch_discover_tests(gone-catch)\n"
         "pulp_tests_retired_in_vellum_mode(_r block-a block-b)\n"
         "message(STATUS \"fixture: block retired=\${_r}\")\n"
@@ -689,7 +691,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "retired-tests: the listed fixture did not configure:\n${_text}")
     endif()
-    foreach(_name IN ITEMS gone-suite gone-group gone-raw gone-catch block-a block-b)
+    foreach(_name IN ITEMS gone-suite gone-group gone-raw gone-catch block-a block-b gone-plain)
         _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): retired test ${_name}: " "the report for ${_name}")
     endforeach()
     _expect("${_text}" "retired test gone-raw: tests Pulp's design importer" "the design-import reason text")
@@ -701,7 +703,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _reject("${_text}" "fixture: target gone-suite" "a target for the retired suite")
     _reject("${_text}" "fixture: target gone-group" "a target for the retired group")
     _reject("${_text}" "retired test kept-" "a report for an unlisted test")
-    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 7 tests retired from this mode" "the retired count")
+    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 8 tests retired from this mode" "the retired count")
     # What CTest sees: the unlisted suites' discovery is registered, the
     # retired suite and the retired catch_discover_tests() target are not.
     file(READ "${FIXTURE_DIR}/retired-on/build/CTestTestfile.cmake" _ctest)
@@ -709,6 +711,11 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _expect("${_ctest}" "kept-group" "the unlisted group's discovery in CTestTestfile")
     _reject("${_ctest}" "gone-catch" "the retired catch_discover_tests() target in CTestTestfile")
     _reject("${_ctest}" "gone-suite" "the retired suite in CTestTestfile")
+    # A plain add_test() of a listed name stays registered but disabled; an
+    # unlisted one is untouched.
+    _expect("${_ctest}" "set_tests_properties\\(\"gone-plain\" PROPERTIES +DISABLED \"TRUE\"" "the listed plain test disabled")
+    _expect("${_ctest}" "add_test\\(\"kept-plain\"" "the unlisted plain test registered")
+    _reject("${_ctest}" "set_tests_properties\\(\"kept-plain\" PROPERTIES +DISABLED" "the unlisted plain test disabled")
 
     # The mode off: the same list changes nothing.
     _retired_fixture(off OFF "${_body_ok}" _rc _text)

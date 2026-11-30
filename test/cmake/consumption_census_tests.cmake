@@ -278,18 +278,26 @@ set_tests_properties(consumption-census-schema PROPERTIES
 # features behind it contradicts itself, and a census that names a different
 # set of feature SWITCHES than the tree defines predates it and can describe no
 # configuration of it.
-add_test(NAME consumption-census-drift
-    COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/consumption_census.py"
-        --check
-        --build-dir "${CMAKE_BINARY_DIR}"
-        --source-root "${CMAKE_SOURCE_DIR}")
-set_tests_properties(consumption-census-drift PROPERTIES
-    SKIP_RETURN_CODE 77
-    PASS_REGULAR_EXPRESSION "consumption_census_verified=true")
-# gate-inventory: the committed census is generated from the gate configure,
-# so a sanitizer or other profile's build tree is not its subject.
-set_property(TEST consumption-census-drift APPEND PROPERTY LABELS gate-inventory)
+# The committed census describes the SDK the default build installs. The in-tree
+# Vellum UI mode exports a different set of targets, which the census records
+# once the macOS SDK serves its UI from Vellum; until then the mode retires the
+# drift check and its contract, whose control case reads the same census.
+pulp_tests_retired_in_vellum_mode(_pulp_census_retired
+    consumption-census-drift consumption-census-negative-contract)
+if(NOT _pulp_census_retired)
+    add_test(NAME consumption-census-drift
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/consumption_census.py"
+            --check
+            --build-dir "${CMAKE_BINARY_DIR}"
+            --source-root "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(consumption-census-drift PROPERTIES
+        SKIP_RETURN_CODE 77
+        PASS_REGULAR_EXPRESSION "consumption_census_verified=true")
+    # gate-inventory: the committed census is generated from the gate configure,
+    # so a sanitizer or other profile's build tree is not its subject.
+    set_property(TEST consumption-census-drift APPEND PROPERTY LABELS gate-inventory)
+endif()
 
 # A drift gate's value is what it SAYS. `public_headers_by_root` lists the
 # headers walked live from each target's exported include roots, so one new
@@ -301,15 +309,17 @@ add_test(NAME consumption-census-drift-description
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_consumption_census.py")
 
-add_test(NAME consumption-census-negative-contract
-    COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/consumption_census_contract.py"
-        --build-dir "${CMAKE_BINARY_DIR}"
-        --repo-root "${CMAKE_SOURCE_DIR}")
-set_tests_properties(consumption-census-negative-contract PROPERTIES
-    SKIP_RETURN_CODE 77
-    PASS_REGULAR_EXPRESSION
-        "consumption_census_contract_case=valid-current.*consumption_census_contract_case=census-missing.*consumption_census_contract_case=closure-count-drift.*consumption_census_contract_case=public-header-unrecorded.*consumption_census_contract_case=exported-target-removed.*consumption_census_contract_case=exported-target-added.*consumption_census_contract_case=schema-violation.*consumption_census_contract_case=profile-not-recorded.*consumption_census_contract_case=feature-roster-stale.*consumption_census_contract_case=profile-feature-mismatch.*consumption_census_contract_case=profile-not-clobbered.*consumption_census_contract_case=foreign-profile-ignored.*consumption_census_contract_case=facts-missing.*consumption_census_contract_case=unknown-generator-expression.*consumption_census_contract_case=export-without-target.*consumption_census_contract_verified=true")
+if(NOT _pulp_census_retired)
+    add_test(NAME consumption-census-negative-contract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/consumption_census_contract.py"
+            --build-dir "${CMAKE_BINARY_DIR}"
+            --repo-root "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(consumption-census-negative-contract PROPERTIES
+        SKIP_RETURN_CODE 77
+        PASS_REGULAR_EXPRESSION
+            "consumption_census_contract_case=valid-current.*consumption_census_contract_case=census-missing.*consumption_census_contract_case=closure-count-drift.*consumption_census_contract_case=public-header-unrecorded.*consumption_census_contract_case=exported-target-removed.*consumption_census_contract_case=exported-target-added.*consumption_census_contract_case=schema-violation.*consumption_census_contract_case=profile-not-recorded.*consumption_census_contract_case=feature-roster-stale.*consumption_census_contract_case=profile-feature-mismatch.*consumption_census_contract_case=profile-not-clobbered.*consumption_census_contract_case=foreign-profile-ignored.*consumption_census_contract_case=facts-missing.*consumption_census_contract_case=unknown-generator-expression.*consumption_census_contract_case=export-without-target.*consumption_census_contract_verified=true")
+endif()
 
 # The driver above opens with a control that feeds UNMODIFIED inputs, so real
 # drift takes all fourteen cases down with it and the raw failure reads as a

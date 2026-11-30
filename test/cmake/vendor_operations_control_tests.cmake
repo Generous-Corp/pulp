@@ -29,6 +29,12 @@ endif()
 # A real controlled Standalone product that declares vendor operations, driven
 # through the broker by the shipped CLI and pulp-mcp.
 function(_pulp_register_vendor_operations_control_e2e)
+# Runs after the upstream Catch.cmake has replaced Pulp's catch_discover_tests,
+# so the in-tree Vellum UI mode's retirement is checked here.
+pulp_test_retired_in_vellum_mode(pulp-test-control-vendor-operations-e2e _pulp_retired)
+if(_pulp_retired)
+    return()
+endif()
 if(PULP_ENABLE_INSPECTOR AND APPLE AND NOT IOS AND NOT PULP_IOS AND
    TARGET pulp::inspect-standalone-runtime AND TARGET pulp-cli AND TARGET pulp-mcp)
     find_program(_pulp_vendor_codesign codesign REQUIRED)
