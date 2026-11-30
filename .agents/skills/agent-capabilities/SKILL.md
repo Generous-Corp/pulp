@@ -2265,3 +2265,12 @@ selection and runtime grants remain outside this capability.
 `pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
 MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
 delivery scheduling and hardware acceptance belong to the caller.
+
+## Held-pitch MIDI 1 transposition
+
+`midi.held-pitch-transpose` binds `HeldPitchTranspose<>` through
+`pulp/midi/held_pitch_transpose.hpp` and `Pulp::midi`. Use it when a MIDI
+effect needs to release the pitch that actually sounded after the shift has
+changed. Reserve and limit the destination buffer before processing, and
+keep processing subsequent blocks to deliver any deferred releases. The
+caller owns sidecars and selects the range and poly-pressure policies.
