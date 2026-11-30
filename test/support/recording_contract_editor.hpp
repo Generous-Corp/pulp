@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <string_view>
 #include <vector>
 
 namespace pulp::test_support {
@@ -111,6 +112,22 @@ class RecordingAutomation final : public format::EditorAutomation {
         contract_log().calls.push_back("capture");
         png = recorded_frame_png();
         return true;
+    }
+    // Echoes the query back; an empty query is refused.
+    bool observe(std::string_view query_json, std::string& reply_json) override {
+        contract_log().calls.push_back("observe");
+        if (query_json.empty())
+            return false;
+        reply_json = "{\"echo\":" + std::string(query_json) + "}";
+        return true;
+    }
+    // Accepts {"type":"click"} and refuses anything else with a reason.
+    bool inject_input(std::string_view request_json, std::string& error) override {
+        contract_log().calls.push_back("inject");
+        if (request_json == "{\"type\":\"click\"}")
+            return true;
+        error = "recording editor refuses " + std::string(request_json);
+        return false;
     }
 };
 

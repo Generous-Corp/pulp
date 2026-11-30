@@ -21,6 +21,7 @@
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor_env.hpp>
 #include <pulp/vellum/editor_keys.hpp>
 #include <pulp/vellum/param_port_model.hpp>
@@ -305,6 +306,20 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 return false;
             png = editor_.host_->capture_back_buffer_png();
             return !png.empty();
+        }
+
+        bool observe(std::string_view query_json, std::string& reply_json) override {
+            if (editor_.root_ == nullptr)
+                return false;
+            return detail::observe_view_tree(*editor_.root_, query_json, reply_json);
+        }
+
+        bool inject_input(std::string_view request_json, std::string& error) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_) {
+                error = "the editor is closed";
+                return false;
+            }
+            return detail::inject_view_input(*editor_.root_, request_json, error);
         }
 
       private:

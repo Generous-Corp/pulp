@@ -76,29 +76,38 @@ if(NOT _python)
     message(FATAL_ERROR "test_create_templates_in_tree: python3 is required to read the editor captures")
 endif()
 
-# <class name>|<kind>|<editor>|<pulp create arguments, comma separated>
+# <class name>|<kind>|<editor>|<pulp create arguments, comma separated>|
+#     <controls the editor must show, comma separated>|<drag>
 #   kind    effect, instrument, standalone (Standalone only) or app
-#   editor  yes when the plug-in opens an editor, no when it has none, blank
+#   editor  yes when the plug-in opens an editor, no when it has none,
+#           unsupported when its UI script calls an API Vellum's scripted
+#           editor lacks (the editor must then refuse to open and name the
+#           call), blank
 #           when it opens one that draws nothing (the instrument's --ui
 #           vellum view template is an empty View); a blank editor must stay
 #           blank, so the test fails once the template draws and the entry
 #           has to become yes
+#   controls  each `id:<id>` or `<kind>:<label>` (knob, fader, toggle, label)
+#             must be in the editor's element tree (pulp.editor-automation/2)
+#   drag      `<control>><parameter>`: a drag up from the control's centre
+#             must change that parameter and the control's value
 # `pulp create` derives the AU code from a name's first four letters and the
 # AAX product code from its first three, so each name starts differently
 # (V for --ui vellum, Q for --ui none): two plug-ins sharing an identity are
 # refused at configure.
 set(_variants
-    "GainProbe|effect|yes|--template,gain"
-    "EffectProbe|effect|yes|--type,effect"
-    "VeffectProbe|effect|yes|--type,effect,--ui,vellum"
-    "QeffectProbe|effect|no|--type,effect,--ui,none"
-    "SynthProbe|instrument|yes|--type,instrument"
-    "VsynthProbe|instrument|blank|--type,instrument,--ui,vellum"
-    "QsynthProbe|instrument|no|--type,instrument,--ui,none"
-    "MpeSynthProbe|instrument|yes|--type,instrument,--mpe"
-    "AgentProbe|standalone|no|--template,agent-toolkit"
-    "AppProbe|app|no|--type,app"
-    "BareProbe|app|no|--type,bare")
+    "GainProbe|effect|yes|--template,gain|id:gain,id:readout,id:bypass|id:gain>Gain"
+    "EffectProbe|effect|yes|--type,effect|knob:Mix,toggle:Bypass|knob:Mix>Mix"
+    "VeffectProbe|effect|yes|--type,effect,--ui,vellum|knob:Mix|knob:Mix>Mix"
+    "QeffectProbe|effect|no|--type,effect,--ui,none||"
+    "SynthProbe|instrument|yes|--type,instrument|knob:Gain|knob:Gain>Gain"
+    "VsynthProbe|instrument|blank|--type,instrument,--ui,vellum||"
+    "QsynthProbe|instrument|no|--type,instrument,--ui,none||"
+    "MpeSynthProbe|instrument|yes|--type,instrument,--mpe|knob:Gain|knob:Gain>Gain"
+    "XscriptProbe|effect|unsupported|--template,gain||"
+    "AgentProbe|standalone|no|--template,agent-toolkit||"
+    "AppProbe|app|no|--type,app||"
+    "BareProbe|app|no|--type,bare||")
 # Variants that cannot build in the mode yet, each with the reason. A held
 # variant must still fail to build: once it builds the test fails until it
 # leaves this list, so the list cannot go stale.
@@ -173,6 +182,11 @@ foreach(_variant IN LISTS _variants)
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0 OR NOT EXISTS "${_root}/examples/${_dir}/CMakeLists.txt")
         _fail("pulp create ${_name} ${_args} failed (${_rc}):\n${_out}${_err}")
+    endif()
+    # An old project's script that calls a Pulp view API Vellum lacks.
+    list(GET _fields 2 _editor)
+    if(_editor STREQUAL "unsupported")
+        file(APPEND "${_root}/examples/${_dir}/ui/main.js" "\ncreateHologram(\"holo\", \"root\");\n")
     endif()
 endforeach()
 if(NOT _selected)
@@ -343,6 +357,30 @@ function(_render out_peak name label)
     set(${out_peak} "${_peak}" PARENT_SCOPE)
 endfunction()
 
+# The index of the node `selector` names in the element tree `tree`
+# (`id:<id>` or `<kind>:<label>`), or -1.
+function(_tree_find tree selector out_index)
+    set(${out_index} -1 PARENT_SCOPE)
+    string(REGEX MATCH "^([a-z]+):(.*)$" _ignored "${selector}")
+    set(_key "${CMAKE_MATCH_1}")
+    set(_want "${CMAKE_MATCH_2}")
+    string(JSON _count ERROR_VARIABLE _err LENGTH "${tree}" nodes)
+    if(_err OR _count EQUAL 0)
+        return()
+    endif()
+    math(EXPR _last "${_count} - 1")
+    foreach(_i RANGE ${_last})
+        string(JSON _kind GET "${tree}" nodes ${_i} kind)
+        string(JSON _id GET "${tree}" nodes ${_i} id)
+        string(JSON _label ERROR_VARIABLE _no_label GET "${tree}" nodes ${_i} label)
+        if((_key STREQUAL "id" AND _id STREQUAL _want) OR
+           (_key STREQUAL _kind AND NOT _no_label AND _label STREQUAL _want))
+            set(${out_index} ${_i} PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+endfunction()
+
 set(_report "")
 set(_broken "")
 foreach(_variant IN LISTS _selected)
@@ -423,7 +461,18 @@ foreach(_variant IN LISTS _selected)
     string(APPEND _row ", entry points ok")
 
     # Host load, and the editor through the Vellum route.
-    if(_editor STREQUAL "yes" OR _editor STREQUAL "blank")
+    if(_editor STREQUAL "unsupported")
+        execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-editor.png"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(_rc EQUAL 0)
+            _fail("${_name}: an editor whose script calls an unsupported API opened:\n${_out}")
+        endif()
+        if(NOT _err MATCHES "'createHologram' is not defined" OR
+           NOT _err MATCHES "Vellum scripted editor failed to load")
+            _fail("${_name}: the editor did not name the unsupported call:\n${_out}${_err}")
+        endif()
+        string(APPEND _row ", dlopen ok, editor refused, naming 'createHologram'")
+    elseif(_editor STREQUAL "yes" OR _editor STREQUAL "blank")
         set(_png "${FIXTURE_DIR}/out/${_name}-editor.png")
         execute_process(COMMAND "${_probe}" "${_clap}" --editor "${_png}"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
@@ -449,6 +498,69 @@ foreach(_variant IN LISTS _selected)
             _fail("${_name}: the editor frame ${_png} shows nothing drawn (colours, largest share: ${_colors}) ${_err}")
         else()
             string(APPEND _row ", dlopen ok, ${_size} (${_distinct} colours)")
+        endif()
+        list(GET _fields 4 _controls)
+        list(GET _fields 5 _drag)
+        if(_controls OR _drag)
+            # The element tree, and the controls the template must show.
+            set(_tree_file "${FIXTURE_DIR}/out/${_name}-tree.json")
+            execute_process(COMMAND "${_probe}" "${_clap}" --editor "${_png}" --tree "${_tree_file}"
+                RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+            if(NOT _rc EQUAL 0)
+                _fail("${_name}: the editor gave no element tree:\n${_out}${_err}")
+            endif()
+            file(READ "${_tree_file}" _tree)
+            string(REPLACE "," ";" _controls "${_controls}")
+            foreach(_control IN LISTS _controls)
+                _tree_find("${_tree}" "${_control}" _index)
+                if(_index LESS 0)
+                    _fail("${_name}: the editor shows no ${_control} (tree: ${_tree_file})")
+                endif()
+            endforeach()
+            list(LENGTH _controls _control_count)
+            string(APPEND _row ", ${_control_count} expected controls present")
+        endif()
+        if(_drag)
+            # Drag the control up from its centre: the bound parameter and the
+            # control's value must both move.
+            string(REGEX MATCH "^(.*)>(.*)$" _ignored "${_drag}")
+            set(_control "${CMAKE_MATCH_1}")
+            set(_param "${CMAKE_MATCH_2}")
+            _tree_find("${_tree}" "${_control}" _index)
+            string(JSON _x GET "${_tree}" nodes ${_index} x)
+            string(JSON _y GET "${_tree}" nodes ${_index} y)
+            string(JSON _w GET "${_tree}" nodes ${_index} width)
+            string(JSON _h GET "${_tree}" nodes ${_index} height)
+            string(JSON _value_before GET "${_tree}" nodes ${_index} value)
+            # math() is integer-only; whole points are close enough to aim.
+            foreach(_coordinate _x _y _w _h)
+                string(REGEX REPLACE "\\..*$" "" ${_coordinate} "${${_coordinate}}")
+            endforeach()
+            math(EXPR _cx "${_x} + ${_w} / 2")
+            math(EXPR _cy "${_y} + ${_h} / 2")
+            math(EXPR _ty "${_cy} - 60")
+            set(_after_file "${FIXTURE_DIR}/out/${_name}-tree-after-drag.json")
+            execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-after-drag.png"
+                    --drag ${_cx} ${_cy} ${_cx} ${_ty} --param "${_param}" --tree "${_after_file}"
+                RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+            if(NOT _rc EQUAL 0)
+                _fail("${_name}: the drag on ${_control} failed:\n${_out}${_err}")
+            endif()
+            if(NOT _out MATCHES "param ${_param} before=([^ ]+) after=([^ \n]+)")
+                _fail("${_name}: the probe reported no ${_param} values:\n${_out}")
+            endif()
+            set(_param_before "${CMAKE_MATCH_1}")
+            set(_param_after "${CMAKE_MATCH_2}")
+            if(_param_before STREQUAL _param_after)
+                _fail("${_name}: dragging ${_control} left ${_param} at ${_param_before}")
+            endif()
+            file(READ "${_after_file}" _tree_after)
+            _tree_find("${_tree_after}" "${_control}" _index_after)
+            string(JSON _value_after GET "${_tree_after}" nodes ${_index_after} value)
+            if(_value_after STREQUAL _value_before)
+                _fail("${_name}: ${_control} still shows ${_value_before} after the drag")
+            endif()
+            string(APPEND _row ", drag ${_control}: ${_param} ${_param_before} -> ${_param_after}")
         endif()
     else()
         execute_process(COMMAND "${_probe}" "${_clap}"
