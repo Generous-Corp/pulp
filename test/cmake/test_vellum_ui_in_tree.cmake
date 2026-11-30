@@ -87,6 +87,22 @@ endfunction()
 # languages; `_fixture_consumer` is written to consumer/CMakeLists.txt.
 set(_fixture_languages NONE)
 set(_fixture_consumer "")
+# Sets `out` to the load commands `otool -L` printed, without its first line,
+# which is the binary's own path followed by a colon. That path is the build
+# directory, which can contain "vellum" (the default fixture directory is
+# build/test/vellum-ui-in-tree), so a check of the whole output would match it.
+function(_vellum_in_tree_load_commands otool_output out)
+    # string(FIND), not a ^-anchored REGEX REPLACE: CMake re-anchors ^ after
+    # each replacement, which would strip every line.
+    string(FIND "${otool_output}" "\n" _end)
+    set(_loads "")
+    if(_end GREATER -1)
+        math(EXPR _start "${_end} + 1")
+        string(SUBSTRING "${otool_output}" ${_start} -1 _loads)
+    endif()
+    set(${out} "${_loads}" PARENT_SCOPE)
+endfunction()
+
 function(_fixture name body out_rc out_text)
     set(_dir "${FIXTURE_DIR}/${name}")
     file(REMOVE_RECURSE "${_dir}")
@@ -180,7 +196,11 @@ function(_vellum_in_tree_cli_build build_dir)
         if(NOT _rc EQUAL 0)
             message(FATAL_ERROR "real: otool could not read ${_cli}:\n${_err}")
         endif()
+        _vellum_in_tree_load_commands("${_loads}" _loads)
         _expect("${_loads}" "libSystem" "the CLI's load commands (control: libSystem)")
+        # otool -L opens with the binary's own path, which names the build tree
+        # (CI's is build-vellum-bridge); only the load commands below it count.
+        string(REGEX REPLACE "^[^\n]*\n" "" _loads "${_loads}")
         _reject("${_loads}" "[Vv]ellum" "a Vellum library among pulp-cpp's load commands")
     endif()
     set(_scratch "${FIXTURE_DIR}/real-cli")
@@ -510,6 +530,22 @@ if(SCENARIO STREQUAL "guards")
     endif()
     message(STATUS "guards: inspector sources spelled through both layers (${_inspect_checked} read)")
 
+    # The load-command reader the real scenario's pulp-cpp check uses: a binary
+    # under a path that names Vellum has no Vellum load command, and one that
+    # loads a Vellum dylib does.
+    _vellum_in_tree_load_commands(
+        "/tmp/vellum-ui-in-tree/real-on/tools/cli/pulp-cpp:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
+        _loads)
+    if(_loads MATCHES "[Vv]ellum" OR NOT _loads MATCHES "libSystem")
+        message(FATAL_ERROR "guards: the load-command reader kept the binary's path or lost a load command:\n${_loads}")
+    endif()
+    _vellum_in_tree_load_commands(
+        "/tmp/vellum-ui-in-tree/real-on/tools/cli/pulp-cpp:\n\t@rpath/libvellum-mirror-view-core.dylib (compatibility version 0.0.0)\n"
+        _loads)
+    if(NOT _loads MATCHES "[Vv]ellum")
+        message(FATAL_ERROR "guards: the load-command reader dropped a Vellum load command:\n${_loads}")
+    endif()
+
     message(STATUS "guards: ok")
 
 elseif(SCENARIO STREQUAL "graph-editor")
@@ -579,6 +615,8 @@ elseif(SCENARIO STREQUAL "graph-editor")
     # The mode needs the package: the refusal sits in the top-level option block.
     file(READ "${PULP_SOURCE_DIR}/CMakeLists.txt" _root)
     _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_GRAPH\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON" "the graph package requirement")
+    # The inspector overlay needs the components package; an OFF is refused by name.
+    _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs \"[ \n]+\"PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON" "the components package requirement")
     message(STATUS "graph-editor: ok")
 
 elseif(SCENARIO STREQUAL "sdk-provenance")

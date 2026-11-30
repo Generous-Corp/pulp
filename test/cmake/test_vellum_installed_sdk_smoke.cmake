@@ -309,7 +309,7 @@ if(_vellum_mode)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "a plug-in that names no editor did not configure against the Vellum-mode SDK:\n${_out}${_err}")
     endif()
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/plugin" -j ${_jobs}
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh" "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/plugin"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "a plug-in that names no editor did not build against the Vellum-mode SDK:\n${_out}${_err}")
@@ -370,7 +370,7 @@ if(_vellum_mode)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "the kept-header consumer did not configure:\n${_out}${_err}")
     endif()
-    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/kept-headers" -j ${_jobs}
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh" "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/kept-headers"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "a header the Vellum-mode SDK keeps does not compile for a consumer:\n${_out}${_err}")
