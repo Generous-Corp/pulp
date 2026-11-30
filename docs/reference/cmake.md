@@ -556,6 +556,23 @@ Creates a basic executable target with compile definitions for the app name and 
 On Apple platforms the target is created as a bundle-capable executable so it
 can accept `pulp_app_icon(...)`.
 
+A program whose `main()` runs `pulp::format::StandaloneApp` (the `app` and
+`bare` templates do) also calls `pulp_link_standalone_host()`.
+
+## pulp_link_standalone_host
+
+**Status**: usable
+
+```cmake
+pulp_link_standalone_host(<target>)
+```
+
+Links the standalone host that `pulp::format::StandaloneApp` lives in:
+`Pulp::standalone`, or the view-free `Pulp::standalone-contract` in an SDK that
+serves its UI from Vellum, which builds no Pulp view standalone.
+`pulp::format` alone does not carry `StandaloneApp`, so a program that links
+only it does not link. Stops configure when the SDK exports neither host.
+
 ## pulp_declare_standalone_document_type
 
 **Status**: usable

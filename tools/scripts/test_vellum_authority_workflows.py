@@ -23,7 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 import test_vellum_receipt_drift as receipt_fixture  # noqa: E402  (needs the path insert)
 PINNED_TOKEN_ACTION = (
     "actions/create-github-app-token@"
-    "64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+    "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
 )
 PINNED_CHECKOUT_ACTION = (
     "actions/checkout@"
