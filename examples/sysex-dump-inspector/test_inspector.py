@@ -498,6 +498,7 @@ def check_capture(binary, directory, framing):
         "open-failure": "could not open input port",
         "0": "input port selector is ambiguous or unavailable: 0",
         "duplicate": "input port selector is ambiguous: duplicate",
+        "stale": "input port selector is ambiguous: stale",
     }
     for port, error in errors.items():
         timeout = 20 if port == "silent" else 1000

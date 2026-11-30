@@ -558,15 +558,18 @@ int capture(const char* port_id, const char* destination, std::chrono::milliseco
         return 1;
     }
     const auto ports = system->enumerate_inputs();
-    const auto matches = std::count_if(ports.begin(), ports.end(), [&](const auto& port) {
-        return port.id == requested_id && port.online;
+    const auto total_matches = std::count_if(ports.begin(), ports.end(), [&](const auto& port) {
+        return port.id == requested_id;
     });
-    if (matches == 0) {
-        std::cerr << "input port is not an online source: " << port_id << '\n';
+    if (total_matches != 1) {
+        std::cerr << "input port selector is ambiguous: " << requested_id << '\n';
         return 1;
     }
-    if (matches != 1) {
-        std::cerr << "input port selector is ambiguous: " << requested_id << '\n';
+    const auto online_matches = std::count_if(ports.begin(), ports.end(), [&](const auto& port) {
+        return port.id == requested_id && port.online;
+    });
+    if (online_matches == 0) {
+        std::cerr << "input port is not an online source: " << port_id << '\n';
         return 1;
     }
 

@@ -51,8 +51,10 @@ accepts 1 to 3,600,000 milliseconds. A timeout, a disconnect detected before
 delivery, an oversized or malformed delivery, or an existing destination
 produces an error.
 
-This scope starts at the backend callback. Transport reassembly can discard
-partial, oversized, or otherwise unsupported messages before delivery. The
+This scope starts at the backend callback. On CoreMIDI, the SDK's SysEx7
+reassembler has a 64 KiB payload limit, so larger transfers can be discarded
+before this command sees them. Transport reassembly can also discard partial,
+oversized, or otherwise unsupported messages before delivery. The
 inspector can detect a disconnect only when the backend reports that its input
 has closed. A saved frame does not establish that preceding messages or a
 device-specific bank arrived. A bank backup requires the device protocol's
