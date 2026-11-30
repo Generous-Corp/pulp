@@ -40,9 +40,16 @@ function(_pulp_legacy_view_usage target)
     target_compile_features(${target} PRIVATE cxx_std_20)
 endfunction()
 
+# Slot probes: their usage (test/format_legacy_view/slot_probes.cmake) is
+# shared with cmake-vellum-ui-in-tree-real, which builds them in the mode.
 include("${_legacy_view_dir}/slot_probes.cmake")
-set(_legacy_view_shadow "${CMAKE_CURRENT_BINARY_DIR}/format_legacy_view_shadow")
-pulp_legacy_view_slot_probes(pulp-test-format-slot-probe "${_legacy_view_shadow}")
+add_executable(pulp-test-format-slot-probe-legacy "${_legacy_view_dir}/slot_probe.cpp")
+pulp_legacy_view_slot_probe(pulp-test-format-slot-probe-legacy legacy)
+add_executable(pulp-test-format-slot-probe-ui-free "${_legacy_view_dir}/slot_probe.cpp")
+pulp_legacy_view_slot_probe(pulp-test-format-slot-probe-ui-free ui-free)
+add_executable(pulp-test-format-slot-probe-shifted "${_legacy_view_dir}/slot_probe.cpp")
+pulp_legacy_view_slot_probe(pulp-test-format-slot-probe-shifted shifted
+    SHADOW_DIR "${CMAKE_CURRENT_BINARY_DIR}/format_legacy_view_shadow")
 
 add_test(NAME format-legacy-view-slot-layout
     COMMAND ${CMAKE_COMMAND}

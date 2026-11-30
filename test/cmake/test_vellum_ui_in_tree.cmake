@@ -1029,8 +1029,12 @@ elseif(SCENARIO STREQUAL "real")
         "_pulp_ui_provider(_provider)\n"
         "message(STATUS \"in-tree probe: UI provider=[\${_provider}]\")\n"
         "include(\"${PULP_SOURCE_DIR}/test/format_legacy_view/slot_probes.cmake\")\n"
-        "pulp_legacy_view_slot_probes(pulp-in-tree-slot-probe\n"
-        "    \"\${CMAKE_BINARY_DIR}/in-tree-slot-probe-shadow\" UI_FREE_FROM_INTERFACE)\n"
+        "foreach(_kind legacy ui-free shifted)\n"
+        "    add_executable(pulp-in-tree-slot-probe-\${_kind}\n"
+        "        \"${PULP_SOURCE_DIR}/test/format_legacy_view/slot_probe.cpp\")\n"
+        "    pulp_legacy_view_slot_probe(pulp-in-tree-slot-probe-\${_kind} \${_kind}\n"
+        "        SHADOW_DIR \"\${CMAKE_BINARY_DIR}/in-tree-slot-probe-shadow\" UI_FREE_FROM_INTERFACE)\n"
+        "endforeach()\n"
         "file(GENERATE OUTPUT \"\${CMAKE_BINARY_DIR}/in-tree-slot-probes.cmake\" CONTENT\n"
         "    \"set(LEGACY [[$<TARGET_FILE:pulp-in-tree-slot-probe-legacy>]])\nset(UI_FREE [[$<TARGET_FILE:pulp-in-tree-slot-probe-ui-free>]])\nset(SHIFTED [[$<TARGET_FILE:pulp-in-tree-slot-probe-shifted>]])\n\")\n")
     set(_probe_include "${FIXTURE_DIR}/real-probe-include.cmake")
