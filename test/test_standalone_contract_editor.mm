@@ -1215,7 +1215,6 @@ const MenuItem* find_item(const MenuItems& items, MenuItem::Role role) {
 
 } // namespace
 
-
 // ── The standalone's app menu ───────────────────────────────────────────────
 //
 // These run the production launch order: a regular-policy app that finishes
