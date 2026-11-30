@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12530"></a>
+## [1.253.0] - 2026-11-30
+
+- release/version bump ([#13108](https://github.com/Generous-Corp/pulp/pull/13108))
+- fix/toggle intrinsic size ([#13112](https://github.com/Generous-Corp/pulp/pull/13112))
+- fix/clean worktrees ds store ([#13113](https://github.com/Generous-Corp/pulp/pull/13113))
+- feature/legacy platform hosts guard tail ([#12905](https://github.com/Generous-Corp/pulp/pull/12905))
+- fix/vellum level meter empty track ([#13111](https://github.com/Generous-Corp/pulp/pull/13111))
+- feature/vellum piano roll gesture tests ([#12919](https://github.com/Generous-Corp/pulp/pull/12919))
+- feature/midi1 transpose consumer ([#13109](https://github.com/Generous-Corp/pulp/pull/13109))
+- fix/vellum header weight budgets ([#13106](https://github.com/Generous-Corp/pulp/pull/13106))
+- feature/reloadable view shell ([#13071](https://github.com/Generous-Corp/pulp/pull/13071))
+- feature/vellum pin bumper ([#13095](https://github.com/Generous-Corp/pulp/pull/13095))
+- fix/standalone headless vellum offscreen ([#13102](https://github.com/Generous-Corp/pulp/pull/13102))
+
 <a id="v12520"></a>
 ## [1.252.0] - 2026-11-30
 
@@ -14094,6 +14109,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.253.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.253.0
 [1.252.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.252.0
 [1.251.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.251.1
 [1.251.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.251.0
