@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <limits>
+#include <pulp/midi/clock_chaser.hpp>
 #include <pulp/midi/device.hpp>
 #include <pulp/midi/midi.hpp>
 #include <pulp/midi/midi_file.hpp>
@@ -549,6 +551,70 @@ TEST_CASE("MidiMessageSequence sorts ranges and matches note-offs",
     sequence.clear();
     REQUIRE(sequence.size() == 0);
     REQUIRE(sequence.duration() == Approx(0.0));
+}
+
+TEST_CASE("MidiClockChaser locks tempo and follows transport phase",
+          "[midi][clock]") {
+    MidiClockChaser chaser({.pulses_per_quarter_note = 24,
+                            .tempo_window_pulses = 24,
+                            .minimum_bpm = 40.0,
+                            .maximum_bpm = 300.0});
+
+    REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);
+    for (int pulse = 0; pulse < 25; ++pulse)
+        REQUIRE(chaser.process_status(0xF8, 0.01 * static_cast<double>(pulse)) ==
+                MidiClockProcessResult::Clock);
+
+    const auto snapshot = chaser.snapshot();
+    REQUIRE(snapshot.transport == MidiClockTransportState::Running);
+    REQUIRE(snapshot.pulse_count == 25);
+    REQUIRE(snapshot.quarter_note_position == Approx(25.0 / 24.0));
+    REQUIRE(snapshot.has_tempo);
+    REQUIRE(snapshot.bpm == Approx(250.0));
+}
+
+TEST_CASE("MidiClockChaser rejects invalid clock timestamps without moving its anchor",
+          "[midi][clock]") {
+    MidiClockChaser chaser({.pulses_per_quarter_note = 24,
+                            .tempo_window_pulses = 2,
+                            .minimum_bpm = 20.0,
+                            .maximum_bpm = 400.0});
+    REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);
+    REQUIRE(chaser.process_status(0xF8, 1.0) == MidiClockProcessResult::Clock);
+    REQUIRE(chaser.process_status(0xF8, 0.5) == MidiClockProcessResult::InvalidTimestamp);
+    REQUIRE(chaser.process_status(0xF8, std::numeric_limits<double>::quiet_NaN()) ==
+            MidiClockProcessResult::InvalidTimestamp);
+    REQUIRE(chaser.process_status(0xF8, 1.1) == MidiClockProcessResult::Clock);
+    REQUIRE(chaser.snapshot().invalid_timestamp_count == 2);
+    REQUIRE(chaser.snapshot().pulse_count == 4);
+}
+
+TEST_CASE("MidiClockChaser continue preserves phase and stop freezes it",
+          "[midi][clock]") {
+    MidiClockChaser chaser;
+    REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);
+    chaser.process_status(0xF8, 0.01);
+    chaser.process_status(0xF8, 0.02);
+    REQUIRE(chaser.process_status(0xFC, 0.03) == MidiClockProcessResult::Stop);
+    REQUIRE(chaser.snapshot().pulse_count == 2);
+    REQUIRE(chaser.process_status(0xF8, 0.04) == MidiClockProcessResult::Clock);
+    REQUIRE(chaser.snapshot().pulse_count == 2);
+    REQUIRE(chaser.process_status(0xFB, 0.05) == MidiClockProcessResult::Continue);
+    chaser.process_status(0xF8, 0.06);
+    REQUIRE(chaser.snapshot().pulse_count == 3);
+}
+
+TEST_CASE("MidiClockChaser rejects invalid configuration and non-realtime events",
+          "[midi][clock]") {
+    MidiClockChaser chaser;
+    const auto original = chaser.config();
+    REQUIRE_FALSE(chaser.configure({.pulses_per_quarter_note = 0,
+                                    .tempo_window_pulses = 24,
+                                    .minimum_bpm = 20.0,
+                                    .maximum_bpm = 400.0}));
+    REQUIRE(chaser.config().pulses_per_quarter_note == original.pulses_per_quarter_note);
+    REQUIRE(chaser.process(MidiEvent::cc(0, 1, 2)) == MidiClockProcessResult::Ignored);
+    REQUIRE(chaser.process_status(0x7F, 0.0) == MidiClockProcessResult::Ignored);
 }
 
 TEST_CASE("MidiMessageSequence preserves same-timestamp insertion and SysEx events",
