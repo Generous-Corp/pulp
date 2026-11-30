@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.24)
+project(PulpDevicePackageConsumer LANGUAGES CXX)
+find_package(Pulp CONFIG REQUIRED COMPONENTS device)
+add_executable(pulp-device-package-consumer main.cpp)
+target_link_libraries(pulp-device-package-consumer PRIVATE Pulp::device)
+target_compile_features(pulp-device-package-consumer PRIVATE cxx_std_20)

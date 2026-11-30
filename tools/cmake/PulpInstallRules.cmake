@@ -51,6 +51,9 @@ list(APPEND PULP_SDK_TARGETS
     pulp-osc pulp-canvas pulp-design-ir pulp-view-core pulp-editor-bridge pulp-view-tooling pulp-view-platform pulp-view-native pulp-view
     pulp-standalone pulp-standalone-native pulp-standalone-contract pulp-dsl pulp-native-components
 )
+if(TARGET pulp-device)
+    list(APPEND PULP_SDK_TARGETS pulp-device)
+endif()
 if(TARGET pulp-audio-analysis)
     list(APPEND PULP_SDK_TARGETS pulp-audio-analysis)
 endif()
@@ -414,7 +417,7 @@ if(TARGET pulp-authoring-capsule)
     list(APPEND _pulp_sdk_header_subsystems authoring_capsule)
 endif()
 list(APPEND _pulp_sdk_header_subsystems
-    simd timeline_agent_view timeline_editor playback interchange dawproject smf events content state audio midi signal dataplane graph format sequence osc canvas
+    simd timeline_agent_view timeline_editor playback interchange dawproject smf events content state device audio midi signal dataplane graph format sequence osc canvas
     render view editor_bridge gpu_audio native-components dsl
 )
 if(TARGET pulp-host)
@@ -434,6 +437,12 @@ foreach(subsystem IN LISTS _pulp_sdk_header_subsystems)
     endif()
 endforeach()
 unset(_pulp_sdk_header_subsystems)
+
+if(TARGET pulp-device)
+    install(FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/device/schema/pulp-device-package.schema.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/device")
+endif()
 
 if(TARGET pulp-vellum)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/include/pulp/"
