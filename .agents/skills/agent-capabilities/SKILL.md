@@ -2265,3 +2265,12 @@ selection and runtime grants remain outside this capability.
 `pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
 MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
 delivery scheduling and hardware acceptance belong to the caller.
+## Offline device package SDK
+
+The optional `Pulp::device` target owns bounded local package parsing and
+installed schema validation through `pulp/device/package.hpp`. Device
+packages describe offline model identity, parameter domains, CC/RPN/NRPN
+mappings, operation budgets and source provenance. The parser performs no
+device I/O and does not execute imported scripts. A package importer or live
+device adapter must keep its rights, endpoint, authorization and runtime
+proof separate from this parser.
