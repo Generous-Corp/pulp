@@ -1208,7 +1208,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1589,3 +1590,21 @@ saved with the full store still load. An empty payload keeps the full store.
 * AUv3, headless, standalone, LV2 and WAM keep the full store; only
   `plugin_state_io::serialize(..., StoreLayout::processor_owned_when_declared)`
   callers opt in.
+
+## Runtime context
+
+`clap_init()` publishes the context before `define_parameters()`, passing
+`clap_host::name` / `clap_host::version` as the host-reported name and version
+(either may be null; a null host is tolerated). A reported name that classifies
+(e.g. "Bitwig Studio", "REAPER") wins over the process-name heuristic, and the
+adapter's quirks come from that host. The WebCLAP build of the same adapter
+(`PULP_WCLAP`) reports `WrapperFormat::webclap`. Test:
+`test/test_clap_runtime_context.cpp`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

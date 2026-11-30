@@ -78,6 +78,10 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
         processor_ = std::move(processor);
         render_context_.bind(processor_.get());
         if (processor_) {
+            // Before any call into the processor beyond the bus count the base
+            // class needed.
+            processor_->set_runtime_context(
+                make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
             processor_->set_state_store(&store_);
             processor_->define_parameters(store_);
             request_editor_prewarm(*processor_);
@@ -141,7 +145,7 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
 
             // Resolve host accommodations once so GetLatency() can apply
             // the same policy-gated clamp as the effect adapter.
-            const auto host_info = detect_host_info();
+            const auto& host_info = processor_->runtime_context().host;
             host_quirks_ = resolved_quirks(host_info.type, host_info.version);
 
             for (const auto& param : store_.all_params()) {

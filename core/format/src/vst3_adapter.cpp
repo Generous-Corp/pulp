@@ -47,6 +47,45 @@ using namespace Steinberg::Vst;
 
 namespace {
 
+// IHostApplication::getName as UTF-8, or empty when the host gives none.
+std::string host_application_name(FUnknown* context) {
+    if (!context)
+        return {};
+    FUnknownPtr<IHostApplication> host_app(context);
+    if (!host_app)
+        return {};
+    String128 name{};
+    if (host_app->getName(name) != kResultOk)
+        return {};
+    std::string out;
+    for (std::size_t i = 0; i < 128 && name[i] != 0; ++i) {
+        char32_t cp = static_cast<char16_t>(name[i]);
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < 128) {
+            const char32_t low = static_cast<char16_t>(name[i + 1]);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                ++i;
+            }
+        }
+        if (cp < 0x80) {
+            out += static_cast<char>(cp);
+        } else if (cp < 0x800) {
+            out += static_cast<char>(0xC0 | (cp >> 6));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            out += static_cast<char>(0xE0 | (cp >> 12));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (cp >> 18));
+            out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        }
+    }
+    return out;
+}
+
 // Opt-in diagnostics for a host that stalls while instantiating a VST3. The
 // existing process-wide tracing session is the switch and sink, so the default
 // path does no getenv, clock, or logging work of its own.
@@ -910,6 +949,9 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     processor_ = factory_();
     trace.mark("after_factory");
     if (!processor_) return kInternalError;
+    // Before any call into the processor: define_parameters() below may read it.
+    processor_->set_runtime_context(make_runtime_context(WrapperFormat::vst3, Embedding::plugin,
+                                                         host_application_name(context)));
     panic_state_ = processor_->panic_state();
     panic_state_->attach(processor_->descriptor().produces_midi);
     sample_accurate_params_ = processor_->wants_sample_accurate_parameters();
@@ -920,7 +962,7 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     // host-specific quirks key off the detected host. The runtime policy
     // applies here via resolved_quirks().
     {
-        const auto host_info = detect_host_info();
+        const auto& host_info = processor_->runtime_context().host;
         quirks_ = resolved_quirks(host_info.type, host_info.version);
     }
 

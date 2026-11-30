@@ -102,6 +102,9 @@ HeadlessHost::HeadlessHost(ProcessorFactory factory) {
     if (!factory) return;
     processor_ = factory();
     if (processor_) {
+        // An offline host owns this processor: no wrapper, no audio device.
+        processor_->set_runtime_context(
+            make_runtime_context(WrapperFormat::none, Embedding::offline_tool));
         processor_->set_state_store(&store_);
         processor_->define_parameters(store_);
         descriptor_ = processor_->descriptor();

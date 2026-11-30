@@ -139,6 +139,14 @@ for that named include, then `--write` and `--check`. Inspect the diff to retain
 only the corresponding fingerprint and surface-header records; preserve unrelated
 records and leave capability counters at their base values.
 
+`pulp/format/processor.hpp` is a binding header too, so ANY edit to it (a new
+inline accessor, a side table in `detail`, a comment) fails the
+`agent-capability-manifest-check` ctest with "public header fingerprint
+mismatch" until the new digest is accepted the same way. Format-adapter work
+that never touches a capability still trips it; budget the
+`--accept-fingerprint pulp/format/processor.hpp` + `--write` + `--check` step
+into any change to that header.
+
 ## Why open PRs no longer conflict on these files
 
 Before 2026-11-08 nearly every capability PR went DIRTY against `main` on the
