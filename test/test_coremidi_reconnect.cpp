@@ -110,11 +110,15 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
 
     // The short message follows the SysEx words in the same dispatch stream,
     // so negative checks observe consumption rather than sleeping for silence.
-    constexpr UInt32 marker = 0x20903c64;
-    constexpr std::array<UInt32, 3> start{0x30167d01, 0x02030405, marker};
-    constexpr std::array<UInt32, 3> end{0x30320607, 0, marker};
-    constexpr std::array<UInt32, 3> empty{0x30000000, 0, marker};
-    constexpr std::array<UInt32, 2> foreign{0x30017e00, 0};
+    const UInt32 marker = MIDI1UPNoteOn(0, 0, 60, 100);
+    const auto with_marker = [marker](MIDIMessage_64 message) {
+        return std::array<UInt32, 3>{message.word0, message.word1, marker};
+    };
+    const auto start = with_marker(MIDI1UPSysEx(0, kMIDISysExStatusStart, 6, 0x7d, 1, 2, 3, 4, 5));
+    const auto end = with_marker(MIDI1UPSysEx(0, kMIDISysExStatusEnd, 2, 6, 7, 0, 0, 0, 0));
+    const auto empty = with_marker(MIDI1UPSysEx(0, kMIDISysExStatusComplete, 0, 0, 0, 0, 0, 0, 0));
+    const auto other_frame = MIDI1UPSysEx(0, kMIDISysExStatusComplete, 1, 0x7e, 0, 0, 0, 0, 0);
+    const std::array<UInt32, 2> foreign{other_frame.word0, other_frame.word1};
     constexpr std::array<unsigned char, 10> frame{0xf0, 0x7d, 1, 2, 3, 4, 5, 6, 7, 0xf7};
     constexpr std::array<unsigned char, 2> empty_frame{0xf0, 0xf7};
 
@@ -171,18 +175,20 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
     const auto send_long = [&](std::size_t payload_size) {
         send_selected(start);
         auto remaining = payload_size - 6;
+        const auto continuation = MIDI1UPSysEx(0, kMIDISysExStatusContinue, 6, 1, 2, 0, 0, 0, 0);
         std::array<UInt32, 61> words{};
         while (remaining > 6) {
             const auto count = std::min((remaining - 1) / 6, words.size() / 2);
-            for (std::size_t i = 0; i < count; ++i)
-                words[i * 2] = 0x30260102;
+            for (std::size_t i = 0; i < count; ++i) {
+                words[i * 2] = continuation.word0;
+                words[i * 2 + 1] = continuation.word1;
+            }
             words[count * 2] = marker;
             send_selected(std::span(words).first(count * 2 + 1));
-            words[count * 2] = 0;
             remaining -= count * 6;
         }
-        const std::array<UInt32, 3> finish{0x30300100 | (static_cast<UInt32>(remaining) << 16), 0,
-                                           marker};
+        const auto finish = with_marker(
+            MIDI1UPSysEx(0, kMIDISysExStatusEnd, static_cast<UInt8>(remaining), 1, 0, 0, 0, 0, 0));
         send_selected(finish);
     };
     constexpr auto limit = UmpSysex7Reassembler::default_maximum_payload_bytes;
