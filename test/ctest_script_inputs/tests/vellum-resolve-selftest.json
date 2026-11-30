@@ -1,0 +1,14 @@
+{
+ "name": "vellum-resolve-selftest",
+ "record": {
+  "entry": "tools/scripts/test_vellum_resolve.py",
+  "inputs": [
+   "tools/cmake/PulpVellumLock.cmake",
+   "tools/cmake/PulpVellumResolve.cmake",
+   "tools/deps/vellum_release.py",
+   "tools/scripts/bundle_vellum_sdk.py",
+   "tools/scripts/test_vellum_resolve.py"
+  ],
+  "kind": "python"
+ }
+}

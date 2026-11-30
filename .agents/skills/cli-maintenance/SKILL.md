@@ -458,6 +458,17 @@ rebuild. Keep the two sides in step:
   `EXCLUDED_*` filter constants from the projection side: the bounded run's
   base comparison and the authoritative suite both read them.
 
+### Vellum resolution belongs to configure, not to the CLI
+
+`pulp build`, `pulp dev` and `pulp loop` pass no Vellum flags. Whether Vellum is
+needed, which release (`PULP_VELLUM`), and the opt-out (`PULP_UI=none`) are
+decided by `tools/cmake/PulpVellumResolve.cmake`, which reads `-D`, then the
+environment, then the project's `pulp.toml`. The CLIs reach it only through the
+inherited environment, so a CLI change that scrubs the configure environment, or
+adds a default `-DPULP_UI=`, silently changes which Vellum a build gets. Keep
+both CLIs out of it and let a raw `cmake` configure behave the same as
+`pulp build`; `tools/scripts/test_vellum_resolve.py` covers the configure side.
+
 ### The dev-shared link mode is chosen per command, in both CLIs
 
 `PULP_DEV_SHARED_UI` (see `docs/guides/build.md`) is a property of the build
@@ -633,6 +644,24 @@ design-import headers so the CLI can stop linking those targets.
 The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
 sibling importer is not found, and runs it against a stub `vellum` that records
 its argv.
+
+With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
+renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
+names would make it load Vellum's shared libraries for no command). Four
+command paths need what the mode leaves out, and each says so and exits 2
+rather than failing to compile or linking around it:
+- `pulp gpu probe` and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
+  `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
+  `pulp::tool-gpu-health-probes` is not defined). The CLI then links the result
+  models alone, so `pulp gpu recipes` still lists the catalog.
+- `pulp design`, which treats design import as off in the mode.
+- `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
+  failed check.
+
+The macros are only defined when 0, and each source defaults it to 1, so the
+default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
+builds `pulp-cli` in the mode, checks `otool -L` for no Vellum library, and runs
+those commands.
 
 ## Adding a CLI Command — Full Checklist
 

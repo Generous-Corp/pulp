@@ -11,11 +11,20 @@
 
 #include <pulp/runtime/system.hpp>
 #include <pulp/state/store.hpp>
+
+// 0 when the UI comes from Vellum in tree: `--screenshot` captures through
+// Pulp's own view layer, which that mode does not build.
+#ifndef PULP_CLI_VIEW_CAPTURE
+#define PULP_CLI_VIEW_CAPTURE 1
+#endif
+#if PULP_CLI_VIEW_CAPTURE
 #include <pulp/view/screenshot.hpp>
 #include <pulp/format/editor_ui.hpp>
+#endif
 
 namespace {
 
+#if PULP_CLI_VIEW_CAPTURE
 const char* validate_capture_backend_name(pulp::view::ScreenshotBackend backend) {
     switch (backend) {
         case pulp::view::ScreenshotBackend::default_backend: return "default";
@@ -26,6 +35,7 @@ const char* validate_capture_backend_name(pulp::view::ScreenshotBackend backend)
     }
     return "unknown";
 }
+#endif
 
 fs::path inspector_evidence_root(fs::path artifact) {
     if (artifact.extension() == ".app")
@@ -666,6 +676,13 @@ int cmd_validate(const std::vector<std::string>& args) {
     }
 
     // ── Screenshot capture (--screenshot) ───────────────────────────────────
+#if !PULP_CLI_VIEW_CAPTURE
+    if (screenshot) {
+        std::cerr << "--screenshot is unavailable in this SDK, which serves its UI from "
+                     "Vellum; capture an editor with its own host instead\n";
+        failed++;
+    }
+#else
     if (screenshot) {
         auto screenshots_dir = root / "artifacts" / "screenshots";
         fs::create_directories(screenshots_dir);
@@ -730,6 +747,7 @@ int cmd_validate(const std::vector<std::string>& args) {
         else
             std::cout << "No plugin screenshots captured.\n";
     }
+#endif
 
     return (failed > 0 || strict_fail || !inspector_evidence_complete) ? 1 : 0;
 }

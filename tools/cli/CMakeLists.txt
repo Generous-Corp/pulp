@@ -195,7 +195,14 @@ add_executable(pulp-cli
 # feature is unavailable), but do not compile the offline handlers or binding
 # implementation that require the omitted library. Compiling those sources
 # unconditionally leaves unresolved design_tweaks symbols at link time.
-if(PULP_ENABLE_DESIGN_IMPORT)
+#
+# With the UI from Vellum in tree the design authoring library is Vellum's, so
+# the CLI treats design import as off and `pulp design` reports it unavailable.
+set(_pulp_cli_design_import "${PULP_ENABLE_DESIGN_IMPORT}")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_cli_design_import OFF)
+endif()
+if(_pulp_cli_design_import)
     target_sources(pulp-cli PRIVATE
         cmd_design_subcommands.cpp
         design_binding.cpp)
@@ -222,10 +229,35 @@ endif()
 target_compile_features(pulp-cli PRIVATE cxx_std_20)
 # pulp::content: `pulp content` admits archives through the content-install
 # budget (pulp/state/content_install_limits.hpp), which pulp-content owns.
-target_link_libraries(pulp-cli PRIVATE
-    pulp::runtime pulp::tool-audio pulp::audio-analysis
-    pulp::ship pulp::view pulp::render pulp::format pulp::host
-    pulp::content $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-probes>)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    # The UI is Vellum's in this mode, and nothing the CLI compiles here
+    # reaches Pulp's view or 2D renderer: `pulp validate --screenshot` and
+    # `pulp design` report themselves unavailable. The CLI links the view-free
+    # pulp::format-core rather than the pulp::format umbrella, whose
+    # pulp::format-view half carries the Vellum editor adapter here; either
+    # that or the Vellum-backed UI names would make pulp-cpp load Vellum's
+    # shared libraries for no command.
+    target_link_libraries(pulp-cli PRIVATE
+        pulp::runtime pulp::tool-audio pulp::audio-analysis
+        pulp::ship pulp::format-core pulp::host pulp::content)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_VIEW_CAPTURE=0)
+else()
+    target_link_libraries(pulp-cli PRIVATE
+        pulp::runtime pulp::tool-audio pulp::audio-analysis
+        pulp::ship pulp::view pulp::render pulp::format pulp::host
+        pulp::content $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-probes>)
+endif()
+# The native GPU probes and health oracles render through Pulp's 2D renderer,
+# so a tree without them (the in-tree Vellum mode) keeps the result models and
+# reports `pulp gpu probe` and `pulp doctor gpu` unavailable.
+if(NOT TARGET pulp::tool-gpu-probe-recipes)
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-probe-model)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_NATIVE_GPU_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-health-probes)
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_PROBES=0)
+endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)
 pulp_cli_force_load_archives(pulp-cli)
@@ -237,7 +269,7 @@ if(PULP_ENABLE_PROJECT_PACKAGE)
 endif()
 target_compile_definitions(pulp-cli PRIVATE
     PULP_ENABLE_PROJECT_PACKAGE=$<BOOL:${PULP_ENABLE_PROJECT_PACKAGE}>
-    PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${PULP_ENABLE_DESIGN_IMPORT}>
+    PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${_pulp_cli_design_import}>
     PULP_CLI_GPU_PROBE_TEST_FAULTS=$<BOOL:${PULP_BUILD_TESTS}>)
 if(TARGET pulp::inspect-client)
     target_link_libraries(pulp-cli PRIVATE pulp::inspect-client)

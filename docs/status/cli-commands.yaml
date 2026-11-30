@@ -1607,6 +1607,9 @@ commands:
       - name: --asset-cache
         kind: option
         description: "Asset cache directory for DesignIR HTTP(S) asset imports"
+      - name: --asset-root
+        kind: option
+        description: "Also allow local assets under this directory (symlinks resolved); repeatable. Default: the design's folder and the asset cache only"
       - name: --asset-timeout-ms
         kind: option
         description: "Per-request network asset timeout for DesignIR asset imports"
