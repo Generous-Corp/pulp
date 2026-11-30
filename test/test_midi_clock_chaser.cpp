@@ -8,8 +8,7 @@
 using namespace pulp::midi;
 using Catch::Approx;
 
-TEST_CASE("MidiClockChaser locks tempo and follows transport phase",
-          "[midi][clock]") {
+TEST_CASE("MidiClockChaser locks tempo and follows transport phase", "[midi][clock]") {
     MidiClockChaser chaser({.pulses_per_quarter_note = 24,
                             .tempo_window_pulses = 24,
                             .minimum_bpm = 40.0,
@@ -44,8 +43,7 @@ TEST_CASE("MidiClockChaser rejects invalid clock timestamps without moving its a
     REQUIRE(chaser.snapshot().pulse_count == 1);
 }
 
-TEST_CASE("MidiClockChaser continue preserves phase and stop freezes it",
-          "[midi][clock]") {
+TEST_CASE("MidiClockChaser continue preserves phase and stop freezes it", "[midi][clock]") {
     MidiClockChaser chaser;
     REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);
     chaser.process_status(0xF8, 0.01);
@@ -72,8 +70,7 @@ TEST_CASE("MidiClockChaser rejects invalid configuration and non-realtime events
     REQUIRE(chaser.process_status(0x7F, 0.0) == MidiClockProcessResult::Ignored);
 }
 
-TEST_CASE("MidiClockChaser follows song position and UMP system realtime",
-          "[midi][clock]") {
+TEST_CASE("MidiClockChaser follows song position and UMP system realtime", "[midi][clock]") {
     MidiClockChaser chaser;
     REQUIRE(chaser.process_status(0xFA, 1.0) == MidiClockProcessResult::Start);
     REQUIRE(chaser.process_song_position(8, 1, 1.1) == MidiClockProcessResult::SongPosition);
@@ -84,9 +81,8 @@ TEST_CASE("MidiClockChaser follows song position and UMP system realtime",
     REQUIRE(chaser.process(clock, 1.2) == MidiClockProcessResult::Clock);
     REQUIRE(chaser.snapshot().pulse_count == ((1u << 7u) + 8u) * 24u / 4u + 1u);
 
-    const auto song_position = UmpPacket{.words = {(0x1u << 28u) | (0xF2u << 16u) |
-                                                   (0x08u << 8u) | 0x01u},
-                                         .word_count = 1};
+    const auto song_position = UmpPacket{
+        .words = {(0x1u << 28u) | (0xF2u << 16u) | (0x08u << 8u) | 0x01u}, .word_count = 1};
     REQUIRE(chaser.process(song_position, 1.3) == MidiClockProcessResult::SongPosition);
     const auto jr_clock = make_jr_clock(0, 32);
     REQUIRE(chaser.process(jr_clock, 1.4) == MidiClockProcessResult::Ignored);
@@ -115,8 +111,7 @@ TEST_CASE("MidiClockChaser exposes timeout and discontinuity without stale tempo
     REQUIRE(chaser.snapshot().pulse_count == 0);
 }
 
-TEST_CASE("MidiClockChaser realtime processing is allocation-free",
-          "[midi][clock][rt-safety]") {
+TEST_CASE("MidiClockChaser realtime processing is allocation-free", "[midi][clock][rt-safety]") {
     MidiClockChaser chaser;
     pulp::test::RtAllocationProbe probe;
     REQUIRE(chaser.process_status(0xFA, 0.0) == MidiClockProcessResult::Start);

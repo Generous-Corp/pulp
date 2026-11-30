@@ -77,7 +77,7 @@ struct MidiClockChaserSnapshot {
 /// `InvalidTimestamp`. A gap beyond `timeout_seconds` drops the old tempo and
 /// phase and reports `TimedOut` until a fresh window locks.
 class MidiClockChaser {
-public:
+  public:
     explicit MidiClockChaser(MidiClockChaserConfig config = {}) noexcept {
         configure(config);
     }
@@ -86,18 +86,19 @@ public:
     /// Returns false when the configuration is outside its documented bounds.
     bool configure(const MidiClockChaserConfig& config) noexcept {
         if (config.pulses_per_quarter_note == 0 || config.pulses_per_quarter_note % 4 != 0 ||
-            config.tempo_window_pulses == 0 ||
-            config.tempo_window_pulses > 960 || !std::isfinite(config.minimum_bpm) ||
-            !std::isfinite(config.maximum_bpm) || config.minimum_bpm <= 0.0 ||
-            config.maximum_bpm < config.minimum_bpm || !std::isfinite(config.timeout_seconds) ||
-            config.timeout_seconds <= 0.0)
+            config.tempo_window_pulses == 0 || config.tempo_window_pulses > 960 ||
+            !std::isfinite(config.minimum_bpm) || !std::isfinite(config.maximum_bpm) ||
+            config.minimum_bpm <= 0.0 || config.maximum_bpm < config.minimum_bpm ||
+            !std::isfinite(config.timeout_seconds) || config.timeout_seconds <= 0.0)
             return false;
         config_ = config;
         reset();
         return true;
     }
 
-    const MidiClockChaserConfig& config() const noexcept { return config_; }
+    const MidiClockChaserConfig& config() const noexcept {
+        return config_;
+    }
 
     /// Consume a one-byte MIDI real-time status from a timestamped event.
     MidiClockProcessResult process(const MidiEvent& event) noexcept {
@@ -111,8 +112,7 @@ public:
     /// Consume a one-packet UMP System real-time message.
     /// UMP Utility JR Clock packets are timing references rather than MIDI
     /// transport pulses and are intentionally ignored by this adapter.
-    MidiClockProcessResult process(const UmpPacket& packet,
-                                   double timestamp_seconds) noexcept {
+    MidiClockProcessResult process(const UmpPacket& packet, double timestamp_seconds) noexcept {
         if (packet.word_count != 1 || packet.message_type() != UmpMessageType::System)
             return MidiClockProcessResult::Ignored;
         if (packet.status() == 0xF2)
@@ -123,8 +123,7 @@ public:
     }
 
     /// Consume MIDI Song Position Pointer data bytes (little 7-bit first).
-    MidiClockProcessResult process_song_position(std::uint8_t lsb,
-                                                 std::uint8_t msb,
+    MidiClockProcessResult process_song_position(std::uint8_t lsb, std::uint8_t msb,
                                                  double timestamp_seconds) noexcept {
         if ((lsb & 0x80) != 0 || (msb & 0x80) != 0) {
             ++invalid_timestamp_count_;
@@ -135,8 +134,8 @@ public:
             mark_discontinuity();
             return MidiClockProcessResult::InvalidTimestamp;
         }
-        const auto midi_beats = static_cast<std::uint32_t>(lsb & 0x7F) |
-                                (static_cast<std::uint32_t>(msb & 0x7F) << 7);
+        const auto midi_beats =
+            static_cast<std::uint32_t>(lsb & 0x7F) | (static_cast<std::uint32_t>(msb & 0x7F) << 7);
         pulse_count_ = (static_cast<std::uint64_t>(midi_beats) *
                         static_cast<std::uint64_t>(config_.pulses_per_quarter_note)) /
                        4;
@@ -147,47 +146,46 @@ public:
     }
 
     /// Consume a one-byte MIDI real-time status at an absolute timestamp.
-    MidiClockProcessResult process_status(std::uint8_t status,
-                                          double timestamp_seconds) noexcept {
+    MidiClockProcessResult process_status(std::uint8_t status, double timestamp_seconds) noexcept {
         switch (status) {
-            case 0xF8:
-                return consume_clock(timestamp_seconds);
-            case 0xFA:
-                if (!accept_input_timestamp(timestamp_seconds)) {
-                    mark_discontinuity();
-                    return MidiClockProcessResult::InvalidTimestamp;
-                }
-                start();
-                return MidiClockProcessResult::Start;
-            case 0xFB:
-                if (!accept_input_timestamp(timestamp_seconds)) {
-                    mark_discontinuity();
-                    return MidiClockProcessResult::InvalidTimestamp;
-                }
-                transport_ = MidiClockTransportState::Running;
-                clear_timing_anchor();
-                clear_tempo();
-                lock_ = MidiClockLockState::Unlocked;
-                return MidiClockProcessResult::Continue;
-            case 0xFC:
-                if (!accept_input_timestamp(timestamp_seconds)) {
-                    mark_discontinuity();
-                    return MidiClockProcessResult::InvalidTimestamp;
-                }
-                transport_ = MidiClockTransportState::Stopped;
-                clear_timing_anchor();
-                clear_tempo();
-                lock_ = MidiClockLockState::Unlocked;
-                return MidiClockProcessResult::Stop;
-            case 0xFF:
-                if (!accept_input_timestamp(timestamp_seconds)) {
-                    mark_discontinuity();
-                    return MidiClockProcessResult::InvalidTimestamp;
-                }
-                reset();
-                return MidiClockProcessResult::Reset;
-            default:
-                return MidiClockProcessResult::Ignored;
+        case 0xF8:
+            return consume_clock(timestamp_seconds);
+        case 0xFA:
+            if (!accept_input_timestamp(timestamp_seconds)) {
+                mark_discontinuity();
+                return MidiClockProcessResult::InvalidTimestamp;
+            }
+            start();
+            return MidiClockProcessResult::Start;
+        case 0xFB:
+            if (!accept_input_timestamp(timestamp_seconds)) {
+                mark_discontinuity();
+                return MidiClockProcessResult::InvalidTimestamp;
+            }
+            transport_ = MidiClockTransportState::Running;
+            clear_timing_anchor();
+            clear_tempo();
+            lock_ = MidiClockLockState::Unlocked;
+            return MidiClockProcessResult::Continue;
+        case 0xFC:
+            if (!accept_input_timestamp(timestamp_seconds)) {
+                mark_discontinuity();
+                return MidiClockProcessResult::InvalidTimestamp;
+            }
+            transport_ = MidiClockTransportState::Stopped;
+            clear_timing_anchor();
+            clear_tempo();
+            lock_ = MidiClockLockState::Unlocked;
+            return MidiClockProcessResult::Stop;
+        case 0xFF:
+            if (!accept_input_timestamp(timestamp_seconds)) {
+                mark_discontinuity();
+                return MidiClockProcessResult::InvalidTimestamp;
+            }
+            reset();
+            return MidiClockProcessResult::Reset;
+        default:
+            return MidiClockProcessResult::Ignored;
         }
     }
 
@@ -218,7 +216,7 @@ public:
         clear_timing_anchor();
     }
 
-private:
+  private:
     MidiClockProcessResult consume_clock(double timestamp_seconds) noexcept {
         if (!accept_input_timestamp(timestamp_seconds)) {
             mark_discontinuity();
@@ -232,7 +230,8 @@ private:
             clear_timing_anchor();
             return MidiClockProcessResult::InvalidTimestamp;
         }
-        if (has_last_clock_timestamp_ && timestamp_seconds - last_clock_timestamp_ > config_.timeout_seconds) {
+        if (has_last_clock_timestamp_ &&
+            timestamp_seconds - last_clock_timestamp_ > config_.timeout_seconds) {
             lock_ = MidiClockLockState::TimedOut;
             clear_tempo();
             pulse_count_ = 0;
@@ -247,8 +246,9 @@ private:
                 ++window_pulses_;
                 if (window_pulses_ >= config_.tempo_window_pulses) {
                     const auto elapsed = timestamp_seconds - window_start_timestamp_;
-                    const auto estimate = 60.0 * static_cast<double>(window_pulses_) /
-                                           (elapsed * static_cast<double>(config_.pulses_per_quarter_note));
+                    const auto estimate =
+                        60.0 * static_cast<double>(window_pulses_) /
+                        (elapsed * static_cast<double>(config_.pulses_per_quarter_note));
                     if (estimate >= config_.minimum_bpm && estimate <= config_.maximum_bpm) {
                         bpm_ = estimate;
                         has_tempo_ = true;
