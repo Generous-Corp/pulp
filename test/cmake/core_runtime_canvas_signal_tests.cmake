@@ -94,8 +94,16 @@ pulp_add_test_group(pulp-test-group-core-view
     LIBRARIES pulp::view pulp::audio pulp::canvas pulp::runtime)
 pulp_add_test_group(pulp-test-group-core-analysis
     LIBRARIES pulp::signal pulp::audio-analysis pulp::signal-modal-spec)
+# The Standalone suites below test the view-free Standalone core, so in the
+# in-tree Vellum UI mode the group links PULP_TEST_STANDALONE without a view;
+# the suites that test the Standalone chrome itself are retired from that mode.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_test_standalone_group_libs ${PULP_TEST_STANDALONE} pulp::audio)
+else()
+    set(_pulp_test_standalone_group_libs ${PULP_TEST_STANDALONE} pulp::audio pulp::view)
+endif()
 pulp_add_test_group(pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone pulp::audio pulp::view)
+    LIBRARIES ${_pulp_test_standalone_group_libs})
 pulp_add_test_group(pulp-test-group-core-events LIBRARIES pulp::events pulp::runtime)
 pulp_add_test_group(pulp-test-group-core-platform LIBRARIES pulp::platform)
 pulp_add_test_group(pulp-test-group-core-canvas LIBRARIES pulp::canvas)
@@ -1034,18 +1042,27 @@ pulp_add_test_suite(pulp-test-gpu-neural-shadow-simd
 # adapter and HeadlessHost must null against a CPU reference across injected
 # provider failure/loss, worker starvation, reactivation, bypass, and state
 # restore. Uses the private provider seam, so it needs no Dawn or GPU device.
+# In the in-tree Vellum UI mode pulp::format carries Vellum's device through the
+# Vellum editor adapter, so these suites link the editor-less CLAP adapter
+# there instead: the boundary under test is the audio path, and a binary may
+# hold only one GPU device.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_gpu_boundary_format pulp::format-clap-core)
+else()
+    set(_pulp_gpu_boundary_format pulp::format)
+endif()
 if(PULP_HAS_CLAP)
     pulp_add_test_suite(pulp-test-gpu-audio-plugin-boundary-continuity
         SOURCES test_gpu_audio_plugin_boundary_continuity.cpp harness/rt_allocation_probe.cpp
-        LIBRARIES pulp::gpu-audio pulp::format pulp::audio-analysis clap
-        COMPILE_DEFINITIONS PULP_CLAP_GUI=1
+        LIBRARIES pulp::gpu-audio ${_pulp_gpu_boundary_format} pulp::audio-analysis clap
+        COMPILE_DEFINITIONS ${PULP_TEST_CLAP_GUI_DEFINITIONS}
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
     # The same boundary for the architecture-neutral neural node, over a
     # GPU-backed (fake provider) family and CPU-only families.
     pulp_add_test_suite(pulp-test-gpu-neural-plugin-boundary-continuity
         SOURCES test_gpu_neural_plugin_boundary_continuity.cpp harness/rt_allocation_probe.cpp
-        LIBRARIES pulp::gpu-audio pulp::format pulp::audio-analysis clap
-        COMPILE_DEFINITIONS PULP_CLAP_GUI=1
+        LIBRARIES pulp::gpu-audio ${_pulp_gpu_boundary_format} pulp::audio-analysis clap
+        COMPILE_DEFINITIONS ${PULP_TEST_CLAP_GUI_DEFINITIONS}
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 endif()
 
@@ -1252,7 +1269,7 @@ endif()
 if(APPLE AND NOT PULP_IOS)
     add_executable(pulp-test-standalone-contract-editor test_standalone_contract_editor.mm)
     target_link_libraries(pulp-test-standalone-contract-editor PRIVATE
-        pulp::standalone Catch2::Catch2WithMain "-framework AppKit")
+        ${PULP_TEST_STANDALONE} Catch2::Catch2WithMain "-framework AppKit")
     catch_discover_tests(pulp-test-standalone-contract-editor)
 endif()
 
@@ -1274,11 +1291,11 @@ endif()
 # Audio/MIDI settings model shared by the view SettingsPanel and the native
 # settings window (no device is opened).
 pulp_add_test_suite(pulp-test-standalone-settings-model GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone)
+    LIBRARIES ${PULP_TEST_STANDALONE})
 
 # Test signal source (sine tone, file playback)
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone)
+    LIBRARIES ${PULP_TEST_STANDALONE})
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or
 # open a real audio device, so PROCESSORS remains a scheduling weight, not
 # isolation.
@@ -1291,31 +1308,31 @@ pulp_add_test_suite(pulp-test-standalone-editor-chrome GROUP pulp-test-group-cor
 # recoverable open failure. RUN_SERIAL preserves device/RT teardown isolation
 # when that tier is requested; PROCESSORS remains its weighted cost.
 pulp_add_test_suite(pulp-test-standalone-apply-config GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone
+    LIBRARIES ${PULP_TEST_STANDALONE}
     PROPERTIES PROCESSORS 8 RUN_SERIAL TRUE LABELS "audio;hardware;validation")
 # Screenshot-only launches skip the audio backend; the device lifecycle is
 # asserted through an injected fake system, so this one opens no real device
 # and needs no PROCESSORS reservation.
 pulp_add_test_suite(pulp-test-standalone-capture-audio GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone pulp::audio)
+    LIBRARIES ${PULP_TEST_STANDALONE} pulp::audio)
 pulp_add_test_suite(pulp-test-standalone-audio-capture-wav GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone pulp::audio PROPERTIES PROCESSORS 8)
+    LIBRARIES ${PULP_TEST_STANDALONE} pulp::audio PROPERTIES PROCESSORS 8)
 pulp_add_test_suite(pulp-test-standalone-audio-capture-rolling-wav GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone pulp::audio PROPERTIES PROCESSORS 8)
+    LIBRARIES ${PULP_TEST_STANDALONE} pulp::audio PROPERTIES PROCESSORS 8)
 pulp_add_test_suite(pulp-test-standalone-transport-midi GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone
+    LIBRARIES ${PULP_TEST_STANDALONE}
     PROPERTIES PROCESSORS 8)
 # The plug-in's state kept across launches next to the device selection:
 # restore at startup, save on quit and after a quiet period, and a clean start
 # when the saved blob is missing or unusable. Runs against a fake audio system.
 pulp_add_test_suite(pulp-test-standalone-state GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone pulp::audio)
+    LIBRARIES ${PULP_TEST_STANDALONE} pulp::audio)
 pulp_add_test_suite(pulp-test-standalone-musical-typing GROUP pulp-test-group-core-standalone
     LIBRARIES pulp::standalone)
 # Sparkle updater policy and menu wiring; pure values plus a process probe that
 # opens no window and reaches no network.
 pulp_add_test_suite(pulp-test-standalone-updater GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone)
+    LIBRARIES ${PULP_TEST_STANDALONE})
 # In-app updates service: status, generated Settings note, JS bridge messages,
 # the native Settings group and the standalone Settings panel's Updates tab.
 pulp_add_test_suite(pulp-test-app-updates GROUP pulp-test-group-core-standalone
@@ -1341,7 +1358,7 @@ if(PULP_ENABLE_AUDIO_PROBES)
 endif()
 # Headless screenshot capture state machine
 pulp_add_test_suite(pulp-test-screenshot-capture GROUP pulp-test-group-core-standalone
-    LIBRARIES pulp::standalone
+    LIBRARIES ${PULP_TEST_STANDALONE}
     PROPERTIES PROCESSORS 8)
 # STFT and audio visualization signal tests
 pulp_add_test_suite(pulp-test-stft GROUP pulp-test-group-core-signal

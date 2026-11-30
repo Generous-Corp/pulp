@@ -577,6 +577,26 @@ function(pulp_test_retired_in_vellum_mode name out)
     set(${out} ${_retired} PARENT_SCOPE)
 endfunction()
 
+# The editor half a format adapter test compiles beside the adapter. The default
+# build compiles the create_view() GUI, which is built on Pulp's own view. The
+# in-tree Vellum UI mode has no Pulp view, so there the same tests compile the
+# editor-less halves a NO_EDITOR plug-in ships (vst3_no_editor.cpp, the CLAP
+# adapter without PULP_CLAP_GUI), and the adapter behaviour they test runs
+# unchanged.
+#
+# The Standalone a test of the Standalone core links: pulp::standalone, or in
+# that mode, where the Standalone chrome does not build, the view-free core it
+# is built from, pulp::standalone-contract.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(PULP_TEST_STANDALONE pulp::standalone-contract)
+    set(PULP_TEST_VST3_VIEW_SOURCE "${CMAKE_SOURCE_DIR}/core/format/src/vst3_no_editor.cpp")
+    set(PULP_TEST_CLAP_GUI_DEFINITIONS "")
+else()
+    set(PULP_TEST_STANDALONE pulp::standalone)
+    set(PULP_TEST_VST3_VIEW_SOURCE "${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp")
+    set(PULP_TEST_CLAP_GUI_DEFINITIONS PULP_CLAP_GUI=1)
+endif()
+
 # The same for a block that registers several tests: `out` is TRUE when the
 # mode retires every one of `names` (each is reported), and the configure
 # fails when it retires only some, since one guard cannot keep half a block.

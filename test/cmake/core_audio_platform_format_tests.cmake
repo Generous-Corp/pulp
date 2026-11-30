@@ -374,7 +374,7 @@ pulp_add_test_suite(pulp-test-headless GROUP pulp-test-group-cap-format
 if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-standalone-persistence-mac
         SOURCES test_standalone_persistence_mac.mm
-        LIBRARIES pulp::standalone)
+        LIBRARIES ${PULP_TEST_STANDALONE})
 endif()
 pulp_add_test_suite(pulp-test-format-hardening GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
@@ -475,7 +475,7 @@ target_sources(pulp-test-standalone-rt PRIVATE
     $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
     $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>)
 target_link_libraries(pulp-test-standalone-rt PRIVATE
-    pulp::standalone Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    ${PULP_TEST_STANDALONE} Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
 target_compile_definitions(pulp-test-standalone-rt PRIVATE
     $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 catch_discover_tests(pulp-test-standalone-rt)
@@ -583,7 +583,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-bundle-entry PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-bundle-entry PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-bundle-entry PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-bundle-entry)
 
     # Host scan without a Processor: a static descriptor answers module init and
@@ -593,7 +593,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-scan-without-processor PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-scan-without-processor PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-scan-without-processor PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-scan-without-processor)
 
     # The single-plugin macro emits clap_entry and needs a separate executable.
@@ -602,7 +602,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-single-scan-without-processor PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-single-scan-without-processor PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-single-scan-without-processor PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-single-scan-without-processor)
 
     # CLAP host-conformance checker, proven against one well-behaved Pulp-built
@@ -690,7 +690,7 @@ if(PULP_HAS_CLAP)
         $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>)
     target_link_libraries(pulp-test-clap-midi-events PRIVATE pulp::format clap Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
-    target_compile_definitions(pulp-test-clap-midi-events PRIVATE PULP_CLAP_GUI=1 $<$<BOOL:${UNIX}>:PULP_CLAP_PROCESS_RT_TRAP_TESTS=1>)
+    target_compile_definitions(pulp-test-clap-midi-events PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS} $<$<BOOL:${UNIX}>:PULP_CLAP_PROCESS_RT_TRAP_TESTS=1>)
     catch_discover_tests(pulp-test-clap-midi-events)
     catch_discover_tests(pulp-test-clap-midi-events
         TEST_SPEC "[lifecycle]"
@@ -706,7 +706,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-host-validation PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-host-validation PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-host-validation PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-host-validation)
 
     # A Processor may reach its StateStore from its destructor, and from a worker
@@ -730,7 +730,7 @@ if(PULP_HAS_CLAP)
     # diff-cover TU attribution single (same rationale as the MIDI test).
     add_executable(pulp-test-clap-latency-quirk test_clap_latency_quirk.cpp)
     target_link_libraries(pulp-test-clap-latency-quirk PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-latency-quirk)
 
     # Shared boundary-helper normalization plus production CLAP anchors.
@@ -771,7 +771,7 @@ if(PULP_HAS_VST3)
     # the plugin-state target above.
     add_executable(pulp-test-vst3-param-display
         test_vst3_param_display.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-param-display PRIVATE pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-param-display PRIVATE
@@ -794,7 +794,7 @@ if(PULP_HAS_VST3)
     # not conflict with Catch2's main.
     add_executable(pulp-test-vst3-bundle-entry
         test_vst3_bundle_entry.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
         ${VST3_SDK_DIR}/public.sdk/source/main/pluginfactory.cpp
         ${VST3_SDK_DIR}/public.sdk/source/main/moduleinit.cpp
         $<$<PLATFORM_ID:Darwin>:${VST3_SDK_DIR}/public.sdk/source/main/macmain.cpp>
