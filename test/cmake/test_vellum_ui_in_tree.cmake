@@ -143,6 +143,62 @@ function(_vellum_in_tree_control_build build_dir ninja)
     endif()
 endfunction()
 
+# The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
+# no Vellum library is among its load commands, `pulp gpu probe`, `pulp doctor
+# gpu` and `pulp design` exit 2 and say they are unavailable, and the recipe
+# catalog, which needs neither, still lists the recipes. A probe that names an unknown recipe is the control: it must
+# still be refused as unknown, so the unavailable message is not a blanket one.
+function(_vellum_in_tree_cli_build build_dir)
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: pulp-cli did not build in the mode:\n${_out}${_err}")
+    endif()
+    set(_cli "${build_dir}/tools/cli/pulp-cpp")
+    if(NOT EXISTS "${_cli}")
+        message(FATAL_ERROR "real: pulp-cli built but ${_cli} is missing")
+    endif()
+    if(APPLE)
+        execute_process(COMMAND otool -L "${_cli}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _loads ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: otool could not read ${_cli}:\n${_err}")
+        endif()
+        _expect("${_loads}" "libSystem" "the CLI's load commands (control: libSystem)")
+        _reject("${_loads}" "[Vv]ellum" "a Vellum library among pulp-cpp's load commands")
+    endif()
+    set(_scratch "${FIXTURE_DIR}/real-cli")
+    file(REMOVE_RECURSE "${_scratch}")
+    file(MAKE_DIRECTORY "${_scratch}")
+    foreach(_case
+            "gpu probe --recipe gpu-compute.magnitude.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK"
+            "doctor gpu|pulp doctor gpu: unavailable in this SDK"
+            "design lint|pulp design is unavailable in this SDK build")
+        string(REPLACE "|" ";" _fields "${_case}")
+        list(GET _fields 0 _args)
+        list(GET _fields 1 _needle)
+        separate_arguments(_args UNIX_COMMAND "${_args}")
+        execute_process(COMMAND "${_cli}" ${_args} WORKING_DIRECTORY "${_scratch}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 2)
+            message(FATAL_ERROR "real: 'pulp-cpp ${_args}' exited ${_rc}, expected 2:\n${_out}${_err}")
+        endif()
+        _expect("${_out}${_err}" "${_needle}" "'pulp-cpp ${_args}' saying it is unavailable")
+    endforeach()
+    execute_process(COMMAND "${_cli}" gpu probe --recipe no-such-recipe --artifacts "${_scratch}/gpu"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    _expect("${_out}${_err}" "unknown recipe 'no-such-recipe'" "an unknown recipe still refused as unknown")
+    _reject("${_out}${_err}" "unavailable in this SDK" "the unavailable message for an unknown recipe")
+    execute_process(COMMAND "${_cli}" gpu recipes list --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: 'pulp-cpp gpu recipes list' did not run in the mode:\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "gpu-compute.magnitude.v1" "the recipe catalog listing its recipes")
+    message(STATUS "real: pulp-cpp builds in the mode with no Vellum library, and its UI and GPU-probe commands say they are unavailable")
+endfunction()
+
 # A plug-in shaped like a `pulp create` one, with control capabilities, added to
 # the same option-on tree through a deferred project include, so no file in the
 # source tree changes. It names no editor, so in the mode it gets the generated
@@ -888,6 +944,7 @@ elseif(SCENARIO STREQUAL "real")
         endif()
         _vellum_in_tree_control_build("${FIXTURE_DIR}/real-on" "${_ninja}")
         _vellum_in_tree_control_plugin("${FIXTURE_DIR}/real-on")
+        _vellum_in_tree_cli_build("${FIXTURE_DIR}/real-on")
     endif()
 
     _expect("${_text}" "pulp::gpu-device stays Pulp's \\(pulp-gpu-device\\)" "Pulp's own device layer with the GPU on")
