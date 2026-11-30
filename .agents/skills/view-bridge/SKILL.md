@@ -2506,7 +2506,12 @@ construct, so the slot can only return null or do nothing. Gotchas:
   `cmake-ui-provider-script` and `cmake-ui-provider-bundle`; the real one is
   `cmake-create-templates-vellum-in-tree`, which builds every `pulp create`
   template in the in-tree mode and opens each editor through the CLAP
-  editor-automation extension with no parent window.
+  editor-automation extension with no parent window. Its `/2` version reads
+  the editor's element tree and drags a control, so the test checks the
+  controls a template shows and that a drag moves the bound parameter. A UI
+  script calling an API Vellum's scripted editor lacks makes the editor refuse
+  to open, naming the call ("'createHologram' is not defined", gui.create
+  fails); the test pins that with a fixture.
 - **Any format header that names a view type takes the same switch.**
   `legacy_view.hpp` defaults the macro; `standalone.hpp` and
   `standalone_control_host.hpp` declare their view types in `pulp::format::view`

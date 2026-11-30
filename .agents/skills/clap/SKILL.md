@@ -1352,6 +1352,22 @@ ship a plug-in with it ON. Tests: `[editor-automation]` in
 `test/test_clap_contract_editor.cpp`, built twice (`pulp-test-clap-contract-editor`
 proves it absent, `pulp-test-clap-contract-editor-automation` exercises it).
 
+`pulp.editor-automation/2` (`PULP_CLAP_EXT_EDITOR_AUTOMATION_2`, same opt-in) adds
+`observe(plugin, query_json, &reply_json)` and `inject_input(plugin, request_json,
+&error)`, forwarding to the open editor's `EditorAutomation`, plus `free_text`
+for the strings both return. The Vellum editors implement them
+(`integrations/pulp-vellum/src/view_automation.cpp`): `{"what":"tree"}` (or an
+empty query) returns every view with its kind, id, bounds in root coordinates,
+and a knob, fader or toggle's value and label; `{"type":"click","at":[x,y]}` and
+`{"type":"drag","from":[x,y],"to":[x,y],"steps":n}` drive the views' own
+`simulate_click`/`simulate_drag`. A host declares the ABI itself (it links
+nothing of the plug-in), as `test/fixtures/create_templates_in_tree/clap_editor_probe.cpp`
+does. Tests: the `[editor-automation]` cases (both CLAP builds) and
+`pulp-test-pulp-vellum-editor "[editor-automation]"`. Gotcha: a control the
+template opens at an end of its range cannot move further that way, so a
+round-trip drag must go away from the nearer end (the effect template's Mix opens
+at 100%).
+
 ## Editor resize contract (aspect-lock vs free reflow)
 
 `gui_can_resize` returns resizable **iff `view_size().min_width>0 && min_height>0`** —
