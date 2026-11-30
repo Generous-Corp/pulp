@@ -1474,38 +1474,23 @@ if [ "$PULP_UI" = "vellum" ]; then
         VELLUM_PLATFORM="darwin-arm64"
     fi
     if [ "$VELLUM_PLATFORM" = "darwin-arm64" ]; then
+        # The same helper and cache configure uses when it fetches Vellum on
+        # demand (tools/cmake/PulpVellumResolve.cmake), so a staged SDK serves both.
         step "Staging the pinned Vellum SDK"
-        VELLUM_SDK_URL="$(vellum_lock_value sdk_url)"
-        VELLUM_SDK_DIGEST="$(vellum_lock_value sdk_digest)"
+        VELLUM_TAG="$(vellum_lock_value tag)"
         VELLUM_SDK_CACHE="${PULP_VELLUM_SDK_CACHE:-${HOME}/.cache/pulp/vellum-sdk}"
-        VELLUM_SDK_ARCHIVE="$VELLUM_SDK_CACHE/$(basename "$VELLUM_SDK_URL")"
-        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $VELLUM_SDK_URL -o $VELLUM_SDK_ARCHIVE"; then
+        VELLUM_SDK_ROOT="${PULP_VELLUM_SDK_ROOT:-${HOME}/.local/share/pulp/vellum}"
+        VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${VELLUM_SDK_ROOT}/${VELLUM_TAG}}"
+        VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
+        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$(vellum_lock_value sdk_url)"))"; then
             :
+        elif python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned \
+                --lock "$REPO_ROOT/pulp.lock" --cache-dir "$VELLUM_SDK_CACHE" \
+                --prefix "$VELLUM_PREFIX" --platform "$VELLUM_PLATFORM" \
+                --integrations "$REPO_ROOT/integrations"; then
+            info "Vellum UI projects find it with CMAKE_PREFIX_PATH=$VELLUM_STAGED/sdk"
         else
-            mkdir -p "$VELLUM_SDK_CACHE"
-            if [ ! -f "$VELLUM_SDK_ARCHIVE" ] || [ "$(sha256_of_file "$VELLUM_SDK_ARCHIVE" 2>/dev/null || true)" != "$VELLUM_SDK_DIGEST" ]; then
-                curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 \
-                    "$VELLUM_SDK_URL" -o "$VELLUM_SDK_ARCHIVE"
-            fi
-            if [ "$(sha256_of_file "$VELLUM_SDK_ARCHIVE")" != "$VELLUM_SDK_DIGEST" ]; then
-                fail "Vellum SDK archive digest does not match pulp.lock"
-            else
-                VELLUM_TAG="$(vellum_lock_value tag)"
-                VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${HOME}/.local/share/pulp/vellum/${VELLUM_TAG}}"
-                VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
-                if [ -f "$VELLUM_STAGED/pulp-sdk-digest.txt" ] && \
-                   [ "$(tr -d '[:space:]' < "$VELLUM_STAGED/pulp-sdk-digest.txt")" = "$VELLUM_SDK_DIGEST" ]; then
-                    info "Vellum SDK $VELLUM_TAG already staged in $VELLUM_STAGED"
-                elif python3 tools/scripts/bundle_vellum_sdk.py \
-                        --lock "$REPO_ROOT/pulp.lock" --prefix "$VELLUM_PREFIX" \
-                        --platform "$VELLUM_PLATFORM" --archive "$VELLUM_SDK_ARCHIVE" \
-                        --integrations "$REPO_ROOT/integrations"; then
-                    info "Vellum SDK $VELLUM_TAG staged in $VELLUM_STAGED"
-                else
-                    fail "Vellum SDK staging failed (set PULP_UI=none to continue audio-only)"
-                fi
-                info "Vellum UI projects find it with CMAKE_PREFIX_PATH=$VELLUM_STAGED/sdk"
-            fi
+            fail "Vellum SDK staging failed (set PULP_UI=none to continue audio-only)"
         fi
     else
         info "Vellum SDK not yet available for $OS-$ARCH; continuing audio-only"

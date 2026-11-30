@@ -107,6 +107,18 @@ if(Python3_Interpreter_FOUND)
         "tools/scripts/test_bundle_vellum_sdk.py")
     set_tests_properties(vellum-sdk-bundle-selftest PROPERTIES
         LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # PulpVellumResolve.cmake + bundle_vellum_sdk.py --vellum: configure-time
+    # precedence, pinned/latest/explicit selection, checksum refusal, offline
+    # errors and PULP_UI=none, against a fake release server.
+    add_test(NAME vellum-resolve-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_resolve.py")
+    set_tests_properties(vellum-resolve-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # vellum_version_gate.py: the pinned Vellum version appears only in pulp.lock.
+    add_test(NAME vellum-version-gate COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_version_gate.py")
+    set_tests_properties(vellum-version-gate PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     # check_vellum_sdk_staging.py: the release refuses an SDK staging tree
     # without the pulp-vellum headers, library or Pulp::vellum export.
     add_test(NAME vellum-sdk-staging-selftest COMMAND ${Python3_EXECUTABLE}

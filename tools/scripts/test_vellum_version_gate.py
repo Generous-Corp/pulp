@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""The pinned Vellum version lives only in pulp.lock."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import vellum_version_gate as gate  # noqa: E402
+
+
+class VellumVersionGateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="pulp-vellum-gate-")
+        self.root = Path(self.tmp.name)
+        self.write("pulp.lock", json.dumps({"vellum": {"tag": "v4.5.6"}}))
+        # The strict audit's agreement files may name the version.
+        self.write("tools/deps/manifest.json", '{"name": "vellum-sdk", "version": "4.5.6"}\n')
+        self.write("DEPENDENCIES.md", "| vellum-sdk | 4.5.6 |\n")
+        self.write("CHANGELOG.md", "- pin vellum v4.5.6\n")
+        self.write("setup.sh", 'VELLUM_TAG="$(vellum_lock_value tag)"\n')
+        self.write("tools/templates/effect/CMakeLists.txt.template", "find_package(Vellum CONFIG)\n")
+        self.write("docs/guides/ui.md", "Vellum is fetched from the release pulp.lock pins.\n")
+        # A different dependency at the same version number is not Vellum.
+        self.write("tools/cmake/PulpOther.cmake", 'set(OTHER_VERSION "4.5.6")\n')
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", path], check=True)
+
+    def run_gate(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(HERE / "vellum_version_gate.py"), "--root", str(self.root)],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def test_clean_tree_passes(self) -> None:
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_tag_in_a_template_fails(self) -> None:
+        self.write("tools/templates/effect/CMakeLists.txt.template",
+                   "find_package(Vellum 4.5.6 CONFIG)  # vellum pin\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("tools/templates/effect/CMakeLists.txt.template:1", result.stdout)
+
+    def test_tag_in_setup_cmake_and_docs_fails(self) -> None:
+        self.write("setup.sh", "VELLUM_TAG=v4.5.6\n")
+        self.write("tools/cmake/PulpVellumThing.cmake", 'set(VELLUM_URL ".../download/v4.5.6/x")\n')
+        self.write("docs/guides/ui.md", "Pulp uses Vellum 4.5.6.\n")
+        self.write("README.md", "Vellum v4.5.6 provides the UI.\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for path in ("setup.sh:1", "tools/cmake/PulpVellumThing.cmake:1", "docs/guides/ui.md:1", "README.md:1"):
+            self.assertIn(path, result.stdout)
+
+    def test_other_versions_are_not_flagged(self) -> None:
+        self.write("docs/guides/ui.md", "Vellum v4.5.60 and v14.5.6 are not the pin.\n")
+        self.assertEqual(self.run_gate().returncode, 0)
+
+    def test_unreadable_lock_is_an_error(self) -> None:
+        self.write("pulp.lock", "{}")
+        self.assertEqual(self.run_gate().returncode, 2)
+
+    def test_repository_passes_and_scans_its_surfaces(self) -> None:
+        root = HERE.parents[1]
+        scanned = [path for path in gate.tracked(root) if gate.in_scope(path)]
+        # Control: the scope really covers setup.sh, CMake, templates and docs.
+        self.assertIn("setup.sh", scanned)
+        self.assertTrue(any(path.startswith("tools/templates/") for path in scanned))
+        self.assertTrue(any(path.endswith(".cmake") for path in scanned))
+        self.assertTrue(any(path.startswith("docs/") for path in scanned))
+        self.assertEqual(gate.scan(root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

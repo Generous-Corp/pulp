@@ -1,0 +1,11 @@
+{
+ "name": "vellum-version-gate",
+ "record": {
+  "entry": "tools/scripts/test_vellum_version_gate.py",
+  "inputs": [
+   "tools/scripts/test_vellum_version_gate.py",
+   "tools/scripts/vellum_version_gate.py"
+  ],
+  "kind": "python"
+ }
+}
