@@ -184,3 +184,26 @@ TEST_CASE("PulpTranspose releases held notes before new input on host reset",
     CHECK(h.out[0].sample_offset == 0);
     CHECK(h.message(1) == std::vector<std::uint8_t>{0x90, 72, 111});
 }
+
+TEST_CASE("PulpTranspose reset release cannot silence a newly clamped note",
+          "[example][transpose][midi]") {
+    Harness h;
+    h.in.add(short_message(0x90, 120, 101));
+    h.run();
+    REQUIRE(h.message(0) == std::vector<std::uint8_t>{0x90, 120, 101});
+
+    h.in.clear();
+    h.set_shift(12.0f, 0.0f);
+    h.in.add(short_message(0x90, 119, 111, 8));
+    h.in.add(short_message(0x80, 120, 17, 10));
+    h.run({.reset_requested = true});
+    REQUIRE(h.out.size() == 2);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x80, 120, 0});
+    CHECK(h.message(1) == std::vector<std::uint8_t>{0x90, 127, 111});
+
+    h.in.clear();
+    h.in.add(short_message(0x80, 119, 23));
+    h.run();
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x80, 127, 23});
+}

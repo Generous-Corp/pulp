@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -27,7 +28,8 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
     explicit HeldPitchTranspose(Config config = {}) noexcept : config_(config) {}
 
     /// Append events from a separate input buffer. Sidecars stay with the
-    /// caller. An unmatched release follows the current shift and range policy.
+    /// caller. An unmatched release follows the current shift and range policy
+    /// unless its input key was retired by queue_releases().
     /// Pending releases and channel terminations retry at offset zero before
     /// new output. False means
     /// aliasing, an output refusal, or exhausted ownership storage. A policy
@@ -48,14 +50,20 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
 
     /// End all tracked notes at a host reset boundary. Note-offs join the
     /// pending output and the next process() delivers them before new events.
+    /// Releases for a retired input key are consumed until its next attack.
     void queue_releases() noexcept {
         for (std::size_t i = 0; i < held_count_; ++i) {
             const auto& note = held_[i];
+            retired_[note.key] = true;
             if (note.pitch != kSuppressedPitch)
                 pending_[pending_count_++] =
                     MidiEvent::note_off(static_cast<std::uint8_t>(note.key / 128), note.pitch);
         }
         held_count_ = 0;
+        for (std::size_t key = 0; key < suppressed_.size(); ++key) {
+            if (suppressed_[key] != 0)
+                retired_[key] = true;
+        }
         suppressed_.fill(0);
     }
 
@@ -66,11 +74,13 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
         pending_count_ = 0;
         termination_count_ = 0;
         suppressed_.fill(0);
+        retired_.reset();
     }
 
   private:
     static constexpr std::uint8_t kSuppressedPitch = 128;
     static constexpr auto kSaturated = std::numeric_limits<std::uint16_t>::max();
+    static constexpr std::size_t kKeyCount = 16 * 128;
 
     struct Held {
         std::uint16_t key;
@@ -96,6 +106,7 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
 
     bool attack(const MidiEvent& event, MidiBuffer& output, int shift) {
         const auto key = input_key(event);
+        retired_[key] = false;
         auto& overflow = suppressed_[key];
         // Once a key has untracked attacks, newer instances must join them.
         if (overflow != 0 || pending_count_ != 0 || termination_count_ != 0 ||
@@ -116,6 +127,8 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
         const auto matched =
             std::find_if(held_.begin(), end, [key](const Held& slot) { return slot.key == key; });
         if (matched == end) {
+            if (retired_[key])
+                return true;
             auto& overflow = suppressed_[key];
             if (overflow == 0) {
                 const auto pitch = shifted_pitch(event.note(), shift);
@@ -211,7 +224,8 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
     std::array<Held, MaximumHeldNotes> held_{};
     std::array<MidiEvent, MaximumHeldNotes> pending_{};
     std::array<MidiEvent, 16> terminations_{};
-    std::array<std::uint16_t, 16 * 128> suppressed_{};
+    std::array<std::uint16_t, kKeyCount> suppressed_{};
+    std::bitset<kKeyCount> retired_;
     std::size_t held_count_ = 0;
     std::size_t pending_count_ = 0;
     std::size_t termination_count_ = 0;

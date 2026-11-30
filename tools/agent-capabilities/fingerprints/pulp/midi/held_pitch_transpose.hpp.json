@@ -1,5 +1,5 @@
 {
   "schema": "pulp.agent-capability-fingerprint.v1",
   "include": "pulp/midi/held_pitch_transpose.hpp",
-  "fingerprint": "sha256:f6e9e45121fc432c84ad26490c54c6b8d4b74d3ec7c479ba1bef390670277435"
+  "fingerprint": "sha256:5e62c0dcbc75e4b68b478c1cca1be4072c03c25f2eafb5f3bfb8c9b830d7996b"
 }

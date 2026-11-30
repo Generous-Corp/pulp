@@ -1027,7 +1027,8 @@ offset zero. Choose clamp or drop for keys shifted outside 0–127. The caller
 handles SysEx and UMP sidecars. All Sound Off and All Notes Off end ownership
 for their channel. If refused, they retry before individual releases and
 new attacks. Call `queue_releases()` on an in-place host reset and `reset()`
-after downstream silence or teardown.
+after downstream silence or teardown. A host reset consumes late releases
+for retired input keys until each key next receives an attack.
 
 `audio/midi_voice_modulation_adapter.hpp` projects a caller-selected voice slot's
 note/MPE state into the existing `VoiceModulationBuffer`. Voice ownership stays

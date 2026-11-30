@@ -386,3 +386,40 @@ TEST_CASE("a refused All Notes Off survives until a later block", "[midi][transp
     CHECK(output[0].data()[1] == 123);
     CHECK(output[0].sample_offset == 0);
 }
+
+TEST_CASE("host reset retires only prior owned keys until their next attack", "[midi][transpose]") {
+    HeldPitchTranspose<1> transpose;
+    MidiBuffer input, output;
+    input.add(event(0x90, 60));
+    input.add(event(0x90, 61));
+    CHECK_FALSE(transpose.process(input, output, 7));
+
+    transpose.queue_releases();
+    input.clear();
+    output.clear();
+    REQUIRE(transpose.process(input, output, 12));
+    REQUIRE(output.size() == 1);
+    CHECK(output[0].note() == 67);
+
+    input.add(event(0x80, 60));
+    input.add(event(0x90, 61, 0));
+    input.add(event(0x80, 62));
+    output.clear();
+    REQUIRE(transpose.process(input, output, 12));
+    REQUIRE(output.size() == 1);
+    CHECK(output[0].note() == 74);
+
+    input.clear();
+    output.clear();
+    input.add(event(0x90, 60));
+    REQUIRE(transpose.process(input, output, 2));
+    REQUIRE(output.size() == 1);
+    CHECK(output[0].note() == 62);
+
+    input.clear();
+    output.clear();
+    input.add(event(0x80, 60));
+    REQUIRE(transpose.process(input, output, 12));
+    REQUIRE(output.size() == 1);
+    CHECK(output[0].note() == 62);
+}
