@@ -39,11 +39,14 @@ TEST_CASE("device package rejects corrupt and ambiguous declarations", "[device]
 
     std::string duplicate(valid);
     const auto first = duplicate.find("\"id\": \"cutoff\"");
-    duplicate.insert(first, "{\"id\": \"cutoff\", \"domain\": {\"kind\": \"integer\", \"min\": 0, \"max\": 1, \"step\": 1}, \"send\": {\"kind\": \"cc7\", \"number\": 1}},");
+    duplicate.insert(first,
+                     "{\"id\": \"cutoff\", \"domain\": {\"kind\": \"integer\", \"min\": 0, "
+                     "\"max\": 1, \"step\": 1}, \"send\": {\"kind\": \"cc7\", \"number\": 1}},");
     auto duplicate_result = pulp::device::parse_package(duplicate);
     REQUIRE_FALSE(duplicate_result);
-    const bool duplicate_rejected = duplicate_result.error().code == pulp::device::PackageErrorCode::duplicate_id ||
-                                    duplicate_result.error().code == pulp::device::PackageErrorCode::invalid_json;
+    const bool duplicate_rejected =
+        duplicate_result.error().code == pulp::device::PackageErrorCode::duplicate_id ||
+        duplicate_result.error().code == pulp::device::PackageErrorCode::invalid_json;
     CHECK(duplicate_rejected);
 }
 

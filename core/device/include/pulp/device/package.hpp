@@ -96,12 +96,11 @@ struct PackageError {
     std::string message;
 };
 
-runtime::Result<DevicePackage, PackageError>
-parse_package(std::string_view json, const DevicePackageLimits& limits = {});
+runtime::Result<DevicePackage, PackageError> parse_package(std::string_view json,
+                                                           const DevicePackageLimits& limits = {});
 
-runtime::Result<DevicePackage, PackageError>
-load_package(const std::filesystem::path& path,
-             const DevicePackageLimits& limits = {});
+runtime::Result<DevicePackage, PackageError> load_package(const std::filesystem::path& path,
+                                                          const DevicePackageLimits& limits = {});
 
 const char* to_string(MappingKind kind) noexcept;
 const char* to_string(DomainKind kind) noexcept;

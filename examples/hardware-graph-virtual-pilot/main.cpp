@@ -8,8 +8,8 @@
 #include <pulp/host/signal_graph_runtime.hpp>
 #include <pulp/midi/buffer.hpp>
 
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -27,13 +27,13 @@ using pulp::audio::LoopPlaybackCursor;
 using pulp::audio::LoopPlaybackMode;
 using pulp::audio::LoopReader;
 using pulp::audio::LoopRegion;
+using pulp::audio::publish_completed_recording_to_slot;
 using pulp::audio::PublishedSampleView;
 using pulp::audio::RealtimeSampleRecorder;
 using pulp::audio::RealtimeSampleRecorderCommand;
 using pulp::audio::RealtimeSampleRecorderCommandType;
 using pulp::audio::RealtimeSampleRecorderConfig;
 using pulp::audio::SampleSlotBank;
-using pulp::audio::publish_completed_recording_to_slot;
 
 constexpr double kRate = 48'000.0;
 constexpr std::size_t kFrames = 64;
@@ -70,7 +70,10 @@ class VirtualResponder final : public pulp::format::Processor {
                 .accepts_midi = true};
     }
     void define_parameters(pulp::state::StateStore&) override {}
-    void prepare(const pulp::format::PrepareContext&) override { frame_ = 0; active_ = false; }
+    void prepare(const pulp::format::PrepareContext&) override {
+        frame_ = 0;
+        active_ = false;
+    }
 
     void process(BufferView<float>& output, const BufferView<const float>&,
                  pulp::midi::MidiBuffer& midi_in, pulp::midi::MidiBuffer&,
@@ -127,17 +130,21 @@ class ReplayNode final : public pulp::format::Processor {
   public:
     explicit ReplayNode(const SampleSlotBank& bank) : bank_(bank) {}
     pulp::format::PluginDescriptor descriptor() const override {
-        return {.name = "Hardware graph replay", .manufacturer = "Pulp",
-                .bundle_id = "com.pulp.hardware-graph.replay", .version = "1.0.0",
+        return {.name = "Hardware graph replay",
+                .manufacturer = "Pulp",
+                .bundle_id = "com.pulp.hardware-graph.replay",
+                .version = "1.0.0",
                 .category = pulp::format::PluginCategory::Instrument,
-                .input_buses = {}, .output_buses = {{"Stereo replay", 2, false}}};
+                .input_buses = {},
+                .output_buses = {{"Stereo replay", 2, false}}};
     }
     void define_parameters(pulp::state::StateStore&) override {}
     void prepare(const pulp::format::PrepareContext&) override {
         view_ = bank_.read_published_view();
         left_ = bank_.channel_data(view_, 0);
         right_ = bank_.channel_data(view_, 1);
-        region_ = {.start_frame = 0, .end_frame = view_.num_frames,
+        region_ = {.start_frame = 0,
+                   .end_frame = view_.num_frames,
                    .source_sample_rate = view_.sample_rate,
                    .playback_mode = LoopPlaybackMode::OneShot,
                    .interpolation = pulp::audio::LoopInterpolationMode::None};
@@ -145,14 +152,14 @@ class ReplayNode final : public pulp::format::Processor {
                  cursor_.set_region(region_, view_.num_frames);
         cursor_.start();
     }
-    void process(BufferView<float>& output, const BufferView<const float>&,
-                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
-                 const pulp::format::ProcessContext&) override {
+    void process(BufferView<float>& output, const BufferView<const float>&, pulp::midi::MidiBuffer&,
+                 pulp::midi::MidiBuffer&, const pulp::format::ProcessContext&) override {
         for (std::size_t frame = 0; frame < output.num_samples(); ++frame) {
             const auto position = ready_ ? static_cast<std::size_t>(cursor_.position()) : 0;
             output.channel(0)[frame] = ready_ ? left_[position] : 0.0f;
             output.channel(1)[frame] = ready_ ? right_[position] : 0.0f;
-            if (ready_ && cursor_.active()) cursor_.advance();
+            if (ready_ && cursor_.active())
+                cursor_.advance();
         }
     }
 
@@ -166,7 +173,9 @@ class ReplayNode final : public pulp::format::Processor {
     bool ready_ = false;
 };
 
-struct CaptureResult { std::array<std::vector<float>, 2> audio; };
+struct CaptureResult {
+    std::array<std::vector<float>, 2> audio;
+};
 
 CaptureResult capture(std::span<const int> blocks, bool wrong_route) {
     RealtimeSampleRecorder recorder;
@@ -178,16 +187,23 @@ CaptureResult capture(std::span<const int> blocks, bool wrong_route) {
     require(recorder.enqueue_command(start), "recorder start");
 
     pulp::host::SignalGraph graph;
-    const auto responder = graph.add_processor_node(std::make_unique<VirtualResponder>(), "virtual responder");
-    const auto capture_node = graph.add_processor_node(std::make_unique<CaptureNode>(recorder), "stereo capture");
+    const auto responder =
+        graph.add_processor_node(std::make_unique<VirtualResponder>(), "virtual responder");
+    const auto capture_node =
+        graph.add_processor_node(std::make_unique<CaptureNode>(recorder), "stereo capture");
     const auto midi = graph.add_midi_input_node("exact MIDI route");
     const auto output = graph.add_output_node(2, "stereo return");
-    require(responder && capture_node && midi && output && graph.connect(responder, 0, capture_node, 0) &&
-                graph.connect(responder, 1, capture_node, 1) && graph.connect(capture_node, 0, output, 0) &&
+    require(responder && capture_node && midi && output &&
+                graph.connect(responder, 0, capture_node, 0) &&
+                graph.connect(responder, 1, capture_node, 1) &&
+                graph.connect(capture_node, 0, output, 0) &&
                 graph.connect(capture_node, 1, output, 1) && graph.connect_midi(midi, responder),
             "graph route");
-    graph.set_limits({.max_nodes = 8, .max_connections = 8, .max_ports = 12,
-                      .max_block_size = kMaxBlock, .max_estimated_work_units = 8192});
+    graph.set_limits({.max_nodes = 8,
+                      .max_connections = 8,
+                      .max_ports = 12,
+                      .max_block_size = kMaxBlock,
+                      .max_estimated_work_units = 8192});
     require(graph.prepare(kRate, kMaxBlock), "graph prepare");
 
     pulp::midi::MidiBuffer notes;
@@ -196,7 +212,8 @@ CaptureResult capture(std::span<const int> blocks, bool wrong_route) {
     require(graph.inject_midi(midi, notes), "MIDI injection");
 
     CaptureResult result;
-    for (auto& channel : result.audio) channel.reserve(kFrames);
+    for (auto& channel : result.audio)
+        channel.reserve(kFrames);
     std::size_t frame = 0;
     const float* no_input[] = {nullptr};
     for (const int block : blocks) {
@@ -205,11 +222,13 @@ CaptureResult capture(std::span<const int> blocks, bool wrong_route) {
         auto output_view = output_buffer.view();
         graph.process(output_view, empty_input, block);
         for (std::size_t channel = 0; channel < 2; ++channel)
-            result.audio[channel].insert(result.audio[channel].end(), output_buffer.channel(channel).begin(),
+            result.audio[channel].insert(result.audio[channel].end(),
+                                         output_buffer.channel(channel).begin(),
                                          output_buffer.channel(channel).end());
         frame += static_cast<std::size_t>(block);
     }
-    if (!(frame == kFrames && recorder.state() == pulp::audio::RealtimeSampleRecorderState::Completed)) {
+    if (!(frame == kFrames &&
+          recorder.state() == pulp::audio::RealtimeSampleRecorderState::Completed)) {
         std::cerr << "capture state=" << static_cast<int>(recorder.state()) << " frames=" << frame
                   << " recorded=" << recorder.frames_recorded() << '\n';
         throw std::runtime_error("capture completion");
@@ -235,7 +254,8 @@ void publish_and_replay(const CaptureResult& capture_result) {
     SampleSlotBank bank;
     require(bank.prepare(1, 2, kFrames), "slot bank prepare");
     RealtimeSampleRecorder recorder;
-    require(recorder.prepare(RealtimeSampleRecorderConfig{2, kFrames, kRate}), "publish recorder prepare");
+    require(recorder.prepare(RealtimeSampleRecorderConfig{2, kFrames, kRate}),
+            "publish recorder prepare");
     RealtimeSampleRecorderCommand start;
     start.type = RealtimeSampleRecorderCommandType::Start;
     start.sequence_id = 1;
@@ -245,18 +265,25 @@ void publish_and_replay(const CaptureResult& capture_result) {
         const std::size_t count = std::min<std::size_t>(kMaxBlock, kFrames - offset);
         const float* channels[] = {capture_result.audio[0].data() + offset,
                                    capture_result.audio[1].data() + offset};
-        recorder.process(BufferView<const float>(channels, 2, count), static_cast<std::uint32_t>(count));
+        recorder.process(BufferView<const float>(channels, 2, count),
+                         static_cast<std::uint32_t>(count));
     }
     const float* scratch[] = {nullptr, nullptr};
-    require(publish_completed_recording_to_slot(recorder, bank, std::span(scratch), 0), "slot publication");
+    require(publish_completed_recording_to_slot(recorder, bank, std::span(scratch), 0),
+            "slot publication");
 
     pulp::host::SignalGraph graph;
-    const auto replay = graph.add_processor_node(std::make_unique<ReplayNode>(bank), "published replay");
+    const auto replay =
+        graph.add_processor_node(std::make_unique<ReplayNode>(bank), "published replay");
     const auto output = graph.add_output_node(2, "replay output");
-    require(replay && output && graph.connect(replay, 0, output, 0) && graph.connect(replay, 1, output, 1),
+    require(replay && output && graph.connect(replay, 0, output, 0) &&
+                graph.connect(replay, 1, output, 1),
             "replay route");
-    graph.set_limits({.max_nodes = 4, .max_connections = 4, .max_ports = 8,
-                      .max_block_size = kMaxBlock, .max_estimated_work_units = 4096});
+    graph.set_limits({.max_nodes = 4,
+                      .max_connections = 4,
+                      .max_ports = 8,
+                      .max_block_size = kMaxBlock,
+                      .max_estimated_work_units = 4096});
     require(graph.prepare(kRate, kMaxBlock), "replay prepare");
     std::array<std::vector<float>, 2> rendered;
     const float* no_input[] = {nullptr};
@@ -266,7 +293,8 @@ void publish_and_replay(const CaptureResult& capture_result) {
         auto out_view = out.view();
         graph.process(out_view, empty, block);
         for (std::size_t channel = 0; channel < 2; ++channel)
-            rendered[channel].insert(rendered[channel].end(), out.channel(channel).begin(), out.channel(channel).end());
+            rendered[channel].insert(rendered[channel].end(), out.channel(channel).begin(),
+                                     out.channel(channel).end());
     }
     require(rendered[0].size() == kFrames, "replay frame count");
     for (std::size_t frame = 0; frame < kFrames; ++frame)
@@ -274,7 +302,7 @@ void publish_and_replay(const CaptureResult& capture_result) {
                     std::abs(rendered[1][frame] - capture_result.audio[1][frame]) <= kTolerance,
                 "replay oracle");
 }
-}  // namespace
+} // namespace
 
 int main(int argc, char** argv) {
     const bool wrong_route = argc == 2 && std::string_view(argv[1]) == "--planted-wrong-route";
@@ -288,7 +316,8 @@ int main(int argc, char** argv) {
         if (!wrong_route) {
             require(first.audio == second.audio, "callback partition agreement");
             publish_and_replay(first);
-            std::cout << "HARDWARE PILOT passed: exact MIDI -> virtual responder -> stereo capture -> slot replay\n";
+            std::cout << "HARDWARE PILOT passed: exact MIDI -> virtual responder -> stereo capture "
+                         "-> slot replay\n";
         } else {
             std::cout << "HARDWARE PILOT planted defect detected: wrong-route\n";
         }
