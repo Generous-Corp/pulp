@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -19,9 +21,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <condition_variable>
-#include <chrono>
-#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -504,12 +503,47 @@ int extract(const char* input_path, std::size_t ordinal, const char* destination
     return write_frame(destination, selected);
 }
 
+#ifndef _WIN32
+
+// ALSA delivers wire frames, including BLE delivery through its port registry.
+#if defined(PULP_SYSEX_TEST_FRAMED_INPUT) || \
+    (defined(__linux__) && !defined(PULP_SYSEX_TEST_PAYLOAD_INPUT))
+constexpr std::size_t kFramingBytes = 0;
+#else
+constexpr std::size_t kFramingBytes = 2;
+#endif
+
+using CaptureClock = std::chrono::steady_clock;
+
 struct CaptureState {
-    std::mutex mutex;
-    std::condition_variable ready;
-    std::vector<std::uint8_t> frame;
-    bool overflow = false;
-    bool received = false;
+    enum class Status { kWaiting, kCopying, kReady, kOverflow, kClosed };
+
+    static_assert(std::atomic<Status>::is_always_lock_free);
+
+    void receive(std::span<const std::uint8_t> bytes) {
+        auto expected = Status::kWaiting;
+        // The claim only grants exclusive access to the slot.
+        if (!status.compare_exchange_strong(expected, Status::kCopying, std::memory_order_relaxed))
+            return;
+        delivered_at = CaptureClock::now();
+
+        auto result = Status::kOverflow;
+        if (bytes.size() <= frame.size() - kFramingBytes) {
+            std::ranges::copy(bytes, frame.begin() + kFramingBytes / 2);
+            size = bytes.size() + kFramingBytes;
+            result = Status::kReady;
+        }
+
+        expected = Status::kCopying;
+        // Publish the copied bytes unless the control thread has sealed the slot.
+        status.compare_exchange_strong(expected, result, std::memory_order_release,
+                                       std::memory_order_relaxed);
+    }
+
+    std::atomic<Status> status{Status::kWaiting};
+    std::array<std::uint8_t, kLimits.max_frame_bytes> frame{};
+    CaptureClock::time_point delivered_at;
+    std::size_t size = 0;
 };
 
 int capture(const char* port_id, const char* destination, std::chrono::milliseconds timeout) {
@@ -527,77 +561,71 @@ int capture(const char* port_id, const char* destination, std::chrono::milliseco
         return 1;
     }
 
-    const auto state = std::make_shared<CaptureState>();
-    state->frame.reserve(kLimits.max_frame_bytes);
     auto input = system->create_input();
     if (!input) {
         std::cerr << "MIDI input is unavailable\n";
         return 1;
     }
-    input->set_sysex_callback([state](const std::vector<std::uint8_t>& payload, double) {
-        std::lock_guard lock(state->mutex);
-        if (state->received || state->overflow)
-            return;
-        if (payload.size() > kLimits.max_frame_bytes - 2) {
-            state->overflow = true;
-        } else {
-            state->frame.push_back(0xF0);
-            state->frame.insert(state->frame.end(), payload.begin(), payload.end());
-            state->frame.push_back(0xF7);
-            state->received = true;
-        }
-        state->ready.notify_one();
+    // Backends may retain a callback after close(), so the slot owns its lifetime.
+    const auto state = std::make_shared<CaptureState>();
+    input->set_sysex_callback([state](const std::vector<std::uint8_t>& bytes, double) {
+        state->receive(bytes);
     });
     if (!input->open(port_id, {})) {
+        // A failed open can still leave a backend-held callback.
+        state->status.exchange(CaptureState::Status::kClosed, std::memory_order_relaxed);
+        input->close();
         std::cerr << "could not open input port\n";
         return 1;
     }
+    const auto deadline = CaptureClock::now() + timeout;
 
-    std::unique_lock lock(state->mutex);
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    bool signaled = false;
+    using Status = CaptureState::Status;
     bool disconnected = false;
-    while (!state->received && !state->overflow) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline)
+    while (true) {
+        // The loop only observes readiness. The exchange below acquires the bytes.
+        const auto status = state->status.load(std::memory_order_relaxed);
+        if (status == Status::kReady || status == Status::kOverflow)
             break;
-        const auto interval = std::min(std::chrono::milliseconds(100),
-                                       std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
-        state->ready.wait_for(lock, interval);
-        if (!input->is_open() && !state->received && !state->overflow) {
+        if (!input->is_open()) {
             disconnected = true;
             break;
         }
+        const auto now = CaptureClock::now();
+        if (now >= deadline)
+            break;
+        std::this_thread::sleep_until(std::min(deadline, now + std::chrono::milliseconds(10)));
     }
-    signaled = state->received || state->overflow;
-    const bool received = state->received;
-    const bool overflow = state->overflow;
-    const auto captured_frame = state->frame;
-    lock.unlock();
+
+    // Taking a ready slot synchronizes with its producer. A still-running copy
+    // cannot publish after this exchange, and its bytes will never be read.
+    const auto result = state->status.exchange(Status::kClosed, std::memory_order_acquire);
     input->close();
-    if (disconnected) {
-        std::cerr << "input port disconnected before one complete SysEx message\n";
+    if ((result != Status::kReady && result != Status::kOverflow) ||
+        state->delivered_at >= deadline) {
+        std::cerr << (disconnected ? "input port disconnected before one complete SysEx message\n"
+                                   : "timed out waiting for one complete SysEx message\n");
         return 1;
     }
-    if (!signaled) {
-        std::cerr << "timed out waiting for one complete SysEx message\n";
-        return 1;
-    }
-    if (overflow) {
+    if (result == Status::kOverflow) {
         std::cerr << "received SysEx message exceeds the frame limit\n";
         return 1;
     }
-    if (!received) {
-        std::cerr << "capture ended without a complete SysEx message\n";
-        return 1;
+
+    if constexpr (kFramingBytes != 0) {
+        state->frame[0] = 0xF0;
+        state->frame[state->size - 1] = 0xF7;
     }
-    const auto parsed = SysexDumpView::parse(captured_frame);
-    if (!parsed) {
+    const auto frame = std::span(state->frame).first(state->size);
+    const auto parsed = SysexDumpView::parse(frame, kLimits);
+    if (!parsed || parsed.value().frame_count() != 1) {
         std::cerr << "received malformed SysEx frame\n";
         return 1;
     }
-    return write_frame(destination, captured_frame);
+    return write_frame(destination, frame);
 }
+
+#endif
 
 } // namespace
 
@@ -605,22 +633,24 @@ int main(int argc, char** argv) {
     try {
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
 #ifndef _WIN32
-        // A closed diagnostics pipe must not change the extraction result or usage status.
-        if (command == "--extract" && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
-            return 1;
+        if (command == "--extract" || command == "--capture") {
+            // Diagnostics and failed writes must return through normal cleanup.
+            if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+                return 1;
+#if defined(SIGXFSZ)
+            if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) {
+                std::cerr << "could not set up write error handling\n";
+                return 1;
+            }
 #endif
-        if (argc == 2 && command != "--compare" && command != "--extract")
+        }
+#endif
+        if (argc == 2 && command != "--compare" && command != "--extract" &&
+            command != "--capture")
             return inspect(argv[1]);
         if (argc == 4 && command == "--compare")
             return compare(argv[2], argv[3]);
         if (argc == 5 && command == "--extract") {
-#if !defined(_WIN32) && defined(SIGXFSZ)
-            // A failed write still needs to remove the staging file.
-            if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) {
-                std::cerr << "could not set up extraction write error handling\n";
-                return 1;
-            }
-#endif
             const std::string_view argument(argv[3]);
             std::size_t ordinal = 0;
             const auto end = argument.data() + argument.size();
@@ -631,7 +661,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         if ((argc == 4 || argc == 5) && command == "--capture") {
-            std::chrono::milliseconds timeout(30000);
+            [[maybe_unused]] std::chrono::milliseconds timeout(30000);
             if (argc == 5) {
                 const std::string_view argument(argv[4]);
                 long long value = 0;
@@ -643,7 +673,12 @@ int main(int argc, char** argv) {
                 }
                 timeout = std::chrono::milliseconds(value);
             }
+#ifdef _WIN32
+            std::cerr << "SysEx capture requires POSIX file publication and is unavailable on Windows\n";
+            return 1;
+#else
             return capture(argv[2], argv[3], timeout);
+#endif
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

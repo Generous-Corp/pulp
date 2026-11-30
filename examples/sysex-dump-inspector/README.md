@@ -24,56 +24,39 @@ A strict dump contains consecutive complete `F0 ... F7` frames with 7-bit
 payload bytes. The example accepts up to 16 MiB per file, 1 MiB per frame and
 65,536 frames. An empty or invalid dump exits 1 with a diagnostic on standard
 error and no frame report. A usage error exits 2. Successful inspection exits
-0. Use `./--compare` or `./--extract` to inspect a file with either reserved
-name. Tests use Python 3.7 or newer. Configure with `-DBUILD_TESTING=OFF` to
+0. Prefix a file named `--compare`, `--extract`, or `--capture` with `./` to
+inspect it. Tests use Python 3.7 or newer. Configure with `-DBUILD_TESTING=OFF` to
 build just the inspector.
 
 Apps can call `pulp::midi::SysexDumpView::parse` on bytes they already own.
 A successful view visits complete frame spans in file order and preserves
 exact bytes. Keep the original bytes alive and unchanged while using the view.
 
-## Save a dump from CoreMIDI input
-
-The inspector also provides a bounded one-message capture on platforms whose
-installed MIDI backend delivers SysEx callbacks:
+## Save one message from a MIDI input
 
 ```sh
 build/sysex-inspector/pulp-sysex-inspect --capture <input-port-id> backup.syx 30000
 ```
 
-The command selects the exact online input ID, waits for one complete message,
-and publishes `backup.syx` only after framing validation. The timeout defaults
-to 30 seconds and is capped at one hour. A timeout, disconnect, queue/frame
-overflow, malformed payload, or an existing destination leaves no replacement
-file. Publication uses the same owner-only directory and no-replace checks as
-frame extraction.
+Select an exact online input ID as listed by the SDK's MIDI input enumeration.
+The inspector takes the first SysEx delivery from this source and ignores later
+callbacks. CoreMIDI delivers a SysEx7 payload, so the inspector adds `F0` and
+`F7`. Linux ALSA delivers the wire frame with those bytes already present.
+The command is unavailable on Windows.
 
-On macOS, register `MidiInput::set_sysex_callback` before opening the selected
-CoreMIDI input by port ID. Each completed SysEx7 message from that input arrives
-as a payload without `F0` or `F7`. Its timestamp is the completion packet's
-CoreMIDI host time in seconds. The CoreMIDI input reassembler drops payloads
-over 64 KiB before invoking the callback.
+The inspector validates exactly one complete frame before writing it and uses
+the same owner-only directory and no-replace publication as extraction.
+The wait starts once the input opens. The timeout defaults to 30 seconds and
+accepts 1 to 3,600,000 milliseconds. A timeout, a disconnect detected before
+delivery, an oversized or malformed delivery, or an existing destination
+produces an error.
 
-In the callback, copy the payload and timestamp into a preallocated, bounded
-queue. Leave room for both framing bytes within `SysexDumpLimits::max_frame_bytes`.
-If a message exceeds that limit or the queue is full, count it as dropped so
-the capture can report the loss.
-
-On a worker or control thread, prefix each payload with `F0`, append `F7`, and
-concatenate the frames in capture order. Apply `max_file_bytes` and `max_frames`
-as you assemble the dump. On the control thread, check `is_open()` to detect
-endpoint loss and call `close()` to stop and drain callbacks before examining
-the final queue. Treat a reopened input as a new capture.
-
-Publish a single-message backup only after receiving the expected message.
-For a bank, use the device protocol's expected count, final message, or other
-explicit completion signal. CoreMIDI's input callback reports complete frames
-only. A partial or oversized message may disappear before it reaches the
-callback, so silence and a successful `SysexDumpView::parse` cannot establish
-that the whole bank arrived. Cancel the backup on a disconnect, queue loss,
-or a timeout before the completion condition. Validate the collected bytes
-with `SysexDumpView::parse` before writing the `.syx` file. Store timestamps
-separately if needed, for example by frame number in a sidecar file.
+This scope starts at the backend callback. Transport reassembly can discard
+partial, oversized, or otherwise unsupported messages before delivery. The
+inspector can detect a disconnect only when the backend reports that its input
+has closed. A saved frame does not establish that preceding messages or a
+device-specific bank arrived. A bank backup requires the device protocol's
+own completion criterion.
 
 ## Compare and extract frames
 
