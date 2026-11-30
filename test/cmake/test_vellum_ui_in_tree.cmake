@@ -797,6 +797,8 @@ elseif(SCENARIO STREQUAL "retired-tests")
         file(REMOVE_RECURSE "${_dir}")
         file(MAKE_DIRECTORY "${_dir}/src")
         file(WRITE "${_dir}/src/a.cpp" "int main() { return 0; }\n")
+        file(WRITE "${_dir}/src/spells_view.cpp" "#include <pulp/view/view.hpp>\nint f();\n")
+        file(WRITE "${_dir}/src/respelled.cpp" "#include <vellum/view/view.hpp>\nint g();\n")
         file(WRITE "${_dir}/src/CMakeLists.txt"
             "cmake_minimum_required(VERSION 3.24)\n"
             "project(retired_fixture LANGUAGES CXX)\n"
@@ -817,7 +819,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         set(${out_text} "${_out}${_err}" PARENT_SCOPE)
     endfunction()
 
-    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\" \"gone-pending|unbuilt-tool:lift-not-defined\" \"gone-unbuilt-lift|unbuilt-tool:lift-unbuilt\")\nset(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS \"lift-unbuilt|stand-in\")\nadd_custom_target(lift-unbuilt)\n")
+    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\" \"gone-pending|unbuilt-tool:lift-not-defined\" \"gone-unbuilt-lift|unbuilt-tool:lift-unbuilt\" \"gone-respell|respell:source:spells_view.cpp\" \"gone-group-container|group\")\nset(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS \"lift-unbuilt|stand-in\")\nset(PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS lift-not-defined)\nadd_custom_target(lift-unbuilt)\n")
     set(_body_ok "${_list_ok}"
         "pulp_add_test_suite(gone-suite SOURCES a.cpp)\n"
         "pulp_add_test_group(gone-group)\n"
@@ -831,6 +833,8 @@ elseif(SCENARIO STREQUAL "retired-tests")
         "message(STATUS \"fixture: kept-raw retired=\${_r}\")\n"
         "pulp_test_retired_in_vellum_mode(gone-pending _r)\n"
         "pulp_test_retired_in_vellum_mode(gone-unbuilt-lift _r)\n"
+        "pulp_test_retired_in_vellum_mode(gone-respell _r)\n"
+        "pulp_test_retired_in_vellum_mode(gone-group-container _r)\n"
         "add_executable(gone-catch a.cpp)\n"
         "add_test(NAME kept-plain COMMAND \${CMAKE_COMMAND} -E true)\n"
         "catch_discover_tests(gone-catch)\n"
@@ -850,6 +854,8 @@ elseif(SCENARIO STREQUAL "retired-tests")
     endforeach()
     _expect("${_text}" "retired test gone-raw: retired: tests Pulp's design importer" "the design-import reason text")
     _expect("${_text}" "retired test gone-pending: pending: [^\n]*\\(re-enable when lift-not-defined builds in this mode\\)" "the pending report naming its lift target")
+    _expect("${_text}" "retired test gone-respell: pending: [^\n]*\\(re-enable when spells_view.cpp no longer includes Pulp's view or canvas headers\\)" "the pending report naming its lift source")
+    _expect("${_text}" "retired test gone-group-container: container: " "the container report")
     _expect("${_text}" "fixture: gone-raw retired=TRUE" "a listed raw registration retired")
     _expect("${_text}" "fixture: kept-raw retired=FALSE" "an unlisted raw registration kept")
     _expect("${_text}" "fixture: block retired=TRUE" "a fully listed block retired")
@@ -858,7 +864,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _reject("${_text}" "fixture: target gone-suite" "a target for the retired suite")
     _reject("${_text}" "fixture: target gone-group" "a target for the retired group")
     _reject("${_text}" "retired test kept-" "a report for an unlisted test")
-    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 9 tests retired from this mode \\(7 retired, 2 pending, 0 default-only\\)" "the retired count by class")
+    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 11 tests retired from this mode \\(7 retired, 3 pending, 0 default-only, 1 containers\\)" "the retired count by class")
     # What CTest sees: the unlisted tests are registered, the retired suite and
     # the retired catch_discover_tests() target are not.
     file(READ "${FIXTURE_DIR}/retired-on/build/CTestTestfile.cmake" _ctest)
@@ -889,6 +895,8 @@ elseif(SCENARIO STREQUAL "retired-tests")
         "unknown-reason|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"odd|no-such-reason\")\npulp_test_retired_in_vellum_mode(odd _r)\n|names the unknown reason 'no-such-reason'"
         "pending-no-lift|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|pending test waiting \\(unbuilt-tool\\) names no lift target"
         "retired-with-lift|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone|pulp-ui:some-target\")\npulp_test_retired_in_vellum_mode(gone _r)\n|retired test gone \\(pulp-ui\\) names a lift target"
+        "respelled|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|respell:source:respelled.cpp\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: respelled.cpp no longer includes a Pulp view or canvas header"
+        "unknown-lift|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:no-such-target\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|waits on no-such-target, which is no target in this mode"
         "lift-builds|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:lift-here\")\nadd_custom_target(lift-here)\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: lift-here now builds in this mode")
     foreach(_case IN LISTS _refusals)
         string(REGEX MATCH "^([^|]+)\\|(.*)\\|([^|]+)$" _m "${_case}")
@@ -901,7 +909,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         endif()
         _expect("${_text}" "${_pattern}" "the ${_name} refusal")
     endforeach()
-    message(STATUS "retired-tests: listed tests retired and reported by class, unlisted kept, mode off inert, 8 refusals")
+    message(STATUS "retired-tests: listed tests retired and reported by class, unlisted kept, mode off inert, 10 refusals")
 
 elseif(SCENARIO STREQUAL "cli-force-load")
     # pulp-cli force-loads Pulp's own UI archives on macOS. With the mode off it

@@ -1141,7 +1141,12 @@ endif()
 # with Pulp's own view editor) is left out there and reported by name
 # (integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake).
 macro(_pulp_add_test_fixture _pulp_fixture_dir)
-    pulp_test_retired_in_vellum_mode(${_pulp_fixture_dir} _pulp_fixture_retired)
+    # test/ (which defines the helper) is not configured on every platform that
+    # builds the tests, so a missing helper means nothing is retired.
+    set(_pulp_fixture_retired FALSE)
+    if(COMMAND pulp_test_retired_in_vellum_mode)
+        pulp_test_retired_in_vellum_mode(${_pulp_fixture_dir} _pulp_fixture_retired)
+    endif()
     if(NOT _pulp_fixture_retired)
         add_subdirectory(${_pulp_fixture_dir})
     endif()
@@ -1231,7 +1236,7 @@ endif()
 # test while retaining the transport-free control suites under test/, and the
 # in-tree Vellum UI mode, which does not build pulp-cli yet, retires it.
 set(_pulp_retired FALSE)
-if(PULP_BUILD_TESTS)
+if(PULP_BUILD_TESTS AND COMMAND pulp_test_retired_in_vellum_mode)
     pulp_test_retired_in_vellum_mode(pulp-test-control-phase15-aggregate-e2e _pulp_retired)
 endif()
 if(PULP_BUILD_TESTS AND APPLE AND NOT IOS AND NOT PULP_IOS
