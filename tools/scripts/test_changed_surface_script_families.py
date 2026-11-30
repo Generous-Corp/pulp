@@ -14,6 +14,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Iterable
 
@@ -485,10 +486,14 @@ class DriftCheckTest(FamilyFixture):
 
     def check(self, touched: list[str] | None, merge_group: bool = False,
               build: str = "/b", mode: str = "--check", extra_script: str | None = None,
-              extra_labels: list[str] | None = None) -> int:
+              extra_labels: list[str] | None = None, extra_args: list[str] | None = None,
+              script_body: str = "") -> int:
         self.add_whole_tree()
-        self.write("tools/scripts/test_a.py", "")
+        self.write("tools/scripts/test_a.py", script_body)
         self.script_test("a-selftest", "tools/scripts/test_a.py")
+        if script_body:
+            # A body that reads data resolves its paths from the real checkout.
+            self.tests[-1]["properties"][0]["value"] = str(self.root)
         if extra_script:
             self.write(f"tools/scripts/{extra_script}.py", "")
             self.script_test(extra_script, f"tools/scripts/{extra_script}.py",
@@ -509,7 +514,8 @@ class DriftCheckTest(FamilyFixture):
         families.script_test_inputs.changed_files = lambda _root, _base: set(touched or [])
         families.script_test_inputs.advisory_here = lambda: merge_group
         try:
-            return families.main(["--repo-root", str(self.root), "--build-dir", build, mode])
+            return families.main(["--repo-root", str(self.root), "--build-dir", build, mode,
+                                  *(extra_args or [])])
         finally:
             inventory.codemodel_reply_available = saved_reply
             (inventory.load_ctest_json, inventory.load_codemodel_targets,
@@ -523,6 +529,99 @@ class DriftCheckTest(FamilyFixture):
                      "tools/scripts/changed_surface_script_families.py"]:
             with self.subTest(path=path):
                 self.assertEqual(self.check([path]), 1)
+
+    def test_blocking_drift_emits_exactly_what_write_produces(self) -> None:
+        out = self.root / "expected"
+        self.assertEqual(self.check(["tools/scripts/test_a.py"],
+                                    extra_args=["--emit-expected", str(out)]), 1)
+        emitted = sorted(entry.name for entry in out.iterdir())
+        self.assertEqual(emitted, [families.FAMILIES_FILE.name])
+        # What --write would write for this same inventory (run_against writes render(generate)).
+        written = families.render(families.generate(self.root, self.tests, model()))
+        self.assertEqual((out / families.FAMILIES_FILE.name).read_text(encoding="utf-8"), written)
+        self.assertNotEqual(written, (self.root / families.FAMILIES_FILE).read_text(encoding="utf-8"))
+
+    def test_runner_temp_alone_never_emits(self) -> None:
+        """CI sets RUNNER_TEMP for every step; the fixture runs in the same job
+        as the real check and must not write into the uploaded artifact."""
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir()
+        env = {"RUNNER_TEMP": str(runner_temp)}
+        with unittest.mock.patch.dict(os.environ, env):
+            os.environ.pop("PULP_FAMILIES_EMIT_DIR", None)
+            self.assertEqual(self.check(["tools/scripts/test_a.py"]), 1)
+        self.assertEqual(list(runner_temp.iterdir()), [])
+
+    def test_emit_dir_env_var_opts_in(self) -> None:
+        out = self.root / "expected-env"
+        with unittest.mock.patch.dict(os.environ, {"PULP_FAMILIES_EMIT_DIR": str(out)}):
+            self.assertEqual(self.check(["tools/scripts/test_a.py"]), 1)
+        self.assertEqual([e.name for e in out.iterdir()], [families.FAMILIES_FILE.name])
+
+    def test_merge_group_advisory_drift_never_emits(self) -> None:
+        """13018-r2-f5: an advisory merge-group run returns 0, so an unrelated
+        job failure would publish whatever it wrote."""
+        out = self.root / "expected"
+        self.assertEqual(self.check(["tools/scripts/test_a.py"], merge_group=True,
+                                    extra_args=["--emit-expected", str(out)]), 0)
+        self.assertFalse(out.exists())
+
+    def test_stale_script_input_fragments_defer_the_families_artifact(self) -> None:
+        """13018-r2-f3: the families file is generated from the checked-in
+        fragments. When this configure changes a fragment (test_a.py now reads
+        another script, which maps that script into a-selftest's family),
+        script-test-inputs-drift emits the replacement fragment in the same
+        run, so a families file from the old fragment is already stale."""
+        self.write("tools/scripts/helper_b.py", "x")
+        out = self.root / "expected"
+        rc = self.check(["tools/scripts/test_a.py"], extra_args=["--emit-expected", str(out)],
+                        script_body='open("tools/scripts/helper_b.py")\n')
+        self.assertEqual(rc, 1, "the drift itself still blocks")
+        self.assertFalse(out.exists(), "no families artifact from stale fragments")
+        # The guard matters: the fragment repair really moves the script.
+        stale = families.generate(self.root, self.tests, model())
+        self.declared["a-selftest"]["inputs"] = sorted(
+            {*self.declared["a-selftest"]["inputs"], "tools/scripts/helper_b.py"})
+        fresh = families.generate(self.generate_store(), self.tests, model())
+        self.assertNotEqual(families.render(stale), families.render(fresh))
+
+    def test_advisory_fragment_drift_never_withholds_the_families_artifact(self) -> None:
+        """Only fragment drift this change owns defers the families file: a
+        stale fragment for a script the change leaves alone is advisory, the
+        fragment check emits nothing for it, and the families repair is the
+        only one available."""
+        self.write("tools/scripts/helper_b.py", "x")
+        out = self.root / "expected"
+        rc = self.check([".agents/skills/ci/SKILL.md"], extra_args=["--emit-expected", str(out)],
+                        script_body='open("tools/scripts/helper_b.py")\n')
+        self.assertEqual(rc, 1)
+        self.assertEqual([e.name for e in out.iterdir()], [families.FAMILIES_FILE.name])
+
+    def test_a_stale_configure_emits_no_families_artifact(self) -> None:
+        """A configure older than the tree can omit a newly registered test,
+        so the file it generates would drop that test's mappings."""
+        build = Path(self.build_with_cache(CMAKE_BUILD_TYPE="Release",
+                                           PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF="OFF"))
+        cache = build / "CMakeCache.txt"
+        past = cache.stat().st_mtime - 100
+        os.utime(cache, (past, past))
+        out = self.root / "expected"
+        rc = self.check(["tools/scripts/test_a.py"], build=str(build),
+                        extra_args=["--emit-expected", str(out)])
+        self.assertEqual(rc, 1, "the drift itself still blocks")
+        self.assertFalse(out.exists())
+
+    def generate_store(self) -> Path:
+        self.write("test/ctest_script_inputs.json",
+                   json.dumps({"schema": "pulp-ctest-script-inputs/v1", "tests": self.declared,
+                               "executables": {}}))
+        return self.root
+
+    def test_no_expected_file_without_blocking_drift(self) -> None:
+        out = self.root / "expected"
+        # Advisory drift (an untouched surface) leaves nothing to apply.
+        self.assertEqual(self.check(["README.md"], extra_args=["--emit-expected", str(out)]), 0)
+        self.assertFalse(out.exists())
 
     def build_with_cache(self, **cache: str) -> str:
         build = self.root / "build-profile"
@@ -645,6 +744,10 @@ class DriftCheckTest(FamilyFixture):
                         "commit", "-q", "-m", "base"], check=True)
         # Main carries the live entry; the checked-in head inventory deletes it.
         committed_path.write_text(generated.replace('"a-selftest"', '"removed-selftest"'), encoding="utf-8")
+        # An unrelated script's fragment is stale too (advisory for this change,
+        # which touches only README.md): it must not withhold the repair.
+        self.write("tools/scripts/test_a.py", 'open("tools/scripts/docs_noise_lint.py")\n')
+        self.tests[-1]["properties"][0]["value"] = str(self.root)
         saved = (inventory.codemodel_reply_available, inventory.load_ctest_json,
                  inventory.load_codemodel_targets, families.script_test_inputs.resolve_base,
                  families.script_test_inputs.changed_files, families.script_test_inputs.advisory_here)
@@ -655,13 +758,16 @@ class DriftCheckTest(FamilyFixture):
         families.script_test_inputs.changed_files = lambda _root, _base: {"README.md"}
         families.script_test_inputs.advisory_here = lambda: False
         try:
+            out = self.root / "expected"
             rc = families.main(["--repo-root", str(self.root), "--build-dir", BUILD,
-                                "--check", "--base", "HEAD"])
+                                "--check", "--base", "HEAD", "--emit-expected", str(out)])
         finally:
             (inventory.codemodel_reply_available, inventory.load_ctest_json,
              inventory.load_codemodel_targets, families.script_test_inputs.resolve_base,
              families.script_test_inputs.changed_files, families.script_test_inputs.advisory_here) = saved
         self.assertEqual(rc, 1)
+        # The blocking removal offers the repair that restores the entry.
+        self.assertEqual((out / families.FAMILIES_FILE.name).read_text(encoding="utf-8"), generated)
 
     def test_drift_is_advisory_for_unrelated_changes_and_in_merge_groups(self) -> None:
         self.assertEqual(self.check(["core/view/src/widgets.cpp", "docs/guides/local-ci.md"]), 0)

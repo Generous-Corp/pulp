@@ -123,6 +123,7 @@ add_executable(pulp-cli
     cmd_validate.cpp
     cmd_sdk.cpp
     cmd_audio.cpp
+    audio_png_encoder.cpp
     cmd_audio_plugin_common.cpp
     cmd_audio_render.cpp
     cmd_audio_render_parse.cpp
@@ -143,6 +144,7 @@ add_executable(pulp-cli
     au_info_plist.cpp
     cmd_import.cpp
     cmd_ui.cpp
+    import_design_moved.cpp
     import_run.cpp
     import_detect.cpp
     import_spi.cpp
@@ -223,27 +225,10 @@ target_compile_features(pulp-cli PRIVATE cxx_std_20)
 target_link_libraries(pulp-cli PRIVATE
     pulp::runtime pulp::tool-audio pulp::audio-analysis
     pulp::ship pulp::view pulp::render pulp::format pulp::host
-    pulp::content pulp::tool-gpu-health-probes)
+    pulp::content $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-probes>)
 
-# Apple ld scans a static archive once.  The CLI intentionally exposes the
-# complete design/import and inspector command surface, so a single archive
-# can contain both the public entry point and its implementation-only helper
-# TUs (for example WindowHost/design/inspector RPC).  Those helper objects can
-# become newly-needed while the archive is being scanned and are then skipped,
-# leaving the otherwise valid CLI with undefined symbols.  Force-load only the
-# CLI's implementation archives; this keeps plugin consumers unchanged while
-# making the installed SDK CLI link deterministic on arm64 macOS.
-if(APPLE)
-    foreach(_pulp_cli_force_archive IN ITEMS
-            pulp-view-core pulp-design-import pulp-view-script pulp-canvas
-            pulp-runtime pulp-inspect-protocol)
-        if(TARGET ${_pulp_cli_force_archive})
-            target_link_options(pulp-cli PRIVATE
-                "-Wl,-force_load,$<TARGET_FILE:${_pulp_cli_force_archive}>")
-        endif()
-    endforeach()
-    unset(_pulp_cli_force_archive)
-endif()
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)
+pulp_cli_force_load_archives(pulp-cli)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliGpuProbeLink.cmake)
 pulp_link_cli_gpu_probe_recipes(pulp-cli)
 target_link_libraries(pulp-cli PRIVATE pulp::inspect-protocol)
@@ -450,6 +435,19 @@ if(PULP_BUILD_TESTS)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(cli-help PROPERTIES
         PASS_REGULAR_EXPRESSION "pulp .* Pulp audio plugin framework CLI")
+
+    # `pulp ui` forwards to `vellum ui` and `pulp import-design` names the
+    # `vellum import` spelling when the tool is absent. The script runs a copy
+    # of the CLI against a stub `vellum` that records its arguments.
+    if(NOT WIN32)
+        add_test(NAME cli-vellum-forward
+            COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_forward_test.sh"
+                "$<TARGET_FILE:pulp-cli>")
+        set_tests_properties(cli-vellum-forward PROPERTIES
+            LABELS "cli"
+            ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
+            PASS_REGULAR_EXPRESSION "PASS: pulp ui forwards to vellum")
+    endif()
 
     add_test(NAME cli-forge-catalog-json
         COMMAND pulp-cli forge catalog export --json

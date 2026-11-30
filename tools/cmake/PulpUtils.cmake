@@ -50,9 +50,14 @@ function(_pulp_refuse_view_editor_from_vellum context)
     if(_provider STREQUAL "vellum")
         message(FATAL_ERROR
             "${context}: this Pulp SDK serves Pulp::view from Vellum, so Pulp's own "
-            "view editor (the default editor, NATIVE_UI, GPU_UI, FULL_EDITOR or a "
-            "Pulp UI_SCRIPT) cannot be built with it. Use UI_ENGINE vellum with "
-            "UI_SCRIPT, UI <package> with a Vellum editor package, or NO_EDITOR.")
+            "view editor (NATIVE_UI, GPU_UI, FULL_EDITOR, LITE_EDITOR, a Pulp "
+            "UI_SCRIPT or a plug-in bundle's shared editor) cannot be built with it. "
+            "Use UI_ENGINE vellum (with "
+            "UI_SCRIPT for a scripted editor, or alone for the generated parameter "
+            "editor), UI <package> with a Vellum editor package, NO_EDITOR, or no "
+            "editor keyword, which builds view-free and opens the editor that "
+            "Processor::editor_factory() returns (ViewProcessor<> in pulp-vellum for "
+            "a create_view() tree).")
     endif()
 endfunction()
 
@@ -141,6 +146,15 @@ else()
     # consumer's source tree. Override with -DPULP_FORMAT_SOURCE_DIR=... if
     # the SDK install is incomplete.
     set(_PULP_FORMAT_SOURCE_DIR "")
+endif()
+
+# The iOS AUv3 view controller lives with the iOS UI host in a source tree and
+# beside the other format sources in an installed SDK.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm")
+    set(_PULP_IOS_VIEW_CONTROLLER_SOURCE
+        "${CMAKE_CURRENT_LIST_DIR}/../../integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm")
+else()
+    set(_PULP_IOS_VIEW_CONTROLLER_SOURCE "${_PULP_FORMAT_SOURCE_DIR}/au_view_controller_ios.mm")
 endif()
 
 # Directory holding the macOS view/window/accessibility Objective-C cluster

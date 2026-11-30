@@ -1,6 +1,10 @@
 # Build checks, Python ratchets, and test-manifest refactor guards.
 # Included by test/CMakeLists.txt; keep related test registrations here.
 
+# Link graph the closure checks read.
+include("${CMAKE_CURRENT_LIST_DIR}/link_closure_graph.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/inspect_control_closure_tests.cmake")
+
 # Build check (no Catch2 dependency)
 add_executable(pulp-test-build-check test_build_check.cpp)
 target_link_libraries(pulp-test-build-check PRIVATE pulp::platform pulp::runtime)
@@ -164,6 +168,20 @@ if(Python3_Interpreter_FOUND)
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_vellum_direction.py")
     set_tests_properties(core-vellum-direction core-vellum-direction-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 60)
+
+    # Nothing outside integrations/legacy-platform-hosts/ includes, names or
+    # links the quarantined Windows, Linux, iOS, Android or web UI hosts.
+    # Lexical and build-free; known edges carry an exact count. The self-test
+    # plants an include, a path and a link, and an empty scan must exit 2.
+    add_test(NAME legacy-platform-hosts-guard
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/legacy_platform_hosts_guard.py"
+            --root "${CMAKE_SOURCE_DIR}")
+    add_test(NAME legacy-platform-hosts-guard-negative-contract
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_legacy_platform_hosts_guard.py")
+    set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
+        PROPERTIES LABELS "pr" TIMEOUT 120)
 
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
@@ -1732,6 +1750,13 @@ if(Python3_Interpreter_FOUND)
             # gate-inventory: see script-test-inputs-drift.
             set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
                 LABELS gate-inventory)
+            # Emit the expected families file for the CI failure artifact from
+            # this real check only (never from the selftests, which run the
+            # same main() on fixtures). See .github/workflows/build.yml.
+            if(DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+                set_property(TEST changed-surface-script-families-drift APPEND PROPERTY
+                    ENVIRONMENT "PULP_FAMILIES_EMIT_DIR=$ENV{RUNNER_TEMP}/changed-surface-families-expected")
+            endif()
             # A bounded run's base configure is FetchContent-disconnected, so a
             # marked dependency must download only through FetchContent. This
             # configured tree must hold its source, so an absent tree fails.
@@ -1907,6 +1932,14 @@ if(Python3_Interpreter_FOUND)
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_build_cov
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
         set_tests_properties(clean-build-cov-selftest PROPERTIES TIMEOUT 300)
+
+        # Offline discovery of the /design, /import-design and /inspect plug-in
+        # commands: reads the plug-in manifest, the command files and the CLI
+        # manifest only, so it links no view sources.
+        add_test(NAME claude-plugin-command-discovery-selftest
+            COMMAND ${Python3_EXECUTABLE} -m unittest test_claude_plugin_command_discovery
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+        set_tests_properties(claude-plugin-command-discovery-selftest PROPERTIES TIMEOUT 60)
 
         # The post-merge capability regeneration helper: a planted merge in a
         # throwaway repository must resolve generated conflicts by main's side,

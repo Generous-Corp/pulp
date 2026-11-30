@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.agent-capability-fingerprint.v1",
+  "include": "pulp/midi/parameter_write.hpp",
+  "fingerprint": "sha256:3b8dc5530139049c70e6acfcf9ea509a0ecaec6f92107b267efdba6a0d0df1af"
+}

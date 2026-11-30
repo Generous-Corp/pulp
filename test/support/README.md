@@ -75,6 +75,11 @@ sweeps pass a generator: `.input([](double sr, int ch, std::int64_t n) {
 return make_sine(ch, int(n), 440.0f, sr); })`, then `run_matrix(...)`.
 Partition checks: `assert_block_partition_invariant(scenario, {64, 128, 256})`.
 
+Use `.capture_short_midi_output()` to debug a processor that emits notes or
+Control Change messages. `result.short_midi_output` retains the emitted bytes
+and their absolute render frames in emission order. The original block-relative
+offset and timestamp are available on each event.
+
 ## Copy this contract
 
 A contract names the claim so failures are self-describing — the verdict

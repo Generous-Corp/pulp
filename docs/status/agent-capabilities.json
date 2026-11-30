@@ -2,7 +2,7 @@
   "$schema": "agent-capabilities.schema.json",
   "schema": "pulp.agent-capabilities.v1",
   "schema_minor": 1,
-  "manifest_revision": 94,
+  "manifest_revision": 97,
   "required_features": [
     "capability-contract-version-v1",
     "coverage-state-v1",
@@ -17,11 +17,11 @@
     "domains": {
       "audio": {
         "state": "partial",
-        "capabilities": 9
+        "capabilities": 10
       },
       "midi": {
         "state": "partial",
-        "capabilities": 16
+        "capabilities": 18
       },
       "music": {
         "state": "partial",
@@ -304,6 +304,64 @@
         }
       },
       "contract_digest": "sha256:9cb9cc93d1fba2405fe1d30e1b8c8ea76f8f3e9b6775697bf2b34540a1e366c9"
+    },
+    {
+      "key": "audio.triggered-take",
+      "domain": "audio",
+      "summary": "Select a bounded audio take with pre-roll and completion after uninterrupted quiet.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "arm on the capture owner with a frame budget and available pre-roll",
+        "prepare": "caller prepares rolling audio storage and its onset detector",
+        "process": "observe each input frame and return a completed take extent",
+        "reset": "cancel on the capture owner",
+        "release": "caller owns all audio storage and publication"
+      },
+      "state_model": "Fixed counters for one armed take. No audio ownership or allocation.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "invariant",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Per-frame onset and quiet decisions and explicit pre-roll, quiet and take limits.",
+      "output_domain": "Optional completed extent ending at the current input frame with a reason.",
+      "units": [
+        "frames"
+      ],
+      "latency": "configured quiet run or take frame limit",
+      "tail": "none",
+      "scheduling": "Once per input frame on the capture owner.",
+      "bindings": [
+        {
+          "role": "process",
+          "kind": "cpp_function",
+          "include": "pulp/audio/triggered_take.hpp",
+          "qualified_name": "pulp::audio::TriggeredTake::process_frame",
+          "target": "Pulp::audio",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:d3e90465a9cc3a411698c531fc5c24eac8ef3eb79e22ae8364f923ea85653da8"
     },
     {
       "key": "audio.unison-voice-stack",
@@ -1110,6 +1168,65 @@
       "contract_digest": "sha256:f644902c6194883b17263fc5a4c51548b7c917a9ecde8cbb880f6667e401174c"
     },
     {
+      "key": "midi.midi1-parameter-write",
+      "domain": "midi",
+      "summary": "Encode an exact MIDI 1.0 RPN or NRPN value as ordered Control Change bytes.",
+      "rt_class": "any",
+      "lifecycle": {
+        "construction": "validate channel, parameter number and exact-width integer value",
+        "prepare": "none",
+        "process": "return three or four ordered Control Change messages",
+        "reset": "none",
+        "release": "value owns fixed-capacity storage"
+      },
+      "state_model": "Stateless fixed-capacity encoding. Sequence leaves the parameter selected.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "MIDI 1.0 channel 0 to 15, RPN or NRPN address, and exact 7-bit or 14-bit value.",
+      "output_domain": "Three or four complete MIDI Control Change packets, or no sequence for invalid input.",
+      "units": [
+        "MIDI channel",
+        "MIDI data bytes"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "Synchronous bounded encoding. The caller owns transport timing.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/parameter_write.hpp",
+          "qualified_name": "pulp::midi::MidiParameterWrite::encode",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:a9abed66cfc4744aec92fb5ccdfec8bfae57ab7189c6f0fa2df22c18e7c1eac0"
+    },
+    {
       "key": "midi.monophonic-note-selection",
       "domain": "midi",
       "summary": "Low, high, or last-note monophonic selection with legato and glide state.",
@@ -1597,6 +1714,65 @@
         }
       },
       "contract_digest": "sha256:89f7d7a900d4309ade1f391c1c79d7c793dced2cf57239f077dfadaf15a1fb0c"
+    },
+    {
+      "key": "midi.sysex-dump-inspection",
+      "domain": "midi",
+      "summary": "Validate raw SysEx dump bytes and visit complete frames with source offsets.",
+      "rt_class": "offline",
+      "lifecycle": {
+        "construction": "parse caller-owned bytes under explicit file, frame and count limits",
+        "prepare": "none",
+        "process": "visit validated frames in file order",
+        "reset": "none",
+        "release": "caller retains source storage while the view or its frame spans are in use"
+      },
+      "state_model": "Borrowed immutable source bytes with validated frame count; no allocation.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Strict binary SysEx dump bytes and explicit resource limits.",
+      "output_domain": "Validated borrowed frame spans or a typed failure with an absolute offset.",
+      "units": [
+        "bytes",
+        "frames"
+      ],
+      "latency": "not applicable",
+      "tail": "none",
+      "scheduling": "Synchronous offline validation and traversal.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/sysex_dump.hpp",
+          "qualified_name": "pulp::midi::SysexDumpView::parse",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:f7ee0e64d55b02f29704e78421462b242e4fa96235df3415cd597b2566840d03"
     },
     {
       "key": "music.chord-recognition",
@@ -8735,10 +8911,10 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 115,
+    "total": 118,
     "by_domain": {
-      "audio": 9,
-      "midi": 16,
+      "audio": 10,
+      "midi": 18,
       "music": 7,
       "offline": 0,
       "sequence": 2,

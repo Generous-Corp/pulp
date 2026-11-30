@@ -2,7 +2,7 @@
   "schema": "pulp.gpu-handoff-provenance-receipt.v1",
   "generator": "tools/scripts/gpu_handoff_provenance.py",
   "handoff_path": "docs/status/gpu-vellum-handoff.yaml",
-  "source_commit": "3902e6108a8f8559a80f2463b926556b1ae6a52b",
+  "source_commit": "c2fb9a523904435710f03f35722395d2fe93473b",
   "source_repository": "Generous-Corp/pulp",
   "canonical_path_count": 93,
   "canonical_paths": [
@@ -22,11 +22,11 @@
     ".agents/skills/web-plugins/SKILL.md",
     ".github/vellum-ownership.json",
     ".github/workflows/release-cli.yml",
+    "core/editor_bridge/src/editor_bridge.cpp",
     "core/render/include/pulp/render/headless_surface.hpp",
     "core/render/include/pulp/render/skia_surface.hpp",
     "core/render/src/skia_surface.cpp",
     "core/view/platform/mac/window_host_mac.mm",
-    "core/view/src/editor_bridge.cpp",
     "core/view/src/view.cpp",
     "core/view/src/widget_bridge.cpp",
     "core/view/src/widget_bridge/bridge_dispatch.cpp",
@@ -100,6 +100,6 @@
     "tools/scripts/test_release_artifact_contents.py",
     "tools/scripts/verify_gpu_probe_acceptance.py"
   ],
-  "canonical_path_sha256": "bc8e34815631274bd26dcfc7f62ff7c8344a3a4158c9b058e4096288a971aabd",
-  "handoff_sha256": "4c5a732a3e16f120485f06ddcbb00247119747d8ffe7edfed36ec4c5686bf892"
+  "canonical_path_sha256": "fa17585305accadfc9898606bde5963d729063f2d6f5bfd551062e0dcf4ca2be",
+  "handoff_sha256": "64c3abd2e950220af9561bca4a88eef2fe195d71e99bd0c9b271db491efce493"
 }

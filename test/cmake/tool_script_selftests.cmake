@@ -80,6 +80,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-named-failures-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_named_failures.py")
     set_tests_properties(gates-named-failures-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME gates-preflight-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_preflight.py")
+    set_tests_properties(gates-preflight-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME gates-gate-host-python-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_gate_host_python.py")
+    set_tests_properties(gates-gate-host-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME deps-audit-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit.py")
     set_tests_properties(deps-audit-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
@@ -95,6 +101,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME pulp-lock-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_pulp_lock.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
     set_tests_properties(pulp-lock-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # pulp_lock_update.py: release resolution, digest verification, and the
+    # all-or-nothing rewrite of pulp.lock and the files that mirror it.
+    add_test(NAME pulp-lock-update-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_pulp_lock_update.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
+    set_tests_properties(pulp-lock-update-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # vellum-pin-bump.yml structure (secrets only after the download) and the
+    # one-open-bump-PR decision in vellum_pin_bump_pr.py.
+    add_test(NAME vellum-pin-bump-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_vellum_pin_bump.py")
+    set_tests_properties(vellum-pin-bump-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     # bundle_vellum_sdk.py: lock-pinned darwin-arm64 archive verification,
     # safe extraction, staging refusal, and NOTICE merge idempotence.
     add_test(NAME vellum-sdk-bundle-selftest COMMAND ${Python3_EXECUTABLE}
