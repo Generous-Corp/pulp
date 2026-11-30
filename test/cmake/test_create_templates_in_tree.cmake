@@ -355,6 +355,13 @@ file(WRITE "${FIXTURE_DIR}/out/build.log" "${_out}${_err}")
 if(NOT EXISTS "${_probe}")
     _fail("the CLAP host probe did not build (see ${FIXTURE_DIR}/out/build.log)")
 endif()
+# A plug-in offers no clap.gui while CI, PULP_HEADLESS, PULP_TEST_MODE or
+# PULP_DISABLE_PLUGIN_EDITOR is set (editor_environment.hpp), so on a runner,
+# where CI=true, every editor check would fail and the editorless check could
+# not. The probe runs with them cleared; it gives an editor no parent window,
+# so nothing shows on screen.
+set(_probe_run "${CMAKE_COMMAND}" -E env --unset=CI --unset=PULP_HEADLESS
+    --unset=PULP_TEST_MODE --unset=PULP_DISABLE_PLUGIN_EDITOR "${_probe}")
 foreach(_line IN LISTS _lines)
     if(_line MATCHES "^floor=(.*)$")
         set(_floor_target "${CMAKE_MATCH_1}")
@@ -531,7 +538,7 @@ foreach(_variant IN LISTS _selected)
 
     # Host load, and the editor through the Vellum route.
     if(_editor STREQUAL "unsupported")
-        execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-editor.png"
+        execute_process(COMMAND ${_probe_run} "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-editor.png"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
         if(_rc EQUAL 0)
             _fail("${_name}: an editor whose script calls an unsupported API opened:\n${_out}")
@@ -543,7 +550,7 @@ foreach(_variant IN LISTS _selected)
         string(APPEND _row ", dlopen ok, editor refused, naming 'createHologram'")
     elseif(_editor STREQUAL "yes" OR _editor STREQUAL "blank")
         set(_png "${FIXTURE_DIR}/out/${_name}-editor.png")
-        execute_process(COMMAND "${_probe}" "${_clap}" --editor "${_png}"
+        execute_process(COMMAND ${_probe_run} "${_clap}" --editor "${_png}"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
         if(NOT _rc EQUAL 0)
             _fail("${_name}: the CLAP host probe failed:\n${_out}${_err}")
@@ -573,7 +580,7 @@ foreach(_variant IN LISTS _selected)
         if(_controls OR _drag)
             # The element tree, and the controls the template must show.
             set(_tree_file "${FIXTURE_DIR}/out/${_name}-tree.json")
-            execute_process(COMMAND "${_probe}" "${_clap}" --editor "${_png}" --tree "${_tree_file}"
+            execute_process(COMMAND ${_probe_run} "${_clap}" --editor "${_png}" --tree "${_tree_file}"
                 RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
             if(NOT _rc EQUAL 0)
                 _fail("${_name}: the editor gave no element tree:\n${_out}${_err}")
@@ -616,7 +623,7 @@ foreach(_variant IN LISTS _selected)
                 math(EXPR _ty "${_cy} - 60")
             endif()
             set(_after_file "${FIXTURE_DIR}/out/${_name}-tree-after-drag.json")
-            execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-after-drag.png"
+            execute_process(COMMAND ${_probe_run} "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-after-drag.png"
                     --drag ${_cx} ${_cy} ${_cx} ${_ty} --param "${_param}" --tree "${_after_file}"
                 RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
             if(NOT _rc EQUAL 0)
@@ -639,12 +646,12 @@ foreach(_variant IN LISTS _selected)
             string(APPEND _row ", drag ${_control}: ${_param} ${_param_before} -> ${_param_after}")
         endif()
     else()
-        execute_process(COMMAND "${_probe}" "${_clap}"
+        execute_process(COMMAND ${_probe_run} "${_clap}"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
         if(NOT _rc EQUAL 0)
             _fail("${_name}: the CLAP host probe failed:\n${_out}${_err}")
         endif()
-        execute_process(COMMAND "${_probe}" "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-none.png"
+        execute_process(COMMAND ${_probe_run} "${_clap}" --editor "${FIXTURE_DIR}/out/${_name}-none.png"
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
         if(_rc EQUAL 0)
             _fail("${_name}: a plug-in built without an editor opened one:\n${_out}")
