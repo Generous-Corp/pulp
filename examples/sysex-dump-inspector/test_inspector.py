@@ -15,6 +15,7 @@ USAGE = (
     "usage: pulp-sysex-inspect <dump.syx>\n"
     "       pulp-sysex-inspect --compare <left.syx> <right.syx>\n"
     "       pulp-sysex-inspect --extract <dump.syx> <frame> <output.syx>\n"
+    "       pulp-sysex-inspect --capture <input-id> <output.syx> [timeout-ms]\n"
 )
 PUBLISH_ERROR = "could not publish the extracted frame without replacing the destination\n"
 FILESYSTEM_ERROR = "extraction requires a supported local destination filesystem\n"
@@ -86,6 +87,17 @@ def check(binary, directory):
     expect(run(binary, directory), 1, error="input must be a readable regular file\n")
     expect(run(binary), 2, error=USAGE)
     expect(run(binary, "--compare"), 2, error=USAGE)
+    for operands in ((), ("input",), ("input", "capture.syx", "1", "extra")):
+        expect(run(binary, "--capture", *operands), 2, error=USAGE)
+    capture_destination = directory / "capture.syx"
+    for timeout in ("0", "3600001", "-1", "1x", "1 ", "9" * 40):
+        expect(
+            run(binary, "--capture", "missing-input", capture_destination, timeout),
+            2,
+            error="capture timeout must be 1..3600000 milliseconds\n",
+        )
+        if capture_destination.exists():
+            raise AssertionError("invalid capture timeout created output")
     for flag in ("--compare", "--extract"):
         (directory / flag).write_bytes(bytes.fromhex("f0 41 f7"))
         expect(run(binary, f"./{flag}", cwd=directory), 0, HEADER + "1\t0\t3\t1\t41\n")
