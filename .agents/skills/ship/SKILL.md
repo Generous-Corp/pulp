@@ -2290,7 +2290,13 @@ An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) is different:
 `check_vellum_sdk_staging.py sdk-staging --lock pulp.lock`, which refuses such
 an SDK unless that record says `pinned-release`, `verified: true`, with
 `pulp.lock`'s tag and archive digest. A developer's local Vellum is recorded
-`local` and can never ship. `bundle_vellum_sdk.py` leaves a verified pinned
+`local` and can never ship. The record rests on a manifest staged beside the
+Vellum, so the gate also takes `--archive` (the pinned archive the release
+already downloaded), re-hashes it against the lock, extracts it and compares
+the bundled tree with it: paths, contents, symlink targets and file modes.
+Without `--archive` it refuses. `bundle_vellum_sdk.py` and configure treat a
+staging that has a digest marker but no `pulp-sdk-manifest.txt` (staged before
+the manifest existed) as not staged and stage it again. `bundle_vellum_sdk.py` leaves a verified pinned
 installed Vellum in place and only adds `share/pulp/integrations` and the merged
 `NOTICE.md`; never "fix" a refusal there by deleting the installed SDK
 directory, which throws away the install-time verification. Rebuild against the

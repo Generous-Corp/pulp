@@ -7,14 +7,28 @@ the Vellum it was built against, and its ``pulp-vellum-provenance.json`` must
 say that Vellum is ``pulp.lock``'s pinned release, verified file by file when
 it was installed. Anything else (a local Vellum, another release, a missing
 or malformed record) is refused, so a developer's Vellum can never ship.
+
+The record is the install's own claim, checked against a manifest staged
+beside the Vellum it copied. The gate does not take that manifest's word: it
+also needs ``--archive``, pulp.lock's pinned archive, re-hashes it against the
+lock, extracts it the way staging does, and compares the bundled tree with it:
+the same paths, file contents, symlink targets and file modes, nothing added.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
-from pathlib import Path
+import stat
+import sys
+import tempfile
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bundle_vellum_sdk  # noqa: E402
 
 
 # Locations find_package(Vellum CONFIG PATHS <sdk>) searches under a prefix.
@@ -67,6 +81,76 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     return errors
 
 
+def _tree(root: Path) -> dict[str, tuple[str, str, int]]:
+    """Every file and symlink under <root>: (kind, sha256 or link target, mode)."""
+    entries: dict[str, tuple[str, str, int]] = {}
+    for here, dirs, files in os.walk(root, followlinks=False):
+        base = Path(here)
+        for name in [*dirs, *files]:
+            path = base / name
+            relative = path.relative_to(root).as_posix()
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                entries[relative] = ("link", os.readlink(path), 0)
+            elif stat.S_ISREG(info.st_mode):
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                entries[relative] = ("file", digest, stat.S_IMODE(info.st_mode))
+            elif not stat.S_ISDIR(info.st_mode):
+                entries[relative] = ("other", "", stat.S_IMODE(info.st_mode))
+        dirs[:] = [d for d in dirs if not (base / d).is_symlink()]
+    return entries
+
+
+def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[str]:
+    """How the bundled Vellum differs from pulp.lock's pinned archive, or nothing."""
+    vellum = json.loads(lock.read_text(encoding="utf-8"))["vellum"]
+    tag, digest = vellum["tag"], vellum["sdk_digest"]
+    if archive is None:
+        return [f"--archive is required: the bundled Vellum is compared with pulp.lock's "
+                f"pinned {tag} archive, not with the manifest staged beside it"]
+    if not archive.is_file():
+        return [f"--archive {archive} does not exist"]
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if actual != digest:
+        return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
+    root = prefix / "share/pulp/vellum-sdk" / tag.removeprefix("v")
+    record_path = root / "pulp-vellum-provenance.json"
+    try:
+        bundled = json.loads(record_path.read_text(encoding="utf-8")).get("bundled", "sdk/")
+    except (OSError, json.JSONDecodeError):
+        bundled = "sdk/"
+    parts = PurePosixPath(str(bundled)).parts
+    if not parts or any(part in ("..", "/") for part in parts):
+        return [f"{record_path.name} names an unusable bundled tree {bundled!r}"]
+    installed = root.joinpath(*parts)
+    if not installed.is_dir():
+        return [f"the bundled Vellum tree {installed} is missing"]
+    with tempfile.TemporaryDirectory(prefix="pulp-vellum-gate-") as raw:
+        bundle_vellum_sdk._safe_extract(archive, Path(raw))
+        expected_root = Path(raw).joinpath(*parts)
+        if not expected_root.is_dir():
+            return [f"pulp.lock's {tag} archive has no {bundled} tree"]
+        expected = _tree(expected_root)
+    present = _tree(installed)
+    errors = []
+    label = f"share/pulp/vellum-sdk/{root.name}/{PurePosixPath(*parts)}"
+    for relative in sorted(expected.keys() - present.keys()):
+        errors.append(f"{label}/{relative} is missing from the bundled Vellum")
+    for relative in sorted(present.keys() - expected.keys()):
+        errors.append(f"{label}/{relative} is not part of pulp.lock's {tag} archive")
+    for relative in sorted(expected.keys() & present.keys()):
+        want, have = expected[relative], present[relative]
+        if want[0] != have[0]:
+            errors.append(f"{label}/{relative} is a {have[0]}, not the archive's {want[0]}")
+        elif want[1] != have[1]:
+            what = "links elsewhere than" if want[0] == "link" else "differs from"
+            errors.append(f"{label}/{relative} {what} pulp.lock's {tag} archive")
+        elif want[2] != have[2]:
+            errors.append(f"{label}/{relative} has mode {have[2]:04o}, not the archive's "
+                          f"{want[2]:04o}")
+    return errors
+
+
 def check(prefix: Path) -> list[str]:
     errors: list[str] = []
     if not (prefix / "include/pulp/vellum/editor.hpp").is_file():
@@ -100,10 +184,14 @@ def main() -> int:
     parser.add_argument("--lock", type=Path,
                         help="pulp.lock: also require a Vellum-mode SDK's bundled Vellum to be "
                              "its verified pinned release")
+    parser.add_argument("--archive", type=Path,
+                        help="pulp.lock's pinned Vellum archive; with --lock, required for a "
+                             "Vellum-mode SDK, whose bundled Vellum must match it file by file")
     args = parser.parse_args()
     errors = check(args.prefix)
     if args.lock is not None and ui_from_vellum(args.prefix):
         errors += provenance_errors(args.prefix, args.lock)
+        errors += bundled_tree_errors(args.prefix, args.lock, args.archive)
     if errors:
         for error in errors:
             print(f"vellum-sdk-staging: ERROR: {error}")

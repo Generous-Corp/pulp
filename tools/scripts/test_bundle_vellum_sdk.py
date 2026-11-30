@@ -339,6 +339,23 @@ class BundleVellumSdkTests(unittest.TestCase):
             bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
                           archive=self.archive, archive_dir=None, integrations=self.integration)
 
+    def test_a_staging_without_a_manifest_is_staged_again(self):
+        prefix = self.root / "prefix"
+        staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                               archive=self.archive, archive_dir=None, integrations=self.integration)
+        # What a host staged before the manifest existed: the digest marker,
+        # the SDK and the integrations, but no manifest.
+        (staged / bundle.MANIFEST_NAME).unlink()
+        (staged / "sdk" / "stale.txt").write_text("from the old staging\n", encoding="utf-8")
+        tag, digest, _ = bundle._lock(self.lock)
+        self.assertIsNone(bundle.staged_digest(prefix, tag))
+        restaged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                                 archive=self.archive, archive_dir=None, integrations=self.integration)
+        self.assertTrue((restaged / bundle.MANIFEST_NAME).is_file())
+        self.assertFalse((restaged / "sdk" / "stale.txt").exists())
+        self.assertEqual(bundle.staged_digest(prefix, tag), digest)
+        self.assertEqual((prefix / "NOTICE.md").read_text(encoding="utf-8").count("## Vellum SDK"), 1)
+
     def test_notice_merge_is_idempotent(self):
         prefix = self.root / "prefix"
         prefix.mkdir()

@@ -274,6 +274,19 @@ class VellumResolveTests(ResolveCase):
         self.assertEqual(second.calls, [])
 
     @needs_darwin_arm64
+    def test_a_staging_without_a_manifest_is_staged_again(self) -> None:
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        # What a host staged before the manifest existed.
+        (staged / "pulp-sdk-manifest.txt").unlink()
+        (staged / "sdk" / "stale.txt").write_text("from the old staging\n", encoding="utf-8")
+        again = self.configure("-DPULP_UI=vellum")
+        self.assertConfigured(again)
+        self.assertIn(f"vellum={PINNED}", again.fixture_line())
+        self.assertTrue((staged / "pulp-sdk-manifest.txt").is_file())
+        self.assertFalse((staged / "sdk" / "stale.txt").exists())
+
+    @needs_darwin_arm64
     def test_option_alone_requests_vellum(self) -> None:
         result = self.configure("-DPULP_ENABLE_PULP_VELLUM=ON")
         self.assertConfigured(result)

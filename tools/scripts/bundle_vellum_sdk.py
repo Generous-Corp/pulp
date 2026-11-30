@@ -203,6 +203,10 @@ def staged_digest(prefix: Path, tag: str) -> str | None:
     marker = staged_sdk_root(prefix, tag) / "pulp-sdk-digest.txt"
     if (prefix / "share" / "pulp" / PUBLISH_PENDING).exists() or not marker.is_file():
         return None
+    # A staging from before the manifest existed cannot be re-checked by an
+    # install, so it does not count; _publish stages it again.
+    if not (staged_sdk_root(prefix, tag) / MANIFEST_NAME).is_file():
+        return None
     return marker.read_text(encoding="utf-8").strip() or None
 
 
@@ -277,11 +281,18 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
         digest_marker = sdk_root / "pulp-sdk-digest.txt"
         with tempfile.TemporaryDirectory(prefix=f".{sdk_root.name}-", dir=sdk_root.parent) as staging:
             staging_root = Path(staging)
-            if pending.exists() and not digest_marker.exists():
+            interrupted = pending.exists() and not digest_marker.exists()
+            # A completed staging from before the manifest existed: its digest
+            # marker proves this script published it, but no install can
+            # re-check a copy of it, so it is replaced like an interrupted one.
+            unmanifested = (not pending.exists() and digest_marker.is_file()
+                            and not (sdk_root / MANIFEST_NAME).is_file())
+            if interrupted or unmanifested:
                 for leftover, name in ((sdk_root, "stale-sdk"), (integration_dest, "stale-integrations")):
                     if leftover.exists() or leftover.is_symlink():
                         leftover.rename(staging_root / name)
-                pending.unlink()
+                if pending.exists():
+                    pending.unlink()
             if sdk_root.exists():
                 raise FileExistsError(f"refusing to overwrite staged Vellum SDK: {sdk_root}")
             if integration_dest.exists():
