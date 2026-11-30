@@ -109,10 +109,6 @@ set(PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS
     "pulp/format/standalone_settings.hpp|the Pulp-view Standalone settings"
     "pulp/format/view_bridge.hpp|ViewBridge, which format-view does not build in this mode"
     "pulp/format/vst3_plug_view.hpp|the VST3 ViewBridge plug view"
-    "pulp/inspect/inspector_overlay.hpp|the inspector overlay (pulp-inspect, unbuilt)"
-    "pulp/inspect/inspector_window.hpp|the inspector window (pulp-inspect, unbuilt)"
-    "pulp/inspect/motion_inspector.hpp|the motion inspector (pulp-inspect, unbuilt)"
-    "pulp/inspect/motion_scrubber.hpp|the motion scrubber (pulp-inspect, unbuilt)"
     "pulp/render/headless_surface.hpp|the 2D renderer's headless surface, which Vellum serves"
     "pulp/render/renderer3d.hpp|the 3D renderer over the 2D renderer's headless surface"
     "pulp/render/skia_surface.hpp|the 2D renderer, which Vellum serves"
@@ -128,6 +124,10 @@ set(PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS
 # requires the headers it finds with unresolved Pulp includes to equal this
 # list, so the list only shrinks.
 set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
+    "pulp/inspect/inspector_overlay.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/inspect/inspector_window.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view and render headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/inspect/motion_inspector.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/inspect/motion_scrubber.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
     "pulp/view/editor_bridge.hpp|row 11 (b)|libpulp-editor-bridge.a's header, which includes editor_bridge_attach.hpp only under PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS, which only Pulp's own pulp::view-tooling sets"
 )
 

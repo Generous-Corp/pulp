@@ -257,6 +257,19 @@ if(PULP_SDK_UI_FROM_VELLUM)
     # The headers of the parts that are not ported, which could only fail to
     # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).
     pulp_vellum_in_tree_drop_installed_headers()
+    # pulp-inspect-runtime-eval compiles core/view's script inspector bridge in
+    # this mode from inspect's rewritten copy, which includes Vellum's headers;
+    # its consumers need that header, at its usual include path.
+    if(TARGET pulp-inspect-runtime-eval)
+        get_property(_pulp_inspect_kept_bridge GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER)
+        if(NOT _pulp_inspect_kept_bridge)
+            message(FATAL_ERROR "PULP_UI_FROM_VELLUM_IN_TREE: pulp-inspect-runtime-eval is "
+                "exported, but inspect/CMakeLists.txt published no PULP_INSPECT_KEPT_BRIDGE_HEADER")
+        endif()
+        install(FILES "${_pulp_inspect_kept_bridge}"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/view")
+        unset(_pulp_inspect_kept_bridge)
+    endif()
     unset(_pulp_vellum_installed)
     unset(_pulp_vellum_scripts)
     unset(_pulp_vellum_sdk_dir)

@@ -212,6 +212,22 @@ if(_vellum_mode)
         endif()
         math(EXPR _dropped_count "${_dropped_count} + 1")
     endforeach()
+    # pulp-inspect-runtime-eval's consumers get inspect's rewritten copy of the
+    # script inspector bridge, which names Vellum's headers and none of Pulp's
+    # view headers.
+    if(EXISTS "${_prefix}/lib/libpulp-inspect-runtime-eval.a")
+        set(_bridge "${_prefix}/include/pulp/view/script_inspector_bridge.hpp")
+        if(NOT EXISTS "${_bridge}")
+            message(FATAL_ERROR "the Vellum-mode SDK ships pulp-inspect-runtime-eval but not pulp/view/script_inspector_bridge.hpp")
+        endif()
+        file(STRINGS "${_bridge}" _bridge_vellum REGEX "#[ \t]*include[ \t]*<vellum/")
+        file(STRINGS "${_bridge}" _bridge_pulp_view REGEX "#[ \t]*include[ \t]*<pulp/view/")
+        if(NOT _bridge_vellum OR _bridge_pulp_view)
+            message(FATAL_ERROR "the installed script_inspector_bridge.hpp is not the Vellum copy:\n"
+                "  vellum includes: ${_bridge_vellum}\n  pulp/view includes: ${_bridge_pulp_view}")
+        endif()
+        message(STATUS "vellum-mode SDK: ships the Vellum copy of pulp/view/script_inspector_bridge.hpp")
+    endif()
     list(LENGTH _orphans _orphan_count)
     message(STATUS "vellum-mode SDK: ${_resolved} Pulp includes resolve; ${_dropped_count} unported headers not installed; ${_orphan_count} kept with unresolved includes, all listed")
 endif()
@@ -338,5 +354,28 @@ if(_vellum_mode)
         message(FATAL_ERROR "a plug-in without Vellum was refused, but not for the missing Vellum:\n${_text}")
     endif()
     message(STATUS "vellum-mode SDK: without Vellum, NO_EDITOR configures and the default editor names Vellum ${_vellum_version}")
+
+    # Every kept header compiles for a consumer of the installed SDK.
+    set(_kept "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS)
+        string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+        list(APPEND _kept "${_name}")
+    endforeach()
+    list(JOIN _kept "," _kept_arg)
+    execute_process(COMMAND ${_clean_env} "${CMAKE_COMMAND}" ${_generator}
+            -S "${PULP_SOURCE_DIR}/tools/validation/sdk-smoke/vellum-mode-headers"
+            -B "${FIXTURE_DIR}/kept-headers" -DCMAKE_BUILD_TYPE=Release
+            -DPulp_DIR=${_prefix}/lib/cmake/Pulp "-DKEPT_HEADERS=${_kept_arg}" ${_isolation}
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "the kept-header consumer did not configure:\n${_out}${_err}")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/kept-headers" -j ${_jobs}
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "a header the Vellum-mode SDK keeps does not compile for a consumer:\n${_out}${_err}")
+    endif()
+    list(LENGTH _kept _kept_count)
+    message(STATUS "vellum-mode SDK: all ${_kept_count} kept headers compile for a consumer")
 endif()
 message(STATUS "vellum-installed-sdk-smoke: ok")

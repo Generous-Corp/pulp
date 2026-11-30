@@ -409,6 +409,39 @@ install(DIRECTORY "${_extra_public_root}/pulp/"
             "variable-based public-header install escaped")
     temporary.cleanup()
 
+    def add_kept_bridge_install(root: Path) -> None:
+        rules = root / checker.INSTALL_RULES
+        rules.write_text(rules.read_text(encoding="utf-8") + (
+            '\ninstall(FILES "${_pulp_inspect_kept_bridge}"\n'
+            '  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/view")\n'), encoding="utf-8")
+
+    temporary, root, errors = mutated(add_kept_bridge_install)
+    require(not any("unsupported independent public-header install authority" in item
+                for item in errors), "the kept bridge header install was refused")
+    temporary.cleanup()
+
+    def redirect_kept_bridge_install(root: Path) -> None:
+        rules = root / checker.INSTALL_RULES
+        rules.write_text(rules.read_text(encoding="utf-8") + (
+            '\ninstall(FILES "${_pulp_inspect_kept_bridge}"\n'
+            '  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/format")\n'), encoding="utf-8")
+
+    temporary, root, errors = mutated(redirect_kept_bridge_install)
+    require(any("unsupported independent public-header install authority" in item
+                for item in errors), "the kept bridge header installed elsewhere escaped")
+    temporary.cleanup()
+
+    def add_other_variable_file_install(root: Path) -> None:
+        rules = root / checker.INSTALL_RULES
+        rules.write_text(rules.read_text(encoding="utf-8") + (
+            '\ninstall(FILES "${_some_other_header}"\n'
+            '  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/view")\n'), encoding="utf-8")
+
+    temporary, root, errors = mutated(add_other_variable_file_install)
+    require(any("unsupported independent public-header install authority" in item
+                for item in errors), "another variable header install escaped")
+    temporary.cleanup()
+
     def add_local_include(root: Path) -> None:
         rules = root / checker.INSTALL_RULES
         rules.write_text(rules.read_text() + "\ninclude(extra-public.cmake)\n")

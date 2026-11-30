@@ -55,7 +55,7 @@ endforeach()
 set(_not_in_mode
     "cmake-view-audio-sdk-consumer|permanent|registers only when Pulp's own pulp-view-audio is built, which the mode serves from Vellum. The mode SDK's Pulp::vellum-audio link is covered by the installed-SDK smoke, but nothing in the mode covers this test's subject, a design-imported meter after register_audio_widgets"
     "cmake-gpu-audio-sdk-consumer|the GPU owner-walk fix (vellum-move/plans/2026-11-30-gpunam-vellum-editor-port.md)|a GPU-audio plug-in with the default Vellum editor links two GPU device layers, which the owner walk refuses"
-    "cmake-control-sdk-consumer|row 2b follow-up (pulp#13146)|requires Pulp::inspect-ui-runtime, which the mode does not build yet, and then the control broker daemon test binary, which only a tests-on build produces. The installed-SDK smoke checks the exported control composition instead|pulp-inspect-ui-runtime"
+    "cmake-control-sdk-consumer|row 7 (tests-on in the mode)|reads the control broker daemon test binary, which only a tests-on build produces. The installed-SDK smoke checks the exported control composition instead"
     "cmake-g2-processor-restore-sdk-consumer|row 7 (tests-on in the mode)|its consumer test reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
     "cmake-graph-patch-sdk-consumer|row 7 (tests-on in the mode)|its parity step reads fixtures that only a tests-on build produces (it fails the same way against a default-mode tests-off build)"
     "cmake-g9-isolated-clap-sdk-consumer|row 7 (tests-on in the mode)|needs pulp-isolated-clap-fixture.clap, which only a tests-on build produces")

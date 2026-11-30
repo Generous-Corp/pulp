@@ -75,6 +75,7 @@ on:
       - 'test/cmake/test_vellum_installed_sdk_consumers.cmake'
       - 'tools/validation/sdk-smoke/vellum-installed/**'
       - 'tools/validation/sdk-smoke/vellum-mode-plugin/**'
+      - 'tools/validation/sdk-smoke/vellum-mode-headers/**'
       # PULP_UI_FROM_VELLUM_IN_TREE: its module, its scenario driver, and the
       # CMake files whose consumers the `real` scenario pins, so a change that
       # ports or adds a consumer runs the test that judges it.
@@ -363,6 +364,7 @@ jobs:
             -DPULP_ENABLE_PULP_VELLUM=ON \
             -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \
             -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON \
+            -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON \
             -DPULP_UI_FROM_VELLUM_IN_TREE=ON \
             -DVellum_DIR="$vellum_dir"
           tools/ci/governed-build.sh cmake --build build-vellum-mode
