@@ -704,22 +704,32 @@ control) that with no bundle the install command is printed with exit 2.
 With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
 renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
 names would make it load Vellum's shared libraries for no command). Four
-command paths need what the mode leaves out, and each says so and exits 2
-rather than failing to compile or linking around it:
+command paths need what the mode leaves out. Each handles it rather than
+failing to compile or linking around it; all but `pulp doctor gpu` say so and
+exit 2:
 - `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
-  `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
-  `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
-  `pulp::tool-gpu-health-probes` is not defined). The renderer recipes' refusal
-  names the Vellum issue that tracks their coverage. The compute and STFT
-  recipes live in `pulp::tool-gpu-compute-recipes`
-  (`tools/cli/gpu_probe/src/compute_recipes.cpp`), which links only the GPU
-  device layer and GPU audio, so they still run in the mode;
-  `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
-  files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
-  catalog either way.
+  `threejs.multi-pass.v1`) (`PULP_CLI_NATIVE_GPU_PROBES=0`, set when
+  `pulp::tool-gpu-probe-recipes` is not defined). Their refusal names the
+  Vellum issue that tracks their coverage. The compute and STFT recipes live in
+  `pulp::tool-gpu-compute-recipes` (`tools/cli/gpu_probe/src/compute_recipes.cpp`),
+  which links only the GPU device layer and GPU audio, so they still run in the
+  mode; `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both
+  recipe files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists
+  the catalog either way.
+- `pulp doctor gpu` (`PULP_CLI_GPU_HEALTH_PROBES=0`) is not refused: the
+  compute probe and the check itself live in `pulp::tool-gpu-health-compute`
+  (`gpu_health/src/health_check.cpp`, device layer only), so the mode runs
+  `run_compute_health_check()` and forwards rendering health to
+  `vellum diagnose-gpu` with `forward_to_vellum(..., stdout_to_stderr)` under
+  `--json`. Keep the renderer probes required there: `validate()` passes a
+  result only on render, readback and content proof, so a compute-only `pass`
+  is invalid; the exit status instead combines `compute_probe_verdict()` with
+  Vellum's, so a Vellum failure or an unavailable Vellum probe never reads as
+  healthy;
+  `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off.
 - `pulp design`, which treats design import as off in the mode.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
-  failed check.
+  failed check and names `vellum screenshot --bundle B --output P.png`.
 
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`

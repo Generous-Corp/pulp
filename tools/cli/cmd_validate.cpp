@@ -678,8 +678,11 @@ int cmd_validate(const std::vector<std::string>& args) {
     // ── Screenshot capture (--screenshot) ───────────────────────────────────
 #if !PULP_CLI_VIEW_CAPTURE
     if (screenshot) {
-        std::cerr << "--screenshot is unavailable in this SDK, which serves its UI from "
-                     "Vellum; capture an editor with its own host instead\n";
+        std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
+                     "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
+                     "--output P.png\n"
+                     "  Capturing a built plug-in's editor is tracked in "
+                     "https://github.com/Generous-Corp/vellum/issues/894\n";
         failed++;
     }
 #else

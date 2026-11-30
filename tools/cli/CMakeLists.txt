@@ -260,8 +260,14 @@ if(NOT TARGET pulp::tool-gpu-compute-recipes)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_COMPUTE_GPU_PROBES=0)
 endif()
 if(NOT TARGET pulp::tool-gpu-health-probes)
-    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model)
+    # The mode keeps the compute probe and forwards rendering health to
+    # `vellum diagnose-gpu` (cmd_doctor_gpu.cpp).
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model
+        $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-compute>)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-health-compute)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_COMPUTE=0)
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)

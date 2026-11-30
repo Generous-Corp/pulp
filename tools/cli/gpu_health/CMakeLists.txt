@@ -10,8 +10,31 @@ target_include_directories(pulp-tool-gpu-health-model
     PRIVATE
         $<BUILD_INTERFACE:${choc_SOURCE_DIR}>)
 
-# The probes render through Pulp's 2D renderer, which the in-tree Vellum UI mode
-# serves from Vellum, so the mode leaves them out (the model library stays).
+# The compute probe and the check itself need only the GPU device layer, so
+# they build wherever the GPU is on, the in-tree Vellum UI mode included.
+if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+    add_library(pulp-tool-gpu-health-compute STATIC
+        src/health_check.cpp)
+    add_library(pulp::tool-gpu-health-compute ALIAS pulp-tool-gpu-health-compute)
+    target_compile_features(pulp-tool-gpu-health-compute PUBLIC cxx_std_20)
+    target_include_directories(pulp-tool-gpu-health-compute
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+    target_link_libraries(pulp-tool-gpu-health-compute
+        PUBLIC
+            pulp::tool-gpu-health-model
+        PRIVATE
+            pulp::gpu-device)
+    # pulp::gpu-device keeps PULP_HAS_DAWN private. Natively, Dawn arrives with
+    # the Skia slice (core/render/CMakeLists.txt), so it is present exactly when
+    # Skia is.
+    if(PULP_HAS_SKIA)
+        target_compile_definitions(pulp-tool-gpu-health-compute PRIVATE PULP_HAS_DAWN=1)
+    endif()
+endif()
+
+# The renderer probes render through Pulp's 2D renderer, which the in-tree
+# Vellum UI mode serves from Vellum, so the mode leaves them out.
 if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT ANDROID AND NOT IOS
         AND PROJECT_IS_TOP_LEVEL)
     add_library(pulp-tool-gpu-health-probes STATIC
@@ -23,7 +46,7 @@ if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT ANDROID AND NOT I
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
     target_link_libraries(pulp-tool-gpu-health-probes
         PUBLIC
-            pulp::tool-gpu-health-model
+            pulp::tool-gpu-health-compute
         PRIVATE
             pulp::render)
     if(PULP_ENABLE_SCENE3D)

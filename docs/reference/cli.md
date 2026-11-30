@@ -311,6 +311,12 @@ screenshot content floor. This flag is best for validation artifacts; use
 `pulp run --headless --screenshot <file>` when you need a one-shot standalone
 capture.
 
+In an SDK whose UI comes from Vellum, `--screenshot` is retired and counts as a
+failed check. The editor is a Vellum view, so capture its UI with
+`vellum screenshot --bundle B --output P.png`. Capturing a built plug-in's
+editor is tracked in
+[vellum#894](https://github.com/Generous-Corp/vellum/issues/894).
+
 Prints a summary with pass/fail/skip counts.
 
 ### run
@@ -577,6 +583,19 @@ Exit status is part of the result contract:
 | `0` | All required probes passed real-work checks, including render/readback/content, and at least one required probe reported authentic adapter identity. |
 | `1` | The requested work completed and a measured assertion failed. |
 | `2` | A requested stage was unavailable or its evidence could not be verified. |
+
+In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), Pulp's
+own check is the compute probe. The Renderer3D and Skia/Graphite probes are
+recorded as unavailable, so the JSON result's own verdict is `unavailable`
+(Pulp proves no rendering there), and rendering health is handed to
+`vellum diagnose-gpu`, found the way [`pulp ui`](#ui) finds the Vellum CLI.
+Under `--json` Vellum's output goes to standard error, so standard output stays
+one document. The exit status combines the compute probe's verdict with
+Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
+passes, `1` when either fails, and `2` otherwise. Until the Vellum SDK ships its GPU adapter probe
+([vellum#891](https://github.com/Generous-Corp/vellum/issues/891)),
+`vellum diagnose-gpu` reports the check unavailable, so the command exits `2`.
+`--no-render` runs neither.
 
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source

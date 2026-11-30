@@ -174,14 +174,102 @@ function(_vellum_in_tree_control_build build_dir ninja)
     endif()
 endfunction()
 
+# `pulp doctor gpu` in the mode runs Pulp's compute probe and hands rendering
+# health to `vellum diagnose-gpu`. A stub Vellum CLI stands in for each answer
+# diagnose-gpu can give, so the exit code and messages are checked whatever this
+# host's GPU is: the compute probe alone decides nothing, and a Vellum failure
+# is never reported as healthy.
+function(_vellum_in_tree_doctor_gpu cli scratch)
+    set(_stub "${scratch}/vellum-stub.sh")
+    file(WRITE "${_stub}" "#!/bin/sh\necho \"stub-vellum $*\" >> \"$VELLUM_STUB_LOG\"\necho STUB-STDOUT\nexit \"$VELLUM_STUB_EXIT\"\n")
+    file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    foreach(_case "4|2|vellum/issues/891" "5|1|" "1|1|")
+        string(REPLACE "|" ";" _f "${_case}")
+        list(GET _f 0 _vellum_exit)
+        list(GET _f 1 _floor)
+        list(GET _f 2 _needle)
+        file(REMOVE "${scratch}/vellum-stub.log")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+                VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=${_vellum_exit}
+                "${cli}" doctor gpu
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        _expect("${_out}" "gpu-compute-magnitude" "doctor gpu running Pulp's compute probe")
+        _reject("${_out}${_err}" "unavailable in this SDK|validation failed|gpu_compute_not_built"
+            "doctor gpu refused, invalid, or built without its compute probe in the mode")
+        file(READ "${scratch}/vellum-stub.log" _log)
+        _expect("${_log}" "stub-vellum diagnose-gpu" "doctor gpu forwarding rendering to vellum diagnose-gpu")
+        # Vellum's answer sets a floor: 4 (unavailable) can never read as 0,
+        # 5 or 1 (failed) never as better than 1.
+        if(_rc EQUAL 0 OR (_floor EQUAL 1 AND NOT _rc EQUAL 1))
+            message(FATAL_ERROR "real: doctor gpu exited ${_rc} when vellum diagnose-gpu exited ${_vellum_exit}:\n${_out}${_err}")
+        endif()
+        if(_needle)
+            _expect("${_err}" "${_needle}" "doctor gpu naming the Vellum issue for an unavailable probe")
+        endif()
+    endforeach()
+    # --json keeps standard output one document: Vellum's output goes to stderr.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+            VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
+            "${cli}" doctor gpu --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    _reject("${_out}" "STUB-STDOUT" "Vellum's output on doctor gpu --json's standard output")
+    _expect("${_err}" "STUB-STDOUT" "Vellum's output on standard error under --json")
+    string(JSON _verdict ERROR_VARIABLE _json_error GET "${_out}" verdict)
+    if(_json_error)
+        message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_json_error}\n${_out}")
+    endif()
+    # Positive control: with Vellum's check passing, a passing compute probe
+    # makes the command pass, so the floors above are not an always-2 command.
+    string(JSON _probes GET "${_out}" probes)
+    string(JSON _count LENGTH "${_out}" probes)
+    math(EXPR _last "${_count} - 1")
+    set(_compute "")
+    foreach(_i RANGE ${_last})
+        string(JSON _id GET "${_out}" probes ${_i} probe_id)
+        if(_id STREQUAL "gpu-compute-magnitude")
+            string(JSON _compute GET "${_out}" probes ${_i} verdict)
+        endif()
+    endforeach()
+    if(_compute STREQUAL "pass" AND NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: doctor gpu exited ${_rc} with a passing compute probe and a passing vellum diagnose-gpu:\n${_out}${_err}")
+    elseif(_compute STREQUAL "")
+        message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+    endif()
+    # --no-render acquires nothing and forwards nothing.
+    file(REMOVE "${scratch}/vellum-stub.log")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+            VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
+            "${cli}" doctor gpu --no-render
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(EXISTS "${scratch}/vellum-stub.log")
+        message(FATAL_ERROR "real: doctor gpu --no-render ran vellum diagnose-gpu")
+    endif()
+    message(STATUS "real: doctor gpu runs the compute probe and forwards rendering health to vellum diagnose-gpu")
+endfunction()
+
+# `pulp validate --screenshot` is retired in the mode and names where capture lives.
+function(_vellum_in_tree_validate_screenshot cli scratch)
+    set(_project "${scratch}/screenshot-project")
+    file(MAKE_DIRECTORY "${_project}/core" "${_project}/build")
+    file(WRITE "${_project}/CMakeLists.txt" "# a Pulp project root for pulp validate\n")
+    execute_process(COMMAND "${cli}" validate --screenshot WORKING_DIRECTORY "${_project}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: validate --screenshot succeeded in the mode:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "vellum screenshot --bundle B --output P\\.png" "the retire message naming vellum screenshot")
+    _expect("${_err}" "vellum/issues/894" "the retire message naming the tracking issue")
+endfunction()
+
 # The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
-# no Vellum library is among its load commands; the renderer probe recipes,
-# `pulp doctor gpu` and `pulp design` exit 2 and say they are unavailable (the
-# renderer recipes naming the Vellum issue that tracks them); the compute and
-# STFT recipes, which need only the GPU device layer, run and report a typed
-# result; and the recipe catalog still lists the recipes. A probe that names an
-# unknown recipe is the control: it must still be refused as unknown, so the
-# unavailable message is not a blanket one.
+# no Vellum library is among its load commands; the renderer probe recipes and
+# `pulp design` exit 2 and say they are unavailable (the renderer recipes naming
+# the Vellum issue that tracks them); the compute and STFT recipes, which need
+# only the GPU device layer, run and report a typed result; `pulp doctor gpu`
+# runs the compute probe and forwards rendering health to Vellum; and the recipe
+# catalog still lists the recipes. A probe that names an unknown recipe is the
+# control: it must still be refused as unknown, so the unavailable message is
+# not a blanket one.
 function(_vellum_in_tree_cli_build build_dir)
     execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
             "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli
@@ -212,7 +300,6 @@ function(_vellum_in_tree_cli_build build_dir)
     foreach(_case
             "gpu probe --recipe renderer3d.hardcoded-cube.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
             "gpu probe --recipe threejs.multi-pass.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
-            "doctor gpu|pulp doctor gpu: unavailable in this SDK"
             "design lint|pulp design is unavailable in this SDK build")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _args)
@@ -240,6 +327,8 @@ function(_vellum_in_tree_cli_build build_dir)
         _reject("${_out}" "gpu_compute_not_compiled|gpu_stft_not_compiled"
             "the ${_recipe} recipe built without its kernel")
     endforeach()
+    _vellum_in_tree_doctor_gpu("${_cli}" "${_scratch}")
+    _vellum_in_tree_validate_screenshot("${_cli}" "${_scratch}")
     execute_process(COMMAND "${_cli}" gpu probe --recipe no-such-recipe --artifacts "${_scratch}/gpu"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     _expect("${_out}${_err}" "unknown recipe 'no-such-recipe'" "an unknown recipe still refused as unknown")
