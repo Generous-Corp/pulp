@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -18,27 +19,34 @@ namespace {
 
 using namespace pulp::audio;
 
-constexpr std::size_t kInputFrames = 32;
-constexpr std::size_t kExpectedStart = 12;
-constexpr std::size_t kExpectedEnd = 28;
-constexpr std::size_t kExpectedFrames = kExpectedEnd - kExpectedStart;
+constexpr std::size_t kInputFrames = 40;
 constexpr double kSampleRate = 48000.0;
 constexpr TriggeredTakeConfig kConfig{
     .pre_roll_frames = 5,
     .quiet_frames = 4,
     .max_recorded_frames = 16,
 };
+constexpr auto kRequiredHistory = kConfig.pre_roll_frames + kConfig.max_recorded_frames;
+
+struct ExpectedTake {
+    std::size_t start;
+    std::size_t end;
+    TriggeredTakeEnd reason;
+};
+
+constexpr ExpectedTake kQuietStop{12, 28, TriggeredTakeEnd::kQuiet};
+constexpr ExpectedTake kFrameLimit{12, 33, TriggeredTakeEnd::kFrameLimit};
 
 using Source = std::array<std::array<float, kInputFrames>, 2>;
 
 class TakeCapture {
   public:
-    bool prepare() {
+    bool prepare(std::uint64_t history_frames) {
         return history_.prepare({
                    .num_channels = 2,
-                   .max_frames = kConfig.pre_roll_frames + kConfig.max_recorded_frames,
+                   .max_frames = history_frames,
                }) &&
-               take_.arm(kConfig);
+               history_.capacity_frames() >= kRequiredHistory && take_.arm(kConfig);
     }
 
     void process(BufferView<const float> source) noexcept {
@@ -61,19 +69,21 @@ class TakeCapture {
         history_.append(source.slice(0, consumed), consumed);
     }
 
-    bool publish(SampleSlotBank& bank) const {
-        if (!completed_ || completed_->frame_count() != kExpectedFrames ||
-            completed_->pre_roll_frames != 5 || completed_->end != TriggeredTakeEnd::kQuiet)
+    bool publish(SampleSlotBank& bank, ExpectedTake expected) const {
+        const auto frames = expected.end - expected.start;
+        if (!completed_ || completed_->frame_count() != frames ||
+            completed_->pre_roll_frames != kConfig.pre_roll_frames ||
+            completed_->end != expected.reason)
             return false;
 
         const auto snapshot = history_.snapshot_last(completed_->frame_count());
-        if (!snapshot.valid || snapshot.start_frame != kExpectedStart ||
-            snapshot.end_frame != kExpectedEnd)
+        if (!snapshot.valid || snapshot.start_frame != expected.start ||
+            snapshot.end_frame != expected.end || snapshot.frame_count != frames)
             return false;
 
         RealtimeSampleRecorder recorder;
         if (!recorder.prepare(
-                {.num_channels = 2, .max_frames = kExpectedFrames, .sample_rate = kSampleRate}) ||
+                {.num_channels = 2, .max_frames = frames, .sample_rate = kSampleRate}) ||
             !recorder.materialize_snapshot_quiescent(history_, snapshot))
             return false;
 
@@ -120,9 +130,10 @@ class TakeNode final : public pulp::format::Processor {
     TakeCapture& capture_;
 };
 
-bool run_fixture(const Source& source, std::span<const std::size_t> blocks, bool routed) {
+bool run_fixture(const Source& source, std::span<const std::size_t> blocks, bool routed,
+                 ExpectedTake expected) {
     TakeCapture capture;
-    if (!capture.prepare())
+    if (!capture.prepare(kRequiredHistory))
         return false;
     pulp::host::SignalGraph graph;
     if (routed) {
@@ -162,17 +173,18 @@ bool run_fixture(const Source& source, std::span<const std::size_t> blocks, bool
     }
 
     SampleSlotBank bank;
-    if (!bank.prepare(2, 2, kExpectedFrames) || !capture.publish(bank))
+    const auto frames = expected.end - expected.start;
+    if (!bank.prepare(2, 2, frames) || !capture.publish(bank, expected))
         return false;
     const auto published = bank.read_published_view();
-    if (!published.valid || published.num_frames != kExpectedFrames)
+    if (!published.valid || published.num_frames != frames)
         return false;
     for (std::size_t channel = 0; channel < source.size(); ++channel) {
         const auto* samples = bank.channel_data(published, static_cast<std::uint32_t>(channel));
         if (!samples)
             return false;
-        for (std::size_t frame = 0; frame < kExpectedFrames; ++frame) {
-            if (samples[frame] != source[channel][kExpectedStart + frame])
+        for (std::size_t frame = 0; frame < frames; ++frame) {
+            if (samples[frame] != source[channel][expected.start + frame])
                 return false;
         }
     }
@@ -182,6 +194,12 @@ bool run_fixture(const Source& source, std::span<const std::size_t> blocks, bool
 } // namespace
 
 int main() {
+    TakeCapture undersized;
+    if (undersized.prepare(kRequiredHistory - 1)) {
+        std::cerr << "armed with insufficient rolling history\n";
+        return 1;
+    }
+
     Source source{};
     for (std::size_t frame = 0; frame < kInputFrames; ++frame) {
         source[0][frame] = static_cast<float>(frame + 1) * 0.001f;
@@ -192,14 +210,21 @@ int main() {
     source[1][22] = 0.4f;
     source[1][23] = -0.4f;
 
-    constexpr std::array<std::size_t, 4> regular{8, 8, 8, 8};
-    constexpr std::array<std::size_t, 5> irregular{7, 10, 1, 9, 5};
+    auto sustained = source;
+    for (std::size_t frame = 18; frame < kInputFrames; ++frame)
+        sustained[1][frame] = 0.1f + source[0][frame];
+
+    constexpr std::array<std::size_t, 5> regular{8, 8, 8, 8, 8};
+    constexpr std::array<std::size_t, 6> irregular{7, 10, 1, 9, 5, 8};
     for (const bool routed : {false, true}) {
-        if (!run_fixture(source, regular, routed) || !run_fixture(source, irregular, routed)) {
+        if (!run_fixture(source, regular, routed, kQuietStop) ||
+            !run_fixture(source, irregular, routed, kQuietStop) ||
+            !run_fixture(sustained, regular, routed, kFrameLimit) ||
+            !run_fixture(sustained, irregular, routed, kFrameLimit)) {
             std::cerr << "could not publish the expected " << (routed ? "routed" : "direct")
                       << " take\n";
             return 1;
         }
     }
-    std::cout << "published identical 16-frame stereo takes on direct and routed paths\n";
+    std::cout << "published exact quiet-stop and frame-limit takes on direct and routed paths\n";
 }

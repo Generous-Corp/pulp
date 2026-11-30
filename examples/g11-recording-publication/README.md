@@ -50,7 +50,12 @@ publishes the selected range to a sample slot after processing. The tracker also
 with onset and quiet decisions from a caller's own detector.
 
 The fixture checks a right-channel-only onset, wrapped rolling storage and
-a quiet run interrupted one frame before it could end the take.
+a quiet run interrupted one frame before it could end the take. A sustained
+input reaches the frame limit and publishes the full pre-roll and take with
+exactly enough rolling history. The owner checks history capacity before
+arming, and a one-frame-short buffer is rejected. Check the snapshot frame
+count before materializing audio because a rolling snapshot can return fewer
+frames than requested.
 
 ## Notation
 
