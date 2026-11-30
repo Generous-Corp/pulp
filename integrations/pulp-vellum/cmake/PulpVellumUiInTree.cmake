@@ -72,8 +72,7 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     # The script inspector port: pulp-inspect-runtime-eval needs the kept
     # ScriptInspectorBridge, which is built from core/view.
     "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_bridge.hpp, which core/view builds"
-    # The CLI and the design-import, design and screenshot tools.
-    "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
+    # The design-import, design and screenshot tools.
     "pulp-import-design|includes pulp/view/design_ir.hpp"
     "pulp-import-design-cli-policy|part of pulp-import-design"
     "pulp-design-import-bench|includes pulp/view/design_ir.hpp"
