@@ -1200,9 +1200,9 @@ std::vector<NSMenuItem*> standalone_app_menu_items() {
     return items;
 }
 
-bool has_action(const std::vector<NSMenuItem*>& items, NSString* selector) {
+bool has_title(const std::vector<NSMenuItem*>& items, NSString* title) {
     for (NSMenuItem* item : items) {
-        if (item.action == NSSelectorFromString(selector))
+        if ([item.title isEqualToString:title])
             return true;
     }
     return false;
@@ -1262,9 +1262,9 @@ TEST_CASE("a standalone launched as a regular app shows its own app menu",
         REQUIRE(ran);
         REQUIRE(inspected);
         // AppKit's default menu after -finishLaunching has none of these.
-        CHECK(has_action(items, @"openSettings:"));
-        CHECK(has_action(items, @"openPluginSettings:"));
-        CHECK(has_action(items, @"closeEditor:"));
+        CHECK(has_title(items, @"Audio/MIDI Settings\u2026"));
+        CHECK(has_title(items, @"Contract Standalone Settings\u2026"));
+        CHECK(has_title(items, @"Quit Contract Standalone"));
         // The standalone removes its menu when its window closes.
         CHECK(standalone_app_menu_items().empty());
     }
