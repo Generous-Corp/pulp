@@ -560,13 +560,13 @@ class ReviewFindingTests(ResolveCase):
     def test_review_refetching_a_remembered_latest_keeps_its_lookup_time(self) -> None:
         build = self.base / "latest-time"
         self.assertConfigured(self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest", build=build))
-        import time
-        earlier = str(int(time.time()) - 3600)
-        # Age the remembered answer in the cache file itself: a -D for an
-        # INTERNAL entry would also win over the module's own write.
+        # Age the remembered answer by an hour, relative to the stamp the
+        # module wrote, in the cache file itself: a -D for an INTERNAL entry
+        # would also win over the module's own write.
         cache_file = build / "CMakeCache.txt"
         text = cache_file.read_text(encoding="utf-8")
         current = self.read_cache(build)["_PULP_VELLUM_LATEST_AT"]
+        earlier = str(int(current) - 3600)
         cache_file.write_text(text.replace(f"_PULP_VELLUM_LATEST_AT:INTERNAL={current}",
                                            f"_PULP_VELLUM_LATEST_AT:INTERNAL={earlier}"), encoding="utf-8")
         self.assertEqual(self.read_cache(build)["_PULP_VELLUM_LATEST_AT"], earlier)
