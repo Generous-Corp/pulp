@@ -47,9 +47,19 @@ the capture can report the loss.
 
 On a worker or control thread, prefix each payload with `F0`, append `F7`, and
 concatenate the frames in capture order. Apply `max_file_bytes` and `max_frames`
-as you assemble the dump. Validate the completed bytes with
-`SysexDumpView::parse` before writing the `.syx` file. Store timestamps separately,
-for example by frame number in a sidecar file.
+as you assemble the dump. On the control thread, check `is_open()` to detect
+endpoint loss and call `close()` to stop and drain callbacks before examining
+the final queue. Treat a reopened input as a new capture.
+
+Publish a single-message backup only after receiving the expected message.
+For a bank, use the device protocol's expected count, final message, or other
+explicit completion signal. CoreMIDI's input callback reports complete frames
+only. A partial or oversized message may disappear before it reaches the
+callback, so silence and a successful `SysexDumpView::parse` cannot establish
+that the whole bank arrived. Cancel the backup on a disconnect, queue loss,
+or a timeout before the completion condition. Validate the collected bytes
+with `SysexDumpView::parse` before writing the `.syx` file. Store timestamps
+separately if needed, for example by frame number in a sidecar file.
 
 ## Compare and extract frames
 
