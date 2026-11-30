@@ -7,10 +7,10 @@
 #   gpu_runtime_digest  sha256 of the prebuilt vellum-gpu-runtime archive. Enforced
 #                       for PULP_GPU_RUNTIME_PREFIX (PulpGpuRuntime.cmake requires
 #                       PULP_GPU_RUNTIME_ARCHIVE and fails closed without it).
-#   sdk_digest          sha256 of the prebuilt Vellum SDK archive. Pulp itself
-#                       ingests no Vellum SDK archive (the SDK consumer lane
-#                       deliberately tracks Vellum main), so it is enforced only
-#                       when a caller supplies PULP_VELLUM_SDK_ARCHIVE.
+#   sdk_digest          sha256 of the prebuilt Vellum SDK archive. Enforced when
+#                       setup.sh or configure (PulpVellumResolve.cmake) stages
+#                       the pinned SDK, and when a caller supplies
+#                       PULP_VELLUM_SDK_ARCHIVE.
 #   render_toolchain    lock_digest is sha256 of the exact bytes of
 #                       gpu-runtime/renderer-lock.json at vellum.sha. Configure only
 #                       checks its shape; tools/deps/audit.py --strict reads that file

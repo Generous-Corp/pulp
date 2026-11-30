@@ -644,6 +644,35 @@ between the lock and the manifest. A gpu-runtime release can rename its imported
 targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
 
+### One version, one fetcher
+
+`pulp.lock` is the only file that may name the Vellum version a reader copies
+from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
+lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
+fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+The audit's agreement files (`tools/deps/manifest.json`, `DEPENDENCIES.md`,
+`NOTICE.md`) and history (CHANGELOG, reports) are outside its scope. So a bump
+edits the lock and those agreement files, nothing else.
+
+`setup.sh` and configure stage the SDK through the same helper,
+`tools/scripts/bundle_vellum_sdk.py --vellum pinned|latest|vX.Y.Z`, into the same
+places (`~/.cache/pulp/vellum-sdk`, `~/.local/share/pulp/vellum/<tag>`). Release
+lookup and checksum verification live in `tools/deps/vellum_release.py`, shared
+with the pin updater, so a release is judged the same way when it is pinned and
+when it is consumed. Gotchas:
+
+- A pinned fetch downloads `SHA256SUMS` by URL, not through the GitHub API, and
+  needs it to agree with `vellum.sdk_digest`; a release that re-publishes its SDK
+  archive is refused until the lock moves. `latest` spends one API call, at most
+  once a day per build directory (`_PULP_VELLUM_LATEST_TAG` in the cache).
+- Configure records the SDK it chose in `_PULP_VELLUM_RESOLVED_DIR` and treats a
+  `Vellum_DIR` equal to it as its own. Without that, find_package's cached
+  `Vellum_DIR` would read as a developer override on the next configure and pin
+  the build to the first release it resolved.
+- A completed staging is the `pulp-sdk-digest.txt` marker with no
+  `.vellum-sdk-publish-pending` beside it; CMake reads that marker directly, so a
+  cached configure starts no Python and makes no network call.
+
 ### What the lock's digests enforce
 
 `vellum.sha` pins the FetchContent source build of gpu-runtime; no archive is
@@ -653,6 +682,6 @@ covers a prebuilt package: `PULP_GPU_RUNTIME_PREFIX` also needs
 stops unless that archive hashes to the lock, the prefix's
 `gpu-runtime-artifact.json` equals the archive's, every file it lists hashes as
 recorded, and the prefix holds nothing else. The installed prefix carries no
-archive digest of its own, which is why the archive must be supplied. Pulp
-ingests no Vellum SDK archive (the SDK consumer lane tracks Vellum main), so
-`sdk_digest` is checked only when a caller passes `PULP_VELLUM_SDK_ARCHIVE`.
+archive digest of its own, which is why the archive must be supplied. `sdk_digest`
+is checked when configure or `setup.sh` stages the pinned SDK (see above) and
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`.
