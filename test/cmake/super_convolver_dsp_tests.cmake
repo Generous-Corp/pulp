@@ -13,10 +13,14 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_sc_view_sources "")
     set(_pulp_sc_libs pulp::format-core pulp::signal pulp::gpu-audio pulp::gpu-device)
     set(_pulp_sc_definitions PULP_HEADLESS=1)
+    # pulp::format brings the CLAP note-name extension through format-view;
+    # the format core alone does not.
+    set(_pulp_sc_clap_sources ${CMAKE_SOURCE_DIR}/core/format/src/clap_note_name.cpp)
 else()
     set(_pulp_sc_view_sources ${CMAKE_SOURCE_DIR}/examples/super-convolver/super_convolver_view.cpp)
     set(_pulp_sc_libs pulp::format pulp::signal pulp::gpu-audio pulp::render pulp::view pulp::canvas)
     set(_pulp_sc_definitions "")
+    set(_pulp_sc_clap_sources "")
 endif()
 if(PULP_BUILD_TESTS AND TARGET pulp::gpu-audio AND TARGET pulp::render)
     pulp_add_test_suite(pulp-test-super-convolver-dsp
@@ -37,6 +41,7 @@ if(PULP_BUILD_TESTS AND PULP_HAS_CLAP AND TARGET pulp::gpu-audio AND TARGET pulp
         SOURCES test_super_convolver_clap_params.cpp
                 ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
                 ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
+                ${_pulp_sc_clap_sources}
                 ${_pulp_sc_view_sources}
         LIBRARIES ${_pulp_sc_libs} clap
         COMPILE_DEFINITIONS ${_pulp_sc_definitions}

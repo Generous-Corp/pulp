@@ -1613,7 +1613,7 @@ TEST_CASE("value_channels() defaults to null and costs the vtable nothing",
     Bare bare;
     CHECK(bare.value_channels() == nullptr);
     bool visited_default = false;
-    bare.visit_value_channels([&](pulp::view::ValueChannelSet* channels) {
+    bare.visit_value_channels([&](pulp::dataplane::ValueChannelSet* channels) {
         visited_default = true;
         CHECK(channels == nullptr);
     });
@@ -1632,14 +1632,14 @@ TEST_CASE("value_channels() defaults to null and costs the vtable nothing",
 
     // An overriding processor is reachable through the base pointer.
     struct WithChannels : Bare {
-        pulp::view::ValueChannelSet set;
-        pulp::view::ValueChannelSet* value_channels() override { return &set; }
+        pulp::dataplane::ValueChannelSet set;
+        pulp::dataplane::ValueChannelSet* value_channels() override { return &set; }
     };
     WithChannels declared;
     pulp::format::Processor& as_base = declared;
     CHECK(as_base.value_channels() == &declared.set);
     bool visited_override = false;
-    as_base.visit_value_channels([&](pulp::view::ValueChannelSet* channels) {
+    as_base.visit_value_channels([&](pulp::dataplane::ValueChannelSet* channels) {
         visited_override = true;
         CHECK(channels == &declared.set);
     });
