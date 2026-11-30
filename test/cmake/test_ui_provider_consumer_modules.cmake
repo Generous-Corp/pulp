@@ -151,6 +151,9 @@ elseif(SCENARIO STREQUAL "editor")
     endforeach()
     _expect_refused(vellum native "pulp_add_plugin(Pnative BUNDLE_ID dev.pulp.native NATIVE_UI)"
         "pulp_add_plugin(Pnative): ${_vellum_refusal}")
+    # A Pulp scripted editor: UI_SCRIPT without UI_ENGINE vellum.
+    _expect_refused(vellum script "pulp_add_plugin(Pscript BUNDLE_ID dev.pulp.script UI_SCRIPT ui.js)"
+        "pulp_add_plugin(Pscript): ${_vellum_refusal}")
     # The format helper refuses on its own too, past its SDK check.
     _expect_refused(vellum vst3 "set(_PULP_VST3_SDK_DIR \"\${CMAKE_SOURCE_DIR}\")\nset(_PULP_VST3_SDK_TARGET stand-in)\n_pulp_add_vst3(Pfmt Pfmt dev.pulp.fmt 1.0.0 Pulp Effect)"
         "pulp_add_plugin(Pfmt) VST3: ${_vellum_refusal}")
