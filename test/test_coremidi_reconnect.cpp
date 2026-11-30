@@ -13,6 +13,7 @@
 #include <pulp/midi/ump_sysex7_reassembler.hpp>
 
 #include <CoreMIDI/CoreMIDI.h>
+#include <mach/mach_time.h>
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -76,11 +78,20 @@ void send_note(MIDIEndpointRef source) {
     MIDIReceivedEventList(source, &list);
 }
 
-void send_words(MIDIEndpointRef source, std::span<const UInt32> words) {
+void send_sysex_packets(MIDIEndpointRef source, std::span<const MIDIMessage_64> messages,
+                        std::optional<UInt32> marker = std::nullopt) {
     MIDIEventList list;
     auto* packet = MIDIEventListInit(&list, kMIDIProtocol_1_0);
-    REQUIRE(MIDIEventListAdd(&list, sizeof(list), packet, 0, static_cast<UInt32>(words.size()),
-                             words.data()));
+    auto timestamp = mach_absolute_time();
+    // CoreMIDI requires SysEx portions to be in their own event packets.
+    for (const auto& message : messages) {
+        const UInt32 words[] = {message.word0, message.word1};
+        packet = MIDIEventListAdd(&list, sizeof(list), packet, timestamp++, 2, words);
+        REQUIRE(packet);
+    }
+    if (marker)
+        REQUIRE(MIDIEventListAdd(&list, sizeof(list), packet, timestamp, 1, &*marker));
+    REQUIRE(list.numPackets == messages.size() + marker.has_value());
     REQUIRE(MIDIReceivedEventList(source, &list) == noErr);
 }
 
@@ -108,17 +119,13 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
     const auto other_id = endpoint_id(other.source);
     REQUIRE(selected_id != other_id);
 
-    // The short message follows the SysEx words in the same dispatch stream,
-    // so negative checks observe consumption rather than sleeping for silence.
+    // A separate short-message packet follows the SysEx in the same event
+    // list so negative checks can wait for consumption.
     const UInt32 marker = MIDI1UPNoteOn(0, 0, 60, 100);
-    const auto with_marker = [marker](MIDIMessage_64 message) {
-        return std::array<UInt32, 3>{message.word0, message.word1, marker};
-    };
-    const auto start = with_marker(MIDI1UPSysEx(0, kMIDISysExStatusStart, 6, 0x7d, 1, 2, 3, 4, 5));
-    const auto end = with_marker(MIDI1UPSysEx(0, kMIDISysExStatusEnd, 2, 6, 7, 0, 0, 0, 0));
-    const auto empty = with_marker(MIDI1UPSysEx(0, kMIDISysExStatusComplete, 0, 0, 0, 0, 0, 0, 0));
-    const auto other_frame = MIDI1UPSysEx(0, kMIDISysExStatusComplete, 1, 0x7e, 0, 0, 0, 0, 0);
-    const std::array<UInt32, 2> foreign{other_frame.word0, other_frame.word1};
+    const auto start = MIDI1UPSysEx(0, kMIDISysExStatusStart, 6, 0x7d, 1, 2, 3, 4, 5);
+    const auto end = MIDI1UPSysEx(0, kMIDISysExStatusEnd, 2, 6, 7, 0, 0, 0, 0);
+    const auto empty = MIDI1UPSysEx(0, kMIDISysExStatusComplete, 0, 0, 0, 0, 0, 0, 0);
+    const auto foreign = MIDI1UPSysEx(0, kMIDISysExStatusComplete, 1, 0x7e, 0, 0, 0, 0, 0);
     constexpr std::array<unsigned char, 10> frame{0xf0, 0x7d, 1, 2, 3, 4, 5, 6, 7, 0xf7};
     constexpr std::array<unsigned char, 2> empty_frame{0xf0, 0xf7};
 
@@ -132,12 +139,15 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
         return dump;
     };
     int expected_markers = 0;
-    const auto send_selected = [&](std::span<const UInt32> words) {
-        send_words(selected.source, words);
+    const auto send_selected_packets = [&](std::span<const MIDIMessage_64> messages) {
+        send_sysex_packets(selected.source, messages, marker);
         std::unique_lock lock(mutex);
         ++expected_markers;
         REQUIRE(received_marker.wait_for(lock, std::chrono::seconds(2),
                                          [&] { return markers >= expected_markers; }));
+    };
+    const auto send_selected = [&](const MIDIMessage_64& message) {
+        send_selected_packets(std::span(&message, 1));
     };
     auto midi = pulp::midi::create_midi_system();
     REQUIRE(midi);
@@ -161,7 +171,7 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
 
     send_selected(start);
     CHECK(snapshot().empty());
-    send_words(other.source, foreign);
+    send_sysex_packets(other.source, std::span(&foreign, 1));
     REQUIRE(wait_for(foreign_frames, 1));
     send_selected(end);
     REQUIRE(std::ranges::equal(snapshot(), frame));
@@ -175,21 +185,15 @@ TEST_CASE("CoreMIDI selected-source capture yields only complete SysEx dump fram
     const auto send_long = [&](std::size_t payload_size) {
         send_selected(start);
         auto remaining = payload_size - 6;
-        const auto continuation = MIDI1UPSysEx(0, kMIDISysExStatusContinue, 6, 1, 2, 0, 0, 0, 0);
-        std::array<UInt32, 61> words{};
+        std::array<MIDIMessage_64, 8> continuations;
+        continuations.fill(MIDI1UPSysEx(0, kMIDISysExStatusContinue, 6, 1, 2, 0, 0, 0, 0));
         while (remaining > 6) {
-            const auto count = std::min((remaining - 1) / 6, words.size() / 2);
-            for (std::size_t i = 0; i < count; ++i) {
-                words[i * 2] = continuation.word0;
-                words[i * 2 + 1] = continuation.word1;
-            }
-            words[count * 2] = marker;
-            send_selected(std::span(words).first(count * 2 + 1));
+            const auto count = std::min((remaining - 1) / 6, continuations.size());
+            send_selected_packets(std::span(continuations).first(count));
             remaining -= count * 6;
         }
-        const auto finish = with_marker(
+        send_selected(
             MIDI1UPSysEx(0, kMIDISysExStatusEnd, static_cast<UInt8>(remaining), 1, 0, 0, 0, 0, 0));
-        send_selected(finish);
     };
     constexpr auto limit = UmpSysex7Reassembler::default_maximum_payload_bytes;
     send_long(limit + 1);
