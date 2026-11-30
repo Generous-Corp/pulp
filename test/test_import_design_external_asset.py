@@ -59,6 +59,11 @@ class ExternalAssetTests(unittest.TestCase):
              "--emit", "ir-json", "--output", str(self.output)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
+    def manifest_asset(self) -> dict:
+        assets = json.loads(self.output.read_text(encoding="utf-8"))["assetManifest"]["assets"]
+        self.assertEqual(len(assets), 1, assets)
+        return assets[0]
+
     def test_external_asset_is_refused_and_not_copied(self) -> None:
         source = self.root / "external" / "art.png"
         shutil.copy2(IMAGE, source)
