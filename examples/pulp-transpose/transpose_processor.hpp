@@ -1,7 +1,7 @@
 #pragma once
 
-// PulpTranspose — a MIDI 1 effect: shifts note attacks and poly pressure,
-// releases each note at the pitch it sounded, and passes other events through.
+// PulpTranspose shifts MIDI 1 note attacks and poly pressure. It releases
+// each note at the pitch it sounded and passes other events through.
 //
 // A `PluginCategory::MidiEffect` processor takes no audio and produces none;
 // its whole contract is `midi_in` -> `midi_out`. On AU v2 it packages as `aumi`
