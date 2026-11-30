@@ -565,6 +565,19 @@ runs the sibling CLI, so these messages reach MCP unchanged. The shell-out test
 is `pulp graph probe refusals name the cause and the fix` in
 `test/test_cli_shellout.cpp`.
 
+### A pulp-mcp tool must not take the server down
+
+`choc::value` throws when code reads a member of a value that is not an
+object, and the GPU-health parser used to call `hasObjectMember` on whatever
+`choc::json::parse` returned. When `pulp-cpp doctor gpu` printed nothing (exit
+2, its reason on stderr), the throw escaped the tool handler and aborted
+`pulp-mcp`, so every later request failed on a dead pipe. The parser now
+refuses a non-object document, the GPU tools put the CLI's stderr in their
+`malformed-cli-output` error, and `handle_request_raw` in
+`tools/mcp/pulp_mcp.cpp` turns any exception a handler throws into a typed
+`internal-error` result. A new parser that walks `choc` values must check
+`isObject()` on the root before reading members.
+
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
 `handle_graph_diff` in `tools/mcp/mcp_tools.cpp` runs the matched sibling
