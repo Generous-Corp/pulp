@@ -82,6 +82,8 @@ on:
       # with the default build's, so a change to how tests register reruns it.
       - 'test/CMakeLists.txt'
       - 'test/cmake/*_tests.cmake'
+      - 'test/web-compat/CMakeLists.txt'
+      - 'test/fixtures/**'
       - 'tools/cmake/PulpTestSuite.cmake'
       - 'tools/cmake/PulpCatch.cmake'
       - 'tools/cmake/PulpTestData.cmake'

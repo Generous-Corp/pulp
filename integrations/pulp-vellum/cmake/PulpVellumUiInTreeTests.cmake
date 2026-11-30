@@ -22,7 +22,11 @@
 #                 ("<key>:source:<path>"; it is back once that source no longer
 #                 includes a Pulp view or canvas header this mode does not
 #                 serve). A lift target must be defined in this mode or be one
-#                 of PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS.
+#                 of PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS. The source check
+#                 is a text match on #include lines and ignores preprocessor
+#                 branches: a source respelled behind a guard that keeps the
+#                 Pulp spelling in its #else (PULP_INSPECT_VELLUM_UI, for one)
+#                 never fires it, so remove that entry by hand when you port it.
 #   container     a pulp_add_test_group() executable, listed because every
 #                 member it has in this mode is listed.
 #   default-only  it checks a property of the default build only (a committed
@@ -395,7 +399,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-modal|design-import"
     "pulp-test-model-manager-view|pulp-ui"
     "pulp-test-modifier-keys-changed|pulp-ui"
-    "pulp-test-modulation-matrix|pulp-ui"
+    "pulp-test-modulation-matrix|respell:source:test/test_modulation_matrix.cpp"
     "pulp-test-modulation-matrix-widget|pulp-ui"
     "pulp-test-motion|pulp-ui"
     "pulp-test-motion-animation-smoke|pulp-ui"
@@ -546,7 +550,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-threejs-bridge|pulp-ui"
     "pulp-test-threejs-resources|pulp-ui"
     "pulp-test-timeline-arranger-view|pulp-ui"
-    "pulp-test-timeline-edit-intents|pulp-ui"
+    "pulp-test-timeline-edit-intents|respell:source:test/test_timeline_edit_intents.cpp"
     "pulp-test-timeline-piano-roll-view|pulp-ui"
     "pulp-test-token-lock|design-import"
     "pulp-test-toolbar|pulp-ui"

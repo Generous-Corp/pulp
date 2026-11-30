@@ -269,7 +269,7 @@ stopped compiling and no Pulp check noticed.
   `core/**/CMakeLists.txt`, `inspect/CMakeLists.txt`, or the
   `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, as do
   pull requests that touch test registration (`test/CMakeLists.txt`,
-  `test/cmake/*_tests.cmake`, `PulpTestSuite.cmake`, `PulpCatch.cmake` and
+  `test/cmake/*_tests.cmake`, `test/web-compat/CMakeLists.txt`, `test/fixtures/**`, `PulpTestSuite.cmake`, `PulpCatch.cmake` and
   `PulpTestData.cmake`), because the same test compares the mode's full
   `ctest -N` set with the default build's and refuses any test that is neither
   registered nor listed as retired. It runs as
