@@ -7,6 +7,7 @@
    "tools/cmake/PulpGpuRuntime.cmake",
    "tools/cmake/PulpGpuRuntimeRecord.cmake",
    "tools/cmake/PulpVellumLock.cmake",
+   "tools/deps/manifest.json",
    "tools/deps/pulp_lock.py",
    "tools/deps/test_pulp_lock.py"
   ],
