@@ -402,6 +402,28 @@ function(pulp_add_app target)
     message(STATUS "Pulp app: ${target}")
 endfunction()
 
+# ── pulp_link_standalone_host ───────────────────────────────────────────
+# Usage:
+#   pulp_link_standalone_host(MyApp)
+#
+# Links the standalone host that a program running
+# pulp::format::StandaloneApp needs: Pulp's standalone, or the view-free one in
+# an SDK that serves its UI from Vellum, which has no Pulp view standalone.
+# pulp::format alone carries no StandaloneApp.
+function(pulp_link_standalone_host target)
+    _pulp_resolve_consumer_targets()
+    if(_PULP_UI_PROVIDER STREQUAL "vellum")
+        set(_host "${_PULP_CONTRACT_STANDALONE_TARGET}")
+    else()
+        set(_host "${_PULP_STANDALONE_TARGET}")
+    endif()
+    if(NOT _host)
+        message(FATAL_ERROR
+            "pulp_link_standalone_host(${target}): this Pulp SDK exports no standalone host")
+    endif()
+    target_link_libraries(${target} PRIVATE ${_host})
+endfunction()
+
 # pulp_declare_standalone_document_type() lives in PulpDocumentTypes.cmake —
 # it is a post-hoc overlay on an existing app target, not part of creating one,
 # and keeping it separate lets it be included and tested without pulling in the

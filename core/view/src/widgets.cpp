@@ -1433,7 +1433,7 @@ void RangeSlider::on_mouse_leave() {
 // Vertical space the caption occupies: its 10px font sits on a baseline 6px off
 // the bottom edge, so the glyphs need roughly the ascent plus that offset. The
 // switch is centred in what remains rather than in the whole widget.
-constexpr float kToggleCaptionStrip = 14.0f;
+constexpr float kToggleCaptionStrip = Toggle::kCaptionStrip;
 
 void Toggle::paint(canvas::Canvas& canvas) {
     auto b = local_bounds();
