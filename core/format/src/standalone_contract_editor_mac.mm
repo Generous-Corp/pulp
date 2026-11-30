@@ -461,6 +461,7 @@ class PluginSettingsWindow {
         } opening_guard{opening_};
         ContractEditorSession::HostHooks hooks;
         hooks.keys_after_native_pass = true;
+        hooks.offscreen = headless_;
         hooks.request_resize = [this](const EditorSize& size) {
             if (content_ == nil)
                 return false;
@@ -693,6 +694,9 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     // Keys reach the content view from AppKit, after its key-equivalent pass
     // has already shown them to the editor's own view.
     hooks.keys_after_native_pass = true;
+    // A headless run never orders its windows in, so the editor needs no
+    // presentable surface.
+    hooks.offscreen = options.headless;
     hooks.request_resize = [&content](const EditorSize& size) {
         if (content == nil)
             return false;

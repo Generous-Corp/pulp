@@ -1135,6 +1135,36 @@ TEST_CASE("the contract session's other extension ids stay null", "[editor-host]
     REQUIRE(factory.other == nullptr);
 }
 
+TEST_CASE("a contract session answers the offscreen extension only when its host asks",
+          "[editor-host]") {
+    pulp::state::StateStore store;
+    SilentProcessor processor;
+    struct OffscreenGrab final : public EditorFactory {
+        bool supports(EditorRole role) const override {
+            return role == EditorRole::editor;
+        }
+        std::unique_ptr<Editor> create(Processor&, EditorContext& context, EditorRole) override {
+            offscreen = context.query_extension(editor_offscreen_extension_id);
+            return std::make_unique<ProbeEditor>(context);
+        }
+        void* offscreen = reinterpret_cast<void*>(1);
+    };
+
+    OffscreenGrab shown;
+    auto shown_session = ContractEditorSession::create(
+        processor, store, shown, {}, ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(shown_session);
+    REQUIRE(shown.offscreen == nullptr);
+
+    OffscreenGrab hidden;
+    ContractEditorSession::HostHooks hooks;
+    hooks.offscreen = true;
+    auto hidden_session = ContractEditorSession::create(
+        processor, store, hidden, std::move(hooks), ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(hidden_session);
+    REQUIRE(hidden.offscreen != nullptr);
+}
+
 TEST_CASE("the host's scale and visibility reach the extension, once per change",
           "[editor-host][native-surface]") {
     Session s;
