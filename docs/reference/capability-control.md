@@ -38,6 +38,12 @@ separate from the Product A registry. Do not add an entry there merely to make a
 live-control gap appear closed. Conversely, an offline CLI/MCP pairing remains
 useful even when a live Product A adapter is not yet appropriate.
 
+For offline processor debugging, the audio test harness can capture emitted
+short MIDI messages and their sample positions. An application can observe a
+routed graph edge with the graph probe API. Use the broker for operations on a
+registered live instance. [Measurement harnesses](../guides/measurement-harnesses.md) ·
+[Graph edge probes](../guides/graph-edge-probes.md)
+
 ## Sequencer exposure ledger
 
 The durable delivery ledger for sequencer and playback slices is carried in two

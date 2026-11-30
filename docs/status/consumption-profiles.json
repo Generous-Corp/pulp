@@ -128,6 +128,7 @@
       "pulp/audio/system_audio_codec.hpp",
       "pulp/audio/system_volume.hpp",
       "pulp/audio/transport_source.hpp",
+      "pulp/audio/triggered_take.hpp",
       "pulp/audio/unison_voice_stack.hpp",
       "pulp/audio/voice_modulation_buffer.hpp",
       "pulp/audio/voice_modulation_sources.hpp",
@@ -618,6 +619,7 @@
       "pulp/midi/controller_utility_kernels.hpp",
       "pulp/midi/detail/arpeggiator_math.hpp",
       "pulp/midi/detail/note_schedule.hpp",
+      "pulp/midi/detail/sysex_bytes.hpp",
       "pulp/midi/device.hpp",
       "pulp/midi/humanize.hpp",
       "pulp/midi/keyboard_state.hpp",
@@ -642,6 +644,7 @@
       "pulp/midi/note_repeat.hpp",
       "pulp/midi/note_utility_kernels.hpp",
       "pulp/midi/panic.hpp",
+      "pulp/midi/parameter_write.hpp",
       "pulp/midi/port_change_watcher.hpp",
       "pulp/midi/raw_midi_parser.hpp",
       "pulp/midi/routing_utility_kernels.hpp",
@@ -653,6 +656,7 @@
       "pulp/midi/synthesiser.hpp",
       "pulp/midi/sysex_accumulator.hpp",
       "pulp/midi/sysex_chunk_assembler.hpp",
+      "pulp/midi/sysex_dump.hpp",
       "pulp/midi/sysex_send_gate.hpp",
       "pulp/midi/tuning.hpp",
       "pulp/midi/ump.hpp",
@@ -970,6 +974,7 @@
       "pulp/audio/system_audio_codec.hpp",
       "pulp/audio/system_volume.hpp",
       "pulp/audio/transport_source.hpp",
+      "pulp/audio/triggered_take.hpp",
       "pulp/audio/unison_voice_stack.hpp",
       "pulp/audio/voice_modulation_buffer.hpp",
       "pulp/audio/voice_modulation_sources.hpp",
@@ -1283,7 +1288,8 @@
       "pulp/simd/simd.hpp"
     ],
     "core/smf/include": [
-      "pulp/smf/interchange.hpp"
+      "pulp/smf/interchange.hpp",
+      "pulp/smf/sysex.hpp"
     ],
     "core/state/include": [
       "pulp/state/binding.hpp",
@@ -1544,14 +1550,7 @@
       "pulp/view/param_subscription.hpp",
       "pulp/view/parameter_binding.hpp",
       "pulp/view/pending_damage.hpp",
-      "pulp/view/platform/atspi_geometry.hpp",
-      "pulp/view/platform/atspi_mapping.hpp",
       "pulp/view/platform/ns_role_mapping.hpp",
-      "pulp/view/platform/uia_mapping.hpp",
-      "pulp/view/platform/win_plugin_drop_target.hpp",
-      "pulp/view/platform/win_plugin_input_router.hpp",
-      "pulp/view/platform/win_pointer_input.hpp",
-      "pulp/view/platform/win_surface_lifecycle.hpp",
       "pulp/view/plugin_frame_renderer.hpp",
       "pulp/view/plugin_key_routing.hpp",
       "pulp/view/plugin_view_host.hpp",
@@ -1628,7 +1627,6 @@
       "pulp/view/w3c_tokens.hpp",
       "pulp/view/waveform_editor.hpp",
       "pulp/view/waveform_editor_primitives.hpp",
-      "pulp/view/web/web_event_translate.hpp",
       "pulp/view/web_view.hpp",
       "pulp/view/widget_bridge.hpp",
       "pulp/view/widget_gallery.hpp",
@@ -1729,6 +1727,20 @@
       "pulp/inspect/tweak_store.hpp",
       "pulp/inspect/value_channel_telemetry_broker.hpp"
     ],
+    "integrations/legacy-platform-hosts/linux/include": [
+      "pulp/view/platform/atspi_geometry.hpp",
+      "pulp/view/platform/atspi_mapping.hpp"
+    ],
+    "integrations/legacy-platform-hosts/web/include": [
+      "pulp/view/web/web_event_translate.hpp"
+    ],
+    "integrations/legacy-platform-hosts/win/include": [
+      "pulp/view/platform/uia_mapping.hpp",
+      "pulp/view/platform/win_plugin_drop_target.hpp",
+      "pulp/view/platform/win_plugin_input_router.hpp",
+      "pulp/view/platform/win_pointer_input.hpp",
+      "pulp/view/platform/win_surface_lifecycle.hpp"
+    ],
     "integrations/pulp-native/include": [
       "pulp/native/frame_pump.hpp",
       "pulp/native/gl_surface.hpp",
@@ -1745,6 +1757,8 @@
       "pulp/vellum_components/inspector_overlay.hpp",
       "pulp/vellum_components/inspector_window.hpp",
       "pulp/vellum_components/lasso.hpp",
+      "pulp/vellum_components/midi_learn_menu.hpp",
+      "pulp/vellum_components/midi_learn_target.hpp",
       "pulp/vellum_components/model_manager_view.hpp",
       "pulp/vellum_components/overlay_geometry.hpp",
       "pulp/vellum_components/overlay_palette.hpp",
@@ -1752,6 +1766,7 @@
       "pulp/vellum_components/panic_target.hpp",
       "pulp/vellum_components/preferences_panel.hpp",
       "pulp/vellum_components/preset_browser.hpp",
+      "pulp/vellum_components/preset_program_editor.hpp",
       "pulp/vellum_components/property_panel.hpp",
       "pulp/vellum_components/view_inspector.hpp"
     ],
@@ -1878,10 +1893,6 @@
             "closure_node_count": 74
           },
           {
-            "exported_as": "Pulp::inspect-telemetry",
-            "closure_node_count": 74
-          },
-          {
             "exported_as": "Pulp::view-core",
             "closure_node_count": 72
           },
@@ -1964,6 +1975,10 @@
           {
             "exported_as": "Pulp::audio",
             "closure_node_count": 35
+          },
+          {
+            "exported_as": "Pulp::inspect-telemetry",
+            "closure_node_count": 27
           },
           {
             "exported_as": "Pulp::content",
@@ -4747,6 +4762,7 @@
           },
           "direct_dependencies": [
             "pulp-audio",
+            "pulp-dataplane",
             "pulp-events",
             "pulp-inspect-authoring",
             "pulp-inspect-runtime",
@@ -6007,34 +6023,19 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 74,
+            "node_count": 27,
             "pulp_targets": [
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
-              "pulp-gpu-compute",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-platform",
-              "pulp-render",
               "pulp-runtime",
               "pulp-simd",
-              "pulp-state",
-              "pulp-view-core"
+              "pulp-state"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "mbedcrypto",
               "mbedtls",
@@ -6043,23 +6044,14 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "skia::skia",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 59,
+            "count": 20,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "mbedcrypto",
               "mbedtls",
@@ -6068,55 +6060,22 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "skia::skia",
-              "yogacore"
+              "pulp-tracing"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
-              "AVFoundation",
               "Accelerate",
-              "AudioToolbox",
-              "Carbon",
               "Cocoa",
-              "CoreAudio",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -6126,8 +6085,8 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": [
-            "pulp-inspect-protocol",
-            "pulp-view-core"
+            "pulp-dataplane",
+            "pulp-inspect-protocol"
           ]
         },
         "inspect-ui-runtime": {
@@ -7727,7 +7686,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -8613,7 +8574,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -8884,7 +8848,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -9194,7 +9161,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -9325,7 +9295,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -9454,7 +9427,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -9588,7 +9564,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -14989,7 +14968,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -21287,7 +21268,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -28724,7 +28707,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [

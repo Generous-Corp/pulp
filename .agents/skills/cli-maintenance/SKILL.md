@@ -357,10 +357,15 @@ On macOS `pulp-cli` force-loads `pulp-view-core`, `pulp-design-import`,
 `pulp-inspect-protocol`), because Apple ld scans an archive once and the CLI's
 helper objects would otherwise be dropped. The list lives in
 `tools/cli/cmake/PulpCliForceLoad.cmake`. Under `PULP_UI_FROM_VELLUM_IN_TREE`
-those archives do not exist, and skipping them would link a CLI with undefined
-symbols, so the function refuses that mode instead.
-`cmake-vellum-ui-in-tree-cli-force-load` holds both behaviours. Porting the CLI
-to the Vellum-backed names means changing that function and the test together.
+the four UI names are Vellum's shared libraries, which a linker resolves whole,
+so only `pulp-runtime` and `pulp-inspect-protocol` are force-loaded; a Pulp UI
+archive that is still defined under the mode is refused rather than linked
+beside Vellum's. `cmake-vellum-ui-in-tree-cli-force-load` holds the three
+behaviours (mode off, mode on, mode on with a UI archive). The CLI itself still
+does not compile in that mode: its design and validate commands include
+`pulp/view` headers, and its `gpu` and `doctor` commands include the native GPU
+probe headers, whose libraries the mode does not define (the CLI links them
+only where they exist). The module lists it as `unbuilt`.
 
 ### A shell-out test's data includes what the spawned CLI reads
 

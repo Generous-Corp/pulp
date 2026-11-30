@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.241.0
+    VERSION 1.251.1
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -161,11 +161,13 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_ENABLE_PULP_VELLUM_AUDIO=ON, the packages behind pulp::view-tooling "
             "and pulp::view-audio")
     endif()
-    if(PULP_ENABLE_GPU)
+    # core/view/audio (pulp::view-graph-editor) is left out with core/view, so
+    # the SignalGraph node editor in this mode is pulp::vellum-graph.
+    if(NOT PULP_ENABLE_PULP_VELLUM_GRAPH)
         message(FATAL_ERROR
-            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_GPU=OFF for now: "
-            "core/render defines Pulp's own 2D renderer (pulp::render) beside the GPU "
-            "device layer the audio code keeps, so it cannot be left out whole")
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
+            "the node editor comes from the Vellum graph package, Pulp's own "
+            "pulp::view-graph-editor is left out with core/view")
     endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
@@ -584,6 +586,11 @@ add_subdirectory(core/gpu_audio)
 # The view-free editor bridge comes before core/view, whose tooling layer links it.
 add_subdirectory(core/editor_bridge)
 _pulp_add_ui_subdirectory(core/view)
+# The Windows, Linux and iOS UI hosts, kept as porting reference until each
+# platform's Vellum host lands. The package adds their sources to the
+# core/view targets, so core/view names none of them. It returns at once when
+# pulp-view-core is not defined, which is the case when core/view is skipped.
+add_subdirectory(integrations/legacy-platform-hosts)
 # The lite editor stack's replacement objects (see PulpLiteEditorObjects.cmake).
 # Apple only: the lite TextShaper measures through CoreText.
 # Off in PULP_UI_FROM_VELLUM_IN_TREE by design: the objects replace members of
@@ -1394,7 +1401,7 @@ endif()
 if(ANDROID)
     add_library(pulp-jni SHARED
         core/platform/src/android/jni_bridge.cpp
-        core/view/platform/android/jni_motion.cpp
+        integrations/legacy-platform-hosts/android/src/jni_motion.cpp
         core/audio/platform/android/audio_jni.cpp
     )
     set_target_properties(pulp-jni PROPERTIES OUTPUT_NAME "pulp")
@@ -1425,9 +1432,9 @@ if(ANDROID)
     # the closure with the JNI bridge rather than inside pulp-render.
     if(TARGET pulp-render AND PULP_ENABLE_GPU)
         target_sources(pulp-jni PRIVATE
-            core/render/platform/android/gpu_surface_android.cpp
-            core/render/platform/android/gpu_surface_android_jni.cpp
-            core/render/platform/android/surface_runtime_android.cpp
+            integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp
+            integrations/legacy-platform-hosts/android/src/gpu_surface_android_jni.cpp
+            integrations/legacy-platform-hosts/android/src/surface_runtime_android.cpp
         )
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
@@ -1444,7 +1451,7 @@ if(ANDROID)
         -Wl,--no-whole-archive)
 
     # TalkBack accessibility JNI entry points live in pulp-view
-    # (core/view/platform/android/accessibility_android.cpp). pulp-view is
+    # (integrations/legacy-platform-hosts/android/src/accessibility_android.cpp). pulp-view is
     # not whole-archived — doing so pulls in SDL3's JNI_OnLoad and
     # duplicates ours. Instead, force-reference
     # each Java_com_pulp_accessibility_* symbol so the linker keeps the

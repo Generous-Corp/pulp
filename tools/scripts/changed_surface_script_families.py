@@ -104,6 +104,10 @@ NON_EXECUTING_PREFIXES = ("docs/", ".github/", "planning/", ".agents/", ".claude
 
 
 SKIP_EXIT = 77
+# The artifact `shipyard apply-derived` reads (`[[derived_files.artifacts]]` in
+# .shipyard/config.toml): its root is .shipyard/, so it holds the families
+# file at its top level.
+EXPECTED_ARTIFACT = "changed-surface-families-expected"
 
 
 class GenerationError(RuntimeError):
@@ -667,6 +671,12 @@ def main(argv: list[str]) -> int:
                         help="diff-scope --check to changes since this ref (default: as "
                              "script_test_inputs.py --check resolves it; none means a full check)")
     parser.add_argument("--head", default="HEAD", help="--static: the revision to check (default HEAD)")
+    parser.add_argument("--emit-expected", default=os.environ.get("PULP_FAMILIES_EMIT_DIR") or None,
+                        metavar="DIR", help="with --check, on blocking drift write the families file "
+                        "--write would produce to DIR/" + FAMILIES_FILE.name + " (the layout of the "
+                        "`" + EXPECTED_ARTIFACT + "` artifact, rooted at .shipyard/; default: "
+                        "$PULP_FAMILIES_EMIT_DIR when set; never implied by RUNNER_TEMP, so a "
+                        "fixture run cannot write into the uploaded artifact)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
@@ -743,6 +753,8 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
     fix = ("regenerate with\n  python3 tools/scripts/changed_surface_script_families.py "
            "--configure-only --write   (or --build-dir <configured dir> --write)")
     base = script_test_inputs.resolve_base(root, args.base)
+    touched = sorted(script_test_inputs.changed_files(root, base)) if base else None
+    scope = set(touched) if touched is not None else None
     removed = globally_removed_registered_tests(root, base, current, updated)
     if removed:
         print("changed-surface script families: file=" + str(FAMILIES_FILE) +
@@ -754,8 +766,10 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
         print("This is always blocking on pull-request heads; regenerate from a complete "
               "gate-profile configure.", file=sys.stderr)
         if not script_test_inputs.advisory_here():
+            # Blocking whatever the diff scope; whether fragment drift defers
+            # the artifact still uses the fragment check's own scope.
+            emit_families(root, args, tests, updated, base, scope)
             return 1
-    touched = sorted(script_test_inputs.changed_files(root, base)) if base else None
     if touched is not None and not any(blocks_on(path) for path in touched):
         print(f"changed-surface script families: file={FAMILIES_FILE}; cause_class=ADVISORY_DRIFT; "
               f"evidence=generated family mapping differs but this change touches none of its inputs; "
@@ -768,11 +782,62 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
           file=sys.stderr)
     for line in describe_drift(current, updated)[:12]:
         print(f"  {line}", file=sys.stderr)
+    emit_families(root, args, tests, updated, base, scope)
     if script_test_inputs.advisory_here():
         print("::warning title=changed-surface script families stale (advisory in a merge group)::"
               "regenerate on the next push")
         return 0
     return 1
+
+
+def emit_families(root: Path, args: argparse.Namespace, tests: list[dict], updated: str,
+                  base: str | None, touched: set[str] | None) -> None:
+    """On blocking drift, write the expected families file under
+    --emit-expected unless emit_refusal names a reason not to."""
+    if not getattr(args, "emit_expected", None):
+        return
+    refusal = emit_refusal(root, args.build_dir, tests, base, touched)
+    if refusal:
+        print(f"changed-surface script families: no expected {FAMILIES_FILE} written to "
+              f"{args.emit_expected}: {refusal}", file=sys.stderr)
+        return
+    target = Path(args.emit_expected) / FAMILIES_FILE.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(updated, encoding="utf-8")
+    print(f"changed-surface script families: expected {FAMILIES_FILE} written to {target}. "
+          f"No-configure repair: `shipyard apply-derived --pr <n> --push`, or download the "
+          f"`{EXPECTED_ARTIFACT}` artifact of this run and copy it to {FAMILIES_FILE}.",
+          file=sys.stderr)
+
+
+def emit_refusal(root: Path, build_dir: Path, tests: list[dict], base: str | None,
+                 touched: set[str] | None) -> str | None:
+    """Why --check must not emit the expected families file, or None.
+
+    The file is generated from the checked-in script-input fragments. When this
+    configure would change them, script-test-inputs-drift fails in the same
+    run and emits replacement fragments, and a families file from the old
+    fragments would already be stale against them: defer the families repair
+    until CI checks the head that holds the fragment repair. A merge group's
+    advisory run never emits (an unrelated job failure would publish it).
+    Only fragment drift this change owns defers it: that is exactly what the
+    fragment check blocks on and emits, so advisory drift elsewhere never
+    withholds a families repair. A stale configure never emits either: it can
+    omit a newly registered test and so drop that test's mappings."""
+    if script_test_inputs.advisory_here():
+        return "a merge group's drift is advisory and leaves nothing to apply"
+    stale_note = script_test_inputs.stale_build_reason(build_dir, root)
+    if stale_note:
+        return "this build tree may be stale (" + stale_note.split("; ")[0] + "); reconfigure first"
+    declared = (script_inputs_store.load(root) or {}).get("tests") or {}
+    current = {"tests": script_test_inputs.script_entries({"tests": tests}, root, build_dir)}
+    stale = sorted(name for kind, name, paths in script_test_inputs.drift(current, {"tests": declared})
+                   if script_test_inputs.drift_owned(kind, name, paths, current, root, base, touched))
+    if stale:
+        return ("the checked-in script-input fragments differ from this configure ("
+                + ", ".join(stale[:5]) + (", ..." if len(stale) > 5 else "")
+                + "); repair them first, then the families file is checked again on that head")
+    return None
 
 
 def outside_gate_profile(build_dir: Path, tests: dict | None = None) -> list[str]:

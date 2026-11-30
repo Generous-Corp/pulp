@@ -1,0 +1,79 @@
+{
+  "id": "smf-sysex-extraction",
+  "title": "Extract complete SysEx frames from Standard MIDI Files",
+  "classification": "public_sdk",
+  "delivery_state": "pending",
+  "claim_id": "0db65412-7982-48eb-aab9-58a7fcbe7a01",
+  "owned_paths": [
+    ".agents/skills/timeline/SKILL.md",
+    ".agents/skills/timeline/references/smf-interop.md",
+    "core/smf/CMakeLists.txt",
+    "core/smf/include/pulp/smf/sysex.hpp",
+    "core/smf/src/smf_decode.cpp",
+    "docs/guides/timeline-sdk.md",
+    "docs/status/sequencer-exposure/rows/smf-sysex-extraction.json",
+    "test/test_timeline_smf.cpp"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_timeline_smf.cpp",
+      "needles": [
+        "SMF SysEx extraction retains complete frames and native track ticks",
+        "SMF SysEx extraction rejects malformed framing and unfinished messages",
+        "SMF SysEx extraction bounds assembled frames and total output across tracks"
+      ]
+    },
+    {
+      "path": "docs/guides/timeline-sdk.md",
+      "needles": [
+        "pulp::smf::extract_sysex"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "Clients link Pulp::smf-interop and pass SMF bytes to extract_sysex. The SDK returns bounded, owned SysEx frames with track and tick provenance.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/smf/include/pulp/smf/sysex.hpp",
+          "needles": [
+            "struct SysexExtractionLimits",
+            "extract_sysex(std::span<const std::uint8_t> file_bytes"
+          ]
+        },
+        {
+          "kind": "sdk_target",
+          "path": "core/smf/CMakeLists.txt",
+          "needles": [
+            "add_library(pulp::smf-interop ALIAS pulp-smf-interop)",
+            "$<INSTALL_INTERFACE:include>"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "The existing timeline CLI continues to import SMF through the timeline event policy. SysEx frame extraction is an SDK file operation."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "The existing timeline MCP tools continue to consume timeline documents and events. SDK clients use extract_sysex for raw frame access."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The extractor works on caller-supplied file bytes outside live product control."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The timeline skill and SDK guide document this file-interop API. It contributes no generated design-time capability row."
+    }
+  }
+}
