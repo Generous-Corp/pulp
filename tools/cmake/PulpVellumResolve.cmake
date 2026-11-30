@@ -6,7 +6,9 @@
 #
 # Settings
 #   PULP_UI       vellum | none, from -D or the environment (the same variable
-#                 and values setup.sh reads). Unset asks for nothing. vellum
+#                 and values setup.sh reads); a later change to the environment
+#                 value applies to an existing build directory. Unset asks for
+#                 nothing. vellum
 #                 turns PULP_ENABLE_PULP_VELLUM on; none turns every Vellum
 #                 option off, so nothing is found or fetched and editor-less
 #                 plug-ins build.
@@ -253,11 +255,21 @@ endfunction()
 # pulp_resolve_vellum()
 # Run once from the top-level CMakeLists.txt before any Vellum option is read.
 macro(pulp_resolve_vellum)
-    if(NOT DEFINED CACHE{PULP_UI})
+    # -D wins on the configure that sets it. After that, a changed PULP_UI in
+    # the environment wins too, so `PULP_UI=none pulp build` in an existing
+    # build directory turns Vellum off instead of keeping the cached value.
+    if(NOT DEFINED CACHE{_PULP_UI_ENV_SEEN})
+        if(NOT DEFINED CACHE{PULP_UI})
+            set(PULP_UI "$ENV{PULP_UI}" CACHE STRING
+                "UI provider: vellum or none (empty: Vellum only when a PULP_ENABLE_PULP_VELLUM* option is ON)")
+        endif()
+    elseif(DEFINED ENV{PULP_UI} AND NOT "$ENV{PULP_UI}" STREQUAL "${_PULP_UI_ENV_SEEN}")
+        message(STATUS "Pulp: PULP_UI=$ENV{PULP_UI} from the environment")
         set(PULP_UI "$ENV{PULP_UI}" CACHE STRING
-            "UI provider: vellum or none (empty: Vellum only when a PULP_ENABLE_PULP_VELLUM* option is ON)")
-        set_property(CACHE PULP_UI PROPERTY STRINGS ";vellum;none")
+            "UI provider: vellum or none (empty: Vellum only when a PULP_ENABLE_PULP_VELLUM* option is ON)" FORCE)
     endif()
+    set(_PULP_UI_ENV_SEEN "$ENV{PULP_UI}" CACHE INTERNAL "")
+    set_property(CACHE PULP_UI PROPERTY STRINGS ";vellum;none")
     if(NOT PULP_UI MATCHES "^(|vellum|none)$")
         message(FATAL_ERROR "Pulp: PULP_UI='${PULP_UI}' is not vellum or none")
     endif()

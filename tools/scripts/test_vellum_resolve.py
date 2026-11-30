@@ -407,6 +407,28 @@ class VellumResolveTests(unittest.TestCase):
         self.assertEqual(result.fixture_line(), "vellum=none")
         self.assertEqual(result.calls, [])
 
+    @needs_darwin_arm64
+    def test_ui_none_from_environment_applies_to_an_existing_build(self) -> None:
+        build = self.base / "existing-build"
+        self.assertConfigured(self.configure("-DPULP_UI=vellum", build=build))
+        (self.fixture / "OFFLINE").touch()
+        shutil.rmtree(self.sdk_root)
+        result = self.configure(build=build, env={"PULP_UI": "none"})
+        self.assertConfigured(result)
+        self.assertEqual(result.fixture_line(), "vellum=none")
+        self.assertEqual(result.calls, [])
+        # The environment unchanged, a -D on a later configure wins again.
+        (self.fixture / "OFFLINE").unlink()
+        again = self.configure("-DPULP_UI=vellum", build=build, env={"PULP_UI": "none"})
+        self.assertConfigured(again)
+        self.assertIn(f"vellum={PINNED}", again.fixture_line())
+
+    def test_cli_ui_wins_over_environment_on_first_configure(self) -> None:
+        result = self.configure("-DPULP_UI=none", "-DPULP_ENABLE_PULP_VELLUM=ON", env={"PULP_UI": "vellum"})
+        self.assertConfigured(result)
+        self.assertEqual(result.fixture_line(), "vellum=none")
+        self.assertEqual(result.calls, [])
+
     @needs_darwin
     def test_intel_macos_falls_back_to_none_with_one_line(self) -> None:
         result = self.configure("-DPULP_UI=vellum", "-DCMAKE_OSX_ARCHITECTURES=x86_64")
