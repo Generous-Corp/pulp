@@ -103,7 +103,8 @@ if(NOT _pulp_retired)
         PULP_SELECT_WITH_TARGETS "pulp-format-core")
 endif()
 
-if(TARGET pulp-view-core)
+pulp_test_retired_in_vellum_mode(format-core-poison-control _pulp_retired)
+if(TARGET pulp-view-core AND NOT _pulp_retired)
     add_library(pulp-test-format-core-poison-control OBJECT EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
     _pulp_legacy_view_usage(pulp-test-format-core-poison-control)
