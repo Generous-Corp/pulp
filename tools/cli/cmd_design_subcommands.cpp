@@ -1184,33 +1184,10 @@ int run_tweak(const std::vector<std::string>& rest) {
         return 1;
     }
     fs::path dest = out.empty() ? file : out;
-    // Write atomically: a full write to a sibling temp file, verified, then a
-    // rename over the destination — so a crash or a full disk mid-write leaves
-    // the original artifact intact rather than truncated.
-    fs::path tmp = dest;
-    tmp += ".pulp-tweak.tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            std::cerr << "Error: cannot write " << dest << "\n";
-            return 1;
-        }
-        f << rewritten->text;
-        f.flush();
-        if (!f.good()) {
-            std::cerr << "Error: failed writing " << dest << "\n";
-            f.close();
-            std::error_code rm;
-            fs::remove(tmp, rm);
-            return 1;
-        }
-    }
-    std::error_code rn;
-    fs::rename(tmp, dest, rn);
-    if (rn) {
-        std::cerr << "Error: cannot replace " << dest << ": " << rn.message() << "\n";
-        std::error_code rm;
-        fs::remove(tmp, rm);
+    // Atomic, exclusive-temp write so a crash or a full disk leaves the
+    // original artifact intact and a planted link cannot redirect the write.
+    if (!write_text_file_atomic(dest, rewritten->text)) {
+        std::cerr << "Error: cannot write " << dest << "\n";
         return 1;
     }
     std::cout << "Updated " << sets.size() << " parameter(s) -> " << dest.string() << "\n";

@@ -1784,3 +1784,25 @@ TEST_CASE("pulp design lint-adherence refuses an input it cannot read",
     REQUIRE(r.stdout_output.find("Adherence:") == std::string::npos);
     fs::remove_all(tmp);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("pulp design tweak does not write through a planted temp-name symlink",
+          "[cli][design-tweak][shellout]") {
+    if (!binary_exists()) {
+        SKIP("pulp not built");
+    }
+    auto dir = unique_temp_dir("pulp-tweak-symlink");
+    auto art = write_tweak_artifact(dir, kTweakBody);
+    auto victim = dir / "victim.txt";
+    {
+        std::ofstream f(victim);
+        f << "KEEP";
+    }
+    fs::create_symlink(victim, dir / "ui.js.pulp-tweak.tmp");
+    auto r = run_pulp({"design", "tweak", art.string(), "--set", "radius=16"});
+    REQUIRE(r.exit_code == 0);
+    REQUIRE(read_text(victim) == "KEEP");
+    REQUIRE(read_text(art).find("\"radius\":16") != std::string::npos);
+    fs::remove_all(dir);
+}
+#endif
