@@ -41,7 +41,7 @@ def check_deps_audit_failure_is_visible() -> int:
             f'ROOT=/nonexistent; PYTHON="{sys.executable}"\n'
             + block.replace('DEPS_AUDIT="$ROOT/tools/deps/audit.py"', f'DEPS_AUDIT="{fake}"', 1)
         )
-        result = subprocess.run(("bash", "-c", script), capture_output=True, text=True,
+        result = subprocess.run(("bash", "-c", script), capture_output=True, text=True, encoding="utf-8",
                                 check=False, timeout=10)
     if "CERTIFICATE_VERIFY_FAILED" not in result.stderr or "FAILED:deps audit" not in result.stderr:
         print("FAIL: deps-audit failure output is hidden from the pre-push user\n"
