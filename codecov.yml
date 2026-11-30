@@ -242,6 +242,9 @@ component_management:
       paths:
         - "core/audio/**"
         - "!core/audio/platform/**"
+    - component_id: device
+      name: device
+      paths: ["core/device/**"]
     - component_id: authoring_capsule
       name: authoring_capsule
       paths: ["core/authoring_capsule/**"]
