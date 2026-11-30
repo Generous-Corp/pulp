@@ -16,8 +16,9 @@ The cases, end to end through the CLI:
     directory), the file is copied into `<output>/assets/<sha256>.png`, and
     the saved document still paints it after the source is deleted;
   - a symlink inside an allowed folder that points outside it is refused;
-  - a missing external file still reports `asset-unresolved` and records no
-    path.
+  - a missing external file is refused the same way, before any lookup, so
+    the answer reveals nothing about which outside files exist;
+  - a dry run is refused too, and prints neither the path nor the file's hash.
 
 Usage: test_import_design_external_asset.py --importer <pulp-import-design>
                                             --observer <pulp-design-ir-observe>
@@ -128,13 +129,24 @@ class ExternalAssetTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr[-400:])
         self.assertIn("--asset-root requires an existing directory", result.stderr)
 
-    def test_missing_external_file_still_reports_unresolved(self) -> None:
+    def test_missing_external_file_is_refused_the_same_way(self) -> None:
+        # Refused before any lookup, so the answer does not reveal whether an
+        # outside file exists.
         result = self.import_design()
-        self.assertEqual(result.returncode, 0, result.stderr[-400:])
-        self.assertIn("asset-unresolved", result.stderr)
-        asset = self.manifest_asset()
-        self.assertNotIn("local_path", asset)
-        self.assertFalse((self.output.parent / "assets").exists())
+        self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
+        self.assertIn("outside the design directory", result.stderr)
+        self.assertNotIn("asset-unresolved", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_dry_run_refuses_without_reading_the_file(self) -> None:
+        source = self.root / "external" / "art.png"
+        shutil.copy2(IMAGE, source)
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        result = self.import_design("--dry-run")
+        self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
+        self.assertIn("outside the design directory", result.stderr)
+        self.assertNotIn(digest, result.stdout + result.stderr)
+        self.assertNotIn(str(source), result.stdout)
 
 
 def main() -> int:

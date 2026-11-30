@@ -6233,6 +6233,12 @@ Detect-only directory inputs (`pulp import-design --detect-only --directory <dir
 tests on that deterministic order; raw `std::filesystem::directory_iterator` order differs
 between macOS and Linux.
 
+Detection matches each fingerprint clause against one snapshot of the input. `directory-files` only
+matches a directory input and counts regular files only, a manifest or `json-key-equals` input must
+be one whole JSON document (a valid prefix followed by other text is rejected), and formats are ranked
+by confidence ratio before raw match count. A directory holding only `DESIGN.md` is detected as that
+file.
+
 ## Bridge Handler Scaffold (Claude Design only)
 
 For `--from claude`, the CLI emits a starter C++ file demonstrating how to wire `pulp::view::EditorBridge` so the imported design's editor JS can `postMessage` into the C++ processor:

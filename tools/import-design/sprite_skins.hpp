@@ -62,4 +62,11 @@ bool localize_ir_assets(pulp::view::DesignIR& ir, const std::string& output_file
                         const std::vector<std::filesystem::path>& source_roots,
                         std::string* error = nullptr);
 
+/// The checks of `localize_ir_assets` (containment, missing/unreadable files,
+/// declared hashes) with nothing copied and `ir` untouched, so `--dry-run`
+/// vets an untrusted design exactly as the real run would.
+bool verify_ir_asset_containment(const pulp::view::DesignIR& ir, const std::string& output_file,
+                                 const std::vector<std::filesystem::path>& source_roots,
+                                 std::string* error = nullptr);
+
 }  // namespace pulp::import_design

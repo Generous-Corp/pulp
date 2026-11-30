@@ -636,12 +636,12 @@ bool has_blocking_asset_diagnostic(const IRAssetManifest& manifest) {
     return false;
 }
 
-DesignIrAssetOptions make_asset_options(const std::string& input_file,
-                                        const std::string& input_url,
-                                        bool allow_network_fetch,
-                                        int asset_timeout_ms,
-                                        const std::string& asset_cache_dir,
-                                        const std::unordered_map<std::string, std::string>& expected_asset_hashes) {
+DesignIrAssetOptions
+make_asset_options(const std::string& input_file, const std::string& input_url,
+                   bool allow_network_fetch, int asset_timeout_ms,
+                   const std::string& asset_cache_dir,
+                   const std::unordered_map<std::string, std::string>& expected_asset_hashes,
+                   const std::vector<fs::path>& extra_asset_roots = {}) {
     DesignIrAssetOptions asset_options;
     asset_options.allow_network_fetch = allow_network_fetch;
     asset_options.network_timeout_ms = asset_timeout_ms;
@@ -655,6 +655,7 @@ DesignIrAssetOptions make_asset_options(const std::string& input_file,
                                           : input_path.parent_path();
     }
     asset_options.expected_hash_by_uri = expected_asset_hashes;
+    asset_options.extra_asset_roots = extra_asset_roots;
     return asset_options;
 }
 
@@ -2484,11 +2485,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: --detect-only requires --file <path> or --directory <path>\n";
             return 1;
         }
-        if (!fs::exists(scan_path)) {
+        std::error_code scan_ec;
+        if (!fs::exists(scan_path, scan_ec) || scan_ec) {
             std::cerr << "Error: path does not exist: " << scan_path << "\n";
             return 1;
         }
-        if (!report_new_format && fs::is_regular_file(scan_path)) {
+        if (!report_new_format && fs::is_regular_file(scan_path, scan_ec)) {
             const auto explicit_browser = browser_path.empty()
                 ? std::optional<fs::path>{}
                 : std::optional<fs::path>{browser_path};
@@ -2504,15 +2506,15 @@ int main(int argc, char* argv[]) {
         if (!compat_override.empty()) {
             compat_path = compat_override;
         } else {
-            fs::path start = fs::is_directory(scan_path)
-                ? fs::path(scan_path)
-                : fs::path(scan_path).parent_path();
+            fs::path start = fs::is_directory(scan_path, scan_ec)
+                                 ? fs::path(scan_path)
+                                 : fs::path(scan_path).parent_path();
             if (start.empty()) start = fs::current_path();
             compat_path = det::find_compat_json(start);
             if (compat_path.empty())
                 compat_path = det::find_compat_json(fs::current_path());
         }
-        if (compat_path.empty() || !fs::exists(compat_path)) {
+        if (compat_path.empty() || !fs::exists(compat_path, scan_ec) || scan_ec) {
             std::cerr << "Error: compat.json not found"
                          " (pass --compat <path> or run from a Pulp checkout)\n";
             return 1;
@@ -3074,9 +3076,9 @@ int main(int argc, char* argv[]) {
         input_file = pulp_zip_keepalive->scene_json_path.string();
         std::cout << "Persisted ZIP assets → " << pulp_zip_keepalive->final_dir << "\n";
     }
-    auto source_roots = pulp::import_design::import_asset_source_roots(make_asset_options(
-        input_file, input_url, allow_network_fetch, asset_timeout_ms, asset_cache_dir, {}));
-    source_roots.insert(source_roots.end(), extra_asset_roots.begin(), extra_asset_roots.end());
+    const auto source_roots = pulp::import_design::import_asset_source_roots(
+        make_asset_options(input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                           asset_cache_dir, {}, extra_asset_roots));
 
     if (execute_bundle && !runtime_error.empty()) {
         // Surface the harness-fallback reason so users can tell when the
@@ -3303,17 +3305,19 @@ int main(int argc, char* argv[]) {
 
     if (artifact_emit == ArtifactEmit::ir_json) {
         if (import_preparation.refreshes_source_assets()) {
-            const auto asset_options = make_asset_options(
-                input_file, input_url, allow_network_fetch,
-                asset_timeout_ms, asset_cache_dir, expected_asset_hashes);
+            const auto asset_options =
+                make_asset_options(input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                                   asset_cache_dir, expected_asset_hashes, extra_asset_roots);
             refresh_design_ir_asset_manifest(ir, asset_options);
             print_asset_manifest_diagnostics(ir.asset_manifest);
             if (has_blocking_asset_diagnostic(ir.asset_manifest)) return 1;
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
-                                                         &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, output_file, source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                    &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3343,9 +3347,9 @@ int main(int argc, char* argv[]) {
     if (artifact_emit == ArtifactEmit::cpp) {
         const auto paths = resolve_cpp_output_paths(output_file);
         if (import_preparation.refreshes_source_assets()) {
-            const auto asset_options = make_asset_options(
-                input_file, input_url, allow_network_fetch,
-                asset_timeout_ms, asset_cache_dir, expected_asset_hashes);
+            const auto asset_options =
+                make_asset_options(input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                                   asset_cache_dir, expected_asset_hashes, extra_asset_roots);
             refresh_design_ir_asset_manifest(ir, asset_options);
             print_asset_manifest_diagnostics(ir.asset_manifest);
             if (has_blocking_asset_diagnostic(ir.asset_manifest)) return 1;
@@ -3353,10 +3357,12 @@ int main(int argc, char* argv[]) {
                 ir, ir.asset_manifest,
                 asset_options.base_directory.string());
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(ir, paths.source.string(), source_roots,
-                                                         &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, paths.source.string(), source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(
+                                ir, paths.source.string(), source_roots, &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3555,12 +3561,14 @@ int main(int argc, char* argv[]) {
     // Self-contained JS export: copy referenced assets to `<outdir>/assets/`
     // and rewrite the IR to output-relative paths BEFORE codegen, so the
     // emitted setImageSource/registerFont calls survive the decode scratch
-    // dir's deletion. Skipped for --dry-run (must not write files) and for
+    // dir's deletion. --dry-run only verifies (writes nothing, still refuses an escape); skipped for
     // baked emits (cpp/swiftui codegen does not consume asset paths).
-    if (!dry_run && artifact_emit == ArtifactEmit::js) {
+    if (artifact_emit == ArtifactEmit::js) {
         std::string localization_error;
-        if (!pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
-                                                     &localization_error)) {
+        if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                            ir, output_file, source_roots, &localization_error)
+                      : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                &localization_error))) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }

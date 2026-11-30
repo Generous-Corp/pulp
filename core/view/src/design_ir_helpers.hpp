@@ -231,7 +231,10 @@ inline std::optional<std::filesystem::path> verified_packaged_asset_file(
     const auto leaf = std::filesystem::path(*asset.local_path).filename();
     if (leaf.empty()) return std::nullopt;
     const auto candidate = existing_asset_file(asset_base_directory / "assets" / leaf);
-    if (!candidate || !asset_file_matches_declared_sha256(asset, *candidate))
+    // A symlink in the package pointing out is refused even when the declared
+    // hash matches, because the document controls that hash.
+    if (!candidate || !asset_path_within(*candidate, asset_base_directory) ||
+        !asset_file_matches_declared_sha256(asset, *candidate))
         return std::nullopt;
     return candidate;
 }

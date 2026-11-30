@@ -1818,6 +1818,18 @@ TEST_CASE("asset localization copies only contained sources whose declared hash 
         CHECK(tree.read(output.parent_path() / ir.root.attributes.at("asset_path")) ==
               "logo-pixels");
     }
+    SECTION("a sibling directory sharing the design's name prefix is refused") {
+        tree.write(tree.root / "design-evil/art.png", "evil-bytes");
+        refused(manifest_ir(tree.root / "design-evil/art.png"), "outside the design directory");
+    }
+    SECTION("drive-letter and UNC references are refused") {
+        for (const char* raw : {"C:secret.png", "C:\\secret.png", "//server/share/secret.png",
+                                "\\\\server\\share\\secret.png"}) {
+            pulp::view::DesignIR ir;
+            ir.root.attributes["asset_path"] = raw;
+            refused(std::move(ir), "outside the design directory");
+        }
+    }
     SECTION("a symlink inside the design pointing out is refused") {
         std::error_code ec;
         fs::create_symlink(secret, design / "art/linked.png", ec);
@@ -1868,6 +1880,62 @@ TEST_CASE("sprite skin resolution leaves a manifest path outside the design unre
     fs::create_symlink(tree.root / "secret.png", tree.root / "shared/linked.png", ec);
     REQUIRE_FALSE(ec);
     CHECK_FALSE(resolved_path("../shared/linked.png", with_shared).has_value());
+
+    // A sibling whose name starts with the design's name is still outside it.
+    tree.write(tree.root / "design-evil/art.png", "evil-pixels");
+    CHECK_FALSE(resolved_path((tree.root / "design-evil/art.png").string(), {design}).has_value());
+
+    // A file symlink inside the design pointing out is refused.
+    fs::create_symlink(tree.root / "secret.png", design / "assets/linked.png", ec);
+    REQUIRE_FALSE(ec);
+    CHECK_FALSE(resolved_path("assets/linked.png", {design}).has_value());
+    CHECK_FALSE(resolved_path((design / "assets/linked.png").string(), {design}).has_value());
+
+    // `..` after a symlinked directory: the kernel resolves deep/../.. to the
+    // design itself while the text folds it to the design's parent. The path
+    // that was checked is the one returned, so the outside file is never named.
+    fs::create_directories(design / "a/b");
+    fs::create_directory_symlink(design / "a/b", design / "deep", ec);
+    REQUIRE_FALSE(ec);
+    const auto escaped = resolved_path(design.string() + "/deep/../../secret.png", {design});
+    if (escaped) {
+        CHECK(fs::weakly_canonical(*escaped) != fs::weakly_canonical(tree.root / "secret.png"));
+        CHECK(fs::weakly_canonical(*escaped).string().rfind(fs::weakly_canonical(design).string(),
+                                                            0) == 0);
+    }
+
+    // A font local_path outside the design is left unresolved too.
+    pulp::view::DesignIR fonts;
+    pulp::view::IRAssetRef face;
+    face.asset_id = "face";
+    face.local_path = (tree.root / "secret.png").string();
+    fonts.asset_manifest.assets.push_back(face);
+    fonts.font_family_assets.push_back({});
+    fonts.font_family_assets.back().asset_id = "face";
+    id::resolve_sprite_skins(fonts, envelope.string(), {design}, true, false, false);
+    CHECK(fonts.font_family_assets.back().resolved_path.empty());
+}
+
+TEST_CASE("sprite skin resolution follows a symlinked parent of the design directory",
+          "[import-design][assets][path-escape]") {
+    TempTree tree;
+    tree.write(tree.root / "real/design/scene.pulp.json", "{}");
+    tree.write(tree.root / "real/design/assets/inside.png", "inside-pixels");
+    std::error_code ec;
+    fs::create_directory_symlink(tree.root / "real", tree.root / "link", ec);
+    REQUIRE_FALSE(ec);
+    const auto design = tree.root / "link/design";
+
+    pulp::view::DesignIR ir;
+    pulp::view::IRAssetRef asset;
+    asset.asset_id = "art";
+    asset.local_path = "assets/inside.png";
+    ir.asset_manifest.assets.push_back(asset);
+    ir.root.attributes["asset_ref"] = "art";
+    id::resolve_sprite_skins(ir, (design / "scene.pulp.json").string(), {design}, true, false,
+                             false);
+    REQUIRE(ir.root.attributes.contains("asset_path"));
+    CHECK(tree.read(ir.root.attributes.at("asset_path")) == "inside-pixels");
 }
 
 TEST_CASE("browser CLI detection and direct inference preserve CLI disposition",
@@ -1916,5 +1984,77 @@ TEST_CASE("browser CLI detection and direct inference preserve CLI disposition",
         source = "stitch";
         CHECK_FALSE(id::infer_browser_html_source_cli(html, source));
         CHECK(source == "stitch");
+    }
+}
+
+TEST_CASE("sprite skin resolution judges the path it opens, not a symlink-resolved twin",
+          "[import-design][assets][path-escape]") {
+    TempTree tree;
+    const auto design = tree.root / "design";
+    const auto envelope = design / "scene.pulp.json";
+    tree.write(envelope, "{}");
+    tree.write(design / "real/a/b/keep.txt", "x");
+    tree.write(design / "secret.png", "decoy-inside");
+    tree.write(tree.root / "secret.png", "secret-bytes");
+    std::error_code ec;
+    fs::create_directories(design / "art", ec);
+    fs::create_directory_symlink(design / "real/a/b", design / "art/link", ec);
+    if (ec)
+        SKIP("symlinks unavailable");
+
+    // On disk this reaches design/secret.png (inside); textually it names
+    // <tree>/secret.png (outside). The returned path is what gets opened.
+    const std::string tricky = (design / "art/link").string() + "/../../../secret.png";
+
+    pulp::view::DesignIR ir;
+    pulp::view::IRAssetRef asset;
+    asset.asset_id = "art";
+    asset.local_path = tricky;
+    ir.asset_manifest.assets.push_back(asset);
+    ir.root.attributes["asset_ref"] = "art";
+    id::resolve_sprite_skins(ir, envelope.string(), {design}, true, false, false);
+    CHECK_FALSE(ir.root.attributes.contains("asset_path"));
+}
+
+TEST_CASE("dry-run asset verification refuses what the real run refuses and writes nothing",
+          "[import-design][assets][path-escape][dry-run]") {
+    TempTree tree;
+    const auto design = tree.root / "design";
+    const auto inside = design / "art/logo.png";
+    const auto secret = tree.root / "secret.png";
+    const auto output = tree.root / "published/ui.js";
+    tree.write(inside, "logo-pixels");
+    tree.write(secret, "secret-bytes");
+    const std::vector<fs::path> roots{design};
+
+    const auto manifest_ir = [](const fs::path& source, std::string hash = {}) {
+        pulp::view::DesignIR ir;
+        pulp::view::IRAssetRef asset;
+        asset.asset_id = "logo";
+        asset.local_path = source.string();
+        asset.content_hash = std::move(hash);
+        ir.asset_manifest.assets.push_back(asset);
+        return ir;
+    };
+
+    SECTION("an outside file is refused and nothing is created") {
+        const auto ir = manifest_ir(secret);
+        std::string error;
+        CHECK_FALSE(id::verify_ir_asset_containment(ir, output.string(), roots, &error));
+        CHECK(error.find("outside the design directory") != std::string::npos);
+        CHECK_FALSE(fs::exists(output.parent_path()));
+    }
+    SECTION("a wrong declared digest is refused") {
+        const auto ir = manifest_ir(inside, pulp::runtime::sha256_hex("other"));
+        std::string error;
+        CHECK_FALSE(id::verify_ir_asset_containment(ir, output.string(), roots, &error));
+        CHECK(error.find("does not match declared sha256") != std::string::npos);
+    }
+    SECTION("a contained file passes, leaves the IR alone and writes nothing") {
+        const auto ir = manifest_ir(inside);
+        std::string error;
+        CHECK(id::verify_ir_asset_containment(ir, output.string(), roots, &error));
+        CHECK(*ir.asset_manifest.assets[0].local_path == inside.string());
+        CHECK_FALSE(fs::exists(output.parent_path()));
     }
 }

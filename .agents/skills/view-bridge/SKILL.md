@@ -4388,5 +4388,9 @@ is not reachable from a host that dlopens it. The opt-in CLAP extension
 `pulp.editor-automation/1` (`PULP_EDITOR_AUTOMATION_EXTENSION`, default OFF)
 forwards `capture_png` to the open session's `EditorAutomation`; it is a test
 seam and absent from release plug-ins. See the `clap` skill.
+`pulp.editor-automation/2`, a separate id under the same opt-in, also
+forwards `observe` and `inject_input`, which the Vellum editors answer with
+their element tree and synthetic clicks and drags, so a host can check which
+controls an editor shows and that moving one reaches the parameter.
 
 `inspect::ControlGpuHealthViewAdapter` takes its captured-PNG analysis as `Config::analyze_png` rather than calling the view layer, so a host on Vellum views supplies `pulp::vellum_components::analyze_png_content`. The field order matters for designated initializers: `analyze_png` follows `provider`.
