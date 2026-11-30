@@ -48,8 +48,12 @@ Vellum on its own when the build asks for it: `-DPULP_UI=vellum`, or any
    `pulp.lock`), and staged.
 
 `PULP_VELLUM` selects the release. Set it with `-DPULP_VELLUM=`, in the
-environment, or as a `vellum = "..."` line in a project's `pulp.toml`; the
-first one set wins, in that order.
+environment, or as a `vellum = "..."` line in the `pulp.toml` at the top of the
+source tree being configured; the first one set wins, in that order. This
+resolution runs when Pulp's own CMakeLists.txt is configured: the checkout
+itself, or a project that adds Pulp with `add_subdirectory`. A project built
+against an installed Pulp SDK uses the Vellum SDK bundled with it, and does not
+read these settings.
 
 | `PULP_VELLUM` | Release |
 |---------------|---------|
@@ -63,6 +67,8 @@ falls back to the pinned release: offline, configure stops instead.
 
 `PULP_UI=none` (on the command line or in the environment) turns every Vellum
 option off, so nothing is found or downloaded and editor-less plug-ins build.
+In CMake it affects Vellum only; `PULP_UI=none ./setup.sh` also skips the Skia
+and Dawn downloads.
 The prebuilt SDK is darwin-arm64 only; on Linux, Windows, iOS and Intel or
 universal macOS, `PULP_UI=vellum` builds without Vellum and says so in one
 line, while a `PULP_ENABLE_PULP_VELLUM*` option needs your own `Vellum_DIR`.

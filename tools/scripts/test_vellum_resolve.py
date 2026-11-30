@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,14 @@ HELPER = ROOT / "tools/scripts/bundle_vellum_sdk.py"
 RELEASE = ROOT / "tools/deps/vellum_release.py"
 sys.path.insert(0, str(RELEASE.parent))
 sys.path.insert(0, str(HELPER.parent))
+
+CMAKE = os.environ.get("PULP_TEST_CMAKE") or "cmake"
+# The prebuilt SDK exists only for darwin-arm64, and the fixture targets the
+# host, so the cases that resolve a release run only there.
+DARWIN_ARM64 = platform.system() == "Darwin" and platform.machine() == "arm64"
+needs_darwin_arm64 = unittest.skipUnless(
+    DARWIN_ARM64, "the fixture targets this host, and only darwin-arm64 has a prebuilt Vellum SDK")
+needs_darwin = unittest.skipUnless(platform.system() == "Darwin", "CMAKE_OSX_ARCHITECTURES applies on macOS only")
 
 PINNED, NEWER, OTHER, PRERELEASE, DRAFT = "v1.0.0", "v1.1.0", "v1.0.5", "v1.2.0", "v1.3.0"
 GPU_DIGEST = "e" * 64
@@ -197,7 +206,7 @@ class VellumResolveTests(unittest.TestCase):
         environment.update(env or {})
         fetch = f"{sys.executable};{Path(__file__).resolve()};--as-helper;{self.fixture}"
         proc = subprocess.run(
-            ["cmake", "-S", str(self.project), "-B", str(build),
+            [CMAKE, "-S", str(self.project), "-B", str(build),
              f"-DPULP_VELLUM_LOCK_FILE={self.lock}", f"-DPULP_VELLUM_FETCH_COMMAND={fetch}", *args],
             capture_output=True, text=True, encoding="utf-8", env=environment, timeout=300)
         return Result(proc, self.calls()[before:])
@@ -222,6 +231,7 @@ class VellumResolveTests(unittest.TestCase):
 
     # -- pinned --------------------------------------------------------------
 
+    @needs_darwin_arm64
     def test_pinned_fetch_is_verified_then_cached(self) -> None:
         first = self.configure("-DPULP_UI=vellum")
         self.assertConfigured(first)
@@ -235,11 +245,13 @@ class VellumResolveTests(unittest.TestCase):
         self.assertIn(f"vellum={PINNED}", second.fixture_line())
         self.assertEqual(second.calls, [])
 
+    @needs_darwin_arm64
     def test_option_alone_requests_vellum(self) -> None:
         result = self.configure("-DPULP_ENABLE_PULP_VELLUM=ON")
         self.assertConfigured(result)
         self.assertIn(f"vellum={PINNED}", result.fixture_line())
 
+    @needs_darwin_arm64
     def test_pinned_refuses_published_checksum_that_differs_from_lock(self) -> None:
         sums = self.fixture / "releases" / PINNED / "SHA256SUMS"
         sums.write_text(sums.read_text().replace(self.pinned_digest, "0" * 64))
@@ -247,6 +259,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertRefused(result, "pulp.lock vellum.sdk_digest")
         self.assertFalse((self.sdk_root / PINNED).exists())
 
+    @needs_darwin_arm64
     def test_pinned_refuses_archive_that_differs_from_lock(self) -> None:
         archive = self.fixture / "releases" / PINNED / "vellum-sdk-1.0.0-darwin-arm64.tar.gz"
         archive.write_bytes(sdk_archive(OTHER))
@@ -255,6 +268,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertFalse((self.sdk_root / PINNED).exists())
         self.assertFalse((self.cache / archive.name).exists())
 
+    @needs_darwin_arm64
     def test_cut_off_cached_archive_is_fetched_again(self) -> None:
         self.cache.mkdir()
         (self.cache / "vellum-sdk-1.0.0-darwin-arm64.tar.gz").write_bytes(b"cut off")
@@ -262,6 +276,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertConfigured(result)
         self.assertIn(f"vellum={PINNED}", result.fixture_line())
 
+    @needs_darwin_arm64
     def test_offline_names_what_is_missing_and_the_fix(self) -> None:
         (self.fixture / "OFFLINE").touch()
         result = self.configure("-DPULP_UI=vellum")
@@ -270,6 +285,7 @@ class VellumResolveTests(unittest.TestCase):
 
     # -- latest and explicit -------------------------------------------------
 
+    @needs_darwin_arm64
     def test_latest_resolves_newest_published_release(self) -> None:
         result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest")
         self.assertConfigured(result)
@@ -278,6 +294,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertEqual(result.output.count("pairing is untested"), 1)
         self.assertTrue(any(call.startswith("api repos/Generous-Corp/vellum/releases?") for call in result.calls))
 
+    @needs_darwin_arm64
     def test_latest_is_not_looked_up_again_on_reconfigure(self) -> None:
         build = self.base / "latest-build"
         self.assertConfigured(self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest", build=build))
@@ -286,6 +303,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertIn(f"vellum={NEWER}", again.fixture_line())
         self.assertEqual(again.calls, [])
 
+    @needs_darwin_arm64
     def test_latest_offline_is_an_error_not_the_pinned_release(self) -> None:
         self.assertConfigured(self.configure("-DPULP_UI=vellum"))  # pinned is staged
         (self.fixture / "OFFLINE").touch()
@@ -293,6 +311,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertRefused(result, "Vellum (latest) is not staged and could not be fetched")
         self.assertNotIn(f"vellum={PINNED}", result.fixture_line())
 
+    @needs_darwin_arm64
     def test_explicit_version_is_staged_and_warned(self) -> None:
         result = self.configure("-DPULP_UI=vellum", f"-DPULP_VELLUM={OTHER}")
         self.assertConfigured(result)
@@ -300,16 +319,19 @@ class VellumResolveTests(unittest.TestCase):
         self.assertIn(f"selects Vellum {OTHER}", result.output)
         self.assertIn("pairing is untested", result.output)
 
+    @needs_darwin_arm64
     def test_explicit_version_checksum_mismatch_is_refused(self) -> None:
         publish(self.fixture, "v1.0.6", corrupt_sums=True)
         result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=v1.0.6")
         self.assertRefused(result, "digest mismatch")
         self.assertFalse((self.sdk_root / "v1.0.6").exists())
 
+    @needs_darwin_arm64
     def test_unknown_selection_is_refused(self) -> None:
         result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=newest")
         self.assertRefused(result, "PULP_VELLUM='newest'")
 
+    @needs_darwin_arm64
     def test_environment_and_pulp_toml_select_a_release(self) -> None:
         from_env = self.configure("-DPULP_UI=vellum", env={"PULP_VELLUM": OTHER})
         self.assertConfigured(from_env)
@@ -322,6 +344,7 @@ class VellumResolveTests(unittest.TestCase):
         from_cli = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=pinned", env={"PULP_VELLUM": OTHER})
         self.assertIn(f"vellum={PINNED}", from_cli.fixture_line())
 
+    @needs_darwin_arm64
     def test_changing_the_selection_switches_release(self) -> None:
         build = self.base / "switch-build"
         self.assertConfigured(self.configure("-DPULP_UI=vellum", build=build))
@@ -336,7 +359,10 @@ class VellumResolveTests(unittest.TestCase):
     def user_sdk(self, version: str) -> Path:
         prefix = self.base / f"user-sdk-{version}"
         with tarfile.open(fileobj=io.BytesIO(sdk_archive(f"v{version}")), mode="r:gz") as tar:
-            tar.extractall(prefix, filter="data")
+            if sys.version_info >= (3, 12):
+                tar.extractall(prefix, filter="data")
+            else:
+                tar.extractall(prefix)
         return prefix / "sdk"
 
     def test_user_vellum_dir_wins_and_warns_on_version(self) -> None:
@@ -348,6 +374,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertIn("version '9.9.9'", result.output)
         self.assertIn(f"tested with Vellum {PINNED}", result.output)
 
+    @needs_darwin_arm64
     def test_user_prefix_path_wins_over_an_earlier_resolution(self) -> None:
         build = self.base / "user-build"
         self.assertConfigured(self.configure("-DPULP_UI=vellum", build=build))
@@ -380,6 +407,7 @@ class VellumResolveTests(unittest.TestCase):
         self.assertEqual(result.fixture_line(), "vellum=none")
         self.assertEqual(result.calls, [])
 
+    @needs_darwin
     def test_intel_macos_falls_back_to_none_with_one_line(self) -> None:
         result = self.configure("-DPULP_UI=vellum", "-DCMAKE_OSX_ARCHITECTURES=x86_64")
         self.assertConfigured(result)
