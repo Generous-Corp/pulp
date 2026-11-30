@@ -740,7 +740,9 @@ pulp_add_test_suite(pulp-test-editor-open-stages
 # umbrellas carry the host-free audio widgets but never the host-linked graph
 # editor, and the audio widgets never reach pulp::host. The source lint excludes
 # core/view/audio, whose targets own the audio-dependent headers.
-if(TARGET pulp-view-core AND TARGET pulp-view AND TARGET pulp-view-audio AND TARGET pulp-view-platform)
+pulp_test_retired_in_vellum_mode(pulp-view-core-audio-free _pulp_retired)
+if(TARGET pulp-view-core AND TARGET pulp-view AND TARGET pulp-view-audio AND TARGET pulp-view-platform
+        AND NOT _pulp_retired)
     # Each target's LINK_LIBRARIES, read after the whole configure has run so a
     # link added by any later directory is seen. The file sets one variable per
     # target, with the list joined by "|".
@@ -827,7 +829,8 @@ set_tests_properties(pulp-view-core-include-boundary
 # which pulp::view-audio alone publishes. Compile probes with each extracted
 # unit's own include directories and definitions (as the build computes them)
 # and with a pulp::view-audio consumer's, in a separate configure.
-if(TARGET pulp-view-audio AND TARGET pulp-view-core)
+pulp_test_retired_in_vellum_mode(pulp-view-audio-widgets-gate _pulp_retired)
+if(TARGET pulp-view-audio AND TARGET pulp-view-core AND NOT _pulp_retired)
     set(_widgets_gate_targets pulp-view-core)
     foreach(_widgets_gate_target pulp-view-script pulp-design-import)
         if(TARGET ${_widgets_gate_target})
@@ -902,7 +905,10 @@ set_tests_properties(pulp-view-audio-carve PROPERTIES LABELS "pr;view;gate" TIME
 # header but needs Meter's typeinfo from pulp-view-audio). This reads the
 # archives. view-script and design-import still bind audio widgets directly;
 # those edges are tracked debts, removed by the audio-widget seam (P19).
-if(NOT WIN32 AND TARGET pulp-view-audio AND TARGET pulp-view-script AND TARGET pulp-design-import)
+pulp_tests_retired_in_vellum_mode(_pulp_retired
+    pulp-view-audio-symbol-floor pulp-view-audio-symbol-floor-negative-contract)
+if(NOT WIN32 AND TARGET pulp-view-audio AND TARGET pulp-view-script AND TARGET pulp-design-import
+        AND NOT _pulp_retired)
     add_test(NAME pulp-view-audio-symbol-floor
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/archive_symbol_closure_check.py"
@@ -994,7 +1000,7 @@ if(PULP_HAS_CLAP AND NOT IOS AND NOT ANDROID)
 endif()
 
 if(PULP_HAS_SDL3)
-    pulp_test_retired_in_vellum_mode(pulp-test-sdl-native-input _pulp_retired)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-sdl-native-input sdl-native-input)
     if(NOT _pulp_retired)
         add_executable(pulp-test-sdl-native-input test_sdl_native_input.cpp)
         target_link_libraries(pulp-test-sdl-native-input PRIVATE pulp::view-core SDL3::SDL3-static)

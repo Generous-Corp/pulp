@@ -1016,10 +1016,18 @@ endif()
 # The same source's device-free admission-policy cases ([device-free]) need no
 # GPU, so they also run in every ordinary macOS build, outside the gpu-proof
 # label.
+# The cases need only the Processor contract; in the in-tree Vellum UI mode
+# pulp::format carries Vellum's own GPU device through the editor adapter, so
+# they link the UI-free format core there: one device per binary.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_gpu_boundary_format_core pulp::format-core)
+else()
+    set(_pulp_gpu_boundary_format_core pulp::format)
+endif()
 if(TARGET pulp::gpu-device AND PULP_MACOS)
     pulp_add_test_suite(pulp-test-graph-gpu-resource-admission-policy
         SOURCES test_graph_gpu_resource_admission.cpp harness/rt_allocation_probe.cpp
-        LIBRARIES pulp::gpu-audio pulp::audio pulp::host pulp::format pulp::runtime
+        LIBRARIES pulp::gpu-audio pulp::audio pulp::host ${_pulp_gpu_boundary_format_core} pulp::runtime
                   Threads::Threads
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
         TEST_SPEC "[device-free]"

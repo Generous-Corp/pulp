@@ -9,7 +9,8 @@ if(TARGET pulp-test-gpu-health-result
         LABELS "gpu;gpu-health;read;contract")
 endif()
 
-if(TARGET pulp-test-gpu-health-provider)
+pulp_test_retired_in_vellum_mode(gpu-health-provider _pulp_retired)
+if(TARGET pulp-test-gpu-health-provider AND NOT _pulp_retired)
     add_test(NAME gpu-health-provider COMMAND pulp-test-gpu-health-provider)
     set_tests_properties(gpu-health-provider PROPERTIES
         LABELS "gpu;gpu-health")
@@ -131,8 +132,11 @@ if(TARGET pulp-inspect-standalone-runtime)
     get_target_property(_pulp_gpu_health_control_composition
         pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
 endif()
+# The in-tree Vellum UI mode builds the minimal control composition, so it
+# reports this suite as pending on the inspector.
+pulp_test_retired_in_vellum_mode(pulp-test-control-gpu-health-standalone-product _pulp_retired)
 if(APPLE AND NOT IOS AND NOT PULP_IOS AND PULP_ENABLE_GPU AND
-        _pulp_gpu_health_control_composition STREQUAL "full")
+        _pulp_gpu_health_control_composition STREQUAL "full" AND NOT _pulp_retired)
     # This manifest is included before the top-level control-shipping helper
     # discovers its private codesign variable. Resolve the test tool here so
     # the exact copied client is always present for the broker's identity gate.

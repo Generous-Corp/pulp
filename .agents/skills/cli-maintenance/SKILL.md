@@ -367,16 +367,6 @@ does not compile in that mode: its design and validate commands include
 probe headers, whose libraries the mode does not define (the CLI links them
 only where they exist). The module lists it as `unbuilt`.
 
-### The in-tree Vellum UI mode stops `tools/cli`'s test block early
-
-`pulp-cli` is on the in-tree mode's unbuilt list, so `tools/cli/CMakeLists.txt`
-calls `pulp_test_retired_in_vellum_mode(pulp-cli-tests ...)` partway through its
-`PULP_BUILD_TESTS` block and `return()`s in that mode. Every test registered
-below that point is retired from the mode with it. A new test that needs no
-built CLI (a Python contract, a test binary that links only a CLI source)
-belongs above the `return()`, or the mode retires it with the rest of the
-block. The default build is unaffected.
-
 ### A shell-out test's data includes what the spawned CLI reads
 
 A test selector reuses a test's result when none of its inputs changed, and

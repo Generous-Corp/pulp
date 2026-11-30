@@ -64,7 +64,11 @@ if(CMAKE_NM AND TARGET PulpNativeMetalProbe_CLAP)
         set_tests_properties(native-metal-probe-au-symbol-census PROPERTIES
             LABELS "native-surface;editor-host;cmake" TIMEOUT 120)
     endif()
-    if(TARGET pulp-view-core)
+    set(_pulp_retired FALSE)
+    if(COMMAND pulp_test_retired_in_vellum_mode)
+        pulp_test_retired_in_vellum_mode(native-metal-probe-symbol-census-control _pulp_retired)
+    endif()
+    if(TARGET pulp-view-core AND NOT _pulp_retired)
         add_test(NAME native-metal-probe-symbol-census-control
             COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
                 -DBINARY=$<TARGET_FILE:pulp-view-core> -DEXPECT=present -DREQUIRED=

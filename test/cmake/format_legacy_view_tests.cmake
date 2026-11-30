@@ -233,12 +233,15 @@ if(APPLE AND NOT PULP_IOS AND TARGET pulp-standalone-contract
         DEFINITIONS PULP_ENABLE_INSPECTOR=0)
 endif()
 if(_ui_free_adapter_pairs AND CMAKE_NM)
-    add_test(NAME format-adapters-ui-free-symbols
-        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DPAIRS=${_ui_free_adapter_pairs}"
-            -P "${_legacy_view_dir}/check_ui_free_symbols.cmake")
-    set_tests_properties(format-adapters-ui-free-symbols PROPERTIES
-        LABELS "format"
-        PULP_SELECT_WITH_TARGETS "pulp-format-core")
+    pulp_test_retired_in_vellum_mode(format-adapters-ui-free-symbols _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME format-adapters-ui-free-symbols
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DPAIRS=${_ui_free_adapter_pairs}"
+                -P "${_legacy_view_dir}/check_ui_free_symbols.cmake")
+        set_tests_properties(format-adapters-ui-free-symbols PROPERTIES
+            LABELS "format"
+            PULP_SELECT_WITH_TARGETS "pulp-format-core")
+    endif()
 endif()
 
 # Every pulp-format-core source at PULP_FORMAT_LEGACY_VIEW=0, under the view

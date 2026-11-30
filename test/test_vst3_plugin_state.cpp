@@ -5,9 +5,14 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/format/detail/vst3_bus_layout.hpp>
 #include <pulp/format/vst3_adapter.hpp>
+// The PulpPlugView editor and its cases need Pulp's view, which a format layer
+// built with PULP_FORMAT_LEGACY_VIEW=0 does not have; that build compiles the
+// adapter with vst3_no_editor.cpp instead.
+#if PULP_FORMAT_LEGACY_VIEW
 #include <pulp/format/vst3_plug_view.hpp>
 #include <pulp/view/text_editor.hpp>
 #include <pulp/view/input_events.hpp>
+#endif
 #include <pluginterfaces/base/keycodes.h>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/quirk_apply.hpp>
@@ -773,6 +778,7 @@ private:
 
 } // namespace
 
+#if PULP_FORMAT_LEGACY_VIEW
 namespace pulp::format::vst3 {
 struct PulpPlugViewTestAccess {
     static bool owner_is_alive(const PulpPlugView& view) {
@@ -786,6 +792,7 @@ struct PulpPlugViewTestAccess {
     }
 };
 } // namespace pulp::format::vst3
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("VST3 adapter exposes parameter metadata and lifecycle values",
           "[vst3][issue-493]") {
@@ -879,6 +886,7 @@ TEST_CASE("VST3 invalid parameter groups fall back to the declared root unit",
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
 
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 retained editor observes processor-owner teardown",
           "[vst3][editor][crash][owner-lifetime][lifecycle]") {
     ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
@@ -912,6 +920,7 @@ TEST_CASE("VST3 retained editor observes processor-owner teardown",
     REQUIRE_FALSE(pulp::format::vst3::PulpPlugViewTestAccess::owner_is_alive(*view));
     view->release();
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 namespace {
 // Records every host begin/end-edit so a test can prove they stay balanced.
@@ -956,6 +965,7 @@ public:
 };
 }  // namespace
 
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 editor removed mid-gesture releases the open beginEdit",
           "[vst3][editor][gesture][lifecycle]") {
     // A user drags a knob (beginEdit) and closes the plugin window without
@@ -1003,7 +1013,9 @@ TEST_CASE("VST3 editor removed mid-gesture releases the open beginEdit",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 does not echo host automation back during an open gesture",
           "[vst3][editor][gesture][automation][wah-5]") {
     // The adapter used to decide "did the editor write this?" by checking
@@ -1074,6 +1086,7 @@ TEST_CASE("VST3 does not echo host automation back during an open gesture",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 namespace {
 // Runs one process() block on a non-editor thread, as a host's audio thread
@@ -1319,6 +1332,7 @@ TEST_CASE("VST3 reports the editor's value even if automation lands before the r
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
 
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 setState reports a preset restore to nobody",
           "[vst3][editor][automation][wah-5]") {
     // A preset/session restore rewrites every parameter on the MAIN thread —
@@ -1389,6 +1403,7 @@ TEST_CASE("VST3 setState reports a preset restore to nobody",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("VST3 survives repeated initialize activate process deactivate terminate cycles",
           "[vst3][lifecycle][churn]") {
@@ -2988,6 +3003,7 @@ TEST_CASE("VST3 requests every process-context field its decoder consumes",
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
 
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 editor creation is disabled by automation env",
           "[vst3][editor][issue-2515]") {
     ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
@@ -3027,6 +3043,7 @@ TEST_CASE("VST3 editor creation is disabled by automation env",
         REQUIRE(processor.terminate() == Steinberg::kResultOk);
     }
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("VST3 adapter process path maps host events, buses, and outputs",
           "[vst3][process][issue-493]") {
@@ -6835,6 +6852,7 @@ TEST_CASE("VST3 clears output silenceFlags after an active render",
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
 
+#if PULP_FORMAT_LEGACY_VIEW
 // ── G1: VST3 resize-contract honoring (WS-1b) ────────────────────────────────
 // ViewSize::aspect_ratio==0 means "free drag within [min,max]". A plugin is
 // resizable iff it declares non-zero min bounds (CLAP's shipped convention).
@@ -7091,6 +7109,7 @@ TEST_CASE("VST3 checkSizeConstraint aspect-locked behavior is unchanged (regress
     REQUIRE(rf.getWidth() == 400);
     REQUIRE(rf.getHeight() == 300);
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 // A host component handler that also implements IComponentHandler2, so a test
 // can observe the setDirty(true) the adapter raises for non-parameter state

@@ -737,19 +737,22 @@ if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS)
         SOURCES test_runtime_eval_component.cpp
         LIBRARIES pulp::inspect-runtime-eval pulp::view)
 
-    add_test(NAME pulp-inspect-runtime-eval-archive-boundary
-        COMMAND ${CMAKE_COMMAND}
-            -DEVAL_ARCHIVE=$<TARGET_FILE:pulp-inspect-runtime-eval>
-            -DBASE_INSPECT=$<TARGET_FILE:pulp-inspect>
-            -DBASE_RUNTIME=$<TARGET_FILE:pulp-inspect-runtime>
-            -DBASE_PROTOCOL=$<TARGET_FILE:pulp-inspect-protocol>
-            -DBASE_CLIENT=$<TARGET_FILE:pulp-inspect-client>
-            # The two halves, not the pulp-format umbrella: the umbrella's
-            # archive is a placeholder object with no code in it, so scanning
-            # it would pass while inspecting nothing.
-            -DBASE_FORMAT_CORE=$<TARGET_FILE:pulp-format-core>
-            -DBASE_FORMAT_VIEW=$<TARGET_FILE:pulp-format-view>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/inspect_runtime_eval_archive_check.cmake)
+    pulp_test_retired_in_vellum_mode(pulp-inspect-runtime-eval-archive-boundary _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME pulp-inspect-runtime-eval-archive-boundary
+            COMMAND ${CMAKE_COMMAND}
+                -DEVAL_ARCHIVE=$<TARGET_FILE:pulp-inspect-runtime-eval>
+                -DBASE_INSPECT=$<TARGET_FILE:pulp-inspect>
+                -DBASE_RUNTIME=$<TARGET_FILE:pulp-inspect-runtime>
+                -DBASE_PROTOCOL=$<TARGET_FILE:pulp-inspect-protocol>
+                -DBASE_CLIENT=$<TARGET_FILE:pulp-inspect-client>
+                # The two halves, not the pulp-format umbrella: the umbrella's
+                # archive is a placeholder object with no code in it, so scanning
+                # it would pass while inspecting nothing.
+                -DBASE_FORMAT_CORE=$<TARGET_FILE:pulp-format-core>
+                -DBASE_FORMAT_VIEW=$<TARGET_FILE:pulp-format-view>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/inspect_runtime_eval_archive_check.cmake)
+    endif()
 
     pulp_add_test_suite(pulp-test-inspector-hook-lifecycle GROUP pulp-test-group-inspector
         LIBRARIES pulp::view pulp::inspect pulp::state
@@ -1216,7 +1219,7 @@ pulp_add_test_suite(pulp-test-lottie-view GROUP pulp-test-group-view-widgets LIB
 # Visual semantic snapshot harness. This is a custom-main Catch2 binary:
 # --self-test runs its focused tests, while --fixture emits a stable JSON
 # snapshot for tools/harness/visual/runner.py.
-pulp_test_retired_in_vellum_mode(pulp-test-visual _pulp_retired)
+pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-visual visual-harness-self-test)
 if(NOT _pulp_retired)
     add_executable(pulp-test-visual visual/pulp-test-visual.cpp)
     target_link_libraries(pulp-test-visual PRIVATE pulp::view Catch2::Catch2)

@@ -647,7 +647,8 @@ endif()
 # Installed-SDK consumer of the audio displays: a design-imported meter is a
 # real Meter after the explicit registration the installed SDK documents, and
 # register_audio_widgets is in the installed archive and the consumer image.
-if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT)
+pulp_test_retired_in_vellum_mode(cmake-view-audio-sdk-consumer _pulp_retired)
+if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT AND NOT _pulp_retired)
     add_test(NAME cmake-view-audio-sdk-consumer
         COMMAND ${CMAKE_COMMAND}
             -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}

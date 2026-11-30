@@ -294,7 +294,8 @@ if(CMAKE_NM AND NOT MSVC)
     # adapters and the validation harness call PresetManager and StateStore.
     if(TARGET pulp-content)
         foreach(_subject pulp-format-core pulp-format-view pulp-format-clap-core)
-            if(TARGET ${_subject})
+            pulp_test_retired_in_vellum_mode(${_subject}-symbol-closure _pulp_retired)
+            if(TARGET ${_subject} AND NOT _pulp_retired)
                 add_test(
                     NAME ${_subject}-symbol-closure
                     COMMAND ${Python3_EXECUTABLE}
@@ -569,7 +570,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-entry PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-entry PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-entry PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-entry)
 
     add_executable(pulp-test-dspx07-clap-baked-projection
@@ -757,7 +758,7 @@ if(PULP_HAS_VST3)
 
     add_executable(pulp-test-vst3-plugin-state
         test_vst3_plugin_state.cpp harness/rt_allocation_probe.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-plugin-state PRIVATE pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-plugin-state PRIVATE

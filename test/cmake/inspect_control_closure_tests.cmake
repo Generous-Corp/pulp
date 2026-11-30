@@ -61,7 +61,8 @@ if(Python3_Interpreter_FOUND AND TARGET pulp-inspect-runtime AND TARGET pulp-ins
                     --allow "pulp-format>pulp-format-view")
     endif()
 
-    pulp_test_retired_in_vellum_mode(inspect-control-link-closure-control _pulp_retired)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        inspect-control-link-closure-control inspect-view-side-link-closure-control)
     if(NOT _pulp_retired)
         add_library(pulp-inspect-closure-control-leaf STATIC EXCLUDE_FROM_ALL
             ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/link_closure_control/empty.cpp)

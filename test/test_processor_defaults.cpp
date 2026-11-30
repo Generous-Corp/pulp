@@ -12,9 +12,13 @@
 #include <pulp/format/ara.hpp>
 #include <pulp/format/param_processing.hpp>
 #include <pulp/format/processor.hpp>
-#include <pulp/view/value_channel_set.hpp>
+#include <pulp/dataplane/value_channel_set.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
+// The create_view() and on_view_* hooks exist under those names only where the
+// format layer is built with Pulp's view (PULP_FORMAT_LEGACY_VIEW=1).
+#if PULP_FORMAT_LEGACY_VIEW
 #include <pulp/view/view.hpp>
+#endif
 
 #include <array>
 #include <limits>
@@ -920,7 +924,9 @@ TEST_CASE("Processor default editor contract is auto UI with free-resize hints",
     REQUIRE(hints.max_width == 0);
     REQUIRE(hints.max_height == 0);
     REQUIRE(hints.aspect_ratio == 0.0);
+#if PULP_FORMAT_LEGACY_VIEW
     REQUIRE(p.create_view() == nullptr);
+#endif
 }
 
 TEST_CASE("Processor default view_size reflects an overridden editor_size",
@@ -1006,7 +1012,9 @@ TEST_CASE("Processor has_editor override can disable default editor contract",
     REQUIRE_FALSE(p.has_editor());
     REQUIRE(p.editor_size() == std::pair<uint32_t, uint32_t>{400, 300});
     REQUIRE(p.view_size().preferred_width == 400);
+#if PULP_FORMAT_LEGACY_VIEW
     REQUIRE(p.create_view() == nullptr);
+#endif
 }
 
 TEST_CASE("Processor default latency and plugin-owned state hooks are inert",
@@ -1024,14 +1032,16 @@ TEST_CASE("Processor default latency and plugin-owned state hooks are inert",
 TEST_CASE("Processor default lifecycle hooks are callable no-ops",
           "[format][processor-defaults][lifecycle]") {
     PlainProcessor p;
-    pulp::view::View view;
 
     p.release();
     p.on_memory_pressure(Processor::MemoryPressure::Advisory);
     p.on_memory_pressure(Processor::MemoryPressure::Critical);
+#if PULP_FORMAT_LEGACY_VIEW
+    pulp::view::View view;
     p.on_view_opened(view);
     p.on_view_resized(view, 320, 200);
     p.on_view_closed(view);
+#endif
     p.on_host_transport_changed(true, 12.5);
     p.on_host_transport_changed(false, 0.0);
     p.on_host_tempo_changed(97.5);

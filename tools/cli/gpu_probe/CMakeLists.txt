@@ -156,6 +156,12 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(gpu-probe-capabilities-configured PROPERTIES
         LABELS "gpu;gpu-probe" TIMEOUT 30)
 
+    # The native probes are not defined in the in-tree Vellum UI mode
+    # (_pulp_gpu_probe_native is off there); the mode reports their tests as
+    # pending on pulp-tool-gpu-probe-recipes.
+    pulp_tests_retired_in_vellum_mode(_pulp_native_probe_tests_retired
+        gpu-dpr-native-measurement pulp-test-gpu-probe-native-recipes)
+
     if(_pulp_gpu_probe_native AND UNIX AND NOT EMSCRIPTEN)
         add_executable(pulp-test-gpu-dpr-native-measurement
             ${CMAKE_SOURCE_DIR}/test/test_gpu_dpr_native_measurement.cpp)

@@ -51,11 +51,8 @@ set_tests_properties(release-artifact-scan-negative-control PROPERTIES
 # pass. `control-stripped` is per-artifact and stays with the control scanner.
 pulp_release_artifact_active_gates(_pulp_pra_gates)
 function(_pulp_release_artifact_class_scan class target)
-    if(NOT TARGET ${target})
-        return()
-    endif()
     pulp_test_retired_in_vellum_mode(release-artifact-scan-${class}-${target} _retired)
-    if(_retired)
+    if(_retired OR NOT TARGET ${target})
         return()
     endif()
     get_target_property(_type ${target} TYPE)

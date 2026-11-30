@@ -38,8 +38,16 @@ pulp_add_plugin(PulpNoEditorLinkFloor
 # Positive control: the same processor, default link path.
 # FULL_EDITOR: the control must carry the full editor stack the NO_EDITOR
 # plug-in leaves out; the macOS default (lite) would carry no Skia or Dawn.
+# In an SDK that serves its UI from Vellum there is no Pulp editor stack: the
+# control names no editor keyword and gets the generated Vellum editor, which
+# the NO_EDITOR plug-in must leave out instead.
+_pulp_ui_provider(_no_editor_ui_provider)
+set(_no_editor_control_keyword FULL_EDITOR)
+if(_no_editor_ui_provider STREQUAL "vellum")
+    set(_no_editor_control_keyword "")
+endif()
 pulp_add_plugin(PulpNoEditorLinkFloorControl
-    FULL_EDITOR
+    ${_no_editor_control_keyword}
     FORMATS           CLAP
     PLUGIN_NAME       "Pulp No Editor Link Floor Control"
     BUNDLE_ID         "dev.pulp.test.no-editor-link-floor-control"
@@ -104,10 +112,15 @@ if(TARGET pulp-vellum)
 endif()
 
 # What the control's editor stack contains in this configuration. View and
-# canvas always; the GPU layers only when the build has them.
+# canvas always; the GPU layers only when the build has them. With the UI from
+# Vellum, the Vellum bridge and a Vellum library the editor loads.
 set(_no_editor_control_families view canvas)
 set(_no_editor_control_gpu OFF)
-if(PULP_ENABLE_GPU AND TARGET pulp-render AND (PULP_HAS_SKIA OR PULP_HAS_WEBGPU))
+set(_no_editor_control_ui_runtime "")
+if(_no_editor_ui_provider STREQUAL "vellum")
+    set(_no_editor_control_families vellum)
+    set(_no_editor_control_ui_runtime "libvellum-")
+elseif(PULP_ENABLE_GPU AND TARGET pulp-render AND (PULP_HAS_SKIA OR PULP_HAS_WEBGPU))
     list(APPEND _no_editor_control_families render)
     set(_no_editor_control_gpu ON)
     # The control must describe the provider actually linked by pulp-render.
@@ -135,7 +148,8 @@ string(REPLACE ";" "|" _no_editor_control_families "${_no_editor_control_familie
 set(_no_editor_scan_args
     "-DCONTROL=$<TARGET_FILE:PulpNoEditorLinkFloorControl_CLAP>"
     "-DCONTROL_FAMILIES=${_no_editor_control_families}"
-    "-DCONTROL_GPU_RUNTIME=${_no_editor_control_gpu}")
+    "-DCONTROL_GPU_RUNTIME=${_no_editor_control_gpu}"
+    "-DCONTROL_UI_RUNTIME=${_no_editor_control_ui_runtime}")
 foreach(_fmt IN LISTS _no_editor_formats)
     list(APPEND _no_editor_scan_args "-D${_fmt}=$<TARGET_FILE:PulpNoEditorLinkFloor_${_fmt}>")
 endforeach()
@@ -184,6 +198,10 @@ string(REPLACE ";" "|" _no_editor_notices "${_no_editor_notices}")
 _pulp_notices_output(_control_notices PulpNoEditorLinkFloorControl_CLAP CLAP
     "Pulp No Editor Link Floor Control" ThirdPartyNotices.json)
 set(_control_notice_requires CLAP Yoga "Notices Probe Component")
+if(_no_editor_ui_provider STREQUAL "vellum")
+    # Yoga is Pulp's view layer's; the Vellum editor carries its own notices.
+    set(_control_notice_requires CLAP "Notices Probe Component")
+endif()
 if(_no_editor_control_gpu AND PULP_HAS_SKIA)
     list(APPEND _control_notice_requires Skia)
     if(PULP_SKIA_PROVIDES_DAWN)

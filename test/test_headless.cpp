@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <pulp/format/editor_ui.hpp>
 #include <pulp/format/headless.hpp>
 #include <pulp/format/registry.hpp>
+#if PULP_FORMAT_LEGACY_VIEW
+#include <pulp/format/editor_ui.hpp>
 #include <pulp/view/widgets.hpp>
+#endif
 #include "support/unique_temp_dir.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -289,6 +291,9 @@ TEST_CASE("format registry stores and replaces the processor factory",
     REQUIRE(pulp::format::registered_factory() == previous);
 }
 
+// Pulp's scripted editor (editor_ui.hpp) builds on Pulp's view, which a format
+// layer built with PULP_FORMAT_LEGACY_VIEW=0 does not have.
+#if PULP_FORMAT_LEGACY_VIEW
 namespace {
 
 const unsigned char kEmbeddedScript[] =
@@ -474,6 +479,7 @@ TEST_CASE("build_editor_ui falls back to AutoUi when no script path is configure
     REQUIRE_FALSE(ui.uses_script_ui);
     REQUIRE(error == "preexisting");
 }
+#endif  // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("HeadlessHost processes audio at unity gain", "[headless]") {
     pulp::format::HeadlessHost host(create_test_gain);

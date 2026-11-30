@@ -23,11 +23,19 @@ if(NOT Python3_Interpreter_FOUND)
     return()
 endif()
 
+# The in-tree Vellum UI mode retires some members by name instead of registering
+# them; it writes the list it applied, and the contract excuses exactly those.
+set(_pulp_pr_fast_retired_args "")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_pr_fast_retired_args
+        --retired-file "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-tests.txt")
+endif()
 add_test(NAME pr-fast-tier-contract
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/pr_fast_tier_check.py"
         --build-dir "${CMAKE_BINARY_DIR}"
-        --ctest "${CMAKE_CTEST_COMMAND}")
+        --ctest "${CMAKE_CTEST_COMMAND}"
+        ${_pulp_pr_fast_retired_args})
 add_test(NAME pr-fast-tier-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_pr_fast_tier_check.py")
