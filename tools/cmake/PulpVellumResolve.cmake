@@ -35,6 +35,8 @@
 include_guard(GLOBAL)
 
 set(_PULP_VELLUM_RESOLVE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE INTERNAL "")
+# The one platform Vellum publishes a prebuilt SDK for.
+set(_PULP_VELLUM_PREBUILT_PLATFORM "darwin-arm64" CACHE INTERNAL "")
 
 # The command that stages a release; replaced only by the resolver's tests.
 set(PULP_VELLUM_FETCH_COMMAND "" CACHE STRING
@@ -62,7 +64,8 @@ function(_pulp_vellum_requested out_any out_list)
 endfunction()
 
 # _pulp_vellum_target_platform(<out>)
-# "darwin-arm64" when the build targets it, otherwise a short description.
+# _PULP_VELLUM_PREBUILT_PLATFORM when the build targets it, otherwise a short
+# description.
 function(_pulp_vellum_target_platform out)
     if(APPLE AND NOT IOS)
         if(CMAKE_OSX_ARCHITECTURES)
@@ -71,7 +74,7 @@ function(_pulp_vellum_target_platform out)
             set(_arch "${CMAKE_SYSTEM_PROCESSOR}")
         endif()
         if(_arch STREQUAL "arm64" OR _arch STREQUAL "aarch64")
-            set(${out} "darwin-arm64" PARENT_SCOPE)
+            set(${out} "${_PULP_VELLUM_PREBUILT_PLATFORM}" PARENT_SCOPE)
         else()
             string(REPLACE ";" "+" _arch "${_arch}")
             set(${out} "macOS ${_arch}" PARENT_SCOPE)
@@ -220,7 +223,7 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
         COMMAND ${_command}
             --vellum "${selection}"
             --lock "${PULP_VELLUM_LOCK_FILE}"
-            --platform darwin-arm64
+            --platform "${_PULP_VELLUM_PREBUILT_PLATFORM}"
             --cache-dir "${_cache}"
             --prefix-root "${_PULP_VELLUM_SDK_ROOT}"
             --integrations "${_PULP_VELLUM_RESOLVE_ROOT}/integrations"
@@ -290,7 +293,7 @@ macro(pulp_resolve_vellum)
             if(PULP_UI STREQUAL "vellum")
                 set(PULP_ENABLE_PULP_VELLUM ON CACHE BOOL "" FORCE)
             endif()
-        elseif(NOT _pulp_vellum_platform STREQUAL "darwin-arm64")
+        elseif(NOT _pulp_vellum_platform STREQUAL _PULP_VELLUM_PREBUILT_PLATFORM)
             if(_pulp_vellum_any)
                 string(REPLACE ";" ", " _pulp_vellum_on_text "${_pulp_vellum_on}")
                 message(FATAL_ERROR

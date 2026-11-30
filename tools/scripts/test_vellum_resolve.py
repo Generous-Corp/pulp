@@ -67,12 +67,12 @@ def run_as_helper(fixture: Path, argv: list[str]) -> int:
             self._log(f"api {path}")
             if path.startswith(f"repos/{vellum_release.REPOSITORY}/releases?"):
                 page = int(path.rsplit("page=", 1)[1])
-                return json.loads((fixture / "releases.json").read_text()) if page == 1 else []
+                return json.loads((fixture / "releases.json").read_text(encoding="utf-8")) if page == 1 else []
             tag = path.rsplit("/", 1)[1]
             release = fixture / "releases" / tag / "release.json"
             if not release.is_file():
                 raise vellum_release.Refusal(f"cannot read {path}: HTTP Error 404")
-            return json.loads(release.read_text())
+            return json.loads(release.read_text(encoding="utf-8"))
 
         def download(self, url: str, destination: Path) -> None:
             self._log(f"download {url}")
@@ -123,16 +123,16 @@ def publish(fixture: Path, tag: str, *, prerelease: bool = False, draft: bool = 
     (directory / sdk_name).write_bytes(data)
     digest = hashlib.sha256(data).hexdigest()
     listed = "0" * 64 if corrupt_sums else digest
-    (directory / "SHA256SUMS").write_text(f"{listed}  {sdk_name}\n")
+    (directory / "SHA256SUMS").write_text(f"{listed}  {sdk_name}\n", encoding="utf-8")
     assets = [{"name": name, "size": (directory / name).stat().st_size,
                "browser_download_url": f"{CANONICAL}{tag}/{name}"}
               for name in ("SHA256SUMS", sdk_name)]
     release = {"tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": assets}
-    (directory / "release.json").write_text(json.dumps(release))
+    (directory / "release.json").write_text(json.dumps(release), encoding="utf-8")
     listing_path = fixture / "releases.json"
-    listing = json.loads(listing_path.read_text()) if listing_path.exists() else []
+    listing = json.loads(listing_path.read_text(encoding="utf-8")) if listing_path.exists() else []
     listing.append({"tag_name": tag, "draft": draft, "prerelease": prerelease})
-    listing_path.write_text(json.dumps(listing))
+    listing_path.write_text(json.dumps(listing), encoding="utf-8")
     return digest
 
 
@@ -180,10 +180,10 @@ class VellumResolveTests(unittest.TestCase):
                 "sdk_digest": self.pinned_digest, "gpu_runtime_digest": GPU_DIGEST,
             },
             "render_toolchain": {"lock_digest": "b" * 64},
-        }, indent=2) + "\n")
+        }, indent=2) + "\n", encoding="utf-8")
         self.project = self.base / "project"
         self.project.mkdir()
-        (self.project / "CMakeLists.txt").write_text(PROJECT.format(resolver=RESOLVER.as_posix()))
+        (self.project / "CMakeLists.txt").write_text(PROJECT.format(resolver=RESOLVER.as_posix()), encoding="utf-8")
         self.sdk_root = self.base / "share-vellum"
         self.cache = self.base / "cache"
         self.builds = 0
@@ -193,7 +193,7 @@ class VellumResolveTests(unittest.TestCase):
 
     def calls(self) -> list[str]:
         log = self.fixture / "calls.log"
-        return log.read_text().splitlines() if log.exists() else []
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
     def configure(self, *args: str, build: Path | None = None, env: dict[str, str] | None = None) -> Result:
         if build is None:
@@ -254,7 +254,7 @@ class VellumResolveTests(unittest.TestCase):
     @needs_darwin_arm64
     def test_pinned_refuses_published_checksum_that_differs_from_lock(self) -> None:
         sums = self.fixture / "releases" / PINNED / "SHA256SUMS"
-        sums.write_text(sums.read_text().replace(self.pinned_digest, "0" * 64))
+        sums.write_text(sums.read_text(encoding="utf-8").replace(self.pinned_digest, "0" * 64), encoding="utf-8")
         result = self.configure("-DPULP_UI=vellum")
         self.assertRefused(result, "pulp.lock vellum.sdk_digest")
         self.assertFalse((self.sdk_root / PINNED).exists())
@@ -336,7 +336,7 @@ class VellumResolveTests(unittest.TestCase):
         from_env = self.configure("-DPULP_UI=vellum", env={"PULP_VELLUM": OTHER})
         self.assertConfigured(from_env)
         self.assertIn(f"vellum={OTHER}", from_env.fixture_line())
-        (self.project / "pulp.toml").write_text(f'sdk_version = "0.1.0"\nvellum = "{NEWER}"\n')
+        (self.project / "pulp.toml").write_text(f'sdk_version = "0.1.0"\nvellum = "{NEWER}"\n', encoding="utf-8")
         from_toml = self.configure("-DPULP_UI=vellum")
         self.assertConfigured(from_toml)
         self.assertIn(f"vellum={NEWER}", from_toml.fixture_line())
@@ -445,7 +445,7 @@ class ReleaseVerificationTests(unittest.TestCase):
                     {"name": name, "browser_download_url": f"{CANONICAL}v1.0.0/{name}"} for name in self.files]}
 
             def download(self, url: str, destination: Path) -> None:
-                destination.write_text(self.files[url.rsplit("/", 1)[1]])
+                destination.write_text(self.files[url.rsplit("/", 1)[1]], encoding="utf-8")
 
         sdk, gpu = "vellum-sdk-1.0.0-darwin-arm64.tar.gz", "vellum-gpu-runtime-1.0.0-darwin-arm64.tar.gz"
         files = {"SHA256SUMS": f"{'1' * 64}  {sdk}\n{'2' * 64}  {gpu}\n",
