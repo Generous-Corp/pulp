@@ -3,6 +3,7 @@
 #include <pulp/format/editor_ui.hpp>
 #include <pulp/format/headless.hpp>
 #include <pulp/format/registry.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/view/widgets.hpp>
 #include "support/unique_temp_dir.hpp"
 #include <algorithm>
@@ -77,6 +78,7 @@ public:
         pulp::midi::MidiBuffer& midi_in, pulp::midi::MidiBuffer&,
         const pulp::format::ProcessContext& context) override
     {
+        observed_denormal_flush = pulp::signal::denormals_are_flushed();
         last_context = context;
         contexts.push_back(context);
         ++process_calls;
@@ -147,6 +149,7 @@ public:
     int midi_in_events = 0;
     int midi_note_ons = 0;
     bool had_param_events = false;
+    bool observed_denormal_flush = false;
     std::vector<pulp::state::ParameterEvent> last_param_events;
     std::vector<pulp::format::ProcessContext> contexts;
 };
@@ -185,6 +188,7 @@ public:
         pulp::midi::MidiBuffer&,
         const pulp::format::ProcessContext& context) override
     {
+        observed_denormal_flush = pulp::signal::denormals_are_flushed();
         ++f64_process_calls;
         last_context = context;
         midi_in_events = 0;
@@ -215,6 +219,7 @@ public:
 
     int f32_process_calls = 0;
     int f64_process_calls = 0;
+    bool observed_denormal_flush = false;
     int midi_in_events = 0;
     bool had_param_events = false;
     pulp::format::ProcessContext last_context{};
@@ -500,6 +505,8 @@ TEST_CASE("HeadlessHost processes audio at unity gain", "[headless]") {
     REQUIRE(processor->process_buffer_output_buses == 1);
     REQUIRE(processor->process_buffer_active_inputs == 1);
     REQUIRE(processor->process_buffer_active_outputs == 1);
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(processor->observed_denormal_flush);
     REQUIRE(processor->process_buffer_layouts_match);
     REQUIRE(processor->process_buffer_storage_valid);
 }
@@ -712,6 +719,8 @@ TEST_CASE("HeadlessHost prepares and drives the f64 fallback path",
 
     REQUIRE(processor->process_calls == 1);
     REQUIRE(processor->process_buffer_calls == 0);
+    if constexpr (pulp::signal::kHardwareFlushSupported)
+        REQUIRE(processor->observed_denormal_flush);
     REQUIRE_THAT(last_context.sample_rate, WithinAbs(96000.0, 0.001));
     REQUIRE(last_context.num_samples == 5);
     REQUIRE(last_context.process_mode == pulp::format::ProcessMode::Offline);

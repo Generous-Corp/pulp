@@ -83,7 +83,7 @@ tested intrinsic or Wasm SIMD policy is established.
 | --- | --- | --- |
 | 2026-11-30 | Source audit of `denormal.hpp`, `scoped_flush_denormals.hpp`, live adapters, graph workers, and offline paths | Found missing guards in both public offline CPU render entry points |
 | 2026-11-30 | Added outer guards to offline, headless, native-core, SignalGraph snapshot, and direct GraphRuntimeExecutor entry points | Release focused build passed |
-| 2026-11-30 | Added callback-mode and restoration tests for both offline entry points | Passed, including callback exception restoration |
+| 2026-11-30 | Added callback-mode and restoration tests for offline, headless f32/f64, native-core, processor-block, graph-executor, and SignalGraph paths | Pending focused rebuild after reviewer repair |
 | 2026-11-30 | Ultra adversarial review | Found the headless/native-core/SignalGraph gaps and the DAZ/Wasm test limitations. Follow-up guards added |
 | 2026-11-30 | Structured autoreview helper | Could not run because the local Codex auth endpoint returned HTTP 401. A manual exact-diff adversarial pass checked guard scope, nesting, exception unwinding, unsupported-target behavior, and focused controls |
 | 2026-11-30 | Cross-platform validation | Pending CI. Local host is macOS; no ARM64 Windows or Wasm receipt available yet |
