@@ -9,6 +9,6 @@
     "core/view/src/design_import.cpp",
     "core/view/src/design_ir_helpers.hpp"
   ],
-  "vellum_inherits": true,
-  "rationale": "Asset-path hardening in the shared DesignIR helpers: runtime recovery by content hash now uses only a bare SHA-256 digest as a file name and admits a recovered file only when its bytes match and it stays inside its search root, and a public effective_asset_cache_directory accessor exposes the existing cache policy. Vellum carries the same helpers and the same recovery gap, so the next re-export should take it."
+  "vellum_inherits": false,
+  "rationale": "Pulp-only edit to the shared DesignIR asset helpers: runtime recovery by content hash now uses only a bare SHA-256 digest as a file name and admits a recovered file only when its bytes match and it stays inside its search root, and a public effective_asset_cache_directory accessor exposes the existing cache policy. The Vellum framework transfer is in effect, so Vellum takes the equivalent hardening as its own change in framework/."
 }
