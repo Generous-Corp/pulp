@@ -1673,7 +1673,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1884,3 +1885,21 @@ preset. The AUv3 adapter does not call it; its presets come from the parameter
 tree and `factoryPresets`. A change to the table's numbering or lifetime rules
 still reaches AUv3 if it starts reading the table, so keep the table's contract
 (entries rebuilt on every declaration, records owned by the table) in mind there.
+
+## Runtime context
+
+`initWithComponentDescription:` publishes
+`make_runtime_context(WrapperFormat::au_v3, Embedding::plugin)` right after the
+factory. For `au_v3` the wrapper identity (`current_auv3_wrapper_identifier()`)
+is read for THIS instance: never route it through the process-wide
+`detect_host_info()` cache, because the wrapper can be unknown when the first
+instance is created. The identifier lands in `host_reported_name`, and the
+adapter's host quirks are resolved from the context's host.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.
