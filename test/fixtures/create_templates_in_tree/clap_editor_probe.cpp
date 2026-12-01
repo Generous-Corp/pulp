@@ -17,6 +17,9 @@
 // "[clap-probe] FAIL: ..." and exits 1.
 
 #include <clap/clap.h>
+// The opt-in test extensions' ABI, as a host sees it: a C header with nothing
+// behind it but CLAP, so the probe links nothing of the plug-in.
+#include <pulp/format/clap_editor_automation.h>
 
 #include <dlfcn.h>
 
@@ -27,23 +30,6 @@
 #include <cstring>
 #include <fstream>
 #include <string>
-
-// The opt-in test extensions, as a host sees them. A host links nothing of
-// the plug-in, so it declares the versioned ABIs itself; the plug-in side is
-// pulp/format/clap_editor_automation.hpp.
-#define PULP_CLAP_EXT_EDITOR_AUTOMATION "pulp.editor-automation/1"
-#define PULP_CLAP_EXT_EDITOR_AUTOMATION_2 "pulp.editor-automation/2"
-typedef struct pulp_clap_plugin_editor_automation {
-    bool (*capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
-    void (*free_png)(const clap_plugin_t* plugin, uint8_t* data);
-} pulp_clap_plugin_editor_automation_t;
-typedef struct pulp_clap_plugin_editor_automation_2 {
-    bool (*capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
-    void (*free_png)(const clap_plugin_t* plugin, uint8_t* data);
-    bool (*observe)(const clap_plugin_t* plugin, const char* query_json, char** reply_json);
-    bool (*inject_input)(const clap_plugin_t* plugin, const char* request_json, char** error);
-    void (*free_text)(const clap_plugin_t* plugin, char* text);
-} pulp_clap_plugin_editor_automation_2_t;
 
 namespace {
 
@@ -163,32 +149,44 @@ int run_editor(const clap_plugin_t* plugin, const Options& options) {
                           "{\"type\":\"drag\",\"from\":[%g,%g],\"to\":[%g,%g],\"steps\":12}",
                           options.drag_points[0], options.drag_points[1], options.drag_points[2],
                           options.drag_points[3]);
+            char* reply = nullptr;
             char* error = nullptr;
-            if (!automation_2->inject_input(plugin, request, &error)) {
-                status = fail(std::string("the drag was refused: ") +
-                              (error != nullptr ? error : "no reason"));
-                automation_2->free_text(plugin, error);
+            const int32_t input_status =
+                automation_2->inject_input(plugin, request, &reply, &error);
+            if (input_status != PULP_EDITOR_AUTOMATION_OK) {
+                status = fail("the drag was refused (status " + std::to_string(input_status) +
+                              "): " + (error != nullptr ? error : "no reason"));
             } else if (!param_value(plugin, params, options.param_name, after)) {
                 status = fail(std::string("no parameter named ") + options.param_name);
             } else {
                 std::printf("[clap-probe] param %s before=%.9g after=%.9g\n", options.param_name,
                             before, after);
+                if (reply != nullptr)
+                    std::printf("[clap-probe] drag reply %s\n", reply);
             }
+            automation_2->free_text(plugin, reply);
+            automation_2->free_text(plugin, error);
         }
     }
     if (status == 0 && options.tree_path != nullptr) {
         char* reply = nullptr;
-        if (!automation_2->observe(plugin, "{\"what\":\"tree\"}", &reply) || reply == nullptr) {
-            status = fail("the editor answered no element tree");
+        char* error = nullptr;
+        const int32_t tree_status =
+            automation_2->observe(plugin, "{\"what\":\"tree\"}", &reply, &error);
+        if (tree_status != PULP_EDITOR_AUTOMATION_OK || reply == nullptr) {
+            status =
+                fail("the editor answered no element tree (status " + std::to_string(tree_status) +
+                     "): " + (error != nullptr ? error : "no reason"));
         } else {
             std::ofstream out(options.tree_path, std::ios::binary);
             out << reply;
-            automation_2->free_text(plugin, reply);
             if (!out)
                 status = fail(std::string("cannot write ") + options.tree_path);
             else
                 ok(std::string("element tree written to ") + options.tree_path);
         }
+        automation_2->free_text(plugin, reply);
+        automation_2->free_text(plugin, error);
     }
     if (status == 0) {
         if (!automation->capture_png(plugin, &data, &size) || data == nullptr) {

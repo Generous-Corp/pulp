@@ -576,6 +576,32 @@ if(PULP_HAS_CLAP)
     add_test(NAME clap-editor-automation-c-abi COMMAND pulp-test-clap-editor-automation-c-abi)
     set_tests_properties(clap-editor-automation-c-abi PROPERTIES LABELS "format;clap")
 
+    # The create-template CLAP probe, the host side of that ABI, driven through
+    # its --editor, --tree and --drag paths against a module that implements
+    # both extensions with no Pulp code, so a probe whose calls do not match
+    # the header fails here rather than only in the slow template test.
+    if(UNIX)
+        add_executable(pulp-test-create-template-clap-probe
+            ${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/clap_editor_probe.cpp)
+        target_include_directories(pulp-test-create-template-clap-probe PRIVATE
+            ${PULP_ROOT_DIR}/core/format/include)
+        target_link_libraries(pulp-test-create-template-clap-probe PRIVATE clap ${CMAKE_DL_LIBS})
+        add_library(pulp-test-fake-automation-clap MODULE
+            ${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/fake_automation_plugin.cpp)
+        target_include_directories(pulp-test-fake-automation-clap PRIVATE
+            ${PULP_ROOT_DIR}/core/format/include)
+        target_link_libraries(pulp-test-fake-automation-clap PRIVATE clap)
+        add_dependencies(pulp-test-create-template-clap-probe pulp-test-fake-automation-clap)
+        add_test(NAME create-template-clap-probe-automation
+            COMMAND ${CMAKE_COMMAND}
+                -DPROBE=$<TARGET_FILE:pulp-test-create-template-clap-probe>
+                -DMODULE=$<TARGET_FILE:pulp-test-fake-automation-clap>
+                -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/create-template-clap-probe
+                -P ${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/check_clap_probe.cmake)
+        set_tests_properties(create-template-clap-probe-automation PROPERTIES
+            LABELS "format;clap" TIMEOUT 60)
+    endif()
+
     add_executable(pulp-test-clap-entry test_clap_entry.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
