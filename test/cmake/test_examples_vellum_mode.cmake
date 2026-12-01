@@ -8,9 +8,10 @@
 #     pulp_example_subdirectory() (no bare add_subdirectory of an examples/
 #     directory bypasses the selection), and every tracked one is classified
 #     in the manifest (a gitignored local-only example has no entry).
-#   - In that tree an unclassified example stops configure and names itself,
-#     a non-retained one is recorded instead of added, and the closing warning
-#     names it with its class.
+#   - In that tree a tracked unclassified example stops configure and names
+#     itself, an untracked one (gitignored, local-only) is left out with a
+#     status line, a non-retained one is recorded instead of added, and the
+#     closing warning names it with its class.
 #
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR.
 
@@ -122,16 +123,48 @@ endif()
 if(NOT _report MATCHES "1 examples are left out .*${_one} \\(")
     _fail("the warning does not name ${_one} with its class:\n${_out}${_err}")
 endif()
-file(WRITE "${FIXTURE_DIR}/unknown.cmake"
-    "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
-    "set(PROJECT_SOURCE_DIR \"${PULP_SOURCE_DIR}\")\n"
-    "include(\"${_module}\")\n"
-    "pulp_example_subdirectory(not-a-classified-example)\n")
-execute_process(COMMAND "${CMAKE_COMMAND}" -P "${FIXTURE_DIR}/unknown.cmake"
-    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-string(REGEX REPLACE "[ \t\r\n]+" " " _report "${_out}${_err}")
-if(_rc EQUAL 0 OR NOT _report MATCHES "examples/not-a-classified-example is not classified")
-    _fail("an unclassified example did not stop configure:\n${_out}${_err}")
+# An unclassified example in a checkout of its own: tracked, it stops
+# configure and names itself; untracked (a gitignored local-only example),
+# it is left out with a status line and configure goes on.
+find_program(_git git)
+if(NOT _git)
+    _fail("git is required to tell a tracked example from a local-only one")
+endif()
+set(_repo "${FIXTURE_DIR}/checkout")
+file(REMOVE_RECURSE "${_repo}")
+file(MAKE_DIRECTORY "${_repo}/docs/status" "${_repo}/examples/tracked-new"
+    "${_repo}/examples/local-only")
+file(COPY "${_manifest}" DESTINATION "${_repo}/docs/status")
+file(WRITE "${_repo}/examples/tracked-new/CMakeLists.txt" "message(FATAL_ERROR \"added\")\n")
+file(WRITE "${_repo}/examples/local-only/CMakeLists.txt" "message(FATAL_ERROR \"added\")\n")
+foreach(_git_args IN ITEMS "init;-q" "add;docs;examples/tracked-new")
+    execute_process(COMMAND "${_git}" -C "${_repo}" ${_git_args}
+        RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        _fail("could not prepare the fixture checkout (git ${_git_args}): ${_err}")
+    endif()
+endforeach()
+function(_run_unclassified name)
+    file(WRITE "${FIXTURE_DIR}/${name}.cmake"
+        "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
+        "set(PROJECT_SOURCE_DIR \"${_repo}\")\n"
+        "include(\"${_module}\")\n"
+        "pulp_example_subdirectory(${name})\n"
+        "message(STATUS \"configure went on past ${name}\")\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -P "${FIXTURE_DIR}/${name}.cmake"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    string(REGEX REPLACE "[ \t\r\n]+" " " _report "${_out}${_err}")
+    set(_rc "${_rc}" PARENT_SCOPE)
+    set(_report "${_report}" PARENT_SCOPE)
+endfunction()
+_run_unclassified(tracked-new)
+if(_rc EQUAL 0 OR NOT _report MATCHES "examples/tracked-new is not classified")
+    _fail("a tracked unclassified example did not stop configure: ${_report}")
+endif()
+_run_unclassified(local-only)
+if(NOT _rc EQUAL 0 OR NOT _report MATCHES "examples/local-only is untracked and not classified"
+        OR NOT _report MATCHES "configure went on past local-only")
+    _fail("an untracked unclassified example was not left out with a status line: ${_report}")
 endif()
 
 list(LENGTH _skip _skip_count)

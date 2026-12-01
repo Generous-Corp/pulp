@@ -35,20 +35,52 @@ function(pulp_examples_vellum_mode_selection manifest out_known out_skip)
     set(${out_skip} "${_skip}" PARENT_SCOPE)
 endfunction()
 
+# Whether git tracks any file under examples/`dir` in PROJECT_SOURCE_DIR.
+# Sets `out` to TRUE, FALSE, or UNKNOWN when git cannot answer.
+function(_pulp_example_tracked dir out)
+    find_package(Git QUIET)
+    set(_answer UNKNOWN)
+    if(GIT_EXECUTABLE)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${PROJECT_SOURCE_DIR}"
+                ls-files -- "examples/${dir}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _files ERROR_QUIET)
+        if(_rc EQUAL 0)
+            if(_files)
+                set(_answer TRUE)
+            else()
+                set(_answer FALSE)
+            endif()
+        endif()
+    endif()
+    set(${out} "${_answer}" PARENT_SCOPE)
+endfunction()
+
 # Adds the example in `dir` (an examples/ directory name, plus any further
 # add_subdirectory arguments), or, in a Vellum-UI tree, records it as left out
-# when the manifest does not class it audio-only. An example the manifest does
-# not know stops configure there, so a new example cannot slip past the
-# selection. A macro, so the example is added in the calling directory's scope
-# exactly as add_subdirectory() would add it.
+# when the manifest does not class it audio-only. A tracked example the
+# manifest does not know stops configure there, so a new example cannot slip
+# past the selection; an untracked one (a gitignored local-only example) has
+# no manifest entry by design and is left out with a status line. A macro, so
+# the example is added in the calling directory's scope exactly as
+# add_subdirectory() would add it.
 macro(pulp_example_subdirectory dir)
     if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_example_unclassified_local FALSE)
         if(NOT "${dir}" IN_LIST _PULP_EXAMPLES_KNOWN)
-            message(FATAL_ERROR
-                "examples/${dir} is not classified in docs/status/examples-manifest.json, "
-                "so a tree with the UI from Vellum cannot tell whether to build it")
+            _pulp_example_tracked("${dir}" _pulp_example_is_tracked)
+            if(NOT _pulp_example_is_tracked STREQUAL "FALSE")
+                message(FATAL_ERROR
+                    "examples/${dir} is not classified in docs/status/examples-manifest.json, "
+                    "so a tree with the UI from Vellum cannot tell whether to build it")
+            endif()
+            message(STATUS
+                "PULP_UI_FROM_VELLUM_IN_TREE: examples/${dir} is untracked and not "
+                "classified in docs/status/examples-manifest.json; left out")
+            set(_pulp_example_unclassified_local TRUE)
         endif()
-        if("${dir}" IN_LIST _PULP_EXAMPLES_SKIP)
+        if(_pulp_example_unclassified_local)
+            # Left out above.
+        elseif("${dir}" IN_LIST _PULP_EXAMPLES_SKIP)
             list(APPEND _PULP_EXAMPLES_LEFT_OUT "${dir} (${PULP_EXAMPLE_CLASS_${dir}})")
         else()
             add_subdirectory(${dir} ${ARGN})
