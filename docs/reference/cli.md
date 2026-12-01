@@ -2995,6 +2995,38 @@ Install methods come from the registry — today `binary_download` (pinned relea
 
 **Framework importers.** An importer is a vendor-specific add-on (described in the tool-registry with `category: "importer"`) that drives Pulp's JSON-over-stdio import SPI. Installing one is gated three ways: the importer's `[sdk_min, sdk_max]` must include the running SDK and its `[spi_min, spi_max]` window must overlap the SDK's supported import-SPI window (a mismatch fails loudly with an "upgrade Pulp" / "upgrade the importer" message); the fetched or local package's `sha256` must match the digest pinned in the registry (a mismatch refuses to install); and the importer's bundled `SKILL.md` is installed into `~/.agents/skills/<importer>/` on install and removed on uninstall. Each install is recorded under `~/.pulp/importers/<id>.json` (id, version, sha256, SDK version, SPI window, paths, terms metadata) so uninstall and version checks work, and so the importer-terms accept-gate composes with the same record. `pulp add <importer>` routes to the same install path. Use `--from <path|file://...>` to install from a local package rather than the registry URL (offline installs, pinned artifacts, CI). The producer side — how prebuilt per-platform artifacts are built, hosted, pinned per SDK release, and signed/notarized, and the bundled-libclang choice — is documented in [framework-importer-packaging.md](framework-importer-packaging.md); this CLI consumes that contract, it does not decide it.
 
+### ui
+
+**Status**: experimental
+
+Build, check, or lint a deterministic owned UI source snapshot. Inside a Pulp
+checkout that carries `tools/ui-build`, `pulp ui` runs that tool. Everywhere
+else it forwards its arguments and exit status to `vellum ui`.
+
+#### Finding the Vellum CLI
+
+`pulp ui` and the other commands that moved to Vellum use the first of these
+that exists:
+
+1. `$PULP_VELLUM_CLI`. When it is set but names a missing file, nothing else is
+   tried.
+2. `vellum` on `PATH`.
+3. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
+   `<prefix>/share/pulp/vellum-sdk/<version>/vellum_cli.py`. `<prefix>` is
+   found from the real path of the running CLI, and the script runs under
+   `python3` with `VELLUM_SDK_ROOT` set to that directory. Only the pinned
+   version's directory is used, and only when neither that directory nor the
+   script is a symlink to somewhere else.
+
+When none exists, the command exits 2 and prints the commands that install
+the pinned Vellum:
+
+```bash
+bootstrap_dir="$(mktemp -d)"
+gh release download v<version> --repo Generous-Corp/vellum --pattern install.sh --dir "$bootstrap_dir"
+sh "$bootstrap_dir/install.sh" --version <version>
+```
+
 ### upgrade
 
 **Status**: usable

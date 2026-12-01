@@ -1208,7 +1208,8 @@ Do not remove this environment just because `pluginval` also has
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1700,3 +1701,19 @@ saved with the full store still load. An empty payload keeps the full store.
 * AUv3, headless, standalone, LV2 and WAM keep the full store; only
   `plugin_state_io::serialize(..., StoreLayout::processor_owned_when_declared)`
   callers opt in.
+
+## Runtime context
+
+`PulpVst3Processor::initialize()` publishes
+`make_runtime_context(WrapperFormat::vst3, Embedding::plugin, <IHostApplication::getName>)`
+right after the factory, converting the host's UTF-16 name to UTF-8. VST3 has no
+host-version channel, so `host_reported_version` stays empty and the version
+comes from process detection. Quirks come from `processor_->runtime_context().host`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

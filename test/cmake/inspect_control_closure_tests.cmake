@@ -28,7 +28,8 @@ if(Python3_Interpreter_FOUND AND TARGET pulp-inspect-runtime AND TARGET pulp-ins
 
     set(_pulp_inspect_control_roots
         pulp-inspect-protocol pulp-inspect-control pulp-inspect-runtime
-        pulp-inspect-telemetry pulp-inspect-observability-runtime pulp-inspect-authoring)
+        pulp-inspect-telemetry pulp-inspect-observability-runtime pulp-inspect-authoring
+        pulp-inspect-installed-host-runtime)
     foreach(_optional IN ITEMS pulp-inspect-client pulp-control-broker
             pulp-inspect-sample-region-runtime pulp-inspect-graph-runtime)
         if(TARGET ${_optional})

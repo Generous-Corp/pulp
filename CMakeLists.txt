@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.259.0
+    VERSION 1.264.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -173,6 +173,19 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
             "the node editor comes from the Vellum graph package, Pulp's own "
             "pulp::view-graph-editor is left out with core/view")
+    endif()
+    # The inspector overlay (pulp-inspect, GPU builds) links the package that holds its
+    # component tree walker. The option defaults ON in this mode, but a cache
+    # left by an earlier configure, or an explicit OFF, would otherwise surface
+    # as a missing-target error at generate time.
+    if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS
+            AND DEFINED PULP_ENABLE_PULP_VELLUM_COMPONENTS
+            AND NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs "
+            "PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON: pulp-inspect links "
+            "the retained-components package for its view tree walker. Remove the OFF "
+            "from the configure or from the build directory's cache.")
     endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
@@ -1233,14 +1246,10 @@ endif()
 # The Phase 15 aggregate exercises the real CLI and MCP binaries, so define it
 # only after both tool subdirectories have had a chance to create their targets.
 # CPU-only and embedded configurations intentionally omit this process-level
-# test while retaining the transport-free control suites under test/, and the
-# in-tree Vellum UI mode, which does not build pulp-cli yet, retires it.
-set(_pulp_retired FALSE)
-if(PULP_BUILD_TESTS AND COMMAND pulp_test_retired_in_vellum_mode)
-    pulp_test_retired_in_vellum_mode(pulp-test-control-phase15-aggregate-e2e _pulp_retired)
-endif()
+# test while retaining the transport-free control suites under test/. The
+# in-tree Vellum UI mode builds both binaries and runs it too.
 if(PULP_BUILD_TESTS AND APPLE AND NOT IOS AND NOT PULP_IOS
-   AND TARGET pulp-cli AND TARGET pulp-mcp AND NOT _pulp_retired)
+   AND TARGET pulp-cli AND TARGET pulp-mcp)
     add_executable(pulp-test-control-phase15-aggregate-e2e
         test/test_control_phase15_aggregate_e2e.cpp
         ${CMAKE_SOURCE_DIR}/inspect/src/control_broker_daemon.cpp)

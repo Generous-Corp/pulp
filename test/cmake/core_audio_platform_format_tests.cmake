@@ -739,6 +739,13 @@ if(PULP_HAS_CLAP)
     target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-latency-quirk)
 
+    # The CLAP adapter publishes the processor's runtime context (wrapper,
+    # embedding, host-reported name/version) before the first callback.
+    add_executable(pulp-test-clap-runtime-context test_clap_runtime_context.cpp)
+    target_link_libraries(pulp-test-clap-runtime-context PRIVATE pulp::format clap Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-clap-runtime-context PRIVATE PULP_CLAP_GUI=1)
+    catch_discover_tests(pulp-test-clap-runtime-context)
+
     # Shared boundary-helper normalization plus production CLAP anchors.
     # Format-shaped transport fixtures do not stand in for other adapters.
     # Link-only against pulp::format so adapter coverage is attributed to the

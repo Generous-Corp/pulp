@@ -50,9 +50,16 @@ struct StandaloneContractMenuItem {
 struct StandaloneContractEditorOptions {
     std::string title;
     bool headless = false;
-    /// Required when headless: where the captured frame is written.
+    /// Where a headless run writes the captured frame. Required when headless
+    /// unless `on_headless_dump` is set.
     std::string screenshot_path;
     int screenshot_frame_delay = 30;
+    /// Headless: called once, `screenshot_frame_delay` frames after the key
+    /// sequence, just before the frame capture, so a run can write readouts
+    /// of the live render path (audio probe, scope and capture dumps). With it
+    /// set and no `screenshot_path`, the run ends after the call without
+    /// capturing a frame.
+    std::function<void()> on_headless_dump;
     /// Keys delivered through the window's real key path, one every
     /// `key_frame_delay` frames, before the capture.
     std::vector<KeySequenceStep> key_steps;

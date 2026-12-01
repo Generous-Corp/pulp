@@ -34,6 +34,14 @@ opens inside the screen's usable frame (`detail::fit_size_to_area`). A test
 reaches the delegate and a small screen through `StandaloneConfig`'s
 `test_on_editor_window`, `test_on_editor_frame` and `test_screen_visible_*`.
 
+A headless contract run writes the live audio readouts (`audio_probe_json_path`,
+`audio_scope_json_path` and the capture WAVs) through
+`StandaloneContractEditorOptions::on_headless_dump`, at the capture frame. With
+a readout requested it needs no screenshot path, as the view standalone does.
+Without the hook, `pulp run --audio-probe-json` on a contract-editor
+Standalone (every Standalone whose UI comes from Vellum) exits 1 asking for a
+screenshot path, and the MCP probe and live scope tools go dead with it.
+
 A factory that offers `EditorRole::settings` gets a "<name> Settings…" item
 (Cmd+Option+,) in the contract window's app menu; it opens the settings editor
 in a second window through its own `ContractEditorSession`
@@ -4394,3 +4402,24 @@ their element tree and synthetic clicks and drags, so a host can check which
 controls an editor shows and that moving one reaches the parameter.
 
 `inspect::ControlGpuHealthViewAdapter` takes its captured-PNG analysis as `Config::analyze_png` rather than calling the view layer, so a host on Vellum views supplies `pulp::vellum_components::analyze_png_content`. The field order matters for designated initializers: `analyze_png` follows `provider`.
+
+## Runtime context and `editor_host_kind()`
+
+`Processor::editor_host_kind()` is derived from `runtime_context().embedding`
+(only `Embedding::standalone_app` is `standalone`) and is lock-free; the old
+mutex-guarded standalone map is gone. `StandaloneApp` publishes
+`make_runtime_context(WrapperFormat::standalone, Embedding::standalone_app)`
+before `define_parameters()`. `set_editor_host_kind()` survives as a shim:
+`standalone` on a fresh processor publishes a standalone-app context; a kind
+that contradicts a published context is refused as a rewrite.
+`HostType::Standalone` now comes only from that embedding; the "pulp"
+process-name match is deleted, so a binary named `pulp-*` classifies as
+`Unknown`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

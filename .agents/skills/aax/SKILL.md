@@ -924,3 +924,19 @@ and is accepted: the category already maps to the generator component, and
 the input is carried as a regular input stem (`AddAudioIn`), with the usual
 mono optional sidechain allowed behind it. `[aax][model]` "accepts an
 instrument with an optional main input" pins both halves.
+
+## Runtime context
+
+Every AAX path that creates a processor (the algorithm instance, the
+editor-side fallback processor, and `build_plugin_definition()`) publishes
+`make_runtime_context(WrapperFormat::aax, Embedding::plugin)` before
+`define_parameters()`. AAX has no host-name channel here, so the host comes
+from process detection.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

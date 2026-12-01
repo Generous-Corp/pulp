@@ -139,6 +139,14 @@ for that named include, then `--write` and `--check`. Inspect the diff to retain
 only the corresponding fingerprint and surface-header records; preserve unrelated
 records and leave capability counters at their base values.
 
+`pulp/format/processor.hpp` is a binding header too, so ANY edit to it (a new
+inline accessor, a side table in `detail`, a comment) fails the
+`agent-capability-manifest-check` ctest with "public header fingerprint
+mismatch" until the new digest is accepted the same way. Format-adapter work
+that never touches a capability still trips it; budget the
+`--accept-fingerprint pulp/format/processor.hpp` + `--write` + `--check` step
+into any change to that header.
+
 ## Why open PRs no longer conflict on these files
 
 Before 2026-11-08 nearly every capability PR went DIRTY against `main` on the
@@ -1707,9 +1715,30 @@ the bypass trailer by reflex:
   `PULP_UI_FROM_VELLUM_IN_TREE` reuses the same mapping inside the source tree
   (`PulpVellumUiInTree.cmake`), where the package names are aliases of in-tree
   targets: GPU-owner marks go on an alias's real target, and the install rules
-  drop the skipped directories' targets and headers. With the GPU on, `core/render` keeps `pulp-gpu-device`, `pulp-gpu-compute` and the diagnostics and leaves out only the `pulp-render` target (its headers still install whole). The installed `PulpConfig`
-  still records `PULP_SDK_UI_FROM_VELLUM` OFF, so installing such a tree does not
-  yet produce a Vellum-mode SDK. Never
+  drop the skipped directories' targets and headers. With the GPU on, `core/render` keeps `pulp-gpu-device`, `pulp-gpu-compute` and the diagnostics and leaves out only the `pulp-render` target (its headers still install whole). The install rules
+  record `PULP_SDK_UI_FROM_VELLUM` ON for such a tree, so `cmake --install` of it
+  is a Vellum-mode SDK. They also leave out of the export set every target on
+  `PULP_VELLUM_IN_TREE_UNBUILT_TARGETS` and every target that depends on one,
+  and refuse, once the tree is configured, any exported target the mode left
+  out of `all`; the design importer's installs are skipped in the mode too.
+  The install also removes the headers of the parts that are not ported
+  (`PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS`). That runs as an `install(CODE)`
+  step deferred to the end of the top-level directory, because the canonical
+  header install loop must stay the one `doxygen_installed_header_check.py`
+  accepts. Entries of those `|`-separated lists must never contain a
+  semicolon: it splits the entry, and the smoke then reports a phantom name.
+  The bundled Vellum's provenance is computed when installing, from the copy:
+  `bundle_vellum_sdk.py` writes `pulp-sdk-manifest.txt` (schema v2: a sha256
+  per file of the whole release archive, sdk/ and the Vellum CLI and tooling
+  beside it) beside its digest marker. The install copies sdk/ and then, through
+  `PulpVellumSdkInstallArchive.cmake`, the other top-level entries the manifest
+  records, so the SDK carries a runnable `vellum_cli.py` the way a release does;
+  only a copy that matches the manifest file for file is recorded as a verified
+  release. A v1 (sdk-only) manifest is treated as not staged and restaged. Never trust the marker text alone; it
+  is a plain file anyone can write. The install steps are `install(SCRIPT)`
+  files, not `install(CODE)` with `include()`, because the Doxygen header check
+  allows only two `include()` calls in PulpInstallRules.cmake.
+  Never
   key that off one name's absence: a GPU-off or design-import-off bridge SDK
   lacks `Pulp::render` or `Pulp::design-import` while still shipping Pulp's own
   view. It installs no header and adds no archive, so no covered root

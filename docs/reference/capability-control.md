@@ -38,6 +38,17 @@ separate from the Product A registry. Do not add an entry there merely to make a
 live-control gap appear closed. Conversely, an offline CLI/MCP pairing remains
 useful even when a live Product A adapter is not yet appropriate.
 
+## Graph output and tempo controls
+
+| Capability | Graph and unified-controls integration |
+| --- | --- |
+| Output guard | Insert `pulp::format::OutputGuardProcessor` before the stereo output. Register the node instance's StateStore with the agent toolkit to discover and edit its linear ceiling through `patch.schema`, `patch.get`, and `patch.set`. The edit takes effect on the next processor block. |
+| Tempo-derived parameters | Publish a note division or bar count as milliseconds or hertz through the baked node's existing `ParamInjector`. Register the author's sync mode and period as ordinary product parameters when agents or engineers need to edit them live. The product's graph publisher combines those choices and any other node edits into one batch. |
+
+Both capabilities are discoverable in the installed design-time inventory. See
+the [graph workflow](../guides/signal-graph-workflow.md#guarding-output-and-following-tempo)
+for SDK targets, graph setup, and control ownership.
+
 ## MIDI and capture workflows
 
 | When you need to | Start here |
@@ -49,6 +60,12 @@ useful even when a live Product A adapter is not yet appropriate.
 | Read hardware parameter mappings | Load a data-only device package with `Pulp::device` to validate CC, RPN and NRPN mappings from an importer. The application decides when to open a port and transmit. [Device-package SDK](../guides/device-package-sdk.md) |
 | Inspect a backup or receive one SysEx message | Use the SDK inspector example to check, compare, or extract frames from a dump, or capture one frame from a selected input on macOS or Linux. Use `pulp::smf::extract_sysex` when the source is a Standard MIDI File and you need track and tick provenance. [SysEx inspector](https://github.com/Generous-Corp/pulp/blob/main/examples/sysex-dump-inspector/README.md) · [Timeline SDK](../guides/timeline-sdk.md) |
 | Capture an armed take and replay it | Use `TriggeredTake` to select the range and publish the finished recording to a sample slot. The virtual hardware example exercises graph routing and stereo capture and replay without a device. [Recording and publication](../guides/g11-recording-publication.md) · [Virtual graph example](../guides/hardware-graph-virtual-pilot.md) |
+
+The Pulp SDK also publishes discoverable authoring bindings for within-block
+Humanize, note velocity curves, held-pitch mapping, and periodic MIDI CC.
+Use the SDK kernel inside a processor or graph node and expose its live
+parameters through the owning processor's schema. The audio harness can
+assert output bytes and timing. [MIDI SDK kernels](../guides/midi-fx.md#reusable-midi-kernels)
 
 For external MIDI clock, link `Pulp::midi` and keep one
 `pulp::midi::MidiClockChaser` per observed stream. Feed timestamped MIDI 1
