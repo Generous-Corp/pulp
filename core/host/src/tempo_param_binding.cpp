@@ -8,7 +8,8 @@ namespace pulp::host {
 
 std::optional<float> derive_tempo_parameter(TempoParamBinding binding,
                                             const format::ProcessContext& context) noexcept {
-    if (!std::isfinite(context.tempo_bpm) || context.tempo_bpm <= 0)
+    if (!context.has_transport(format::TransportField::Tempo) ||
+        !std::isfinite(context.tempo_bpm) || context.tempo_bpm <= 0)
         return std::nullopt;
 
     double beats = 0;
@@ -19,7 +20,8 @@ std::optional<float> derive_tempo_parameter(TempoParamBinding binding,
         break;
     }
     case TempoParamPeriod::Bars:
-        if (context.time_sig_numerator <= 0 || context.time_sig_denominator <= 0)
+        if (!context.has_transport(format::TransportField::TimeSignature) ||
+            context.time_sig_numerator <= 0 || context.time_sig_denominator <= 0)
             return std::nullopt;
         beats = static_cast<double>(binding.bars) * context.time_sig_numerator * 4.0 /
                 context.time_sig_denominator;

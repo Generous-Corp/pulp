@@ -799,6 +799,8 @@ TEST_CASE("tempo-derived batch reaches the baked graph and refuses partial updat
     pulp::format::ProcessContext context;
     context.num_samples = kFrames;
     context.tempo_bpm = 120;
+    context.transport_validity.set(pulp::format::TransportField::Tempo);
+    context.transport_validity.set(pulp::format::TransportField::TimeSignature);
     const std::array plain{pulp::state::ParameterEvent{kCompanion, 4, 0.75f, 2 * kFrames}};
 
     REQUIRE(publish_tempo_parameters(injector, scratch, plain, bindings, context, 3 * kFrames) ==
@@ -853,6 +855,8 @@ TEST_CASE("tempo parameter uses meter for bars and exact divisions for notes",
           "[host][tempo-parameters]") {
     pulp::format::ProcessContext context;
     context.tempo_bpm = 120;
+    context.transport_validity.set(pulp::format::TransportField::Tempo);
+    context.transport_validity.set(pulp::format::TransportField::TimeSignature);
     context.time_sig_numerator = 7;
     context.time_sig_denominator = 8;
     CHECK(derive_tempo_parameter({.period = TempoParamPeriod::Bars}, context) == 1750.0f);
@@ -861,4 +865,7 @@ TEST_CASE("tempo parameter uses meter for bars and exact divisions for notes",
                                  context) == 6.0f);
     context.time_sig_denominator = 0;
     CHECK_FALSE(derive_tempo_parameter({.period = TempoParamPeriod::Bars}, context));
+    context.time_sig_denominator = 4;
+    context.transport_validity.set(pulp::format::TransportField::Tempo, false);
+    CHECK_FALSE(derive_tempo_parameter({}, context));
 }
