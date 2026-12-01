@@ -5,8 +5,6 @@
 #include <pulp/inspect/control_executor_slot.hpp>
 #include <pulp/inspect/control_host_connection.hpp>
 #include <pulp/inspect/control_manifest.hpp>
-#include <pulp/inspect/motion_inspector.hpp>
-#include <pulp/inspect/motion_scrubber.hpp>
 #include <pulp/inspect/session.hpp>
 #include <pulp/runtime/crypto.hpp>
 
@@ -24,6 +22,13 @@
 
 namespace pulp::inspect {
 namespace {
+
+// Motion runs over an inspector exactly when a factory builds it: an inspector
+// with no factory would silently lose trace control, and a factory with no
+// inspector would build Motion over nothing.
+bool motion_pairing_valid(bool has_factory, bool has_inspector) noexcept {
+    return has_factory == has_inspector;
+}
 
 ControlExecutionOutcome not_implemented() {
     return {.terminal_state = ControlReceiptState::Failed,
@@ -106,7 +111,7 @@ struct ControlInstalledHost::State : std::enable_shared_from_this<State> {
     std::unique_ptr<ControlHostConnection> connection;
     std::unique_ptr<ControlTraceSessionExecutor> trace;
     std::unique_ptr<ControlHostObservabilityBundle> observability;
-    std::unique_ptr<ControlMotionExecutor> motion;
+    ControlOperationExecutor motion;
     std::unique_ptr<ControlHostUiExecutor> ui;
     std::unique_ptr<ControlHostDevelopmentExecutor> development;
     ControlOperationExecutor host_executor;
@@ -368,7 +373,7 @@ struct ControlInstalledHost::State : std::enable_shared_from_this<State> {
     ControlOperationExecutor composite_executor() {
         const auto weak = weak_from_this();
         const auto observability_executor = observability->executor();
-        const auto motion_executor = motion->executor();
+        const auto motion_executor = motion;
         const auto development_executor = development ? development->executor()
                                                       : ControlOperationExecutor{};
         return [weak, observability_executor, motion_executor, development_executor](
@@ -438,7 +443,8 @@ struct ControlInstalledHost::State : std::enable_shared_from_this<State> {
                 request.operation_id == "dev.pulp.telemetry/subscribe@1")
                 return observability_executor(plan, request, effective_context);
             if (request.operation_id == "dev.pulp.trace/control@1")
-                return motion_executor(plan, request, effective_context);
+                return motion_executor ? motion_executor(plan, request, effective_context)
+                                       : not_implemented();
             if (state->ui &&
                 (request.operation_id == "dev.pulp.ui/capture@1" ||
                  request.operation_id == "dev.pulp.ui/input@1" ||
@@ -500,9 +506,11 @@ ControlInstalledHost::finish_start(std::shared_ptr<State> state,
 }
 
 std::unique_ptr<ControlInstalledHost>
-ControlInstalledHost::start(ControlInstalledHostConfig config) {
+ControlInstalledHost::start_composed(ControlInstalledHostConfig config,
+                                     ControlInstalledHostMotionFactory make_motion) {
     if (config.bootstrap.enrollment_id.empty() || !config.main_thread_rpc ||
-        !config.trace_inspector || !config.motion_inspector ||
+        !config.trace_inspector ||
+        !motion_pairing_valid(make_motion != nullptr, config.motion_inspector != nullptr) ||
         config.heartbeat_interval.count() <= 0 || config.heartbeat_ttl.count() <= 0 ||
         config.heartbeat_interval >= config.heartbeat_ttl || config.handshake_timeout.count() <= 0)
         return nullptr;
@@ -558,32 +566,34 @@ ControlInstalledHost::start(ControlInstalledHostConfig config) {
         .telemetry = std::move(config.telemetry),
         .heartbeat_ttl = config.heartbeat_ttl,
     });
-    state->motion = ControlMotionExecutor::create({
-        .main_thread_rpc = config.main_thread_rpc,
-        .resolve_target = [weak](const ControlAdmissionPlan& plan)
-            -> std::optional<ControlMotionTarget> {
-            const auto state = weak.lock();
-            if (!state || !state->exact_plan(plan))
-                return std::nullopt;
-            const auto authority = state->authority(plan.client_id.value, false);
-            if (!authority)
-                return std::nullopt;
-            return ControlMotionTarget{
-                .registration_id = plan.registration_id,
-                .host_tier = ControlHostTier::Standalone,
-                .session_id = plan.session_id,
-                .instance_id = plan.instance_id,
-                .publication_id = plan.publication_id,
-                .instance_generation = plan.instance_generation,
-                .authority_live = [authority] { return authority->is_live(); },
-                .subscribe_authority_end = [authority](std::function<void()> callback) {
-                    return authority->subscribe(std::move(callback));
-                },
-                .inspector = state->motion_inspector,
-                .scrubber = state->motion_scrubber,
-            };
-        },
-    });
+    if (make_motion)
+        state->motion = make_motion({
+            .main_thread_rpc = config.main_thread_rpc,
+            .resolve_target =
+                [weak](const ControlAdmissionPlan& plan) -> std::optional<ControlMotionTarget> {
+                const auto state = weak.lock();
+                if (!state || !state->exact_plan(plan))
+                    return std::nullopt;
+                const auto authority = state->authority(plan.client_id.value, false);
+                if (!authority)
+                    return std::nullopt;
+                return ControlMotionTarget{
+                    .registration_id = plan.registration_id,
+                    .host_tier = ControlHostTier::Standalone,
+                    .session_id = plan.session_id,
+                    .instance_id = plan.instance_id,
+                    .publication_id = plan.publication_id,
+                    .instance_generation = plan.instance_generation,
+                    .authority_live = [authority] { return authority->is_live(); },
+                    .subscribe_authority_end =
+                        [authority](std::function<void()> callback) {
+                            return authority->subscribe(std::move(callback));
+                        },
+                    .inspector = state->motion_inspector,
+                    .scrubber = state->motion_scrubber,
+                };
+            },
+        });
     if (config.ui) {
         std::optional<ControlInstalledHostUiTargets> ui_targets;
         if (config.ui->make_targets) {
@@ -665,7 +675,7 @@ ControlInstalledHost::start(ControlInstalledHostConfig config) {
             .apply_authoring = std::move(config.development->apply_authoring),
         });
     }
-    if (!state->observability || !state->motion || (config.ui && !state->ui) ||
+    if (!state->observability || (make_motion && !state->motion) || (config.ui && !state->ui) ||
         (config.development && !state->development) ||
         !state->slot.install(state->composite_executor()))
         return nullptr;
@@ -741,6 +751,11 @@ bool detail::ControlInstalledHostTestAccess::state_destruction_waits_for_heartbe
     lock.unlock();
     destroyer.join();
     return waited;
+}
+
+bool detail::ControlInstalledHostTestAccess::motion_pairing_valid(bool has_factory,
+                                                                  bool has_inspector) noexcept {
+    return pulp::inspect::motion_pairing_valid(has_factory, has_inspector);
 }
 
 } // namespace pulp::inspect
