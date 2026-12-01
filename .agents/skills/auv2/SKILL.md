@@ -356,6 +356,12 @@ per plug-in, and the factory class is exported. Things to keep straight:
   `[window sendEvent:]`, not hand-called `performKeyEquivalent:` +
   `keyDown:`: the container's `[super keyDown:]` re-enters the window's
   key-equivalent pass, so the hand-called pair over-counts.
+- A Vellum editor in a plug-in host shares the keyboard with the DAW
+  (vellum#888): with no text field focused its view refuses first responder,
+  a bare key goes up to the host (Logic's Musical Typing, transport), and only
+  a Command chord reaches the root's global hook. `[global-hook]` asserts
+  exactly that; a test that makes the editor view first responder and expects a
+  bare Space at the hook is testing the old behaviour.
 - `pulp-test-au-v2-vellum-view` builds `test_au_v2_contract_view.mm` a second
   time against Pulp's Vellum bridge (`PULP_TEST_AU_VELLUM`, `[vellum]` cases
   only), so the AU v2 container is proven with a real Vellum editor without a
