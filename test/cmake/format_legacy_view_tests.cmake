@@ -82,6 +82,18 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
     LABELS "format"
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
+# The hot-reload shell's header is view-coupled with the macro 1, so the
+# per-header compile above leaves it out; with the macro 0 it is the view-free
+# ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
+# from Vellum. Its include closure, read as a macro-0 compile reads it, must
+# reach no pulp/view, pulp/canvas, pulp/render or vellum header. No compile,
+# so no translation unit is added.
+add_test(NAME format-reloadable-shell-ui-free-closure
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/format_header_view_boundary.py"
+        --repo "${CMAKE_SOURCE_DIR}" --ui-free pulp/format/reload/reloadable_shell.hpp)
+set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
+    LABELS "format;reload" TIMEOUT 60)
+
 # A macro-0 consumer linked against this build's pulp-format-core (built with
 # Pulp's view layer) must fail to link on the marker that names the mismatch.
 # Built only by the test, since its link is meant to fail. With the UI from

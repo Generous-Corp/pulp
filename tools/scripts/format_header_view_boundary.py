@@ -92,7 +92,45 @@ def include_dirs(repo: str) -> list[str]:
     return dirs
 
 
-def build_walker(dirs: list[str], repo: str):
+LEGACY_IF_RE = re.compile(r"^\s*#\s*if\s+(!?)\s*PULP_FORMAT_LEGACY_VIEW\s*(?://.*|/\*.*)?$")
+COND_OPEN_RE = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b")
+COND_ELSE_RE = re.compile(r"^\s*#\s*(else|elif)\b")
+COND_END_RE = re.compile(r"^\s*#\s*endif\b")
+
+
+def live_lines(lines: list[str], legacy_view_off: bool) -> list[str]:
+    """The lines a walk follows. With legacy_view_off, a block under
+    `#if PULP_FORMAT_LEGACY_VIEW` (or the #else of `#if !PULP_FORMAT_LEGACY_VIEW`)
+    is skipped, as a compile with the macro 0 skips it; every other
+    conditional is followed on all its branches, as the default walk does."""
+    if not legacy_view_off:
+        return lines
+    stack: list[list] = []  # [is_legacy, active]
+    out = []
+    for line in lines:
+        legacy = LEGACY_IF_RE.match(line)
+        if legacy:
+            stack.append([True, legacy.group(1) == "!"])
+            continue
+        if COND_OPEN_RE.match(line):
+            stack.append([False, True])
+            continue
+        branch = COND_ELSE_RE.match(line)
+        if branch:
+            if stack and stack[-1][0]:
+                # An #elif names some other condition: follow it.
+                stack[-1][1] = True if branch.group(1) == "elif" else not stack[-1][1]
+            continue
+        if COND_END_RE.match(line):
+            if stack:
+                stack.pop()
+            continue
+        if all(active for _legacy, active in stack):
+            out.append(line)
+    return out
+
+
+def build_walker(dirs: list[str], repo: str, legacy_view_off: bool = False):
     cache: dict[str, tuple[frozenset, frozenset, frozenset]] = {}
 
     def resolve(name: str) -> str | None:
@@ -120,7 +158,7 @@ def build_walker(dirs: list[str], repo: str):
                 lines = handle.read().splitlines()
         except OSError:
             return frozenset(), frozenset(), frozenset()
-        for line in lines:
+        for line in live_lines(lines, legacy_view_off):
             match = INCLUDE_RE.match(line)
             if not match:
                 continue
@@ -151,6 +189,32 @@ def build_walker(dirs: list[str], repo: str):
     return walk
 
 
+def check_ui_free(repo: str, headers: list[str]) -> int:
+    """A view-coupled header that must still be view-free with the macro 0
+    (an SDK whose UI comes from Vellum compiles it that way)."""
+    fmt_include = os.path.join(repo, "core", "format", "include")
+    walk = build_walker(include_dirs(repo), repo, legacy_view_off=True)
+    status = 0
+    for rel in headers:
+        path = os.path.join(fmt_include, rel)
+        if not os.path.isfile(path):
+            print(f"FAIL: {rel} is not a header under core/format/include", file=sys.stderr)
+            return 2
+        views, unresolved, forbidden = walk(path)
+        if unresolved:
+            print(f"FAIL: {rel}: unresolved includes {sorted(unresolved)}; the verdict "
+                  "cannot be trusted", file=sys.stderr)
+            return 2
+        reached = sorted(views | forbidden)
+        if reached:
+            print(f"FAIL: {rel} reaches {', '.join(reached)} with "
+                  "PULP_FORMAT_LEGACY_VIEW=0", file=sys.stderr)
+            status = 1
+        else:
+            print(f"ok: {rel} reaches no UI header with PULP_FORMAT_LEGACY_VIEW=0")
+    return status
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="repository root")
@@ -159,7 +223,14 @@ def main() -> int:
         help="print the declared view-coupled headers (one per line, relative "
              "to core/format/include) and exit; the build reads this list to "
              "compile every other format header at PULP_FORMAT_LEGACY_VIEW=0")
+    parser.add_argument(
+        "--ui-free", metavar="HEADER", action="append", default=[],
+        help="walk HEADER (relative to core/format/include) as a compile with "
+             "PULP_FORMAT_LEGACY_VIEW=0 sees it and fail when its closure "
+             "reaches pulp/view, pulp/canvas, pulp/render or vellum; repeatable")
     args = parser.parse_args()
+    if args.ui_free:
+        return check_ui_free(os.path.abspath(args.repo), args.ui_free)
     if args.print_view_headers:
         for rel in sorted(VIEW_HEADERS):
             print(rel)
