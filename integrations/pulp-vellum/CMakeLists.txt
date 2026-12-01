@@ -6,8 +6,11 @@
 # GLOBAL: the imported Vellum targets must resolve outside this directory too,
 # where the plug-in link-floor checks walk pulp-vellum's link closure.
 find_package(Vellum CONFIG REQUIRED GLOBAL)
-# Recorded for the installed PulpConfig, which requires this exact version.
+# Recorded for the installed PulpConfig, which requires this exact version, and,
+# for an SDK installed from a tree whose UI comes from Vellum, the package it
+# stages beside the Pulp archives (PulpInstallRules.cmake).
 set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION "${Vellum_VERSION}")
+set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_DIR "${Vellum_DIR}")
 
 add_library(pulp-vellum STATIC
     src/mapping.cpp
@@ -19,6 +22,14 @@ target_include_directories(pulp-vellum PUBLIC
     $<INSTALL_INTERFACE:include>)
 target_compile_features(pulp-vellum PUBLIC cxx_std_20)
 target_link_libraries(pulp-vellum PUBLIC pulp::format-core Vellum::Value)
+# An SDK whose UI comes from Vellum records the Vellum its editors need on the
+# exported bridge, so a consumer that cannot find that Vellum is told which one
+# (PulpVellumEditorPackage.cmake). Only that SDK exports it.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set_target_properties(pulp-vellum PROPERTIES
+        PULP_VELLUM_SDK_VERSION "${Vellum_VERSION}"
+        EXPORT_PROPERTIES PULP_VELLUM_SDK_VERSION)
+endif()
 include("${PULP_ROOT_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake")
 
 # Vellum owns PluginViewHost::create(), its factory registry, and the GPU
