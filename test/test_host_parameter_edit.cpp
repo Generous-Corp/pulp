@@ -561,9 +561,12 @@ TEST_CASE("a one-shot made inside another one-shot's listener is judged on its o
             HostParameterEditBridge bridge(store, log.callbacks());
             StateStoreParamPort port(store);
             bool linking = false;
+            const auto editor_thread = std::this_thread::get_id();
+            // The script reacts on the editor thread only; the host's own
+            // write on the audio thread is not the script's edit.
             auto token = store.add_listener(
                 [&](ParamID id, float value) {
-                    if (id != kGain || linking)
+                    if (id != kGain || linking || std::this_thread::get_id() != editor_thread)
                         return;
                     linking = true;
                     port.set(kLinked, 1.0f - value);
