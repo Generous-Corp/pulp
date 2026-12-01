@@ -136,6 +136,13 @@ if(Python3_Interpreter_FOUND)
         "tools/scripts/test_check_vellum_sdk_staging.py")
     set_tests_properties(vellum-sdk-staging-selftest PROPERTIES
         LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # vellum_suite_lane.py: every suite the in-tree Vellum mode retires as
+    # Pulp-UI code has one disposition in test/vellum-suite-lane/manifest.json,
+    # and the lane generator respells and refuses as documented.
+    add_test(NAME vellum-suite-lane-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_suite_lane.py")
+    set_tests_properties(vellum-suite-lane-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME harness-adapters-base-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/harness/tests/test_adapters_base.py")
     set_tests_properties(harness-adapters-base-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)

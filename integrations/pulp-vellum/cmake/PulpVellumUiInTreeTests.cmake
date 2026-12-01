@@ -734,6 +734,39 @@ function(pulp_vellum_in_tree_test_retired name out)
     set(${out} ${_retired} PARENT_SCOPE)
 endfunction()
 
+# pulp_vellum_in_tree_record_suite(<name> SOURCES ... LIBRARIES ...
+#     INCLUDE_DIRS ... COMPILE_DEFINITIONS ... TEST_SPEC <spec>)
+# Records the registration of a retired pulp_add_test_suite() suite, with its
+# sources resolved against the registering directory. The final check writes
+# them all to pulp-vellum-in-tree-retired-suites.json in the build directory,
+# which tools/scripts/vellum_suite_lane.py reads to rebuild a suite against the
+# installed SDK.
+function(pulp_vellum_in_tree_record_suite name)
+    cmake_parse_arguments(R "" "TEST_SPEC" "SOURCES;LIBRARIES;INCLUDE_DIRS;COMPILE_DEFINITIONS" ${ARGN})
+    set(_json "{}")
+    string(JSON _json SET "${_json}" name "\"${name}\"")
+    string(JSON _json SET "${_json}" directory "\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+    foreach(_field SOURCES LIBRARIES INCLUDE_DIRS COMPILE_DEFINITIONS)
+        set(_array "[]")
+        set(_i 0)
+        foreach(_value IN LISTS R_${_field})
+            if(_field STREQUAL "SOURCES" AND NOT IS_ABSOLUTE "${_value}" AND NOT _value MATCHES "^\\$<")
+                set(_value "${CMAKE_CURRENT_SOURCE_DIR}/${_value}")
+            endif()
+            string(REPLACE "\\" "\\\\" _value "${_value}")
+            string(REPLACE "\"" "\\\"" _value "${_value}")
+            string(JSON _array SET "${_array}" ${_i} "\"${_value}\"")
+            math(EXPR _i "${_i} + 1")
+        endforeach()
+        string(TOLOWER "${_field}" _key)
+        string(JSON _json SET "${_json}" ${_key} "${_array}")
+    endforeach()
+    string(REPLACE "\"" "\\\"" _spec "${R_TEST_SPEC}")
+    string(JSON _json SET "${_json}" test_spec "\"${_spec}\"")
+    set_property(GLOBAL APPEND PROPERTY PULP_VELLUM_IN_TREE_RECORDED_SUITES "${name}")
+    set_property(GLOBAL PROPERTY "PULP_VELLUM_IN_TREE_SUITE_${name}" "${_json}")
+endfunction()
+
 # Records a pulp_add_test_group() group created in the mode, so the final check
 # can refuse one that no member joined.
 function(pulp_vellum_in_tree_note_test_group name)
@@ -852,6 +885,18 @@ function(_pulp_vellum_in_tree_check_retired_tests)
             set_property(TARGET "${_target}" PROPERTY EXCLUDE_FROM_ALL TRUE)
         endforeach()
     endif()
+    # The registrations of the retired suites, for the Vellum suite lane.
+    get_property(_recorded GLOBAL PROPERTY PULP_VELLUM_IN_TREE_RECORDED_SUITES)
+    set(_suites "{}")
+    foreach(_name IN LISTS _recorded)
+        get_property(_suite GLOBAL PROPERTY "PULP_VELLUM_IN_TREE_SUITE_${_name}")
+        string(JSON _suites SET "${_suites}" "${_name}" "${_suite}")
+    endforeach()
+    set(_doc "{}")
+    string(JSON _doc SET "${_doc}" schema "\"pulp.vellum-in-tree-retired-suites.v1\"")
+    string(JSON _doc SET "${_doc}" source_dir "\"${CMAKE_SOURCE_DIR}\"")
+    string(JSON _doc SET "${_doc}" suites "${_suites}")
+    file(WRITE "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-suites.json" "${_doc}\n")
     # The applied list, for checks that excuse a retired name (pr-fast-tier-contract).
     list(JOIN _seen "\n" _seen_lines)
     file(WRITE "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-tests.txt" "${_seen_lines}\n")
