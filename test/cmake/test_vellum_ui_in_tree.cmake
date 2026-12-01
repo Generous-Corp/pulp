@@ -58,7 +58,9 @@
 #           canvas and design layer only in the else branch of
 #           #if PULP_INSPECT_VELLUM_UI (with a fixture that is refused).
 #
-# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR.
+# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR and
+# optionally PULP_CONTROL_DAEMON_TEST (the default tree's broker daemon test,
+# which drives the controller lease against the mode's control hosts).
 
 cmake_minimum_required(VERSION 3.25)
 
