@@ -51,8 +51,12 @@ endif()
 # framework's own factory (no pluginkit) and opens and captures the editor with
 # no window.
 add_executable(pulp-test-auv3-vellum-engine-probe engine_editor_probe.mm)
+# The probe reaches the editor only through EditorAutomation's virtuals, so it
+# takes that one header and links nothing of Pulp.
+target_include_directories(pulp-test-auv3-vellum-engine-probe PRIVATE
+    ${PULP_ROOT_DIR}/core/format/include)
 target_link_libraries(pulp-test-auv3-vellum-engine-probe PRIVATE
-    pulp::format-core "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudioKit")
+    "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudioKit")
 
 find_program(_pulp_auv3_codesign codesign)
 set(_pulp_auv3_engine_plugins "")
@@ -111,3 +115,31 @@ while(_pulp_auv3_engine_plugins)
             LABELS pulp-vellum TIMEOUT 60)
     endif()
 endwhile()
+
+# The control for the view-free frameworks above: in the default build an AUv3
+# whose editor is Pulp's own (here a Pulp UI_SCRIPT editor) still links Pulp's
+# view stack, ViewBridge and the scripted editor builder into its framework.
+# The mode has no Pulp editor, so it builds none.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE AND CMAKE_NM)
+    set(PULP_AUV3_ENTRY_SOURCE ${PULP_ROOT_DIR}/examples/pulp-gain/au_v3_entry.cpp)
+    pulp_add_plugin(PulpAuv3LegacyEditor
+        UI_SCRIPT         ui/main.js
+        FORMATS           AUv3
+        PLUGIN_NAME       "PulpAuv3LegacyEditor"
+        BUNDLE_ID         "dev.pulp.test.legacy-auv3-editor"
+        MANUFACTURER      "Pulp"
+        VERSION           "1.0.0"
+        CATEGORY          Effect
+        PLUGIN_CODE       "PAvL"
+        MANUFACTURER_CODE "PlEu")
+    unset(PULP_AUV3_ENTRY_SOURCE)
+    target_include_directories(PulpAuv3LegacyEditor_Core INTERFACE ${PULP_ROOT_DIR}/examples/pulp-gain)
+    if(TARGET PulpAuv3LegacyEditor_AUv3Framework)
+        add_test(NAME vellum-auv3-legacy-editor-route
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
+                "-DBINARY=$<TARGET_FILE:PulpAuv3LegacyEditor_AUv3Framework>" -DROUTE=legacy
+                -P ${PULP_ROOT_DIR}/test/fixtures/ui_script_plugin/check_vellum_route.cmake)
+        set_tests_properties(vellum-auv3-legacy-editor-route PROPERTIES
+            LABELS pulp-vellum TIMEOUT 60)
+    endif()
+endif()

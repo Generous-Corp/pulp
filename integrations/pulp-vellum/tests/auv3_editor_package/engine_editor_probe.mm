@@ -14,8 +14,7 @@
 #import <CoreAudioKit/CoreAudioKit.h>
 #include <objc/message.h>
 
-#include <pulp/format/contract_editor_session.hpp>
-#include <pulp/format/editor_host.hpp>
+#include <pulp/format/editor_automation.hpp>
 
 #include <dlfcn.h>
 
@@ -45,10 +44,10 @@ void pump(double seconds) {
 }
 
 // The contract view the controller opened the editor in: the subview that
-// answers -session.
+// answers -editorAutomation.
 NSView* contract_view_of(NSView* root) {
     for (NSView* view in root.subviews)
-        if ([view respondsToSelector:@selector(session)])
+        if ([view respondsToSelector:@selector(editorAutomation)])
             return view;
     return nil;
 }
@@ -95,14 +94,13 @@ int main(int argc, char** argv) {
         NSView* contract_view = contract_view_of(controller.view);
         if (contract_view == nil)
             return fail("the controller opened no contract editor view");
-        using SessionGetter = pulp::format::ContractEditorSession* (*)(id, SEL);
-        auto* session =
-            reinterpret_cast<SessionGetter>(objc_msgSend)(contract_view, @selector(session));
-        if (session == nullptr || session->editor() == nullptr)
-            return fail("the contract view holds no editor");
-        auto* automation = session->editor()->automation();
+        // The probe holds the editor only through its automation surface, so
+        // it needs editor_automation.hpp and none of the editor-host headers.
+        using AutomationGetter = pulp::format::EditorAutomation* (*)(id, SEL);
+        auto* automation = reinterpret_cast<AutomationGetter>(objc_msgSend)(contract_view, @selector
+                                                                            (editorAutomation));
         if (automation == nullptr)
-            return fail("the editor offers no automation surface");
+            return fail("the contract view holds no editor with an automation surface");
 
         std::string tree;
         if (!automation->observe("{\"what\":\"tree\"}", tree))
