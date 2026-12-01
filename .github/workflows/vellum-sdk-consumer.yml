@@ -93,6 +93,10 @@ on:
       - 'core/**/CMakeLists.txt'
       - 'inspect/CMakeLists.txt'
       - 'tools/cli/cmake/PulpCliForceLoad.cmake'
+      - 'tools/cli/CMakeLists.txt'
+      - 'tools/cli/gpu_probe/CMakeLists.txt'
+      - 'tools/clap-worker/CMakeLists.txt'
+      - 'integrations/pulp-native/examples/metal-probe/CMakeLists.txt'
       # The `pulp create` templates whose --ui vellum editors run against the
       # SDK: their driver and the CLAP host probe it builds.
       - 'test/cmake/test_create_templates_default.cmake'

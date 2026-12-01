@@ -1617,8 +1617,45 @@ elseif(SCENARIO STREQUAL "real")
         message(FATAL_ERROR "real: with the GPU off, the retired tests reported differ from the list less its GPU-only entries")
     endif()
     _expect("${_nogpu_text}" "; ${_gpu_only} more listed for a feature option this build has off" "the GPU-only entries counted as off")
+    # A GPU-only entry must be compiled out of the default build with the GPU
+    # off too, or the condition would hide a test the mode drops: every test a
+    # default GPU-off configure registers is registered in the mode's or on
+    # the list less its GPU-only entries.
+    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-off-tests-nogpu")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
+            -B "${FIXTURE_DIR}/real-off-tests-nogpu" ${_tests_common} -DPULP_BUILD_TESTS=ON
+            -DPULP_ENABLE_GPU=OFF -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
+        RESULT_VARIABLE _off_nogpu_rc OUTPUT_QUIET ERROR_VARIABLE _off_nogpu_err)
+    if(NOT _off_nogpu_rc EQUAL 0)
+        message(FATAL_ERROR "real: the default build with the tests on and the GPU off did not configure:\n${_off_nogpu_err}")
+    endif()
+    _registered_tests("${FIXTURE_DIR}/real-off-tests-nogpu" _default_nogpu_tests)
+    _registered_tests("${FIXTURE_DIR}/real-on-tests-nogpu" _mode_nogpu_tests)
+    # Control: both listings are populated.
+    list(LENGTH _default_nogpu_tests _default_nogpu_count)
+    list(LENGTH _mode_nogpu_tests _mode_nogpu_count)
+    if(_default_nogpu_count LESS 1000 OR _mode_nogpu_count LESS 1000)
+        message(FATAL_ERROR "real: with the GPU off ctest -N listed ${_default_nogpu_count} default and ${_mode_nogpu_count} mode tests; the listing is blind")
+    endif()
+    set(_nogpu_accounted ${_nogpu_listed})
+    foreach(_entry IN LISTS _nogpu_listed)
+        if(_entry MATCHES "^test/" AND IS_DIRECTORY "${FIXTURE_DIR}/real-off-tests-nogpu/${_entry}")
+            _registered_tests("${FIXTURE_DIR}/real-off-tests-nogpu/${_entry}" _dir_tests)
+            list(APPEND _nogpu_accounted ${_dir_tests})
+        endif()
+    endforeach()
+    set(_nogpu_unaccounted "")
+    foreach(_name IN LISTS _default_nogpu_tests)
+        if(NOT _name IN_LIST _mode_nogpu_tests AND NOT _name IN_LIST _nogpu_accounted)
+            list(APPEND _nogpu_unaccounted "${_name}")
+        endif()
+    endforeach()
+    if(_nogpu_unaccounted)
+        list(JOIN _nogpu_unaccounted "\n  " _list)
+        message(FATAL_ERROR "real: with the GPU off the mode drops these tests without an entry in force:\n  ${_list}")
+    endif()
     list(LENGTH _nogpu_listed _nogpu_count)
-    message(STATUS "real: with the GPU off the mode retires ${_nogpu_count} tests and leaves the ${_gpu_only} GPU-only entries out of force")
+    message(STATUS "real: with the GPU off the mode registers ${_mode_nogpu_count} of the default ${_default_nogpu_count} tests and retires ${_nogpu_count}; the ${_gpu_only} GPU-only entries are out of force, and compiled out of both builds")
 
     # A plain build of that tree must not reach an unbuilt target either: the
     # tests add consumers (the control e2e suites) that test/ registers late.

@@ -1246,14 +1246,10 @@ endif()
 # The Phase 15 aggregate exercises the real CLI and MCP binaries, so define it
 # only after both tool subdirectories have had a chance to create their targets.
 # CPU-only and embedded configurations intentionally omit this process-level
-# test while retaining the transport-free control suites under test/, and the
-# in-tree Vellum UI mode, which does not build pulp-cli yet, retires it.
-set(_pulp_retired FALSE)
-if(PULP_BUILD_TESTS AND COMMAND pulp_test_retired_in_vellum_mode)
-    pulp_test_retired_in_vellum_mode(pulp-test-control-phase15-aggregate-e2e _pulp_retired)
-endif()
+# test while retaining the transport-free control suites under test/. The
+# in-tree Vellum UI mode builds both binaries and runs it too.
 if(PULP_BUILD_TESTS AND APPLE AND NOT IOS AND NOT PULP_IOS
-   AND TARGET pulp-cli AND TARGET pulp-mcp AND NOT _pulp_retired)
+   AND TARGET pulp-cli AND TARGET pulp-mcp)
     add_executable(pulp-test-control-phase15-aggregate-e2e
         test/test_control_phase15_aggregate_e2e.cpp
         ${CMAKE_SOURCE_DIR}/inspect/src/control_broker_daemon.cpp)
