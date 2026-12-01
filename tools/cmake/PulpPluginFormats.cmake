@@ -426,10 +426,19 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
         _pulp_apply_view_mac_objc_suffix(${target}_CLAP)
         _pulp_dev_shared_ui_attach(${target} ${target}_CLAP _pulp_dev_shared)
     endif()
-    # Opt-in test-automation CLAP extension (pulp.editor-automation/1); the code
-    # is compiled out of the plug-in unless the consumer turns this on.
+    # Opt-in test-automation CLAP extensions (pulp.editor-automation/1 and /2);
+    # the forwarders are compiled out of the plug-in unless the consumer turns
+    # this on, and `pulp ship` refuses to distribute a plug-in that has them.
     if(PULP_EDITOR_AUTOMATION_EXTENSION)
         target_compile_definitions(${target}_CLAP PRIVATE PULP_EDITOR_AUTOMATION_EXTENSION=1)
+        get_property(_pulp_automation_warned GLOBAL PROPERTY PULP_EDITOR_AUTOMATION_WARNED)
+        if(NOT _pulp_automation_warned)
+            set_property(GLOBAL PROPERTY PULP_EDITOR_AUTOMATION_WARNED TRUE)
+            message(WARNING "PULP_EDITOR_AUTOMATION_EXTENSION is ON: CLAP plug-ins from this "
+                "build expose pulp.editor-automation/1 and /2, a test seam any host process "
+                "can drive. `pulp ship` refuses to distribute them; reconfigure with it OFF "
+                "for a shippable build.")
+        endif()
     endif()
     _pulp_apply_ui_script_definition(${target}_CLAP "${PULP_${target}_UI_SCRIPT}")
     _pulp_apply_macho_exports(${target}_CLAP "${target}_CLAP"

@@ -9,6 +9,7 @@
 #include <pulp/vellum/view_editor.hpp>
 
 #include <catch2/catch_approx.hpp>
+#include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/editor_host.hpp>
@@ -1381,9 +1382,12 @@ TEST_CASE("runtime interaction coordinates scale to Vellum backing pixels",
 #if defined(PULP_TEST_VELLUM_CLAP)
 
 #include <pulp/format/clap_adapter.hpp>
+#include <pulp/format/clap_contract_gui.hpp>
+#include <pulp/format/editor_automation_requests.hpp>
 
 #include <clap/clap.h>
 #include <clap/ext/gui.h>
+#include <vellum/view/parameter_binding.hpp>
 #include <clap/ext/params.h>
 #include <clap/ext/timer-support.h>
 
@@ -1400,14 +1404,29 @@ struct ClapRootLog {
     int opens = 0;
     int closes = 0;
     ::vellum::view::View* root = nullptr;
+    /// Set before create(): the root holds a "gain" knob bound to parameter 1.
+    bool gain_knob = false;
 };
 ClapRootLog g_clap_root;
 
 /// An aspect-locked root that counts its attachment edges.
 class ClapRootView final : public ::vellum::view::View {
   public:
-    explicit ClapRootView(pulp::vellum::EditorEnv&) {
+    explicit ClapRootView(pulp::vellum::EditorEnv& env) {
         g_clap_root.root = this;
+        if (g_clap_root.gain_knob) {
+            auto knob = std::make_unique<::vellum::view::Knob>();
+            knob->set_id("gain");
+            // The editor lays the root out, so the knob is placed by its style.
+            knob->set_position(::vellum::view::View::Position::absolute);
+            knob->set_left(160);
+            knob->set_top(110);
+            knob->flex().preferred_width = 80;
+            knob->flex().preferred_height = 80;
+            bindings_.push_back(
+                ::vellum::view::bind_parameter(*knob, env.params, env.params.resolve("1")));
+            add_child(std::move(knob));
+        }
     }
     ~ClapRootView() override {
         g_clap_root.root = nullptr;
@@ -1428,6 +1447,9 @@ class ClapRootView final : public ::vellum::view::View {
     void editor_closing() {
         ++g_clap_root.closes;
     }
+
+  private:
+    std::vector<::vellum::view::ParameterBinding> bindings_;
 };
 
 class ClapRootProcessor final : public pulp::format::Processor {
@@ -1682,6 +1704,105 @@ TEST_CASE("A CLAP host opens, sizes and closes a Vellum editor",
     fx.gui->destroy(fx.plugin);
     CHECK(g_clap_root.closes == 1);
     CHECK(g_clap_root.root == nullptr);
+}
+
+namespace clap_cases {
+
+// The order of the parameter gesture and value events a flush hands the host.
+std::string flushed_param_events(const clap_plugin_t* plugin) {
+    struct Out {
+        std::string stream;
+        clap_output_events_t api{};
+    } out;
+    out.api.ctx = &out;
+    out.api.try_push = [](const clap_output_events_t* list, const clap_event_header_t* event) {
+        auto& stream = static_cast<Out*>(list->ctx)->stream;
+        if (event->type == CLAP_EVENT_PARAM_GESTURE_BEGIN)
+            stream += "B ";
+        else if (event->type == CLAP_EVENT_PARAM_GESTURE_END)
+            stream += "E ";
+        else if (event->type == CLAP_EVENT_PARAM_VALUE)
+            stream += "V ";
+        return true;
+    };
+    const auto* params =
+        static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->flush(plugin, nullptr, &out.api);
+    return out.stream;
+}
+
+double clap_param_value(const clap_plugin_t* plugin, clap_id id) {
+    const auto* params =
+        static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    double value = -1.0;
+    REQUIRE(params->get_value(plugin, id, &value));
+    return value;
+}
+
+} // namespace clap_cases
+
+TEST_CASE("Automation drags a CLAP Vellum editor's knob through one parameter gesture",
+          "[pulp-vellum][clap][editor-automation]") {
+#if !defined(__APPLE__)
+    SKIP("Vellum's SDK ships its GPU plug-in view host on macOS only");
+#endif
+    ClapFixture fx;
+    g_clap_root.gain_knob = true;
+    REQUIRE(fx.gui->create(fx.plugin, CLAP_WINDOW_API_COCOA, false));
+    const auto window = fx.window();
+    REQUIRE(fx.gui->set_parent(fx.plugin, &window));
+    auto* session = pulp::format::clap_adapter::contract_gui_session(fx.plugin);
+    REQUIRE(session != nullptr);
+    REQUIRE(session->editor() != nullptr);
+    auto* requests = pulp::format::automation_requests_of(session->editor()->automation());
+    REQUIRE(requests != nullptr);
+
+    // The tree names the knob and where a pointer reaches it.
+    const auto tree = requests->observe_request("{\"what\":\"tree\"}");
+    REQUIRE(tree.status == pulp::format::AutomationStatus::ok);
+    const auto reply = choc::json::parse(tree.reply_json);
+    CHECK(reply["schema"].getWithDefault<std::string>("") == "pulp.editor-automation.tree/1");
+    std::optional<choc::value::Value> gain;
+    for (uint32_t i = 0; i < reply["nodes"].size(); ++i)
+        if (reply["nodes"][i]["id"].getWithDefault<std::string>("") == "gain")
+            gain = choc::value::Value(reply["nodes"][i]);
+    REQUIRE(gain.has_value());
+    CHECK((*gain)["kind"].getWithDefault<std::string>("") == "knob");
+    CHECK((*gain)["hittable"].getWithDefault<bool>(false));
+    const double cx =
+        (*gain)["x"].getWithDefault<double>(0) + (*gain)["width"].getWithDefault<double>(0) / 2;
+    const double cy =
+        (*gain)["y"].getWithDefault<double>(0) + (*gain)["height"].getWithDefault<double>(0) / 2;
+
+    // A drag up from its centre turns the parameter, inside one host gesture.
+    const double before = clap_param_value(fx.plugin, 1);
+    CHECK(flushed_param_events(fx.plugin).empty());
+    const auto drag = requests->input_request(
+        "{\"type\":\"drag\",\"from\":[" + std::to_string(cx) + "," + std::to_string(cy) +
+        "],\"to\":[" + std::to_string(cx) + "," + std::to_string(cy - 60) + "],\"steps\":12}");
+    REQUIRE(drag.status == pulp::format::AutomationStatus::ok);
+    const auto hit = choc::json::parse(drag.reply_json);
+    CHECK(hit["schema"].getWithDefault<std::string>("") == "pulp.editor-automation.input/1");
+    CHECK(hit["hit"]["id"].getWithDefault<std::string>("") == "gain");
+    CHECK(hit["hit"]["kind"].getWithDefault<std::string>("") == "knob");
+    CHECK(clap_param_value(fx.plugin, 1) > before + 0.05);
+    const auto events = flushed_param_events(fx.plugin);
+    INFO(events);
+    CHECK(events.rfind("B V ", 0) == 0);
+    CHECK(events.size() >= 6);
+    CHECK(events.compare(events.size() - 2, 2, "E ") == 0);
+
+    // A drag that starts outside the editor reaches nothing and changes nothing.
+    const double settled = clap_param_value(fx.plugin, 1);
+    const auto miss =
+        requests->input_request("{\"type\":\"drag\",\"from\":[900,900],\"to\":[900,800]}");
+    CHECK(miss.status == pulp::format::AutomationStatus::missed);
+    CHECK(clap_param_value(fx.plugin, 1) == settled);
+    CHECK(flushed_param_events(fx.plugin).empty());
+
+    fx.gui->destroy(fx.plugin);
+    CHECK(pulp::format::clap_adapter::contract_gui_session(fx.plugin) == nullptr);
 }
 
 TEST_CASE("A CLAP Vellum editor uses the host's timer only when the host offers one",
@@ -3007,15 +3128,63 @@ TEST_CASE("A view editor ticks every idle target in the hosted tree while attach
 
 } // namespace view_editor_test
 
+namespace automation_cases {
+
+using pulp::format::AutomationStatus;
+using pulp::vellum::detail::inject_view_input;
+using pulp::vellum::detail::observe_view_tree;
+
+// The tree node whose id is `id`; fails the case when there is none.
+choc::value::Value node_with_id(::vellum::view::View& root, std::string_view id) {
+    const auto result = observe_view_tree(root, "");
+    REQUIRE(result.status == AutomationStatus::ok);
+    const auto reply = choc::json::parse(result.reply_json);
+    for (uint32_t i = 0; i < reply["nodes"].size(); ++i)
+        if (reply["nodes"][i]["id"].getWithDefault<std::string>("") == id)
+            return choc::value::Value(reply["nodes"][i]);
+    FAIL("no node " << id);
+    return {};
+}
+
+std::string point(double x, double y) {
+    return "[" + std::to_string(x) + "," + std::to_string(y) + "]";
+}
+
+// Drags up 60 points from the centre the tree reports for `id`, and returns
+// the status and the id the input reached.
+std::pair<AutomationStatus, std::string> drag_centre_up(::vellum::view::View& root,
+                                                        std::string_view id) {
+    const auto node = node_with_id(root, id);
+    const double cx =
+        node["x"].getWithDefault<double>(0) + node["width"].getWithDefault<double>(0) / 2;
+    const double cy =
+        node["y"].getWithDefault<double>(0) + node["height"].getWithDefault<double>(0) / 2;
+    const auto result =
+        inject_view_input(root, "{\"type\":\"drag\",\"from\":" + point(cx, cy) +
+                                    ",\"to\":" + point(cx, cy - 60) + ",\"steps\":12}");
+    if (result.status != AutomationStatus::ok)
+        return {result.status, result.error};
+    const auto reply = choc::json::parse(result.reply_json);
+    return {result.status, reply["hit"]["id"].getWithDefault<std::string>("")};
+}
+
+std::unique_ptr<::vellum::view::Knob> make_knob(std::string id, ::vellum::view::Rect bounds) {
+    auto knob = std::make_unique<::vellum::view::Knob>();
+    knob->set_id(std::move(id));
+    knob->set_bounds(bounds);
+    return knob;
+}
+
+} // namespace automation_cases
+
 TEST_CASE("Vellum editor automation reports the element tree and drags a control",
           "[pulp-vellum][editor-automation]") {
     using namespace ::vellum::view;
+    using namespace automation_cases;
     View root;
     root.set_bounds({0, 0, 300, 200});
-    auto knob = std::make_unique<Knob>();
-    knob->set_id("gain");
+    auto knob = make_knob("gain", {100, 50, 80, 80});
     knob->set_label("Gain");
-    knob->set_bounds({100, 50, 80, 80});
     auto* gain = knob.get();
     root.add_child(std::move(knob));
     auto label = std::make_unique<Label>("Title");
@@ -3023,29 +3192,186 @@ TEST_CASE("Vellum editor automation reports the element tree and drags a control
     label->set_bounds({10, 10, 120, 20});
     root.add_child(std::move(label));
 
-    std::string tree;
-    REQUIRE(pulp::vellum::detail::observe_view_tree(root, "{\"what\":\"tree\"}", tree));
-    CHECK(tree.find("\"kind\": \"knob\"") != std::string::npos);
-    CHECK(tree.find("\"id\": \"gain\"") != std::string::npos);
-    CHECK(tree.find("\"label\": \"Gain\"") != std::string::npos);
-    CHECK(tree.find("\"text\": \"Title\"") != std::string::npos);
-    CHECK(tree.find("\"x\": 100") != std::string::npos);
-    // The empty query is the tree too; any other query is not answered.
-    std::string again;
-    REQUIRE(pulp::vellum::detail::observe_view_tree(root, "", again));
-    CHECK(again == tree);
-    CHECK_FALSE(pulp::vellum::detail::observe_view_tree(root, "{\"what\":\"focus\"}", again));
+    const auto tree = observe_view_tree(root, "{\"what\":\"tree\"}");
+    REQUIRE(tree.status == AutomationStatus::ok);
+    const auto reply = choc::json::parse(tree.reply_json);
+    CHECK(reply["schema"].getWithDefault<std::string>("") == "pulp.editor-automation.tree/1");
+    const auto node = node_with_id(root, "gain");
+    CHECK(node["kind"].getWithDefault<std::string>("") == "knob");
+    CHECK(node["label"].getWithDefault<std::string>("") == "Gain");
+    CHECK(node["x"].getWithDefault<double>(-1) == Catch::Approx(100));
+    CHECK(node["y"].getWithDefault<double>(-1) == Catch::Approx(50));
+    CHECK(node["width"].getWithDefault<double>(-1) == Catch::Approx(80));
+    CHECK(node["visible"].getWithDefault<bool>(false));
+    CHECK(node["enabled"].getWithDefault<bool>(false));
+    CHECK(node["hittable"].getWithDefault<bool>(false));
+    CHECK(node_with_id(root, "title")["text"].getWithDefault<std::string>("") == "Title");
+    // The empty query is the tree too.
+    const auto again = observe_view_tree(root, "");
+    CHECK(again.reply_json == tree.reply_json);
 
     const float before = gain->value();
-    std::string error;
-    REQUIRE(pulp::vellum::detail::inject_view_input(
-        root, "{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":12}", error));
-    CHECK(gain->value() != Catch::Approx(before));
+    const auto [status, hit] = drag_centre_up(root, "gain");
+    CHECK(status == AutomationStatus::ok);
+    CHECK(hit == "gain");
+    CHECK(gain->value() > before);
+}
 
-    CHECK_FALSE(pulp::vellum::detail::inject_view_input(root, "{\"type\":\"zoom\"}", error));
-    CHECK(error.find("unknown input type 'zoom'") != std::string::npos);
-    CHECK_FALSE(pulp::vellum::detail::inject_view_input(root, "{\"type\":\"drag\"}", error));
-    CHECK(error.find("a drag needs") != std::string::npos);
-    CHECK_FALSE(pulp::vellum::detail::inject_view_input(root, "not json", error));
-    CHECK(error.find("not JSON") != std::string::npos);
+TEST_CASE("Vellum editor automation refuses malformed and out-of-range requests and applies "
+          "nothing",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    auto knob = make_knob("gain", {100, 50, 80, 80});
+    auto* gain = knob.get();
+    root.add_child(std::move(knob));
+    const float before = gain->value();
+
+    struct Case {
+        const char* request;
+        AutomationStatus status;
+        const char* says;
+    };
+    const Case cases[] = {
+        {"not json", AutomationStatus::bad_request, "not JSON"},
+        {"[1,2]", AutomationStatus::bad_request, "has no type"},
+        {"{\"type\":3}", AutomationStatus::bad_request, "not a string"},
+        {"{\"type\":\"zoom\"}", AutomationStatus::unknown_request, "unknown input type 'zoom'"},
+        {"{\"type\":\"drag\"}", AutomationStatus::bad_request, "missing \"from\""},
+        {"{\"type\":\"click\",\"at\":[\"a\",null]}", AutomationStatus::bad_request,
+         "two finite numbers"},
+        {"{\"type\":\"click\",\"at\":[140]}", AutomationStatus::bad_request, "two finite numbers"},
+        {"{\"type\":\"click\",\"at\":[1e9,90]}", AutomationStatus::bad_request, "out of range"},
+        {"{\"type\":\"click\",\"at\":[140,90],\"modifiers\":\"shift\"}",
+         AutomationStatus::bad_request, "no member \"modifiers\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":0}",
+         AutomationStatus::bad_request, "\"steps\" must be an integer from 1 to 1000"},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":-4}",
+         AutomationStatus::bad_request, "\"steps\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":2000000000}",
+         AutomationStatus::bad_request, "\"steps\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":2.5}",
+         AutomationStatus::bad_request, "\"steps\""},
+        {"{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":\"9\"}",
+         AutomationStatus::bad_request, "\"steps\""},
+        // Outside the root: nothing takes it.
+        {"{\"type\":\"drag\",\"from\":[900,90],\"to\":[900,20]}", AutomationStatus::missed,
+         "nothing that takes input"},
+    };
+    for (const auto& c : cases) {
+        INFO(c.request);
+        const auto result = inject_view_input(root, c.request);
+        CHECK(result.status == c.status);
+        CHECK(result.error.find(c.says) != std::string::npos);
+        CHECK(result.reply_json.empty());
+        CHECK(gain->value() == before);
+    }
+
+    // The largest step count is accepted.
+    const auto longest = inject_view_input(
+        root, "{\"type\":\"drag\",\"from\":[140,90],\"to\":[140,20],\"steps\":1000}");
+    CHECK(longest.status == AutomationStatus::ok);
+    CHECK(gain->value() > before);
+
+    // Queries: only the tree, only `what`.
+    CHECK(observe_view_tree(root, "{\"what\":\"focus\"}").status ==
+          AutomationStatus::unknown_request);
+    CHECK(observe_view_tree(root, "{\"what\":\"tree\",\"depth\":2}").status ==
+          AutomationStatus::bad_request);
+    CHECK(observe_view_tree(root, "{\"what\":7}").status == AutomationStatus::bad_request);
+    CHECK(observe_view_tree(root, "nope").status == AutomationStatus::bad_request);
+}
+
+TEST_CASE("Vellum editor automation skips hidden and disabled controls",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    root.set_pointer_events(View::PointerEvents::box_none); // empty space takes no input
+    auto hidden = make_knob("hidden", {10, 10, 80, 80});
+    hidden->set_visible(false);
+    auto* hidden_knob = hidden.get();
+    root.add_child(std::move(hidden));
+    auto disabled = make_knob("disabled", {120, 10, 80, 80});
+    disabled->set_enabled(false);
+    auto* disabled_knob = disabled.get();
+    root.add_child(std::move(disabled));
+
+    auto node = node_with_id(root, "hidden");
+    CHECK_FALSE(node["visible"].getWithDefault<bool>(true));
+    CHECK_FALSE(node["hittable"].getWithDefault<bool>(true));
+    node = node_with_id(root, "disabled");
+    CHECK_FALSE(node["enabled"].getWithDefault<bool>(true));
+    CHECK_FALSE(node["hittable"].getWithDefault<bool>(true));
+
+    const float hidden_before = hidden_knob->value();
+    const float disabled_before = disabled_knob->value();
+    CHECK(drag_centre_up(root, "hidden").first == AutomationStatus::missed);
+    CHECK(drag_centre_up(root, "disabled").first == AutomationStatus::missed);
+    CHECK(hidden_knob->value() == hidden_before);
+    CHECK(disabled_knob->value() == disabled_before);
+}
+
+TEST_CASE("Vellum editor automation reports a scaled or scrolled control where a pointer "
+          "reaches it",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+
+    SECTION("under a scaled container") {
+        View root;
+        root.set_bounds({0, 0, 400, 400});
+        auto panel = std::make_unique<View>();
+        panel->set_bounds({50, 50, 200, 200});
+        panel->set_transform_origin(0.0f, 0.0f);
+        panel->set_scale(1.5f);
+        auto knob = make_knob("gain", {100, 100, 60, 60});
+        auto* gain = knob.get();
+        panel->add_child(std::move(knob));
+        root.add_child(std::move(panel));
+
+        // Painted at 50 + 1.5 * 100 = 200, 1.5 * 60 = 90 wide.
+        const auto node = node_with_id(root, "gain");
+        CHECK(node["x"].getWithDefault<double>(-1) == Catch::Approx(200));
+        CHECK(node["y"].getWithDefault<double>(-1) == Catch::Approx(200));
+        CHECK(node["width"].getWithDefault<double>(-1) == Catch::Approx(90));
+        CHECK(node["hittable"].getWithDefault<bool>(false));
+        const float before = gain->value();
+        const auto [status, hit] = drag_centre_up(root, "gain");
+        CHECK(status == AutomationStatus::ok);
+        CHECK(hit == "gain");
+        CHECK(gain->value() > before);
+    }
+
+    SECTION("inside a scrolled container") {
+        View root;
+        root.set_bounds({0, 0, 400, 400});
+        auto scroller = std::make_unique<View>();
+        scroller->set_bounds({0, 0, 400, 200});
+        scroller->set_overflow(View::Overflow::scroll);
+        auto content = std::make_unique<View>();
+        content->set_bounds({0, 0, 400, 1000});
+        auto knob = make_knob("gain", {100, 300, 60, 60});
+        auto* gain = knob.get();
+        content->add_child(std::move(knob));
+        auto* content_view = content.get();
+        scroller->add_child(std::move(content));
+        auto* scroll = scroller.get();
+        root.add_child(std::move(scroller));
+        (void)content_view;
+        REQUIRE(scroll->set_scroll_offset(0.0f, 200.0f));
+
+        // Scrolled up by 200: drawn at y = 100.
+        const auto node = node_with_id(root, "gain");
+        CHECK(node["y"].getWithDefault<double>(-1) == Catch::Approx(100));
+        CHECK(node["hittable"].getWithDefault<bool>(false));
+        const float before = gain->value();
+        const auto [status, hit] = drag_centre_up(root, "gain");
+        CHECK(status == AutomationStatus::ok);
+        CHECK(hit == "gain");
+        CHECK(gain->value() > before);
+    }
 }
