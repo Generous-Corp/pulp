@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -908,7 +909,13 @@ class ExportEventTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "vellum_receipt_drift_for_pattern", ROOT / "tools/scripts/vellum_receipt_drift.py")
         drift = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(drift)
+        # A dataclass resolves its module through sys.modules while the class
+        # is built, so the module must be registered before it executes.
+        sys.modules[spec.name] = drift
+        try:
+            spec.loader.exec_module(drift)
+        finally:
+            sys.modules.pop(spec.name, None)
         self.assertEqual(self.pf.VELLUM_REF_PATTERN, drift.VELLUM_REF_RE.pattern)
 
     def test_a_new_event_names_the_receipt_pinned_on_the_base_branch_tip(self) -> None:
