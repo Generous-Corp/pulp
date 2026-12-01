@@ -126,6 +126,18 @@ CONTROL_STANDALONE_HOST_CAPABILITY_SETS = (
         )
     ),
 )
+# The binary marker the broker requires for each capability a Standalone host
+# may declare: PULP_INSPECT_CAPABILITY_<adapter id>_V1, with the adapter id from
+# capability_definitions.inc (the test checks this table against it). Written
+# out because a backfill run copies this verifier without the source tree.
+CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS = {
+    "dev.pulp.instance/read@1": "PULP_INSPECT_CAPABILITY_SESSION_DESCRIBE_V1",
+    "dev.pulp.state/read@1": "PULP_INSPECT_CAPABILITY_STATE_READ_V1",
+    "dev.pulp.gpu/health.read@1": "PULP_INSPECT_CAPABILITY_GPU_HEALTH_READ_V1",
+    "dev.pulp.session/control@1": "PULP_INSPECT_CAPABILITY_SESSION_CONTROL_V1",
+    "dev.pulp.state/parameter-gesture@1": "PULP_INSPECT_CAPABILITY_STATE_WRITE_V1",
+}
+
 SDK_PULP_CONFIG_MEMBER = "pulp-sdk/lib/cmake/Pulp/PulpConfig.cmake"
 
 
@@ -1149,13 +1161,17 @@ def verify_control_standalone_host(
 
     host_bytes = archive.read(host_member, limit=512 * 1024 * 1024)
     digest = hashlib.sha256(manifest_bytes).hexdigest().encode()
+    # The host must carry the marker of every capability its manifest
+    # declares; the capability check above has already limited them to the
+    # accepted sets, every member of which this table names.
     markers = (
         b"PULP_STANDALONE_COMPONENT_V1",
         b"PULP_INSPECT_SHIPPING_MANIFEST_V1",
         b"PULP_CONTROL_PROFILE_DEVELOPER_LOCAL_V1",
         b"PULP_CONTROL_MANIFEST_SHA256_" + digest + b"_V1",
-        b"PULP_INSPECT_CAPABILITY_SESSION_DESCRIBE_V1",
-        b"PULP_INSPECT_CAPABILITY_STATE_READ_V1",
+    ) + tuple(
+        CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS[capability].encode()
+        for capability in capabilities
     )
     missing_markers = [marker.decode() for marker in markers if marker not in host_bytes]
     if missing_markers:

@@ -278,16 +278,36 @@ def standalone_manifest_payload(capabilities: list[str] | None = None) -> bytes:
     return rac._canonical_standalone_manifest(document)
 
 
-def standalone_host_payload(capabilities: list[str] | None = None) -> bytes:
+def broker_capability_markers() -> dict[str, str]:
+    """contract -> marker, derived from capability_definitions.inc as the broker does."""
+    text = (ROOT / "inspect/include/pulp/inspect/capability_definitions.inc").read_text(
+        encoding="utf-8"
+    )
+    markers = {}
+    for adapter, contract in re.findall(
+        r'^PULP_INSPECT_CAPABILITY\(\w+, "([^"]+)", "([^"]+)"', text, re.M
+    ):
+        markers[contract] = (
+            "PULP_INSPECT_CAPABILITY_" + re.sub(r"[^A-Z0-9]", "_", adapter.upper()) + "_V1"
+        )
+    return markers
+
+
+def standalone_host_payload(
+    capabilities: list[str] | None = None, omit: tuple[str, ...] = ()
+) -> bytes:
+    """A host binary stand-in carrying the binding markers and one marker per
+    declared capability, less any capability named in ``omit``."""
+    declared = capabilities if capabilities is not None else STANDALONE_GPU_CAPABILITIES
     digest = hashlib.sha256(standalone_manifest_payload(capabilities)).hexdigest()
-    return (
-        "PULP_STANDALONE_COMPONENT_V1\0"
-        "PULP_INSPECT_SHIPPING_MANIFEST_V1\0"
-        "PULP_CONTROL_PROFILE_DEVELOPER_LOCAL_V1\0"
-        f"PULP_CONTROL_MANIFEST_SHA256_{digest}_V1\0"
-        "PULP_INSPECT_CAPABILITY_SESSION_DESCRIBE_V1\0"
-        "PULP_INSPECT_CAPABILITY_STATE_READ_V1"
-    ).encode()
+    markers = broker_capability_markers()
+    parts = [
+        "PULP_STANDALONE_COMPONENT_V1",
+        "PULP_INSPECT_SHIPPING_MANIFEST_V1",
+        "PULP_CONTROL_PROFILE_DEVELOPER_LOCAL_V1",
+        f"PULP_CONTROL_MANIFEST_SHA256_{digest}_V1",
+    ] + [markers[c] for c in declared if c in markers and c not in omit]
+    return "\0".join(parts).encode()
 
 
 def member_payload(name: str, platform: str = "linux-x64") -> bytes:
@@ -2517,20 +2537,23 @@ class StandaloneHostCapabilityConfigurations(unittest.TestCase):
                 rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
 
+def ui_config_archive(root: Path, config: str | None) -> Path:
+    """An SDK archive whose PulpConfig.cmake holds ``config`` (none when None)."""
+    path = root / "sdk.tar.gz"
+    with tarfile.open(path, "w:gz") as tar:
+        members = {"pulp-sdk/README.md": b"sdk\n"}
+        if config is not None:
+            members[rac.SDK_PULP_CONFIG_MEMBER] = config.encode()
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
 class SdkUiSourceDetection(unittest.TestCase):
     """The SDK's PulpConfig.cmake decides which composition its host may hold."""
 
-    def _archive(self, root: Path, config: str | None) -> Path:
-        path = root / "sdk.tar.gz"
-        with tarfile.open(path, "w:gz") as tar:
-            members = {"pulp-sdk/README.md": b"sdk\n"}
-            if config is not None:
-                members[rac.SDK_PULP_CONFIG_MEMBER] = config.encode()
-            for name, data in members.items():
-                info = tarfile.TarInfo(name)
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
-        return path
 
     def test_an_override_or_ambiguous_assignment_is_refused(self) -> None:
         refused = [
@@ -2543,7 +2566,7 @@ class SdkUiSourceDetection(unittest.TestCase):
         ]
         for config in refused:
             with self.subTest(config=config), tempfile.TemporaryDirectory() as td:
-                with rac.Archive(self._archive(Path(td), config)) as archive:
+                with rac.Archive(ui_config_archive(Path(td), config)) as archive:
                     with self.assertRaises(rac.ContentError):
                         rac.sdk_ui_from_vellum(archive)
 
@@ -2552,7 +2575,7 @@ class SdkUiSourceDetection(unittest.TestCase):
         template = (ROOT / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as td:
             config = template.replace("@PULP_SDK_UI_FROM_VELLUM@", "ON")
-            with rac.Archive(self._archive(Path(td), config)) as archive:
+            with rac.Archive(ui_config_archive(Path(td), config)) as archive:
                 self.assertTrue(rac.sdk_ui_from_vellum(archive))
 
     def test_reads_the_configured_value(self) -> None:
@@ -2568,7 +2591,7 @@ class SdkUiSourceDetection(unittest.TestCase):
         }
         for config, expected in cases.items():
             with self.subTest(config=config), tempfile.TemporaryDirectory() as td:
-                with rac.Archive(self._archive(Path(td), config)) as archive:
+                with rac.Archive(ui_config_archive(Path(td), config)) as archive:
                     self.assertIs(rac.sdk_ui_from_vellum(archive), expected)
 
     def _platform(self, root: Path, capabilities: list[str], ui_from_vellum: str) -> None:
@@ -2632,6 +2655,56 @@ class SdkUiSourceDetection(unittest.TestCase):
         self.assertIn('set(PULP_SDK_UI_FROM_VELLUM "@PULP_SDK_UI_FROM_VELLUM@")', template)
 
 
+class StandaloneHostCapabilityMarkers(unittest.TestCase):
+    """The host must carry the broker's marker for every capability it declares."""
+
+    CONTRACT = sorted(
+        STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+    )
+
+    def _cli(self, root: Path, capabilities: list[str], omit: tuple[str, ...] = ()) -> Path:
+        path = root / rac.cli_asset_name("darwin-arm64")
+        write_archive(
+            path,
+            set(rac.cli_members("darwin-arm64", rac.DEFAULT_MATRIX, VERSION)),
+            as_zip=False,
+            platform="darwin-arm64",
+            payload_overrides={
+                rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: standalone_manifest_payload(capabilities),
+                rac.CONTROL_STANDALONE_HOST_CLI_MEMBER: standalone_host_payload(capabilities, omit),
+            },
+        )
+        return path
+
+    def test_marker_table_matches_the_broker_derivation(self) -> None:
+        derived = broker_capability_markers()
+        for capability, marker in rac.CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS.items():
+            self.assertEqual(derived[capability], marker, capability)
+        for entry in rac.CONTROL_STANDALONE_HOST_CAPABILITY_SETS:
+            for capability in entry:
+                self.assertIn(capability, rac.CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS)
+
+    def test_contract_host_carrying_every_marker_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = self._cli(Path(td), self.CONTRACT)
+            rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
+
+    def test_contract_declared_without_its_markers_is_refused(self) -> None:
+        for missing in rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES:
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as td:
+                path = self._cli(Path(td), self.CONTRACT, omit=(missing,))
+                with self.assertRaisesRegex(rac.ContentError, "missing markers"):
+                    rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
+
+    def test_gpu_declared_without_its_marker_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = self._cli(
+                Path(td), STANDALONE_GPU_CAPABILITIES, omit=("dev.pulp.gpu/health.read@1",)
+            )
+            with self.assertRaisesRegex(rac.ContentError, "missing markers"):
+                rac.verify_cli_archive(path, "darwin-arm64", VERSION)
+
+
 class UiModeParity(unittest.TestCase):
     """The release verifier and the staged-SDK gate read the UI mode alike."""
 
@@ -2658,7 +2731,7 @@ class UiModeParity(unittest.TestCase):
                 (prefix / "lib/cmake/Pulp").mkdir(parents=True)
                 (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(config, encoding="utf-8")
                 staged, staged_error = staging.recorded_ui_mode(prefix)
-                with rac.Archive(SdkUiSourceDetection._archive(None, Path(td), config)) as archive:
+                with rac.Archive(ui_config_archive(Path(td), config)) as archive:
                     try:
                         released = rac.sdk_ui_from_vellum(archive)
                         released_error = None
