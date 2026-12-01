@@ -144,13 +144,16 @@ int main(int argc, char** argv) {
         .telemetry = std::move(telemetry),
         .motion_inspector = motion.get(),
         .ui = ControlInstalledHostUiConfig{.manifest = std::move(*manifest),
-                                           .make_targets = [ui](const ControlHostOpenResult&) {
-                                               return ControlInstalledHostUiTargets{
-                                                   .target_adapter = ui,
-                                                   .view_generation = "view-e2e"};
-                                           }},
-        .heartbeat_interval = 20ms,
-        .heartbeat_ttl = 200ms,
+                                           .make_targets =
+                                               [ui](const ControlHostOpenResult&) {
+                                                   return ControlInstalledHostUiTargets{
+                                                       .target_adapter = ui,
+                                                       .view_generation = "view-e2e"};
+                                               }},
+        // No case here exercises heartbeat expiry. A short TTL let a host starved
+        // of CPU on a loaded runner miss it and lose its registration mid-test.
+        .heartbeat_interval = 100ms,
+        .heartbeat_ttl = 10s,
         .handshake_timeout = 3s,
     });
     if (!installed || !installed->ready())
