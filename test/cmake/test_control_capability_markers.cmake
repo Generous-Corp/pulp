@@ -11,11 +11,11 @@
 #
 # Checks, against capability_definitions.inc:
 #   - each scan contract is paired with the marker the broker derives for it;
-#   - each capability marker literal under inspect/src is one the broker can
-#     derive. The control is that the scan pairs and the literals are found at
+#   - each capability marker literal in a source or header anywhere under
+#     inspect/ (MARKER_SCAN_ROOT) is one the broker can derive. The control is that the scan pairs and the literals are found at
 #     all (a parse that finds none fails rather than passing empty).
 #
-# Inputs: PULP_SOURCE_DIR.
+# Inputs: PULP_SOURCE_DIR; optional MARKER_SCAN_ROOT (default inspect/).
 
 cmake_minimum_required(VERSION 3.25)
 
@@ -79,7 +79,13 @@ foreach(_index RANGE ${_last})
     endif()
 endforeach()
 
-file(GLOB _sources "${PULP_SOURCE_DIR}/inspect/src/*.cpp")
+# Markers can live in any source or header under inspect/, at any depth.
+if(NOT MARKER_SCAN_ROOT)
+    set(MARKER_SCAN_ROOT "${PULP_SOURCE_DIR}/inspect")
+endif()
+file(GLOB_RECURSE _sources
+    "${MARKER_SCAN_ROOT}/*.cpp" "${MARKER_SCAN_ROOT}/*.mm" "${MARKER_SCAN_ROOT}/*.hpp"
+    "${MARKER_SCAN_ROOT}/*.h" "${MARKER_SCAN_ROOT}/*.inc")
 set(_literal_count 0)
 foreach(_source IN LISTS _sources)
     file(STRINGS "${_source}" _lines REGEX "\"PULP_INSPECT_CAPABILITY_[A-Z0-9_]+_V1")
@@ -88,7 +94,7 @@ foreach(_source IN LISTS _sources)
         foreach(_literal IN LISTS _found)
             math(EXPR _literal_count "${_literal_count} + 1")
             if(NOT _literal IN_LIST _derived)
-                file(RELATIVE_PATH _relative "${PULP_SOURCE_DIR}" "${_source}")
+                file(RELATIVE_PATH _relative "${MARKER_SCAN_ROOT}" "${_source}")
                 string(APPEND _failures
                     "\n  ${_relative}: ${_literal} is no marker the broker derives")
             endif()
@@ -96,7 +102,7 @@ foreach(_source IN LISTS _sources)
     endforeach()
 endforeach()
 if(_literal_count LESS 20)
-    message(FATAL_ERROR "found only ${_literal_count} capability marker literals under inspect/src")
+    message(FATAL_ERROR "found only ${_literal_count} capability marker literals under ${MARKER_SCAN_ROOT}")
 endif()
 
 if(_failures)
