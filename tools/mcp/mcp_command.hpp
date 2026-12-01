@@ -34,6 +34,8 @@ struct CommandFailure {
     std::string output;      ///< stdout, or stdout and stderr merged
     std::string stderr_text; ///< stderr, when it was captured on its own
     std::string hint;        ///< what to do instead, when there is something
+    std::string replacement; ///< the command or tool that now does this job
+    std::string tracking;    ///< the issue that tracks a missing replacement
 };
 
 inline std::string command_error_result(const CommandFailure& failure) {
@@ -45,6 +47,10 @@ inline std::string command_error_result(const CommandFailure& failure) {
         error += ",\"exit_code\":" + std::to_string(*failure.exit_code);
     if (!failure.hint.empty())
         error += ",\"hint\":" + json_string(failure.hint);
+    if (!failure.replacement.empty())
+        error += ",\"replacement\":" + json_string(failure.replacement);
+    if (!failure.tracking.empty())
+        error += ",\"tracking\":" + json_string(failure.tracking);
     if (!failure.output.empty())
         error += ",\"output\":" + json_string(failure.output);
     if (!failure.stderr_text.empty())
@@ -54,6 +60,10 @@ inline std::string command_error_result(const CommandFailure& failure) {
     std::string text = "Error (" + failure.code + "): " + failure.message;
     if (!failure.hint.empty())
         text += "\n" + failure.hint;
+    if (!failure.replacement.empty())
+        text += "\nUse instead: " + failure.replacement;
+    if (!failure.tracking.empty())
+        text += "\nTracked in " + failure.tracking;
     if (!failure.stderr_text.empty())
         text += "\n" + failure.stderr_text;
     if (!failure.output.empty())
@@ -61,6 +71,19 @@ inline std::string command_error_result(const CommandFailure& failure) {
 
     return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(text) +
            "}],\"isError\":true,\"structuredContent\":{\"ok\":false,\"error\":" + error + "}}";
+}
+
+/// A typed `capability-unavailable` result: this build cannot do what was
+/// asked, and `replacement` (and `tracking`, when the replacement is not
+/// there yet) say where the capability lives now.
+inline std::string capability_unavailable_result(std::string message, std::string replacement,
+                                                 std::string tracking = {}) {
+    CommandFailure failure;
+    failure.code = "capability-unavailable";
+    failure.message = std::move(message);
+    failure.replacement = std::move(replacement);
+    failure.tracking = std::move(tracking);
+    return command_error_result(failure);
 }
 
 /// A typed binary-missing result when `binary` is not a regular file.

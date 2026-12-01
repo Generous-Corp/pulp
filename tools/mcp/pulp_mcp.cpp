@@ -2,6 +2,7 @@
 // Exposes Pulp operations as tools via stdin/stdout JSON-RPC 2.0
 
 #include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -573,7 +574,7 @@ std::string pulp_mcp::server::tools_list_json() {
     out +=
         R"JSON({"name":"pulp_audio_compare","description":"Advisory, agent-facing before/after judgment between two WAVs (measure -> compare -> judge) via `pulp audio compare`. Delegates to the opt-in Audio Quality Lab tool (no DSP in the CLI); level-matches, runs one measurement axis, and returns the typed quality_lab.compare.v1 report JSON (evidence envelope + verdict: regression_suspected | material_change_detected | no_material_change_detected | inconclusive | invalid). Advisory, never a gate. Requires the tool: `pulp tool install audio-quality-lab`.","inputSchema":{"type":"object","required":["reference","candidate"],"properties":{"reference":{"type":"string","description":"Path to the reference (before) WAV"},"candidate":{"type":"string","description":"Path to the candidate (after) WAV"},"profile":{"type":"string","description":"Measurement axis: tonal-balance (LTAS centroid), added-hf (band-relative >=8kHz dB), noise-roughness (HNR drop), graininess (spectral-flux rise), stereo-width (side/mid + phase; needs 2-channel input), or transient-integrity (per-onset attack smear; needs percussive material). Default tonal-balance"},"reference_role":{"type":"string","description":"peer (neutral A/B, default) or golden (reference is known-good; enables regression_suspected)"},"align":{"type":"string","description":"Time-align before measuring: none (default), latency (trim a constant delay/offset so a pure shift is not read as a material change), varispeed:R (undo a declared tape-style speed change by resampling to the reference time base), stretch:R (a declared pitch-preserving time-stretch — measure warp-invariant axes directly, warp-normalize graininess + corroboration), pitch:S (a declared duration-preserving pitch shift in semitones — compensate tonal-balance for the expected centroid move), or ratio:auto (ESTIMATE a uniform stretch ratio, double-gated). Refuses if the audio does not support the request"},"threshold":{"type":"number","description":"Materiality override (finite positive; the per-axis valid range is enforced by the tool); defaults to the axis's own default"}}}},)JSON";
     out +=
-        R"JSON({"name":"pulp_screenshot","description":"Render a built-in demo or JavaScript UI fixture to PNG (base64). Pass bundle to render a Vellum authoring bundle through the Vellum app host instead (scale 1 or 2; the host takes no theme, width or height). For project plugin screenshots, use pulp_validate with screenshot=true or the CLI's pulp run --headless --screenshot path.","inputSchema":{"type":"object","properties":{"bundle":{"type":"string","description":"Vellum authoring bundle to render through the Vellum app host"},"scale":{"type":"integer","description":"Vellum host capture scale, 1 or 2 (default 1)"},"script":{"type":"string","description":"Path to JS UI script"},"width":{"type":"integer","description":"Width in points (default 400)"},"height":{"type":"integer","description":"Height in points (default 300)"},"theme":{"type":"string","description":"Theme: dark, light, pro_audio"},"demo":{"type":"boolean","description":"Render built-in demo UI"}}}},)JSON";
+        R"JSON({"name":"pulp_screenshot","description":"Render a built-in demo or JavaScript UI fixture to PNG (base64). Pass bundle to render a Vellum authoring bundle through the Vellum app host instead (scale 1 or 2; the host takes no theme, width or height). Where the SDK's UI comes from Vellum, the demo also renders on the Vellum app host and script needs a selected project with pulp-screenshot. The host is the installed SDK's staged vellum-app-host, or the path in PULP_VELLUM_APP_HOST (set it when running from a source tree). For project plugin screenshots in a Pulp-UI build, use pulp_validate with screenshot=true or the CLI's pulp run --headless --screenshot path; for a Vellum project, use the bundle form or the Vellum host tools.","inputSchema":{"type":"object","properties":{"bundle":{"type":"string","description":"Vellum authoring bundle to render through the Vellum app host"},"scale":{"type":"integer","description":"Vellum host capture scale, 1 or 2 (default 1)"},"script":{"type":"string","description":"Path to JS UI script"},"width":{"type":"integer","description":"Width in points (default 400)"},"height":{"type":"integer","description":"Height in points (default 300)"},"theme":{"type":"string","description":"Theme: dark, light, pro_audio"},"demo":{"type":"boolean","description":"Render built-in demo UI"}}}},)JSON";
     out +=
         R"JSON({"name":"pulp_simulate_click","description":"Press a node of a Vellum authoring bundle (the built-in demo panel when no bundle is given) through the Vellum app host, by node_id or by x,y (the deepest pressable node under the point), and return the resulting view tree and a PNG of the frame.","inputSchema":{"type":"object","properties":{"bundle":{"type":"string","description":"Vellum authoring bundle path (default: built-in demo panel)"},"node_id":{"type":"string","description":"Node to press"},"x":{"type":"number","description":"X coordinate in design units"},"y":{"type":"number","description":"Y coordinate in design units"},"scale":{"type":"integer","description":"Capture scale, 1 or 2 (default 1)"},"capture":{"type":"boolean","description":"Include a PNG of the frame after the press (default true)"}}}},)JSON";
     out +=
@@ -626,6 +627,73 @@ static std::string compact_for_wire(std::string s) {
             out += c;
     }
     return out;
+}
+
+// The broker must select and authenticate the target before we decide whether
+// this SDK can serve an operation. A separately built target may still provide
+// a control operation even when this MCP client was built with Vellum. Add
+// replacement guidance only when that selected target reports NotBuilt.
+static std::optional<std::string> vellum_mode_control_guidance(const std::string& name,
+                                                               const std::string& result) {
+    if (!pulp_mcp::ui_from_vellum())
+        return std::nullopt;
+    const auto response = choc::json::parse(result);
+    if (!response["isError"].isBool() || !response["isError"].getBool())
+        return std::nullopt;
+    const auto error = response["structuredContent"]["error"];
+    const bool trace_alias = name == "pulp_trace_start" || name == "pulp_trace_stop";
+    // Opaque admission/session failures also cover consent, authentication and
+    // connection failures. Preserve them; only typed absence earns guidance.
+    // The client must not infer target capabilities from its own build mode.
+    if (!error["code"].isString() ||
+        (error["code"].getString() != "not_built" &&
+         error["code"].getString() != "capability-unavailable" &&
+         !(trace_alias && error["code"].getString() == "tracing_unavailable")))
+        return std::nullopt;
+
+    // Keep the broker's correlation, receipt and progress data in the error.
+    const auto guidance = [&](std::string message, std::string replacement, std::string tracking) {
+        auto guided = choc::json::parse(pulp_mcp::capability_unavailable_result(
+            std::move(message), std::move(replacement), std::move(tracking)));
+        auto structured = choc::value::Value(guided["structuredContent"]);
+        auto guided_error = choc::value::Value(structured["error"]);
+        if (error.hasObjectMember("data"))
+            guided_error.setMember("data", choc::value::Value(error["data"]));
+        structured.setMember("error", std::move(guided_error));
+        guided.setMember("structuredContent", std::move(structured));
+        return choc::json::toString(guided, false);
+    };
+    const auto broker_message = std::string(error["message"].getString());
+    if (trace_alias || name == "pulp_control_trace_session_control")
+        return guidance(
+            broker_message,
+            "select a target that provides trace session control, built with -DPULP_TRACING=ON",
+            "https://github.com/Generous-Corp/pulp/issues/13180");
+    constexpr const char* kEditorTracking = "https://github.com/Generous-Corp/pulp/issues/13175";
+    if (name == "pulp_control_ui_capture" || name == "pulp_control_ui_input" ||
+        name == "pulp_control_ui_observe")
+        return guidance(
+            name + " is unavailable on the selected target (" + broker_message +
+                "); this MCP client uses Vellum",
+            "pulp_screenshot, pulp_get_view_tree and pulp_simulate_click with bundle (a Vellum "
+            "authoring bundle on vellum-app-host); a built plug-in's live editor is not "
+            "reachable yet",
+            kEditorTracking);
+    if (name == "pulp_control_gpu_health_read")
+        return guidance(
+            "pulp_control_gpu_health_read is unavailable on the selected target (" +
+                broker_message + "): this SDK's UI comes from Vellum",
+            "`vellum diagnose-gpu` for the GPU and renderer; "
+            "`pulp gpu probe --recipe gpu-compute.magnitude.v1 --artifacts ./gpu-artifacts --json` "
+            "for GPU compute in a GPU-enabled SDK",
+            "https://github.com/Generous-Corp/vellum/issues/891");
+    return guidance(
+        name + " is unavailable on the selected target (" + broker_message +
+            "): this SDK's "
+            "UI comes from Vellum",
+        "pulp_control_state_read and pulp_control_instance_read for reads; a Standalone "
+        "built from an SDK with Pulp's own UI for this operation",
+        "https://github.com/Generous-Corp/pulp/issues/13180");
 }
 
 static std::string handle_request_raw(const std::string& json);
@@ -786,6 +854,8 @@ static std::string handle_request_unguarded(const std::string& json) {
         }
         if (pulp_mcp::is_control_mcp_tool(name)) {
             result = pulp_mcp::handle_control_mcp_tool(name, args_json, progress_token);
+            if (auto guidance = vellum_mode_control_guidance(name, result))
+                result = std::move(*guidance);
         } else if (name == "pulp_control_profiles" || name == "pulp_inspect_profiles") {
             result = inspector_profiles_payload();
         } else if (name == "pulp_compat")
@@ -963,6 +1033,8 @@ static std::string handle_request_unguarded(const std::string& json) {
             } else {
                 result = inspector_tool_payload(
                     run_control_trace_command(inspector_method, inspector_params));
+                if (auto guidance = vellum_mode_control_guidance(name, result))
+                    result = std::move(*guidance);
             }
         }
         // Pending agent-request queue — an in-process read of the
