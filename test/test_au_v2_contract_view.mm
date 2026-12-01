@@ -1390,7 +1390,7 @@ TEST_CASE("AU v2 hands Space from its container to a focused Vellum text field",
     g_vellum_instance = nullptr;
 }
 
-// A plug-in editor shares the keyboard with its DAW (vellum#888): a bare key
+// A plug-in editor shares the keyboard with its DAW: a bare key
 // continues to the host and never reaches the root's global hook, while a
 // Command chord reaches the hook exactly once per press.
 TEST_CASE("AU v2 leaves bare keys to the host and offers a Command chord to the global hook once",

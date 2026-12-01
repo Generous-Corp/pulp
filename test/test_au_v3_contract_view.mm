@@ -563,7 +563,7 @@ class V3VellumProcessor final : public pulp::format::Processor {
 
 } // namespace
 
-// A plug-in editor shares the keyboard with its DAW (vellum#888): a bare key
+// A plug-in editor shares the keyboard with its DAW: a bare key
 // continues to the host and never reaches the root's global hook, while a
 // Command chord reaches the hook exactly once per press.
 TEST_CASE(

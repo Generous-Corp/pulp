@@ -357,7 +357,7 @@ per plug-in, and the factory class is exported. Things to keep straight:
   `keyDown:`: the container's `[super keyDown:]` re-enters the window's
   key-equivalent pass, so the hand-called pair over-counts.
 - A Vellum editor in a plug-in host shares the keyboard with the DAW
-  (vellum#888): with no text field focused its view refuses first responder,
+ : with no text field focused its view refuses first responder,
   a bare key goes up to the host (Logic's Musical Typing, transport), and only
   a Command chord reaches the root's global hook. `[global-hook]` asserts
   exactly that; a test that makes the editor view first responder and expects a

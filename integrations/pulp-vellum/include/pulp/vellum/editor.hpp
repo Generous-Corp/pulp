@@ -87,7 +87,7 @@ template <typename Options> bool request_offscreen_host(Options& options) {
 }
 
 /// Give a standalone editor the whole keyboard. A plug-in host shares it with
-/// the DAW (vellum#888); a standalone app has no DAW to hand keys to, so every
+/// the DAW; a standalone app has no DAW to hand keys to, so every
 /// key, its global key hook included, stays with the editor. An older host has
 /// no such option and keeps its own key delivery.
 template <typename Options> bool request_owned_keyboard(Options& options) {

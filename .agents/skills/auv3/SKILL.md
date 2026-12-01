@@ -1064,11 +1064,11 @@ factory keeps the ViewBridge editor untouched.
   to its global shortcut hook a second time (measured with a Vellum editor:
   `pulp-test-au-v3-vellum-view` `[global-hook]`, where the contract view
   holding focus doubled it). The standalone contract window sets it too.
-  Since vellum#888 a Vellum editor in a plug-in host refuses first responder
+  A Vellum editor in a plug-in host refuses first responder
   unless a text field needs it, so a bare key goes to the host and only a
   Command chord reaches the global hook. A standalone has no DAW: Pulp's
   Vellum editor asks for `PluginViewHost::Options::Keyboard::owned` there
-  (vellum#935) and keeps every key.
+  and keeps every key.
 - **Size is published, not negotiated.** AU v3 has no accept or refuse
   callback. The controller sets `preferredContentSize` to the editor's size at
   attach, and the editor's `request_resize` publishes the new size (resizing
