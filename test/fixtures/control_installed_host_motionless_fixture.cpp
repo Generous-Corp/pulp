@@ -96,6 +96,16 @@ int main(int argc, char** argv) {
             .bootstrap = std::move(record),
             .main_thread_rpc = rpc,
             .trace_inspector = std::make_shared<TraceInspector>(),
+            // Answers with a code the host itself never uses, so a trace
+            // control request that fell through to it would be visible.
+            .host_executor =
+                [](const ControlAdmissionPlan&, const ControlRequestEnvelope&,
+                   const ControlExecutionContext&) {
+                    return ControlExecutionOutcome{
+                        .terminal_state = ControlReceiptState::Failed,
+                        .result = {.result_code = ControlResultCode::StateConflict,
+                                   .explanation = "reached the host executor"}};
+                },
             .heartbeat_interval = 20ms,
             .heartbeat_ttl = 200ms,
             .handshake_timeout = 3s,
