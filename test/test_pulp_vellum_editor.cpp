@@ -47,6 +47,7 @@
 #include <memory>
 #include <iterator>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string_view>
 #include <vector>
