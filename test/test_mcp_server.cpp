@@ -40,6 +40,7 @@
 #include <pulp/inspect/agent_request_queue.hpp>
 #include <pulp/inspect/capabilities.hpp>
 #include <pulp/inspect/protocol.hpp>
+#include <pulp_tooling/gpu_health/health_result.hpp>
 #include <pulp_tooling/gpu_probe/probe_result.hpp>
 
 #include "support/fixture_root.hpp"
@@ -1360,6 +1361,61 @@ TEST_CASE("MCP GPU doctor accepts the Vellum rendering forward where the UI come
     require_contains(call("152"), "incoherent-cli-output");
     stage("fail-async-invalid-wgsl.json", true, 1);
     require_contains(call("153"), R"JSON("compute_verdict":"fail")JSON");
+
+    // The shape the forward really prints: the renderer probes recorded
+    // unavailable (rendering health is Vellum's), so the verdict is
+    // `unavailable` while a passing compute probe and a passing Vellum check
+    // exit 0.
+    {
+        namespace gh = pulp::tooling::gpu_health;
+        const auto read = [](const char* name) {
+            std::ifstream in(repo_root_path() / "test" / "fixtures" / "gpu-ux" / name);
+            std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            std::string error;
+            auto parsed = gh::from_json(text, &error);
+            INFO(error);
+            REQUIRE(parsed);
+            return *parsed;
+        };
+        auto result = read("pass-hardware.json");
+        const auto missing = read("unavailable-no-adapter.json").probes.front();
+        result.schema = std::string(gh::kSchema);
+        result.version = gh::kVersion;
+        result.measured_at_utc = "2026-09-01T07:00:00Z";
+        result.probes.front().probe_id = "gpu-compute-magnitude";
+        for (const char* id : {"renderer3d", "skia-graphite-headless"}) {
+            auto probe = missing;
+            probe.probe_id = id;
+            result.probes.push_back(probe);
+        }
+        std::uint32_t sequence = 0;
+        for (auto& probe : result.probes)
+            for (auto& event : probe.events)
+                event.sequence = sequence++;
+        result.verdict = gh::Verdict::unavailable;
+        result.health_state = gh::HealthState::unavailable;
+        std::string error;
+        const bool valid = gh::validate(result, &error);
+        INFO(error);
+        REQUIRE(valid);
+        std::ofstream(evidence_path, std::ios::trunc) << gh::to_json(result);
+        std::ofstream script(cli, std::ios::trunc);
+        script << "#!/bin/sh\n"
+               << "cat " << pulp_mcp::shell_quote(evidence_path.string()) << "\n"
+               << "printf 'Rendering health (vellum diagnose-gpu): pass\\n' >&2\n"
+               << "exit 0\n";
+        script.close();
+        const auto forwarded = call("156");
+        require_contains(forwarded, R"JSON("exit_code":0)JSON");
+        require_contains(forwarded, R"JSON("verdict":"unavailable")JSON");
+        require_contains(forwarded, R"JSON("compute_verdict":"pass")JSON");
+        REQUIRE(forwarded.find(R"JSON("isError":true)JSON") == std::string::npos);
+
+        // Control: outside the mode that exit-0-on-unavailable is incoherent.
+        configure_ui_from_vellum_for_testing(false);
+        require_contains(call("157"), "incoherent-cli-output");
+        configure_ui_from_vellum_for_testing(true);
+    }
 
     // Evidence without the compute probe is not the forward's shape.
     stage("pass-hardware.json", false, 0);

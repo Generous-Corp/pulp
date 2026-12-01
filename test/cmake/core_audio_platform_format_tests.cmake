@@ -178,6 +178,7 @@ if(NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
         test_mcp_ui_tools.cpp)
     target_link_libraries(pulp-test-mcp-server PRIVATE
         pulp-mcp-core
+        pulp::tool-gpu-health-model
         pulp::tool-gpu-probe-model
         Catch2::Catch2WithMain)
     if(TARGET pulp::inspect-runtime)
