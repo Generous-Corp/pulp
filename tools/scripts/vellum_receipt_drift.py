@@ -145,6 +145,38 @@ DEFERS_TO_VELLUM_RE = re.compile(
 MAX_EVENT_BYTES = 32 * 1024
 
 
+# A mention of Vellum that a statement follows: "Vellum", "Vellum's", "the
+# Vellum copy" or a vellum/ path, optionally followed by nouns naming a part of
+# it ("framework copy", "host").
+_VELLUM_SUBJECT_RE = re.compile(
+    r"\b(?:the\s+)?vellum(?:'s|/[\w./-]+)?"
+    r"(?:\s+(?:own|framework|copy|code|tree|version|side|fork|host|repo|repository|port)\b)*"
+    r"\s+(?P<rest>(?!(?:own|framework|copy|code|tree|version|side|fork|host|repo|repository|port)\b)"
+    r"[^.;:,!?]+)",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(
+    r"\b(?:no|not|never|none|nothing|neither|nor|without|lacks?|lacking)\b|n't\b",
+    re.IGNORECASE,
+)
+
+
+def claims_vellum_has_it(reason: str) -> bool:
+    """Whether a reason says Vellum has, owns or will do the change.
+
+    Any clause where Vellum, or a part of it, is followed by a statement is a
+    claim, in any tense or modality ("has", "will carry", "should ship", "can
+    handle"); only a statement negated in its first words is not ("Vellum has
+    no equivalent", "Vellum does not ship it", "Vellum is not involved").
+    """
+    if DEFERS_TO_VELLUM_RE.search(reason):
+        return True
+    for match in _VELLUM_SUBJECT_RE.finditer(reason):
+        head = " ".join(match.group("rest").split()[:3])
+        if not _NEGATION_RE.search(head):
+            return True
+    return False
+
 def vellum_needs_reason_problem(reason: object) -> str | None:
     """Why a vellum_needs_reason cannot stand, or None when it can.
 
@@ -154,7 +186,7 @@ def vellum_needs_reason_problem(reason: object) -> str | None:
     if not isinstance(reason, str) or len(reason.strip()) < MIN_REASON_CHARS:
         return ("vellum_needs_reason must say why Vellum needs nothing "
                 f"(at least {MIN_REASON_CHARS} characters)")
-    if DEFERS_TO_VELLUM_RE.search(reason):
+    if claims_vellum_has_it(reason):
         return ("vellum_needs_reason says Vellum has the change or will make it; "
                 "that is a vellum_ref claim. Name the Vellum commit "
                 "(Generous-Corp/vellum@<sha>) or the issue tracking the port "

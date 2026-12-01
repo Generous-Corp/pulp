@@ -1026,6 +1026,39 @@ class InheritanceClaimTests(unittest.TestCase):
                 self.decide(vellum_needs="none", vellum_needs_reason=reason)
                 self.assertEqual(self.fixture.check()["status"], "pass")
 
+    def test_any_positive_statement_with_vellum_as_subject_must_be_a_ref(self):
+        # The rule is inverted: Vellum, or a part of it, as the subject of any
+        # statement that is not negated is a vellum_ref claim, whatever the
+        # verb, tense or modality.
+        claiming = [
+            "Vellum will carry this behavior in its framework copy.",
+            "Vellum carries the hidden-ancestor guard in its dispatch code.",
+            "Vellum implements the same check in its combo box.",
+            "Vellum ships this behaviour in its next release.",
+            "Vellum owns the popup code after the transfer.",
+            "Vellum handles hidden ancestors in its own copy.",
+            "Vellum should take this change in its framework copy.",
+            "Vellum can make the same edit in its own tree.",
+            "Vellum is going to port this to its framework copy.",
+            "The Vellum copy already carries this guard.",
+            "vellum/framework/core/view handles this in its dispatch.",
+        ]
+        for reason in claiming:
+            with self.subTest(reason=reason):
+                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
+                self.decide(vellum_needs="none", vellum_needs_reason=reason)
+                with self.assertRaisesRegex(drift.ReceiptDriftError, "vellum_ref claim"):
+                    self.fixture.check()
+        # Control: a negated statement, and a reason that mentions Vellum only
+        # to say it is not involved, still pass.
+        for reason in ("Pulp-only test fixture; Vellum is not involved.",
+                       "Pulp-only; the file is not mirrored and Vellum has no equivalent.",
+                       "Windows packaging only; Vellum never builds this host."):
+            with self.subTest(reason=reason):
+                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
+                self.decide(vellum_needs="none", vellum_needs_reason=reason)
+                self.assertEqual(self.fixture.check()["status"], "pass")
+
     def test_a_change_events_false_no_longer_decides_after_the_transfer(self):
         self.fixture.write(CANVAS, "// edited\n")
         self.fixture.write(".github/vellum-change-events/20261108-canvas.json",
