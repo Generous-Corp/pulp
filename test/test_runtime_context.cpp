@@ -13,6 +13,7 @@
 #include <pulp/state/store.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -238,6 +239,16 @@ TEST_CASE("Concurrent publish and release across the slot boundary never disturb
 
     std::atomic<std::size_t> writer_mismatches{0};
     std::atomic<std::size_t> crossed_rounds{0};
+    // Writers meet at three barriers per round. Each wait has a deadline so a
+    // wedged writer fails the test instead of hanging it.
+    std::atomic<std::size_t> barrier_timeouts{0};
+    auto wait_for_writers = [&](const std::atomic<int>& arrived, int target) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (arrived.load() < target && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        if (arrived.load() < target)
+            barrier_timeouts.fetch_add(1);
+    };
     std::atomic<int> published_writers{0};
     std::atomic<int> counted_writers{0};
     std::atomic<int> released_writers{0};
@@ -256,15 +267,13 @@ TEST_CASE("Concurrent publish and release across the slot boundary never disturb
                 }
                 // Every writer's batch is live at once here.
                 published_writers.fetch_add(1);
-                while (published_writers.load() < (round + 1) * kWriters)
-                    std::this_thread::yield();
+                wait_for_writers(published_writers, (round + 1) * kWriters);
                 if (w == 0 && detail::runtime_context_published_count_for_test() >
                                   detail::kRuntimeContextSlots)
                     crossed_rounds.fetch_add(1);
                 // Nobody releases until the live count has been read.
                 counted_writers.fetch_add(1);
-                while (counted_writers.load() < (round + 1) * kWriters)
-                    std::this_thread::yield();
+                wait_for_writers(counted_writers, (round + 1) * kWriters);
                 for (std::size_t i = 0; i < batch; ++i) {
                     if (mine[i]->runtime_context().host_reported_name !=
                         std::to_string(w) + ":" + std::to_string(i))
@@ -272,8 +281,7 @@ TEST_CASE("Concurrent publish and release across the slot boundary never disturb
                 }
                 mine.clear();
                 released_writers.fetch_add(1);
-                while (released_writers.load() < (round + 1) * kWriters)
-                    std::this_thread::yield();
+                wait_for_writers(released_writers, (round + 1) * kWriters);
             }
         });
     }
@@ -283,6 +291,7 @@ TEST_CASE("Concurrent publish and release across the slot boundary never disturb
     for (auto& t : readers)
         t.join();
 
+    CHECK(barrier_timeouts == 0);
     CHECK(crossed_rounds == static_cast<std::size_t>(kRounds));
     CHECK(reads > 0);
     CHECK(reader_mismatches == 0);
