@@ -240,8 +240,21 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
-        if constexpr (requires(ViewType& view) { view.editor_opened(); })
+        // Opening the editor is its first frame. The slices match the ones
+        // ViewBridge::prepare_first_frame() opens, so an editor open reads the
+        // same in a trace whichever UI layer drew it. The settle slice covers
+        // the root's open callback and the presentation decision.
+        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
+        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
+        if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
+            // The host presented the tree it had when it parented the view;
+            // present the opened tree too, before attach returns. A Vellum
+            // macOS host that presents its open frames with the Core
+            // Animation transaction then shows the opened editor first.
+            if (!defers_presentation_)
+                host_->present_first_frame();
+        }
         if (defers_presentation_ && !presentation_resumed_) {
             presentation_pending_ = true;
             attached_at_ = std::chrono::steady_clock::now();
