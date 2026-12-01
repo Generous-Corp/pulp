@@ -482,7 +482,7 @@ if(PULP_HAS_VST3)
     # pulp-test-vst3-plugin-state.
     add_executable(pulp-test-vst3-audio-parity
         test_vst3_audio_parity.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-audio-parity
         PRIVATE pulp-audio-test-support pulp::format Catch2::Catch2WithMain)
@@ -498,7 +498,7 @@ if(PULP_HAS_VST3)
     # PulpVst3Processor::createView() references, as above.
     add_executable(pulp-test-vst3-note-names
         test_vst3_note_names.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-note-names
         PRIVATE pulp::format Catch2::Catch2WithMain)
@@ -513,7 +513,7 @@ if(PULP_HAS_VST3)
     # symbols PulpVst3Processor::createView() references, as above.
     add_executable(pulp-test-vst3-program-list
         test_vst3_program_list.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-program-list
         PRIVATE pulp::format Catch2::Catch2WithMain)
@@ -839,22 +839,25 @@ pulp_add_test_suite(pulp-test-webview-backend-platform
 
 # The detector and each per-OS probe are compiled by exactly one core/view
 # target, so no binary can link two disagreeing definitions.
-get_property(_pulp_view_dir_targets DIRECTORY "${CMAKE_SOURCE_DIR}/core/view" PROPERTY BUILDSYSTEM_TARGETS)
-set(_pulp_view_target_sources "")
-foreach(_pulp_view_dir_target IN LISTS _pulp_view_dir_targets)
-    get_target_property(_pulp_view_dir_sources ${_pulp_view_dir_target} SOURCES)
-    if(_pulp_view_dir_sources)
-        string(REPLACE ";" "|" _pulp_view_dir_sources "${_pulp_view_dir_sources}")
-        list(APPEND _pulp_view_target_sources "${_pulp_view_dir_target}=${_pulp_view_dir_sources}")
-    endif()
-endforeach()
-string(REPLACE ";" "," _pulp_view_target_sources "${_pulp_view_target_sources}")
-add_test(NAME view-webview-detector-owner
-    COMMAND ${CMAKE_COMMAND} "-DVIEW_TARGET_SOURCES=${_pulp_view_target_sources}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_view_webview_detector_owner.cmake")
-set_tests_properties(view-webview-detector-owner PROPERTIES LABELS "pr;view")
-unset(_pulp_view_dir_targets)
-unset(_pulp_view_target_sources)
+pulp_test_retired_in_vellum_mode(view-webview-detector-owner _pulp_retired)
+if(NOT _pulp_retired)
+    get_property(_pulp_view_dir_targets DIRECTORY "${CMAKE_SOURCE_DIR}/core/view" PROPERTY BUILDSYSTEM_TARGETS)
+    set(_pulp_view_target_sources "")
+    foreach(_pulp_view_dir_target IN LISTS _pulp_view_dir_targets)
+        get_target_property(_pulp_view_dir_sources ${_pulp_view_dir_target} SOURCES)
+        if(_pulp_view_dir_sources)
+            string(REPLACE ";" "|" _pulp_view_dir_sources "${_pulp_view_dir_sources}")
+            list(APPEND _pulp_view_target_sources "${_pulp_view_dir_target}=${_pulp_view_dir_sources}")
+        endif()
+    endforeach()
+    string(REPLACE ";" "," _pulp_view_target_sources "${_pulp_view_target_sources}")
+    add_test(NAME view-webview-detector-owner
+        COMMAND ${CMAKE_COMMAND} "-DVIEW_TARGET_SOURCES=${_pulp_view_target_sources}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_view_webview_detector_owner.cmake")
+    set_tests_properties(view-webview-detector-owner PROPERTIES LABELS "pr;view")
+    unset(_pulp_view_dir_targets)
+    unset(_pulp_view_target_sources)
+endif()
 
 # MIDI 2.0 UMP/MPE tests
 pulp_add_test_suite(pulp-test-ump-mpe GROUP pulp-test-group-app-midi
@@ -1269,7 +1272,7 @@ if(PULP_HAS_CLAP AND PULP_HAS_VST3 AND TARGET pulp-format-clap-core
    AND NOT (PULP_IOS OR ANDROID OR EMSCRIPTEN OR WIN32))
     add_executable(pulp-test-scale-param-sync-ops
         test_scale_param_sync_ops.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp)
+        ${PULP_TEST_VST3_VIEW_SOURCE})
     target_link_libraries(pulp-test-scale-param-sync-ops PRIVATE
         pulp::host pulp::format pulp::format-clap-core clap vst3-sdk Catch2::Catch2WithMain)
     target_include_directories(pulp-test-scale-param-sync-ops PRIVATE

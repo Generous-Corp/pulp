@@ -17,10 +17,12 @@
 /// otherwise on the first idle tick where it returns true, and never later than
 /// `editor_presentation_timeout()` (default 500 ms) after attach.
 
+#include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/trace.hpp>
 #include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor_env.hpp>
 #include <pulp/vellum/editor_keys.hpp>
@@ -220,6 +222,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
+        // Opening the editor is its first frame. The slices match the ones
+        // ViewBridge::prepare_first_frame() opens, so an editor open reads the
+        // same in a trace whichever UI layer drew it. The settle slice covers
+        // the root's open callback and the presentation decision.
+        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
+        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
         if constexpr (requires(ViewType& view) { view.editor_opened(); })
             root_->editor_opened();
         if (defers_presentation_ && !presentation_resumed_) {
@@ -315,7 +323,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         return bootstrap_error_;
     }
 
-    class Automation final : public format::EditorAutomation {
+    class Automation final : public format::EditorAutomation,
+                             public format::EditorAutomationRequests {
       public:
         explicit Automation(Editor& editor) : editor_(editor) {}
 
@@ -327,17 +336,33 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         }
 
         bool observe(std::string_view query_json, std::string& reply_json) override {
-            if (editor_.root_ == nullptr)
+            auto result = observe_request(query_json);
+            if (result.status != format::AutomationStatus::ok)
                 return false;
-            return detail::observe_view_tree(*editor_.root_, query_json, reply_json);
+            reply_json = std::move(result.reply_json);
+            return true;
         }
 
         bool inject_input(std::string_view request_json, std::string& error) override {
-            if (editor_.root_ == nullptr || editor_.invalidated_) {
-                error = "the editor is closed";
-                return false;
-            }
-            return detail::inject_view_input(*editor_.root_, request_json, error);
+            auto result = input_request(request_json);
+            if (result.status == format::AutomationStatus::ok)
+                return true;
+            error = std::move(result.error);
+            return false;
+        }
+
+        format::AutomationResult observe_request(std::string_view query_json) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_)
+                return format::AutomationResult::failure(format::AutomationStatus::no_editor,
+                                                         "the editor is closed");
+            return detail::observe_view_tree(*editor_.root_, query_json);
+        }
+
+        format::AutomationResult input_request(std::string_view request_json) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_)
+                return format::AutomationResult::failure(format::AutomationStatus::no_editor,
+                                                         "the editor is closed");
+            return detail::inject_view_input(*editor_.root_, request_json);
         }
 
       private:

@@ -232,8 +232,11 @@ if(PULP_SDK_UI_FROM_VELLUM AND (NOT TARGET pulp-vellum OR TARGET pulp-view-core)
 endif()
 # Such an SDK carries the Vellum it was compiled against, at the path PulpConfig
 # hints (share/pulp/vellum-sdk/<version>/sdk), so a consumer given only the Pulp
-# prefix resolves the exact Vellum its archives need. The Vellum SDK's own
-# notices travel inside it (share/doc/Vellum).
+# prefix resolves the exact Vellum its archives need. A Vellum staged by
+# bundle_vellum_sdk.py comes with the rest of its release archive (the Vellum
+# CLI and its tooling) beside sdk/, the layout a release has, so the CLI's
+# Vellum forwards find it. The Vellum SDK's own notices travel inside it
+# (share/doc/Vellum).
 # Checked when installing, not when configuring, so a tree built against a
 # Vellum build directory still configures and builds; only its install refuses.
 # The install copies only a root that holds a Vellum SDK and nothing else, then
@@ -256,6 +259,7 @@ if(PULP_SDK_UI_FROM_VELLUM)
     install(DIRECTORY "${_pulp_vellum_sdk_root}/"
         DESTINATION "${_pulp_vellum_installed}/sdk"
         USE_SOURCE_PERMISSIONS)
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallArchive.cmake")
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallRecord.cmake")
     # The headers of the parts that are not ported, which could only fail to
     # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).

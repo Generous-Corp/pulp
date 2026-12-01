@@ -108,8 +108,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/cli/gpu_probe",
           "state": "pulp-owned-retained",
-          "revision": "9539828442f7c300432bf003b9b26233d5b61ceb",
-          "object_id": "24d9c830698a3925b3b77c114e9ca722e0859b78",
+          "revision": "c127bf410263b7d1621fced70cb19e35e057c5e6",
+          "object_id": "13aaf0b2df63652611a0355c304fc7050fdb44d7",
           "object_type": "tree"
         },
         {
@@ -718,8 +718,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "test/cmake/gpu_health_tests.cmake",
           "state": "pulp-owned-retained",
-          "revision": "6a7a125f9a2523925c80e7f6750b2a2918c8da6b",
-          "object_id": "77d82f9dca7e915625af96f8d1bfdd4ac4b73c84",
+          "revision": "90b26835e148ef1471704bbf9c768187d549ea67",
+          "object_id": "fd22fcc7d1c67e969836508b84bf185e7f1b725a",
           "object_type": "blob"
         },
         {
@@ -1658,8 +1658,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/cli/gpu_probe",
           "state": "pulp-owned-retained",
-          "revision": "9539828442f7c300432bf003b9b26233d5b61ceb",
-          "object_id": "24d9c830698a3925b3b77c114e9ca722e0859b78",
+          "revision": "c127bf410263b7d1621fced70cb19e35e057c5e6",
+          "object_id": "13aaf0b2df63652611a0355c304fc7050fdb44d7",
           "object_type": "tree"
         },
         {
@@ -3010,8 +3010,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".github/workflows/release-cli.yml",
           "state": "pulp-owned-retained",
-          "revision": "2d818ee984c16ed8e17117c91a7e9dfa3494d643",
-          "object_id": "99fac9dda447e90017e1ad677fd8957ef169fcfd",
+          "revision": "b874875491772b9709bebf882a0e1132f40bfb7d",
+          "object_id": "efb00546e7aa8ede93699048c1d0acc0106d545e",
           "object_type": "blob"
         },
         {
@@ -3058,8 +3058,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_product_matrix.json",
           "state": "pulp-owned-retained",
-          "revision": "da4eae2bafbf456ee6ce22752c8ef9694c2d1680",
-          "object_id": "7fb3fae951ce71baf06b7083d167b38dca791738",
+          "revision": "a775b32c2d67224dd20a49fd5ee7bc01e7435ca0",
+          "object_id": "62940eecb0fa64ffb195ab3997c061b320241775",
           "object_type": "blob"
         },
         {
