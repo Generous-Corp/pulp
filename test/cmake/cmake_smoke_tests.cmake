@@ -1892,6 +1892,16 @@ if(Vellum_DIR)
 endif()
 unset(_vellum_ui_in_tree_args)
 
+# A tree with the UI from Vellum in tree adds only the examples the manifest
+# classes audio-only; the skip list must equal the manifest's non-retained set
+# (examples/vellum_mode.cmake, test/cmake/test_examples_vellum_mode.cmake).
+add_test(NAME cmake-examples-vellum-mode-selection
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/examples-vellum-mode
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
+set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
+
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
 # opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
 # built, and run headless in the default SDK; a blank capture fails
@@ -1923,7 +1933,7 @@ unset(_vellum_ui_in_tree_labels)
 
 # The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view
 # never has Pulp's view, render or editor-adapter sources compiled against it.
-foreach(_ui_provider_scenario provider editor no-editor bundle reload objc bytecode standalone)
+foreach(_ui_provider_scenario provider editor no-editor bundle script reload objc bytecode standalone)
     add_test(NAME cmake-ui-provider-${_ui_provider_scenario}
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}

@@ -16,6 +16,7 @@
    "docs/status/agent-capabilities.json",
    "docs/status/authority-navigation.json",
    "docs/status/dsp-capabilities.json",
+   "docs/status/examples-manifest.json",
    "docs/status/forge-catalog.json",
    "docs/status/gpu-recipes.yaml",
    "inspect/src",
