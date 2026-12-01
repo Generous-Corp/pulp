@@ -9,6 +9,16 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12650"></a>
+## [1.265.0] - 2026-12-01
+
+- release/version bump ([#13206](https://github.com/Generous-Corp/pulp/pull/13206))
+- feature/editor automation v2 api fixes ([#13198](https://github.com/Generous-Corp/pulp/pull/13198))
+- feature/gpu audio force seam ([#13169](https://github.com/Generous-Corp/pulp/pull/13169))
+- feature/vellum editor first frame slices ([#13207](https://github.com/Generous-Corp/pulp/pull/13207))
+- feature/c4a row7 tests configure ([#13145](https://github.com/Generous-Corp/pulp/pull/13145))
+- feature/c4a vellum cli reach ([#13166](https://github.com/Generous-Corp/pulp/pull/13166))
+
 <a id="v12640"></a>
 ## [1.264.0] - 2026-12-01
 
@@ -14200,6 +14210,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.265.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.265.0
 [1.264.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.264.0
 [1.263.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.263.0
 [1.262.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.262.0
