@@ -642,6 +642,9 @@ static std::optional<std::string> vellum_mode_control_guidance(const std::string
         return std::nullopt;
     const auto error = response["structuredContent"]["error"];
     const bool trace_alias = name == "pulp_trace_start" || name == "pulp_trace_stop";
+    // Opaque admission/session failures also cover consent, authentication and
+    // connection failures. Preserve them; only typed absence earns guidance.
+    // The client must not infer target capabilities from its own build mode.
     if (!error["code"].isString() ||
         (error["code"].getString() != "not_built" &&
          error["code"].getString() != "capability-unavailable" &&

@@ -615,7 +615,11 @@ reports `not_built`, the broker denies an absent capability with
 `capability-unavailable`, or a trace alias reports `tracing_unavailable`, the MCP
 result adds Vellum replacement guidance and the relevant tracking issue while
 preserving broker receipt data; unknown `pulp_control_` names retain the normal
-unknown-tool response. When Vellum ships a replacement, update that guidance.
+unknown-tool response. Opaque admission, permission and session failures keep
+their original errors: the broker/client boundary does not distinguish missing
+capabilities from consent, authentication and connection failures there, so the
+MCP client cannot safely infer a replacement. When Vellum ships a replacement,
+update that guidance.
 
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 

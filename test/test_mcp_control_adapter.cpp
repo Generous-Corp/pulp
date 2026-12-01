@@ -56,6 +56,8 @@ struct FakeState {
     bool not_built = false;
     bool trace_unavailable = false;
     std::string grant_status;
+    std::string transport_error;
+    bool no_trace_session = false;
 };
 
 constexpr std::string_view kFakeVendorOperations =
@@ -82,6 +84,9 @@ class FakeTransport final : public ControlClientTransport {
         if (const auto* request = std::get_if<ControlRequestEnvelope>(&envelope->payload)) {
             record_timeout("request", timeout);
             state_->request = *request;
+            if (!state_->transport_error.empty())
+                return {.error_code = state_->transport_error,
+                        .explanation = "opaque broker denial"};
             if (state_->block_request) {
                 std::unique_lock lock(state_->request_mutex);
                 state_->request_started = true;
@@ -285,6 +290,8 @@ class FakeTraceOpener final : public InspectorControlSessionOpener {
     explicit FakeTraceOpener(std::shared_ptr<FakeState> state) : state_(std::move(state)) {}
 
     std::optional<InspectorControlSession> open(std::chrono::milliseconds) override {
+        if (state_->no_trace_session)
+            return std::nullopt;
         return InspectorControlSession{
             .transport = std::make_unique<FakeTransport>(state_),
             .client_id = ControlClientId{"client-1"},
@@ -362,6 +369,16 @@ TEST_CASE("Vellum-mode MCP dispatches through the broker before replacement guid
     const auto native_response = choc::json::parse(request());
     const auto native = native_response["result"];
     CHECK(native["structuredContent"]["error"]["code"].getString() == "not_built");
+    configure_ui_from_vellum_for_testing(true);
+    state->not_built = false;
+    for (const auto code : {"admission-denied", "permission-denied"}) {
+        state->transport_error = code;
+        const auto denied = choc::json::parse(request());
+        const auto denied_error = denied["result"]["structuredContent"]["error"];
+        CHECK(denied_error["code"].getString() == code);
+        CHECK_FALSE(denied_error.hasObjectMember("replacement"));
+        CHECK(denied_error["data"]["may_have_applied"].getBool());
+    }
 }
 
 TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][control][vellum]") {
@@ -400,6 +417,11 @@ TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][c
     CHECK(std::string(error["replacement"].getString()).find("-DPULP_TRACING=ON") !=
           std::string::npos);
     CHECK(error["message"].getString() == "tracing is compiled out");
+    state->no_trace_session = true;
+    const auto no_session = choc::json::parse(request());
+    const auto no_session_error = no_session["result"]["structuredContent"]["error"];
+    CHECK(no_session_error["code"].getString() == "control_session_unavailable");
+    CHECK_FALSE(no_session_error.hasObjectMember("replacement"));
 }
 
 TEST_CASE("Vellum guidance distinguishes absent capability from denied consent",
