@@ -495,6 +495,12 @@ What Pulp does for you (every hosted format, nothing to opt into):
   evaluates the deferred document now, serves its settle rounds
   (`ScriptedUiSession::settling()`, at most 8 rounds / 120 ms), and asks the
   host to present that frame (`PluginViewHost::present_first_frame()`).
+- Comparing editor stacks in a trace? Measure from `editor_attach_begin` to
+  `editor_first_present`, not `editor_first_frame`. The attach instant fires at
+  the top of `prepare_first_frame` (view-first opens too) and in the Vellum
+  editor's `attach`; the host emits `editor_first_present` once, on its first
+  presented frame. `editor_first_frame` and its settle slice time Pulp-UI's
+  synchronous content-first work, which the Vellum editor does not do.
 - The macOS GPU host paints into its CAMetalLayer with no window, presenting
   this one frame **with its Core Animation transaction** after the GPU has
   finished it (`SkiaSurface::wait_for_submitted_work()`), then one flush
