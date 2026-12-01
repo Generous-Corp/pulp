@@ -628,6 +628,33 @@ static std::string compact_for_wire(std::string s) {
     return out;
 }
 
+// Where Pulp's UI comes from Vellum, no Standalone built from this SDK
+// composes the editor-facing control operations: their adapters drive Pulp's
+// own view layer. Answer them with what replaces them rather than letting the
+// broker report a bare NotBuilt.
+static std::optional<std::string> vellum_mode_control_refusal(const std::string& name) {
+    if (!pulp_mcp::ui_from_vellum())
+        return std::nullopt;
+    constexpr const char* kEditorTracking = "https://github.com/Generous-Corp/pulp/issues/13175";
+    if (name == "pulp_control_ui_capture" || name == "pulp_control_ui_input" ||
+        name == "pulp_control_ui_observe")
+        return pulp_mcp::capability_unavailable_result(
+            name + " drives the editor through Pulp's view layer, which this SDK does not build: "
+                   "its UI comes from Vellum",
+            "pulp_screenshot, pulp_get_view_tree and pulp_simulate_click with bundle (a Vellum "
+            "authoring bundle on vellum-app-host); a built plug-in's live editor is not "
+            "reachable yet",
+            kEditorTracking);
+    if (name == "pulp_control_gpu_health_read")
+        return pulp_mcp::capability_unavailable_result(
+            "pulp_control_gpu_health_read reads GPU health from Pulp's own editor frames, which "
+            "this SDK does not render: its UI comes from Vellum",
+            "`vellum diagnose-gpu` for the GPU and renderer; `pulp doctor gpu` for the GPU "
+            "compute probe",
+            "https://github.com/Generous-Corp/vellum/issues/891");
+    return std::nullopt;
+}
+
 static std::string handle_request_raw(const std::string& json);
 
 static std::string control_resource_result(const std::string& id, std::string payload) {
@@ -748,7 +775,9 @@ static std::string handle_request_raw(const std::string& json) {
             if (!inspector_arguments)
                 return json_result(id, inspector_error_payload(parse_error));
         }
-        if (pulp_mcp::is_control_mcp_tool(name)) {
+        if (auto refused = vellum_mode_control_refusal(name)) {
+            result = std::move(*refused);
+        } else if (pulp_mcp::is_control_mcp_tool(name)) {
             result = pulp_mcp::handle_control_mcp_tool(name, args_json, progress_token);
         } else if (name == "pulp_control_profiles" || name == "pulp_inspect_profiles") {
             result = inspector_profiles_payload();

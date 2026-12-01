@@ -391,6 +391,33 @@ TEST_CASE("screenshot flags on validate and kit verify name their replacement in
     CHECK(plain.find("capability-unavailable") == std::string::npos);
 }
 
+TEST_CASE("editor control tools name their replacement where the UI comes from Vellum",
+          "[mcp][tools][ui]") {
+    {
+        ScopedVellumMode mode(true);
+        for (const auto& [tool, tracking] :
+             {std::pair<std::string, std::string>{"pulp_control_ui_capture", "pulp/issues/13175"},
+              {"pulp_control_ui_input", "pulp/issues/13175"},
+              {"pulp_control_ui_observe", "pulp/issues/13175"},
+              {"pulp_control_gpu_health_read", "vellum/issues/891"}}) {
+            INFO(tool);
+            const auto response = call(tool, "{}");
+            CHECK(is_error(response));
+            require_contains(response, R"JSON("code":"capability-unavailable")JSON");
+            require_contains(response, R"JSON("replacement":)JSON");
+            require_contains(response, tracking);
+        }
+        // A control operation that does not need Pulp's view layer is left
+        // to the broker.
+        CHECK(call("pulp_control_state_read", "{}").find("capability-unavailable") ==
+              std::string::npos);
+    }
+    // Control: outside the mode the same call reaches the control adapter.
+    ScopedVellumMode mode(false);
+    CHECK(call("pulp_control_ui_capture", "{}").find("capability-unavailable") ==
+          std::string::npos);
+}
+
 #endif // !_WIN32
 
 TEST_CASE("UI tools drive a real Vellum app host when one is named", "[mcp][tools][ui][live]") {
