@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12660"></a>
+## [1.266.0] - 2026-12-01
+
+- release/version bump ([#13223](https://github.com/Generous-Corp/pulp/pull/13223))
+- feature/mcp vellum mode forwards ([#13179](https://github.com/Generous-Corp/pulp/pull/13179))
+- feature/reaper perf capture ([#13194](https://github.com/Generous-Corp/pulp/pull/13194))
+- fix/port one shot echo ([#13203](https://github.com/Generous-Corp/pulp/pull/13203))
+- feature/auv3 ui engine vellum ([#13217](https://github.com/Generous-Corp/pulp/pull/13217))
+- feature/c4a row10 vellum suite lane pr ([#13214](https://github.com/Generous-Corp/pulp/pull/13214))
+- feature/control standalone contract composition b ([#13188](https://github.com/Generous-Corp/pulp/pull/13188))
+- feature/editor open common endpoint ([#13210](https://github.com/Generous-Corp/pulp/pull/13210))
+- feature/c4a row6 ui script vellum route ([#13220](https://github.com/Generous-Corp/pulp/pull/13220))
+- feature/c4a row7 respell dataplane ([#13218](https://github.com/Generous-Corp/pulp/pull/13218))
+- fix/vellum key passthrough tests ([#13216](https://github.com/Generous-Corp/pulp/pull/13216))
+
 <a id="v12650"></a>
 ## [1.265.0] - 2026-12-01
 
@@ -14210,6 +14225,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.266.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.266.0
 [1.265.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.265.0
 [1.264.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.264.0
 [1.263.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.263.0
