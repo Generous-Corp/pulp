@@ -3,6 +3,7 @@
 
 #include <pulp/format/headless.hpp>
 #include <pulp/format/plugin_state_io.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
 #include <array>
@@ -216,6 +217,7 @@ void HeadlessHost::process(audio::BufferView<float>& output,
     auto process_buffers =
         make_process_buffers(output, input, input_buses, output_buses);
     pulp::runtime::ScopedNoAlloc no_alloc_guard;
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (panic_state_)
         service_panic(*processor_, *panic_state_, midi_out);
     processor_->process(process_buffers, midi_in, midi_out, context);
@@ -240,6 +242,7 @@ void HeadlessHost::process_with_sidechain(
     auto process_buffers = make_process_buffers_with_sidechain(
         output, input, sidechain, input_buses, output_buses);
     pulp::runtime::ScopedNoAlloc no_alloc_guard;
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (panic_state_)
         service_panic(*processor_, *panic_state_, midi_out);
     processor_->process(process_buffers, midi_in, midi_out, context);
@@ -265,6 +268,7 @@ void HeadlessHost::process(audio::BufferView<float>& output,
     auto process_buffers =
         make_process_buffers(output, input, input_buses, output_buses);
     pulp::runtime::ScopedNoAlloc no_alloc_guard;
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (panic_state_)
         service_panic(*processor_, *panic_state_, midi_out);
     processor_->process(process_buffers, midi_in, midi_out, context);
@@ -323,6 +327,7 @@ void HeadlessHost::process_f64(audio::BufferView<double>& output,
     auto process_buffers =
         make_process_buffers(output, input, input_buses, output_buses);
     pulp::runtime::ScopedNoAlloc no_alloc_guard;
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (panic_state_)
         service_panic(*processor_, *panic_state_, midi_out);
     processor_->process_f64(process_buffers, midi_in, midi_out, context);
@@ -349,6 +354,7 @@ void HeadlessHost::process_f64(
     auto process_buffers =
         make_process_buffers(output, input, input_buses, output_buses);
     pulp::runtime::ScopedNoAlloc no_alloc_guard;
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (panic_state_)
         service_panic(*processor_, *panic_state_, midi_out);
     processor_->process_f64(process_buffers, midi_in, midi_out, context);

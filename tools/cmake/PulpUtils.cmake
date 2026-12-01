@@ -40,6 +40,13 @@ function(_pulp_ui_provider out_var)
             break()
         endif()
     endforeach()
+    # An installed SDK whose UI comes from Vellum defines Pulp::view only when it
+    # finds that Vellum. Without it the SDK is still a Vellum one: a plug-in with
+    # no editor keyword then asks for the Vellum editor and is told what is
+    # missing, and NO_EDITOR still builds.
+    if(NOT _provider AND PULP_SDK_UI_FROM_VELLUM)
+        set(_provider "vellum")
+    endif()
     set(${out_var} "${_provider}" PARENT_SCOPE)
 endfunction()
 
