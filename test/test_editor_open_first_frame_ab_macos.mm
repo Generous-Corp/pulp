@@ -111,8 +111,9 @@ enum ParamId : pulp::state::ParamID {
     kTimeout = 4,   ///< the setTimeout(0) queued by the nested frame ran
 };
 
-// Four labels at fixed positions: adding one never moves another, and none
-// animates, so a settled frame is stable.
+// Four labels in creation order. Both stacks lay them out as a flex column and
+// ignore the numeric position arguments, so appending one never moves an
+// earlier one; none animates, so a settled frame is stable.
 std::string document(Doc d) {
     std::string s =
         "var settleApi = typeof __pulpRuntimeSettle__ === 'function';\n"
