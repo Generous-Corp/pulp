@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace pulp::midi {
 
@@ -36,13 +37,26 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
     /// drop is intentional and its matching release is suppressed.
     /// Reserve and limit output capacity before calling on the audio thread.
     bool process(const MidiBuffer& input, MidiBuffer& output, int shift) {
+        return process_mapped(
+            input, output, [this, shift](const MidiEvent& event) -> std::optional<std::uint8_t> {
+                const auto pitch = shifted_pitch(event.note(), shift);
+                return pitch == kSuppressedPitch ? std::nullopt : std::optional{pitch};
+            });
+    }
+
+    /// Map future attacks with a caller-owned pitch rule, preserving ownership
+    /// of held notes. The rule returns a MIDI pitch or nullopt to suppress an
+    /// attack. It also maps unmatched releases and opt-in poly pressure.
+    /// Use a bounded, allocation-free rule on the audio thread.
+    template <typename MapPitch>
+    bool process_mapped(const MidiBuffer& input, MidiBuffer& output, const MapPitch& map_pitch) {
         if (&input == &output)
             return false;
         bool complete = drain_pending(output);
         for (const auto& event : input) {
-            const bool accepted = event.is_note_on()    ? attack(event, output, shift)
-                                  : event.is_note_off() ? release(event, output, shift)
-                                                        : emit_other(event, output, shift);
+            const bool accepted = event.is_note_on()    ? attack(event, output, map_pitch)
+                                  : event.is_note_off() ? release(event, output, map_pitch)
+                                                        : emit_other(event, output, map_pitch);
             complete &= accepted;
         }
         return complete;
@@ -65,6 +79,18 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
                 retired_[key] = true;
         }
         suppressed_.fill(0);
+    }
+
+    /// Visit mapped attacks whose Note Off has not reached the output yet.
+    /// Hosts may use this at a reset boundary when they own downstream flush.
+    template <typename Visit> void visit_sounding_pitches(const Visit& visit) const {
+        for (std::size_t i = 0; i < held_count_; ++i) {
+            const auto& note = held_[i];
+            if (note.pitch != kSuppressedPitch)
+                visit(static_cast<std::uint8_t>(note.key / 128), note.pitch);
+        }
+        for (std::size_t i = 0; i < pending_count_; ++i)
+            visit(pending_[i].channel(), pending_[i].note());
     }
 
     /// Clear ownership after the caller silences the downstream notes or
@@ -104,7 +130,14 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
         return event;
     }
 
-    bool attack(const MidiEvent& event, MidiBuffer& output, int shift) {
+    template <typename MapPitch>
+    static std::uint8_t mapped_pitch(const MidiEvent& event, const MapPitch& map_pitch) {
+        const auto pitch = map_pitch(event);
+        return pitch && *pitch < 128 ? *pitch : kSuppressedPitch;
+    }
+
+    template <typename MapPitch>
+    bool attack(const MidiEvent& event, MidiBuffer& output, const MapPitch& map_pitch) {
         const auto key = input_key(event);
         retired_[key] = false;
         auto& overflow = suppressed_[key];
@@ -115,13 +148,14 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
                 ++overflow;
             return false;
         }
-        const auto pitch = shifted_pitch(event.note(), shift);
+        const auto pitch = mapped_pitch(event, map_pitch);
         const bool accepted = pitch == kSuppressedPitch || output.add(with_pitch(event, pitch));
         held_[held_count_++] = {key, accepted ? pitch : kSuppressedPitch};
         return accepted;
     }
 
-    bool release(const MidiEvent& event, MidiBuffer& output, int shift) {
+    template <typename MapPitch>
+    bool release(const MidiEvent& event, MidiBuffer& output, const MapPitch& map_pitch) {
         const auto key = input_key(event);
         const auto end = held_.begin() + held_count_;
         const auto matched =
@@ -131,7 +165,7 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
                 return true;
             auto& overflow = suppressed_[key];
             if (overflow == 0) {
-                const auto pitch = shifted_pitch(event.note(), shift);
+                const auto pitch = mapped_pitch(event, map_pitch);
                 return pitch == kSuppressedPitch || output.add(with_pitch(event, pitch));
             }
             // Exact depth is lost on saturation. Suppress until explicit reset.
@@ -156,9 +190,10 @@ template <std::size_t MaximumHeldNotes = 256> class HeldPitchTranspose {
         return accepted;
     }
 
-    bool emit_other(const MidiEvent& event, MidiBuffer& output, int shift) {
+    template <typename MapPitch>
+    bool emit_other(const MidiEvent& event, MidiBuffer& output, const MapPitch& map_pitch) {
         if (config_.transpose_poly_pressure && event.is_poly_pressure()) {
-            const auto pitch = shifted_pitch(event.note(), shift);
+            const auto pitch = mapped_pitch(event, map_pitch);
             if (pitch != kSuppressedPitch)
                 return output.add(with_pitch(event, pitch));
         }

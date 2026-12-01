@@ -578,6 +578,25 @@ runs the sibling CLI, so these messages reach MCP unchanged. The shell-out test
 is `pulp graph probe refusals name the cause and the fix` in
 `test/test_cli_shellout.cpp`.
 
+### MCP tools that shell to a binary return typed errors
+
+A tool that runs another program must not return an empty or plausible result
+when that program is missing or fails. `tools/mcp/mcp_command.hpp` is the one
+place that decides this: `run_text_tool` checks the binary exists, runs it with
+stderr merged, and turns exit 127 into `binary-missing`, any other non-zero exit
+into `command-failed`, and a run that never started into `command-not-run`.
+Each is `isError:true` with the command's output first in `content` and
+`{ok:false,error:{code,exit_code,binary,...}}` in `structuredContent`. Never
+call `exec()` from a tool handler: it drops the exit status whenever the command
+printed anything, and the old `pulp_screenshot` demo path paired it with
+`2>/dev/null`, so a missing `pulp-screenshot` came back as an image with empty
+data. That path now runs through `ChildProcess` with stdout and stderr kept
+apart, because stdout is the base64 image. `pulp-screenshot` is not built when
+Pulp's UI comes from Vellum, so its `binary-missing` hint names the `bundle`
+form. Coverage: `MCP CLI-backed tools return typed errors for a missing or
+failing CLI` and the two `pulp_screenshot without a bundle` cases in
+`test/test_mcp_server.cpp`.
+
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
 `handle_graph_diff` in `tools/mcp/mcp_tools.cpp` runs the matched sibling
