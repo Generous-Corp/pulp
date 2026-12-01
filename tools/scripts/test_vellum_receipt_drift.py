@@ -1017,7 +1017,7 @@ class InheritanceClaimTests(unittest.TestCase):
         self.fixture.git("branch", "trunk", self.fixture.base)
         changed, _ = drift.repin_events(self.fixture.root, "trunk")
         self.assertTrue(changed)  # control: the event was rewritten
-        written = json.loads((self.fixture.root / self.EVENT).read_text())
+        written = json.loads((self.fixture.root / self.EVENT).read_text(encoding="utf-8"))
         self.assertEqual(written["receipt_export_id"], EXPORT_ID)
         self.assertEqual(written["vellum_ref"], claim["vellum_ref"])
         self.assertNotIn("covers_commits", written)
