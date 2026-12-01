@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261201-c4a-row7-respell-dataplane-watch",
+  "created_at": "2026-12-01T13:41:24Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "visual-proof-harness"
+  ],
+  "rationale": "Test-registration changes only. test_audio_bridge.cpp and test_reload_autocaps.cpp include the UI-free dataplane and runtime headers instead of Pulp's view forwarding headers and move into the core-signal and fmt-runtime test groups, so the in-tree Vellum UI mode builds and runs them; the installed-host block also names its Motion-less link check as pending in that mode. The tests' assertions are unchanged. No design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-audio-bridge",
+    "ctest --test-dir build -R pulp-test-reload-autocaps",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
