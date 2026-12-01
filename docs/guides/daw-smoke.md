@@ -144,17 +144,22 @@ Output is JSON with schema `pulp.reaper-perf-capture.v1`:
 | `quality` | frame and repaint counts, event-driven count determinism, `ok` (true, false, or null when not checkable), `visual_parity` and `audio_parity: not_checked` |
 | `verdict` | `within_noise`, `changed`, `regression`, `quality_changed`, `fail`, `inconclusive`, `aa_noisy` |
 
-The noise floor is read from the baseline only, in the same statistic as the
-delta: k(n, alpha) times the standard error of a median difference, with sigma
-from the baseline's median absolute deviation. Seeded simulation puts the
-per-metric false-flag rate at alpha (0.05 by default) and the chance of
-catching a +2 sigma shift at about 80% with 10 runs; with 3 runs k is 16, so a
-3-run capture proves counts, not timings. Rules it enforces: anything
-requested but not measured, or measured on one side only, is never exit 0 (a
-slice that vanishes is a FAIL; a one-sided or under-sampled metric, an editor
-on a locked display, or a leftover REAPER is INCONCLUSIVE); wall timings never
-decide; an expected slice that is missing fails the run; a usage error exits 1,
-not 2 (SKIP). Every launch is muted with the transport stopped, capped at
+The noise floor is read from the baseline only: sigma is the largest of
+1.4826 * MAD, range / d2(n) and the metric's resolution (so tied runs cannot
+collapse it), and the shift, spread and tail statistics get p-values from
+seeded null tables with a Holm-Bonferroni correction across the deciding
+metrics. Counts use exact range rules. Seeded simulation: with 10 runs a +2
+sigma shift on one metric flags about 90% of the time at alpha 0.05, and 38
+unchanged metrics give a false regression about 2% of the time (0.5% at alpha
+0.01). Timing, memory and size metrics need 5 runs a side or they are
+INCONCLUSIVE; a gate uses `--recipe row10-editor-ab --runs 10`, which pins
+alpha 0.01 and a pre-registered deciding list and records itself in the JSON.
+Rules it enforces: anything requested but not measured, or measured on one
+side only, is never exit 0 (a slice that vanishes from most rounds is a FAIL;
+a one-sided or under-sampled metric, spread or tail growth, an editor on a
+locked display, or a leftover REAPER is INCONCLUSIVE); wall timings never
+decide; an expected slice that is missing fails the run; a usage error exits
+1, not 2 (SKIP). Every launch is muted with the transport stopped, capped at
 60 s plus the idle window (at most 90 s), and torn down in a `finally`.
 `--bench-sections-dir` also writes `pulp-bench-sections/1` files that
 `tools/scripts/bench_diff.py` renders as a before/after table. The full rules

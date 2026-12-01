@@ -35,15 +35,16 @@ Extending it (the point of keeping it separate):
   (`flatten_round`), so a new metric only has to appear there to join the
   noise-floor comparison. `--decide GLOB` narrows which metrics decide.
 
-The comparison rule (see `compare`): the noise floor comes from the BASELINE
-only, in the same statistic as the delta. sigma = 1.4826 * MAD(baseline);
-the standard error of the median difference is 1.2533 * sigma *
-sqrt(1/nB + 1/nC); a metric flags when |median(C) - median(B)| > k * SE, with
-k calibrated for the run count so the per-metric false-flag rate under
-Gaussian noise is alpha (default 0.05). Seeded simulation (see the selftest):
-at N=10 a +2 sigma shift is flagged about 80% of the time, an A/A pair about
-5% of the time per metric; at N=3, k is 16 and almost nothing short of a
-count change can flag. Requested-but-unmeasured, or one-sided, never exits 0.
+The comparison rule (see `compare`): the floor comes from the BASELINE only.
+sigma = max(1.4826 * MAD, range / d2(n), the metric's resolution), so ties
+cannot collapse it; SE = 1.2533 * sigma * sqrt(1/nB + 1/nC); the shift,
+spread and tail statistics get p-values from seeded null tables and a
+Holm-Bonferroni correction across the deciding metrics. Counts use an exact
+range rule instead. Non-count metrics need 5 runs per side (10 for the gate).
+Seeded rates (see the selftest): at N=10 a +2 sigma shift on one metric is
+flagged about 80% of the time at alpha 0.05; 38 unchanged metrics give a
+family-wise false regression at most about alpha. Requested-but-unmeasured,
+or one-sided, never exits 0.
 """
 from __future__ import annotations
 
@@ -105,31 +106,127 @@ INTEGRITY_STATS = ("traced_buf_write_wrap_count",
 # Smallest delta worth flagging per unit, so a floor of exactly 0 (identical
 # A/A runs) does not turn float jitter into a finding. Counts are exact.
 MIN_ABS_DELTA = {"count": 0.5, "ms": 0.05, "mib": 0.5, "bytes": 1.0, "instructions": 1.0}
-MIN_RUNS = 3
+MIN_RUNS = 5          # a timing, memory or size metric needs this many runs per side
+MIN_COUNT_RUNS = 3    # a count needs this many
+GATE_RUNS = 10        # what the pinned gate recipe asks for
 
-# k(n) for the median-difference test, per-metric false-flag rate alpha, and
-# the 99th percentile of MAD(C)/MAD(B) for the spread-growth flag. Calibrated
-# by seeded simulation of Gaussian noise (40,000 A/A trials per n, equal n on
-# both sides). Between table rows the smaller n is used, which is conservative.
-K_TABLE = {
-    0.05: {3: 16.1, 4: 5.04, 5: 5.13, 6: 3.46, 7: 3.58, 8: 2.94, 9: 3.02, 10: 2.66,
-           12: 2.54, 15: 2.48, 20: 2.26, 30: 2.14},
-    0.01: {3: 85.71, 4: 12.12, 5: 12.41, 6: 6.73, 7: 6.89, 8: 5.09, 9: 5.15, 10: 4.35,
-           12: 3.9, 15: 3.76, 20: 3.26, 30: 3.01},
+# Null distributions of the comparison statistics, from a seeded Gaussian
+# simulation (2,000,000 A/A trials per n, equal n on both sides, numpy seed
+# 20261201), with sigma estimated exactly as `robust_sigma` does:
+#   NULL_T[n][alpha]      critical |median(C) - median(B)| / SE
+#   NULL_SPREAD[n][alpha] critical sigma(C) / sigma(B)
+#   NULL_TAIL[n][x]       P(at least x candidate runs above max(B) + 3 sigma)
+# Between rows the smaller n is used, which is conservative.
+NULL_T = {
+    5: {0.5: 0.62, 0.2: 1.28, 0.1: 1.768, 0.05: 2.284, 0.02: 3.047, 0.01: 3.724, 0.005: 4.511, 0.002: 5.719, 0.001: 6.851, 0.0005: 8.116, 0.0002: 10.333, 0.0001: 12.22},
+    6: {0.5: 0.591, 0.2: 1.198, 0.1: 1.631, 0.05: 2.071, 0.02: 2.69, 0.01: 3.213, 0.005: 3.786, 0.002: 4.664, 0.001: 5.433, 0.0005: 6.331, 0.0002: 7.602, 0.0001: 8.584},
+    7: {0.5: 0.613, 0.2: 1.231, 0.1: 1.66, 0.05: 2.088, 0.02: 2.67, 0.01: 3.133, 0.005: 3.638, 0.002: 4.365, 0.001: 4.959, 0.0005: 5.615, 0.0002: 6.537, 0.0001: 7.381},
+    8: {0.5: 0.588, 0.2: 1.174, 0.1: 1.574, 0.05: 1.964, 0.02: 2.484, 0.01: 2.896, 0.005: 3.321, 0.002: 3.942, 0.001: 4.447, 0.0005: 5.012, 0.0002: 5.825, 0.0001: 6.416},
+    9: {0.5: 0.61, 0.2: 1.211, 0.1: 1.614, 0.05: 2.003, 0.02: 2.513, 0.01: 2.906, 0.005: 3.314, 0.002: 3.865, 0.001: 4.331, 0.0005: 4.823, 0.0002: 5.454, 0.0001: 6.057},
+    10: {0.5: 0.591, 0.2: 1.167, 0.1: 1.55, 0.05: 1.916, 0.02: 2.392, 0.01: 2.75, 0.005: 3.118, 0.002: 3.621, 0.001: 4.018, 0.0005: 4.435, 0.0002: 4.918, 0.0001: 5.397},
+    12: {0.5: 0.594, 0.2: 1.166, 0.1: 1.539, 0.05: 1.889, 0.02: 2.337, 0.01: 2.667, 0.005: 3.008, 0.002: 3.462, 0.001: 3.808, 0.0005: 4.162, 0.0002: 4.679, 0.0001: 5.119},
+    15: {0.5: 0.613, 0.2: 1.197, 0.1: 1.571, 0.05: 1.918, 0.02: 2.352, 0.01: 2.668, 0.005: 2.983, 0.002: 3.39, 0.001: 3.714, 0.0005: 4.039, 0.0002: 4.461, 0.0001: 4.793},
+    20: {0.5: 0.604, 0.2: 1.172, 0.1: 1.531, 0.05: 1.859, 0.02: 2.263, 0.01: 2.558, 0.005: 2.843, 0.002: 3.217, 0.001: 3.486, 0.0005: 3.775, 0.0002: 4.13, 0.0001: 4.407},
+    30: {0.5: 0.614, 0.2: 1.182, 0.1: 1.538, 0.05: 1.856, 0.02: 2.248, 0.01: 2.522, 0.005: 2.784, 0.002: 3.121, 0.001: 3.367, 0.0005: 3.598, 0.0002: 3.929, 0.0001: 4.134},
 }
-SPREAD_RATIO = {3: 79.36, 4: 11.46, 5: 12.03, 6: 6.48, 7: 6.48, 8: 4.57, 9: 4.84,
-                10: 3.87, 12: 3.38, 15: 3.01, 20: 2.49, 30: 2.06}
+NULL_SPREAD = {
+    5: {0.5: 0.999, 0.2: 1.615, 0.1: 2.1, 0.05: 2.642, 0.02: 3.473, 0.01: 4.221, 0.005: 5.086, 0.002: 6.467, 0.001: 7.721, 0.0005: 9.12, 0.0002: 11.406, 0.0001: 13.448},
+    6: {0.5: 1.0, 0.2: 1.519, 0.1: 1.908, 0.05: 2.322, 0.02: 2.925, 0.01: 3.446, 0.005: 4.036, 0.002: 4.943, 0.001: 5.702, 0.0005: 6.598, 0.0002: 7.932, 0.0001: 9.118},
+    7: {0.5: 1.0, 0.2: 1.48, 0.1: 1.828, 0.05: 2.188, 0.02: 2.701, 0.01: 3.128, 0.005: 3.584, 0.002: 4.281, 0.001: 4.862, 0.0005: 5.5, 0.0002: 6.436, 0.0001: 7.305},
+    8: {0.5: 0.999, 0.2: 1.426, 0.1: 1.726, 0.05: 2.03, 0.02: 2.454, 0.01: 2.793, 0.005: 3.163, 0.002: 3.709, 0.001: 4.143, 0.0005: 4.648, 0.0002: 5.381, 0.0001: 5.953},
+    9: {0.5: 1.0, 0.2: 1.407, 0.1: 1.687, 0.05: 1.97, 0.02: 2.353, 0.01: 2.661, 0.005: 2.987, 0.002: 3.446, 0.001: 3.812, 0.0005: 4.214, 0.0002: 4.767, 0.0001: 5.244},
+    10: {0.5: 1.0, 0.2: 1.373, 0.1: 1.625, 0.05: 1.874, 0.02: 2.209, 0.01: 2.474, 0.005: 2.748, 0.002: 3.131, 0.001: 3.439, 0.0005: 3.766, 0.0002: 4.261, 0.0001: 4.678},
+    12: {0.5: 1.0, 0.2: 1.335, 0.1: 1.556, 0.05: 1.771, 0.02: 2.054, 0.01: 2.272, 0.005: 2.498, 0.002: 2.805, 0.001: 3.042, 0.0005: 3.287, 0.0002: 3.679, 0.0001: 3.96},
+    15: {0.5: 1.0, 0.2: 1.301, 0.1: 1.496, 0.05: 1.68, 0.02: 1.919, 0.01: 2.098, 0.005: 2.281, 0.002: 2.533, 0.001: 2.725, 0.0005: 2.933, 0.0002: 3.21, 0.0001: 3.416},
+    20: {0.5: 1.0, 0.2: 1.256, 0.1: 1.416, 0.05: 1.565, 0.02: 1.754, 0.01: 1.895, 0.005: 2.032, 0.002: 2.216, 0.001: 2.356, 0.0005: 2.493, 0.0002: 2.693, 0.0001: 2.84},
+    30: {0.5: 1.0, 0.2: 1.211, 0.1: 1.339, 0.05: 1.455, 0.02: 1.599, 0.01: 1.703, 0.005: 1.806, 0.002: 1.934, 0.001: 2.037, 0.0005: 2.145, 0.0002: 2.277, 0.0001: 2.38},
+}
+NULL_TAIL = {
+    5: {1: 0.027521, 2: 0.0058245, 3: 0.0014135, 4: 0.000294, 5: 3.5e-05},
+    6: {1: 0.019742, 2: 0.0036815, 3: 0.0008635, 4: 0.000195, 5: 3.15e-05},
+    7: {1: 0.013557, 2: 0.0022355, 3: 0.0005075, 4: 0.0001165, 5: 2.35e-05},
+    8: {1: 0.0103925, 2: 0.001461, 3: 0.000292, 4: 7.6e-05, 5: 1.45e-05},
+    9: {1: 0.007692, 2: 0.000963, 3: 0.0001925, 4: 4.6e-05, 5: 1.1e-05},
+    10: {1: 0.0062255, 2: 0.0006845, 3: 0.0001345, 4: 2.35e-05, 5: 7.5e-06},
+    12: {1: 0.0040405, 2: 0.0003765, 3: 6.4e-05, 4: 1.3e-05, 5: 3.5e-06},
+    15: {1: 0.0022815, 2: 0.000144, 3: 2.25e-05, 4: 4e-06, 5: 1e-06},
+    20: {1: 0.001143, 2: 3.65e-05, 3: 4e-06, 4: 1e-06, 5: 1e-06},
+    30: {1: 0.0004185, 2: 5.5e-06, 3: 1e-06, 4: 1e-06, 5: 1e-06},
+}
+
+# d2(n): the expected range of n standard normal draws (range / d2 estimates sigma).
+D2 = {2: 1.128, 3: 1.693, 4: 2.059, 5: 2.326, 6: 2.534, 7: 2.704, 8: 2.847, 9: 2.970,
+      10: 3.078, 12: 3.258, 15: 3.472, 20: 3.735, 30: 4.086}
+
+# The pinned gate recipe for the row-10 Pulp-UI vs Vellum-UI editor A/B. The
+# deciding list is pre-registered: OS cost and memory of the editor, idle CPU,
+# size, and frame p95. Slice sets differ between the two editor stacks, so no
+# per-slice metric decides; frame and repaint counts are still checked as
+# quality.
+GATE_RECIPES: dict[str, dict[str, Any]] = {
+    "row10-editor-ab": {
+        "alpha": 0.01, "runs": GATE_RUNS, "editor": True,
+        "decide": ["ship.cold.editor_cpu_ms", "ship.warm.editor_cpu_ms", "ship.idle.cpu_ms",
+                   "ship.cold.after_editor.rss_steady_mib", "ship.idle.rss_steady_mib",
+                   "ship.bundle.bytes", "trace.frames.p95_ms"],
+        "allow_presence_change": ["trace.*.slice.*"],
+    },
+}
+
+PAGE_MIB = 16384 / 1048576.0  # arm64 macOS page size
 
 
-def _table(table: dict[int, float], n: int) -> float:
+def resolution_of(metric: str) -> float:
+    """The smallest step a metric can move: 1 for counts and bytes, 0.001 ms
+    for times (the journal and the trace round to a microsecond), a page for
+    memory."""
+    unit = unit_of(metric)
+    return {"count": 1.0, "ms": 0.001, "mib": PAGE_MIB, "bytes": 1.0,
+            "instructions": 1.0}.get(unit, 0.0)
+
+
+def _row(table: dict[int, Any], n: int) -> dict:
     keys = [k for k in sorted(table) if k <= n]
-    return table[keys[-1]] if keys else float("inf")
+    return table[keys[-1]] if keys else table[min(table)]
+
+
+def robust_sigma(values: list[float], resolution: float = 0.0) -> float:
+    """sigma = max(1.4826 * MAD, range / d2(n), resolution). MAD alone is 0
+    when more than half the runs tie, which collapsed the floor to nothing."""
+    med = statistics.median(values)
+    mad = 1.4826 * statistics.median([abs(v - med) for v in values])
+    spread = (max(values) - min(values)) / _row(D2, len(values)) if len(values) > 1 else 0.0
+    return max(mad, spread, resolution)
 
 
 def mad_sigma(values: list[float]) -> float:
-    """Robust sigma: 1.4826 * median absolute deviation."""
     med = statistics.median(values)
     return 1.4826 * statistics.median([abs(v - med) for v in values])
+
+
+def p_from_table(stat: float, row: dict[float, float]) -> float:
+    """p-value of `stat` against a {alpha: critical value} row, log-linear
+    between grid points; at most the smallest tabulated alpha above the grid."""
+    points = sorted((crit, a) for a, crit in row.items())
+    if stat <= 0:
+        return 1.0
+    prev_c, prev_a = 0.0, 1.0
+    for crit, a in points:
+        if stat <= crit:
+            frac = (stat - prev_c) / (crit - prev_c) if crit > prev_c else 1.0
+            return math.exp(math.log(prev_a) + frac * (math.log(a) - math.log(prev_a)))
+        prev_c, prev_a = crit, a
+    return points[-1][1]
+
+
+def holm(pvalues: dict[str, float]) -> dict[str, float]:
+    """Holm-Bonferroni adjusted p-values (family-wise error control)."""
+    order = sorted(pvalues, key=pvalues.get)
+    m, running, out = len(order), 0.0, {}
+    for i, name in enumerate(order):
+        running = max(running, min(1.0, (m - i) * pvalues[name]))
+        out[name] = running
+    return out
 
 
 class ConfigError(ValueError):
@@ -575,111 +672,188 @@ def _is_slice_count(name: str) -> bool:
     return name.startswith("trace.") and ".slice." in name and name.endswith(".count")
 
 
+def _matches(name: str, globs: Iterable[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, g) for g in globs)
+
+
+def _slice_of(metric: str) -> str:
+    return metric.split(".slice.", 1)[1].rsplit(".", 1)[0] if ".slice." in metric else ""
+
+
 def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]], *,
             mode: str = "compare", alpha: float = 0.05, floor_multiplier: float = 1.0,
-            min_runs: int = MIN_RUNS, decide: Iterable[str] = ()) -> dict[str, Any]:
-    """Flag a metric only when the candidate median moved past a baseline-only floor.
+            min_runs: int = MIN_RUNS, min_count_runs: int = MIN_COUNT_RUNS,
+            decide: Iterable[str] = (), allow_presence_change: Iterable[str] = (),
+            expected_slices: Iterable[str] = (),
+            timer_driven=None) -> dict[str, Any]:
+    """Decide which metrics moved, with the floor read from the baseline only.
 
-    Per metric: sigma = 1.4826 * MAD(baseline); SE = 1.2533 * sigma *
-    sqrt(1/nB + 1/nC) (the standard error of a median difference); floor =
-    k(n, alpha) * SE * floor_multiplier, never below the unit's minimum. The
-    floor never looks at the candidate, so a noisier candidate cannot widen
-    it; candidate spread growth (MAD ratio above its calibrated 99th
-    percentile) is its own flag, `spread_growth`.
+    Counts (`*.count`), exact rules with no distribution assumed: an
+    event-driven slice count (repeatable by construction) flags when the
+    candidate median leaves the baseline's min..max at all; a timer-driven
+    count (frames, paints, `trace.frames.*`; `timer_driven(slice)` decides)
+    flags only when it leaves min..max by more than one step.
 
-    Requested but not measured never passes:
-      * a slice present on one side and absent on the other is
-        `presence_changed`, and the verdict is `fail`;
-      * a deciding metric measured on one side only, or on fewer than
-        `min_runs` runs of either side, makes the verdict `inconclusive`.
-    A count that is zero in every run of both sides is `absent_both` and
-    does not decide. Wall-time metrics never decide; `decide` (globs)
-    narrows the deciding set further. A/A mode runs this same path.
+    Everything else needs `min_runs` (5) runs per side, else it is
+    `insufficient_runs` (inconclusive). sigma = robust_sigma(baseline) =
+    max(1.4826*MAD, range/d2(n), resolution); SE = 1.2533 * sigma *
+    sqrt(1/nB + 1/nC); T = |median(C) - median(B)| / SE. Three tests, each
+    with a p-value from the seeded null tables and a Holm-Bonferroni
+    correction across the deciding metrics, so the family-wise false-flag
+    rate is alpha per test family:
+      * shift:  T (a regression or improvement),
+      * spread: sigma(C) / sigma(B) (the candidate got noisier),
+      * tail:   candidate runs above max(B) + 3 sigma (a few runs got much
+        worse while the median held).
+    A shift past the corrected threshold is flagged; spread or tail growth
+    makes the verdict at least inconclusive. Raw and adjusted p-values are
+    both reported.
+
+    Requested but not measured never passes. A slice present on one side only
+    is `presence_changed`: a fail when the slice vanished (or appeared and is
+    expected), provided the present side had it in most rounds; otherwise
+    inconclusive. Metrics outside `decide`, and slices matching
+    `allow_presence_change`, are reported but never decide.
     """
-    if alpha not in K_TABLE:
-        raise ConfigError(f"alpha must be one of {sorted(K_TABLE)}")
-    decide = list(decide)
+    if not 0 < alpha < 1:
+        raise ConfigError("alpha must be between 0 and 1")
+    decide, allow = list(decide), list(allow_presence_change)
+    expected = set(expected_slices)
     names = sorted(set().union(*baseline, *candidate)) if (baseline or candidate) else []
     metrics: dict[str, Any] = {}
-    flagged: list[str] = []
-    one_sided: list[str] = []
-    insufficient: list[str] = []
-    presence: list[str] = []
-    spread: list[str] = []
+    lists: dict[str, list[str]] = {k: [] for k in (
+        "presence_fail", "presence_inconclusive", "one_sided", "insufficient_runs")}
+    shift_p: dict[str, float] = {}
+    spread_p: dict[str, float] = {}
+    tail_p: dict[str, float] = {}
     for name in names:
         b = [r[name] for r in baseline if name in r]
         c = [r[name] for r in candidate if name in r]
-        decides = not is_wall(name) and (not decide or any(
-            fnmatch.fnmatchcase(name, g) for g in decide))
-        unit = unit_of(name)
-        entry: dict[str, Any] = {"unit": unit, "decides": decides, "wall_noisy": is_wall(name),
+        decides = not is_wall(name) and (not decide or _matches(name, decide))
+        unit, res = unit_of(name), resolution_of(name)
+        entry: dict[str, Any] = {"unit": unit, "resolution": res, "decides": decides,
+                                 "wall_noisy": is_wall(name), "flagged": False,
                                  "baseline": summarize(b) if b else None,
                                  "candidate": summarize(c) if c else None}
+        metrics[name] = entry
         if _is_slice_count(name) and b and c and (any(b) != any(c)):
-            entry.update(status="presence_changed", flagged=True,
-                         direction="vanished" if any(b) else "appeared")
-            presence.append(name)
-            metrics[name] = entry
+            present = b if any(b) else c
+            majority = sum(1 for v in present if v > 0) > len(present) / 2
+            direction = "vanished" if any(b) else "appeared"
+            entry.update(status="presence_changed", direction=direction,
+                         present_rounds=sum(1 for v in present if v > 0),
+                         present_side_runs=len(present))
+            if not decides or _matches(name, allow):
+                entry["decides"] = False
+            elif not majority:
+                entry["outcome"] = "inconclusive"
+                lists["presence_inconclusive"].append(name)
+            elif direction == "vanished" or _slice_of(name) in expected:
+                entry.update(outcome="fail", flagged=True)
+                lists["presence_fail"].append(name)
+            else:
+                entry["outcome"] = "inconclusive"
+                lists["presence_inconclusive"].append(name)
             continue
         if unit == "count" and b and c and not any(b) and not any(c):
             entry.update(status="absent_both", decides=False)
-            metrics[name] = entry
             continue
         if not b or not c:
-            entry.update(status="one_sided")
+            entry["status"] = "one_sided"
             if decides:
-                one_sided.append(name)
-            metrics[name] = entry
+                lists["one_sided"].append(name)
             continue
-        if len(b) < min_runs or len(c) < min_runs:
-            entry.update(status="insufficient_runs")
+        need = min_count_runs if unit == "count" else min_runs
+        if len(b) < need or len(c) < need:
+            entry.update(status="insufficient_runs", runs_needed=need)
             if decides:
-                insufficient.append(name)
-            metrics[name] = entry
+                lists["insufficient_runs"].append(name)
+            continue
+        med_b, med_c = entry["baseline"]["median"], entry["candidate"]["median"]
+        delta = med_c - med_b
+        entry.update(status="compared", delta=delta,
+                     delta_pct=(100.0 * delta / med_b) if med_b else None)
+        if unit == "count":
+            slice_name = _slice_of(name)
+            is_timer = name.startswith("trace.frames.") or bool(
+                slice_name and timer_driven and timer_driven(slice_name))
+            step = res if is_timer else 0.0
+            lo, hi = min(b) - step, max(b) + step
+            moved = med_c > hi or med_c < lo
+            entry.update(rule=("timer-driven count outside baseline min..max by more than "
+                               "one step") if is_timer else
+                         "event-driven count outside baseline min..max",
+                         noise_floor=(max(b) - min(b)) + res, flagged=bool(moved and decides),
+                         direction=("regression" if delta > 0 else "improvement") if moved
+                         else "within_noise")
             continue
         n = min(len(b), len(c))
-        sigma_b, sigma_c = mad_sigma(b), mad_sigma(c)
-        se = 1.2533 * sigma_b * math.sqrt(1 / len(b) + 1 / len(c))
-        k = _table(K_TABLE[alpha], n) * floor_multiplier
-        floor = k * se
-        threshold = max(floor, MIN_ABS_DELTA.get(unit, 0.0))
-        delta = entry["candidate"]["median"] - entry["baseline"]["median"]
-        moved = abs(delta) > threshold
-        grew = (sigma_c - sigma_b > MIN_ABS_DELTA.get(unit, 0.0)
-                and (sigma_b == 0 or sigma_c / sigma_b > _table(SPREAD_RATIO, n)))
-        entry.update(status="compared", delta=delta,
-                     delta_pct=(100.0 * delta / entry["baseline"]["median"])
-                     if entry["baseline"]["median"] else None,
-                     sigma_baseline=sigma_b, sigma_candidate=sigma_c, standard_error=se, k=k,
-                     noise_floor=floor, threshold=threshold, flagged=bool(moved and decides),
-                     spread_growth=bool(grew and decides),
-                     direction=("regression" if delta > 0 else "improvement") if moved
-                     else "within_noise")
-        if entry["flagged"]:
-            flagged.append(name)
-        if entry["spread_growth"]:
+        sigma_b, sigma_c = robust_sigma(b, res), robust_sigma(c, res)
+        se = 1.2533 * sigma_b * math.sqrt(1 / len(b) + 1 / len(c)) * floor_multiplier
+        t_stat = abs(delta) / se if se > 0 else float("inf")
+        p_shift = p_from_table(t_stat, _row(NULL_T, n))
+        p_spread = p_from_table(sigma_c / sigma_b if sigma_b > 0 else float("inf"),
+                                _row(NULL_SPREAD, n))
+        tail = sum(1 for v in c if v > max(b) + 3 * sigma_b)
+        tail_row = _row(NULL_TAIL, n)
+        p_tail = 1.0 if tail == 0 else tail_row[min(tail, max(tail_row))]
+        row = _row(NULL_T, n)
+        alphas = sorted(row)
+        p_crit = min(alphas, key=lambda a: abs(a - alpha))
+        crit = row[p_crit]
+        entry.update(rule="median shift against a baseline-only floor",
+                     sigma_baseline=sigma_b, sigma_candidate=sigma_c, standard_error=se,
+                     t=t_stat, p_value=p_shift, spread_p_value=p_spread,
+                     tail_runs=tail, tail_p_value=p_tail,
+                     noise_floor=crit * se, noise_floor_alpha=p_crit)
+        if decides:
+            shift_p[name], spread_p[name], tail_p[name] = p_shift, p_spread, p_tail
+    adj_shift, adj_spread, adj_tail = holm(shift_p), holm(spread_p), holm(tail_p)
+    flagged_raw: list[str] = []
+    spread: list[str] = []
+    tails: list[str] = []
+    for name, p_adj in adj_shift.items():
+        e = metrics[name]
+        e.update(p_adjusted=p_adj, spread_p_adjusted=adj_spread[name],
+                 tail_p_adjusted=adj_tail[name], flagged_raw=e["p_value"] < alpha,
+                 flagged=p_adj < alpha, spread_growth=adj_spread[name] < alpha,
+                 tail_growth=adj_tail[name] < alpha)
+        e["direction"] = (("regression" if e["delta"] > 0 else "improvement")
+                          if e["flagged"] else "within_noise")
+        if e["flagged_raw"]:
+            flagged_raw.append(name)
+        if e["spread_growth"]:
             spread.append(name)
-        metrics[name] = entry
+        if e["tail_growth"]:
+            tails.append(name)
+    flagged = [m for m, e in metrics.items() if e.get("flagged")
+               and e.get("status") == "compared"]
     regressions = [m for m in flagged if metrics[m]["direction"] == "regression"]
-    compared = [m for m, e in metrics.items() if e["status"] == "compared" and e["decides"]]
-    if presence:
+    compared = [m for m, e in metrics.items() if e.get("status") == "compared" and e["decides"]]
+    if lists["presence_fail"]:
         verdict = "fail"
     elif regressions:
         verdict = "regression"
-    elif one_sided or insufficient or not compared:
+    elif (lists["one_sided"] or lists["insufficient_runs"] or lists["presence_inconclusive"]
+          or spread or tails or not compared):
         verdict = "inconclusive"
     elif flagged:
         verdict = "changed"
     else:
         verdict = "within_noise"
     return {"mode": mode, "alpha": alpha, "floor_multiplier": floor_multiplier,
-            "min_runs": min_runs, "decide": decide or ["all non-wall metrics"],
-            "noise_floor_rule": "k(n, alpha) * 1.2533 * 1.4826*MAD(baseline) * "
-                                "sqrt(1/nB + 1/nC); baseline only",
-            "expected_false_flags": round(alpha * len(compared), 2),
-            "metrics": metrics, "flagged": flagged, "regressions": regressions,
-            "presence_changed": presence, "one_sided": one_sided,
-            "insufficient_runs": insufficient, "spread_growth": spread, "verdict": verdict}
+            "min_runs": min_runs, "min_count_runs": min_count_runs,
+            "decide": decide or ["all non-wall metrics"], "allow_presence_change": allow,
+            "correction": "Holm-Bonferroni across deciding metrics, per test family",
+            "noise_floor_rule": "SE = 1.2533 * max(1.4826*MAD, range/d2, resolution) of the "
+                                "baseline * sqrt(1/nB + 1/nC); p from seeded null tables",
+            "p_valued_metrics": len(shift_p),
+            "expected_raw_false_flags": round(alpha * len(shift_p), 2),
+            "metrics": metrics, "flagged": flagged, "flagged_raw": flagged_raw,
+            "regressions": regressions, "presence_changed": lists["presence_fail"],
+            "presence_inconclusive": lists["presence_inconclusive"],
+            "one_sided": lists["one_sided"], "insufficient_runs": lists["insufficient_runs"],
+            "spread_growth": spread, "tail_growth": tails, "verdict": verdict}
 
 
 def observer_effect(ship: list[dict[str, Any]], traced: list[dict[str, Any]]) -> dict[str, Any]:
@@ -726,7 +900,9 @@ def quality_report(groups: dict[str, dict[str, Any]],
         count_keys = sorted({k for r in rounds for k in r if _is_slice_count(k)})
         event_nd, timer_nd = [], []
         for key in count_keys:
-            if len({r.get(key) for r in rounds}) <= 1:
+            # A round that lost the metric (a truncated trace, a failed
+            # launch) is already inconclusive; it is not a determinism failure.
+            if len({r[key] for r in rounds if key in r}) <= 1:
                 continue
             name = key.split(".slice.", 1)[1][:-len(".count")]
             (timer_nd if is_timer_driven(groups, name) else event_nd).append(key)
@@ -751,7 +927,12 @@ def quality_report(groups: dict[str, dict[str, Any]],
             quality_metric = (name.startswith("trace.frames.") and name.endswith("count")) or (
                 _is_slice_count(name) and name.split(".slice.", 1)[1][:-len(".count")]
                 in quality_names)
-            if quality_metric and (m.get("flagged") or m.get("status") == "presence_changed"):
+            # Quality is checked whether or not the metric decides.
+            shifted = m.get("status") == "compared" and m.get("direction") in (
+                "regression", "improvement")
+            vanished = (m.get("status") == "presence_changed" and m.get("direction") == "vanished"
+                        and not _matches(name, comparison.get("allow_presence_change", [])))
+            if quality_metric and (shifted or vanished):
                 moved.append(name)
     if moved:
         ok = False
@@ -877,15 +1058,16 @@ def human_summary(doc: dict[str, Any], limit: int = 40) -> str:
             tag = m["direction"] if m["decides"] else "wall, noisy, never decides"
             lines.append(f"{name:<58} {_fmt(m['baseline']['median']):>10} "
                          f"{_fmt(m['candidate']['median']):>10} {_fmt(m['delta']):>9} "
-                         f"{_fmt(m['noise_floor']):>9}  {'FLAG ' if m['flagged'] else ''}{tag}")
+                         f"{_fmt(m.get('noise_floor')):>9}  {'FLAG ' if m['flagged'] else ''}{tag}")
         if len(rows) > limit:
             lines.append(f"... {len(rows) - limit} more metrics in the JSON")
-        for key in ("presence_changed", "one_sided", "insufficient_runs", "spread_growth"):
+        for key in ("presence_changed", "presence_inconclusive", "one_sided",
+                    "insufficient_runs", "spread_growth", "tail_growth", "flagged_raw"):
             if comp.get(key):
                 lines.append(f"{key}: {', '.join(comp[key][:8])}"
                              + (" ..." if len(comp[key]) > 8 else ""))
-        lines.append(f"alpha={comp['alpha']}  expected false flags in an A/A: "
-                     f"{comp['expected_false_flags']}")
+        lines.append(f"alpha={comp['alpha']} (Holm-corrected; raw false flags expected in an "
+                     f"A/A: {comp['expected_raw_false_flags']})")
     quality = doc.get("quality")
     if quality:
         lines.append(f"quality ok={quality['ok']} reasons={quality.get('reasons')}")

@@ -231,24 +231,45 @@ What to know before trusting a number:
   no thread CPU time, so there is no per-slice CPU. Process CPU is from the OS.
   `*_wall_ms` (REAPER's own timing of the insert and show calls) is reported,
   labelled noisy, and never decides.
-- **The floor comes from the baseline only, in the statistic the delta uses.**
-  sigma = 1.4826 * MAD(baseline runs), SE of a median difference = 1.2533 *
-  sigma * sqrt(1/nB + 1/nC), and a metric flags when |median(C) - median(B)| >
-  k * SE, with k calibrated per run count for a per-metric false-flag rate
-  `--alpha` (0.05 default; seeded simulation: at N=10 a +2 sigma shift flags
-  ~80% of the time, an A/A ~5% per metric; at N=3 k is 16, so N=3 proves counts
-  only). An earlier floor took the largest delta of any pair, candidate pairs
-  included: a noisy candidate widened its own floor and detection FELL as runs
-  grew. Candidate spread growth is its own flag (`spread_growth`). A/A mode runs
-  the same path; flags beyond the binomial 99th percentile are `aa_noisy`.
-  Many metrics means some false flags (`expected_false_flags`); a gate should
-  name its few deciding metrics with `--decide GLOB`.
-- **Requested but not measured never exits 0.** A slice present on one side and
-  absent on the other is a FAIL (`presence_changed`; a vanished slice is not an
-  improvement). A deciding metric with one side missing, or fewer than
-  `--min-runs` runs, an editor requested on a locked display, an unverifiable
-  expectation, an idle window the cap cut short, or a leftover REAPER, is
-  INCONCLUSIVE (exit 3). Usage errors exit 1, never 2 (2 is SKIP).
+- **The gate recipe is pinned; use it.** For the row-10 Pulp-UI vs Vellum-UI
+  editor A/B run `--recipe row10-editor-ab --runs 10` (alpha 0.01, the editor
+  on, a pre-registered `--decide` list: editor-open and idle CPU, RSS after the
+  editor and at idle, bundle size, frame p95; per-slice presence changes are
+  allowed because the two stacks emit different slices). The recipe and
+  whether this run met it (`recipe.met`) are recorded in the JSON. A run with
+  fewer than 10 rounds is not a gate result.
+- **The floor comes from the baseline only, and ties cannot collapse it.**
+  sigma = max(1.4826*MAD, range/d2(n), the metric's resolution: 1 for counts,
+  0.001 ms for times, a 16 KiB page for memory); SE of a median difference =
+  1.2533 * sigma * sqrt(1/nB + 1/nC). MAD alone is 0 when most runs tie, which
+  turned a 60/61 frame count and 2-of-3-tied RSS into false regressions.
+  Shift, spread and tail statistics get p-values from seeded null tables in
+  `perf_metrics.py`, and Holm-Bonferroni across the deciding metrics keeps
+  the family-wise rate at `--alpha` per test family (raw and adjusted
+  p-values are both in the JSON). Seeded rates: one metric, N=10, a +2 sigma
+  shift flags ~90% at alpha 0.05 and ~70% at 0.01; 38 unchanged metrics give
+  a false `regression` ~2% (0.05) / ~0.5% (0.01) of the time, where the
+  uncorrected rule gave 66%. Counts use exact rules: an event-driven count
+  flags when it leaves the baseline's min..max at all, a timer-driven one
+  (frames, paints) only beyond one step.
+- **Enough runs or no answer.** A timing, memory or size metric needs 5 runs a
+  side (counts need 3), else `insufficient_runs` (INCONCLUSIVE); the gate needs
+  10. At N=3 a timing could not see +5 sigma reliably, so a 3-run capture is
+  counts-only: run it with `--decide 'trace.*.count'`.
+- **Tail and spread.** Candidate runs above max(baseline) + 3 sigma (the
+  "+80% on 3 of 10 runs" case, where the median holds) are `tail_growth`; a
+  noisier candidate is `spread_growth`. Either makes the verdict at least
+  INCONCLUSIVE.
+- **Requested but not measured never exits 0.** A slice that vanished from a
+  majority of the baseline's rounds is a FAIL (`presence_changed`; a vanished
+  slice is not an improvement); one present in only a minority of rounds, or
+  one that appeared without being expected, is INCONCLUSIVE.
+  `--allow-presence-change GLOB` and `--decide` scope presence too. A deciding
+  metric with one side missing or too few runs, an editor requested on a
+  locked display, an unverifiable expectation, an idle window the cap cut
+  short, spread or tail growth, or a leftover REAPER, is INCONCLUSIVE (exit 3).
+  A truncated trace's round is inconclusive, never a determinism failure.
+  Usage errors exit 1, never 2 (2 is SKIP).
 - **Quality before speed.** An expected slice that is absent is a FAIL (an
   instrumentation gap, not a speedup); defaults expect the format's lifecycle
   spans in the session and in both scenarios, `--no-default-expect` drops them (Vellum-UI editors

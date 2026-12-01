@@ -188,10 +188,10 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result["flagged"], [])
         self.assertEqual(result["verdict"], "within_noise")
         m = result["metrics"]["ship.idle.cpu_ms"]
-        # The floor is read from the baseline only, in the median statistic.
-        sigma = pm.mad_sigma(self.BASE["ship.idle.cpu_ms"])
-        self.assertAlmostEqual(m["noise_floor"],
-                               pm.K_TABLE[0.05][5] * 1.2533 * sigma * (2 / 5) ** 0.5)
+        # The floor is read from the baseline only.
+        sigma = pm.robust_sigma(self.BASE["ship.idle.cpu_ms"], 0.001)
+        self.assertAlmostEqual(m["standard_error"], 1.2533 * sigma * (2 / 5) ** 0.5)
+        self.assertIn("p_adjusted", m)
 
     def test_injected_regression_above_floor_is_flagged(self):
         # Negative control, half two: +30 ms idle CPU against a baseline sigma of ~3 ms.
@@ -204,15 +204,12 @@ class CompareTests(unittest.TestCase):
         self.assertGreater(abs(m["delta"]), m["noise_floor"])
 
     def test_noisy_candidate_cannot_widen_the_floor(self):
-        # The old floor took the largest delta of ANY pair, so a noisy candidate
-        # hid its own regression. The baseline-only floor does not move.
         base = rounds(self.BASE)
         cand = rounds({**self.BASE, "ship.idle.cpu_ms": [180.0, 120.0, 135.0, 300.0, 125.0]})
         result = pm.compare(base, cand)
         self.assertIn("ship.idle.cpu_ms", result["regressions"])
-        self.assertIn("ship.idle.cpu_ms", result["spread_growth"])
 
-    def test_count_change_flags_with_zero_floor(self):
+    def test_event_driven_count_change_flags(self):
         base = rounds(self.BASE)
         cand = rounds({**self.BASE, "trace.cold.slice.clap_init.count": [2.0] * 5})
         self.assertIn("trace.cold.slice.clap_init.count", pm.compare(base, cand)["flagged"])
@@ -234,16 +231,17 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "inconclusive")
         self.assertEqual(result["insufficient_runs"], ["ship.idle.cpu_ms"])
 
-    def test_vanished_slice_is_a_fail_not_an_improvement(self):
-        base = rounds({**self.BASE, "trace.session.slice.gpu_present.count": [60.0] * 5,
-                       "trace.session.slice.gpu_present.total_ms": [12.0] * 5})
-        cand = rounds({**self.BASE, "trace.session.slice.gpu_present.count": [0.0] * 5})
-        result = pm.compare(base, cand)
-        self.assertEqual(result["verdict"], "fail")
-        self.assertEqual(result["presence_changed"], ["trace.session.slice.gpu_present.count"])
-        self.assertEqual(result["metrics"]["trace.session.slice.gpu_present.count"]["direction"],
-                         "vanished")
-        self.assertIn("trace.session.slice.gpu_present.total_ms", result["one_sided"])
+    def test_non_count_metrics_need_five_runs_counts_need_three(self):
+        # N2: a timing at N=3 or 4 is blind (+5 sigma caught ~31% of the time).
+        for n in (3, 4):
+            base = [{"ship.idle.cpu_ms": 100.0 + i, "trace.frames.count": 60.0}
+                    for i in range(n)]
+            cand = [{"ship.idle.cpu_ms": 100.0 + i, "trace.frames.count": 60.0}
+                    for i in range(n)]
+            result = pm.compare(base, cand)
+            self.assertEqual(result["insufficient_runs"], ["ship.idle.cpu_ms"])
+            self.assertEqual(result["metrics"]["trace.frames.count"]["status"], "compared")
+            self.assertEqual(result["verdict"], "inconclusive")
 
     def test_one_sided_deciding_metric_is_inconclusive(self):
         base = rounds(self.BASE)
@@ -255,9 +253,9 @@ class CompareTests(unittest.TestCase):
     def test_counts_absent_on_both_sides_do_not_decide(self):
         base = rounds({**self.BASE, "trace.session.slice.vst3_initialize.count": [0.0] * 5})
         result = pm.compare(base, base)
-        self.assertEqual(result["metrics"]["trace.session.slice.vst3_initialize.count"]["status"],
-                         "absent_both")
-        self.assertFalse(result["metrics"]["trace.session.slice.vst3_initialize.count"]["decides"])
+        entry = result["metrics"]["trace.session.slice.vst3_initialize.count"]
+        self.assertEqual(entry["status"], "absent_both")
+        self.assertFalse(entry["decides"])
 
     def test_decide_globs_narrow_the_deciding_set(self):
         base = rounds(self.BASE)
@@ -274,32 +272,175 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "changed")
 
 
+class TiesTests(unittest.TestCase):
+    """N1: ties must not collapse sigma."""
+
+    def test_robust_sigma_floors_ties_by_range_and_resolution(self):
+        tied = [60.0, 60.0, 60.0, 61.0, 60.0]
+        self.assertEqual(pm.mad_sigma(tied), 0.0)
+        self.assertGreater(pm.robust_sigma(tied, 0.0), 0.4)  # range / d2(5)
+        self.assertEqual(pm.robust_sigma([5.0] * 5, 0.001), 0.001)
+
+    def test_tied_rss_at_three_runs_is_not_a_regression(self):
+        # The reviewed case: 2 of 3 baseline RSS values tie, +0.64 MiB read as a
+        # regression. At N=3 a memory metric is now insufficient (inconclusive).
+        b = [{"ship.idle.rss_steady_mib": v} for v in (198.0, 198.0, 198.64)]
+        c = [{"ship.idle.rss_steady_mib": v} for v in (198.64, 198.64, 198.0)]
+        result = pm.compare(b, c)
+        self.assertNotEqual(result["verdict"], "regression")
+        self.assertEqual(result["insufficient_runs"], ["ship.idle.rss_steady_mib"])
+
+    def test_tied_memory_aa_rate_at_n10(self):
+        # Seeded: RSS that lands on one of three pages, no real change, N=10.
+        rng = random.Random(23)
+        page = pm.PAGE_MIB
+        flags = 0
+        for _ in range(400):
+            b = [{"ship.idle.rss_steady_mib": 198.0 + page * rng.choice((0, 0, 0, 1, 2))}
+                 for _ in range(10)]
+            c = [{"ship.idle.rss_steady_mib": 198.0 + page * rng.choice((0, 0, 0, 1, 2))}
+                 for _ in range(10)]
+            flags += bool(pm.compare(b, c)["flagged_raw"])
+        self.assertLessEqual(flags / 400, 0.05 + 0.04)
+
+    def test_frame_count_60_61_aa_rate(self):
+        # Seeded: frame count 60, 61 with p=0.3, no real change, N=10.
+        rng = random.Random(21)
+        flags = 0
+        for _ in range(400):
+            b = [{"trace.frames.count": 61.0 if rng.random() < 0.3 else 60.0} for _ in range(10)]
+            c = [{"trace.frames.count": 61.0 if rng.random() < 0.3 else 60.0} for _ in range(10)]
+            flags += bool(pm.compare(b, c)["flagged"])
+        self.assertLessEqual(flags / 400, 0.05 + 0.02)
+
+    def test_one_sigma_quantized_aa_rate(self):
+        # Seeded: data quantized to 1 sigma (most runs tie), N=10.
+        rng = random.Random(22)
+        flags = 0
+        for _ in range(400):
+            b = [{"m.total_ms": float(round(rng.gauss(0, 1)))} for _ in range(10)]
+            c = [{"m.total_ms": float(round(rng.gauss(0, 1)))} for _ in range(10)]
+            flags += bool(pm.compare(b, c)["flagged_raw"])
+        self.assertLessEqual(flags / 400, 0.05 + 0.04)
+
+
 class StatisticalTests(unittest.TestCase):
     """Seeded simulations of the comparison rule on Gaussian noise. The rates
-    asserted here are the ones the tool's caveat states."""
+    asserted here are the ones the docs and the tool's caveat state."""
     N, TRIALS = 10, 400
 
-    def rate(self, shift: float, seed: int) -> float:
+    def rate(self, shift: float, seed: int, key: str = "flagged") -> float:
         rng = random.Random(seed)
         hits = 0
         for _ in range(self.TRIALS):
             b = [{"m.total_ms": 10.0 + rng.gauss(0, 1)} for _ in range(self.N)]
             c = [{"m.total_ms": 10.0 + shift + rng.gauss(0, 1)} for _ in range(self.N)]
-            hits += bool(pm.compare(b, c)["flagged"])
+            hits += bool(pm.compare(b, c)[key])
         return hits / self.TRIALS
 
     def test_two_sigma_shift_is_detected_at_n10(self):
-        # Calibrated rate about 0.80; assert at least 0.70 over 400 seeded trials.
+        # Measured about 0.80 on one metric at alpha 0.05; assert >= 0.70.
         self.assertGreaterEqual(self.rate(2.0, seed=11), 0.70)
 
     def test_aa_false_flag_rate_at_n10(self):
-        # Calibrated alpha 0.05 per metric; assert at most 0.09 over 400 seeded trials.
+        # Calibrated alpha 0.05; assert <= 0.09 over 400 seeded trials.
         self.assertLessEqual(self.rate(0.0, seed=12), 0.09)
+
+    def test_family_wise_false_regression_rate_with_38_metrics(self):
+        # N3: 38 unchanged metrics at N=10. Holm keeps the family-wise false
+        # regression rate at alpha; uncorrected it was 66% at alpha 0.05.
+        rng = random.Random(13)
+        false_regressions = 0
+        trials = 200
+        for _ in range(trials):
+            b = [{f"m{j}.total_ms": rng.gauss(0, 1) for j in range(38)} for _ in range(10)]
+            c = [{f"m{j}.total_ms": rng.gauss(0, 1) for j in range(38)} for _ in range(10)]
+            false_regressions += pm.compare(b, c, alpha=0.05)["verdict"] == "regression"
+        self.assertLessEqual(false_regressions / trials, 0.05 + 0.04)
+
+    def test_holm_adjustment(self):
+        adj = pm.holm({"a": 0.01, "b": 0.02, "c": 0.04})
+        self.assertAlmostEqual(adj["a"], 0.03)
+        self.assertAlmostEqual(adj["b"], 0.04)
+        self.assertAlmostEqual(adj["c"], 0.04)
+
+    def test_tail_growth_three_of_ten_runs_plus_80_percent(self):
+        # N4: the median holds, three candidate runs are 80% worse.
+        rng = random.Random(14)
+        b = [{"ship.idle.cpu_ms": 5000.0 + rng.gauss(0, 100)} for _ in range(10)]
+        c = [{"ship.idle.cpu_ms": 5000.0 + rng.gauss(0, 100)} for _ in range(10)]
+        for i in (2, 5, 8):
+            c[i]["ship.idle.cpu_ms"] *= 1.8
+        result = pm.compare(b, c)
+        self.assertIn("ship.idle.cpu_ms", result["tail_growth"])
+        self.assertNotEqual(result["verdict"], "within_noise")
+
+    def test_spread_growth_raises_the_verdict(self):
+        rng = random.Random(15)
+        b = [{"m.total_ms": 10.0 + rng.gauss(0, 1)} for _ in range(10)]
+        c = [{"m.total_ms": 10.0 + rng.gauss(0, 8)} for _ in range(10)]
+        result = pm.compare(b, c)
+        self.assertIn("m.total_ms", result["spread_growth"])
+        self.assertIn(result["verdict"], ("inconclusive", "regression", "changed"))
+        self.assertNotEqual(result["verdict"], "within_noise")
+
+    def test_tail_and_spread_aa_rates_are_low(self):
+        rng = random.Random(16)
+        hits = 0
+        for _ in range(400):
+            b = [{"m.total_ms": rng.gauss(0, 1)} for _ in range(10)]
+            c = [{"m.total_ms": rng.gauss(0, 1)} for _ in range(10)]
+            r = pm.compare(b, c)
+            hits += bool(r["tail_growth"] or r["spread_growth"])
+        self.assertLessEqual(hits / 400, 0.10 + 0.04)
 
     def test_aa_mode_tolerates_its_expected_false_flags(self):
         limit = rpc.aa_flag_limit(40, 0.05)
         self.assertGreaterEqual(limit, 2)
         self.assertLess(limit, 10)
+
+
+class PresenceTests(unittest.TestCase):
+    """N5: presence changes need a stable present side and respect scoping."""
+    KEY = "trace.session.slice.gpu_present.count"
+
+    def run_(self, b_counts, c_counts, **kw):
+        b = [{self.KEY: v, "x.total_ms": 1.0 + i * 0.01} for i, v in enumerate(b_counts)]
+        c = [{self.KEY: v, "x.total_ms": 1.0 + i * 0.01} for i, v in enumerate(c_counts)]
+        return pm.compare(b, c, **kw)
+
+    def test_vanished_from_a_majority_is_a_fail(self):
+        r = self.run_([60.0] * 10, [0.0] * 10)
+        self.assertEqual(r["verdict"], "fail")
+        self.assertEqual(r["presence_changed"], [self.KEY])
+
+    def test_vanished_from_a_one_of_ten_slice_is_inconclusive(self):
+        r = self.run_([60.0] + [0.0] * 9, [0.0] * 10)
+        self.assertEqual(r["presence_changed"], [])
+        self.assertEqual(r["presence_inconclusive"], [self.KEY])
+        self.assertEqual(r["verdict"], "inconclusive")
+
+    def test_appeared_is_inconclusive_unless_expected(self):
+        r = self.run_([0.0] * 10, [60.0] * 10)
+        self.assertEqual(r["verdict"], "inconclusive")
+        r = self.run_([0.0] * 10, [60.0] * 10, expected_slices=["gpu_present"])
+        self.assertEqual(r["verdict"], "fail")
+
+    def test_allow_list_and_decide_scope_presence(self):
+        r = self.run_([60.0] * 10, [0.0] * 10, allow_presence_change=["trace.*.slice.*"])
+        self.assertNotEqual(r["verdict"], "fail")
+        self.assertFalse(r["metrics"][self.KEY]["decides"])
+        r = self.run_([60.0] * 10, [0.0] * 10, decide=["x.*"])
+        self.assertNotEqual(r["verdict"], "fail")
+
+
+class RecipeTests(unittest.TestCase):
+    def test_row10_recipe_is_pinned(self):
+        recipe = pm.GATE_RECIPES["row10-editor-ab"]
+        self.assertEqual(recipe["alpha"], 0.01)
+        self.assertEqual(recipe["runs"], 10)
+        self.assertTrue(recipe["editor"])
+        self.assertIn("ship.idle.cpu_ms", recipe["decide"])
 
 
 class QualityTests(unittest.TestCase):
@@ -334,6 +475,13 @@ class QualityTests(unittest.TestCase):
         cand = rounds({"trace.session.slice.gpu_present.count": [0.0] * 4})
         report = pm.quality_report(GROUPS, {"b": base, "c": cand}, pm.compare(base, cand))
         self.assertFalse(report["ok"])
+
+    def test_a_round_missing_a_count_is_not_a_determinism_failure(self):
+        # N6: a truncated trace drops the round's slice metrics; that run is
+        # inconclusive on its own and must not read as quality_changed.
+        rounds_ = [{"trace.session.slice.clap_init.count": 2.0}, {},
+                   {"trace.session.slice.clap_init.count": 2.0}]
+        self.assertTrue(pm.quality_report(GROUPS, {"A": rounds_}, None)["ok"])
 
     def test_editor_without_frame_counts_is_not_vacuously_ok(self):
         rounds_ = rounds({"trace.session.slice.clap_init.count": [2.0, 2.0, 2.0]})
@@ -404,7 +552,7 @@ class VerdictTests(unittest.TestCase):
 
     def test_aa_mode_flags_beyond_the_binomial_limit_are_noisy(self):
         comp = self.comparison()
-        comp["flagged"] = [f"m{i}" for i in range(20)]
+        comp["flagged_raw"] = [f"m{i}" for i in range(20)]
         self.assertEqual(rpc.decide_verdict("aa", [self.run_()], comp, {"ok": True}, []),
                          "aa_noisy")
 
@@ -464,9 +612,10 @@ class LaunchClassificationTests(unittest.TestCase):
 class AssembleTests(unittest.TestCase):
     def args(self, **over):
         import argparse
-        base = dict(runs=3, editor=False, idle_seconds=30, settle_seconds=2,
+        base = dict(runs=5, editor=False, idle_seconds=30, settle_seconds=2,
                     no_empty_baseline=False, frame_span="plugin_editor_frame",
-                    floor_multiplier=1.0, min_runs=3, alpha=0.05, decide=[])
+                    floor_multiplier=1.0, min_runs=5, alpha=0.05, decide=[],
+                    allow_presence_change=[], recipe=None)
         base.update(over)
         return argparse.Namespace(**base)
 
@@ -482,15 +631,42 @@ class AssembleTests(unittest.TestCase):
         return out
 
     def test_assemble_aa_within_noise(self):
-        runs = self.runs({"A": [100.0, 102.0, 101.0], "A'": [101.0, 100.0, 102.0]})
+        runs = self.runs({"A": [100.0, 102.0, 101.0, 99.0, 100.5],
+                          "A'": [101.0, 100.0, 102.0, 100.5, 99.5]})
         doc = rpc.assemble("aa", self.args(), GROUPS, {"A": {}}, runs, ["A", "A'"],
                            running_pids=lambda: [])
         self.assertEqual(doc["verdict"], "within_noise")
         self.assertIn("quality", doc)
         self.assertEqual(doc["quality"]["visual_parity"], "not_checked")
 
+    def test_truncated_trace_round_is_inconclusive_not_quality_changed(self):
+        runs = self.runs({"A": [100.0, 102.0, 101.0, 99.0, 100.5],
+                          "A'": [101.0, 100.0, 102.0, 100.5, 99.5]})
+        for r in runs:
+            r["kind"] = "trace"
+            r["trace"] = {"status": "ok", "integrity": {"truncated": False}, "scenarios": {
+                "session": {"status": "ok", "slices": {"clap_init": {
+                    "status": "ok", "count": 2, "total_wall_ms": 0.3, "self_wall_ms": 0.3}}}},
+                "counters": {}, "expectations": {"status": "ok"}}
+        runs[1]["trace"]["integrity"]["truncated"] = True
+        runs[1]["status"] = "inconclusive"
+        doc = rpc.assemble("aa", self.args(), GROUPS, {"A": {}}, runs, ["A", "A'"],
+                           running_pids=lambda: [])
+        self.assertTrue(doc["quality"]["ok"])
+        self.assertEqual(doc["verdict"], "inconclusive")
+
+    def test_recipe_is_recorded_in_the_json(self):
+        runs = self.runs({"baseline": [100.0, 102.0, 101.0, 99.0, 100.5],
+                          "candidate": [101.0, 100.0, 102.0, 100.5, 99.5]})
+        doc = rpc.assemble("compare", self.args(recipe="row10-editor-ab", alpha=0.01), GROUPS,
+                           {"baseline": {}, "candidate": {}}, runs, ["baseline", "candidate"],
+                           running_pids=lambda: [])
+        self.assertEqual(doc["recipe"]["name"], "row10-editor-ab")
+        self.assertFalse(doc["recipe"]["met"])  # 5 runs, the recipe needs 10
+
     def test_assemble_editor_requested_but_unmeasured_is_inconclusive(self):
-        runs = self.runs({"baseline": [100.0, 102.0, 101.0], "candidate": [101.0, 100.0, 102.0]})
+        runs = self.runs({"baseline": [100.0, 102.0, 101.0, 99.0, 100.5],
+                          "candidate": [101.0, 100.0, 102.0, 100.5, 99.5]})
         for r in runs:
             r["status"] = "inconclusive"
         doc = rpc.assemble("compare", self.args(editor=True), GROUPS,

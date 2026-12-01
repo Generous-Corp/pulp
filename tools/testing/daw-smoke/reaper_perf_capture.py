@@ -716,8 +716,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="FX name as REAPER lists it (default: from pulp-build-info.json).")
     run = ap.add_argument_group("how")
     run.add_argument("--runs", type=int, default=10,
-                     help="Rounds per build (default 10; fewer than 3 cannot compare, and "
-                          "at 3 only count changes can flag).")
+                     help="Rounds per build (default 10, what a gate needs; counts need 3 "
+                          "and timing, memory and size 5, else INCONCLUSIVE).")
     run.add_argument("--editor", action="store_true",
                      help="Open the editor in both scenarios (INCONCLUSIVE if the display is locked).")
     run.add_argument("--idle-seconds", type=int, default=MAX_IDLE_SECONDS,
@@ -747,9 +747,17 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Frame span for trace_frame_cost.py (default plugin_editor_frame).")
     met.add_argument("--floor-multiplier", type=float, default=1.0)
     met.add_argument("--min-runs", type=int, default=pm.MIN_RUNS,
-                     help="Runs each side needs before a metric is compared (default 3).")
-    met.add_argument("--alpha", type=float, default=0.05, choices=sorted(pm.K_TABLE),
-                     help="Per-metric false-flag rate the floor is calibrated for (default 0.05).")
+                     help="Runs each side needs before a non-count metric is compared "
+                          "(default 5; the gate uses 10). Counts need 3.")
+    met.add_argument("--alpha", type=float, default=0.05,
+                     help="Family-wise false-flag rate per test family after the Holm "
+                          "correction (default 0.05; the gate recipe uses 0.01).")
+    met.add_argument("--allow-presence-change", action="append", default=[], metavar="GLOB",
+                     help="Slice-count metrics allowed to appear or vanish (reported only).")
+    met.add_argument("--recipe", choices=sorted(pm.GATE_RECIPES),
+                     help="A pinned gate recipe: sets --alpha, --decide, --editor and the "
+                          "allowed presence changes, and records them in the JSON. "
+                          "row10-editor-ab is the Pulp-UI vs Vellum-UI editor A/B.")
     met.add_argument("--decide", action="append", default=[], metavar="GLOB",
                      help="Only metrics matching these globs decide the verdict (others are "
                           "reported). Repeatable; default every non-wall metric.")
@@ -825,9 +833,13 @@ def decide_verdict(mode: str, runs: list[dict[str, Any]], comparison: dict[str, 
                     or comparison["insufficient_runs"]
                     or comparison["verdict"] == "inconclusive")
     if mode == "aa":
-        compared = sum(1 for m in comparison["metrics"].values()
-                       if m["status"] == "compared" and m["decides"])
-        if len(comparison["flagged"]) > aa_flag_limit(compared, comparison["alpha"]):
+        # Uncorrected p-value flags are the A/A false-positive count; a count
+        # that moved between identical builds means the scenario is not
+        # repeatable. Either beyond chance is `aa_noisy`.
+        count_flags = [m for m in comparison["flagged"]
+                       if comparison["metrics"][m].get("unit") == "count"]
+        limit = aa_flag_limit(comparison.get("p_valued_metrics", 0), comparison["alpha"])
+        if count_flags or len(comparison.get("flagged_raw", [])) > limit:
             return "aa_noisy"
         return "inconclusive" if inconclusive else "within_noise"
     if comparison["regressions"]:
@@ -858,7 +870,8 @@ def apply_empty_rate(runs: list[dict[str, Any]]) -> float | None:
 
 
 def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
-             labels: list[str], running_pids=None) -> dict[str, Any]:
+             labels: list[str], running_pids=None,
+             expectations: dict[str, dict[str, list[str]]] | None = None) -> dict[str, Any]:
     by_label: dict[str, list[dict[str, Any]]] = {}
     empty_rate = apply_empty_rate(runs)
     for r in runs:
@@ -905,6 +918,7 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                    "empty_baseline": not args.no_empty_baseline, "frame_span": args.frame_span,
                    "floor_multiplier": args.floor_multiplier, "min_runs": args.min_runs,
                    "alpha": args.alpha, "decide": args.decide,
+                   "allow_presence_change": args.allow_presence_change,
                    "slice_groups": groups,
                    "scenarios": {"cold": "first instance in a fresh REAPER process with a fresh "
                                          "profile (in-process JS bytecode and document caches "
@@ -931,9 +945,22 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
     if busy:
         notes.append("host was busy (1-min load above a quarter of its cores): treat this run "
                       "as proving counts only; take timing floors from a quiet host")
+    expected_slices = sorted({n for exp in (expectations or {}).values()
+                              for names in exp.values() for n in names})
     comparison = pm.compare(rounds[labels[0]], rounds[labels[1]], mode=mode,
                             alpha=args.alpha, floor_multiplier=args.floor_multiplier,
-                            min_runs=args.min_runs, decide=args.decide)
+                            min_runs=args.min_runs, decide=args.decide,
+                            allow_presence_change=args.allow_presence_change,
+                            expected_slices=expected_slices,
+                            timer_driven=lambda name: pm.is_timer_driven(groups, name))
+    recipe = pm.GATE_RECIPES.get(getattr(args, "recipe", None) or "")
+    doc["recipe"] = ({"name": args.recipe, **recipe,
+                      "met": args.runs >= recipe["runs"] and args.alpha <= recipe["alpha"]}
+                     if recipe else {"name": None,
+                                     "note": "no pinned recipe; a gate should use --recipe"})
+    if recipe and not doc["recipe"]["met"]:
+        notes.append(f"the {args.recipe} recipe needs --runs {recipe['runs']}; this run is "
+                     "not a gate result")
     doc["comparison"] = comparison
     doc["quality"] = pm.quality_report(groups, rounds, comparison,
                                        editor_requested=bool(args.editor),
@@ -980,6 +1007,15 @@ def emit(doc: dict[str, Any], args) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+    if args.recipe:
+        recipe = pm.GATE_RECIPES[args.recipe]
+        args.alpha = recipe["alpha"]
+        args.decide = list(recipe["decide"])
+        args.editor = recipe["editor"]
+        args.allow_presence_change = list(recipe["allow_presence_change"])
+        if args.runs < recipe["runs"]:
+            log(f"note: the {args.recipe} recipe needs --runs {recipe['runs']}; with "
+                f"--runs {args.runs} the result is recorded as not meeting it")
     try:
         groups = pm.load_groups(args.slice_groups, args.add_slice)
     except pm.ConfigError as exc:
@@ -1079,7 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
                              expectations=expectations.get(src_label))
             log(f"    -> {run['status']} {'; '.join(run['reasons'])}")
             runs.append(run)
-    doc = assemble(mode, args, groups, facts, runs, labels)
+    doc = assemble(mode, args, groups, facts, runs, labels, expectations=expectations)
     if args.bench_sections_dir:
         out_dir = Path(args.bench_sections_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
