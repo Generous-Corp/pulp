@@ -36,8 +36,10 @@
 # Each entry is "<test>|<reason key>" or, for a pending reason,
 # "<test>|<reason key>:<lift>". An entry whose test is registered only when a
 # feature option is on ends in "|<option>" (PULP_ENABLE_GPU, say). With that
-# option off the entry is not in force: it may not be asked about (which would
-# mean the condition is wrong) and is not stale for going unasked. A test is a pulp_add_test_suite() suite,
+# option off the entry is not in force: asking about it retires nothing (the
+# site's own condition decides), it is not stale for going unasked, and its
+# test may not be registered or defined (which would mean the condition is
+# wrong). A test is a pulp_add_test_suite() suite,
 # a pulp_add_test_group() group, a target passed to catch_discover_tests() (it
 # stays defined, out of `all`), or a test or block a manifest registers behind
 # pulp_test_retired_in_vellum_mode() or pulp_tests_retired_in_vellum_mode().
@@ -722,6 +724,9 @@ function(pulp_vellum_in_tree_test_retired name out)
             continue()
         endif()
         _pulp_vellum_in_tree_entry("${_entry}" _n _key _lift _option _class _text)
+        if(_option AND NOT ${_option})
+            break()
+        endif()
         get_property(_seen GLOBAL PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN)
         if(NOT name IN_LIST _seen)
             set_property(GLOBAL APPEND PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN "${name}")
@@ -773,15 +778,21 @@ function(_pulp_vellum_in_tree_check_retired_tests)
     # A listed name must never be registered: one registered with a plain
     # add_test() means its site lacks the retire guard.
     set(_listed "")
+    set(_listed_off "")
     foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
         string(REGEX REPLACE "\\|.*$" "" _name "${_entry}")
         list(APPEND _listed "${_name}")
+        if(_entry MATCHES "\\|([A-Z][A-Z0-9_]*)$")
+            if(NOT ${CMAKE_MATCH_1})
+                list(APPEND _listed_off "${_name}")
+            endif()
+        endif()
     endforeach()
     _pulp_vellum_directories("${CMAKE_SOURCE_DIR}" _test_dirs)
     foreach(_dir IN LISTS _test_dirs)
         get_property(_dir_tests DIRECTORY "${_dir}" PROPERTY TESTS)
         foreach(_test IN LISTS _dir_tests)
-            if(_test IN_LIST _listed)
+            if(_test IN_LIST _listed AND NOT _test IN_LIST _listed_off)
                 list(APPEND _failures
                     "${_test} is retired but registered with add_test() in ${_dir}; guard its site with pulp_test_retired_in_vellum_mode()")
             endif()
@@ -801,11 +812,18 @@ function(_pulp_vellum_in_tree_check_retired_tests)
     foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
         _pulp_vellum_in_tree_entry("${_entry}" _name _key _lift _option _class _text)
         if(_option AND NOT ${_option})
-            # Its registration is compiled out with the option, so it is not
-            # in force; being asked about anyway means the condition is wrong.
-            if(_name IN_LIST _seen)
+            # Not in force: its test must be compiled out with the option, so
+            # one registered or defined anyway means the condition is wrong.
+            set(_registered FALSE)
+            foreach(_dir IN LISTS _test_dirs)
+                get_property(_dir_tests DIRECTORY "${_dir}" PROPERTY TESTS)
+                if(_name IN_LIST _dir_tests)
+                    set(_registered TRUE)
+                endif()
+            endforeach()
+            if(_registered OR TARGET "${_name}")
                 list(APPEND _failures
-                    "${_name} is listed for ${_option} builds only, but was asked about with ${_option} off; drop the condition")
+                    "${_name} is listed for ${_option} builds only, but is registered or defined with ${_option} off; drop the condition")
             endif()
             math(EXPR _counts_off "${_counts_off} + 1")
             continue()
