@@ -404,7 +404,9 @@ bool pulp_resize_logic_auv2_editor(NSView* editor_view,
     const auto resize_bridge_alive = resize_bridge->alive_token();
     view::PluginViewHost* resize_host = host.get();
     __unsafe_unretained NSView* resize_view = editorView;
-    const auto resize_host_info = format::detect_host_info();
+    const auto resize_host_info = ctx.processor && ctx.processor->has_runtime_context()
+                                      ? ctx.processor->runtime_context().host
+                                      : format::detect_host_info();
     const bool resize_logic_container =
         format::resolved_quirks(resize_host_info.type, resize_host_info.version)
             .logic_au_v2_container_resize;

@@ -14100,6 +14100,16 @@ main's SDK. A new optional Vellum integration package needs its option, its
 against main. The tests' ctest label should start with `pulp-vellum` so the
 lane's `-L pulp-vellum` filter runs them.
 
+Its `installed-in-tree` job builds the whole tree with
+`PULP_UI_FROM_VELLUM_IN_TREE` against the same SDK, so it is the slowest thing
+in the lane and has its own job and time budget. It needs
+`PULP_ENABLE_PULP_VELLUM_GRAPH=ON` (the mode refuses to configure without it).
+The installed-SDK consumer tests it drives come from a default-mode tests-on
+configure that is never built; that tree only supplies the registered commands,
+because the mode cannot configure with tests on until the UI test suites are
+ported. A consumer that cannot run in the mode goes on the driver's own list
+with a reason, never silently skipped.
+
 The lane also runs the Yoga layout fixtures on Vellum's layout (`runner.py
 --verify --engine vellum`, `VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`).
 Keep it a parallel mode: the `pulp-test-visual` lane stays until the UI cutover,

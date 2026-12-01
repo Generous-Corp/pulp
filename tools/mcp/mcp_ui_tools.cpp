@@ -9,13 +9,16 @@
 
 #include "mcp_tools.hpp"
 
+#include "mcp_command.hpp"
 #include "mcp_json.hpp"
+#include "mcp_shell.hpp"
 #include "mcp_tools_internal.hpp"
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/platform/child_process.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -439,6 +442,79 @@ std::string handle_ui_simulate_click(const std::string& params_json) {
     if (last && last->code == "not-pressable" && has_point)
         return error_result({"no-target", "no pressable node contains the point", last->detail});
     return error_result(*last);
+}
+
+std::string handle_fixture_screenshot(const std::string& params_json) {
+    const auto root = find_project_root();
+    if (root.empty())
+        return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}]}";
+
+    const auto binary = resolve_build_dir(root) / "tools" / "screenshot" / "pulp-screenshot";
+    constexpr std::string_view kLabel = "pulp-screenshot";
+    constexpr std::string_view kHint =
+        "pulp-screenshot is not built when Pulp's UI comes from Vellum. Pass `bundle` to "
+        "capture a Vellum authoring bundle through vellum-app-host instead.";
+    if (auto missing = missing_binary_result(binary, kLabel, kHint))
+        return *missing;
+
+    std::vector<std::string> arguments{"--base64"};
+    const auto script = extract_string(params_json, "script");
+    if (!script.empty()) {
+        arguments.emplace_back("--script");
+        arguments.push_back(script);
+    } else {
+        arguments.emplace_back("--demo");
+    }
+    const auto theme = extract_string(params_json, "theme");
+    if (!theme.empty()) {
+        arguments.emplace_back("--theme");
+        arguments.push_back(theme);
+    }
+
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = kHostTimeoutMs;
+    // A base64 PNG of a large demo runs to several megabytes.
+    options.max_output_bytes = std::size_t{64} << 20;
+    const auto process = pulp::platform::ChildProcess::run(binary.string(), arguments, options);
+
+    CommandFailure failure;
+    failure.binary = binary;
+    failure.stderr_text = process.stderr_output;
+    if (process.timed_out) {
+        failure.code = "command-failed";
+        failure.message = "pulp-screenshot did not finish within its timeout";
+        return command_error_result(failure);
+    }
+    if (process.output_limit_exceeded || process.was_cancelled) {
+        failure.code = "command-failed";
+        failure.message = "pulp-screenshot exceeded its output limit";
+        return command_error_result(failure);
+    }
+    if (process.exit_code < 0) {
+        failure.code = "command-not-run";
+        failure.message = "pulp-screenshot could not be started or was killed";
+        return command_error_result(failure);
+    }
+    if (process.exit_code != 0) {
+        failure.code = "command-failed";
+        failure.exit_code = process.exit_code;
+        failure.message = "pulp-screenshot exited with status " + std::to_string(process.exit_code);
+        failure.output = process.stdout_output;
+        return command_error_result(failure);
+    }
+
+    std::string data = process.stdout_output;
+    data.erase(std::remove_if(data.begin(), data.end(),
+                              [](unsigned char c) { return std::isspace(c) != 0; }),
+               data.end());
+    if (data.empty()) {
+        failure.code = "empty-output";
+        failure.exit_code = process.exit_code;
+        failure.message = "pulp-screenshot exited cleanly but printed no image";
+        return command_error_result(failure);
+    }
+    return "{\"content\":[{\"type\":\"image\",\"data\":" + json_string(data) +
+           ",\"mimeType\":\"image/png\"}]}";
 }
 
 } // namespace pulp_mcp

@@ -307,6 +307,32 @@ target_link_libraries(pulp-inspect-observability-runtime
         pulp::inspect-runtime
         pulp::inspect-telemetry)
 
+# The installed T1 host builds without a view layer: a host composed without
+# Motion links this archive and nothing that names a view, so a
+# library-validated host loads no UI runtime library. pulp-inspect carries the
+# same objects for hosts that compose Motion. The observability objects are
+# therefore in three archives (this one, pulp-inspect-observability-runtime and
+# pulp-inspect); a host links exactly one of them, or the linker keeps whichever
+# copy it meets first.
+add_library(pulp-inspect-installed-host-objects OBJECT
+    src/control_installed_host.cpp)
+target_include_directories(pulp-inspect-installed-host-objects PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(pulp-inspect-installed-host-objects PRIVATE
+    pulp::inspect-runtime pulp::inspect-telemetry)
+add_library(pulp-inspect-installed-host-runtime STATIC
+    $<TARGET_OBJECTS:pulp-inspect-observability-objects>
+    $<TARGET_OBJECTS:pulp-inspect-installed-host-objects>)
+add_library(pulp::inspect-installed-host-runtime ALIAS pulp-inspect-installed-host-runtime)
+target_include_directories(pulp-inspect-installed-host-runtime
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>)
+target_link_libraries(pulp-inspect-installed-host-runtime
+    PUBLIC
+        pulp::inspect-runtime
+        pulp::inspect-telemetry)
+
 add_library(pulp-inspect-authoring src/tweak_store.cpp)
 add_library(pulp::inspect-authoring ALIAS pulp-inspect-authoring)
 target_include_directories(pulp-inspect-authoring
@@ -355,6 +381,10 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
         endif()
     endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/kept/pulp/view/script_inspector_bridge.hpp" "${_pulp_kept_text}")
+    # The installed SDK ships this rewritten copy; the install rules read the
+    # path from here rather than repeating it.
+    set_property(GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER
+        "${CMAKE_CURRENT_BINARY_DIR}/kept/pulp/view/script_inspector_bridge.hpp")
     file(READ "${_pulp_kept_cpp}" _pulp_kept_text)
     foreach(_pulp_kept_header IN ITEMS js_engine script_engine scripted_ui)
         string(REPLACE "#include <pulp/view/${_pulp_kept_header}.hpp>"
@@ -387,7 +417,7 @@ target_include_directories(pulp-inspect
 
 target_sources(pulp-inspect PRIVATE
     $<TARGET_OBJECTS:pulp-inspect-observability-objects>
-    src/control_installed_host.cpp
+    $<TARGET_OBJECTS:pulp-inspect-installed-host-objects>
     src/inspector_overlay.cpp
     src/inspector_overlay_field_edit.cpp
     src/inspector_overlay_knobs.cpp

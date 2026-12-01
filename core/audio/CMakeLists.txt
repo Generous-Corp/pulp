@@ -57,6 +57,7 @@ target_sources(pulp-audio PRIVATE
     src/loop_renderer.cpp
     src/loop_types.cpp
     src/onset_detector.cpp
+    src/output_guard.cpp
     src/planar_audio_ring_buffer.cpp
     src/published_sample_store.cpp
     src/streaming_sample_source.cpp
@@ -100,6 +101,13 @@ target_sources(pulp-audio PRIVATE
     src/audio_probe.cpp
     src/audio_boundary_report.cpp
 )
+
+# The guard must recognize non-finite samples even when SDK users enable fast math.
+if(MSVC)
+    set_property(SOURCE src/output_guard.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:precise)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE src/output_guard.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -fno-finite-math-only)
+endif()
 
 # CoreAudioFormat reader (macOS only — AAC, ALAC, CAF via ExtAudioFile)
 if(APPLE)

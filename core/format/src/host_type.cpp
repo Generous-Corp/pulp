@@ -77,7 +77,6 @@ HostType host_type_from_process_name(std::string_view process_name) {
         || name.find("mixbus 32c") != std::string::npos
         || name.find("mixbus") != std::string::npos) return HostType::Mixbus32C;
     if (name.find("ardour") != std::string::npos) return HostType::Ardour;
-    if (name.find("pulp") != std::string::npos) return HostType::Standalone;
 
     return HostType::Unknown;
 }
