@@ -356,6 +356,12 @@ per plug-in, and the factory class is exported. Things to keep straight:
   `[window sendEvent:]`, not hand-called `performKeyEquivalent:` +
   `keyDown:`: the container's `[super keyDown:]` re-enters the window's
   key-equivalent pass, so the hand-called pair over-counts.
+- A Vellum editor in a plug-in host shares the keyboard with the DAW
+ : with no text field focused its view refuses first responder,
+  a bare key goes up to the host (Logic's Musical Typing, transport), and only
+  a Command chord reaches the root's global hook. `[global-hook]` asserts
+  exactly that; a test that makes the editor view first responder and expects a
+  bare Space at the hook is testing the old behaviour.
 - `pulp-test-au-v2-vellum-view` builds `test_au_v2_contract_view.mm` a second
   time against Pulp's Vellum bridge (`PULP_TEST_AU_VELLUM`, `[vellum]` cases
   only), so the AU v2 container is proven with a real Vellum editor without a
@@ -1003,8 +1009,11 @@ when the bridge owns that scripted session; custom and AutoUi trees have no such
 destructor and must notify their observers before normal bridge close. The
 native `PluginViewHost` still tears down; keeping a scripted bridge and view
 tree process-live prevents a freed-store access. The
-`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covers this
-owner-disposed ordering, while `test_au_v2_cocoa_ui.mm` covers custom-tree close.
+`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covered this
+owner-disposed ordering until the fixture moved to `UI_ENGINE vellum`: it now
+opens the AU v2 contract view, which never logs that line, so the legacy
+scripted retention path has no host-level test. `test_au_v2_cocoa_ui.mm`
+covers custom-tree close.
 
 ### Plugin-initiated resize is a Logic-only editor transaction
 

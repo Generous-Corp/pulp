@@ -88,8 +88,8 @@ if(_pulp_pra_gates)
             message(FATAL_ERROR "release-artifact scan: class-scan gates were lost before registration")
         endif()
         _pulp_release_artifact_class_scan(cli pulp-cli)
-        _pulp_release_artifact_class_scan(plugin-bundle PulpUiScriptFixture_CLAP)
-        _pulp_release_artifact_class_scan(standalone PulpUiScriptFixture_Standalone)
+        _pulp_release_artifact_class_scan(plugin-bundle PulpUiScriptVellumFixture_CLAP)
+        _pulp_release_artifact_class_scan(standalone PulpUiScriptVellumFixture_Standalone)
         # The in-tree Vellum UI mode does not build every SDK library yet
         # (pulp-standalone), so it reports the SDK-library scan as pending.
         pulp_test_retired_in_vellum_mode(release-artifact-scan-sdk-libraries _pulp_sdk_scan_retired)

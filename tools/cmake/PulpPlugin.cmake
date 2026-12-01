@@ -21,7 +21,7 @@ if(COMMAND pulp_add_plugin)
     return()
 endif()
 
-# Sets `out` to the composition (full or minimal) that the canonical Standalone
+# Sets `out` to the composition (full, contract or minimal) that the canonical Standalone
 # control runtime holds, from its exported PULP_CONTROL_STANDALONE_COMPOSITION
 # (inspect/CMakeLists.txt). An SDK installed before the property existed held
 # the full one exactly on macOS with the GPU on.
@@ -473,8 +473,9 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): CONTROL_CAPABILITIES require the installed canonical Standalone host adapter")
         endif()
-        # The minimal composition (the GPU off, or the UI served from Vellum in
-        # tree) serves instance and state read only.
+        # The contract composition (the UI served from Vellum in tree) serves
+        # everything but Pulp's own editor view; the minimal one (the GPU off)
+        # serves instance and state read only.
         _pulp_control_standalone_composition(_pulp_control_composition)
         if(_pulp_control_composition STREQUAL "full")
             set(_pulp_standalone_control_capabilities
@@ -493,6 +494,25 @@ function(pulp_add_plugin target)
                 dev.pulp.authoring/tweaks@1
                 dev.pulp.telemetry/subscribe@1
                 dev.pulp.runtime/evaluate@1
+                dev.pulp.sequencer/transport.loop.read@1
+                dev.pulp.sequencer/transport.loop.write@1
+                dev.pulp.vendor/read@1
+                dev.pulp.vendor/gesture@1
+                dev.pulp.vendor/render@1
+                dev.pulp.vendor/destructive@1)
+        elseif(_pulp_control_composition STREQUAL "contract")
+            # An editor from the editor-host contract: everything above that
+            # needs no view layer (no editor view, and no Motion trace control).
+            set(_pulp_standalone_control_capabilities
+                dev.pulp.instance/read@1
+                dev.pulp.session/control@1
+                dev.pulp.state/read@1
+                dev.pulp.diagnostics/read@1
+                dev.pulp.trace/session-control@1
+                dev.pulp.state/parameter-gesture@1
+                dev.pulp.test/input@1
+                dev.pulp.authoring/tweaks@1
+                dev.pulp.telemetry/subscribe@1
                 dev.pulp.sequencer/transport.loop.read@1
                 dev.pulp.sequencer/transport.loop.write@1
                 dev.pulp.vendor/read@1
