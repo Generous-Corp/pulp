@@ -1841,6 +1841,7 @@ add_test(NAME cmake-vellum-ui-in-tree-real
         -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
         -DSCENARIO=real
         ${_vellum_ui_in_tree_args}
+        "-DPULP_CONTROL_DAEMON_TEST=$<$<TARGET_EXISTS:pulp-test-control-broker-daemon>:$<TARGET_FILE:pulp-test-control-broker-daemon>>"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
     LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120

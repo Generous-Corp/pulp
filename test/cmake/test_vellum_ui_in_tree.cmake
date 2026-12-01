@@ -187,6 +187,78 @@ function(_vellum_in_tree_control_build build_dir ninja)
         message(STATUS "real: the control broker and its Standalone control host build in the mode; "
             "the host's link line is not read (it needs Ninja's build graph)")
     endif()
+    _vellum_in_tree_control_lease("${build_dir}")
+endfunction()
+
+# The controller lease through the broker, where the UI comes from Vellum. It
+# builds a test-only host on the contract composition that also holds a
+# sequencer channel and a prepared transport, then runs the default tree's
+# broker daemon test (PULP_CONTROL_DAEMON_TEST) against it and against the mode's
+# Standalone control host: each write is refused without the lease, a parameter
+# gesture, a sequencer edit and a transport loop write are accepted with it,
+# and the edit is refused again after release. Skipped, and said so, when the
+# default tree did not build that test.
+function(_vellum_in_tree_control_lease build_dir)
+    if(NOT APPLE)
+        return()
+    endif()
+    if(NOT PULP_CONTROL_DAEMON_TEST OR NOT EXISTS "${PULP_CONTROL_DAEMON_TEST}")
+        message(STATUS "real: the controller lease is not driven in the mode; "
+            "no broker daemon test was passed in (PULP_CONTROL_DAEMON_TEST)")
+        return()
+    endif()
+    file(STRINGS "${build_dir}/CMakeCache.txt" _scan_line
+        REGEX "^PULP_pulp-control-contract-sequencer-host_CONTROL_SHIPPING_SCAN_TARGET:")
+    string(REGEX REPLACE "^[^=]*=" "" _scan_target "${_scan_line}")
+    if(NOT _scan_target)
+        message(FATAL_ERROR "real: the contract sequencer host has no shipping scan in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}" --target "${_scan_target}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the contract sequencer host did not build in the mode:\n${_out}${_err}")
+    endif()
+    set(_sequencer_host "${build_dir}/inspect/pulp-control-contract-sequencer-host")
+    execute_process(COMMAND otool -L "${_sequencer_host}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _loads ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: otool could not read the contract sequencer host:\n${_err}")
+    endif()
+    _vellum_in_tree_load_commands("${_loads}" _loads)
+    _expect("${_loads}" "libSystem" "the contract sequencer host's load commands (control: libSystem)")
+    _reject("${_loads}" "vellum" "a Vellum runtime library among the contract sequencer host's load commands")
+    # A tree with tests off leaves the Standalone control host unsigned and
+    # group-readable; the broker launches only an owner-private, signed host,
+    # so both hosts run from private copies signed the way the installed one is.
+    set(_private "${build_dir}/contract-lease-host")
+    file(REMOVE_RECURSE "${_private}")
+    file(MAKE_DIRECTORY "${_private}")
+    file(CHMOD "${_private}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    foreach(_host pulp-control-standalone-host pulp-control-contract-sequencer-host)
+        foreach(_file "${_host}" "${_host}.inspector-capabilities.json")
+            file(COPY_FILE "${build_dir}/inspect/${_file}" "${_private}/${_file}")
+        endforeach()
+        execute_process(COMMAND codesign --force --sign - --options library "${_private}/${_host}"
+            RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: could not sign the private ${_host} copy:\n${_err}")
+        endif()
+        file(CHMOD "${_private}/${_host}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+        file(CHMOD "${_private}/${_host}.inspector-capabilities.json"
+            PERMISSIONS OWNER_READ OWNER_WRITE)
+    endforeach()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+            "PULP_CONTROL_CONTRACT_HOST=${_private}/pulp-control-standalone-host"
+            "PULP_CONTROL_CONTRACT_SEQUENCER_HOST=${_private}/pulp-control-contract-sequencer-host"
+            "${PULP_CONTROL_DAEMON_TEST}" "[contract-composition],[contract-sequencer]"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    string(REGEX MATCH "All tests passed \\(([0-9]+) assertions in 2 test cases\\)" _passed "${_out}")
+    if(NOT _rc EQUAL 0 OR NOT _passed)
+        message(FATAL_ERROR "real: the controller lease did not hold through the broker in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    message(STATUS "real: the broker grants the controller lease to the mode's hosts; "
+        "a gesture, a sequencer edit and a transport loop write are refused without it and accepted with it")
 endfunction()
 
 # The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:

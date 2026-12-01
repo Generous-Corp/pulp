@@ -560,45 +560,6 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
     add_custom_target(pulp-test-control-installed-author-full-parity-e2e
         DEPENDS pulp-test-control-broker-daemon)
 
-    # Where the Standalone control runtime holds the contract composition, a
-    # host on it with a sequencer channel and a prepared transport proves the
-    # leased sequencer edit and transport loop write through the broker.
-    if(_pulp_installed_control_composition STREQUAL "contract")
-        add_executable(pulp-control-contract-sequencer-host
-            fixtures/control_contract_sequencer_host.cpp)
-        target_link_libraries(pulp-control-contract-sequencer-host PRIVATE
-            pulp::inspect-standalone-runtime pulp::standalone-contract
-            pulp::playback pulp::timebase)
-        target_link_options(pulp-control-contract-sequencer-host PRIVATE
-            "LINKER:-dead_strip_dylibs")
-        _pulp_cache_control_declarations(pulp-control-contract-sequencer-host
-            developer-local
-            "dev.pulp.instance/read@1;dev.pulp.state/read@1;dev.pulp.session/control@1;dev.pulp.diagnostics/read@1;dev.pulp.sequencer/state.read@1;dev.pulp.sequencer/state.edit@1;dev.pulp.sequencer/transport.loop.read@1;dev.pulp.sequencer/transport.loop.write@1"
-            FALSE)
-        _pulp_configure_control_shipping(pulp-control-contract-sequencer-host
-            "dev.pulp.control-contract-sequencer-host"
-            "Pulp Control Contract Sequencer Host")
-        _pulp_attach_control_shipping(pulp-control-contract-sequencer-host
-            pulp-control-contract-sequencer-host Standalone)
-        add_custom_command(TARGET pulp-control-contract-sequencer-host POST_BUILD
-            COMMAND "${_pulp_daemon_test_codesign}" --force --sign - --options library
-                    "$<TARGET_FILE:pulp-control-contract-sequencer-host>"
-            COMMAND /bin/chmod 0700 "$<TARGET_FILE:pulp-control-contract-sequencer-host>"
-            COMMAND /bin/chmod 0600
-                    "$<TARGET_FILE:pulp-control-contract-sequencer-host>.inspector-capabilities.json"
-            COMMENT "Ad-hoc signing contract sequencer control host"
-            VERBATIM)
-        add_dependencies(pulp-test-control-broker-daemon
-            pulp-control-contract-sequencer-host)
-        add_test(NAME control-contract-composition-sequencer-e2e
-            COMMAND pulp-test-control-broker-daemon "[contract-sequencer]")
-        set_tests_properties(control-contract-composition-sequencer-e2e PROPERTIES
-            ENVIRONMENT
-                "PULP_CONTROL_CONTRACT_SEQUENCER_HOST=$<TARGET_FILE:pulp-control-contract-sequencer-host>"
-            LABELS "inspect;control;daemon;contract-composition"
-            TIMEOUT 300)
-    endif()
-
 endif()
 
 pulp_add_test_suite(pulp-test-control-grants GROUP pulp-test-group-control-core
