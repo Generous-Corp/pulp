@@ -193,6 +193,9 @@ endif()
 if(TARGET pulp-inspect-authoring)
     list(APPEND PULP_SDK_TARGETS pulp-inspect-authoring)
 endif()
+if(TARGET pulp-inspect-installed-host-runtime)
+    list(APPEND PULP_SDK_TARGETS pulp-inspect-installed-host-runtime)
+endif()
 
 # The native surface (integrations/pulp-native) for an editor that brings its
 # own renderer: MetalSurface, FramePump and input translation on macOS, GlSurface
@@ -603,6 +606,8 @@ elseif(TARGET pulp-inspect-protocol)
     endif()
     if(TARGET pulp-inspect-runtime)
         install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/capture_source.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_development_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_ui_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_standalone_ui_adapter.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_main_thread_executor.hpp"
@@ -644,6 +649,15 @@ elseif(TARGET pulp-inspect-protocol)
         install(FILES
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/value_channel_telemetry_broker.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_telemetry_tap.hpp"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
+    endif()
+    # The Motion executor header declares only the factory's config types; a
+    # host composed without Motion includes it and links no Motion code.
+    if(TARGET pulp-inspect-installed-host-runtime)
+        install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_observability_bundle.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_installed_host.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_motion_executor.hpp"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
     endif()
 endif()
