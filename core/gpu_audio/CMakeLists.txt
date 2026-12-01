@@ -26,6 +26,8 @@ file(GLOB _pulp_gpu_audio_public_headers CONFIGURE_DEPENDS
 target_sources(pulp-gpu-audio
     PRIVATE
         src/gpu_audio_transport.cpp
+        # The force seam and adapter-facts cache; Dawn-free, built everywhere.
+        src/gpu_audio_availability.cpp
         src/gpu_convolution_reverb.cpp
         src/gpu_wavenet.cpp
         src/gpu_spectral_mask.cpp
@@ -139,6 +141,7 @@ if(TARGET pulp::gpu-device)
     # worker (which compiles the same TU through tools/cmake/PulpGpuWasm.cmake,
     # not through this target).
     target_sources(pulp-gpu-audio PRIVATE
+        src/detail/gpu_compute_acquisition.cpp
         src/gpu_convolver.cpp src/gpu_convolver_fallback.cpp src/gpu_multi_convolver.cpp
         src/gpu_stft.cpp
         src/gpu_spectral_freeze.cpp src/gpu_spectral_morph.cpp

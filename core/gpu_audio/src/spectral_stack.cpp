@@ -1,5 +1,7 @@
 #include <pulp/gpu_audio/spectral_stack.hpp>
 
+#include "detail/gpu_compute_acquisition.hpp"
+
 #include <pulp/gpu_audio/spectral_jitter.hpp>
 
 #include <algorithm>
@@ -178,12 +180,10 @@ bool GpuSpectralStack::prepare(uint32_t fft_size, uint32_t hop,
     hop_ = hop;
     num_layers_ = num_layers;
 
-    if (shared_device) {
-        gpu_ = shared_device;
-    } else {
-        owned_ = render::GpuCompute::create();
-        if (owned_ && owned_->initialize_standalone()) gpu_ = owned_.get();
-        else { owned_.reset(); gpu_ = nullptr; }
+    {
+        auto acquired = detail::acquire_compute(shared_device);
+        owned_ = std::move(acquired.owned);
+        gpu_ = acquired.device;
     }
     if (!gpu_) return true;  // prepared, but unavailable() — caller falls back
 

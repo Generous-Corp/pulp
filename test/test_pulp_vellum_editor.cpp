@@ -14,6 +14,8 @@
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log_sink.hpp>
+#include <pulp/runtime/trace.hpp>
+#include <pulp/runtime/trace_session.hpp>
 #include <pulp/state/store.hpp>
 
 #include <vellum/graphics/dawn_bootstrap.hpp>
@@ -42,8 +44,12 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -1903,6 +1909,52 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     f.editor->idle();
     CHECK(f.host->resume_presentation_calls == 0);
     CHECK(f.host->presentation_allowed());
+}
+
+TEST_CASE("A Vellum editor's attach emits the editor first-frame slices",
+          "[pulp-vellum][editor][trace]") {
+    using pulp::runtime::Tracing;
+    if (!pulp::runtime::kTracingEnabled)
+        SKIP("tracing is compiled out of this build");
+
+    const auto out = std::filesystem::temp_directory_path() / "pulp-vellum-first-frame.pftrace";
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    const auto read_trace = [&out] {
+        std::ifstream in(out, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+
+    SECTION("attach opens the first-frame slice, then its settle slice") {
+        REQUIRE(Tracing::start(/*categories=*/{}, out.string(), /*ring_kb=*/4096));
+        {
+            PresentationFixture<DeferredNativeView> f;
+            REQUIRE(f.attach());
+        }
+        REQUIRE(Tracing::stop().ok);
+        const auto bytes = read_trace();
+        // Names are interned at first use, so the outer slice's name precedes
+        // the nested settle slice's; the shorter name is a prefix of the longer.
+        const auto first = bytes.find("editor_first_frame");
+        const auto settle = bytes.find("editor_first_frame_settle");
+        REQUIRE(first != std::string::npos);
+        REQUIRE(settle != std::string::npos);
+        CHECK(first < settle);
+    }
+
+    SECTION("a trace that never attaches an editor carries neither slice") {
+        REQUIRE(Tracing::start(/*categories=*/{}, out.string(), /*ring_kb=*/4096));
+        {
+            PresentationFixture<DeferredNativeView> f;
+            {
+                PULP_TRACE_SCOPE_NAMED("render", "control_slice");
+            }
+        }
+        REQUIRE(Tracing::stop().ok);
+        const auto bytes = read_trace();
+        CHECK(bytes.find("control_slice") != std::string::npos);
+        CHECK(bytes.find("editor_first_frame") == std::string::npos);
+    }
 }
 
 // ── A VST3 host opening a Vellum editor ─────────────────────────────────────

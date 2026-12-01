@@ -5,6 +5,8 @@
   "inputs": [
    ".github/workflows/release-cli.yml",
    "tools/cmake/PulpConfig.cmake.in",
+   "tools/cmake/PulpUtils.cmake",
+   "tools/deps/vellum_release.py",
    "tools/scripts/bundle_vellum_sdk.py",
    "tools/scripts/check_vellum_sdk_staging.py",
    "tools/scripts/release_product_matrix.json",

@@ -939,6 +939,25 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     options.headless = config_.headless;
     options.screenshot_path = config_.screenshot_path;
     options.screenshot_frame_delay = config_.screenshot_frame_delay;
+#if PULP_ENABLE_AUDIO_PROBES
+    // A headless run that asks for a live readout (probe or scope JSON, a
+    // capture WAV) writes it from the window's loop at the capture frame, the
+    // same moment the view standalone writes it, with or without a frame.
+    if (config_.headless &&
+        (!config_.audio_probe_json_path.empty() || !config_.audio_scope_json_path.empty() ||
+         !config_.audio_capture_wav_path.empty() || !config_.audio_capture_rolling_path.empty())) {
+        options.on_headless_dump = [this] {
+            detail::write_audio_probe_json_file(config_.audio_probe_json_path, output_probe_);
+            detail::write_audio_scope_json_file(config_.audio_scope_json_path, output_probe_,
+                                                config_);
+            detail::write_audio_capture_wav_file(config_.audio_capture_wav_path, output_probe_,
+                                                 config_);
+            detail::write_audio_capture_rolling_wav_file(
+                config_.audio_capture_rolling_path, rolling_capture_, config_,
+                rolling_capture_channels_.load(std::memory_order_relaxed));
+        };
+    }
+#endif
     options.key_frame_delay = config_.test_key_frame_delay;
     options.screen_visible_width = config_.test_screen_visible_width;
     options.screen_visible_height = config_.test_screen_visible_height;
