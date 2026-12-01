@@ -235,6 +235,18 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         errors = checker.bundled_tree_errors(prefix, lock, archive)
         self.assertTrue(any("vellum_cli.py is missing" in e for e in errors), errors)
 
+    def test_release_refuses_a_record_that_narrows_the_compared_tree(self) -> None:
+        # A record naming "sdk/" must not let a tampered CLI beside sdk/ ship.
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        base = prefix / "share/pulp/vellum-sdk/0.2.2"
+        record_path = base / "pulp-vellum-provenance.json"
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["bundled"] = "sdk/"
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+        (base / "vellum_cli.py").write_text("tampered\n", encoding="utf-8")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("names the bundled tree 'sdk/'" in e for e in errors), errors)
+
     def test_release_passes_the_pinned_archive_to_the_gate(self) -> None:
         self.assertIn('check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \\\n'
                       '              --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"', WORKFLOW)

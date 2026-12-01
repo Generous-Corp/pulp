@@ -25,7 +25,7 @@ import re
 import stat
 import sys
 import tempfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bundle_vellum_sdk  # noqa: E402
@@ -115,29 +115,26 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
         return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
     root = prefix / "share/pulp/vellum-sdk" / tag.removeprefix("v")
     record_path = root / "pulp-vellum-provenance.json"
-    # The record names the part of the archive the install carries: "." (all of
-    # it, the current layout) or "sdk/" (an install from before the CLI and its
-    # tooling were bundled).
+    # The gate compares the WHOLE archive root. The install's own record is not
+    # trusted to narrow that: a record naming a subtree (for example "sdk/")
+    # would let a modified CLI or tool beside it ship unchecked.
     try:
         bundled = json.loads(record_path.read_text(encoding="utf-8")).get("bundled", ".")
     except (OSError, json.JSONDecodeError):
         bundled = "."
-    parts = PurePosixPath(str(bundled)).parts
-    if any(part in ("..", "/") for part in parts):
-        return [f"{record_path.name} names an unusable bundled tree {bundled!r}"]
-    installed = root.joinpath(*parts)
+    if bundled != ".":
+        return [f"{record_path.name} names the bundled tree {bundled!r}; every Vellum-mode "
+                f"SDK bundles the whole archive (\".\"), which the gate compares in full"]
+    installed = root
     if not installed.is_dir():
         return [f"the bundled Vellum tree {installed} is missing"]
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-gate-") as raw:
         bundle_vellum_sdk._safe_extract(archive, Path(raw))
-        expected_root = Path(raw).joinpath(*parts)
-        if not expected_root.is_dir():
-            return [f"pulp.lock's {tag} archive has no {bundled} tree"]
-        expected = _tree(expected_root)
+        expected = _tree(Path(raw))
     present = _tree(installed)
     present.pop("pulp-vellum-provenance.json", None)
     errors = []
-    label = f"share/pulp/vellum-sdk/{root.name}" + (f"/{PurePosixPath(*parts)}" if parts else "")
+    label = f"share/pulp/vellum-sdk/{root.name}"
     for relative in sorted(expected.keys() - present.keys()):
         errors.append(f"{label}/{relative} is missing from the bundled Vellum")
     for relative in sorted(present.keys() - expected.keys()):
