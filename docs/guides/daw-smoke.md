@@ -113,6 +113,46 @@ waits for a scanned entry.
 
 See [`tools/testing/daw-smoke/README.md`](../../tools/testing/daw-smoke/README.md).
 
+## Performance capture: before/after numbers with an A/A floor
+
+`tools/testing/daw-smoke/reaper_perf_capture.py` reuses the same isolated REAPER
+session to measure plug-in startup and editor cost instead of asserting a
+behavior. Each build under test is a pair: a `PULP_TRACING=ON` bundle for the
+Perfetto slices and the shipping bundle of the same SDK ref for CPU, memory and
+size. A pair whose SDK refs differ is refused.
+
+```bash
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --build trace=build-trace/CLAP/PulpGain.clap,ship=build/CLAP/PulpGain.clap \
+  --runs 10 --out aa.json                      # A/A control: the noise floor
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap \
+  --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --out cmp.json
+```
+
+Output is JSON with schema `pulp.reaper-perf-capture.v1`:
+
+| Field | Holds |
+|---|---|
+| `config` | runs, editor, idle window, launch cap, slice groups, scenario definitions |
+| `host` | platform, CPU count, `uptime` load before/after, `timing_trust` (no hostname) |
+| `builds.<label>.bundles` | name, `~`-redacted path, size, SDK ref, Perfetto symbol count |
+| `builds.<label>.runs[]` | one per launch: `scenarios.cold/warm` (wall timings, OS CPU, RSS after load and after editor open), `process.idle`, and for the traced bundle `trace.scenarios.{session,cold,warm}.slices`, `trace.frames`, `trace.expectations` |
+| `builds.<label>.observer_effect` | the same metric, shipping vs traced bundle |
+| `builds.<label>.net_of_empty_reaper` | idle CPU and RSS minus a REAPER with no plug-in |
+| `comparison.metrics.<name>` | medians, delta, `noise_floor`, `aa_pairs`, `decides`, `flagged`, direction |
+| `quality` | frame and repaint counts, event-driven count determinism, `ok` |
+| `verdict` | `within_noise`, `changed`, `regression`, `quality_changed`, `fail`, `inconclusive` |
+
+Rules it enforces: wall timings are labelled noisy and never decide; a metric
+with fewer than three A/A pairs is not compared; an expected slice that is
+missing fails the run; editor metrics are INCONCLUSIVE, never zero, when the
+display is locked. Every launch is muted with the transport stopped, capped at
+60 s plus the idle window (at most 90 s), and torn down in a `finally`.
+`--bench-sections-dir` also writes `pulp-bench-sections/1` files that
+`tools/scripts/bench_diff.py` renders as a before/after table. The full rules
+are in the `daw-smoke` skill.
+
 ## Guarantees (so it's safe to run anywhere)
 
 - **No pollution.** VST3/CLAP scan from a temp path via a fresh REAPER portable dir —

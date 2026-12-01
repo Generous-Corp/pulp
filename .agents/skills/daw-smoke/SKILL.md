@@ -190,6 +190,67 @@ REAPER session untouched.
   and how they VERIFY the captured log. Add a mode by writing seed/trigger/verify
   around `ReaperSession`, not by duplicating the launch plumbing.
 
+## Performance capture (`reaper_perf_capture.py`)
+
+A separate CLI over the same `ReaperSession`: before/after numbers for plug-in
+startup and editor cost in REAPER, with a built-in A/A noise floor. It is the
+shared harness for any "did this change make the plug-in cheaper or dearer?"
+question (the runtime-environment guard, the Pulp-UI vs Vellum-UI editor A/B).
+Extend it with `--slice-groups`/`--add-slice`/`--expect`; do not fork it.
+
+```bash
+# A/A control: one build run as both sides, interleaved. Prints the noise floor.
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --build trace=build-trace/CLAP/PulpGain.clap,ship=build/CLAP/PulpGain.clap \
+  --runs 10 --out aa.json
+# Compare: a delta flags only above the A/A floor.
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap \
+  --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --runs 10 --out cmp.json
+```
+
+What to know before trusting a number:
+- **Two bundles per build.** Tracing is compiled out of a shipping build, so the
+  `PULP_TRACING=ON` bundle (`pulp build --trace`, or the `trace` SDK profile)
+  gives slice counts and totals, and the shipping OFF bundle of the SAME SDK ref
+  gives idle CPU, RSS and size. The pair is refused when the two
+  `pulp-build-info.json` SDK refs differ or a tree was dirty; a bare path is
+  classified by its Perfetto symbol count. The ON-vs-OFF difference is reported
+  as `observer_effect`.
+- **The scenario.** cold = first instance in a fresh REAPER process and
+  profile; warm = a second instance inserted while the first stays alive (so the
+  trace session is not restarted: removing the last instance detaches tracing
+  and writes the file early). Then an idle window (default 30 s) measured from
+  the OS with `proc_pid_rusage`, then the trace auto-flushes
+  (`PULP_TRACE_SECONDS`, set only on the scripted launch, never the pre-warm).
+  Each round also launches REAPER with no plug-in; `net_of_empty_reaper`
+  subtracts it. REAPER alone costs on the order of 150 ms of CPU per second
+  with its audio device open, which swamps a plug-in's own idle cost in the raw
+  number.
+- **Wall vs CPU.** Slice times are wall clock: a macOS in-process trace carries
+  no thread CPU time, so there is no per-slice CPU. Process CPU is from the OS.
+  `*_wall_ms` (REAPER's own timing of the insert and show calls) is reported,
+  labelled noisy, and never decides.
+- **The floor.** Noise floor per metric = the largest absolute A/A delta over at
+  least 3 pairs (A/A mode pairs round i of A with A'; compare mode pairs
+  consecutive rounds of the same build). Fewer pairs means not compared, never
+  flagged. Rounds alternate which build goes first.
+- **Quality before speed.** An expected slice that is absent is a FAIL (an
+  instrumentation gap, not a speedup); defaults expect the format's lifecycle
+  spans in both scenarios, `--no-default-expect` drops them (Vellum-UI editors
+  emit a different set). Event-driven slice counts must repeat exactly across
+  rounds; timer-driven counts (frames, paints, GPU submits) only need to stay
+  inside the floor, and a frame or repaint count that moved fails `quality.ok`.
+- **Editor needs an unlocked display.** With the console locked, editor-group
+  slices, frame metrics and the idle window (when `--editor`) are INCONCLUSIVE,
+  never zero.
+- **A shared host proves counts, not timings.** When the 1-minute load is above
+  a quarter of the cores, `host.timing_trust` is `low` and a note says so. Take
+  timing floors from a quiet host.
+- AU is refused: it cannot be scanned from a temp path and this tool never
+  installs. Exit codes: 0 within noise, 1 fail/regression/quality change,
+  2 SKIP, 3 INCONCLUSIVE.
+
 ## When to reach for it
 - A headless / standalone / `render_to_png` capture PASSES but you're not sure it
   works in a host. It usually doesn't tell the whole story — see the gotcha below.

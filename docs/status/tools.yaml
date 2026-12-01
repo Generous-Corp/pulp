@@ -54,6 +54,17 @@ tools:
   availability: always
   skill: view-bridge
   caveat: Records observations, never a verdict — the paired comparison and its negative controls live in Vellum tools/parity/host_lane.py. Read-back uses CGWindowListCreateImage on the probe's own off-screen window; a frame with read=false is a blind instrument, not an empty editor. Animated editors do not reproduce pixel for pixel across runs.
+- name: reaper-perf-capture
+  path: tools/testing/daw-smoke/reaper_perf_capture.py
+  category: editor-open
+  use_when: You need before/after numbers for plug-in startup or editor cost in a real host (instantiate, editor open, first frame, idle CPU, RSS, bundle size), with an A/A noise floor so only a real move is flagged.
+  invocation: python3 tools/testing/daw-smoke/reaper_perf_capture.py --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --runs 10 --out cmp.json
+  inputs: Per build, a PULP_TRACING=ON bundle (pulp build --trace) and the shipping OFF bundle of the same SDK ref (.clap or .vst3; a pair with differing SDK refs is refused), REAPER, and trace_processor (pulp trace fetch). --build alone runs the A/A control.
+  outputs: JSON (schema pulp.reaper-perf-capture.v1) with per-slice count and wall totals split cold/warm, frame metrics from trace_frame_cost.py, OS CPU/RSS per scenario step and over an idle window, an empty-REAPER baseline, the ON-vs-OFF observer effect, a quality block, the A/A noise floor per metric and a verdict; plus a short summary on stderr.
+  caveat: Measures only what the named slices cover; an uninstrumented cost shows up only in the OS CPU and RSS numbers. Slice times are wall clock (a macOS plug-in trace has no thread CPU time) and wall timings on a shared host are noise, reported but never deciding. No param-to-pixel latency. Editor metrics are INCONCLUSIVE, never zero, when the display is locked. A floor from 3 pairs is weak; take timing floors from a quiet host. No AU.
+  availability: always
+  skill: daw-smoke
+  docs: guides/daw-smoke.md
 - name: audio-quality-lab
   path: tools/audio/quality-lab
   category: audio
