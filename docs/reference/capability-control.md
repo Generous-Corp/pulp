@@ -50,6 +50,12 @@ useful even when a live Product A adapter is not yet appropriate.
 | Inspect a backup or receive one SysEx message | Use the SDK inspector example to check, compare, or extract frames from a dump, or capture one frame from a selected input on macOS or Linux. Use `pulp::smf::extract_sysex` when the source is a Standard MIDI File and you need track and tick provenance. [SysEx inspector](https://github.com/Generous-Corp/pulp/blob/main/examples/sysex-dump-inspector/README.md) · [Timeline SDK](../guides/timeline-sdk.md) |
 | Capture an armed take and replay it | Use `TriggeredTake` to select the range and publish the finished recording to a sample slot. The virtual hardware example exercises graph routing and stereo capture and replay without a device. [Recording and publication](../guides/g11-recording-publication.md) · [Virtual graph example](../guides/hardware-graph-virtual-pilot.md) |
 
+The Pulp SDK also publishes discoverable authoring bindings for within-block
+Humanize, note velocity curves, held-pitch mapping, and periodic MIDI CC.
+Use the SDK kernel inside a processor or graph node and expose its live
+parameters through the owning processor's schema. The audio harness can
+assert output bytes and timing. [MIDI SDK kernels](../guides/midi-fx.md#reusable-midi-kernels)
+
 For external MIDI clock, link `Pulp::midi` and keep one
 `pulp::midi::MidiClockChaser` per observed stream. Feed timestamped MIDI 1
 events or UMP System messages using the same time base in seconds. After

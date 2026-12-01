@@ -197,6 +197,12 @@ int main() {
         pulp::midi::Arpeggiator<> probe_value_0{}; (void)probe_value_0.valid();
     }
     {
+        // midi.cc-lfo
+        auto volatile binding_12 = &pulp::midi::append_cc_lfo;
+        (void)binding_12;
+        { pulp::midi::MidiBuffer out; out.reserve(1); out.set_realtime_capacity_limit(true); (void)pulp::midi::append_cc_lfo(out, pulp::midi::CcLfoSpec{}, pulp::midi::CcLfoBlock{{0}, 64, 0, 0}); }
+    }
+    {
         // midi.channel-routing
         static_assert(sizeof(pulp::midi::ChannelRouter) > 0);
         pulp::midi::ChannelRouter probe_value_0{}; (void)probe_value_0.valid();
@@ -212,6 +218,11 @@ int main() {
         pulp::midi::ControllerMapper<> probe_value_0{}; (void)probe_value_0.reset();
     }
     {
+        // midi.held-pitch-map
+        static_assert(sizeof(pulp::midi::HeldPitchTranspose<>) > 0);
+        { pulp::midi::MidiBuffer in, out; out.reserve(1); out.set_realtime_capacity_limit(true); pulp::midi::HeldPitchTranspose<> probe_value_0{}; (void)probe_value_0.process_mapped(in, out, [](const pulp::midi::MidiEvent& e) -> std::optional<std::uint8_t> { return e.note(); }); }
+    }
+    {
         // midi.held-pitch-transpose
         static_assert(sizeof(pulp::midi::HeldPitchTranspose<>) > 0);
         pulp::midi::HeldPitchTranspose<> probe_value_0{}; (void)probe_value_0.reset();
@@ -219,10 +230,16 @@ int main() {
     {
         // midi.humanize
         static_assert(sizeof(pulp::midi::Humanize<>) > 0);
-        auto volatile binding_17 = static_cast<bool (pulp::midi::Humanize<>::*)(pulp::midi::HumanizeSpec) noexcept>(&pulp::midi::Humanize<>::update_spec_for_future_attacks);
-        (void)binding_17;
+        auto volatile binding_19 = static_cast<bool (pulp::midi::Humanize<>::*)(pulp::midi::HumanizeSpec) noexcept>(&pulp::midi::Humanize<>::update_spec_for_future_attacks);
+        (void)binding_19;
         pulp::midi::Humanize<> probe_value_0{}; (void)probe_value_0.valid();
         (void)(pulp::midi::Humanize<>{}).update_spec_for_future_attacks(pulp::midi::HumanizeSpec{512, 8, 42, 256});
+    }
+    {
+        // midi.humanize-within-block
+        auto volatile binding_20 = &pulp::midi::humanize_within_block;
+        (void)binding_20;
+        { pulp::midi::MidiBuffer in, out; std::uint64_t sequence = 0; out.reserve(1); out.set_realtime_capacity_limit(true); (void)pulp::midi::humanize_within_block(in, out, pulp::midi::WithinBlockHumanizeSpec{}, 64, sequence); }
     }
     {
         // midi.keyboard-split
@@ -241,8 +258,8 @@ int main() {
     }
     {
         // midi.midi1-parameter-write
-        auto volatile binding_21 = &pulp::midi::MidiParameterWrite::encode;
-        (void)binding_21;
+        auto volatile binding_24 = &pulp::midi::MidiParameterWrite::encode;
+        (void)binding_24;
         (void)pulp::midi::MidiParameterWrite::encode(pulp::midi::MidiParameterWriteRequest{});
     }
     {
@@ -276,6 +293,12 @@ int main() {
         pulp::midi::NoteRepeat<> probe_value_0{}; (void)probe_value_0.valid();
     }
     {
+        // midi.note-velocity-map
+        auto volatile binding_31 = &pulp::midi::map_note_velocity;
+        (void)binding_31;
+        (void)pulp::midi::map_note_velocity(64, pulp::midi::NoteVelocityMapping{pulp::midi::NoteVelocityMode::Curve, 0.5f});
+    }
+    {
         // midi.scale-aware-mpe-pitch
         static_assert(sizeof(pulp::midi::ScaleAwareMpePitch) > 0);
         pulp::midi::ScaleAwareMpePitch probe_value_0{}; (void)probe_value_0.reset();
@@ -287,29 +310,29 @@ int main() {
     }
     {
         // midi.sysex-dump-inspection
-        auto volatile binding_30 = static_cast<pulp::runtime::Result<pulp::midi::SysexDumpView, pulp::midi::SysexDumpFailure> (*)(std::span<const std::uint8_t>, pulp::midi::SysexDumpLimits)>(&pulp::midi::SysexDumpView::parse);
-        (void)binding_30;
+        auto volatile binding_34 = static_cast<pulp::runtime::Result<pulp::midi::SysexDumpView, pulp::midi::SysexDumpFailure> (*)(std::span<const std::uint8_t>, pulp::midi::SysexDumpLimits)>(&pulp::midi::SysexDumpView::parse);
+        (void)binding_34;
         (void)pulp::midi::SysexDumpView::parse(std::span<const std::uint8_t>{});
     }
     {
         // music.chord-recognition
-        auto volatile binding_31 = static_cast<std::optional<pulp::music::ChordRecognitionList> (*)(pulp::music::PitchClassSet, std::optional<pulp::music::PitchClass>) noexcept>(&pulp::music::recognize_chord);
-        (void)binding_31;
-        auto volatile binding_32 = static_cast<std::optional<pulp::music::ChordRecognitionList> (*)(std::span<const int>) noexcept>(&pulp::music::recognize_chord);
-        (void)binding_32;
+        auto volatile binding_35 = static_cast<std::optional<pulp::music::ChordRecognitionList> (*)(pulp::music::PitchClassSet, std::optional<pulp::music::PitchClass>) noexcept>(&pulp::music::recognize_chord);
+        (void)binding_35;
+        auto volatile binding_36 = static_cast<std::optional<pulp::music::ChordRecognitionList> (*)(std::span<const int>) noexcept>(&pulp::music::recognize_chord);
+        (void)binding_36;
         (void)pulp::music::recognize_chord(*pulp::music::PitchClassSet::from_mask(0x091u), pulp::music::PitchClass::c);
         (void)pulp::music::recognize_chord([]() { static constexpr int pitches[]{60, 64, 67}; return std::span<const int>{pitches}; }());
     }
     {
         // music.chord-spelling
-        auto volatile binding_33 = &pulp::music::spell_pitch_class;
-        (void)binding_33;
-        auto volatile binding_34 = &pulp::music::spelling_name;
-        (void)binding_34;
-        auto volatile binding_35 = static_cast<std::optional<pulp::music::SpelledChord> (*)(pulp::music::PitchClass, const pulp::music::ChordFormula&, pulp::music::AccidentalPolicy) noexcept>(&pulp::music::spell_chord);
-        (void)binding_35;
-        auto volatile binding_36 = static_cast<std::optional<pulp::music::SpelledChord> (*)(const pulp::music::Chord&, pulp::music::AccidentalPolicy) noexcept>(&pulp::music::spell_chord);
-        (void)binding_36;
+        auto volatile binding_37 = &pulp::music::spell_pitch_class;
+        (void)binding_37;
+        auto volatile binding_38 = &pulp::music::spelling_name;
+        (void)binding_38;
+        auto volatile binding_39 = static_cast<std::optional<pulp::music::SpelledChord> (*)(pulp::music::PitchClass, const pulp::music::ChordFormula&, pulp::music::AccidentalPolicy) noexcept>(&pulp::music::spell_chord);
+        (void)binding_39;
+        auto volatile binding_40 = static_cast<std::optional<pulp::music::SpelledChord> (*)(const pulp::music::Chord&, pulp::music::AccidentalPolicy) noexcept>(&pulp::music::spell_chord);
+        (void)binding_40;
         (void)pulp::music::spell_pitch_class(pulp::music::PitchClass::c_sharp, pulp::music::AccidentalPolicy::prefer_flats);
         (void)pulp::music::spelling_name(pulp::music::SpelledPitchClass{});
         (void)pulp::music::spell_chord(pulp::music::PitchClass::c, *pulp::music::ChordFormula::for_quality(pulp::music::ChordQuality::major), pulp::music::AccidentalPolicy::prefer_sharps);
@@ -317,10 +340,10 @@ int main() {
     }
     {
         // music.chord-voicing
-        auto volatile binding_37 = &pulp::music::voice_chord;
-        (void)binding_37;
-        auto volatile binding_38 = &pulp::music::minimum_motion_voice_leading;
-        (void)binding_38;
+        auto volatile binding_41 = &pulp::music::voice_chord;
+        (void)binding_41;
+        auto volatile binding_42 = &pulp::music::minimum_motion_voice_leading;
+        (void)binding_42;
         (void)pulp::music::voice_chord(60, *pulp::music::ChordFormula::for_quality(pulp::music::ChordQuality::major), pulp::music::VoicingConstraints{});
         (void)pulp::music::minimum_motion_voice_leading([]() { static constexpr int pitches[]{60, 64, 67}; return std::span<const int>{pitches}; }(), pulp::music::PitchClass::f, *pulp::music::ChordFormula::for_quality(pulp::music::ChordQuality::major), pulp::music::MidiRange{});
     }
@@ -341,16 +364,16 @@ int main() {
         static_assert(sizeof(pulp::music::DensitySelection) > 0);
         static_assert(sizeof(pulp::music::RegionalFillSelection) > 0);
         static_assert(sizeof(pulp::music::PatternMorphSelection) > 0);
-        auto volatile binding_50 = &pulp::music::make_pattern_event_id;
-        (void)binding_50;
-        auto volatile binding_51 = &pulp::music::pattern_set<64>;
-        (void)binding_51;
-        auto volatile binding_52 = &pulp::music::select_pattern_density<64>;
-        (void)binding_52;
-        auto volatile binding_53 = &pulp::music::apply_regional_fill<64>;
-        (void)binding_53;
-        auto volatile binding_54 = &pulp::music::morph_patterns<64>;
+        auto volatile binding_54 = &pulp::music::make_pattern_event_id;
         (void)binding_54;
+        auto volatile binding_55 = &pulp::music::pattern_set<64>;
+        (void)binding_55;
+        auto volatile binding_56 = &pulp::music::select_pattern_density<64>;
+        (void)binding_56;
+        auto volatile binding_57 = &pulp::music::apply_regional_fill<64>;
+        (void)binding_57;
+        auto volatile binding_58 = &pulp::music::morph_patterns<64>;
+        (void)binding_58;
         pulp::music::PatternEventId probe_value_0{1}; (void)probe_value_0;
         pulp::music::PatternEventRole probe_value_1{pulp::music::PatternEventRole::anchor}; (void)probe_value_1;
         pulp::music::PatternEvent probe_value_2{1, pulp::timebase::TickPosition{0}, 1000, pulp::music::PatternEventRole::anchor}; (void)probe_value_2;
@@ -369,15 +392,15 @@ int main() {
     }
     {
         // music.pattern-generation
-        auto volatile binding_55 = &pulp::music::euclidean_pattern<64>;
-        (void)binding_55;
-        auto volatile binding_56 = &pulp::music::materialize_pattern<64>;
-        (void)binding_56;
-        static_assert(sizeof(pulp::music::PatternWalker<>) > 0);
-        auto volatile binding_58 = &pulp::music::cellular_evolve<64>;
-        (void)binding_58;
-        auto volatile binding_59 = &pulp::music::looping_shift_register<64>;
+        auto volatile binding_59 = &pulp::music::euclidean_pattern<64>;
         (void)binding_59;
+        auto volatile binding_60 = &pulp::music::materialize_pattern<64>;
+        (void)binding_60;
+        static_assert(sizeof(pulp::music::PatternWalker<>) > 0);
+        auto volatile binding_62 = &pulp::music::cellular_evolve<64>;
+        (void)binding_62;
+        auto volatile binding_63 = &pulp::music::looping_shift_register<64>;
+        (void)binding_63;
         (void)pulp::music::euclidean_pattern<64>(8u, 3u, 0);
         (void)pulp::music::materialize_pattern<64>(pulp::music::EuclideanPatternRecipe{});
         pulp::music::PatternWalker<> probe_value_2{}; (void)probe_value_2.reset();
@@ -386,15 +409,15 @@ int main() {
     }
     {
         // music.rhythm-relationship
-        auto volatile binding_60 = &pulp::music::derive_rhythm_relationship<64>;
-        (void)binding_60;
+        auto volatile binding_64 = &pulp::music::derive_rhythm_relationship<64>;
+        (void)binding_64;
         (void)pulp::music::derive_rhythm_relationship<64>(pulp::music::BinaryPattern<>{}, pulp::music::RhythmRelationshipConfig{});
     }
     {
         // sequence.controller-playback
         static_assert(sizeof(pulp::playback::ControllerProgramEvent) > 0);
-        auto volatile binding_62 = &pulp::playback::controller_program_event_less;
-        (void)binding_62;
+        auto volatile binding_66 = &pulp::playback::controller_program_event_less;
+        (void)binding_66;
         pulp::playback::ControllerProgramEvent probe_value_0{}; (void)probe_value_0;
         (void)pulp::playback::controller_program_event_less(pulp::playback::ControllerProgramEvent{}, pulp::playback::ControllerProgramEvent{});
     }
@@ -473,10 +496,10 @@ int main() {
         // signal.drum-tom-voice
         static_assert(sizeof(pulp::signal::drum::TomVoice) > 0);
         static_assert(sizeof(pulp::signal::drum::TomVoice::LadderMathProfile) > 0);
-        auto volatile binding_81 = static_cast<bool (pulp::signal::drum::TomVoice::*)(pulp::signal::drum::TomVoice::LadderMathProfile) noexcept>(&pulp::signal::drum::TomVoice::set_ladder_math_profile);
-        (void)binding_81;
-        auto volatile binding_82 = static_cast<pulp::signal::drum::TomVoice::LadderMathProfile (pulp::signal::drum::TomVoice::*)() const noexcept>(&pulp::signal::drum::TomVoice::ladder_math_profile);
-        (void)binding_82;
+        auto volatile binding_85 = static_cast<bool (pulp::signal::drum::TomVoice::*)(pulp::signal::drum::TomVoice::LadderMathProfile) noexcept>(&pulp::signal::drum::TomVoice::set_ladder_math_profile);
+        (void)binding_85;
+        auto volatile binding_86 = static_cast<pulp::signal::drum::TomVoice::LadderMathProfile (pulp::signal::drum::TomVoice::*)() const noexcept>(&pulp::signal::drum::TomVoice::ladder_math_profile);
+        (void)binding_86;
         pulp::signal::drum::TomVoice probe_value_0{}; (void)probe_value_0.reset();
         pulp::signal::drum::TomVoice::LadderMathProfile probe_value_1{pulp::signal::drum::TomVoice::LadderMathProfile::reference}; (void)probe_value_1;
         (void)(pulp::signal::drum::TomVoice{}).set_ladder_math_profile(pulp::signal::drum::TomVoice::LadderMathProfile::realtime_efficient);
@@ -516,14 +539,14 @@ int main() {
     }
     {
         // signal.fir-design
-        auto volatile binding_90 = static_cast<pulp::signal::FirLeastSquaresResult (*)(std::span<const pulp::signal::FirDesignPoint>, const pulp::signal::FirLeastSquaresOptions&)>(&pulp::signal::design_fir_least_squares);
-        (void)binding_90;
+        auto volatile binding_94 = static_cast<pulp::signal::FirLeastSquaresResult (*)(std::span<const pulp::signal::FirDesignPoint>, const pulp::signal::FirLeastSquaresOptions&)>(&pulp::signal::design_fir_least_squares);
+        (void)binding_94;
         (void)pulp::signal::design_fir_least_squares(std::span<const pulp::signal::FirDesignPoint>{}, pulp::signal::FirLeastSquaresOptions{});
     }
     {
         // signal.fir-equiripple-design
-        auto volatile binding_91 = static_cast<pulp::signal::FirEquirippleResult (*)(std::span<const pulp::signal::FirEquirippleBand>, const pulp::signal::FirEquirippleOptions&)>(&pulp::signal::design_fir_equiripple);
-        (void)binding_91;
+        auto volatile binding_95 = static_cast<pulp::signal::FirEquirippleResult (*)(std::span<const pulp::signal::FirEquirippleBand>, const pulp::signal::FirEquirippleOptions&)>(&pulp::signal::design_fir_equiripple);
+        (void)binding_95;
         (void)pulp::signal::design_fir_equiripple(std::span<const pulp::signal::FirEquirippleBand>{}, pulp::signal::FirEquirippleOptions{});
     }
     {
@@ -565,8 +588,8 @@ int main() {
     }
     {
         // signal.minimum-phase-fir
-        auto volatile binding_100 = static_cast<pulp::signal::MinimumPhaseFirResult (*)(std::span<const double>, const pulp::signal::MinimumPhaseFirOptions&)>(&pulp::signal::reconstruct_minimum_phase_fir);
-        (void)binding_100;
+        auto volatile binding_104 = static_cast<pulp::signal::MinimumPhaseFirResult (*)(std::span<const double>, const pulp::signal::MinimumPhaseFirOptions&)>(&pulp::signal::reconstruct_minimum_phase_fir);
+        (void)binding_104;
         (void)pulp::signal::reconstruct_minimum_phase_fir(std::span<const double>{}, pulp::signal::MinimumPhaseFirOptions{});
     }
     {
@@ -626,10 +649,10 @@ int main() {
     {
         // signal.routing-primitives
         static_assert(sizeof(pulp::signal::AudioMatrixMixerT<float>) > 0);
-        auto volatile binding_117 = static_cast<bool (*)(const float*, const float*, float*, float*, std::size_t) noexcept>(&pulp::signal::mid_side_encode_block<float>);
-        (void)binding_117;
-        auto volatile binding_118 = static_cast<bool (*)(float, std::span<float>) noexcept>(&pulp::signal::nway_constant_power_gains<float>);
-        (void)binding_118;
+        auto volatile binding_121 = static_cast<bool (*)(const float*, const float*, float*, float*, std::size_t) noexcept>(&pulp::signal::mid_side_encode_block<float>);
+        (void)binding_121;
+        auto volatile binding_122 = static_cast<bool (*)(float, std::span<float>) noexcept>(&pulp::signal::nway_constant_power_gains<float>);
+        (void)binding_122;
         static_assert(sizeof(pulp::signal::PathLatencyAlignerT<float>) > 0);
         static_assert(sizeof(pulp::signal::ClickFreePathSwitcherT<float>) > 0);
         pulp::signal::AudioMatrixMixerT<float> probe_value_0{}; (void)probe_value_0.reset();
@@ -650,42 +673,42 @@ int main() {
         static_assert(sizeof(pulp::host::SampleKernelDescriptor) > 0);
         static_assert(sizeof(pulp::host::SignalGraph) > 0);
         static_assert(sizeof(pulp::host::SampleRegionParameterContract) > 0);
-        auto volatile binding_131 = static_cast<bool (*)(pulp::host::SignalGraph&)>(&pulp::host::register_builtin_sample_region_types);
-        (void)binding_131;
-        auto volatile binding_132 = static_cast<bool (*)(pulp::host::SignalGraph::PreparedTopologyEdit&)>(&pulp::host::register_builtin_sample_region_types);
-        (void)binding_132;
-        auto volatile binding_133 = &pulp::host::SignalGraph::begin_prepared_topology_edit;
-        (void)binding_133;
-        auto volatile binding_134 = &pulp::host::SignalGraph::PreparedTopologyEdit::declare_sample_region;
-        (void)binding_134;
-        auto volatile binding_135 = &pulp::host::SignalGraph::PreparedTopologyEdit::remove_sample_region;
+        auto volatile binding_135 = static_cast<bool (*)(pulp::host::SignalGraph&)>(&pulp::host::register_builtin_sample_region_types);
         (void)binding_135;
-        auto volatile binding_136 = &pulp::host::SignalGraph::PreparedTopologyEdit::add_sample_region_member;
+        auto volatile binding_136 = static_cast<bool (*)(pulp::host::SignalGraph::PreparedTopologyEdit&)>(&pulp::host::register_builtin_sample_region_types);
         (void)binding_136;
-        auto volatile binding_137 = &pulp::host::SignalGraph::PreparedTopologyEdit::remove_sample_region_member;
+        auto volatile binding_137 = &pulp::host::SignalGraph::begin_prepared_topology_edit;
         (void)binding_137;
-        auto volatile binding_138 = &pulp::host::SignalGraph::PreparedTopologyEdit::set_sample_kernel_config;
+        auto volatile binding_138 = &pulp::host::SignalGraph::PreparedTopologyEdit::declare_sample_region;
         (void)binding_138;
-        auto volatile binding_139 = &pulp::host::SignalGraph::PreparedTopologyEdit::connect_in_sample_region;
+        auto volatile binding_139 = &pulp::host::SignalGraph::PreparedTopologyEdit::remove_sample_region;
         (void)binding_139;
-        auto volatile binding_140 = &pulp::host::SignalGraph::PreparedTopologyEdit::prove_sample_region;
+        auto volatile binding_140 = &pulp::host::SignalGraph::PreparedTopologyEdit::add_sample_region_member;
         (void)binding_140;
-        auto volatile binding_141 = &pulp::host::SignalGraph::PreparedTopologyEdit::sample_region;
+        auto volatile binding_141 = &pulp::host::SignalGraph::PreparedTopologyEdit::remove_sample_region_member;
         (void)binding_141;
-        auto volatile binding_142 = &pulp::host::SignalGraph::PreparedTopologyEdit::sample_regions;
+        auto volatile binding_142 = &pulp::host::SignalGraph::PreparedTopologyEdit::set_sample_kernel_config;
         (void)binding_142;
-        auto volatile binding_143 = &pulp::host::SignalGraph::PreparedTopologyEdit::sample_region_parameter_contract;
+        auto volatile binding_143 = &pulp::host::SignalGraph::PreparedTopologyEdit::connect_in_sample_region;
         (void)binding_143;
-        auto volatile binding_144 = &pulp::host::SignalGraph::PreparedTopologyEdit::prepare;
+        auto volatile binding_144 = &pulp::host::SignalGraph::PreparedTopologyEdit::prove_sample_region;
         (void)binding_144;
-        auto volatile binding_145 = &pulp::host::SignalGraph::PreparedTopologyEdit::commit;
+        auto volatile binding_145 = &pulp::host::SignalGraph::PreparedTopologyEdit::sample_region;
         (void)binding_145;
-        auto volatile binding_146 = &pulp::host::SignalGraph::prove_sample_region;
+        auto volatile binding_146 = &pulp::host::SignalGraph::PreparedTopologyEdit::sample_regions;
         (void)binding_146;
-        auto volatile binding_147 = &pulp::host::SignalGraph::sample_region;
+        auto volatile binding_147 = &pulp::host::SignalGraph::PreparedTopologyEdit::sample_region_parameter_contract;
         (void)binding_147;
-        auto volatile binding_148 = &pulp::host::SignalGraph::sample_regions;
+        auto volatile binding_148 = &pulp::host::SignalGraph::PreparedTopologyEdit::prepare;
         (void)binding_148;
+        auto volatile binding_149 = &pulp::host::SignalGraph::PreparedTopologyEdit::commit;
+        (void)binding_149;
+        auto volatile binding_150 = &pulp::host::SignalGraph::prove_sample_region;
+        (void)binding_150;
+        auto volatile binding_151 = &pulp::host::SignalGraph::sample_region;
+        (void)binding_151;
+        auto volatile binding_152 = &pulp::host::SignalGraph::sample_regions;
+        (void)binding_152;
         static_assert(sizeof(pulp::host::SampleRegionCandidate) > 0);
         static_assert(sizeof(pulp::host::SampleRegionGraphProof) > 0);
         static_assert(sizeof(pulp::host::SampleRegionParserShape) > 0);
@@ -694,28 +717,28 @@ int main() {
         static_assert(sizeof(pulp::host::SampleRegionConnection) > 0);
         static_assert(sizeof(pulp::host::SampleRegionResourceStats) > 0);
         static_assert(sizeof(pulp::host::SampleRegionKernelRegistryView) > 0);
-        auto volatile binding_157 = &pulp::host::is_sample_region_v1_descriptor;
-        (void)binding_157;
-        auto volatile binding_158 = &pulp::host::sample_region_config_matches;
-        (void)binding_158;
-        auto volatile binding_159 = &pulp::host::prove_sample_region;
-        (void)binding_159;
-        auto volatile binding_160 = &pulp::host::prove_sample_regions;
-        (void)binding_160;
-        auto volatile binding_161 = &pulp::host::prove_sample_region_parser_shape;
+        auto volatile binding_161 = &pulp::host::is_sample_region_v1_descriptor;
         (void)binding_161;
-        auto volatile binding_162 = &pulp::host::SampleRegionParameterContract::from_regions;
+        auto volatile binding_162 = &pulp::host::sample_region_config_matches;
         (void)binding_162;
-        auto volatile binding_163 = &pulp::host::SampleRegionParameterContract::freeze;
+        auto volatile binding_163 = &pulp::host::prove_sample_region;
         (void)binding_163;
-        auto volatile binding_164 = &pulp::host::SampleRegionParameterContract::bind;
+        auto volatile binding_164 = &pulp::host::prove_sample_regions;
         (void)binding_164;
-        auto volatile binding_165 = &pulp::host::SignalGraph::PreparedTopologyEdit::bind_sample_region_parameters;
+        auto volatile binding_165 = &pulp::host::prove_sample_region_parser_shape;
         (void)binding_165;
-        auto volatile binding_166 = static_cast<pulp::host::NodeId (pulp::host::SignalGraph::PreparedTopologyEdit::*)(std::string_view, int, const std::string&)>(&pulp::host::SignalGraph::PreparedTopologyEdit::add_custom_node);
+        auto volatile binding_166 = &pulp::host::SampleRegionParameterContract::from_regions;
         (void)binding_166;
-        auto volatile binding_167 = static_cast<bool (pulp::host::SignalGraph::PreparedTopologyEdit::*)(pulp::host::NodeId, pulp::host::PortIndex, pulp::host::NodeId, pulp::host::PortIndex)>(&pulp::host::SignalGraph::PreparedTopologyEdit::connect);
+        auto volatile binding_167 = &pulp::host::SampleRegionParameterContract::freeze;
         (void)binding_167;
+        auto volatile binding_168 = &pulp::host::SampleRegionParameterContract::bind;
+        (void)binding_168;
+        auto volatile binding_169 = &pulp::host::SignalGraph::PreparedTopologyEdit::bind_sample_region_parameters;
+        (void)binding_169;
+        auto volatile binding_170 = static_cast<pulp::host::NodeId (pulp::host::SignalGraph::PreparedTopologyEdit::*)(std::string_view, int, const std::string&)>(&pulp::host::SignalGraph::PreparedTopologyEdit::add_custom_node);
+        (void)binding_170;
+        auto volatile binding_171 = static_cast<bool (pulp::host::SignalGraph::PreparedTopologyEdit::*)(pulp::host::NodeId, pulp::host::PortIndex, pulp::host::NodeId, pulp::host::PortIndex)>(&pulp::host::SignalGraph::PreparedTopologyEdit::connect);
+        (void)binding_171;
         pulp::host::SampleRegionDefinition probe_value_0{}; (void)probe_value_0;
         pulp::host::SampleRegionDescriptor probe_value_1{}; (void)probe_value_1;
         pulp::host::SampleRegionResult probe_value_2{}; (void)probe_value_2;
@@ -796,12 +819,12 @@ int main() {
         static_assert(sizeof(pulp::signal::SpectralBandLayoutT<float>) > 0);
         static_assert(sizeof(pulp::signal::SpectralMaskTableT<float>) > 0);
         static_assert(sizeof(pulp::signal::SpectralBandResolutionT<float>) > 0);
-        auto volatile binding_177 = static_cast<bool (*)(const pulp::signal::SpectralBandLayoutT<float>&, int, float, pulp::signal::SpectralBandResolutionT<float>&) noexcept>(&pulp::signal::analyze_spectral_band_resolution<float>);
-        (void)binding_177;
-        auto volatile binding_178 = static_cast<bool (*)(const pulp::signal::SpectralBandLayoutT<float>&, int, float, pulp::signal::SpectralMaskTableT<float>&) noexcept>(&pulp::signal::build_spectral_mask<float>);
-        (void)binding_178;
-        auto volatile binding_179 = static_cast<bool (*)(std::complex<float>* const*, int, int, const pulp::signal::SpectralMaskTableT<float>&) noexcept>(&pulp::signal::apply_spectral_mask<float>);
-        (void)binding_179;
+        auto volatile binding_181 = static_cast<bool (*)(const pulp::signal::SpectralBandLayoutT<float>&, int, float, pulp::signal::SpectralBandResolutionT<float>&) noexcept>(&pulp::signal::analyze_spectral_band_resolution<float>);
+        (void)binding_181;
+        auto volatile binding_182 = static_cast<bool (*)(const pulp::signal::SpectralBandLayoutT<float>&, int, float, pulp::signal::SpectralMaskTableT<float>&) noexcept>(&pulp::signal::build_spectral_mask<float>);
+        (void)binding_182;
+        auto volatile binding_183 = static_cast<bool (*)(std::complex<float>* const*, int, int, const pulp::signal::SpectralMaskTableT<float>&) noexcept>(&pulp::signal::apply_spectral_mask<float>);
+        (void)binding_183;
         pulp::signal::SpectralBandLayoutT<float> probe_value_0{}; (void)probe_value_0;
         pulp::signal::SpectralMaskTableT<float> probe_value_1{}; (void)probe_value_1;
         pulp::signal::SpectralBandResolutionT<float> probe_value_2{}; (void)probe_value_2;
@@ -930,56 +953,56 @@ int main() {
     {
         // timebase.beat-division
         static_assert(sizeof(pulp::timebase::BeatDivision) > 0);
-        auto volatile binding_210 = &pulp::timebase::division_ticks;
-        (void)binding_210;
+        auto volatile binding_214 = &pulp::timebase::division_ticks;
+        (void)binding_214;
         pulp::timebase::BeatDivision probe_value_0{pulp::timebase::BeatDivision::Quarter}; (void)probe_value_0;
         (void)pulp::timebase::division_ticks(pulp::timebase::BeatDivision::Quarter);
     }
     {
         // timebase.coordinate-random
         static_assert(sizeof(pulp::timebase::RandomCoordinate) > 0);
-        auto volatile binding_212 = &pulp::timebase::coordinate_chance;
-        (void)binding_212;
+        auto volatile binding_216 = &pulp::timebase::coordinate_chance;
+        (void)binding_216;
         pulp::timebase::RandomCoordinate probe_value_0{pulp::timebase::TickPosition{0}, 0, 0, 0}; (void)probe_value_0;
         (void)pulp::timebase::coordinate_chance(0, pulp::timebase::RandomCoordinate{}, 1, 2);
     }
     {
         // timebase.grid-projection
-        auto volatile binding_213 = &pulp::timebase::project_grid;
-        (void)binding_213;
+        auto volatile binding_217 = &pulp::timebase::project_grid;
+        (void)binding_217;
         (void)pulp::timebase::project_grid(pulp::timebase::CompiledTempoMap::compile(pulp::timebase::TempoMap{}, pulp::timebase::RationalRate{48000, 1}).value(), pulp::timebase::CompiledMeterMap::compile(pulp::timebase::MeterMap{}).value(), pulp::timebase::GridProjectionRequest{}, std::span<const pulp::timebase::GridProjectionRange>{}, std::span<pulp::timebase::GridProjectionPoint>{});
     }
     {
         // timebase.groove-kernel
-        auto volatile binding_214 = &pulp::timebase::OrderPreservingGrooveKernel::create;
-        (void)binding_214;
+        auto volatile binding_218 = &pulp::timebase::OrderPreservingGrooveKernel::create;
+        (void)binding_218;
         (void)pulp::timebase::OrderPreservingGrooveKernel::create(pulp::timebase::GrooveKernelInput{});
     }
     {
         // timebase.groove-timing-reach
-        auto volatile binding_215 = &pulp::timebase::groove_timing_reach<pulp::timebase::InlineGrooveProjector>;
-        (void)binding_215;
+        auto volatile binding_219 = &pulp::timebase::groove_timing_reach<pulp::timebase::InlineGrooveProjector>;
+        (void)binding_219;
         (void)pulp::timebase::groove_timing_reach(pulp::timebase::InlineGrooveProjector{});
     }
     {
         // timebase.inline-groove-projector
-        auto volatile binding_216 = &pulp::timebase::InlineGrooveProjector::create;
-        (void)binding_216;
+        auto volatile binding_220 = &pulp::timebase::InlineGrooveProjector::create;
+        (void)binding_220;
         (void)pulp::timebase::InlineGrooveProjector::create(pulp::timebase::InlineGrooveInput{});
     }
     {
         // timebase.ratchet
-        auto volatile binding_217 = &pulp::timebase::project_ratchet_interval<>;
-        (void)binding_217;
+        auto volatile binding_221 = &pulp::timebase::project_ratchet_interval<>;
+        (void)binding_221;
         (void)pulp::timebase::project_ratchet_interval<>(pulp::timebase::TickPosition{0}, pulp::timebase::TickPosition{4}, 2, pulp::timebase::TickPosition{0}, pulp::timebase::TickPosition{4}, std::span<pulp::timebase::TickPosition>{});
     }
     {
         // timebase.swing
         static_assert(sizeof(pulp::timebase::SwingRatio) > 0);
-        auto volatile binding_219 = &pulp::timebase::swing_position;
-        (void)binding_219;
-        auto volatile binding_220 = &pulp::timebase::unswing_position;
-        (void)binding_220;
+        auto volatile binding_223 = &pulp::timebase::swing_position;
+        (void)binding_223;
+        auto volatile binding_224 = &pulp::timebase::unswing_position;
+        (void)binding_224;
         pulp::timebase::SwingRatio probe_value_0{1, 2}; (void)probe_value_0;
         (void)pulp::timebase::swing_position(pulp::timebase::TickPosition{1}, pulp::timebase::TickDuration{2}, pulp::timebase::kStraightSwing);
         (void)pulp::timebase::unswing_position(pulp::timebase::TickPosition{1}, pulp::timebase::TickDuration{2}, pulp::timebase::kStraightSwing);
@@ -987,12 +1010,12 @@ int main() {
     {
         // timebase.tempo-map
         static_assert(sizeof(pulp::timebase::CompiledTempoMap) > 0);
-        auto volatile binding_222 = static_cast<pulp::runtime::Result<pulp::timebase::CompiledTempoMap, pulp::timebase::TempoMapError> (*)(std::span<const pulp::timebase::TempoPoint>, pulp::timebase::RationalRate) noexcept>(&pulp::timebase::CompiledTempoMap::compile);
-        (void)binding_222;
-        auto volatile binding_223 = static_cast<pulp::timebase::SamplePosition (pulp::timebase::CompiledTempoMap::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timebase::CompiledTempoMap::ticks_to_samples);
-        (void)binding_223;
-        auto volatile binding_224 = static_cast<pulp::timebase::SampleToTickResult (pulp::timebase::CompiledTempoMap::*)(pulp::timebase::SamplePosition) const noexcept>(&pulp::timebase::CompiledTempoMap::resolve_sample);
-        (void)binding_224;
+        auto volatile binding_226 = static_cast<pulp::runtime::Result<pulp::timebase::CompiledTempoMap, pulp::timebase::TempoMapError> (*)(std::span<const pulp::timebase::TempoPoint>, pulp::timebase::RationalRate) noexcept>(&pulp::timebase::CompiledTempoMap::compile);
+        (void)binding_226;
+        auto volatile binding_227 = static_cast<pulp::timebase::SamplePosition (pulp::timebase::CompiledTempoMap::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timebase::CompiledTempoMap::ticks_to_samples);
+        (void)binding_227;
+        auto volatile binding_228 = static_cast<pulp::timebase::SampleToTickResult (pulp::timebase::CompiledTempoMap::*)(pulp::timebase::SamplePosition) const noexcept>(&pulp::timebase::CompiledTempoMap::resolve_sample);
+        (void)binding_228;
         pulp::timebase::CompiledTempoMap probe_value_0{pulp::timebase::CompiledTempoMap::compile(pulp::timebase::TempoMap{}, pulp::timebase::RationalRate{48000, 1}).value()}; (void)probe_value_0;
         (void)pulp::timebase::CompiledTempoMap::compile(pulp::timebase::TempoMap{}.points(), pulp::timebase::RationalRate{48000, 1});
         (void)(pulp::timebase::CompiledTempoMap::compile(pulp::timebase::TempoMap{}, pulp::timebase::RationalRate{48000, 1}).value()).ticks_to_samples(pulp::timebase::TickPosition{705600});
@@ -1010,10 +1033,10 @@ int main() {
     }
     {
         // timeline.chord-scale-lane
-        auto volatile binding_227 = static_cast<pulp::runtime::Result<pulp::timeline::ChordScaleLane, pulp::timeline::ModelError> (*)(std::vector<pulp::timeline::ChordScaleEvent>)>(&pulp::timeline::ChordScaleLane::create);
-        (void)binding_227;
-        auto volatile binding_228 = static_cast<const pulp::timeline::ChordScaleEvent* (pulp::timeline::ChordScaleLane::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::ChordScaleLane::at);
-        (void)binding_228;
+        auto volatile binding_231 = static_cast<pulp::runtime::Result<pulp::timeline::ChordScaleLane, pulp::timeline::ModelError> (*)(std::vector<pulp::timeline::ChordScaleEvent>)>(&pulp::timeline::ChordScaleLane::create);
+        (void)binding_231;
+        auto volatile binding_232 = static_cast<const pulp::timeline::ChordScaleEvent* (pulp::timeline::ChordScaleLane::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::ChordScaleLane::at);
+        (void)binding_232;
         (void)pulp::timeline::ChordScaleLane::create(std::vector<pulp::timeline::ChordScaleEvent>{});
         (void)(pulp::timeline::ChordScaleLane::create(std::vector<pulp::timeline::ChordScaleEvent>{}).value()).at(pulp::timebase::TickPosition{0});
     }
@@ -1026,21 +1049,21 @@ int main() {
     }
     {
         // timeline.dynamics-lane
-        auto volatile binding_231 = static_cast<pulp::runtime::Result<pulp::timeline::DynamicsLane, pulp::timeline::ModelError> (*)(std::vector<pulp::timeline::DynamicsEvent>)>(&pulp::timeline::DynamicsLane::create);
-        (void)binding_231;
-        auto volatile binding_232 = static_cast<std::optional<float> (pulp::timeline::DynamicsLane::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::DynamicsLane::value_at);
-        (void)binding_232;
+        auto volatile binding_235 = static_cast<pulp::runtime::Result<pulp::timeline::DynamicsLane, pulp::timeline::ModelError> (*)(std::vector<pulp::timeline::DynamicsEvent>)>(&pulp::timeline::DynamicsLane::create);
+        (void)binding_235;
+        auto volatile binding_236 = static_cast<std::optional<float> (pulp::timeline::DynamicsLane::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::DynamicsLane::value_at);
+        (void)binding_236;
         (void)pulp::timeline::DynamicsLane::create(std::vector<pulp::timeline::DynamicsEvent>{});
         (void)(pulp::timeline::DynamicsLane::create(std::vector<pulp::timeline::DynamicsEvent>{}).value()).value_at(pulp::timebase::TickPosition{0});
     }
     {
         // timeline.groove-template
-        auto volatile binding_233 = static_cast<pulp::runtime::Result<pulp::timeline::GrooveTemplate, pulp::timeline::ModelError> (*)(pulp::timeline::GrooveTemplateInput)>(&pulp::timeline::GrooveTemplate::create);
-        (void)binding_233;
-        auto volatile binding_234 = static_cast<pulp::timebase::TickPosition (pulp::timeline::GrooveTemplate::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::GrooveTemplate::apply_timing);
-        (void)binding_234;
-        auto volatile binding_235 = static_cast<std::int32_t (pulp::timeline::GrooveTemplate::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::GrooveTemplate::velocity_scale_at);
-        (void)binding_235;
+        auto volatile binding_237 = static_cast<pulp::runtime::Result<pulp::timeline::GrooveTemplate, pulp::timeline::ModelError> (*)(pulp::timeline::GrooveTemplateInput)>(&pulp::timeline::GrooveTemplate::create);
+        (void)binding_237;
+        auto volatile binding_238 = static_cast<pulp::timebase::TickPosition (pulp::timeline::GrooveTemplate::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::GrooveTemplate::apply_timing);
+        (void)binding_238;
+        auto volatile binding_239 = static_cast<std::int32_t (pulp::timeline::GrooveTemplate::*)(pulp::timebase::TickPosition) const noexcept>(&pulp::timeline::GrooveTemplate::velocity_scale_at);
+        (void)binding_239;
         (void)pulp::timeline::GrooveTemplate::create(pulp::timeline::GrooveTemplateInput{});
         (void)(pulp::timeline::GrooveTemplate::create(pulp::timeline::GrooveTemplateInput{}).value()).apply_timing(pulp::timebase::TickPosition{0});
         (void)(pulp::timeline::GrooveTemplate::create(pulp::timeline::GrooveTemplateInput{}).value()).velocity_scale_at(pulp::timebase::TickPosition{0});
@@ -1048,12 +1071,12 @@ int main() {
     {
         // timeline.note-modifier
         static_assert(sizeof(pulp::timeline::NoteModifier) > 0);
-        auto volatile binding_237 = static_cast<std::uint64_t (*)(std::uint64_t, pulp::timeline::ItemId) noexcept>(&pulp::timeline::note_modifier_draw_key);
-        (void)binding_237;
-        auto volatile binding_238 = static_cast<bool (*)(const pulp::timeline::NoteModifier&, std::uint64_t, std::uint64_t) noexcept>(&pulp::timeline::note_modifier_sounds);
-        (void)binding_238;
-        auto volatile binding_239 = static_cast<bool (*)(const pulp::timeline::NoteModifier&) noexcept>(&pulp::timeline::note_modifier_well_formed);
-        (void)binding_239;
+        auto volatile binding_241 = static_cast<std::uint64_t (*)(std::uint64_t, pulp::timeline::ItemId) noexcept>(&pulp::timeline::note_modifier_draw_key);
+        (void)binding_241;
+        auto volatile binding_242 = static_cast<bool (*)(const pulp::timeline::NoteModifier&, std::uint64_t, std::uint64_t) noexcept>(&pulp::timeline::note_modifier_sounds);
+        (void)binding_242;
+        auto volatile binding_243 = static_cast<bool (*)(const pulp::timeline::NoteModifier&) noexcept>(&pulp::timeline::note_modifier_well_formed);
+        (void)binding_243;
         pulp::timeline::NoteModifier probe_value_0{}; (void)probe_value_0;
         (void)pulp::timeline::note_modifier_draw_key(0, pulp::timeline::ItemId{1});
         (void)pulp::timeline::note_modifier_sounds(pulp::timeline::NoteModifier{}, 0, 0);

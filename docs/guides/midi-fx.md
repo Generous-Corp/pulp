@@ -98,6 +98,23 @@ Only rows marked macro-exposable in
 structural modes, and reserved controls stay fixed so automation cannot rebuild
 prepared models on the audio callback.
 
+### Reusable MIDI kernels
+
+Pulp's public `pulp::midi::Humanize` kernel schedules forward jitter across blocks.
+Call `pulp::midi::humanize_within_block` for signed jitter constrained to the
+current block and nearby note releases. The same seed and input repeat within
+a fixed block partition in this mode.
+
+Use `pulp::midi::map_note_velocity` for scale, compression, fixed velocity, or
+a power curve. Negative curve amounts lift quieter strikes and positive
+amounts attenuate them. Maximum velocity stays at 127.
+
+Use `HeldPitchTranspose::process_mapped` when a pitch rule can change while
+notes are held. The matching release retains the pitch that actually sounded.
+Use `pulp::midi::append_cc_lfo` to emit controller updates at each block start or
+on an explicit sample grid. The caller provides the LFO phase and phase rate
+from its chosen clock.
+
 ### Strum shape and velocity controls
 
 The public `pulp::midi::StrumSpec` exposes the same bounded strum operation to

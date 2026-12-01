@@ -449,6 +449,13 @@ Release archives take the helper from the build directory, not from `install()`:
 product matrix's `illustrator_import_floor` lacks it. A new file listed under
 `import-design/` in `release_product_matrix.json` needs the same staging.
 
+A tree configured with `PULP_UI_FROM_VELLUM_IN_TREE` skips every `install()` in
+`tools/import-design/CMakeLists.txt`: the importer is on that mode's unbuilt
+list, so its binary, Node runtime and capture scripts are never produced, and an
+install rule for them would stop `cmake --install`. An SDK installed from such a
+tree ships no importer, and `pulp import-design` points at `vellum import`. A new
+install rule in that file belongs inside the same guard.
+
 Every path the helper writes (the SVG and the receipt, explicit or default) goes
 through `_writable_destination`, which refuses a symlink on the path as given.
 Check before `resolve()`, never after: a resolved path is never a symlink, so a

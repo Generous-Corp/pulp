@@ -1796,6 +1796,14 @@ add_test(NAME cmake-vellum-ui-in-tree-graph-editor
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-graph-editor PROPERTIES
     LABELS "cmake;sdk" TIMEOUT 120)
+add_test(NAME cmake-vellum-ui-in-tree-sdk-provenance
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=sdk-provenance
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-sdk-provenance PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 60)
 add_test(NAME cmake-vellum-ui-in-tree-install-rules
     COMMAND ${CMAKE_COMMAND}
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
