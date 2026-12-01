@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
+import hashlib
+import json
+import os
 import re
+import subprocess
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 import sys
 
@@ -77,6 +83,387 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             "share/pulp/vellum-sdk/<version>/sdk has no VellumConfig.cmake package",
             checker.check(prefix),
         )
+
+    # A Vellum-mode SDK (PULP_SDK_UI_FROM_VELLUM ON) is released only with the
+    # verified pinned Vellum.
+    DIGEST = "16ccadc10cb464a573e518de7406571da9b46e5cea731dc1c8f3899dd0d47b0a"
+
+    def make_mode_prefix(self, record: dict | None) -> tuple[Path, Path]:
+        prefix = self.make_prefix()
+        config = prefix / "lib/cmake/Pulp/PulpConfig.cmake"
+        config.write_text('set(PULP_SDK_UI_FROM_VELLUM "ON")\n', encoding="utf-8")
+        if record is not None:
+            path = prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+        lock = Path(self.tmp.name) / "pulp.lock"
+        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": self.DIGEST,
+                                               "sdk_url": "https://example.invalid/v.tar.gz"}}),
+                        encoding="utf-8")
+        return prefix, lock
+
+    def pinned(self, **changes) -> dict:
+        record = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.2",
+                  "source": "pinned-release", "tag": "v0.2.2", "archive_sha256": self.DIGEST,
+                  "bundled": ".", "verified": True}
+        record.update(changes)
+        return record
+
+    def gate(self, prefix: Path, lock: Path) -> list[str]:
+        return checker.provenance_errors(prefix, lock) if checker.ui_from_vellum(prefix) else []
+
+    def test_release_accepts_the_verified_pinned_vellum(self) -> None:
+        self.assertEqual(self.gate(*self.make_mode_prefix(self.pinned())), [])
+
+    def test_release_refuses_a_local_vellum(self) -> None:
+        record = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.2",
+                  "source": "local", "vellum_sdk": "/Users/dev/vellum/sdk", "verified": False,
+                  "reason": "not staged by bundle_vellum_sdk.py"}
+        errors = self.gate(*self.make_mode_prefix(record))
+        self.assertTrue(any("'local'" in e and "not staged" in e for e in errors), errors)
+
+    def test_release_refuses_another_release(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(source="release")))
+        self.assertTrue(any("'release'" in e for e in errors), errors)
+
+    def test_release_refuses_an_unverified_pinned_claim(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(verified=False)))
+        self.assertTrue(any("verified=False" in e for e in errors), errors)
+
+    def test_release_refuses_a_digest_other_than_the_lock(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(archive_sha256="0" * 64)))
+        self.assertTrue(any("not pulp.lock's" in e for e in errors), errors)
+
+    def test_release_refuses_another_tag(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(tag="v0.2.1", version="0.2.2")))
+        self.assertTrue(any("not pulp.lock's v0.2.2" in e for e in errors), errors)
+
+    def test_release_refuses_a_missing_record(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(None))
+        self.assertTrue(any("pulp-vellum-provenance.json is missing" in e for e in errors), errors)
+
+    def test_an_sdk_with_pulps_own_ui_needs_no_record(self) -> None:
+        prefix = self.make_prefix()
+        self.assertFalse(checker.ui_from_vellum(prefix))
+
+    # The gate re-derives the bundled tree from pulp.lock's pinned archive.
+    def make_archived_mode_prefix(self) -> tuple[Path, Path, Path]:
+        prefix, lock = self.make_mode_prefix(None)
+        sdk = prefix / "share/pulp/vellum-sdk/0.2.2/sdk"
+        (sdk / "bin").mkdir()
+        host = sdk / "bin/vellum-app-host"
+        host.write_bytes(b"host")
+        host.chmod(0o755)
+        (sdk / "lib/libvellum.1.dylib").write_bytes(b"dylib")
+        (sdk / "lib/libvellum.1.dylib").chmod(0o644)
+        os.symlink("libvellum.1.dylib", sdk / "lib/libvellum.dylib")
+        (sdk / "lib/cmake/Vellum/VellumConfig.cmake").chmod(0o644)
+        # The Vellum CLI beside sdk/, as a release archive carries it.
+        cli = sdk.parent / "vellum_cli.py"
+        cli.write_text("print('vellum')\n", encoding="utf-8")
+        cli.chmod(0o644)
+        archive = Path(self.tmp.name) / "vellum-sdk.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(sdk, arcname="sdk")
+            tar.add(cli, arcname="vellum_cli.py")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest,
+                                               "sdk_url": "https://example.invalid/v.tar.gz"}}),
+                        encoding="utf-8")
+        record = self.pinned(archive_sha256=digest)
+        (prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json").write_text(
+            json.dumps(record), encoding="utf-8")
+        return prefix, lock, archive
+
+    def test_release_accepts_a_bundle_identical_to_the_pinned_archive(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        self.assertEqual(checker.provenance_errors(prefix, lock), [])
+        self.assertEqual(checker.bundled_tree_errors(prefix, lock, archive), [])
+
+    def test_release_requires_the_pinned_archive(self) -> None:
+        prefix, lock, _ = self.make_archived_mode_prefix()
+        errors = checker.bundled_tree_errors(prefix, lock, None)
+        self.assertTrue(any("--archive is required" in e for e in errors), errors)
+
+    def test_release_refuses_an_archive_other_than_the_lock(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        other = Path(self.tmp.name) / "other.tar.gz"
+        other.write_bytes(archive.read_bytes() + b"\0")
+        errors = checker.bundled_tree_errors(prefix, lock, other)
+        self.assertTrue(any("not pulp.lock's" in e for e in errors), errors)
+
+    def test_release_refuses_changed_content(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/lib/libvellum.1.dylib").write_bytes(b"DYLIB")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("lib/libvellum.1.dylib differs" in e for e in errors), errors)
+
+    def test_release_refuses_a_changed_file_mode(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/bin/vellum-app-host").chmod(0o644)
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("bin/vellum-app-host has mode 0644, not the archive's 0755" in e
+                            for e in errors), errors)
+
+    def test_release_refuses_an_added_file(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/lib/extra.dylib").write_bytes(b"extra")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("lib/extra.dylib is not part of" in e for e in errors), errors)
+
+    def test_release_refuses_a_missing_file(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/bin/vellum-app-host").unlink()
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("bin/vellum-app-host is missing" in e for e in errors), errors)
+
+    def test_release_refuses_a_retargeted_symlink(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        link = prefix / "share/pulp/vellum-sdk/0.2.2/sdk/lib/libvellum.dylib"
+        link.unlink()
+        os.symlink("cmake", link)
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("lib/libvellum.dylib links elsewhere" in e for e in errors), errors)
+
+    def test_release_refuses_a_changed_vellum_cli(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/vellum_cli.py").write_text("tampered\n",
+                                                                       encoding="utf-8")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("0.2.2/vellum_cli.py differs" in e for e in errors), errors)
+
+    def test_release_refuses_a_bundle_without_the_vellum_cli(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/vellum_cli.py").unlink()
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("vellum_cli.py is missing" in e for e in errors), errors)
+
+    def test_release_refuses_a_record_that_narrows_the_compared_tree(self) -> None:
+        # A record naming "sdk/" must not let a tampered CLI beside sdk/ ship.
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        base = prefix / "share/pulp/vellum-sdk/0.2.2"
+        record_path = base / "pulp-vellum-provenance.json"
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["bundled"] = "sdk/"
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+        (base / "vellum_cli.py").write_text("tampered\n", encoding="utf-8")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("names the bundled tree 'sdk/'" in e for e in errors), errors)
+
+    def test_release_passes_the_pinned_archive_and_the_built_mode_to_the_gate(self) -> None:
+        self.assertIn('check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \\\n'
+                      '              --expect-ui-from-vellum "$UI_FROM_VELLUM" \\\n'
+                      '              --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"', WORKFLOW)
+        self.assertIn("s/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt", WORKFLOW)
+
+    # The release build states its UI mode; the artifact must record the same.
+    def run_gate(self, prefix: Path, lock: Path, *extra: str) -> tuple[int, str]:
+        done = subprocess.run(
+            [sys.executable, str(Path(checker.__file__)), str(prefix), "--lock", str(lock), *extra],
+            capture_output=True, text=True, encoding="utf-8", check=False)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_the_gate_requires_the_built_mode(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        code, out = self.run_gate(prefix, lock, "--archive", str(archive))
+        self.assertEqual(code, 1, out)
+        self.assertIn("--expect-ui-from-vellum is required", out)
+        code, out = self.run_gate(prefix, lock, "--archive", str(archive),
+                                  "--expect-ui-from-vellum", "ON")
+        self.assertEqual(code, 0, out)  # control: the same SDK passes once the mode is given
+
+    def test_missing_or_unrecognised_mode_metadata_fails_closed(self) -> None:
+        cases = {
+            "no PulpConfig": None,
+            "no mode line": "# nothing here\n",
+            "unrecognised value": 'set(PULP_SDK_UI_FROM_VELLUM "MAYBE")\n',
+            "two mode lines": 'set(PULP_SDK_UI_FROM_VELLUM "OFF")\nset(PULP_SDK_UI_FROM_VELLUM "ON")\n',
+        }
+        for name, text in cases.items():
+            for expected in ("ON", "OFF"):
+                with self.subTest(name, expected=expected):
+                    self.tearDown(); self.setUp()
+                    prefix, lock, archive = self.make_archived_mode_prefix()
+                    config = prefix / "lib/cmake/Pulp/PulpConfig.cmake"
+                    if text is None:
+                        config.unlink()
+                    else:
+                        config.write_text(text, encoding="utf-8")
+                    code, out = self.run_gate(prefix, lock, "--archive", str(archive),
+                                              "--expect-ui-from-vellum", expected)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("PulpConfig.cmake", out)
+
+    def test_a_mode_other_than_the_build_configured_fails(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        code, out = self.run_gate(prefix, lock, "--archive", str(archive),
+                                  "--expect-ui-from-vellum", "OFF")
+        self.assertEqual(code, 1, out)
+        self.assertIn("but the release build configured OFF", out)
+        # And a standard SDK cannot pass as one built in the Vellum mode.
+        (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
+            'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n', encoding="utf-8")
+        code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "ON")
+        self.assertEqual(code, 1, out)
+        self.assertIn("but the release build configured ON", out)
+
+    def test_a_standard_sdk_built_standard_passes_without_vellum_checks(self) -> None:
+        prefix = self.make_prefix()
+        (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
+            'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n', encoding="utf-8")
+        lock = Path(self.tmp.name) / "pulp.lock"
+        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": self.DIGEST}}),
+                        encoding="utf-8")
+        code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "OFF")
+        self.assertEqual(code, 0, out)
+        code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "perhaps")
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not a CMake boolean", out)
+
+    # The gate does not evaluate CMake: any other assignment of the mode fails.
+    def test_an_assignment_after_the_recorded_mode_fails(self) -> None:
+        overrides = {
+            "unquoted": 'set(PULP_SDK_UI_FROM_VELLUM ON)',
+            "lower-case command": 'SET(PULP_SDK_UI_FROM_VELLUM "ON")',
+            "cache": 'set(PULP_SDK_UI_FROM_VELLUM ON CACHE BOOL "" FORCE)',
+            "same line as a condition": 'if(TRUE) set(PULP_SDK_UI_FROM_VELLUM ON) endif()',
+            "split over lines": 'set(\n  PULP_SDK_UI_FROM_VELLUM ON)',
+            "unset": 'unset(PULP_SDK_UI_FROM_VELLUM)',
+            "option": 'option(PULP_SDK_UI_FROM_VELLUM "" ON)',
+        }
+        for name, line in overrides.items():
+            with self.subTest(name):
+                self.tearDown(); self.setUp()
+                prefix, lock, archive = self.make_archived_mode_prefix()
+                (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
+                    f'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n{line}\n', encoding="utf-8")
+                code, out = self.run_gate(prefix, lock, "--archive", str(archive),
+                                          "--expect-ui-from-vellum", "OFF")
+                self.assertEqual(code, 1, out)
+                self.assertIn("PULP_SDK_UI_FROM_VELLUM", out)
+
+    def test_an_assignment_in_another_installed_cmake_file_fails(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
+            'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n', encoding="utf-8")
+        (prefix / "lib/cmake/Pulp/PulpExtra.cmake").write_text(
+            "set(PULP_SDK_UI_FROM_VELLUM ON)\n", encoding="utf-8")
+        code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "OFF")
+        self.assertEqual(code, 1, out)
+        self.assertIn("lib/cmake/Pulp/PulpExtra.cmake:1 assigns the UI mode", out)
+
+    def test_the_real_config_and_installed_helpers_read_cleanly(self) -> None:
+        # Control for the two tests above: the shipped template and the
+        # installed CMake that reads the mode are not mistaken for assignments.
+        prefix = self.make_prefix()
+        cmake_dir = prefix / "lib/cmake/Pulp"
+        template = (REPO / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
+        for mode in ("ON", "OFF"):
+            with self.subTest(mode):
+                (cmake_dir / "PulpConfig.cmake").write_text(
+                    template.replace("@PULP_SDK_UI_FROM_VELLUM@", mode), encoding="utf-8")
+                for helper in ("tools/cmake/PulpUtils.cmake",
+                               "integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake",
+                               "integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake",
+                               "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake"):
+                    source = REPO / helper
+                    (cmake_dir / source.name).write_text(
+                        source.read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertEqual(checker.recorded_ui_mode(prefix), (mode == "ON", None))
+
+    # The archive is read once; what is hashed is what is extracted.
+    def test_an_archive_swapped_after_its_check_is_not_what_gets_compared(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        tampered_src = Path(self.tmp.name) / "tampered"
+        (tampered_src / "sdk").mkdir(parents=True)
+        (tampered_src / "sdk/evil").write_text("evil\n", encoding="utf-8")
+        tampered = Path(self.tmp.name) / "tampered.tar.gz"
+        with tarfile.open(tampered, "w:gz") as tar:
+            tar.add(tampered_src / "sdk", arcname="sdk")
+        real_extract = checker.bundle_vellum_sdk._safe_extract
+
+        def swap_then_extract(source: Path, destination: Path) -> None:
+            os.replace(tampered, archive)  # the path changes between hash and extract
+            real_extract(source, destination)
+
+        with mock.patch.object(checker.bundle_vellum_sdk, "_safe_extract", swap_then_extract):
+            errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertEqual(errors, [])
+        self.assertFalse(tampered.exists())  # control: the swap happened
+
+    # Real directories down to the one pinned version, and nothing beside it.
+    def test_a_symlinked_version_directory_is_refused(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        base = prefix / "share/pulp/vellum-sdk"
+        os.rename(base / "0.2.2", base / "real")
+        os.symlink("real", base / "0.2.2")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("share/pulp/vellum-sdk/0.2.2 is a symlink" in e for e in errors), errors)
+
+    def test_a_symlinked_parent_directory_is_refused(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        os.rename(prefix / "share/pulp", prefix / "share/elsewhere")
+        os.symlink("elsewhere", prefix / "share/pulp")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("share/pulp is a symlink" in e for e in errors), errors)
+
+    def test_an_extra_version_beside_the_pin_is_refused(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "share/pulp/vellum-sdk/0.2.1/sdk").mkdir(parents=True)
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("share/pulp/vellum-sdk/0.2.1 is not pulp.lock's" in e
+                            for e in errors), errors)
+
+    # Directories are part of the comparison.
+    def make_archive_with_empty_dir(self) -> tuple[Path, Path, Path]:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        base = prefix / "share/pulp/vellum-sdk/0.2.2"
+        (base / "sdk/share/empty").mkdir(parents=True)
+        os.chmod(base / "sdk/share/empty", 0o755)
+        os.chmod(base / "sdk/share", 0o755)
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(base / "sdk", arcname="sdk")
+            tar.add(base / "vellum_cli.py", arcname="vellum_cli.py")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest}}),
+                        encoding="utf-8")
+        record_path = base / "pulp-vellum-provenance.json"
+        record_path.write_text(json.dumps(self.pinned(archive_sha256=digest)), encoding="utf-8")
+        self.assertEqual(checker.bundled_tree_errors(prefix, lock, archive), [])  # control
+        return prefix, lock, archive
+
+    def test_a_missing_empty_directory_is_refused(self) -> None:
+        prefix, lock, archive = self.make_archive_with_empty_dir()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/share/empty").rmdir()
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("sdk/share/empty is missing" in e for e in errors), errors)
+
+    def test_an_added_empty_directory_is_refused(self) -> None:
+        prefix, lock, archive = self.make_archive_with_empty_dir()
+        (prefix / "share/pulp/vellum-sdk/0.2.2/sdk/share/extra").mkdir()
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("sdk/share/extra is not part of" in e for e in errors), errors)
+
+    def test_a_changed_directory_mode_is_refused(self) -> None:
+        prefix, lock, archive = self.make_archive_with_empty_dir()
+        os.chmod(prefix / "share/pulp/vellum-sdk/0.2.2/sdk/share/empty", 0o700)
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("sdk/share/empty has mode 0700, not the archive's 0755" in e
+                            for e in errors), errors)
+
+    def test_an_unreadable_directory_fails_instead_of_reading_as_empty(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root reads any directory")
+        prefix, lock, archive = self.make_archive_with_empty_dir()
+        locked = prefix / "share/pulp/vellum-sdk/0.2.2/sdk/lib"
+        os.chmod(locked, 0)
+        try:
+            errors = checker.bundled_tree_errors(prefix, lock, archive)
+        finally:
+            os.chmod(locked, 0o755)
+        self.assertTrue(any("cannot be read completely" in e for e in errors), errors)
+
+    def test_release_runs_the_gate_with_the_lock(self) -> None:
+        self.assertIn("check_vellum_sdk_staging.py sdk-staging --lock pulp.lock", WORKFLOW)
 
     def test_missing_target_fails(self) -> None:
         prefix = self.make_prefix()

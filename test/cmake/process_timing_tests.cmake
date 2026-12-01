@@ -20,7 +20,7 @@ endif()
 if(PULP_HAS_VST3 AND TARGET pulp-host)
     add_executable(pulp-test-vst3-process-timing
         test_vst3_process_timing.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp)
+        ${PULP_TEST_VST3_VIEW_SOURCE})
     target_link_libraries(pulp-test-vst3-process-timing
         PRIVATE pulp::host pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-process-timing PRIVATE

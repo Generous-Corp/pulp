@@ -23,6 +23,7 @@ struct BakedParamBlockSnapshot {
 };
 
 struct BakedParamMailbox {
+    std::vector<state::ParamID> parameter_ids;
     runtime::TripleBuffer<BakedParamBlockSnapshot> published;
     BakedParamBlockSnapshot writer_scratch;
     std::atomic<std::uint64_t> next_sequence{0};
