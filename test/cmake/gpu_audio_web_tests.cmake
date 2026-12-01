@@ -7,10 +7,18 @@
 # real device even though its reason to exist is a browser worker. With no compute
 # device the cases SKIP (Catch2's SKIP, which reports out loud) — never a bare
 # early return, which Catch2 would record as a pass.
+# It needs only the GPU device layer (gpu_compute.hpp). In the in-tree Vellum UI
+# mode pulp::render is Vellum's 2D renderer, which carries Vellum's own device, so
+# the suite links Pulp's device layer directly there: one device per binary.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_web_gpu_convolver_device pulp::gpu-device)
+else()
+    set(_pulp_web_gpu_convolver_device pulp::render)
+endif()
 if(PULP_ENABLE_GPU AND TARGET pulp::render)
     pulp_add_test_suite(pulp-test-web-gpu-convolver
         SOURCES test_web_gpu_convolver.cpp harness/rt_allocation_probe.cpp
-        LIBRARIES pulp::gpu-audio pulp::render pulp::audio
+        LIBRARIES pulp::gpu-audio ${_pulp_web_gpu_convolver_device} pulp::audio
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})
 endif()
 

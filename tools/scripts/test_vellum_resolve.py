@@ -274,6 +274,36 @@ class VellumResolveTests(ResolveCase):
         self.assertEqual(second.calls, [])
 
     @needs_darwin_arm64
+    def test_a_staging_without_a_manifest_is_staged_again(self) -> None:
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        # What a host staged before the manifest existed.
+        (staged / "pulp-sdk-manifest.txt").unlink()
+        (staged / "sdk" / "stale.txt").write_text("from the old staging\n", encoding="utf-8")
+        again = self.configure("-DPULP_UI=vellum")
+        self.assertConfigured(again)
+        self.assertIn(f"vellum={PINNED}", again.fixture_line())
+        self.assertTrue((staged / "pulp-sdk-manifest.txt").is_file())
+        self.assertFalse((staged / "sdk" / "stale.txt").exists())
+
+    @needs_darwin_arm64
+    def test_a_staging_whose_manifest_names_another_archive_is_staged_again(self) -> None:
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        manifest = staged / "pulp-sdk-manifest.txt"
+        lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+        expected_head = lines[0]
+        lines[0] = "pulp.vellum-sdk-manifest.v2\t" + "0" * 64 + "\n"
+        manifest.write_text("".join(lines), encoding="utf-8")
+        (staged / "sdk" / "stale.txt").write_text("from the other archive\n", encoding="utf-8")
+        again = self.configure("-DPULP_UI=vellum")
+        self.assertConfigured(again)
+        self.assertIn(f"vellum={PINNED}", again.fixture_line())
+        self.assertEqual(manifest.read_text(encoding="utf-8").splitlines(keepends=True)[0],
+                         expected_head)
+        self.assertFalse((staged / "sdk" / "stale.txt").exists())
+
+    @needs_darwin_arm64
     def test_option_alone_requests_vellum(self) -> None:
         result = self.configure("-DPULP_ENABLE_PULP_VELLUM=ON")
         self.assertConfigured(result)

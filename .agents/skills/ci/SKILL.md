@@ -8085,7 +8085,11 @@ lane runs on that change. `cmake-vellum-ui-in-tree-real` runs only in the
 advisory Vellum SDK consumer lane (it needs a Vellum SDK), so that lane's
 `pull_request.paths` include `core/**/CMakeLists.txt` and
 `inspect/CMakeLists.txt`, where its pinned consumers live. Widen the paths when
-the pin list gains a consumer elsewhere. `cmake-create-templates-default` joins
+the pin list gains a consumer elsewhere. The same test also compares the
+mode's full `ctest -N` set with the default build's, so test registration is a
+trigger too: `test/CMakeLists.txt`, `test/cmake/*_tests.cmake`, `test/web-compat/CMakeLists.txt`, `test/fixtures/**`,
+`PulpTestSuite.cmake`, `PulpCatch.cmake` and `PulpTestData.cmake`.
+`cmake-create-templates-default` joins
 the same lane once a Vellum SDK is configured, so its driver and its CLAP host
 probe are trigger paths too.
 

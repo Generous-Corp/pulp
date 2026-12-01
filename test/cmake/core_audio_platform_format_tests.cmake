@@ -294,7 +294,8 @@ if(CMAKE_NM AND NOT MSVC)
     # adapters and the validation harness call PresetManager and StateStore.
     if(TARGET pulp-content)
         foreach(_subject pulp-format-core pulp-format-view pulp-format-clap-core)
-            if(TARGET ${_subject})
+            pulp_test_retired_in_vellum_mode(${_subject}-symbol-closure _pulp_retired)
+            if(TARGET ${_subject} AND NOT _pulp_retired)
                 add_test(
                     NAME ${_subject}-symbol-closure
                     COMMAND ${Python3_EXECUTABLE}
@@ -379,7 +380,7 @@ pulp_add_test_suite(pulp-test-headless GROUP pulp-test-group-cap-format
 if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-standalone-persistence-mac
         SOURCES test_standalone_persistence_mac.mm
-        LIBRARIES pulp::standalone)
+        LIBRARIES ${PULP_TEST_STANDALONE})
 endif()
 pulp_add_test_suite(pulp-test-format-hardening GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
@@ -480,7 +481,7 @@ target_sources(pulp-test-standalone-rt PRIVATE
     $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
     $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>)
 target_link_libraries(pulp-test-standalone-rt PRIVATE
-    pulp::standalone Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    ${PULP_TEST_STANDALONE} Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
 target_compile_definitions(pulp-test-standalone-rt PRIVATE
     $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 catch_discover_tests(pulp-test-standalone-rt)
@@ -564,12 +565,23 @@ if(PULP_HAS_CLAP)
     catch_discover_tests(pulp-test-clap-contract-editor-automation
         TEST_SPEC "[editor-automation]")
 
+    # The editor-automation ABI header compiles and runs as C, with only the
+    # CLAP headers on the include path.
+    add_executable(pulp-test-clap-editor-automation-c-abi clap_editor_automation_c_abi.c)
+    target_include_directories(pulp-test-clap-editor-automation-c-abi PRIVATE
+        ${PULP_ROOT_DIR}/core/format/include)
+    target_link_libraries(pulp-test-clap-editor-automation-c-abi PRIVATE clap)
+    set_target_properties(pulp-test-clap-editor-automation-c-abi PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    add_test(NAME clap-editor-automation-c-abi COMMAND pulp-test-clap-editor-automation-c-abi)
+    set_tests_properties(clap-editor-automation-c-abi PROPERTIES LABELS "format;clap")
+
     add_executable(pulp-test-clap-entry test_clap_entry.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-entry PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-entry PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-entry PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-entry)
 
     add_executable(pulp-test-dspx07-clap-baked-projection
@@ -588,7 +600,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-bundle-entry PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-bundle-entry PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-bundle-entry PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-bundle-entry)
 
     # Host scan without a Processor: a static descriptor answers module init and
@@ -598,7 +610,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-scan-without-processor PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-scan-without-processor PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-scan-without-processor PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-scan-without-processor)
 
     # The single-plugin macro emits clap_entry and needs a separate executable.
@@ -607,7 +619,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-single-scan-without-processor PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-single-scan-without-processor PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-single-scan-without-processor PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-single-scan-without-processor)
 
     # CLAP host-conformance checker, proven against one well-behaved Pulp-built
@@ -695,7 +707,7 @@ if(PULP_HAS_CLAP)
         $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>)
     target_link_libraries(pulp-test-clap-midi-events PRIVATE pulp::format clap Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
-    target_compile_definitions(pulp-test-clap-midi-events PRIVATE PULP_CLAP_GUI=1 $<$<BOOL:${UNIX}>:PULP_CLAP_PROCESS_RT_TRAP_TESTS=1>)
+    target_compile_definitions(pulp-test-clap-midi-events PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS} $<$<BOOL:${UNIX}>:PULP_CLAP_PROCESS_RT_TRAP_TESTS=1>)
     catch_discover_tests(pulp-test-clap-midi-events)
     catch_discover_tests(pulp-test-clap-midi-events
         TEST_SPEC "[lifecycle]"
@@ -711,7 +723,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-host-validation PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-host-validation PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-host-validation PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-host-validation)
 
     # A Processor may reach its StateStore from its destructor, and from a worker
@@ -735,7 +747,7 @@ if(PULP_HAS_CLAP)
     # diff-cover TU attribution single (same rationale as the MIDI test).
     add_executable(pulp-test-clap-latency-quirk test_clap_latency_quirk.cpp)
     target_link_libraries(pulp-test-clap-latency-quirk PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-latency-quirk)
 
     # The CLAP adapter publishes the processor's runtime context (wrapper,
@@ -764,7 +776,7 @@ if(PULP_HAS_VST3)
 
     add_executable(pulp-test-vst3-plugin-state
         test_vst3_plugin_state.cpp harness/rt_allocation_probe.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-plugin-state PRIVATE pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-plugin-state PRIVATE
@@ -783,7 +795,7 @@ if(PULP_HAS_VST3)
     # the plugin-state target above.
     add_executable(pulp-test-vst3-param-display
         test_vst3_param_display.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-param-display PRIVATE pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-param-display PRIVATE
@@ -806,7 +818,7 @@ if(PULP_HAS_VST3)
     # not conflict with Catch2's main.
     add_executable(pulp-test-vst3-bundle-entry
         test_vst3_bundle_entry.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
         ${VST3_SDK_DIR}/public.sdk/source/main/pluginfactory.cpp
         ${VST3_SDK_DIR}/public.sdk/source/main/moduleinit.cpp
         $<$<PLATFORM_ID:Darwin>:${VST3_SDK_DIR}/public.sdk/source/main/macmain.cpp>
@@ -1286,11 +1298,23 @@ include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpConsumerClosure.cmake)
 function(_pulp_assert_format_core_consumers_ui_free)
     # Controls: the walk must follow edges (view-core reaches canvas) and must
     # see the data plane these consumers are supposed to reach.
-    pulp_consumer_link_closure(_control pulp-view-core)
-    if(NOT "pulp-canvas" IN_LIST _control)
+    # In the in-tree Vellum UI mode the UI names are Vellum's imported targets,
+    # so the control walks the Vellum-backed Pulp::view to Vellum's view core
+    # and the forbidden set includes Vellum's targets.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_control_root Pulp::view)
+        set(_control_reached Vellum::MirrorView_core)
+        set(_forbidden "^(pulp-(view|canvas|render|vellum)|Pulp::(view|canvas|render|design-import|vellum)|Vellum::)")
+    else()
+        set(_control_root pulp-view-core)
+        set(_control_reached pulp-canvas)
+        set(_forbidden "^pulp-(view|canvas|render)")
+    endif()
+    pulp_consumer_link_closure(_control ${_control_root})
+    if(NOT "${_control_reached}" IN_LIST _control)
         message(FATAL_ERROR
-            "format-core consumer closure: the walk did not reach pulp-canvas from "
-            "pulp-view-core, so it cannot be trusted to find a UI edge")
+            "format-core consumer closure: the walk did not reach ${_control_reached} from "
+            "${_control_root}, so it cannot be trusted to find a UI edge")
     endif()
     pulp_consumer_link_closure(_closure
         pulp-test-format-core-only-consumer pulp-test-value-channel-visual-port)
@@ -1300,7 +1324,7 @@ function(_pulp_assert_format_core_consumers_ui_free)
             "VisualPort proof is not exercising the data plane: ${_closure}")
     endif()
     foreach(_target IN LISTS _closure)
-        if(_target MATCHES "^pulp-(view|canvas|render)")
+        if(_target MATCHES "${_forbidden}")
             message(FATAL_ERROR
                 "format-core consumer closure reaches ${_target}; the data plane and "
                 "the editor-host contract must link no UI layer: ${_closure}")

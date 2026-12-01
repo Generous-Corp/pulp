@@ -193,6 +193,9 @@ endif()
 if(TARGET pulp-inspect-authoring)
     list(APPEND PULP_SDK_TARGETS pulp-inspect-authoring)
 endif()
+if(TARGET pulp-inspect-installed-host-runtime)
+    list(APPEND PULP_SDK_TARGETS pulp-inspect-installed-host-runtime)
+endif()
 
 # The native surface (integrations/pulp-native) for an editor that brings its
 # own renderer: MetalSurface, FramePump and input translation on macOS, GlSurface
@@ -229,8 +232,11 @@ if(PULP_SDK_UI_FROM_VELLUM AND (NOT TARGET pulp-vellum OR TARGET pulp-view-core)
 endif()
 # Such an SDK carries the Vellum it was compiled against, at the path PulpConfig
 # hints (share/pulp/vellum-sdk/<version>/sdk), so a consumer given only the Pulp
-# prefix resolves the exact Vellum its archives need. The Vellum SDK's own
-# notices travel inside it (share/doc/Vellum).
+# prefix resolves the exact Vellum its archives need. A Vellum staged by
+# bundle_vellum_sdk.py comes with the rest of its release archive (the Vellum
+# CLI and its tooling) beside sdk/, the layout a release has, so the CLI's
+# Vellum forwards find it. The Vellum SDK's own notices travel inside it
+# (share/doc/Vellum).
 # Checked when installing, not when configuring, so a tree built against a
 # Vellum build directory still configures and builds; only its install refuses.
 # The install copies only a root that holds a Vellum SDK and nothing else, then
@@ -253,6 +259,7 @@ if(PULP_SDK_UI_FROM_VELLUM)
     install(DIRECTORY "${_pulp_vellum_sdk_root}/"
         DESTINATION "${_pulp_vellum_installed}/sdk"
         USE_SOURCE_PERMISSIONS)
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallArchive.cmake")
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallRecord.cmake")
     # The headers of the parts that are not ported, which could only fail to
     # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).
@@ -603,6 +610,8 @@ elseif(TARGET pulp-inspect-protocol)
     endif()
     if(TARGET pulp-inspect-runtime)
         install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/capture_source.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_development_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_ui_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_standalone_ui_adapter.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_main_thread_executor.hpp"
@@ -644,6 +653,15 @@ elseif(TARGET pulp-inspect-protocol)
         install(FILES
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/value_channel_telemetry_broker.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_telemetry_tap.hpp"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
+    endif()
+    # The Motion executor header declares only the factory's config types; a
+    # host composed without Motion includes it and links no Motion code.
+    if(TARGET pulp-inspect-installed-host-runtime)
+        install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_observability_bundle.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_installed_host.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_motion_executor.hpp"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
     endif()
 endif()

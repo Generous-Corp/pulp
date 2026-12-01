@@ -23,8 +23,10 @@ if(PULP_ENABLE_GPU)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_gpu_device_closure_tests.cmake")
 
     # The 3D renderer is part of pulp-render, which the in-tree Vellum UI mode
-    # leaves to Vellum.
-    if(PULP_ENABLE_SCENE3D AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    # leaves to Vellum; the mode reports both manifests as retired.
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        pulp-test-renderer3d renderer3d-probe-tests)
+    if(PULP_ENABLE_SCENE3D AND NOT _pulp_retired)
         include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/renderer3d_core_tests.cmake")
         include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/renderer3d_probe_tests.cmake")
     endif()

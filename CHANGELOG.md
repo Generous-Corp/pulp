@@ -9,6 +9,45 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12640"></a>
+## [1.264.0] - 2026-12-01
+
+- release/version bump ([#13200](https://github.com/Generous-Corp/pulp/pull/13200))
+- feature/c4a row10 release vellum gate ([#13181](https://github.com/Generous-Corp/pulp/pull/13181))
+
+<a id="v12630"></a>
+## [1.263.0] - 2026-12-01
+
+- release/version bump ([#13197](https://github.com/Generous-Corp/pulp/pull/13197))
+- feature/vellum piano roll lowering tests ([#12920](https://github.com/Generous-Corp/pulp/pull/12920))
+- fix/control installed host optional motion ([#13186](https://github.com/Generous-Corp/pulp/pull/13186))
+- feature/graph dsp utilities 20261130 ([#13192](https://github.com/Generous-Corp/pulp/pull/13192))
+
+<a id="v12620"></a>
+## [1.262.0] - 2026-12-01
+
+- release/version bump ([#13191](https://github.com/Generous-Corp/pulp/pull/13191))
+- fix/standalone contract editor audio dumps ([#13178](https://github.com/Generous-Corp/pulp/pull/13178))
+- feature/plugin runtime context ([#13171](https://github.com/Generous-Corp/pulp/pull/13171))
+
+<a id="v12610"></a>
+## [1.261.0] - 2026-12-01
+
+- release/version bump ([#13185](https://github.com/Generous-Corp/pulp/pull/13185))
+- fix/mcp gpu doctor no abort ([#13172](https://github.com/Generous-Corp/pulp/pull/13172))
+- feature/c4a gpu compute recipes in mode ([#13170](https://github.com/Generous-Corp/pulp/pull/13170))
+- release/version bump ([#13173](https://github.com/Generous-Corp/pulp/pull/13173))
+- dsp/denormal hardening 20261130 ([#13167](https://github.com/Generous-Corp/pulp/pull/13167))
+- agent/mq stall shadow config ([#13174](https://github.com/Generous-Corp/pulp/pull/13174))
+- fix/mcp shell tools typed errors ([#13168](https://github.com/Generous-Corp/pulp/pull/13168))
+- feature/midi humanize modes 20261130 ([#13165](https://github.com/Generous-Corp/pulp/pull/13165))
+- feature/c4a row9 installed sdk ([#13151](https://github.com/Generous-Corp/pulp/pull/13151))
+- feature/c4a row2b components refusal ([#13161](https://github.com/Generous-Corp/pulp/pull/13161))
+- fix/vellum in tree otool load commands ([#13160](https://github.com/Generous-Corp/pulp/pull/13160))
+- release/version bump ([#13158](https://github.com/Generous-Corp/pulp/pull/13158))
+- deps/renderer attested2 vellum 024 ([#13157](https://github.com/Generous-Corp/pulp/pull/13157))
+- fix/repair claim yields to owner ([#13153](https://github.com/Generous-Corp/pulp/pull/13153))
+
 <a id="v12590"></a>
 ## [1.259.0] - 2026-11-30
 
@@ -14161,6 +14200,10 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.264.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.264.0
+[1.263.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.263.0
+[1.262.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.262.0
+[1.261.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.261.0
 [1.259.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.259.0
 [1.258.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.258.0
 [1.257.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.257.0
