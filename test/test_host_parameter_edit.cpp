@@ -510,13 +510,13 @@ TEST_CASE("a one-shot echo needs the one-shot scope and a recent host write",
     HostWriteEchoGuard guard;
     guard.note_host_write(kGain);
     const auto after_write = HostWriteEchoGuard::now_ns();
-    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write));  // no scope
+    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write)); // no scope
     {
         const ScopedOneShotParameterEdit one_shot(kGain);
         CHECK(guard.is_one_shot_echo_at(kGain, after_write));
-        CHECK_FALSE(guard.is_one_shot_echo_at(kGain + 1, after_write));  // other parameter
-        CHECK_FALSE(guard.is_one_shot_echo_at(
-            kGain, after_write + HostWriteEchoGuard::kWindowNs + 1'000'000));
+        CHECK_FALSE(guard.is_one_shot_echo_at(kGain + 1, after_write)); // other parameter
+        CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write + HostWriteEchoGuard::kWindowNs +
+                                                         1'000'000));
     }
-    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write));  // scope closed
+    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write)); // scope closed
 }

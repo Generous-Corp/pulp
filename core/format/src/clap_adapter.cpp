@@ -316,14 +316,16 @@ bool clap_init(const clap_plugin_t* plugin) {
         [self](state::ParamID id) {
             if (g_clap_host_writing_param || g_clap_process_running ||
                 std::this_thread::get_id() != self->main_thread_id) return;
-            if (self->host_write_echo_guard.is_one_shot_echo(id)) return;
+            if (self->host_write_echo_guard.is_one_shot_echo(id))
+                return;
             queue_outbound_param_event(
                 self, {OutboundParamEventKind::GestureBegin, id, 0.0f});
         },
         [self](state::ParamID id) {
             if (g_clap_host_writing_param || g_clap_process_running ||
                 std::this_thread::get_id() != self->main_thread_id) return;
-            if (self->host_write_echo_guard.is_one_shot_echo(id)) return;
+            if (self->host_write_echo_guard.is_one_shot_echo(id))
+                return;
             queue_outbound_param_event(
                 self, {OutboundParamEventKind::GestureEnd, id, 0.0f});
         });

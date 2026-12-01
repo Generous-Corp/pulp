@@ -38,13 +38,11 @@ bool HostWriteEchoGuard::is_one_shot_echo(state::ParamID id) const noexcept {
     return is_one_shot_echo_at(id, now_ns());
 }
 
-bool HostWriteEchoGuard::is_one_shot_echo_at(state::ParamID id,
-                                             std::int64_t now) const noexcept {
+bool HostWriteEchoGuard::is_one_shot_echo_at(state::ParamID id, std::int64_t now) const noexcept {
     return ScopedOneShotParameterEdit::active_for(id) && written_within_window(id, now);
 }
 
-bool HostWriteEchoGuard::written_within_window(state::ParamID id,
-                                               std::int64_t now) const noexcept {
+bool HostWriteEchoGuard::written_within_window(state::ParamID id, std::int64_t now) const noexcept {
     const std::uint64_t key = static_cast<std::uint64_t>(id) + 1;
     std::size_t index = (key * 0x9E3779B97F4A7C15ull) >> 32;
     for (std::size_t i = 0; i < kProbe; ++i) {
@@ -98,7 +96,8 @@ bool HostParameterEditBridge::would_report() const noexcept {
 
 void HostParameterEditBridge::on_begin(state::ParamID id) {
     if (!would_report()) return;
-    if (echo_guard_.is_one_shot_echo(id)) return;
+    if (echo_guard_.is_one_shot_echo(id))
+        return;
     if (callbacks_.begin) callbacks_.begin(id);
 }
 
@@ -135,7 +134,8 @@ void HostParameterEditBridge::report(state::ParamID id, float plain) {
 
 void HostParameterEditBridge::on_end(state::ParamID id) {
     if (!would_report()) return;
-    if (echo_guard_.is_one_shot_echo(id)) return;
+    if (echo_guard_.is_one_shot_echo(id))
+        return;
     // No local "is this gesture open?" set is needed: StateStore::end_gesture
     // (and release_gesture) only invoke this callback when a gesture was
     // genuinely open, so an unbalanced end never reaches here. The adapter used

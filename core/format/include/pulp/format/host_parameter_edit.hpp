@@ -105,21 +105,23 @@ inline bool in_non_editor_parameter_write() noexcept {
 /// Only a write made while no gesture is open on @p id may be marked: inside a
 /// gesture someone else holds, the write is that gesture's value.
 class ScopedOneShotParameterEdit {
-public:
+  public:
     explicit ScopedOneShotParameterEdit(state::ParamID id) noexcept
         : previous_(std::exchange(current(), static_cast<std::uint64_t>(id) + 1)) {}
     ScopedOneShotParameterEdit(const ScopedOneShotParameterEdit&) = delete;
     ScopedOneShotParameterEdit& operator=(const ScopedOneShotParameterEdit&) = delete;
-    ~ScopedOneShotParameterEdit() noexcept { current() = previous_; }
+    ~ScopedOneShotParameterEdit() noexcept {
+        current() = previous_;
+    }
 
     /// True on this thread inside a one-shot edit of @p id.
     static bool active_for(state::ParamID id) noexcept {
         return current() == static_cast<std::uint64_t>(id) + 1;
     }
 
-private:
+  private:
     static std::uint64_t& current() noexcept {
-        thread_local std::uint64_t key = 0;  // id + 1; 0 means none
+        thread_local std::uint64_t key = 0; // id + 1; 0 means none
         return key;
     }
     std::uint64_t previous_;
