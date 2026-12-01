@@ -117,6 +117,29 @@ inline void materialize_manifest_image_uris(
             }
         }
     }
+    if (node.audio_widget == AudioWidgetType::fader) {
+        for (const char* key : {"fader_body_asset_path", "fader_indicator_asset_path"}) {
+            if (node.attributes.contains(key))
+                continue;
+            const auto id = node.attributes.find(std::string(key) + "AssetId");
+            if (id == node.attributes.end())
+                continue;
+            if (const auto* asset = manifest.resolve(id->second)) {
+                const auto uri = asset_uri(*asset);
+                if (!uri.empty())
+                    node.attributes[key] = uri;
+                const bool indicator = std::string(key).find("indicator") != std::string::npos;
+                const char* w_key =
+                    indicator ? "fader_indicator_natural_w" : "fader_body_natural_w";
+                const char* h_key =
+                    indicator ? "fader_indicator_natural_h" : "fader_body_natural_h";
+                if (!node.attributes.contains(w_key) && asset->width)
+                    node.attributes[w_key] = std::to_string(*asset->width);
+                if (!node.attributes.contains(h_key) && asset->height)
+                    node.attributes[h_key] = std::to_string(*asset->height);
+            }
+        }
+    }
     for (auto& child : node.children)
         materialize_manifest_image_uris(child, manifest);
     for (auto& frame : node.alternate_frames)
@@ -208,7 +231,10 @@ inline std::optional<std::filesystem::path> verified_packaged_asset_file(
     const auto leaf = std::filesystem::path(*asset.local_path).filename();
     if (leaf.empty()) return std::nullopt;
     const auto candidate = existing_asset_file(asset_base_directory / "assets" / leaf);
-    if (!candidate || !asset_file_matches_declared_sha256(asset, *candidate))
+    // A symlink in the package pointing out is refused even when the declared
+    // hash matches, because the document controls that hash.
+    if (!candidate || !asset_path_within(*candidate, asset_base_directory) ||
+        !asset_file_matches_declared_sha256(asset, *candidate))
         return std::nullopt;
     return candidate;
 }
@@ -363,8 +389,12 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
         return found;
     }
 
+    // The stem becomes a file name, and the document wrote it: anything but a
+    // bare SHA-256 digest could carry a separator or `..` out of the search
+    // root, so nothing else is looked up by hash.
     const auto stem = asset_content_hash_stem(asset);
-    if (stem.empty()) return std::nullopt;
+    if (!is_sha256_hex(stem))
+        return std::nullopt;
 
     std::vector<std::string> extensions;
     for (std::string_view candidate :
@@ -380,16 +410,27 @@ inline std::optional<std::filesystem::path> resolve_asset_file(
 
     for (const auto& root : asset_search_roots(asset_base_directory)) {
         for (const auto& extension : extensions) {
-            if (auto found = existing_asset_file(root / (stem + extension))) {
+            auto found = existing_asset_file(root / (stem + extension));
+            if (!found)
+                continue;
+            // A hash-named file is admitted only when its bytes carry that
+            // hash and it lies inside the root it was found under, so neither
+            // a mislabelled file nor a symlink pointing out can satisfy it.
+            if (!asset_path_within(*found, root) ||
+                !asset_file_matches_declared_sha256(asset, *found)) {
                 runtime::log_warn(
-                    "design-import: asset '{}' recovered by content hash at '{}' — "
-                    "manifest local_path '{}' does not resolve under '{}'",
-                    asset.asset_id,
-                    found->generic_string(),
-                    asset.local_path.value_or(std::string{}),
-                    asset_base_directory.generic_string());
-                return found;
+                    "design-import: asset '{}' refused — content-addressed file '{}' does "
+                    "not match declared hash '{}' inside '{}'",
+                    asset.asset_id, found->generic_string(), asset.content_hash,
+                    root.generic_string());
+                continue;
             }
+            runtime::log_warn("design-import: asset '{}' recovered by content hash at '{}' — "
+                              "manifest local_path '{}' does not resolve under '{}'",
+                              asset.asset_id, found->generic_string(),
+                              asset.local_path.value_or(std::string{}),
+                              asset_base_directory.generic_string());
+            return found;
         }
     }
     return std::nullopt;

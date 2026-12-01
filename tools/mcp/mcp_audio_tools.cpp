@@ -1,5 +1,6 @@
 // mcp_audio_tools.cpp — Audio service, probe, render, and comparison MCP handlers.
 
+#include "mcp_command.hpp"
 #include "mcp_json.hpp"
 #include "mcp_shell.hpp"
 #include "mcp_tools.hpp"
@@ -21,6 +22,29 @@
 namespace fs = std::filesystem;
 
 namespace pulp_mcp {
+
+namespace {
+
+// A run that was meant to write an artifact and did not. A non-zero exit keeps
+// its own code; a clean exit that still wrote nothing is `missing-artifact`.
+std::string missing_artifact_result(const ExecResult& run, const std::string& label,
+                                    const std::string& what, const fs::path& binary) {
+    if (auto failure = classify_command_run(run, label, binary)) {
+        failure->message = label + " " + what;
+        if (failure->exit_code)
+            failure->message += " (exit status " + std::to_string(*failure->exit_code) + ")";
+        return command_error_result(*failure);
+    }
+    CommandFailure failure;
+    failure.code = "missing-artifact";
+    failure.message = label + " " + what;
+    failure.binary = binary;
+    failure.exit_code = run.status;
+    failure.output = run.output;
+    return command_error_result(failure);
+}
+
+} // namespace
 
 std::string handle_audio_model_status(const std::string& /*params_json*/) {
     auto status = pulp::tools::audio::query_model_status();
@@ -114,17 +138,17 @@ std::string handle_audio_probe_json(const std::string& params_json) {
     cmd += " --frames " + std::to_string(frames);
     cmd += " 2>&1";
 
-    auto output = exec(cmd);
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
+    const auto run = exec_with_status(cmd);
+    const auto& output = run.output;
     auto probe_json = read_text_file(output_path);
     std::error_code remove_ec;
     fs::remove_all(temp.directory, remove_ec);
 
-    if (probe_json.empty()) {
-        std::string message = "Error: pulp run did not write audio probe JSON";
-        if (!output.empty())
-            message += "\n" + output;
-        return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(message) + "}]}";
-    }
+    if (probe_json.empty())
+        return missing_artifact_result(run, "pulp run", "did not write audio probe JSON",
+                                       source_build_cli_path(root));
     std::string normalized_json;
     std::string parse_error;
     if (!normalize_structured_json(probe_json, normalized_json, parse_error)) {
@@ -224,17 +248,17 @@ std::string handle_audio_scope(const std::string& params_json) {
         cmd += " --png " + shell_quote(png_path);
     cmd += " 2>&1";
 
-    auto output = exec(cmd);
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
+    const auto run = exec_with_status(cmd);
+    const auto& output = run.output;
     auto scope_json = read_text_file(output_path);
     std::error_code remove_ec;
     fs::remove_all(temp.directory, remove_ec);
 
-    if (scope_json.empty()) {
-        std::string message = "Error: pulp audio scope did not write scope JSON";
-        if (!output.empty())
-            message += "\n" + output;
-        return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(message) + "}]}";
-    }
+    if (scope_json.empty())
+        return missing_artifact_result(run, "pulp audio scope", "did not write scope JSON",
+                                       source_build_cli_path(root));
 
     std::string normalized_json;
     std::string parse_error;
@@ -303,6 +327,8 @@ std::string handle_audio_file_inspect(const std::string& params_json) {
     const ProbeJsonTempGuard temp_guard(temp.directory);
     const auto diagnostics_path = temp.directory / "diagnostics.txt";
     cmd += " 2> " + shell_quote(diagnostics_path.string());
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
     const auto run = exec_with_status(cmd);
     const auto diagnostics = read_text_file(diagnostics_path);
     std::error_code remove_ec;
@@ -381,6 +407,8 @@ std::string handle_audio_plugin_inspect(const std::string& params_json) {
     // Keep stdout as the JSON protocol. Vendor libraries and the host scanner
     // may write diagnostics to stderr even on success.
     cmd += " 2> " + shell_quote(diagnostics_path.string());
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
     const auto run = exec_with_status(cmd);
     const auto diagnostics = read_text_file(diagnostics_path);
     std::error_code remove_ec;
@@ -546,6 +574,8 @@ std::string handle_audio_render(const std::string& params_json) {
     // exiting nonzero while still writing a perfectly well-formed report. Reading
     // only the artifact would report a DISPROVEN latency to the agent as a
     // success — the exact conflation this proof exists to prevent.
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
     const auto run = exec_with_status(cmd);
     const auto& output = run.output;
 
@@ -669,21 +699,23 @@ std::string handle_audio_compare(const std::string& params_json) {
     cmd += flags;
     cmd += " --json " + shell_quote(report_path);
     cmd += " 2>&1"; // capture the install hint / tool stderr so failures surface as text
-    auto output = exec(cmd);
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
+    const auto run = exec_with_status(cmd);
+    const auto& output = run.output;
 
     auto report_json = read_text_file(report_path);
     std::error_code ec;
     fs::remove_all(temp_dir, ec);
 
     if (report_json.empty()) {
-        // No report written → the opt-in tool is absent or could not run. Surface the
-        // captured hint/output (e.g. "Audio Quality Lab is not installed …") verbatim.
-        std::string message =
-            "Error: pulp audio compare produced no report (is the Audio Quality Lab tool "
-            "installed? `pulp tool install audio-quality-lab`)";
-        if (!output.empty())
-            message += "\n" + output;
-        return arg_error(message);
+        // No report written: the opt-in tool is absent or could not run. The
+        // captured output (e.g. "Audio Quality Lab is not installed") rides along.
+        return missing_artifact_result(
+            run, "pulp audio compare",
+            "produced no report (is the Audio Quality Lab tool installed? `pulp tool install "
+            "audio-quality-lab`)",
+            source_build_cli_path(root));
     }
 
     std::string normalized_json;
@@ -804,6 +836,8 @@ std::string handle_audio_image(const std::string& params_json, const std::string
         cmd += " --absolute-paths";
     cmd += " 2>&1";
 
+    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+        return *missing;
     auto result = exec_with_status(cmd);
     if (result.failed()) {
         std::string message =

@@ -1,8 +1,12 @@
 #include <pulp/format/standalone.hpp>
+#include <pulp/format/standalone_panel.hpp>
 #include <pulp/format/audio_workgroup_client.hpp>
 #include <pulp/format/app_updates.hpp>
 #include <pulp/format/detail/standalone_environment.hpp>
+#include <pulp/format/detail/standalone_persistence.hpp>
 #include <pulp/format/detail/standalone_contract_editor.hpp>
+#include <pulp/format/detail/standalone_updater.hpp>
+#include <pulp/format/detail/standalone_test_hooks.hpp>
 #include <pulp/format/detail/standalone_settings_window.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
 #include <pulp/format/detail/standalone_key_sequence.hpp>
@@ -507,6 +511,8 @@ void StandaloneApp::render_audio_block(
         // them ahead of the queued note-on they are cancelling. The helper is
         // created before audio starts and remains stable until after it stops.
         drain_view_input(midi_in, ctx.buffer_size);
+        for (const auto& panel : panels_)
+            panel->drain_midi_into(midi_in, ctx.buffer_size);
         midi_in.sort();
         // Bank Select + Program Change: latch only; the load runs on the main
         // thread from service_program_changes().
@@ -687,7 +693,8 @@ bool StandaloneApp::start() {
             runtime::log_error("Standalone: failed to create processor");
             return false;
         }
-        processor_->set_editor_host_kind(EditorHostKind::standalone);
+        processor_->set_runtime_context(
+            make_runtime_context(WrapperFormat::standalone, Embedding::standalone_app));
         processor_->set_state_store(&store_);
         processor_->define_parameters(store_);
         init_program_change();
@@ -902,6 +909,25 @@ bool StandaloneApp::apply_config(const StandaloneConfig& new_config) {
     return ok;
 }
 
+void StandaloneApp::create_panels(const StandaloneConfig& config) {
+    detail::install_standalone_panels();
+    StandalonePanelContext context{
+        config, [this](const midi::MidiEvent& event) { return ui_midi_collector_.push_now(event); },
+        [] { return detail::standalone_text_input_has_focus(); }};
+    panels_ = detail::create_standalone_panels(context);
+}
+
+void StandaloneApp::shutdown_panels() noexcept {
+    // Audio has stopped, or never started, at every call site.
+    for (const auto& panel : panels_)
+        panel->shutdown();
+    panels_.clear();
+}
+
+void StandaloneApp::set_test_hooks(const detail::StandaloneTestHooks& hooks) {
+    test_hooks_ = std::make_unique<detail::StandaloneTestHooks>(hooks);
+}
+
 bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     if (!detail::standalone_contract_editor_supported()) {
         runtime::log_error(
@@ -913,10 +939,31 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     options.headless = config_.headless;
     options.screenshot_path = config_.screenshot_path;
     options.screenshot_frame_delay = config_.screenshot_frame_delay;
+#if PULP_ENABLE_AUDIO_PROBES
+    // A headless run that asks for a live readout (probe or scope JSON, a
+    // capture WAV) writes it from the window's loop at the capture frame, the
+    // same moment the view standalone writes it, with or without a frame.
+    if (config_.headless &&
+        (!config_.audio_probe_json_path.empty() || !config_.audio_scope_json_path.empty() ||
+         !config_.audio_capture_wav_path.empty() || !config_.audio_capture_rolling_path.empty())) {
+        options.on_headless_dump = [this] {
+            detail::write_audio_probe_json_file(config_.audio_probe_json_path, output_probe_);
+            detail::write_audio_scope_json_file(config_.audio_scope_json_path, output_probe_,
+                                                config_);
+            detail::write_audio_capture_wav_file(config_.audio_capture_wav_path, output_probe_,
+                                                 config_);
+            detail::write_audio_capture_rolling_wav_file(
+                config_.audio_capture_rolling_path, rolling_capture_, config_,
+                rolling_capture_channels_.load(std::memory_order_relaxed));
+        };
+    }
+#endif
     options.key_frame_delay = config_.test_key_frame_delay;
     options.screen_visible_width = config_.test_screen_visible_width;
     options.screen_visible_height = config_.test_screen_visible_height;
     options.on_window_ready = config_.test_on_editor_window;
+    if (test_hooks_)
+        options.test_open_plugin_settings_frame = test_hooks_->open_plugin_settings_frame;
     if (!config_.test_key_sequence.empty()) {
         std::string error;
         if (!detail::parse_key_sequence(config_.test_key_sequence, options.key_steps, error)) {
@@ -932,6 +979,24 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
         config_.transport_playing = playing;
     };
     options.on_open_settings = [this] { return open_settings_window(); };
+    // In-app updates, as the view standalone installs them: Sparkle when the
+    // app embeds it, or the development stub. Installed before the editor
+    // opens, so an editor's update bridge reads a live service at once.
+    bool offer_updates = false;
+    const bool test_service = test_hooks_ && test_hooks_->update_service;
+    if (test_service) {
+        set_app_update_service(test_hooks_->update_service);
+        offer_updates = true;
+    } else {
+        offer_updates = detail::install_standalone_updater(detail::plan_standalone_updater(
+            detail::probe_standalone_updater_environment(config_.headless)));
+    }
+    if (offer_updates)
+        options.on_check_for_updates = [] { check_for_app_updates(); };
+    if (test_hooks_ && test_hooks_->on_app_menu)
+        options.test_on_app_menu = test_hooks_->on_app_menu;
+    for (const auto& panel : panels_)
+        options.panels.push_back(panel.get());
     options.on_idle = [this] {
         service_state_persistence();
         service_program_changes();
@@ -940,6 +1005,9 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
     };
     const bool ran = detail::run_standalone_contract_editor(*processor_, store_, factory, options);
     detail::close_standalone_settings_windows(this);
+    // A test's service is the test's: it does not outlive the window.
+    if (test_service)
+        set_app_update_service(nullptr);
     return ran;
 }
 
@@ -994,12 +1062,14 @@ bool StandaloneApp::open_settings_window() {
 bool StandaloneApp::run_with_editor(bool use_gpu) {
     shutdown_view_input();
     musical_typing_.reset();
+    shutdown_panels();
 #if PULP_ENABLE_AUDIO_PROBES
     audio_inspector_.reset();
 #endif
     command_registry_.reset();
 
     const auto effective_config = detail::standalone_config_from_environment(config_);
+    detail::configure_standalone_persistence(effective_config.headless);
 #if !PULP_STANDALONE_INSPECTOR
     if ((!effective_config.inspector_profile.empty()
          && effective_config.inspector_profile != "off")
@@ -1025,9 +1095,10 @@ bool StandaloneApp::run_with_editor(bool use_gpu) {
     }
 
     // Construct before start(): the audio callback may begin immediately and
-    // reads the musical typing helper to drain its lock-free stuck-note
-    // recovery.
+    // reads the musical typing helper and the panels to drain their lock-free
+    // stuck-note recovery.
     prepare_view_input(effective_config);
+    create_panels(effective_config);
 
     config_ = effective_config;
     if (!start()) return false;
@@ -1067,6 +1138,7 @@ void StandaloneApp::stop() {
     detail::close_standalone_settings_windows(this);
     shutdown_view_input();
     stop_audio_keep_processor();
+    shutdown_panels();
 #if PULP_ENABLE_AUDIO_PROBES
     // Tear the Audio Inspector down before the processor / probe so its raw
     // `output_probe_` pointer never dangles. Destroying the window first also

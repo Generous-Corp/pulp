@@ -26,9 +26,64 @@ choose at run time.
 | `StateStoreParamPort` | The default `ParamPort`, over the processor's `StateStore`. |
 | `VisualPort` | Read access to the lock-free values and meters the audio thread publishes. |
 | `EditorAutomation` | Optional `capture_png` / `inject_input` / `observe` provider, so tooling can see and drive any editor. |
+| `EditorAutomationRequests` | Optional status-reporting form of `observe` and `inject_input` on the same object (`editor_automation_requests.hpp`): each returns an `AutomationResult` with a status, a JSON reply, and a reason. Found with `automation_requests_of()`. |
 
 Roles are `editor`, `inspector` and `settings`; several editors, of one role or
 several, can be alive at once over one processor.
+
+## Driving an editor from a host process: `pulp.editor-automation`
+
+A built plug-in exports only `clap_entry`, so a test host that dlopens the
+bundle reaches the open editor's `EditorAutomation` through the opt-in CLAP
+extensions declared in `pulp/format/clap_editor_automation.h`, a C header with
+nothing but the CLAP headers behind it. They exist only in a plug-in configured
+with `PULP_EDITOR_AUTOMATION_EXTENSION=ON` (default OFF). `pulp ship` refuses to
+sign for distribution, package, notarize or share any binary that carries a
+`pulp.editor-automation/` id; a local ad hoc signature for loading on the same
+machine is still allowed.
+
+- `pulp.editor-automation/1`: `capture_png` and `free_png`.
+- `pulp.editor-automation/2`: the same two at the same offsets, then
+  `observe(plugin, query, &reply, &error)`, `inject_input(plugin, request,
+  &reply, &error)` and `free_text`. Both return a status code
+  (`PULP_EDITOR_AUTOMATION_OK`, `NO_EDITOR`, `UNSUPPORTED`, `BAD_REQUEST`,
+  `UNKNOWN_REQUEST`, `MISSED`, `REFUSED`, `WRONG_THREAD`, `INVALID_ARGUMENT`,
+  `INTERNAL_ERROR`), null every out-parameter on entry, and never let an
+  exception reach the host. Every call is main-thread; when the host offers
+  `clap.thread-check`, a call from another thread is `WRONG_THREAD`.
+
+The JSON payloads are **provisional**: each reply names its `schema`, and until
+a release states one stable it may change under the same extension id. The
+Vellum editors answer:
+
+| Request | Reply |
+|---|---|
+| `""` or `{"what":"tree"}` | `{"schema":"pulp.editor-automation.tree/1","nodes":[...]}`. Each node: `kind` (knob, fader, toggle, checkbox, label, view), `id`, `x`, `y`, `width`, `height`, `visible`, `enabled`, `hittable`, and a widget's `value`, `label` or `text`. |
+| `{"type":"click","at":[x,y]}` | `{"schema":"pulp.editor-automation.input/1","hit":{"id":...,"kind":...}}` |
+| `{"type":"drag","from":[x,y],"to":[x,y],"steps":n}` | as for a click; `steps` is an integer from 1 to 1000, default 10 |
+
+Coordinates are logical points in the editor root's space, the same space
+input takes. A node's box goes through every ancestor's offset, scale,
+transform and scroll, so the centre of a reported box is where a pointer
+reaches the view; under a rotation the box is its bounding box. `hittable`
+says a pointer at that centre reaches the view or one inside it. Nodes are
+listed depth-first in child order, not z order. Ids are the author's
+`View::id()`, which may be empty or repeated. A request with an unknown member
+is `BAD_REQUEST`, so a newer request is never half-applied by an older plug-in;
+a coordinate must be a finite number within 100000. An input whose start point
+reaches nothing (outside the editor, a hidden or disabled control) is `MISSED`
+and applies nothing. A press on the editor's own background is a hit on the
+root view, which the reply names. The synthetic pointer is mouse 0, so a
+person dragging at the same moment has that gesture ended. The tree is a
+snapshot; a host that injects later sees the result in the input reply's
+`hit`. An editor that implements only `EditorAutomation`, not `EditorAutomationRequests`, applies the input but cannot name what it reached, so its reply carries `"hit": null`. `inject_input` is synchronous: the plug-in may call the host back (a
+parameter flush, a resize request) before it returns, and the host must not
+call into the extension from those callbacks.
+
+With the option off, the CLAP forwarders are not compiled and both ids answer
+null. A Vellum editor's own observation and input code links into every plug-in
+with a Vellum editor either way; nothing outside the forwarders and the
+standalone's capture path reaches it.
 
 ## Audio/MIDI settings in the standalone
 
@@ -49,6 +104,21 @@ per-input picker), the sample rate
 Apply restarts audio through `StandaloneApp::apply_config()`, which saves the
 selection for the next launch. A failed Apply puts the last working config back so audio keeps running; the window, the SDK's `apply_config()` and a later Apply never report success while audio is stopped. A device or port that has disappeared is not re-applied: each row's value comes from the row's own selection. Device lists come from the audio and MIDI
 systems, so `PULP_AUDIO_DEVICE=null` shows the null device.
+
+The same standalone hosts tool windows that a UI integration supplies, such as
+a musical typing keyboard, through `pulp/format/standalone_panel.hpp`. An
+integration installs a `StandalonePanelFactory` with
+`detail::install_standalone_panel_factory` from its own definition of
+`detail::install_standalone_panels()`, which the standalone calls before it
+builds its panels (a UI package plug-in's Standalone gets that definition
+generated). The standalone builds every
+installed panel before its audio starts, so a factory can decline based on the
+config. It then adds one menu item per panel and toggles the panel on Command
+plus the panel's letter from the editor window, which also works headless. The
+panel gets the editor window so it can open beside it, its MIDI is drained on
+the audio thread after the UI queue, and it is shut down after audio stops. The
+panel owns its window and draws with its own library, so format-core links no
+UI library for it.
 
 An app with its own settings UI replaces the opener:
 
@@ -88,6 +158,82 @@ plug-in supplies its own view from `createView()`. Several plug-ins loaded into
 one host process therefore never share or override each other's editor choice.
 A processor can also provide a factory by overriding
 `Processor::editor_factory()`.
+
+### Vellum editor roots
+
+`pulp::vellum::EditorFactory<Root>` constructs a Vellum root with
+`(EditorEnv&, format::Processor&)` when that constructor is available and with
+`(EditorEnv&)` otherwise. A root can return a `format::EditorSize` from
+`preferred_editor_size()` to set the initial window and root bounds. The default
+is 400×300. Use `env.request_resize(size)` to ask the host for a different
+size. The host applies accepted sizes through `Editor::set_size()`.
+
+A root authored at a fixed design size returns a `format::ViewSize` from
+`editor_view_size()` instead. Its preferred size opens the editor, its minimum,
+maximum and aspect ratio become the editor's size hints, and every host size is
+clamped to them. When it declares `design_width` and `design_height`, the root
+is laid out once at that size and the plug-in view host scales its paint and
+maps input into design coordinates; the window size never re-lays it out.
+
+The host shows `Processor::editor_background()` before the first frame and
+wherever the root does not paint. On AU v2 the view container is backed with
+the same colour, so the DAW never flashes the SDK default.
+
+Optional `editor_opened()` and `editor_closing()` methods run after successful
+native attachment and before detachment or invalidation, respectively. Use
+`editor_idle()` to poll a deferred scripted session. A root that publishes a
+session through processor state should check that the published session still
+belongs to that root before clearing it.
+
+View damage schedules repaint through the Vellum host. The idle tick also
+requests a frame when the editor's visual feed has published new data. If Dawn
+bootstrap fails, the editor logs the failure once per plug-in image and rejects
+attachment. The caller can read the reason through `Editor::attach_error()`.
+
+For a root-owned `vellum::view::ScriptedUiSession`, construct the session with
+`env.params` and register the existing JSON dispatcher with
+`session.attach_native_message_handler(name, env.native_message_handler(dispatch))`.
+Link `Vellum::MirrorView_script` for this SDK API. Register before the first
+script load to serve messages during evaluation. Registrations stop dispatching
+when the editor closes. Detach them with
+`session.detach_native_message_handler(name)` before destroying their captures,
+and register fresh handlers when reopening the same root.
+
+## Moving a create_view() plug-in to a Vellum-UI SDK
+
+An SDK that serves its UI from Vellum builds `pulp-format-core` with
+`PULP_FORMAT_LEGACY_VIEW=0`: `Processor` keeps its view hooks only as reserved
+slots, so `create_view()` and the `on_view_*` hooks are no longer `Processor`
+members. `pulp::vellum::ViewProcessor<>` (`pulp/vellum/view_processor.hpp`,
+pulp-vellum) declares them again, with Vellum types, and opens the tree through
+this contract. The two spellings cannot share a build: a plug-in moves at the
+switch to such an SDK, not before. What changes:
+
+| Today (Pulp's view layer) | With a Vellum-UI SDK |
+|---|---|
+| `class P : public pulp::format::Processor` | `class P : public pulp::vellum::ViewProcessor<>` |
+| `std::unique_ptr<pulp::view::View> create_view() override` | `std::unique_ptr<::vellum::view::View> create_view() override` |
+| `on_view_opened/closed/resized(pulp::view::View&)` | the same names over `::vellum::view::View&` |
+| a `create_view()` that can return null | also override `has_view(role)` to say when it does not |
+| `std::vector<SettingsSection> settings_sections()` | `std::vector<pulp::vellum::ViewSettingsSection> settings_sections()`, plus `has_settings()` |
+| `active_scripted_ui()` / `visit_active_scripted_ui()` | no equivalent; a scripted editor comes from `UI_ENGINE vellum` |
+| the editor's body, written against `pulp::view` | rewritten against `vellum::view` (the widget port) |
+| `pulp_add_plugin(... NATIVE_UI/GPU_UI/FULL_EDITOR/LITE_EDITOR)` | no editor keyword |
+
+A plug-in compiled with the macro 0 but linked against a pulp-format-core built
+with Pulp's view layer fails to link on
+`pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0`, which names the
+mismatch. Per downstream, at the switch:
+
+- **Forge**: `include/forge/shell.hpp` and `modular_shell.hpp` (base class,
+  `create_view()`, `on_view_closed()`), and the generator's
+  `src/gen/cpp_export.cpp`, which emits a `create_view()` into every exported
+  plug-in, so regenerated plug-ins follow.
+- **Spectr**: `include/spectr/spectr.hpp` (base class, `create_view()`, the
+  three `on_view_*` hooks). Its two `active_scripted_ui()` overrides have no
+  equivalent and go; its scripted editor is the Vellum one.
+- **Meru**: `beadsy.hpp` (base class, `create_view()`).
+- **GPU NAM**: `src/gpu_nam_processor.hpp` (base class, `create_view()`).
 
 ## Extending the contract
 

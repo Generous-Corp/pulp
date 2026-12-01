@@ -30,13 +30,17 @@ pulp create "Kit Gain" --template ./my-template-kit # scaffold from a local temp
 pulp create "Agent Synth" --template agent-toolkit # synth an agent can drive through the broker
 pulp create "Pinned FX" --pin                      # write an exact SDK version
 pulp create "Debug FX" --debug                     # configure Debug instead of Release
+pulp create "Audio FX" --ui none                   # audio-only, no UI/render stack
+pulp create "Vellum FX" --ui vellum                # Vellum view editor
 pulp create "My FX" --no-build                     # scaffold only, skip build
 pulp create "My FX" --no-interactive               # CI/scripting mode (no prompts)
 ```
 
 Available types: `effect` (default), `instrument`, `app`, `bare`. Built-in templates are in `tools/templates/<type>/`.
 
-`--template agent-toolkit` scaffolds a one-voice synth that registers the agent tool kit's vendor operations (presets, patch, offline render) and builds as a development-only Standalone that an agent reaches through the capability broker, the same way `examples/agent-toolkit-synth` does. It is always an instrument and builds only the Standalone, so `--type` is ignored. The CLI derives a reverse-DNS bundle/vendor id such as `com.pulp.agent_synth` from the manufacturer and project name and writes the same id to `CMakeLists.txt` and `agent_operations.cpp`; if you customize it, keep those two values identical. See [Vendor operations](capability-control.md#vendor-operations).
+With `--manufacturer Acme`, a project named `My FX` gets the bundle ID `com.acme.my_fx`. Without `--manufacturer`, the manufacturer display name is `CHANGE-ME`, the bundle ID is `com.example.my_fx`, and the four-character manufacturer code comes from the project class name. Set `--manufacturer` before shipping.
+
+`--template agent-toolkit` scaffolds a one-voice synth that registers the agent tool kit's vendor operations (presets, patch, offline render) and builds as a development-only Standalone that an agent reaches through the capability broker, the same way `examples/agent-toolkit-synth` does. It is always an instrument and builds only the Standalone, so `--type` is ignored. The CLI writes the same bundle ID to `CMakeLists.txt` and `src/agent_operations.cpp`. Keep those values identical if you customize the ID. See [Vendor operations](capability-control.md#vendor-operations).
 
 `--template <name-or-kit-dir>` accepts either a built-in template name or an explicit local template kit directory containing `pulp.package.json`. Local template kits are validated before scaffolding, must declare kind `template`, and must export exactly one safe template directory. They do not execute package CMake, JavaScript, scripts, or dynamic libraries. If a template kit declares dependency packages, install those curated dependencies explicitly with `pulp add <id>` first; `pulp create` will not widen the trust boundary by adding them implicitly. A template kit only builds format targets for entry templates it exports, so a small CLAP/Standalone starter does not pretend to support VST3/AU.
 
@@ -55,7 +59,7 @@ projects_dir = "~/Code/PulpProjects"
 
 Set `PULP_HOME` to move the default `~/.pulp/` home used for SDK/cache/config storage.
 
-The full create path is meant to behave the same from a normal terminal, CI, or agent-driven workflows. The CLI prints which mode it selected and why, while `--no-interactive`, `PULP_PROJECTS_DIR`, and `PULP_HOME` make project creation predictable for automation.
+The full create path is meant to behave the same from a normal terminal, CI, or agent-driven workflows. The CLI prints which mode it selected and why, while `--no-interactive`, `PULP_PROJECTS_DIR`, and `PULP_HOME` make project creation predictable for automation. `--ui none` selects the audio-only `NO_EDITOR` path. `--ui vellum` emits a Vellum view in `src/` and links the pulp-vellum editor package; it requires an SDK that includes Vellum. `--ui rmlui` remains reserved.
 
 When the Rust front end runs its native `--ci` scaffolder instead of delegating to `pulp-cpp`, it creates files and prints the follow-up `pulp build` command, but it does not run doctor checks, SDK fetch/cache setup, project registration, configure, build, or ctest. Use the delegated C++ create path for the one-shot scaffold/build/test proof.
 
@@ -69,9 +73,11 @@ What the full create path does:
 2. In standalone product mode: if run from inside a Pulp checkout, prepares pinned dependencies from that checkout and caches a local SDK install; otherwise downloads and caches the SDK release
 3. Scaffolds source files from built-in templates or an explicitly named local template kit (processor, format entries, test, CMakeLists.txt)
 4. In in-tree mode: adds the project to `examples/CMakeLists.txt`
-5. In standalone product mode: generates `pulp.toml` with `sdk_version = "latest"` by default, an exact SDK version when `--pin` is passed, and local SDK hints when created from a checkout
+5. In standalone product mode: generates `pulp.toml` with `sdk_version = "latest"` by default, an exact SDK version when `--pin` is passed, without machine-specific SDK paths. Built-in templates also get a README and a macOS workflow that installs the SDK version selected in `pulp.toml`, builds the project, and runs its tests
 6. Configures (with `-G Ninja` when `ninja` is on `PATH` and the build dir is new, as `pulp build` does), builds the generated test target plus the default platform outputs, and runs tests
 7. Leaves the project ready for `pulp build`, which you use for rebuilds, explicit targets, or optional deliverables after changing configuration
+
+Built-in templates put processor and editor sources in `src/`, format entry points in `src/entry/`, and C++ tests in `tests/`. For a local SDK, point a fresh CMake configure at its package directory by setting `Pulp_DIR` in the environment or passing `-DPulp_DIR=...`.
 
 The generated test target uses Catch2 3. When CMake can find an installed Catch2 at least as new as the pinned 3.16.1, within major version 3 (for example from `brew install catch2`, or a prefix on `CMAKE_PREFIX_PATH`), the project uses it and skips downloading and compiling Catch2; otherwise configure downloads the pinned Catch2 release archive and checks its SHA-256.
 
@@ -536,6 +542,7 @@ listed file.
 The optional `Control broker` row never contributes to a failing doctor exit.
 It uses the same connection-only probe as `pulp status`, performs no daemon or
 authority mutation, and reports an accepting socket without a trusted peer
+
 expectation as `reachable-unverified`, not healthy or verified.
 
 #### `gpu`
@@ -766,6 +773,13 @@ would be removed without touching the filesystem.
 The `status` field uses the lowercased label set above
 (`healthy`, `dangling-symlink`, `stale-commit`, `root-owned`,
 `unknown`).
+
+### licenses
+
+`pulp licenses <bundle-path> [--json] [--check]` reads the bundle's
+`ThirdPartyNotices.json` and displays its companion `ThirdPartyNotices.txt`.
+`--json` prints the generated document unchanged. `--check` returns a non-zero
+status when `sdks_without_manifest` is non-empty. Unattributed targets are a build diagnostic and live in the build directory (`pulp-notices/<format target>/ThirdPartyNotices.report.json`), not in the bundle.
 
 ### projects
 
@@ -1983,6 +1997,16 @@ Figma plugin, Stitch, v0, Pencil, Claude Design, generic runnable HTML, React
 JSX, or Google DESIGN.md source files into generated Pulp UI code. Runnable
 HTML auto-detects its source, so `--from` is optional for that lane.
 
+When this Pulp build has no `pulp-import-design` binary, the command runs
+nothing. It exits 2 and prints the equivalent `vellum import` spelling, for
+example `vellum import pencil ui.json`, or says that Vellum has no route yet
+for the source. Vellum imports into a Vellum project and writes canonical
+DesignIR rather than `ui.js`. A baked emit translates in full
+(`--from figma --file d.json --mode baked --emit cpp --output ui.cpp` becomes
+`vellum import --source-type figma d.json --mode baked --emit cpp --out ui.cpp`).
+An argument Vellum cannot express, such as `--output` on a project import or
+`--tokens`, is named instead of being dropped from the spelling.
+
 ```bash
 pulp import-design --from fig --file design.fig --outline
 pulp import-design --from fig --file design.fig --frame 'Plugin UI' --output ui.js
@@ -2041,6 +2065,7 @@ exit codes, diagnostics, and current limitations).
 | `--offline` | Explicitly use the lower-fidelity static HTML parser instead of Chromium. |
 | `--allow-browser-network` | Permit only public HTTPS origins declared by the source document during browser evaluation; local/private destinations remain blocked and fetched content is recorded in capture provenance. |
 | `--asset-cache <path>` | Asset cache directory for HTTP(S) imports. Defaults to `PULP_IMPORT_ASSET_CACHE` or the user cache. |
+| `--asset-root <dir>` | Also allow local assets under `<dir>` (relative to the working directory; symlinks are resolved, so a link cannot leave it). May be repeated. By default an import reads and copies local assets only from the design's own folder and the asset cache, and refuses any other path. |
 | `--asset-timeout-ms <ms>` | Per-request network asset timeout. |
 | `--asset-hash <uri=sha256>` | Expected content hash for an asset URI; may be repeated. |
 | `--classnames <path>` | Where to write the classname artifact (default: `classnames.json`). Only emitted for `--from claude`. |
@@ -2969,6 +2994,38 @@ Install methods come from the registry — today `binary_download` (pinned relea
 **Updating and overriding a tool's version.** Every `managed_by_pulp` tool is user-updatable and version-overridable without waiting for Pulp to bump its committed registry pin. `pulp tool update <id>` re-installs the tool at the registry pin (the latest known-good version Pulp ships) and clears any prior user override; `pulp tool update <id> --version <v>` (or `pulp tool install <id> --version <v>`) re-installs at an explicit version and records it as a durable override. The active version resolves by precedence, highest first: the `PULP_TOOL_<ID>_VERSION` env var (session-scoped; id upper-cased with non-alphanumerics turned into `_`), then the durable override in `$PULP_HOME/tool-overrides.json`, then the registry `pinned_version`. `pulp tool info <id>` (and `--json`, as `active_version` / `active_version_source`) reports which version is active and where it came from. This "added tools stay user-updatable + overridable" convention — and the `validate_registry.py` check that enforces it — is documented in [extending-pulp.md](extending-pulp.md#every-added-tool-must-be-user-updatable-and-overridable). The aggregate form reports installable-but-missing tools without failing; the targeted form returns non-zero when the named tool is unknown, unavailable, or not installed. With `--run`, the targeted form executes the resolved tool path with no arguments and returns its exit code; `npm_package` entries use that path as their wrapper smoke check.
 
 **Framework importers.** An importer is a vendor-specific add-on (described in the tool-registry with `category: "importer"`) that drives Pulp's JSON-over-stdio import SPI. Installing one is gated three ways: the importer's `[sdk_min, sdk_max]` must include the running SDK and its `[spi_min, spi_max]` window must overlap the SDK's supported import-SPI window (a mismatch fails loudly with an "upgrade Pulp" / "upgrade the importer" message); the fetched or local package's `sha256` must match the digest pinned in the registry (a mismatch refuses to install); and the importer's bundled `SKILL.md` is installed into `~/.agents/skills/<importer>/` on install and removed on uninstall. Each install is recorded under `~/.pulp/importers/<id>.json` (id, version, sha256, SDK version, SPI window, paths, terms metadata) so uninstall and version checks work, and so the importer-terms accept-gate composes with the same record. `pulp add <importer>` routes to the same install path. Use `--from <path|file://...>` to install from a local package rather than the registry URL (offline installs, pinned artifacts, CI). The producer side — how prebuilt per-platform artifacts are built, hosted, pinned per SDK release, and signed/notarized, and the bundled-libclang choice — is documented in [framework-importer-packaging.md](framework-importer-packaging.md); this CLI consumes that contract, it does not decide it.
+
+### ui
+
+**Status**: experimental
+
+Build, check, or lint a deterministic owned UI source snapshot. Inside a Pulp
+checkout that carries `tools/ui-build`, `pulp ui` runs that tool. Everywhere
+else it forwards its arguments and exit status to `vellum ui`.
+
+#### Finding the Vellum CLI
+
+`pulp ui` and the other commands that moved to Vellum use the first of these
+that exists:
+
+1. `$PULP_VELLUM_CLI`. When it is set but names a missing file, nothing else is
+   tried.
+2. `vellum` on `PATH`.
+3. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
+   `<prefix>/share/pulp/vellum-sdk/<version>/vellum_cli.py`. `<prefix>` is
+   found from the real path of the running CLI, and the script runs under
+   `python3` with `VELLUM_SDK_ROOT` set to that directory. Only the pinned
+   version's directory is used, and only when neither that directory nor the
+   script is a symlink to somewhere else.
+
+When none exists, the command exits 2 and prints the commands that install
+the pinned Vellum:
+
+```bash
+bootstrap_dir="$(mktemp -d)"
+gh release download v<version> --repo Generous-Corp/vellum --pattern install.sh --dir "$bootstrap_dir"
+sh "$bootstrap_dir/install.sh" --version <version>
+```
 
 ### upgrade
 

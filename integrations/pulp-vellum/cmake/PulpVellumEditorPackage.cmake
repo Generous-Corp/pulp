@@ -1,0 +1,183 @@
+# Generate a concrete pulp_add_plugin UI package for a plug-in root View type.
+#
+#
+# In-tree, integrations/pulp-vellum defines pulp::vellum. An installed SDK
+# exports it as Pulp::vellum through PulpTargets.cmake, which find_package(Pulp)
+# loads after finding Vellum; the lowercase alias keeps one spelling working in
+# both.
+if(TARGET Pulp::vellum AND NOT TARGET pulp::vellum)
+    add_library(pulp::vellum ALIAS Pulp::vellum)
+endif()
+
+# The shared libraries in `root`'s link closure: the Vellum dylibs an editor
+# loads at run time. Static and interface targets are walked, not listed.
+function(_pulp_vellum_runtime_libraries out_var root)
+    set(_libraries "")
+    set(_seen "")
+    set(_pending "${root}")
+    while(_pending)
+        list(POP_FRONT _pending _item)
+        if(_item MATCHES "^\\$<LINK_ONLY:(.+)>$")
+            set(_item "${CMAKE_MATCH_1}")
+        endif()
+        if(NOT TARGET "${_item}")
+            continue()
+        endif()
+        get_target_property(_aliased "${_item}" ALIASED_TARGET)
+        if(_aliased)
+            set(_item "${_aliased}")
+        endif()
+        if(_item IN_LIST _seen)
+            continue()
+        endif()
+        list(APPEND _seen "${_item}")
+        get_target_property(_type "${_item}" TYPE)
+        if(_type STREQUAL "SHARED_LIBRARY")
+            list(APPEND _libraries "${_item}")
+        endif()
+        get_target_property(_links "${_item}" INTERFACE_LINK_LIBRARIES)
+        if(_links)
+            list(APPEND _pending ${_links})
+        endif()
+    endwhile()
+    set(${out_var} "${_libraries}" PARENT_SCOPE)
+endfunction()
+
+function(pulp_add_vellum_editor_package package)
+    cmake_parse_arguments(PARSE_ARGV 1 _vellum_pkg "" "VIEW_HEADER;VIEW_TYPE" "VIEW_INCLUDE_DIRS;SOURCES")
+    if(NOT _vellum_pkg_VIEW_HEADER OR NOT _vellum_pkg_VIEW_TYPE)
+        message(FATAL_ERROR "${package}: VIEW_HEADER and VIEW_TYPE are required")
+    endif()
+    if(NOT TARGET Vellum::MirrorView_core AND (PULP_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS"))
+        message(FATAL_ERROR "${package}: this configure targets iOS, and the Vellum SDK "
+            "on the prefix path has no iOS slice (Vellum::MirrorView_core is absent). "
+            "An iOS AUv3 with a Vellum editor needs a Vellum SDK built for iOS; it will "
+            "not be built without an editor.")
+    endif()
+    if(NOT TARGET Vellum::MirrorView_core)
+        message(FATAL_ERROR "${package}: pulp_add_vellum_editor_package needs "
+            "Vellum::MirrorView_core, which this Vellum SDK does not provide "
+            "(the v0.2.0 release lacks it; use a Vellum SDK that ships the view layer)")
+    endif()
+    if(TARGET Pulp::vellum)
+        set(_pulp_vellum_target Pulp::vellum)
+    elseif(TARGET pulp::vellum)
+        set(_pulp_vellum_target pulp::vellum)
+    else()
+        message(FATAL_ERROR "${package}: pulp_add_vellum_editor_package needs "
+            "the Pulp SDK's optional pulp-vellum integration; configure Pulp with "
+            "PULP_ENABLE_PULP_VELLUM=ON and install that SDK")
+    endif()
+    if(package MATCHES "::")
+        string(REPLACE "::" "-" _package_target "${package}")
+    else()
+        set(_package_target "${package}")
+    endif()
+    if(TARGET "${package}" OR TARGET "${_package_target}")
+        message(FATAL_ERROR "Vellum editor package target '${package}' already exists")
+    endif()
+    add_library("${_package_target}" INTERFACE)
+    if(package MATCHES "::")
+        add_library("${package}" ALIAS "${_package_target}")
+    endif()
+
+    string(MAKE_C_IDENTIFIER "${_package_target}" _package_id)
+    set(_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/pulp-vellum/editor-packages")
+    file(MAKE_DIRECTORY "${_generated_dir}")
+    set(_generated_header "${_generated_dir}/${_package_id}.hpp")
+    file(WRITE "${_generated_header}"
+"#pragma once\n#include <pulp/vellum/editor.hpp>\n#include <${_vellum_pkg_VIEW_HEADER}>\n\nnamespace pulp::vellum::generated {\ninline ::pulp::format::EditorFactory* ${_package_id}() {\n    return ::pulp::vellum::editor_factory<${_vellum_pkg_VIEW_TYPE}>();\n}\n} // namespace pulp::vellum::generated\n")
+    target_include_directories("${_package_target}" INTERFACE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}" ${_vellum_pkg_VIEW_INCLUDE_DIRS})
+    target_link_libraries("${_package_target}" INTERFACE
+        ${_pulp_vellum_target} Vellum::MirrorView_core)
+    # View sources compile in each target that links the package, where
+    # Vellum's include paths are present; the plug-in's audio core never sees
+    # them.
+    foreach(_source IN LISTS _vellum_pkg_SOURCES)
+        cmake_path(ABSOLUTE_PATH _source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            NORMALIZE OUTPUT_VARIABLE _source_path)
+        target_sources("${_package_target}" INTERFACE "${_source_path}")
+    endforeach()
+    # The editor loads Vellum's dylibs; each plug-in module carries copies so
+    # the bundle does not depend on where the Vellum SDK was installed.
+    _pulp_vellum_runtime_libraries(_runtime_libraries "${_package_target}")
+    set_target_properties("${_package_target}" PROPERTIES
+        PULP_EDITOR_FACTORY_FUNCTION "pulp::vellum::generated::${_package_id}"
+        PULP_EDITOR_FACTORY_HEADER "pulp-vellum/editor-packages/${_package_id}.hpp"
+        PULP_EDITOR_RUNTIME_LIBRARIES "${_runtime_libraries}")
+    unset(_pulp_vellum_target)
+endfunction()
+
+# Built-in package for UI_SCRIPT. Keep its script library out of other Vellum editors.
+# An SDK whose UI comes from Vellum serves its editors from the exact Vellum it
+# was built against. When PulpConfig did not find that package the editor
+# cannot be built, so say which Vellum is missing and how to go without it.
+function(_pulp_vellum_require_package context)
+    if(NOT TARGET Vellum::MirrorView_core)
+        set(_version "")
+        if(TARGET Pulp::vellum)
+            get_target_property(_version Pulp::vellum PULP_VELLUM_SDK_VERSION)
+        endif()
+        if(NOT _version)
+            set(_version "(version not recorded)")
+        endif()
+        message(FATAL_ERROR
+            "${context}: this Pulp SDK serves its editors from Vellum ${_version}, "
+            "but that Vellum package was not found. Reinstall the Pulp SDK (it carries "
+            "it under share/pulp/vellum-sdk) or put Vellum ${_version} on "
+            "CMAKE_PREFIX_PATH; NO_EDITOR or UI none builds the plug-in without an editor.")
+    endif()
+endfunction()
+
+function(_pulp_vellum_scripted_package context out_var)
+    if(PULP_SDK_UI_FROM_VELLUM)
+        _pulp_vellum_require_package("${context}")
+    endif()
+    if(TARGET Pulp::vellum-scripted)
+        set(_scripted Pulp::vellum-scripted)
+    elseif(TARGET pulp::vellum-scripted)
+        set(_scripted pulp::vellum-scripted)
+    else()
+        message(FATAL_ERROR
+            "${context}: UI_ENGINE vellum requires PULP_ENABLE_PULP_VELLUM=ON "
+            "and a Vellum SDK with Vellum::MirrorView_script")
+    endif()
+    if(NOT TARGET pulp-vellum-scripted-package)
+        add_library(pulp-vellum-scripted-package INTERFACE)
+        target_link_libraries(pulp-vellum-scripted-package INTERFACE "${_scripted}")
+        _pulp_vellum_runtime_libraries(_runtime_libraries Vellum::MirrorView_script)
+        set_target_properties(pulp-vellum-scripted-package PROPERTIES
+            PULP_EDITOR_FACTORY_FUNCTION "pulp::vellum::scripted_editor_factory"
+            PULP_EDITOR_FACTORY_HEADER "pulp/vellum/scripted_editor.hpp"
+            PULP_EDITOR_RUNTIME_LIBRARIES "${_runtime_libraries}"
+            PULP_VELLUM_SCRIPTED_EDITOR TRUE)
+    endif()
+    set(${out_var} pulp-vellum-scripted-package PARENT_SCOPE)
+endfunction()
+
+# Built-in package for UI_ENGINE vellum without UI_SCRIPT: the generated
+# parameter editor (pulp::vellum::AutoUi), which needs no script runtime.
+function(_pulp_vellum_auto_ui_package context out_var)
+    if(PULP_SDK_UI_FROM_VELLUM)
+        _pulp_vellum_require_package("${context}")
+    endif()
+    if(TARGET Pulp::vellum)
+        set(_vellum Pulp::vellum)
+    elseif(TARGET pulp::vellum)
+        set(_vellum pulp::vellum)
+    else()
+        message(FATAL_ERROR "${context}: UI_ENGINE vellum requires PULP_ENABLE_PULP_VELLUM=ON")
+    endif()
+    if(NOT TARGET pulp-vellum-auto-ui-package)
+        add_library(pulp-vellum-auto-ui-package INTERFACE)
+        target_link_libraries(pulp-vellum-auto-ui-package INTERFACE "${_vellum}")
+        _pulp_vellum_runtime_libraries(_runtime_libraries Vellum::MirrorView_core)
+        set_target_properties(pulp-vellum-auto-ui-package PROPERTIES
+            PULP_EDITOR_FACTORY_FUNCTION "pulp::vellum::auto_ui_editor_factory"
+            PULP_EDITOR_FACTORY_HEADER "pulp/vellum/auto_ui.hpp"
+            PULP_EDITOR_RUNTIME_LIBRARIES "${_runtime_libraries}")
+    endif()
+    set(${out_var} pulp-vellum-auto-ui-package PARENT_SCOPE)
+endfunction()

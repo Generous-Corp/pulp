@@ -10,7 +10,10 @@ target_include_directories(pulp-tool-gpu-health-model
     PRIVATE
         $<BUILD_INTERFACE:${choc_SOURCE_DIR}>)
 
-if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+# The probes render through Pulp's 2D renderer, which the in-tree Vellum UI mode
+# serves from Vellum, so the mode leaves them out (the model library stays).
+if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT ANDROID AND NOT IOS
+        AND PROJECT_IS_TOP_LEVEL)
     add_library(pulp-tool-gpu-health-probes STATIC
         src/gpu_health.cpp)
     add_library(pulp::tool-gpu-health-probes ALIAS pulp-tool-gpu-health-probes)
@@ -44,7 +47,7 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     target_link_libraries(pulp-test-gpu-health-read-result PRIVATE
         pulp::tool-gpu-health-model Catch2::Catch2WithMain)
 
-    if(PULP_ENABLE_GPU)
+    if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
         add_executable(pulp-test-gpu-health-provider
             ${CMAKE_SOURCE_DIR}/test/test_gpu_health_provider.cpp)
         target_link_libraries(pulp-test-gpu-health-provider PRIVATE

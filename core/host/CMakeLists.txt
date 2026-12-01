@@ -8,6 +8,13 @@ target_include_directories(pulp-host
         $<INSTALL_INTERFACE:include>
 )
 
+# Tempo and ordinary event validation must recognize non-finite host values.
+if(MSVC)
+    set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:precise)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -fno-finite-math-only)
+endif()
+
 target_sources(pulp-host PRIVATE
     src/scanner.cpp
     src/signal_graph.cpp
@@ -24,12 +31,16 @@ target_sources(pulp-host PRIVATE
     src/processor_signal_graph_binding.cpp
     src/processor_restore.cpp
     src/trigger_graph.cpp
+    src/signal_graph_compile_nodes.cpp
+    src/signal_graph_compile_runtime.cpp
+    src/signal_graph_compile_routed.cpp
     src/signal_graph_prepare.cpp
     src/signal_graph_reference_walk.cpp
     src/signal_graph_live_swap.cpp
     src/signal_graph_live_swap_catalog.cpp
     src/signal_graph_prepared_description_capture.cpp
     src/signal_graph_prepared_edit_admission.cpp
+    src/signal_graph_prepared_edit_adoption.cpp
     src/signal_graph_prepared_topology_edit.cpp
     src/prepared_description.cpp
     src/resolved_identity_validation.cpp
@@ -37,6 +48,8 @@ target_sources(pulp-host PRIVATE
     src/plugin_slot.cpp
     src/graph_serializer.cpp
     src/graph_serializer_regions.cpp
+    src/graph_serializer_plugin_resolver.cpp
+    src/graph_serializer_save.cpp
     src/graph_patch.cpp
     src/graph_patch_constructors.cpp
     src/graph_file_reload.cpp
@@ -79,6 +92,7 @@ target_sources(pulp-host PRIVATE
     src/graph_timing_contract.cpp
     src/baked_graph_processor.cpp
     src/baked_graph_param_injection.cpp
+    src/tempo_param_binding.cpp
     src/baked_codec.cpp
     src/anticipation_eligibility.cpp
     src/anticipation_partition.cpp
@@ -99,7 +113,11 @@ target_sources(pulp-host PRIVATE
     src/bounded_delay_descriptor.cpp
 )
 
-target_link_libraries(pulp-host PUBLIC pulp::audio pulp::format pulp::graph pulp::midi pulp::playback pulp::runtime pulp::state)
+# pulp::format-core, not the pulp::format umbrella: the umbrella carries
+# pulp::format-view and with it Pulp's view stack, which a host consumer must
+# not inherit. A consumer that wants the format adapters or the editor bridge
+# links pulp::format itself (test/cmake/host_link_edge_tests.cmake checks this).
+target_link_libraries(pulp-host PUBLIC pulp::audio pulp::format-core pulp::graph pulp::midi pulp::playback pulp::runtime pulp::state)
 target_link_libraries(pulp-host PUBLIC pulp::native-components)
 # GraphEditorView, the audio-UI consumer of the host graph, lives in
 # pulp-view-graph-editor (core/view/audio), so the host does not depend on view-core.

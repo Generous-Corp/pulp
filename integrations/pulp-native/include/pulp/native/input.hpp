@@ -1,8 +1,8 @@
 #pragma once
 
 /// @file input.hpp
-/// Neutral input events for a native-surface editor, and the macOS translation
-/// from `NSEvent`.
+/// Neutral input events for a native-surface editor, the macOS translation
+/// from `NSEvent`, and the X11 translation tables.
 ///
 /// The events name no AppKit type. Positions are in logical points with the
 /// origin at the surface's top-left, so a client converts to pixels with the
@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pulp::native {
 
@@ -317,6 +318,109 @@ std::optional<KeyEvent> translate_key(void* ns_event);
 /// that key with its side (left or right shift). Caps Lock reports down when
 /// it turns on and up when it turns off.
 std::optional<KeyEvent> translate_flags_changed(void* ns_event);
+
+// ── X11 translation ──────────────────────────────────────────────────────────
+//
+// Pure tables over X11 protocol values (keysyms, state masks, button numbers).
+// They need no X headers, so they are built and testable on every platform;
+// the X11 surface backend feeds them what the server sends.
+
+/// The key for the X keysym a key produces at its first level (the unshifted
+/// symbol: lower-case letters, digits, keypad keys with and without Num Lock),
+/// or `Key::unknown`. An upper-case letter keysym maps to its letter.
+Key key_for_x11_keysym(std::uint32_t keysym) noexcept;
+
+/// Modifier bits from an X event `state`: Shift, Lock (Caps Lock), Control,
+/// Mod1 (Alt, as `modifier_option`) and Mod4 (Super, as `modifier_command`).
+std::uint32_t modifiers_from_x11_state(unsigned state) noexcept;
+
+/// `PointerEvent::buttons_held` from the button bits of an X event `state`
+/// (Button1Mask to Button5Mask): bit 0 left, bit 1 right, bit 2 middle, and
+/// bit n for button number n of a further button.
+std::uint32_t buttons_held_from_x11_state(unsigned state) noexcept;
+
+/// The pointer button for X button number 1 (left), 2 (middle), 3 (right) or
+/// 8 and up (further buttons, numbered from 3). Buttons 4 to 7 are wheel
+/// motion and map to `PointerButton::none`; `number` receives the Pulp button
+/// number (0 left, 1 right, 2 middle), or -1 for a wheel button.
+PointerButton pointer_button_for_x11(unsigned button, int& number) noexcept;
+
+/// Wheel motion for X button 4 (up), 5 (down), 6 (left) or 7 (right), in
+/// lines, with the sign convention of `WheelEvent` (positive `dy` moves
+/// content down, positive `dx` moves content right). False for any other
+/// button.
+bool wheel_delta_for_x11_button(unsigned button, double& dx, double& dy) noexcept;
+
+/// The X11 core cursor-font shape (`XC_*`) for `cursor`: `XC_left_ptr` for the
+/// arrow, `XC_hand2` for the pointing hand, `XC_xterm` for the I-beam, and so
+/// on. Pure; the X11 backend passes it to `XCreateFontCursor`.
+unsigned x11_cursor_shape(Cursor cursor) noexcept;
+
+// ── Win32 translation ────────────────────────────────────────────────────────
+//
+// Pure tables over Win32 message values, with no Windows headers, so they are
+// built and tested on every platform; the Win32 surface backend feeds them what
+// its window procedure receives.
+
+/// The key for a virtual-key code (`VK_*`); `extended` is the extended-key bit
+/// of `lParam` (bit 24), which tells the Enter on the keypad from the main one.
+/// `Key::unknown` for a code with no key.
+///
+/// Win32 reports Shift, Ctrl and Alt as the generic `VK_SHIFT`, `VK_CONTROL`
+/// and `VK_MENU` for both sides, so the side comes from `lParam`: the scan code
+/// (bits 16-23, 0x36 for right Shift) for Shift, and the extended bit for Ctrl
+/// and Alt. Pass `scan_code` for those; the side-specific `VK_L*` / `VK_R*`
+/// codes ignore it.
+Key key_for_win32_vk(std::uint32_t vk, bool extended, std::uint32_t scan_code = 0) noexcept;
+
+/// Which key-downs the client took, so the `WM_CHAR` they generate can be
+/// dropped and nothing else is. A character is tied to its key by the scan code
+/// and extended bit of `lParam`, so a taken key that makes no character (an
+/// arrow, a shortcut) never swallows a later, unrelated one.
+class Win32TakenKeys {
+  public:
+    /// The scan-code identity of a key message's `lParam`: the scan code with
+    /// the extended bit above it.
+    static std::uint32_t id_from_lparam(std::uint64_t lparam) noexcept {
+        return static_cast<std::uint32_t>((lparam >> 16) & 0xff) |
+               (static_cast<std::uint32_t>((lparam >> 24) & 1) << 8);
+    }
+    /// The client took the key-down with this id (its repeats too).
+    void taken(std::uint32_t id);
+    /// The key was released; its characters are over.
+    void released(std::uint32_t id);
+    /// Whether a `WM_CHAR` with this id comes from a taken key.
+    bool suppresses_char(std::uint32_t id) const noexcept;
+    /// Forget everything: focus changed or the window went away, so releases
+    /// may never arrive.
+    void clear() noexcept {
+        ids_.clear();
+    }
+
+  private:
+    std::vector<std::uint32_t> ids_;
+};
+
+/// Modifier bits from the states of the modifier keys.
+std::uint32_t modifiers_from_win32_keys(bool shift, bool control, bool alt, bool windows,
+                                        bool caps_lock) noexcept;
+
+/// `PointerEvent::buttons_held` from the `MK_*` bits of a mouse message's
+/// `wParam`: bit 0 left, bit 1 right, bit 2 middle, and bits 3 and 4 for the
+/// two extra buttons.
+std::uint32_t buttons_held_from_win32_mk(unsigned mk) noexcept;
+
+/// Wheel lines for a `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL` delta (`WHEEL_DELTA`
+/// is 120 per detent), with the sign convention of `WheelEvent`: a vertical
+/// wheel turned away from the user (positive delta) moves content down. A
+/// horizontal delta is positive when the wheel tilts right, which moves content
+/// left, so pass `horizontal` to flip it.
+double win32_wheel_lines(int delta, bool horizontal) noexcept;
+
+/// The system cursor resource id (`IDC_*`) for `cursor`; the Win32 backend
+/// passes it to `LoadCursor`. Windows has no open-hand or grab cursor: the
+/// pointing hand stands for the open hand and the four-way arrow for the closed.
+unsigned win32_cursor_resource(Cursor cursor) noexcept;
 
 /// The `NSCursor*` for `cursor`. A cursor the running system has no public
 /// equivalent for falls back to the arrow; `cursor_is_native` says which.

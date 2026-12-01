@@ -77,6 +77,15 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME clock-only-temp-key-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_clock_only_temp_key_guard.py")
     set_tests_properties(clock-only-temp-key-guard-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME gates-named-failures-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_named_failures.py")
+    set_tests_properties(gates-named-failures-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME gates-preflight-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_preflight.py")
+    set_tests_properties(gates-preflight-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME gates-gate-host-python-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_gate_host_python.py")
+    set_tests_properties(gates-gate-host-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME deps-audit-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit.py")
     set_tests_properties(deps-audit-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
@@ -84,8 +93,56 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit_extra.py")
     set_tests_properties(deps-audit-extra-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME deps-audit-vellum-drift-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/deps/test_audit_vellum_drift.py")
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_audit_vellum_drift.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
     set_tests_properties(deps-audit-vellum-drift-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME deps-cmake-commands-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_cmake_commands.py")
+    set_tests_properties(deps-cmake-commands-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME pulp-lock-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_pulp_lock.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
+    set_tests_properties(pulp-lock-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # pulp_lock_update.py: release resolution, digest verification, and the
+    # all-or-nothing rewrite of pulp.lock and the files that mirror it.
+    add_test(NAME pulp-lock-update-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_pulp_lock_update.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
+    set_tests_properties(pulp-lock-update-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # vellum-pin-bump.yml structure (secrets only after the download) and the
+    # one-open-bump-PR decision in vellum_pin_bump_pr.py.
+    add_test(NAME vellum-pin-bump-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_vellum_pin_bump.py")
+    set_tests_properties(vellum-pin-bump-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # bundle_vellum_sdk.py: lock-pinned darwin-arm64 archive verification,
+    # safe extraction, staging refusal, and NOTICE merge idempotence.
+    add_test(NAME vellum-sdk-bundle-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_bundle_vellum_sdk.py")
+    set_tests_properties(vellum-sdk-bundle-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # PulpVellumResolve.cmake + bundle_vellum_sdk.py --vellum: configure-time
+    # precedence, pinned/latest/explicit selection, checksum refusal, offline
+    # errors and PULP_UI=none, against a fake release server.
+    add_test(NAME vellum-resolve-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_resolve.py")
+    set_tests_properties(vellum-resolve-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
+    # vellum_version_gate.py: the pinned Vellum version appears only in pulp.lock.
+    add_test(NAME vellum-version-gate COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_version_gate.py")
+    set_tests_properties(vellum-version-gate PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # check_vellum_sdk_staging.py: the release refuses an SDK staging tree
+    # without the pulp-vellum headers, library or Pulp::vellum export.
+    add_test(NAME vellum-sdk-staging-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_check_vellum_sdk_staging.py")
+    set_tests_properties(vellum-sdk-staging-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # vellum_suite_lane.py: every suite the in-tree Vellum mode retires as
+    # Pulp-UI code has one disposition in test/vellum-suite-lane/manifest.json,
+    # and the lane generator respells and refuses as documented.
+    add_test(NAME vellum-suite-lane-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_suite_lane.py")
+    set_tests_properties(vellum-suite-lane-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME harness-adapters-base-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/harness/tests/test_adapters_base.py")
     set_tests_properties(harness-adapters-base-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
@@ -179,6 +236,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME daw-smoke-reaper-smoke-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/testing/daw-smoke/test_reaper_smoke.py")
     set_tests_properties(daw-smoke-reaper-smoke-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME daw-smoke-reaper-perf-capture-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/testing/daw-smoke/test_reaper_perf_capture.py")
+    set_tests_properties(daw-smoke-reaper-perf-capture-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME daw-smoke-sample-region-native-reaper-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/testing/daw-smoke/test_sample_region_native_reaper.py")
     set_tests_properties(daw-smoke-sample-region-native-reaper-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)

@@ -50,6 +50,23 @@ def test_visual_dependency_pins_match_manifest() -> None:
         assert determinism["release_assets"][platform]["sha256"] == expected_sha
 
 
+def test_renderer_archive_selection_matches_vellum_mirror(monkeypatch) -> None:
+    from tools.scripts.fetch_skia_for_release import manifest_asset
+
+    monkeypatch.chdir(REPO_ROOT)
+    skia = _manifest_entry("Skia")
+    mirror = skia["vellum_mirror_renderer"]
+    assert mirror["url"].endswith(
+        "/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip"
+    )
+    assert mirror["sha256"] == "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
+    assert mirror["libdawn_combined_sha256"] == "9012e32207a540c5eaa8f60afb3377381a3d5de66d3fa57e5ae029ec57b494bc"
+    for platform in ("darwin-arm64", "darwin-x64", "darwin-universal"):
+        _, asset = manifest_asset(platform)
+        assert asset["sha256"] == mirror["sha256"]
+        assert asset["url"] == mirror["url"]
+
+
 def test_bundled_font_hashes_are_stable() -> None:
     for relpath, expected_sha in pins.FONT_SHA256.items():
         assert _sha256(REPO_ROOT / relpath) == expected_sha

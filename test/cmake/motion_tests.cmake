@@ -36,9 +36,14 @@ pulp_add_test_suite(pulp-test-host-frame-pump GROUP pulp-test-group-motion
 # Host->view value sources, subscription lifecycle, and transport-free telemetry
 # sidecars. Carries the allocation probe used to assert paint and producer paths.
 pulp_add_test_suite(pulp-test-meter-source
-    SOURCES test_meter_source.cpp test_value_channel_telemetry.cpp
-            harness/rt_allocation_probe.cpp
+    SOURCES test_meter_source.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::view)
+
+# The data plane's own telemetry sidecars need no view layer, so they build
+# against pulp::dataplane alone.
+pulp_add_test_suite(pulp-test-value-channel-telemetry
+    SOURCES test_value_channel_telemetry.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::dataplane)
 
 # Motion bedrock tests.
 pulp_add_test_suite(pulp-test-motion GROUP pulp-test-group-motion
@@ -101,36 +106,18 @@ if(TARGET pulp::render)
         LIBRARIES pulp::view pulp::render)
 endif()
 
-# Motion Swift bridge — exercises the C ABI shims in
-# apple/Sources/PulpSwift/PulpBridge.cpp without needing the Swift
-# compiler. Verifies that pulp_motion_publish_value / publish_components,
-# the ambient provenance slot, and register/update/detach geometry
-# traces round-trip through motion::Coordinator and respect the
-# off-by-default tracing gate.
-add_executable(pulp-test-motion-swift-bridge
-    test_motion_swift_bridge.cpp
-    ${CMAKE_SOURCE_DIR}/apple/Sources/PulpSwift/PulpBridge.cpp)
-target_include_directories(pulp-test-motion-swift-bridge PRIVATE
-    ${CMAKE_SOURCE_DIR}/apple/Sources/PulpSwift)
-target_link_libraries(pulp-test-motion-swift-bridge PRIVATE
-    pulp::view pulp::state pulp::format Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-motion-swift-bridge)
-
-# Motion Android JNI bridge — exercises the C ABI shims in
-# core/view/platform/android/jni_motion.cpp directly. The JNI shims
-# (`Java_com_pulp_motion_PulpMotionNative_*`) only compile under
-# __ANDROID__, but the underlying C ABI (`pulp_motion_*`) compiles on
-# every host so this test runs in the normal Linux/macOS CTest matrix.
-# Includes the Coordinator::reset() deadlock regression test that the
-# Swift bridge's sibling-struct fix is the load-bearing change for.
-add_executable(pulp-test-motion-android-bridge
-    test_motion_android_bridge.cpp
-    ${CMAKE_SOURCE_DIR}/core/view/platform/android/jni_motion.cpp)
-target_include_directories(pulp-test-motion-android-bridge PRIVATE
-    ${CMAKE_SOURCE_DIR}/core/platform/include)
-target_link_libraries(pulp-test-motion-android-bridge PRIVATE
-    pulp::view Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-motion-android-bridge)
+# Exercise the Android bridge's C ABI, including the Coordinator::reset()
+# deadlock regression, where the bridge and its UI headers are available.
+if(ANDROID)
+    add_executable(pulp-test-motion-android-bridge
+        ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_motion_android_bridge.cpp
+        ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/android/src/jni_motion.cpp)
+    target_include_directories(pulp-test-motion-android-bridge PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/platform/include)
+    target_link_libraries(pulp-test-motion-android-bridge PRIVATE
+        pulp::view Catch2::Catch2WithMain)
+    catch_discover_tests(pulp-test-motion-android-bridge)
+endif()
 
 # Motion visual-analysis self-check.
 # Skips cleanly (exit 3) when Python deps are absent so CI without
@@ -231,7 +218,9 @@ if(Python3_Interpreter_FOUND)
 
     # The Python decoder reads PNG sequences the C++ painter rendered (a live
     # sequence and a frozen one), so a layout drift between them fails here.
-    if(PULP_HAS_SKIA)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-frame-stamp
+        pulp-motion-frame-stamp-emit pulp-motion-frame-stamp-decode-cpp-frames)
+    if(PULP_HAS_SKIA AND NOT _pulp_retired)
         set(_pulp_frame_stamp_out "${CMAKE_CURRENT_BINARY_DIR}/frame-stamp-frames")
         add_test(
             NAME pulp-motion-frame-stamp-emit

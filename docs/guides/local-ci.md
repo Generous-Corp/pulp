@@ -1184,6 +1184,46 @@ Such a dispatch also gets its own concurrency group per run, so a long proof on
 This is a deliberate trade: up to ~24 h of latency on a Windows regression, in
 exchange for merge-queue capacity and spend. Revisit if Windows parity becomes an
 active workstream rather than a background one.
+
+### Hosted Windows checkout keeps LF bytes
+
+Git for Windows defaults to `core.autocrlf=true`. The Windows job in
+`cross-platform-check.yml` therefore sets `core.autocrlf=false` and
+`core.eol=lf` before `actions/checkout`, the same pin `release-cli.yml` uses.
+Without it every text file arrives with CRLF line endings, and tests that diff a
+committed artifact against a regenerated one (the timeline schema drift checks)
+or compare a pinned digest fail on bytes nobody committed.
+
+### Hosted Windows budget and compiler cache
+
+On a GitHub-hosted `windows-latest` runner (4 vCPUs, no remote ccache storage) a
+cold `cross-platform-check.yml` Windows build takes about 2 h 25 min and the
+suite about 30 min more, so the job's `timeout-minutes` is 300 (the hosted
+ceiling is 360). The job restores a ccache directory with `actions/cache/restore` (`.ccache` in
+the workspace, capped at 1 GB by `CCACHE_MAXSIZE`; key
+`ccache-windows-x64-msvc14-<hash of the dependency pins>-<run id>`, falling back
+to the newest entry for the same toolchain). Only the nightly on `main` saves
+it, because the repository's 10 GB Actions cache is already full and a save from
+every dispatch would evict other workflows' entries. A self-hosted runner skips
+both steps and keeps its own storage.
+
+### Windows skips the source-selftest lane
+
+The Windows ctest in `cross-platform-check.yml` excludes the `source-selftest`
+label. Those registrations (`tools/ci/source_selftests.json`) only read the
+checkout, run on ubuntu-latest in the required `Enforce version & skill sync`
+job on every merge group, and many use POSIX-only fixtures. See
+`docs/guides/test-lanes.md`, "The source-selftest lane".
+
+### Windows skips the browser-capture and quarantined labels
+
+The same ctest also excludes `browser-capture` and `windows-pr-quarantine`.
+The `browser-capture` registrations launch a real Chrome, and on a loaded
+hosted runner its CDP capability probe times out; the macOS gate runs them on
+every merge group, so coverage is not lost. `windows-pr-quarantine` is the
+label `build.yml`'s Windows lane already excludes on pull requests, so the two
+Windows lanes now agree on which tests are known not to pass there.
+
 ## The FetchContent cache had to point at a real path
 
 `build.yml` restored and saved three FetchContent paths and none of them ever
@@ -2242,6 +2282,26 @@ Detecting a partially degraded gate pool needs capacity measured against demand 
 a busy pool and a pool at a third of capacity look alike from host presence — and
 nothing implements that today.
 
+## Running `gates.sh` in a fresh checkout or worktree
+
+`tools/scripts/gates.sh origin/main` checks its prerequisites once, before any
+gate, with `gates_preflight.py`, and prints one list with the exact command for
+each. `tools/scripts/gates.sh --bootstrap origin/main` performs the automatic
+ones and continues:
+
+- a shallow clone (`git fetch --unshallow`) and the `pulp-gpu-ledger` merge driver
+  plus hooks path (set for this worktree only) always apply;
+- the VST3/AU SDKs (`./setup.sh --deps-only`), the jsx-runtime packages (`npm ci`)
+  and the CMake file-API reply of an existing build dir block only when the diff
+  reaches a lane that configures a build, and are otherwise printed as notes;
+- a Vellum-enabled build dir is never chosen as the gate build dir and is never
+  moved.
+
+Knobs, each of which prints NOT CHECKED when it skips something:
+`PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
+lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
+default 600).
+
 ## Host resource governance
 
 Pulp's local Macs are shared: CI validation builds run alongside agent and
@@ -2986,6 +3046,16 @@ unlock so queued waiters keep one inode. Tests may set the trusted, absolute
 `PULP_BUILD_DIR_LOCK_ROOT` override; production uses durable per-user
 application state with owner-only permissions (or the user's inherited profile
 ACL on Windows), rather than an OS-purgeable cache or runtime directory.
+Default-configured processes first acquire the shared
+`pulp-build-dir-locks-<user>` coordination lock under the system temp directory,
+then ordinary processes also take the durable host-state lock when it is writable.
+This keeps confined and ordinary processes on one lock identity; if the shared
+coordination root is unavailable, the build fails closed. An explicit
+`PULP_BUILD_DIR_LOCK_ROOT` uses only that root and is never replaced.
+Known limits: a sandbox with a private `/tmp` mount cannot share this lock
+(set `PULP_BUILD_DIR_LOCK_ROOT` to a path every participant sees), and wrappers
+from checkouts that predate this change take only the durable host-state lock,
+so serialization against them resumes once the checkout is updated.
 
 Interactive builds take the same lock without waiting. `tools/ci/governed-build.sh`
 runs every `cmake --build <dir>` under `build_dir_lock.py --no-wait`, which refuses a
@@ -9099,3 +9169,14 @@ workflows (`web-plugins.yml`, `wclap-cloudflare.yml`, `format-baseline-diff.yml`
 call it as `python3 tools/scripts/download_retry.py URL DEST`. The macOS
 `brew install ccache` step in `build.yml` uses the same schedule inline. A new
 workflow download should use the helper rather than a bare `curl -fsSL`.
+
+### Pre-push merge-tree time budget
+
+`PULP_PREPUSH_MERGE_TREE_BOUND` (default 30 seconds, 0 to disable) supplies the
+merge-tree helper's `--overall-bound`. This shared elapsed budget limits worktree
+checkout and checker execution. It does **not** enforce a whole-command deadline:
+Git metadata operations, including `merge-tree`, `commit-tree`, and pruning, and
+worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
+NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
+the push; when merge-tree does not pass cleanly, the hook retains its static
+changed-surface families check.

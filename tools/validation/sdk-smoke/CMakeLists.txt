@@ -41,6 +41,17 @@ set(PULP_SDK_SMOKE_REQUIRE_FORMATS ""
 
 find_package(Pulp REQUIRED CONFIG)
 
+# Installed-SDK QuickJS bytecode consumer. This deliberately uses the public
+# CMake helper from the installed SDK, links only installed Pulp targets, and
+# loads the resulting blob through the public scripted-session path.
+pulp_add_js_bytecode(PulpSDKSmokeBytecodeData
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/bytecode_probe.js"
+    NAMESPACE bytecode_probe
+    WIDGET_BRIDGE_SCRIPT)
+add_executable(PulpSDKSmokeBytecodeProbe bytecode_probe.cpp)
+target_link_libraries(PulpSDKSmokeBytecodeProbe PRIVATE
+    Pulp::view PulpSDKSmokeBytecodeData)
+
 add_executable(PulpSDKSmokeSpectralBandMaskProbe spectral_band_mask_probe.cpp)
 target_link_libraries(PulpSDKSmokeSpectralBandMaskProbe PRIVATE Pulp::signal)
 
@@ -625,4 +636,15 @@ if(TARGET webgpu)
             pulp_validate_bundle_relocatable(${_pulp_gpu_bundle})
         endif()
     endforeach()
+endif()
+
+# Vellum-backed UI names. An SDK that no longer exports one of Pulp::view,
+# Pulp::canvas, Pulp::render, Pulp::view-native or Pulp::design-import from
+# Pulp's own code serves it from Vellum (PulpVellumUiCompat.cmake). Build and
+# run the shared consumer for exactly those names, so each one is proved to
+# compile against a Vellum header, link and execute. An SDK that still exports
+# all five itself reports none and skips this.
+if(PULP_SDK_VELLUM_UI_COMPAT_TARGETS)
+    set(PULP_VELLUM_UI_COMPAT_PROBE_NAMES ${PULP_SDK_VELLUM_UI_COMPAT_TARGETS})
+    add_subdirectory(vellum-ui-compat)
 endif()

@@ -21,6 +21,14 @@
 ///    loop holds no callback into this binary afterwards, and drops every task
 ///    still queued.
 ///
+/// All scopes in a binary share one `CFRunLoopSource` on the main run loop, and
+/// a wake visits only the scopes that have posted work. A source per scope made
+/// every wake walk every live scope, which cost the main thread measurable time
+/// with thousands of idle scopes. The source exists while any scope does and is
+/// removed when the last one is destroyed, so the guarantee above still holds
+/// once a binary has no scope left. Posts from one scope still run in order;
+/// work posted by different scopes runs in the order the scopes first posted.
+///
 /// The common modes include `NSEventTrackingRunLoopMode` and
 /// `NSModalPanelRunLoopMode` once AppKit's NSApplication exists, which is
 /// always true inside a host.
@@ -30,11 +38,24 @@
 /// sources to. A host that exposes its own loop (VST3 `Linux::IRunLoop`, CLAP
 /// timer-support and posix-fd-support) is given to this layer as a
 /// HostRunLoop, and posts and timers then run on the host's UI thread through
-/// it, with no thread and no connection of their own. Without a registered
-/// HostRunLoop main_thread_supported() is false, post() returns false (the
-/// refusal is visible to the caller) and timers never fire.
+/// it, with no thread and no connection of their own. A registered HostRunLoop
+/// is always preferred.
+///
+/// Windows hosts often have none to lend (VST3 has no IRunLoop there, and many
+/// CLAP hosts offer no timer-support). Without one, the first scope made on a
+/// thread opens a message-only window on that thread and posts and timers run
+/// from it (PostMessage and SetTimer), for as long as a scope uses it. Its
+/// work runs only while that thread pumps messages, which a host's UI thread
+/// does, and keeps running inside menu and move/size modal loops. A scope made
+/// on another thread while the window lives is refused. Timers there have
+/// SetTimer's granularity (about 10 ms or more).
+///
+/// On Linux, without a registered HostRunLoop main_thread_supported() is false,
+/// post() returns false (the refusal is visible to the caller) and timers
+/// never fire.
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -96,7 +117,7 @@ bool unregister_host_run_loop(HostRunLoopToken token);
 
 /// Whether this platform has a main-thread backend for MainThreadScope and
 /// MainThreadTimer: always on Apple platforms, elsewhere while a HostRunLoop
-/// is registered.
+/// is registered (on Windows also while a scope holds the fallback window).
 bool main_thread_supported() noexcept;
 
 /// Whether the calling thread is the process main thread, or the registered
@@ -110,6 +131,25 @@ struct MainThreadTimerState;
 /// plus timer fires), process-wide. Lets a test prove an idle scope costs the
 /// main thread nothing without counting unrelated run-loop wake-ups.
 std::uint64_t main_thread_callouts() noexcept;
+#if defined(__APPLE__)
+/// How many times a timer was repositioned in the main run loop with
+/// CFRunLoopTimerSetNextFireDate, process-wide: once per start or one-shot
+/// fire, never per fire of a repeating timer.
+std::uint64_t main_thread_timer_rearms() noexcept;
+/// How many run-loop sources the scopes of this binary have installed on the
+/// main run loop: 0 with no live scope, otherwise 1, however many scopes there
+/// are (they share one source, so an idle scope adds nothing to each wake).
+std::size_t main_thread_source_count() noexcept;
+#endif
+#if defined(_WIN32)
+/// Whether the message-window fallback currently exists: true while a scope
+/// made with no registered host loop is alive. Lets a test prove the fallback
+/// is used only when no host loop is registered, and is gone afterwards.
+bool win32_fallback_live() noexcept;
+/// The window class name of the fallback window (unique to this binary). The
+/// class is registered only while the window exists.
+const wchar_t* win32_fallback_class_name() noexcept;
+#endif
 } // namespace detail
 
 /// Owner of the work one client (typically one editor) schedules on the main
@@ -117,7 +157,8 @@ std::uint64_t main_thread_callouts() noexcept;
 ///
 /// Construct and destroy it on the main thread (the UI thread of the
 /// HostRunLoop in use, which must be registered when it is constructed; a scope
-/// made without one refuses every post). When the destructor returns,
+/// made without one refuses every post, except on Windows, where it uses the
+/// fallback window of its own thread). When the destructor returns,
 /// no task posted through it and no timer bound to it will run again, and no
 /// run-loop callback into this binary remains. Destroying the scope from
 /// inside one of its own tasks or timers is allowed; the remaining queued
@@ -216,7 +257,13 @@ class MainThreadScope {
 };
 
 /// A main-thread timer bound to a MainThreadScope, firing in the common
-/// run-loop modes with zero tolerance (millisecond granularity).
+/// run-loop modes. Every timer has zero tolerance; timers started at
+/// different moments share wake-ups through the period grid described below.
+/// Repeating timers of 50 ms or more fire their first callback one period
+/// after fire_every(), then move onto a grid of their period on the absolute
+/// clock (the second fire comes between one and two periods after the first,
+/// later ones every period), so same-period timers started at different
+/// moments fire in one run-loop pass from the second fire on.
 ///
 /// It is one-shot and reschedulable: fire_after() replaces any pending fire.
 /// fire_every() repeats until cancel() or another fire_after(). All members
@@ -244,7 +291,7 @@ class MainThreadTimer {
     /// When the run loop will fire this timer next, read back from the
     /// run-loop timer itself; nullopt when nothing is pending.
     std::optional<std::chrono::steady_clock::time_point> next_fire() const;
-    /// The tolerance the run loop was given for this timer (zero by design).
+    /// The tolerance the run loop was given for this timer (zero for every timer).
     std::chrono::microseconds tolerance() const;
 
   private:

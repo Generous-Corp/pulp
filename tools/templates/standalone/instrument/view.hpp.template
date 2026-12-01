@@ -1,0 +1,37 @@
+#pragma once
+
+#include <pulp/vellum/editor_env.hpp>
+#include <vellum/view/parameter_binding.hpp>
+#include <vellum/view/view.hpp>
+#include <vellum/view/widgets.hpp>
+
+#include <memory>
+
+namespace {{NAMESPACE}} {
+
+// The editor's root view: one Vellum knob bound to the "Gain" parameter
+// through the editor's ParamPortModel. Dragging the knob is a host gesture;
+// automation and preset loads move it.
+class {{CLASS_NAME}}View final : public ::vellum::view::View {
+public:
+    explicit {{CLASS_NAME}}View(::pulp::vellum::EditorEnv& env) {
+        flex().align_items = ::vellum::view::FlexAlign::center;
+        flex().justify_content = ::vellum::view::FlexJustify::center;
+        auto knob = std::make_unique<::vellum::view::Knob>();
+        knob->set_label("Gain");
+        knob->flex().preferred_width = 100.0f;
+        knob->flex().preferred_height = 100.0f;
+        gain_knob_ = knob.get();
+        add_child(std::move(knob));
+        gain_binding_ = ::vellum::view::bind_parameter(*gain_knob_, env.params,
+                                                       env.params.resolve("Gain"));
+    }
+
+    ::vellum::view::Knob& gain_knob() { return *gain_knob_; }
+
+private:
+    ::vellum::view::Knob* gain_knob_ = nullptr;
+    ::vellum::view::ParameterBinding gain_binding_;
+};
+
+} // namespace {{NAMESPACE}}

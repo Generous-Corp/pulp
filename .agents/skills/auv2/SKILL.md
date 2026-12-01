@@ -272,6 +272,12 @@ file is a view-free `AUCocoaUIBase` factory whose class names
 (`PulpAUContractViewFactory_<MFR>_<CODE>` and `PulpAUContractHostView_...`) are
 per plug-in, and the factory class is exported. Things to keep straight:
 
+- The DAW shows the returned container before the editor's first frame, so the
+  factory backs its layer with `Processor::editor_background()` when the
+  plug-in declares one. Without that, a first-frame colour check sees the
+  container's default, not the plug-in's colour, even when the editor itself
+  opens on the right one.
+
 - The factory returns a container `NSView` that owns a `ContractEditorSession`.
   The editor attaches into the container at creation, so the container is its
   `NativeParent` for its whole life. Host frame changes, backing-scale changes,
@@ -340,6 +346,26 @@ per plug-in, and the factory class is exported. Things to keep straight:
   emoji) as a UTF-16 pair: the helper combines a valid pair into one scalar and
   drops a lone surrogate, so a key's `character` is always a scalar value
   (`[auv2]` "carry an astral character whole" case).
+- Keys reach the container from AppKit only after its key-equivalent pass has
+  already shown them to the editor's own view, so the container's session sets
+  `HostHooks::keys_after_native_pass` and answers
+  `editor_keys_after_native_pass_extension_id`. An editor that consults a
+  global shortcut hook in `offer_key()` must skip it when that id answers, or
+  one press fires the hook twice (measured with a Vellum editor:
+  `pulp-test-au-v2-vellum-view` `[global-hook]`). Model the press with
+  `[window sendEvent:]`, not hand-called `performKeyEquivalent:` +
+  `keyDown:`: the container's `[super keyDown:]` re-enters the window's
+  key-equivalent pass, so the hand-called pair over-counts.
+- A Vellum editor in a plug-in host shares the keyboard with the DAW
+ : with no text field focused its view refuses first responder,
+  a bare key goes up to the host (Logic's Musical Typing, transport), and only
+  a Command chord reaches the root's global hook. `[global-hook]` asserts
+  exactly that; a test that makes the editor view first responder and expects a
+  bare Space at the hook is testing the old behaviour.
+- `pulp-test-au-v2-vellum-view` builds `test_au_v2_contract_view.mm` a second
+  time against Pulp's Vellum bridge (`PULP_TEST_AU_VELLUM`, `[vellum]` cases
+  only), so the AU v2 container is proven with a real Vellum editor without a
+  new test translation unit.
 - `au::contract_view_session(ns_view)` (declared in `au_v2_common.hpp`) reaches
   an open contract view's session, and through it the editor's
   `EditorAutomation`, from an in-process host. A harness that opens contract
@@ -983,8 +1009,11 @@ when the bridge owns that scripted session; custom and AutoUi trees have no such
 destructor and must notify their observers before normal bridge close. The
 native `PluginViewHost` still tears down; keeping a scripted bridge and view
 tree process-live prevents a freed-store access. The
-`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covers this
-owner-disposed ordering, while `test_au_v2_cocoa_ui.mm` covers custom-tree close.
+`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covered this
+owner-disposed ordering until the fixture moved to `UI_ENGINE vellum`: it now
+opens the AU v2 contract view, which never logs that line, so the legacy
+scripted retention path has no host-level test. `test_au_v2_cocoa_ui.mm`
+covers custom-tree close.
 
 ### Plugin-initiated resize is a Logic-only editor transaction
 
@@ -1021,6 +1050,20 @@ plug-in host normalizes `NSEvent.deltaX/deltaY` into Pulp's positive-down
 `MouseEvent::movement_x/movement_y`; generic `ResizableCorner` accumulates those
 native deltas and suppresses the duplicate point-only legacy callback. Product
 code supplies only its size/aspect policy through `on_resize`.
+
+### Tracing contract-editor geometry in a real host
+
+The contract container (`au_v2_contract_view.mm`) logs every geometry step
+with `PULP_AU_RESIZE_TRACE`: the frame it returns, each frame the host sets
+(`host-frame#N`, with the snap decision), every editor or snap-correction
+request and its result, and the move into the host's window. It is off unless
+`PULP_AUV2_RESIZE_TRACE=1` is in the plug-in's environment or the touch file
+`~/Library/Logs/Pulp/au-resize-trace.enabled` exists. Logic hosts AU v2 out
+of process, where a shell variable never arrives, so use the touch file there;
+lines append to `~/Library/Logs/Pulp/au-resize-trace.log` (rolled at 1 MiB to
+`.log.1`). The home is resolved with `getpwuid`, not `HOME`, because a
+sandboxed hosting service points `HOME` at its container; a sandbox that also
+denies the write leaves only the stderr copy, which Console shows.
 
 ### Out-of-process Logic starves the CPU editor's paint — drive it from the pump
 
@@ -1219,7 +1262,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1690,3 +1734,84 @@ generated values. Register final values before `define_parameters()` returns:
 registering the same ID twice keeps both entries in `all_params()`.
 `test/support/generated_range_processor.hpp` and the `[generated]` cases in
 `test_au_v2_param_display.mm` cover this.
+
+## Class-info state is a compact blob under `pulp-state-v2`
+
+`save_pulp_state()` writes one entry, `pulp-state-v2` (`au::compact_state`,
+`au_v2_common.hpp`): the parameters that differ from their declared default
+(varint id + f32, compared bit for bit), the processor payload, and a CRC-32.
+`restore_pulp_state()` reads `pulp-state-v2` first and falls back to the
+`pulp-state` PLST envelope that earlier versions wrote, so old sessions load.
+
+* **Why a second copy at all:** the entry restores parameters synchronously
+  inside `SetProperty(ClassInfo)`, and it carries values the processor's own
+  payload may not (a host that reads parameters right after setState needs
+  them). Do not drop it to save bytes.
+* **Unlisted means default** only when the saved `state_version` equals the
+  store's; for an older version the listed entries go through the store's
+  migrations and unlisted ones keep their current value, as in the legacy format.
+* **The key is new on purpose.** New bytes under `pulp-state` would make an older
+  build fail the whole restore (`InvalidPropertyValue`); an unknown key is
+  ignored. The cost is that a session saved by this version loses its Pulp state
+  when opened by an older build.
+* **Untrusted input:** `compact_state::decode` checks every length against the
+  bytes remaining, rejects duplicate ids and over-long varints, and writes
+  nothing to the store. The payload is limited to 4 GiB. Test fixture for the
+  legacy format: `test/fixtures/au_state/legacy_pulp_state.inc`.
+* **Tests that build a class info by hand** need the base class's identity keys
+  or `AUBase::RestoreState` rejects the dictionary before Pulp's entry is read;
+  start from a real `SaveState()` result (`make_class_info` in
+  `test_au_plugin_state.mm`). AUv3 `fullState` and VST3 keep the PLST envelope.
+* **A processor that owns its class-info state** overrides
+  `Processor::class_info_owns_plugin_state()` (default false). Save then writes
+  parameters only (flag bit 0) and skips `serialize_plugin_state()`; restore
+  applies the parameters and does not call `deserialize_plugin_state()`. Order:
+  `AUBase::RestoreState`, then the compact parameters, so an AU subclass that
+  restores its own key after calling the Pulp `RestoreState` sees parameters
+  already applied. Legacy `pulp-state` class infos still restore their payload.
+* **CRC-32** is `StateStore::crc32` (table driven, same value as the bitwise
+  definition); the parameter blob, PLST envelope and compact blob share it.
+
+## Host automation mirrored back by the plug-in is not an edit
+
+A plug-in that writes a host-automated value back into the store on the main
+thread (e.g. after quantising it) must not reach the host as an edit: hosts
+treat the parameter as touched and stop applying its envelope. the listener in `wire_host_parameter_bridge`, shares
+`HostWriteEchoGuard` with the VST3 bridge: off-main-thread host writes are
+remembered per parameter and a non-host write inside `kWindowNs` is not
+reported unless a gesture is open on it. Do not report from a new listener
+without consulting the guard.
+
+An editor port's one-shot is the exception to "unless a gesture is open".
+`StateStoreParamPort::set` brackets a bare write in its own gesture, so a
+gesture IS open while the value lands. The port marks that bracket with
+`ScopedOneShotParameterEdit`, and `is_echo` ignores it, so a script mirroring
+automation through the port is silent like a direct store write. The gesture
+callbacks must also drop the bracket's begin and end: check
+`is_one_shot_echo(id)` there, or the host gets an empty touch with no value.
+
+`wire_host_parameter_bridge` has an injectable notification sink overload for
+listener regression coverage; the production overload still uses
+`AUEventListenerNotify`. `[echo-wiring]` checks suppression, gestures, untouched
+parameters, and expiration through this actual listener.
+
+## Runtime context
+
+All three AU v2 classes (effect, instrument, MIDI processor) publish
+`make_runtime_context(WrapperFormat::au_v2, Embedding::plugin)` before
+`define_parameters()`. The instrument publishes inside
+`create_au_v2_processor()`, used by its delegating constructor, because the
+`MusicDeviceBase` initializer already calls `descriptor()` for the element
+counts; publishing in the constructor body would be too late. `host_reported_name` is the in-process host's bundle
+identifier from the once-per-process detection (`detected_host_identifier()`),
+and the adapter's host quirks come from `processor_->runtime_context().host`,
+not a fresh `detect_host_info()`. The Cocoa view reads the same context for its
+Logic container-resize decision.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

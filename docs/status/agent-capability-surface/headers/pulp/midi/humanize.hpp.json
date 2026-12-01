@@ -1,11 +1,12 @@
 {
   "domain": "midi",
   "source": "core/midi/include/pulp/midi/humanize.hpp",
-  "fingerprint": "sha256:1c4307dd8107cb3e38f9b3fd5046303f8ab8346164f021ecca414c9f227468b1",
+  "fingerprint": "sha256:caa335a5a5107f44918189793f88d51209dbcf614ceb9de5e90ba6802b0bab24",
   "include": "pulp/midi/humanize.hpp",
   "disposition": "capability_entrypoint",
   "capability_keys": [
-    "midi.humanize"
+    "midi.humanize",
+    "midi.humanize-within-block"
   ],
   "rationale": "Public binding for a curated consumer capability."
 }

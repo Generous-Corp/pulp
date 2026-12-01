@@ -1,0 +1,98 @@
+name: Vellum pin bump
+
+# Keeps pulp.lock on the newest published Vellum release. Every few hours (or on
+# demand) it runs tools/deps/pulp_lock_update.py, which only accepts a release whose
+# SHA256SUMS and archive digests verify, and opens ONE `chore(deps): pin Vellum <tag>`
+# pull request when the pin moves. It never merges or arms anything: the standing
+# reviewers and the merge steward admit the PR like any other.
+#
+# The steps that download Vellum archives hold no secret. RELEASE_BOT_TOKEN, the
+# same PAT version-at-land.yml uses so the PR's checks are not suppressed, is
+# referenced only by the last step, which pushes the bot branch and opens the PR.
+# A refusal opens or updates one tracking issue and closes it on the next success.
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Vellum release tag to pin instead of the newest (for example v0.2.4)"
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vellum-pin-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Pin the newest Vellum release
+    if: github.repository == vars.PULP_PRIMARY_REPO
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Resolve, download and verify the release
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          log="$RUNNER_TEMP/update.log"
+          if [ -n "$REQUESTED_TAG" ]; then
+            python3 tools/deps/pulp_lock_update.py --tag "$REQUESTED_TAG" --github-output "$GITHUB_OUTPUT" >"$log" 2>&1 && rc=0 || rc=$?
+          else
+            python3 tools/deps/pulp_lock_update.py --latest --github-output "$GITHUB_OUTPUT" >"$log" 2>&1 && rc=0 || rc=$?
+          fi
+          cat "$log"
+          if [ "$rc" -ne 0 ]; then
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet -- pulp.lock; then
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Track a refusal in one issue
+        if: steps.update.outputs.failed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: failed
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ci/vellum_pin_bump_issue.py --state "$STATE" --log "$RUNNER_TEMP/update.log" --run-url "$RUN_URL"
+
+      - name: Open or leave the bump pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
+          PINNED_TAG: ${{ steps.update.outputs.tag }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::RELEASE_BOT_TOKEN is not set; the bump PR cannot be opened with checks that run"
+            exit 1
+          fi
+          python3 tools/ci/vellum_pin_bump_pr.py --tag "$PINNED_TAG"
+
+      - name: Close the tracking issue once the run has succeeded
+        if: steps.update.outputs.failed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ci/vellum_pin_bump_issue.py --state ok --run-url "$RUN_URL"
+
+      - name: Fail the run when the updater refused
+        if: steps.update.outputs.failed == 'true'
+        run: exit 1

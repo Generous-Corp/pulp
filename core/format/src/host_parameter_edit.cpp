@@ -5,6 +5,69 @@
 
 namespace pulp::format {
 
+void HostWriteEchoGuard::note_host_write(state::ParamID id) noexcept {
+    const std::uint64_t key = static_cast<std::uint64_t>(id) + 1;
+    const std::int64_t now = now_ns();
+    std::size_t index = (key * 0x9E3779B97F4A7C15ull) >> 32;
+    for (std::size_t i = 0; i < kProbe; ++i) {
+        auto& slot = slots_[(index + i) % kSlots];
+        std::uint64_t current = slot.key.load(std::memory_order_acquire);
+        if (current == 0 &&
+            slot.key.compare_exchange_strong(current, key, std::memory_order_acq_rel))
+            current = key;
+        if (current == key) {
+            slot.stamp_ns.store(now, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+bool HostWriteEchoGuard::is_echo(const state::StateStore& store, state::ParamID id) const noexcept {
+    return is_echo_at(store, id, now_ns());
+}
+
+bool HostWriteEchoGuard::is_echo_at(const state::StateStore& store, state::ParamID id,
+                                    std::int64_t now) const noexcept {
+    return written_within_window(id, now) && !store.gesture_open(id);
+}
+
+bool HostWriteEchoGuard::one_shot_begin_is_echo(state::ParamID id) const noexcept {
+    return one_shot_begin_is_echo_at(id, now_ns());
+}
+
+bool HostWriteEchoGuard::one_shot_begin_is_echo_at(state::ParamID id,
+                                                   std::int64_t now) const noexcept {
+    auto* scope = ScopedOneShotParameterEdit::active_for(id);
+    if (scope == nullptr)
+        return false;
+    if (scope->verdict_ == ScopedOneShotParameterEdit::Verdict::undecided)
+        scope->verdict_ = written_within_window(id, now)
+                              ? ScopedOneShotParameterEdit::Verdict::echo
+                              : ScopedOneShotParameterEdit::Verdict::edit;
+    return scope->echo();
+}
+
+bool HostWriteEchoGuard::is_one_shot_echo(state::ParamID id) const noexcept {
+    const auto* scope = ScopedOneShotParameterEdit::active_for(id);
+    return scope != nullptr && scope->echo();
+}
+
+bool HostWriteEchoGuard::written_within_window(state::ParamID id, std::int64_t now) const noexcept {
+    const std::uint64_t key = static_cast<std::uint64_t>(id) + 1;
+    std::size_t index = (key * 0x9E3779B97F4A7C15ull) >> 32;
+    for (std::size_t i = 0; i < kProbe; ++i) {
+        const auto& slot = slots_[(index + i) % kSlots];
+        const std::uint64_t current = slot.key.load(std::memory_order_acquire);
+        if (current == 0)
+            return false;
+        if (current != key)
+            continue;
+        const auto stamp = slot.stamp_ns.load(std::memory_order_acquire);
+        return stamp != 0 && now - stamp <= kWindowNs;
+    }
+    return false;
+}
+
 HostParameterEditBridge::HostParameterEditBridge(state::StateStore& store,
                                                  Callbacks callbacks)
     : store_(store),
@@ -43,11 +106,28 @@ bool HostParameterEditBridge::would_report() const noexcept {
 
 void HostParameterEditBridge::on_begin(state::ParamID id) {
     if (!would_report()) return;
+    if (echo_guard_.one_shot_begin_is_echo(id))
+        return;
     if (callbacks_.begin) callbacks_.begin(id);
 }
 
 void HostParameterEditBridge::on_value(state::ParamID id, float plain) {
+    // Remember the host's writes made off the editor thread: the audio
+    // thread's automation, one write per block, is what a plug-in mirrors back.
+    // A host write on the editor thread (setParamNormalized, a state restore)
+    // is a discrete event, and by thread alone it cannot be told from the
+    // user's edit that follows it, so it arms nothing. Thread identity alone
+    // cannot identify automation: processors also write from the audio thread.
+    if (std::this_thread::get_id() != editor_thread_) {
+        if (ScopedHostParameterWrite::active())
+            echo_guard_.note_host_write(id);
+        return;
+    }
     if (!would_report()) return;
+    // The plug-in mirroring a host-written value back (often quantised) is
+    // not an edit of that parameter.
+    if (echo_guard_.is_echo(store_, id))
+        return;
     if (!callbacks_.value) return;
     // The value this write stored, not a re-read: another listener on this
     // write may already have run a host automation write, and the store would
@@ -64,6 +144,8 @@ void HostParameterEditBridge::report(state::ParamID id, float plain) {
 
 void HostParameterEditBridge::on_end(state::ParamID id) {
     if (!would_report()) return;
+    if (echo_guard_.is_one_shot_echo(id))
+        return;
     // No local "is this gesture open?" set is needed: StateStore::end_gesture
     // (and release_gesture) only invoke this callback when a gesture was
     // genuinely open, so an unbalanced end never reaches here. The adapter used

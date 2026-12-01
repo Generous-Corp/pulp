@@ -1,0 +1,5 @@
+{
+  "schema": "pulp.vellum-suite-lane.v1",
+  "note": "Every suite PULP_UI_FROM_VELLUM_IN_TREE retires as Pulp-UI code, with what covers it at the flip. tools/scripts/vellum_suite_lane.py account checks it.",
+  "suites": {}
+}

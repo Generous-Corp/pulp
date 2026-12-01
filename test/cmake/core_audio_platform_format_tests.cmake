@@ -174,7 +174,8 @@ if(NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     add_executable(pulp-test-mcp-server
         test_mcp_server.cpp
         test_mcp_audio_tools.cpp
-        test_mcp_control_adapter.cpp)
+        test_mcp_control_adapter.cpp
+        test_mcp_ui_tools.cpp)
     target_link_libraries(pulp-test-mcp-server PRIVATE
         pulp-mcp-core
         pulp::tool-gpu-probe-model
@@ -225,7 +226,16 @@ endif()
 pulp_add_test_suite(pulp-test-midi GROUP pulp-test-group-cap-midi
     LIBRARIES pulp::midi)
 
+# Standalone clock follower suite owns the allocation probe global operators.
+pulp_add_test_suite(pulp-test-midi-clock
+    SOURCES test_midi_clock_chaser.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::midi)
+
 pulp_add_test_suite(pulp-test-midi-file GROUP pulp-test-group-cap-midi
+    LIBRARIES pulp::midi)
+
+# Background warm-up of the platform MIDI backend's slow first call.
+pulp_add_test_suite(pulp-test-midi-warm-up GROUP pulp-test-group-cap-midi
     LIBRARIES pulp::midi)
 
 # MIDI panic message generation, held-note offs and classification
@@ -238,7 +248,7 @@ pulp_add_test_suite(pulp-test-tuning GROUP pulp-test-group-cap-midi
 # State tests
 pulp_add_test_suite(pulp-test-state
     SOURCES test_state.cpp harness/rt_allocation_probe.cpp
-    LIBRARIES pulp::state pulp::events)
+    LIBRARIES pulp::state pulp::events pulp::dataplane)
 
 add_test(
     NAME pulp-state-link-closure
@@ -284,7 +294,8 @@ if(CMAKE_NM AND NOT MSVC)
     # adapters and the validation harness call PresetManager and StateStore.
     if(TARGET pulp-content)
         foreach(_subject pulp-format-core pulp-format-view pulp-format-clap-core)
-            if(TARGET ${_subject})
+            pulp_test_retired_in_vellum_mode(${_subject}-symbol-closure _pulp_retired)
+            if(TARGET ${_subject} AND NOT _pulp_retired)
                 add_test(
                     NAME ${_subject}-symbol-closure
                     COMMAND ${Python3_EXECUTABLE}
@@ -366,6 +377,11 @@ pulp_add_test_suite(pulp-test-step-grid-view LIBRARIES pulp::view pulp::state)
 # Headless adapter tests
 pulp_add_test_suite(pulp-test-headless GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
+if(APPLE AND NOT PULP_IOS)
+    pulp_add_test_suite(pulp-test-standalone-persistence-mac
+        SOURCES test_standalone_persistence_mac.mm
+        LIBRARIES ${PULP_TEST_STANDALONE})
+endif()
 pulp_add_test_suite(pulp-test-format-hardening GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
 # Processor-level MIDI panic: request, service, voice reset, MIDI-out emission
@@ -394,6 +410,14 @@ pulp_add_test_suite(pulp-test-main-thread-timer GROUP pulp-test-group-cap-format
 # driven by a fake loop, where the main thread is the host's.
 if(UNIX AND NOT APPLE)
     pulp_add_test_suite(pulp-test-platform-host-run-loop
+        LIBRARIES pulp::platform)
+endif()
+
+if(WIN32)
+    # MainThreadScope and MainThreadTimer with no host loop registered: the
+    # message-only window fallback, pumped by the test thread.
+    pulp_add_test_suite(pulp-test-platform-win32-main-thread
+        SOURCES test_platform_win32_main_thread.cpp
         LIBRARIES pulp::platform)
 endif()
 
@@ -457,7 +481,7 @@ target_sources(pulp-test-standalone-rt PRIVATE
     $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
     $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>)
 target_link_libraries(pulp-test-standalone-rt PRIVATE
-    pulp::standalone Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    ${PULP_TEST_STANDALONE} Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
 target_compile_definitions(pulp-test-standalone-rt PRIVATE
     $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
 catch_discover_tests(pulp-test-standalone-rt)
@@ -482,6 +506,10 @@ pulp_add_test_suite(pulp-test-pulpset-replay GROUP pulp-test-group-cap-format
 # Diagnostic reporter tests
 pulp_add_test_suite(pulp-test-diagnostic GROUP pulp-test-group-cap-format
     SOURCES test_diagnostic_reporter.cpp
+    LIBRARIES pulp::format)
+
+pulp_add_test_suite(pulp-test-third-party-notices GROUP pulp-test-group-cap-format
+    SOURCES test_third_party_notices.cpp
     LIBRARIES pulp::format)
 
 # CLAP entry point macro test
@@ -524,12 +552,62 @@ if(PULP_HAS_CLAP)
         pulp::format-clap-core clap Catch2::Catch2WithMain)
     catch_discover_tests(pulp-test-clap-contract-editor)
 
+    # The same source built with the opt-in editor-automation extension, which
+    # the plain executable above proves absent.
+    add_executable(pulp-test-clap-contract-editor-automation test_clap_contract_editor.cpp)
+    target_link_libraries(pulp-test-clap-contract-editor-automation PRIVATE
+        pulp::format-clap-core clap Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-clap-contract-editor-automation PRIVATE
+        PULP_EDITOR_AUTOMATION_EXTENSION=1)
+    # Only the extension's own cases: the plain executable above already
+    # registers every other case of this source, and a ctest name must be
+    # registered once.
+    catch_discover_tests(pulp-test-clap-contract-editor-automation
+        TEST_SPEC "[editor-automation]")
+
+    # The editor-automation ABI header compiles and runs as C, with only the
+    # CLAP headers on the include path.
+    add_executable(pulp-test-clap-editor-automation-c-abi clap_editor_automation_c_abi.c)
+    target_include_directories(pulp-test-clap-editor-automation-c-abi PRIVATE
+        ${PULP_ROOT_DIR}/core/format/include)
+    target_link_libraries(pulp-test-clap-editor-automation-c-abi PRIVATE clap)
+    set_target_properties(pulp-test-clap-editor-automation-c-abi PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    add_test(NAME clap-editor-automation-c-abi COMMAND pulp-test-clap-editor-automation-c-abi)
+    set_tests_properties(clap-editor-automation-c-abi PROPERTIES LABELS "format;clap")
+
+    # The create-template CLAP probe, the host side of that ABI, driven through
+    # its --editor, --tree and --drag paths against a module that implements
+    # both extensions with no Pulp code, so a probe whose calls do not match
+    # the header fails here rather than only in the slow template test.
+    if(UNIX)
+        add_executable(pulp-test-create-template-clap-probe
+            ${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/clap_editor_probe.cpp)
+        target_include_directories(pulp-test-create-template-clap-probe PRIVATE
+            ${PULP_ROOT_DIR}/core/format/include)
+        target_link_libraries(pulp-test-create-template-clap-probe PRIVATE clap ${CMAKE_DL_LIBS})
+        add_library(pulp-test-fake-automation-clap MODULE
+            ${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/fake_automation_plugin.cpp)
+        target_include_directories(pulp-test-fake-automation-clap PRIVATE
+            ${PULP_ROOT_DIR}/core/format/include)
+        target_link_libraries(pulp-test-fake-automation-clap PRIVATE clap)
+        add_dependencies(pulp-test-create-template-clap-probe pulp-test-fake-automation-clap)
+        add_test(NAME create-template-clap-probe-automation
+            COMMAND ${CMAKE_COMMAND}
+                -DPROBE=$<TARGET_FILE:pulp-test-create-template-clap-probe>
+                -DMODULE=$<TARGET_FILE:pulp-test-fake-automation-clap>
+                -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/create-template-clap-probe
+                -P ${CMAKE_SOURCE_DIR}/test/fixtures/create_templates_in_tree/check_clap_probe.cmake)
+        set_tests_properties(create-template-clap-probe-automation PROPERTIES
+            LABELS "format;clap" TIMEOUT 60)
+    endif()
+
     add_executable(pulp-test-clap-entry test_clap_entry.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-entry PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-entry PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-entry PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-entry)
 
     add_executable(pulp-test-dspx07-clap-baked-projection
@@ -548,8 +626,94 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-bundle-entry PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-bundle-entry PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-bundle-entry PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-bundle-entry)
+
+    # Host scan without a Processor: a static descriptor answers module init and
+    # descriptor reads; the fallback path still builds one.
+    add_executable(pulp-test-clap-scan-without-processor test_clap_scan_without_processor.cpp
+        ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
+        ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
+    )
+    target_link_libraries(pulp-test-clap-scan-without-processor PRIVATE pulp::format clap Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-clap-scan-without-processor PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
+    catch_discover_tests(pulp-test-clap-scan-without-processor)
+
+    # The single-plugin macro emits clap_entry and needs a separate executable.
+    add_executable(pulp-test-clap-single-scan-without-processor test_clap_single_scan_without_processor.cpp
+        ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
+        ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
+    )
+    target_link_libraries(pulp-test-clap-single-scan-without-processor PRIVATE pulp::format clap Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-clap-single-scan-without-processor PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
+    catch_discover_tests(pulp-test-clap-single-scan-without-processor)
+
+    # CLAP host-conformance checker, proven against one well-behaved Pulp-built
+    # module and one fixture per check that deliberately breaks it.
+    if(TARGET pulp-clap-conformance AND TARGET pulp::format-clap-core AND NOT WIN32)
+        set(_conf_dir ${CMAKE_SOURCE_DIR}/tools/audio/clap-conformance)
+        add_library(pulp-test-clap-conf-pulp MODULE ${_conf_dir}/pulp_conformance_fixture_clap.cpp)
+        target_link_libraries(pulp-test-clap-conf-pulp PRIVATE pulp::format-clap-core clap)
+        set_target_properties(pulp-test-clap-conf-pulp PROPERTIES
+            OUTPUT_NAME "ConfPulp" PREFIX "" SUFFIX ".clap")
+        set(_conf_modules pulp-test-clap-conf-pulp)
+        set(_conf_variants good HEAVY_MEMORY HEAVY_CPU ECHO NULL_INPUT STATE CRASH_TEARDOWN HANG_INIT HANG_PROCESS CONTROL_CHARS NULL_DESCRIPTOR)
+        if(APPLE)
+            list(APPEND _conf_variants ECHO_MAIN)
+        endif()
+        foreach(_v ${_conf_variants})
+            string(TOLOWER ${_v} _lv)
+            add_library(pulp-test-clap-conf-${_lv} MODULE ${_conf_dir}/conformance_fixture_clap.cpp)
+            target_link_libraries(pulp-test-clap-conf-${_lv} PRIVATE clap)
+            if(NOT _v STREQUAL "good")
+                target_compile_definitions(pulp-test-clap-conf-${_lv} PRIVATE BREAK_${_v}=1)
+            endif()
+            set_target_properties(pulp-test-clap-conf-${_lv} PROPERTIES
+                OUTPUT_NAME "Conf_${_lv}" PREFIX "" SUFFIX ".clap")
+            list(APPEND _conf_modules pulp-test-clap-conf-${_lv})
+        endforeach()
+        if(APPLE)
+            # A macOS bundle: Contents/MacOS/<exe>, handed to the checker by its
+            # bundle path.
+            add_custom_target(pulp-test-clap-conf-bundle ALL
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/ConfBundle.clap/Contents/MacOS
+                COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:pulp-test-clap-conf-good>
+                    ${CMAKE_CURRENT_BINARY_DIR}/ConfBundle.clap/Contents/MacOS/ConfBundle
+                DEPENDS pulp-test-clap-conf-good)
+        endif()
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME clap-conformance-checker
+                COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_SOURCE_DIR}/tools/audio/clap-conformance/test_clap_conformance.py"
+                    $<TARGET_FILE:pulp-clap-conformance>
+                    pulp=$<TARGET_FILE:pulp-test-clap-conf-pulp>
+                    good=$<TARGET_FILE:pulp-test-clap-conf-good>
+                    heavy_memory=$<TARGET_FILE:pulp-test-clap-conf-heavy_memory>
+                    heavy_cpu=$<TARGET_FILE:pulp-test-clap-conf-heavy_cpu>
+                    echo=$<TARGET_FILE:pulp-test-clap-conf-echo>
+                    $<$<BOOL:${APPLE}>:echo_main=$<TARGET_FILE:pulp-test-clap-conf-echo_main>>
+                    null_input=$<TARGET_FILE:pulp-test-clap-conf-null_input>
+                    crash_teardown=$<TARGET_FILE:pulp-test-clap-conf-crash_teardown>
+                    $<$<BOOL:${APPLE}>:bundle=${CMAKE_CURRENT_BINARY_DIR}/ConfBundle.clap>
+                    state=$<TARGET_FILE:pulp-test-clap-conf-state>)
+            # Each fixture module costs a few seconds of host-side warm-up, so
+            # the full matrix is a slow lane; the robustness test below is the
+            # fast per-PR proof of the checker's own deadline and JSON output.
+            set_tests_properties(clap-conformance-checker PROPERTIES
+                LABELS "format;clap;tools;slow" TIMEOUT 120)
+            add_test(NAME clap-conformance-checker-robustness
+                COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_SOURCE_DIR}/tools/audio/clap-conformance/test_clap_conformance.py"
+                    $<TARGET_FILE:pulp-clap-conformance>
+                    hang_init=$<TARGET_FILE:pulp-test-clap-conf-hang_init>
+                    hang_process=$<TARGET_FILE:pulp-test-clap-conf-hang_process>
+                    control_chars=$<TARGET_FILE:pulp-test-clap-conf-control_chars>
+                    null_descriptor=$<TARGET_FILE:pulp-test-clap-conf-null_descriptor>)
+            set_tests_properties(clap-conformance-checker-robustness PROPERTIES
+                LABELS "format;clap;tools" TIMEOUT 120)
+        endif()
+    endif()
 
     # CLAP inbound/outbound MIDI event coverage + steady-state RT process guard.
     #
@@ -569,7 +733,7 @@ if(PULP_HAS_CLAP)
         $<$<BOOL:${UNIX}>:${CMAKE_CURRENT_SOURCE_DIR}/native_components/rt_intercept_test_support.cpp>
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>)
     target_link_libraries(pulp-test-clap-midi-events PRIVATE pulp::format clap Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
-    target_compile_definitions(pulp-test-clap-midi-events PRIVATE PULP_CLAP_GUI=1 $<$<BOOL:${UNIX}>:PULP_CLAP_PROCESS_RT_TRAP_TESTS=1>)
+    target_compile_definitions(pulp-test-clap-midi-events PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS} $<$<BOOL:${UNIX}>:PULP_CLAP_PROCESS_RT_TRAP_TESTS=1>)
     catch_discover_tests(pulp-test-clap-midi-events)
     catch_discover_tests(pulp-test-clap-midi-events
         TEST_SPEC "[lifecycle]"
@@ -585,7 +749,7 @@ if(PULP_HAS_CLAP)
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp
     )
     target_link_libraries(pulp-test-clap-host-validation PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-host-validation PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-host-validation PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-host-validation)
 
     # A Processor may reach its StateStore from its destructor, and from a worker
@@ -609,8 +773,15 @@ if(PULP_HAS_CLAP)
     # diff-cover TU attribution single (same rationale as the MIDI test).
     add_executable(pulp-test-clap-latency-quirk test_clap_latency_quirk.cpp)
     target_link_libraries(pulp-test-clap-latency-quirk PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE PULP_CLAP_GUI=1)
+    target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE ${PULP_TEST_CLAP_GUI_DEFINITIONS})
     catch_discover_tests(pulp-test-clap-latency-quirk)
+
+    # The CLAP adapter publishes the processor's runtime context (wrapper,
+    # embedding, host-reported name/version) before the first callback.
+    add_executable(pulp-test-clap-runtime-context test_clap_runtime_context.cpp)
+    target_link_libraries(pulp-test-clap-runtime-context PRIVATE pulp::format clap Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-clap-runtime-context PRIVATE PULP_CLAP_GUI=1)
+    catch_discover_tests(pulp-test-clap-runtime-context)
 
     # Shared boundary-helper normalization plus production CLAP anchors.
     # Format-shaped transport fixtures do not stand in for other adapters.
@@ -631,7 +802,7 @@ if(PULP_HAS_VST3)
 
     add_executable(pulp-test-vst3-plugin-state
         test_vst3_plugin_state.cpp harness/rt_allocation_probe.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-plugin-state PRIVATE pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-plugin-state PRIVATE
@@ -650,7 +821,7 @@ if(PULP_HAS_VST3)
     # the plugin-state target above.
     add_executable(pulp-test-vst3-param-display
         test_vst3_param_display.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
     )
     target_link_libraries(pulp-test-vst3-param-display PRIVATE pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-param-display PRIVATE
@@ -673,7 +844,7 @@ if(PULP_HAS_VST3)
     # not conflict with Catch2's main.
     add_executable(pulp-test-vst3-bundle-entry
         test_vst3_bundle_entry.cpp
-        ${CMAKE_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp
+        ${PULP_TEST_VST3_VIEW_SOURCE}
         ${VST3_SDK_DIR}/public.sdk/source/main/pluginfactory.cpp
         ${VST3_SDK_DIR}/public.sdk/source/main/moduleinit.cpp
         $<$<PLATFORM_ID:Darwin>:${VST3_SDK_DIR}/public.sdk/source/main/macmain.cpp>
@@ -1153,11 +1324,23 @@ include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpConsumerClosure.cmake)
 function(_pulp_assert_format_core_consumers_ui_free)
     # Controls: the walk must follow edges (view-core reaches canvas) and must
     # see the data plane these consumers are supposed to reach.
-    pulp_consumer_link_closure(_control pulp-view-core)
-    if(NOT "pulp-canvas" IN_LIST _control)
+    # In the in-tree Vellum UI mode the UI names are Vellum's imported targets,
+    # so the control walks the Vellum-backed Pulp::view to Vellum's view core
+    # and the forbidden set includes Vellum's targets.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_control_root Pulp::view)
+        set(_control_reached Vellum::MirrorView_core)
+        set(_forbidden "^(pulp-(view|canvas|render|vellum)|Pulp::(view|canvas|render|design-import|vellum)|Vellum::)")
+    else()
+        set(_control_root pulp-view-core)
+        set(_control_reached pulp-canvas)
+        set(_forbidden "^pulp-(view|canvas|render)")
+    endif()
+    pulp_consumer_link_closure(_control ${_control_root})
+    if(NOT "${_control_reached}" IN_LIST _control)
         message(FATAL_ERROR
-            "format-core consumer closure: the walk did not reach pulp-canvas from "
-            "pulp-view-core, so it cannot be trusted to find a UI edge")
+            "format-core consumer closure: the walk did not reach ${_control_reached} from "
+            "${_control_root}, so it cannot be trusted to find a UI edge")
     endif()
     pulp_consumer_link_closure(_closure
         pulp-test-format-core-only-consumer pulp-test-value-channel-visual-port)
@@ -1167,7 +1350,7 @@ function(_pulp_assert_format_core_consumers_ui_free)
             "VisualPort proof is not exercising the data plane: ${_closure}")
     endif()
     foreach(_target IN LISTS _closure)
-        if(_target MATCHES "^pulp-(view|canvas|render)")
+        if(_target MATCHES "${_forbidden}")
             message(FATAL_ERROR
                 "format-core consumer closure reaches ${_target}; the data plane and "
                 "the editor-host contract must link no UI layer: ${_closure}")
@@ -1208,3 +1391,4 @@ pulp_test_spawns(pulp-test-mcp-server NOT_RUN pulp-mcp pulp-screenshot)
 
 # The editor-host slice (opt-in; configures only with an installed Vellum SDK).
 include("${CMAKE_CURRENT_LIST_DIR}/editor_host_slice_tests.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/format_legacy_view_tests.cmake")

@@ -9,6 +9,7 @@
 #include <pulp/format/state_restore_gate.hpp>
 #include <pulp/format/adapter_boundary.hpp>
 #include <pulp/format/ara.hpp>
+#include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
@@ -34,18 +35,12 @@
 #include <thread>
 #include <vector>
 
-// View includes only when building GUI-capable CLAP targets.
-//
-// Important: PulpClapPlugin is shared across clap_entry.hpp (compiled into the
-// plugin module) and clap_adapter.cpp (compiled into pulp-format). Both
-// translation units must see the same PULP_CLAP_GUI value or the instance
-// layout diverges and lifecycle callbacks write through the wrong offsets.
-#if defined(PULP_CLAP_GUI) && PULP_CLAP_GUI
-#include <pulp/format/view_bridge.hpp>
-#include <pulp/view/plugin_view_host.hpp>
-#endif
 
 namespace pulp::format::clap_adapter {
+
+/// The create_view() editor's per-instance state, defined with the view
+/// layer in pulp-format (src/clap_legacy_gui_state.hpp).
+struct LegacyClapGui;
 
 // Per-bus channel ceiling. Single source of truth is
 // boundary::kBoundaryMaxChannels (adapter_boundary.hpp) — kept as an `int` here
@@ -115,6 +110,9 @@ struct PulpClapPlugin {
     // instead of a shared global. Once `processor` exists, callbacks prefer its
     // live descriptor.
     PluginDescriptor descriptor_snapshot{};
+    // True when descriptor_snapshot came from a plug-in's static descriptor
+    // rather than a built Processor; clap_init() then verifies they agree.
+    bool descriptor_is_static = false;
 
     // Host accommodations, resolved once in clap_init() via the runtime
     // policy. Adapters consult these instead of hardcoding workarounds.
@@ -178,6 +176,20 @@ struct PulpClapPlugin {
     std::array<int, kMaxInputBuses> declared_input_channels{};
     std::array<int, kMaxOutputBuses> declared_output_channels{};
 
+    // A host may hand fewer input buffers than the plug-in declares ports (a
+    // simple host gives an instrument none). clap_process() then fills each
+    // missing port from this silent block, sized to the activated maximum, so
+    // the Processor still runs. `padded_*` is the per-block copy that carries
+    // the host's own ports followed by the silent ones.
+    std::vector<float> silent_input;
+    std::array<float*, kMaxChannels> silent_input_ptrs{};
+    std::array<clap_audio_buffer_t, kMaxInputBuses> padded_inputs{};
+    clap_process_t padded_process{};
+    // Set once on the audio thread when a block needed padding; the log line
+    // is written from clap_on_main_thread() so process() never formats text.
+    std::atomic<bool> missing_inputs_seen{false};
+    std::atomic<bool> missing_inputs_log_pending{false};
+
     // Pre-allocated buffers — no heap allocation on audio thread
     float* output_ptrs[kMaxChannels] = {};
     const float* input_ptrs[kMaxChannels] = {};
@@ -212,6 +224,10 @@ struct PulpClapPlugin {
     // Refreshed only when the store generation moved since it was taken; the
     // post-process diff only runs when the generation moved across process().
     std::vector<float> param_snapshot;
+    // Audio-thread-only copy: starts at the snapshot, then records inline
+    // processor writes, so concurrent suppressed UI writes cannot leak out.
+    std::vector<float> processor_param_values;
+    state::ListenerToken processor_param_listener;
     // Processor::wants_sample_accurate_parameters(), asked in clap_init().
     bool sample_accurate_params = false;
     // Records an opted-out processor reading param_events(); see processor.hpp.
@@ -253,6 +269,9 @@ struct PulpClapPlugin {
         outbound_param_events;
     std::optional<OutboundParamEvent> pending_outbound_param_event;
     state::ListenerToken outbound_param_listener;
+    /// Parameters the host wrote recently; a plug-in write-back of one is not
+    /// reported to the host as an edit. See HostWriteEchoGuard.
+    HostWriteEchoGuard host_write_echo_guard;
     std::thread::id main_thread_id;
 
     // Reused per-block MIDI buffers. Reserved and capacity-limited during
@@ -312,25 +331,11 @@ struct PulpClapPlugin {
     // main-thread only.
     EditorFactory* editor_factory = nullptr;
 
-    // Editor state (created on GUI create, destroyed on GUI destroy).
-    // `bridge` owns the view tree and dispatches Processor lifecycle
-    // callbacks (on_view_opened/closed/resized). editor_host is the
-    // platform-native window surface that hosts bridge->view().
-#if defined(PULP_CLAP_GUI) && PULP_CLAP_GUI
-    std::unique_ptr<ViewBridge> bridge;
-    std::unique_ptr<view::PluginViewHost> editor_host;
-    // Forwards editor_host's GPU-surface transitions into bridge's scripted UI
-    // session. Reset in gui_destroy() before either of them dies.
-    view::PluginViewHost::GpuSurfaceSubscription gpu_surface_binding;
-    // Native embedded CLAP editors use the host's timer-support extension as
-    // their UI-thread frame source. The timer is registered only while the
-    // editor is attached and visible; no worker or fabricated clock runs when
-    // the host cannot provide this extension.
-    const clap_host_timer_support_t* editor_host_timer = nullptr;
-    clap_id editor_timer_id = CLAP_INVALID_ID;
-    bool editor_parent_attached = false;
-#endif
-    bool editor_visible = false;
+    // The create_view() editor's state, type-erased so this header names no
+    // view type and the instance has one layout whether or not the plug-in
+    // entry was built with PULP_CLAP_GUI. Created on the first GUI call;
+    // declared after processor and store, so it is destroyed before them.
+    std::unique_ptr<LegacyClapGui, void (*)(LegacyClapGui*)> legacy_gui{nullptr, nullptr};
 
     // Previous-block transport snapshot used to derive the `tempo_changed` /
     // `time_sig_changed` / `transport_changed` flags on `ProcessContext`.

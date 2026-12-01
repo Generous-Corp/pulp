@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""Verify and stage a darwin-arm64 Vellum SDK.
+
+Two callers, one verifier:
+
+* The darwin-arm64 release leg runs this after ``cmake --install`` with
+  ``--prefix``; the installed ``PulpConfig.cmake`` hints
+  ``share/pulp/vellum-sdk/<version>/sdk`` when it looks for the Vellum package.
+* ``setup.sh`` and configure (tools/cmake/PulpVellumResolve.cmake) run it with
+  ``--vellum pinned|latest|vX.Y.Z``. That mode stages into
+  ``<prefix-root>/<tag>``, caches archives in ``--cache-dir``, and writes the
+  chosen tag and SDK directory to ``--result`` as JSON.
+
+``pinned`` uses pulp.lock's tag and ``sdk_digest``; a staged SDK whose digest
+marker matches is used with no network access. Every download is checked
+against the release's published SHA256SUMS, and a pinned download must also
+match the lock.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path, PurePosixPath
+
+RELEASE_MODULE = Path(__file__).resolve().parents[2] / "tools/deps/vellum_release.py"
+sys.path.insert(0, str(RELEASE_MODULE.parent))
+import vellum_release  # noqa: E402
+
+SUPPORTED_PLATFORMS = {"darwin-arm64"}
+
+
+def _lock(path: Path) -> tuple[str, str, str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    vellum = data["vellum"]
+    return vellum["tag"], vellum["sdk_digest"], vellum["sdk_url"]
+
+
+def archive_name(tag: str, platform: str) -> str:
+    return f"vellum-sdk-{tag.removeprefix('v')}-{platform}.tar.gz"
+
+
+def resolve_archive(lock_path: Path, platform: str, archive: Path | None,
+                    archive_dir: Path | None, fetch: bool = False) -> tuple[Path | None, str]:
+    tag, digest, url = _lock(lock_path)
+    if platform not in SUPPORTED_PLATFORMS:
+        raise ValueError(
+            f"Vellum publishes no SDK for {platform} yet; only darwin-arm64 is lock-pinned"
+        )
+    candidate = archive
+    if candidate is None and archive_dir is not None:
+        candidate = archive_dir / archive_name(tag, platform)
+    if fetch and (candidate is None or not candidate.is_file()):
+        if archive_dir is None:
+            return None, f"missing Vellum SDK archive for {tag}; expected sha256 vellum.sdk_digest {digest}"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        candidate = archive_dir / archive_name(tag, platform)
+        try:
+            urllib.request.urlretrieve(url, candidate)
+        except OSError as exc:
+            return None, f"could not fetch Vellum SDK archive ({url}): {exc}; expected sha256 vellum.sdk_digest {digest}"
+    if candidate is None or not candidate.is_file():
+        return None, f"missing Vellum SDK archive for {tag}; expected sha256 vellum.sdk_digest {digest}"
+    actual = hashlib.sha256(candidate.read_bytes()).hexdigest()
+    if actual != digest:
+        raise ValueError(
+            f"Vellum SDK archive digest mismatch for vellum.sdk_digest: lock {digest}, file {actual}"
+        )
+    return candidate, digest
+
+
+PUBLISH_PENDING = ".vellum-sdk-publish-pending"
+
+
+def _publish_step() -> None:
+    """Between the two publication renames; a test hook for interruption."""
+
+
+def _canonical(name: str) -> Path:
+    """Archive member name without "." segments or a leading "/"."""
+    return Path(*[part for part in PurePosixPath(name).parts if part not in (".", "/")])
+
+
+def _safe_extract(archive: Path, destination: Path) -> None:
+    with tarfile.open(archive, "r:gz") as bundle:
+        root = destination.resolve()
+        members = bundle.getmembers()
+        symlinks: set[Path] = set()
+        for member in members:
+            target = (destination / member.name).resolve()
+            if target != root and root not in target.parents:
+                raise ValueError(f"archive member escapes destination: {member.name}")
+            if ".." in PurePosixPath(member.name).parts:
+                # A ".." segment can step back through a symlink member that
+                # the ancestor check below compares by canonical name.
+                raise ValueError(f"archive member name is not canonical: {member.name}")
+            parts = _canonical(member.name).parts
+            if any(Path(*parts[:index]) in symlinks for index in range(1, len(parts))):
+                raise ValueError(f"archive member follows symlink: {member.name}")
+            if not (member.isreg() or member.isdir() or member.issym() or member.islnk()):
+                # Python < 3.12 has no extraction filter, so refuse device
+                # files and FIFOs here on every interpreter.
+                raise ValueError(f"archive member is not a regular file, directory or link: {member.name}")
+            if member.islnk():
+                # Tar hardlink names are rooted at the archive extraction root.
+                link = (destination / member.linkname).resolve()
+                if link != root and root not in link.parents:
+                    raise ValueError(f"archive link escapes destination: {member.name}")
+                if ".." in PurePosixPath(member.linkname).parts:
+                    raise ValueError(f"archive hardlink name is not canonical: {member.name}")
+                if _canonical(member.linkname) in symlinks:
+                    raise ValueError(f"archive hardlink targets a symlink: {member.name}")
+            elif member.issym():
+                if ".." in PurePosixPath(member.linkname).parts or member.linkname.startswith("/"):
+                    raise ValueError(f"archive symlink target is not canonical: {member.name}")
+                link = (target.parent / member.linkname).resolve()
+                if root not in link.parents and link != root:
+                    raise ValueError(f"archive link escapes destination: {member.name}")
+                symlinks.add(_canonical(member.name))
+            if not member.issym():
+                # Match the "data" filter on every interpreter: no setuid,
+                # setgid or sticky bits, and no group/other write.
+                member.mode &= 0o755
+        if sys.version_info >= (3, 12):
+            bundle.extractall(destination, members=members, filter="data")
+        else:
+            bundle.extractall(destination, members=members)
+
+
+def _merge_notice(prefix: Path, vellum_root: Path) -> None:
+    source = vellum_root / "sdk" / "share" / "doc" / "Vellum" / "NOTICE.md"
+    if not source.is_file():
+        raise ValueError("Vellum SDK archive has no sdk/share/doc/Vellum/NOTICE.md")
+    notice = prefix / "NOTICE.md"
+    existing = notice.read_text(encoding="utf-8") if notice.exists() else ""
+    text = source.read_text(encoding="utf-8").strip()
+    marker = "## Vellum SDK"
+    if marker not in existing:
+        if existing and not existing.endswith("\n"):
+            existing += "\n"
+        existing += f"\n{marker}\n\n{text}\n"
+        notice.write_text(existing, encoding="utf-8")
+
+
+def installed_pinned_sdk(prefix: Path, tag: str, digest: str) -> bool:
+    """Whether ``cmake --install`` already carried the verified pinned Vellum into <prefix>.
+
+    An SDK installed from a tree built with PULP_UI_FROM_VELLUM_IN_TREE stages
+    its own Vellum and records it in pulp-vellum-provenance.json. When that
+    record is the verified pinned release, staging only adds what the install
+    does not: the integrations and the merged NOTICE.
+    """
+    record_path = staged_sdk_root(prefix, tag) / "pulp-vellum-provenance.json"
+    if not record_path.is_file():
+        return False
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if (record.get("source") == "pinned-release" and record.get("verified") is True
+            and record.get("tag") == tag and record.get("archive_sha256") == digest):
+        return True
+    raise ValueError(
+        f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)} is "
+        f"{record.get('source')!r} (verified={record.get('verified')!r}), not pulp.lock's "
+        f"verified pinned release {tag}; reinstall from a tree built against that release")
+
+
+def _finish_installed(prefix: Path, tag: str, integrations: Path) -> Path:
+    sdk_root = staged_sdk_root(prefix, tag)
+    integration_dest = prefix / "share" / "pulp" / "integrations"
+    if integration_dest.exists():
+        raise FileExistsError(f"refusing to overwrite staged integrations: {integration_dest}")
+    shutil.copytree(integrations, integration_dest, symlinks=True)
+    _merge_notice(prefix, sdk_root)
+    return sdk_root
+
+
+def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None,
+           archive_dir: Path | None, integrations: Path, fetch: bool = False) -> Path:
+    if platform in SUPPORTED_PLATFORMS:
+        tag, lock_digest, _ = _lock(lock_path)
+        if installed_pinned_sdk(prefix, tag, lock_digest):
+            return _finish_installed(prefix, tag, integrations)
+    resolved, digest = resolve_archive(lock_path, platform, archive, archive_dir, fetch)
+    if resolved is None:
+        raise FileNotFoundError(digest)
+    return _publish(resolved, digest, _lock(lock_path)[0], prefix, integrations)
+
+
+def staged_sdk_root(prefix: Path, tag: str) -> Path:
+    return prefix / "share" / "pulp" / "vellum-sdk" / tag.removeprefix("v")
+
+
+def staged_digest(prefix: Path, tag: str) -> str | None:
+    """The digest a completed staging recorded, or None when nothing finished staging."""
+    marker = staged_sdk_root(prefix, tag) / "pulp-sdk-digest.txt"
+    if (prefix / "share" / "pulp" / PUBLISH_PENDING).exists() or not marker.is_file():
+        return None
+    # A staging from before the current manifest (none, or one that covers only
+    # sdk/) cannot be re-checked whole by an install, so it does not count;
+    # _publish stages it again.
+    if not current_manifest(staged_sdk_root(prefix, tag)):
+        return None
+    return marker.read_text(encoding="utf-8").strip() or None
+
+
+MANIFEST_NAME = "pulp-sdk-manifest.txt"
+MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v2"
+
+
+def current_manifest(staged: Path) -> bool:
+    """Whether <staged> has a current-schema manifest of the archive its marker names.
+
+    The header must carry the digest in pulp-sdk-digest.txt: a manifest left
+    from another archive describes other files, so the staging is not complete.
+    """
+    manifest = staged / MANIFEST_NAME
+    marker = staged / "pulp-sdk-digest.txt"
+    if not manifest.is_file() or not marker.is_file():
+        return False
+    recorded = marker.read_text(encoding="utf-8").strip()
+    if not recorded:
+        return False
+    with manifest.open(encoding="utf-8") as handle:
+        return handle.readline().rstrip("\n") == f"{MANIFEST_SCHEMA}\t{recorded}"
+
+
+def write_sdk_manifest(staged: Path, digest: str) -> Path:
+    """Record every file and symlink of the extracted archive, so a copy can be re-checked.
+
+    The archive digest proves what was extracted, once, here. An install that
+    later copies the staged Vellum (sdk/ and the CLI and tooling beside it) into
+    a Pulp SDK re-hashes the copy against this manifest before it records the
+    Vellum as verified (PulpVellumSdkProvenance.cmake). Lines are tab-separated:
+    the schema and archive digest, then one ``file<TAB>sha256<TAB>path`` or
+    ``link<TAB>target<TAB>path`` per entry, with paths relative to <staged> in
+    sorted order. Call it before the digest marker and the manifest itself are
+    written into <staged>.
+    """
+    lines = [f"{MANIFEST_SCHEMA}\t{digest}"]
+    for root, dirs, files in os.walk(staged, followlinks=False):
+        here = Path(root)
+        for name in sorted(dirs):
+            path = here / name
+            if path.is_symlink():
+                lines.append(f"link\t{os.readlink(path)}\t{path.relative_to(staged).as_posix()}")
+        dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
+        for name in sorted(files):
+            path = here / name
+            relative = path.relative_to(staged).as_posix()
+            if any(ch in relative for ch in "\t\n;"):
+                raise ValueError(f"Vellum SDK path cannot be recorded in the manifest: {relative!r}")
+            if path.is_symlink():
+                lines.append(f"link\t{os.readlink(path)}\t{relative}")
+            else:
+                lines.append(f"file\t{vellum_release.file_digest(path)}\t{relative}")
+    manifest = staged.parent / MANIFEST_NAME
+    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return manifest
+
+
+def _private_copy(source: Path, destination: Path, digest: str) -> Path:
+    """Copy <source> while hashing it; the copy is what gets extracted.
+
+    Hashing and extracting the same private bytes means a cached archive that is
+    swapped after its check can never reach the staging tree.
+    """
+    hasher = hashlib.sha256()
+    with source.open("rb") as handle, destination.open("wb") as out:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(chunk)
+            out.write(chunk)
+    if hasher.hexdigest() != digest:
+        raise ValueError(f"Vellum SDK archive {source.name} changed: expected {digest}, "
+                         f"read {hasher.hexdigest()}")
+    return destination
+
+
+def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path) -> Path:
+    prefix.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pulp-vellum-stage-", dir=prefix.parent) as raw:
+        unpacked = Path(raw) / "vellum"
+        unpacked.mkdir()
+        _safe_extract(_private_copy(resolved, Path(raw) / "archive.tar.gz", digest), unpacked)
+        sdk_root = staged_sdk_root(prefix, tag)
+        sdk_root.parent.mkdir(parents=True, exist_ok=True)
+        integration_dest = prefix / "share" / "pulp" / "integrations"
+        # Publication renames the integrations, then the SDK, then writes the
+        # SDK digest marker that setup.sh treats as "staged". The pending
+        # marker spans that window, so a run interrupted inside it is redone
+        # here instead of being accepted (or refused) as a staged SDK.
+        pending = prefix / "share" / "pulp" / PUBLISH_PENDING
+        digest_marker = sdk_root / "pulp-sdk-digest.txt"
+        with tempfile.TemporaryDirectory(prefix=f".{sdk_root.name}-", dir=sdk_root.parent) as staging:
+            staging_root = Path(staging)
+            interrupted = pending.exists() and not digest_marker.exists()
+            # A completed staging from before the current manifest: its digest
+            # marker proves this script published it, but no install can
+            # re-check a whole copy of it, so it is replaced like an
+            # interrupted one.
+            unmanifested = (not pending.exists() and digest_marker.is_file()
+                            and not current_manifest(sdk_root))
+            if interrupted or unmanifested:
+                for leftover, name in ((sdk_root, "stale-sdk"), (integration_dest, "stale-integrations")):
+                    if leftover.exists() or leftover.is_symlink():
+                        leftover.rename(staging_root / name)
+                if pending.exists():
+                    pending.unlink()
+            if sdk_root.exists():
+                raise FileExistsError(f"refusing to overwrite staged Vellum SDK: {sdk_root}")
+            if integration_dest.exists():
+                raise FileExistsError(f"refusing to overwrite staged integrations: {integration_dest}")
+            staged_sdk = staging_root / sdk_root.name
+            staged_integrations = staging_root / "integrations"
+            shutil.copytree(unpacked, staged_sdk, symlinks=True)
+            shutil.copytree(integrations, staged_integrations, symlinks=True)
+            if (prefix / "NOTICE.md").exists():
+                shutil.copy2(prefix / "NOTICE.md", staging_root / "NOTICE.md")
+            _merge_notice(staging_root, staged_sdk)
+            staged_notice = staging_root / "NOTICE.md"
+            staged_manifest = write_sdk_manifest(staged_sdk, digest)
+            staged_digest = staging_root / "pulp-sdk-digest.txt"
+            staged_digest.write_text(digest + "\n", encoding="utf-8")
+            pending.write_text(sdk_root.name + "\n", encoding="utf-8")
+            staged_integrations.rename(integration_dest)
+            _publish_step()
+            staged_sdk.rename(sdk_root)
+            if staged_notice.exists():
+                os.replace(staged_notice, prefix / "NOTICE.md")
+            # The manifest lands before the digest marker, so a staged SDK
+            # always has one.
+            os.replace(staged_manifest, sdk_root / MANIFEST_NAME)
+            os.replace(staged_digest, digest_marker)
+            pending.unlink()
+    return sdk_root
+
+
+def _pinned_archive(fetcher: vellum_release.Fetcher, tag: str, digest: str, url: str,
+                    cache_dir: Path, platform: str) -> Path:
+    """The lock's archive from the cache, else downloaded; it must match the lock and SHA256SUMS."""
+    name = PurePosixPath(url).name or archive_name(tag, platform)
+    archive = cache_dir / name
+    if archive.is_file() and vellum_release.file_digest(archive) == digest:
+        return archive
+    with tempfile.TemporaryDirectory(prefix="pulp-vellum-sums-") as raw:
+        sums_path = Path(raw) / "SHA256SUMS"
+        fetcher.download(vellum_release.download_url(tag, "SHA256SUMS"), sums_path)
+        sums = vellum_release.parse_sums(sums_path.read_text(encoding="utf-8"))
+    published = sums.get(name)
+    if published is None:
+        raise vellum_release.Refusal(f"SHA256SUMS for {tag} does not list {name}")
+    if published != digest:
+        raise vellum_release.Refusal(
+            f"{tag} publishes {name} as {published}, but pulp.lock vellum.sdk_digest is {digest}")
+    # A cached file that does not match (a cut-off or replaced download) is
+    # fetched again; only a fresh download that still mismatches is refused.
+    fetcher.download(url, archive)
+    actual = vellum_release.file_digest(archive)
+    if actual != digest:
+        archive.unlink(missing_ok=True)
+        raise vellum_release.Refusal(
+            f"{name} digest mismatch: pulp.lock {digest}, downloaded {actual}")
+    return archive
+
+
+LOCK_NAME = ".pulp-vellum-stage.lock"
+
+
+@contextlib.contextmanager
+def staging_lock(root: Path, timeout: float = 1800):
+    """Serialise staging under <root>, which setup.sh and configure share."""
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # no flock; only darwin-arm64 stages a prebuilt SDK
+        yield
+        return
+    with (root / LOCK_NAME).open("a+", encoding="utf-8") as handle:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise vellum_release.Refusal(f"timed out waiting for {root / LOCK_NAME}")
+                time.sleep(0.5)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def staged_tags(prefix_root: Path) -> list[str]:
+    """Tags with a completed staging under <prefix_root>, newest first."""
+    found = []
+    if prefix_root.is_dir():
+        for child in prefix_root.iterdir():
+            if vellum_release.TAG.fullmatch(child.name) and staged_digest(child, child.name):
+                found.append(child.name)
+    return sorted(found, key=vellum_release.semver, reverse=True)
+
+
+def select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Path | None,
+           prefix: Path | None, platform: str, integrations: Path,
+           fetcher: vellum_release.Fetcher | None = None) -> dict[str, str]:
+    """Stage the selected Vellum SDK (or find it already staged) and describe it.
+
+    ``selection`` is ``pinned``, ``latest`` or a release tag. Returns tag,
+    digest, the staged SDK directory, and whether it came from the cache or was
+    fetched. Raises vellum_release.Refusal when it cannot be had or verified.
+    """
+    if platform not in SUPPORTED_PLATFORMS:
+        raise vellum_release.Refusal(
+            f"Vellum publishes no SDK for {platform} yet; only darwin-arm64 is available")
+    if prefix is None and prefix_root is None:
+        raise vellum_release.Refusal("name --prefix or --prefix-root")
+    with staging_lock(prefix_root if prefix_root is not None else prefix.parent):
+        return _select(selection=selection, lock_path=lock_path, cache_dir=cache_dir,
+                       prefix_root=prefix_root, prefix=prefix, platform=platform,
+                       integrations=integrations, fetcher=fetcher or vellum_release.Fetcher())
+
+
+def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Path | None,
+            prefix: Path | None, platform: str, integrations: Path,
+            fetcher: vellum_release.Fetcher) -> dict[str, str]:
+    lock_tag, lock_digest, lock_url = _lock(lock_path)
+    if selection == "pinned":
+        tag = lock_tag
+    elif selection == "latest":
+        try:
+            tag = vellum_release.latest_tag(fetcher, platform)
+        except vellum_release.Refusal as error:
+            staged = staged_tags(prefix_root) if prefix_root is not None else []
+            if staged:
+                raise vellum_release.Refusal(
+                    f"{error}; staged here: {', '.join(staged)} "
+                    f"(select one with PULP_VELLUM={staged[0]})") from error
+            raise
+    else:
+        vellum_release.semver(selection)
+        tag = selection
+    if prefix is None:
+        assert prefix_root is not None
+        prefix = prefix_root / tag
+    pinned = tag == lock_tag
+    recorded = staged_digest(prefix, tag)
+    if recorded is not None:
+        if pinned and recorded != lock_digest:
+            raise vellum_release.Refusal(
+                f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)} has digest {recorded}, "
+                f"not pulp.lock's {lock_digest}; remove that directory and configure again")
+        source = "cache"
+        digest = recorded
+    else:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        if pinned:
+            archive = _pinned_archive(fetcher, tag, lock_digest, lock_url, cache_dir, platform)
+            digest = lock_digest
+        else:
+            name = vellum_release.sdk_asset_name(tag, platform)
+            archive = cache_dir / name
+            with tempfile.TemporaryDirectory(prefix="pulp-vellum-release-") as raw:
+                release = vellum_release.read_release(fetcher, tag, Path(raw), platform=platform,
+                                                      need_gpu=False)
+            digest = release.digests[name]
+            if not (archive.is_file() and vellum_release.file_digest(archive) == digest):
+                release.fetch(fetcher, name, archive)
+        try:
+            _publish(archive, digest, tag, prefix, integrations)
+        except (OSError, ValueError) as error:
+            raise vellum_release.Refusal(f"could not stage Vellum {tag}: {error}") from error
+        source = "fetched"
+    return {
+        "tag": tag,
+        "digest": digest,
+        "pinned_tag": lock_tag,
+        "sdk_dir": str(staged_sdk_root(prefix, tag) / "sdk"),
+        "source": source,
+    }
+
+
+def _test_fetcher() -> vellum_release.Fetcher | None:
+    """The fake network the resolver's selftest installs, or None.
+
+    PULP_VELLUM_TEST_FETCHER names a Python file defining ``Fetcher``. It
+    replaces only the transport: every digest check above still runs on what
+    it returns, so it cannot make an unverified archive staged.
+    """
+    path = os.environ.get("PULP_VELLUM_TEST_FETCHER")
+    if not path:
+        return None
+    spec = importlib.util.spec_from_file_location("pulp_vellum_test_fetcher", path)
+    if spec is None or spec.loader is None:
+        raise vellum_release.Refusal(f"cannot load PULP_VELLUM_TEST_FETCHER={path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Fetcher()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lock", type=Path, required=True)
+    parser.add_argument("--prefix", type=Path)
+    parser.add_argument("--platform", required=True)
+    parser.add_argument("--vellum", help="pinned, latest or a release tag such as v0.2.4")
+    parser.add_argument("--cache-dir", type=Path, help="archive cache for --vellum")
+    parser.add_argument("--prefix-root", type=Path, help="stage --vellum into <prefix-root>/<tag>")
+    parser.add_argument("--result", type=Path, help="write the --vellum result as JSON")
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--archive-dir", type=Path)
+    parser.add_argument("--fetch", action="store_true", help="fetch the lock-named release archive when absent")
+    parser.add_argument("--integrations", type=Path, required=True)
+    args = parser.parse_args()
+    if args.vellum:
+        if args.cache_dir is None or (args.prefix is None and args.prefix_root is None):
+            parser.error("--vellum needs --cache-dir and --prefix or --prefix-root")
+        try:
+            result = select(selection=args.vellum, lock_path=args.lock, cache_dir=args.cache_dir,
+                            prefix_root=args.prefix_root, prefix=args.prefix,
+                            platform=args.platform, integrations=args.integrations,
+                            fetcher=_test_fetcher())
+        except (vellum_release.Refusal, OSError, KeyError, json.JSONDecodeError) as exc:
+            print(f"bundle-vellum-sdk: {exc}", flush=True)
+            return 1
+        if args.result:
+            args.result.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(f"bundle-vellum-sdk: Vellum {result['tag']} ({result['source']}) at {result['sdk_dir']}")
+        return 0
+    if args.prefix is None:
+        parser.error("--prefix is required without --vellum")
+    try:
+        staged = bundle(lock_path=args.lock, prefix=args.prefix, platform=args.platform,
+                        archive=args.archive, archive_dir=args.archive_dir,
+                        integrations=args.integrations, fetch=args.fetch)
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        print(f"bundle-vellum-sdk: {exc}", flush=True)
+        return 1
+    print(f"bundle-vellum-sdk: staged {staged}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

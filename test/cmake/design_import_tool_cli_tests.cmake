@@ -201,6 +201,17 @@ pulp_test_data(pulp-test-browser-capture-import NO_DEFINE
         test_browser_capture_svg_render.cpp
     PATHS "test/fixtures/browser-capture-*"
         test/fixtures/import-differential/18-keyed-list-panel.identity.json)
+# The sealed-font case registers a real face and evaluates the UI_SCRIPT embed
+# rule from PulpUiAssets.cmake in a throwaway configure of the system CMake.
+pulp_test_data(pulp-test-browser-capture-import
+    SOURCES test_browser_capture_fonts.cpp
+    PATHS external/fonts/Jost-Regular.ttf tools/cmake/PulpUiAssets.cmake)
+set_property(SOURCE test_browser_capture_fonts.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "PULP_CMAKE_COMMAND=\"${CMAKE_COMMAND}\"")
+# It also launches the capture launcher fixture this tree builds. The importer
+# name its CLI and intake cases use is a path under a temp tree, never run.
+pulp_test_spawns(pulp-test-browser-capture-import pulp-browser-capture-launcher-fixture)
+pulp_test_spawns(pulp-test-browser-capture-import NOT_RUN pulp-import-design)
 target_include_directories(pulp-test-browser-capture-import PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/external/miniz)
@@ -266,6 +277,13 @@ pulp_add_test_suite(pulp-test-widget-bridge-dispatch-global-key GROUP pulp-test-
 # (Spectr's PickerDropdown, ContextMenu, etc.) close automatically.
 pulp_add_test_suite(pulp-test-widget-bridge-dispatch-document-event GROUP pulp-test-group-design-import-tool
     LIBRARIES pulp::view pulp::runtime)
+
+# File IO and ledger-shape checks behind `pulp design record` and
+# `pulp design lint-adherence`; header-only, so no CLI binary is needed.
+pulp_add_test_suite(pulp-test-design-file-io GROUP pulp-test-group-design-import-tool
+    LIBRARIES pulp::view
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}
+    LABELS "parser-import")
 
 # `pulp import-design --from claude` classnames.json
 # emission. Combines library-level fixture coverage (no binary
@@ -481,40 +499,49 @@ endif()
 # pulp-design-ir-observe refuses a manifest asset whose path leaves the
 # document directory, and renders it as absent.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-asset-escape
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_asset_escape.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-asset-escape PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-asset-escape _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-asset-escape
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_asset_escape.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-asset-escape PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120)
+    endif()
 endif()
 
 # A 600-weight captured label on half- and quarter-pixel tops renders where
 # Chromium put it: CSS weight matching picks the captured face, so the captured
 # line layout holds and the ink and its centroid match the capture.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-half-pixel-label
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_half_pixel_label.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-half-pixel-label PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120
-        SKIP_RETURN_CODE 77)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-half-pixel-label _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-half-pixel-label
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_half_pixel_label.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-half-pixel-label PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120
+            SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 # Labels authored `-webkit-font-smoothing: antialiased` render as Chromium drew
 # them: unhinted, on a surface with the matching text preblend.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-font-smoothing-label
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_font_smoothing_label.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-font-smoothing-label PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120
-        SKIP_RETURN_CODE 77)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-font-smoothing-label _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-font-smoothing-label
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_font_smoothing_label.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-font-smoothing-label PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120
+            SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 # Labels set in a captured page's own variable font render where Chromium put
@@ -531,33 +558,39 @@ if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
         SKIP_RETURN_CODE 77)
 endif()
 
-# pulp-import-design carries a local asset named outside the source design's
-# directory into the saved document's assets/, so the document still renders
-# under the loader's document-root containment after the source is gone.
+# pulp-import-design refuses to copy a local asset named outside the source
+# design's directory into the saved document, so a crafted design cannot pull
+# an arbitrary host file into an exported artifact.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-external-asset-localized
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_import_design_external_asset.py
-                --importer $<TARGET_FILE:pulp-import-design>
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-external-asset-localized PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120)
+    pulp_test_retired_in_vellum_mode(import-design-external-asset-localized _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-external-asset-localized
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_import_design_external_asset.py
+                    --importer $<TARGET_FILE:pulp-import-design>
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-external-asset-localized PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120)
+    endif()
 endif()
 
 # The importer lab end to end with a real browser: the capture browser runs at
 # the capture's device scale, and the snapshot it lowers from must still be in
 # CSS pixels, or the native render comes out at twice the reference's size.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME importer-lab-capture-scale
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_importer_lab_capture_scale.py
-                --importer $<TARGET_FILE:pulp-import-design>
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(importer-lab-capture-scale PROPERTIES
-        SKIP_RETURN_CODE 77
-        LABELS "parser-import;import;browser-capture"
-        TIMEOUT 600)
+    pulp_test_retired_in_vellum_mode(importer-lab-capture-scale _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME importer-lab-capture-scale
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_importer_lab_capture_scale.py
+                    --importer $<TARGET_FILE:pulp-import-design>
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(importer-lab-capture-scale PROPERTIES
+            SKIP_RETURN_CODE 77
+            LABELS "parser-import;import;browser-capture"
+            TIMEOUT 600)
+    endif()
 endif()
 
 # pulp-design-ir-observe interaction replay: --click/--drag/--key steps run
@@ -567,25 +600,31 @@ endif()
 # PROJECT_IS_TOP_LEVEL, not if(TARGET): tools/import-design is added after
 # test/, and $<TARGET_FILE:> resolves at generate time.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-interactions
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_interactions.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-interactions PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-interactions _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-interactions
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_interactions.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-interactions PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120)
+    endif()
 endif()
 
 # pulp-design-ir-observe refuses a truncated or malformed DesignIR with exit 1
 # and a named reason instead of terminating by signal.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-malformed
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_malformed.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-malformed PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-malformed _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-malformed
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_malformed.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-malformed PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120)
+    endif()
 endif()
 
 # The importer observer uses the narrow private render observer seam. Keep the
@@ -606,14 +645,17 @@ endif()
 # parity lane checks. Skips (77) only when the observer reports no native GPU
 # adapter on the machine.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-gpu
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_gpu.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-gpu PROPERTIES
-        LABELS "parser-import;import"
-        SKIP_RETURN_CODE 77
-        TIMEOUT 120)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-gpu _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-gpu
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_gpu.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-gpu PROPERTIES
+            LABELS "parser-import;import"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 120)
+    endif()
 endif()
 
 # pulp-ui-frames-observe: a fixed host clock drives a materialized DesignIR or
@@ -622,14 +664,17 @@ endif()
 # frame is rasterized. PROJECT_IS_TOP_LEVEL, not if(TARGET): tools/import-design
 # is added after test/, and $<TARGET_FILE:> resolves at generate time.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-ui-frames-observe
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_ui_frames_observe.py
-                --observer $<TARGET_FILE:pulp-ui-frames-observe>)
-    set_tests_properties(import-ui-frames-observe PROPERTIES
-        LABELS "parser-import;import"
-        SKIP_RETURN_CODE 77
-        TIMEOUT 120)
+    pulp_test_retired_in_vellum_mode(import-ui-frames-observe _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-ui-frames-observe
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_ui_frames_observe.py
+                    --observer $<TARGET_FILE:pulp-ui-frames-observe>)
+        set_tests_properties(import-ui-frames-observe PROPERTIES
+            LABELS "parser-import;import"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 120)
+    endif()
 endif()
 
 # pulp-svg-probe appears only in the import tool's expected output text.

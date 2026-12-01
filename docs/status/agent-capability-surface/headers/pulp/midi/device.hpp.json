@@ -1,7 +1,7 @@
 {
   "domain": "midi",
   "source": "core/midi/include/pulp/midi/device.hpp",
-  "fingerprint": "sha256:2fe9e3ab11960310be8a09d17340eef1f5142a81d1a2730c0497ef0f7507c626",
+  "fingerprint": "sha256:51381ab1b2e1dda59dbbf80692496030f796bb5fbce165a3b77b7c4a2235b5f1",
   "include": "pulp/midi/device.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

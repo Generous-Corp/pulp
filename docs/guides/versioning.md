@@ -339,6 +339,10 @@ guard on every job.
 deleted, to GitHub-hosted runners on every leg; the gate's verdict for a fork is
 unchanged.
 
+Windows coverage is opt-in: `coverage.yml` skips it unless a dispatch passes a
+Windows `runs-on` selector, and then that leg is required for the run. Pushes and
+schedules need only the Linux and macOS reports.
+
 ### Action-major pins in the gate workflows
 
 The gate workflows (`version-skill-check.yml`, `coverage.yml`) run their scripts
@@ -507,6 +511,11 @@ Dispatch `version-at-land.yml` with `release_now: true` when a release needs
 the number sooner. The pending-intent liveness alarm's grace (210 minutes)
 sits above that window. Details: `docs/guides/version-at-land-cutover.md`,
 "Coalescing".
+
+The standing PR description is reconciled with its bump commit whenever the
+drain keeps or replaces that head. A failed description read or REST update is
+reported as an Actions error and fails the drain, so the next scheduled run
+retries instead of leaving reviewers with stale assigned versions.
 
 **The changelog trails by one release.** The bump for vX.Y.Z is written before its tag exists, so vX.Y.Z's section reaches `CHANGELOG.md` with the next bump. A separate post-tag PR would close that gap but pay the required gate a second time per release for one docs file; the GitHub Release page is current the moment the tag lands.
 

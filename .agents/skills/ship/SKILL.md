@@ -271,6 +271,8 @@ for**: every Mach-O / ELF / PE file under a bundle, found by image header, or
 the loose file itself. The build's ctests already hold the list on the artifact
 classes they build; this holds it on the bytes that get signed and notarized.
 
+Product test seams are registered in the same list as `test-seam.<product>` entries with the `dev-env-off` gate. Code reads them through `PULP_TEST_ENV`, which compiles them out of Release, and the scan proves no seam name survives in a shipped artifact.
+
 - **Gates come from evidence, not from the command line.** The guard
   (`tools/cli/ship_artifact_scan_guard.hpp`, unit-tested in
   `test/test_ship_artifact_scan_guard.cpp`) mirrors
@@ -360,7 +362,11 @@ hard error in every wrapper, not a vacuous pass. The per-class scans
 (`release-artifact-scan-sdk-libraries`, `-cli-pulp-cli`,
 `-plugin-bundle-…`, `-standalone-…`) apply the gates the configure derives
 (`pulp_release_artifact_active_gates`) to every installed SDK library, the
-C++ CLI and the fixture plug-in built through `pulp_add_plugin`.
+C++ CLI and the fixture plug-in built through `pulp_add_plugin`. That fixture
+is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
+plug-in-bundle and standalone scans exist only in a build with the scripted
+Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
+neither and says nothing, because the scan helper skips a missing target.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of
@@ -448,6 +454,19 @@ given SDK is releasable.
 Unit-tested in both directions in `test/test_sdk_distribution_guard.cpp`, plus
 the CMake-level provenance contract in
 `test/cmake/test_sdk_provenance_contract.cmake`.
+
+### Editor-automation builds never ship
+
+A plug-in configured with `PULP_EDITOR_AUTOMATION_EXTENSION=ON` exposes
+`pulp.editor-automation/1` and `/2`, a test seam any host process can drive.
+`cmd_ship()` refuses to sign for distribution, package, notarize or share such
+a binary; an ad hoc or Apple Development signature for local loading is still
+allowed. The check is `pulp::cli::editor_automation_artifact_offender()`,
+which looks for the `pulp.editor-automation/` id bytes in the artifact (the ids
+`get_extension()` compares), not the CMake cache: the option is sticky in
+`CMakeCache.txt`, so a cache that now reads OFF can still sit beside a module
+built with it ON. Tests: the `[editor-automation]` cases in
+`test/test_sdk_distribution_guard.cpp` and `test/test_cli_ship_shellout.cpp`.
 
 ### Dev-shared builds (`PULP_DEV_SHARED_UI`) never ship, and shipping still works
 
@@ -913,6 +932,16 @@ each artifact's signature and **skips (does not submit) any unsigned `.pkg`/
 artifact" warning instead of a failed notarytool submission. `notarize --path`
 likewise rejects a raw `.app` (notarytool needs a `.dmg`/`.pkg`/`.zip`
 container — use `share` for an app).
+
+### Nested code is not re-signed (AUv3 with UI package dylibs)
+
+`pulp ship sign` auto-scans only `VST3`, `CLAP` and `AU` bundles, and
+`pulp ship sign --path` runs one `codesign --force --sign <id> --timestamp
+--options runtime <path>` on the artifact it is given. Neither walks nested code
+inner-out, so the ad-hoc signed dylibs a macOS AUv3 build stages inside
+`<fw>.framework/Versions/A` (Vellum runtime libraries) keep their build-time
+signature. Sign each nested dylib, then the framework, the `.appex` and the
+host `.app`, by hand (see the manual sign recipe below) before notarizing.
 
 ### AUv3 Xcode handoff: `pulp ship auv3-xcodeproj`
 
@@ -2264,6 +2293,49 @@ Facts worth keeping (measured):
   (e.g. both `pulp-host-m5` and `pulp-host-macstudio`) makes `pin` land somewhere you
   did not choose. Check the labels before trusting a pin.
 
+## The macOS SDK must carry every editor integration a template needs
+
+`pulp create --ui vellum` depends on the pulp-vellum bridge in the SDK. The
+darwin-arm64 release leg stages it from the `pulp.lock` Vellum SDK (digest
+checked) and `check_vellum_sdk_staging.py` fails the release when the headers,
+library or `Pulp::vellum` target are missing. Check an SDK by hand with
+`python3 tools/scripts/check_vellum_sdk_staging.py <sdk-prefix>`.
+
+An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) is different:
+`cmake --install` already carries its Vellum and writes
+`pulp-vellum-provenance.json` beside it. The release runs
+
+```bash
+python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
+  --expect-ui-from-vellum "$PULP_UI_FROM_VELLUM_IN_TREE" \
+  --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
+```
+
+`--expect-ui-from-vellum` is the mode the build configured (from
+`build-sdk/CMakeCache.txt`). The SDK's `PulpConfig.cmake` must record exactly
+one matching `PULP_SDK_UI_FROM_VELLUM` line; missing, unrecognised or
+mismatched mode metadata fails rather than skipping the Vellum checks. The gate
+refuses such an SDK unless that record says `pinned-release`, `verified: true`, with
+`pulp.lock`'s tag and archive digest. A developer's local Vellum is recorded
+`local` and can never ship. The record rests on a manifest staged beside the
+Vellum, so the gate also takes `--archive` (the pinned archive the release
+already downloaded), re-hashes it against the lock, hashes and extracts one
+private copy of it and compares the bundled tree with it: paths, directories,
+contents, symlink targets and modes. Every directory down to the pinned version
+must be real (no symlinks), and `share/pulp/vellum-sdk` may hold only that
+version. The macOS re-signer walks only `bin/`, `lib/` and `libexec/`, so it
+never changes the compared bytes.
+Without `--archive` it refuses. The bundled tree is the whole archive (sdk/ plus
+the Vellum CLI and its tooling), the same layout a release stages, so a changed
+or missing `vellum_cli.py` is refused like a changed dylib. `bundle_vellum_sdk.py`
+and configure treat a staging whose digest marker has no current (v2,
+whole-archive) `pulp-sdk-manifest.txt` beside it as not staged and stage it
+again. `bundle_vellum_sdk.py` leaves a verified pinned
+installed Vellum in place and only adds `share/pulp/integrations` and the merged
+`NOTICE.md`; never "fix" a refusal there by deleting the installed SDK
+directory, which throws away the install-time verification. Rebuild against the
+pin instead.
+
 ## cmd_ship shells out with shell_quote(), never concatenated quotes
 
 Every shell-out in `tools/cli/cmd_ship.cpp` goes through `shell_quote()` from
@@ -2353,3 +2425,20 @@ a known-bad input proves nothing, so include the historical tags that failed
   posted; for example an `update` rule comes back without its parameters.
 - `gh attestation verify --bundle <file>` refuses a bundle whose name does not
   end in `.json` or `.jsonl`; name a downloaded bundle accordingly.
+
+## Optional Vellum packages are built into the release SDK by flag
+
+`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO` and `_COMPONENTS`
+for the darwin-arm64 SDK leg. A new optional package must be listed in the same
+flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
+conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
+archive silently omits it.
+
+## SDK archives are built by archive_sdk.py, never tar or Compress-Archive
+
+Every member mtime and the gzip header are set to the source commit time by
+`tools/scripts/archive_sdk.py`, and `tools/scripts/check_archive_mtimes.py`
+fails packaging on any later member. `Compress-Archive` stores host-local time
+and produced a Windows x64 SDK whose files read as hours in the future, which
+made Ninja re-run CMake on every build until the clock caught up. The Windows
+asset is now a real gzip tar, so it extracts with the same `tar` as the others.

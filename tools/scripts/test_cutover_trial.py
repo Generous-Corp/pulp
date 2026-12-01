@@ -42,6 +42,13 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([f["kind"] for f in failures], ["undefined-symbol", "unknown"])
         self.assertEqual(failures[0]["detail"], "_pulp_motion_new")
 
+    def test_tool_error_is_first_error_of_its_target(self):
+        failures = ct.parse_build_log(
+            "FAILED: core/CMakeFiles/view.dir/view.cpp.o\n"
+            "ccache: error: failed to create temporary file\n")
+        self.assertEqual(failures[0]["kind"], "tool-error")
+        self.assertEqual(failures[0]["detail"], "failed to create temporary file")
+
     def test_clean_log_has_no_failures(self):
         self.assertEqual(ct.parse_build_log("[1/1] Linking CXX executable a\n"), [])
 
@@ -70,6 +77,8 @@ class GroupingTests(unittest.TestCase):
         self.assertEqual(list(report["by_row"]), ["A2"])
         self.assertEqual(report["stranded_rows_hit"], 1)
         self.assertEqual(report["build"]["failed_targets"][0]["rows"], ["A2"])
+        self.assertEqual(len(report["row_results"]), 3)
+        self.assertEqual(report["row_results"][0]["result"], "fails")
 
     def test_control_without_the_planted_header_hits_no_row(self):
         report = self.report(HEADER_LOG.replace("pulp/view/motion.hpp", "pulp/other/clean.hpp")
@@ -129,6 +138,52 @@ class EditClassTests(unittest.TestCase):
 
 
 class RepairRegressionTests(unittest.TestCase):
+    def test_restore_deleted_referenced_js_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "core/view/js").mkdir(parents=True)
+            (root / "core/view/cmake").mkdir(parents=True)
+            source = root / "core/view/js/css-colors.js"
+            source.write_text("var __cssColors__ = {};\n", encoding="utf-8")
+            (root / "core/view/cmake/PulpViewJsPreludes.cmake").write_text(
+                "js/css-colors.js\n", encoding="utf-8")
+            for args in (["init", "-q"], ["add", "."],
+                         ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                          "commit", "-qm", "fixture"]):
+                done = ct.run(["git", "-C", str(root), *args])
+                self.assertEqual(done.returncode, 0, done.stderr)
+            source.unlink()
+            restored = ct.restore_deleted_inputs(root, ["core/view/js/css-colors.js"])
+            self.assertEqual(restored[0]["restored"], "core/view/js/css-colors.js")
+            self.assertEqual(source.read_text(encoding="utf-8"), "var __cssColors__ = {};\n")
+
+    def test_restore_binary_font_is_byte_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fonts").mkdir()
+            font = root / "fonts/a.ttf"
+            payload = bytes([0x00, 0x01, 0xff, 0xfe, 0x80, 0x0d, 0x0a, 0xc3])
+            font.write_bytes(payload)
+            (root / "CMakeLists.txt").write_text("fonts/a.ttf\n", encoding="utf-8")
+            for args in (["init", "-q"], ["add", "."],
+                         ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                          "commit", "-qm", "fixture"]):
+                done = ct.run(["git", "-C", str(root), *args])
+                self.assertEqual(done.returncode, 0, done.stderr)
+            font.unlink()
+            restored = ct.restore_deleted_inputs(root, ["fonts/a.ttf"])
+            self.assertEqual(restored[0]["restored"], "fonts/a.ttf")
+            self.assertEqual(font.read_bytes(), payload)
+
+    def test_report_keeps_restored_inputs_separate(self):
+        inputs = {"stranded_rows": [], "delete_paths": []}
+        restored = [{"restored": "x.js", "referenced_by": ["CMakeLists.txt"], "count": 1}]
+        still = [{"path": "y.js", "referenced_by": ["CMakeLists.txt"], "count": 1}]
+        report = ct.build_report(inputs, "", "", 0, [], True, False, None, [], still, restored)
+        self.assertEqual(report["deleted_data_still_referenced"], still)
+        self.assertEqual(report["restored_deleted_inputs"], restored)
+        self.assertEqual(report["stranded_dependencies"], restored)
+
     def test_external_and_symlink_diagnostics_cannot_write_outside_scratch(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)
@@ -366,6 +421,7 @@ class RepairRegressionTests(unittest.TestCase):
                     built = subprocess.CompletedProcess([], 0, 'build output', '')
                     with mock.patch.object(ct, "make_scratch"), mock.patch.object(ct, "delete_paths", return_value=(0, [])), \
                          mock.patch.object(ct, "deleted_data_still_referenced", return_value=[]), \
+                 mock.patch.object(ct, "restore_deleted_inputs", return_value=[]), \
                          mock.patch.object(ct, "run", side_effect=[done, built] if ok else [done]), \
                          mock.patch.object(ct, "repair_configure", side_effect=AssertionError("repair must not run")):
                         self.assertEqual(ct.main(["--scratch", str(root / "source"), "--report", str(report), "--no-repair"]), 0)
@@ -374,12 +430,132 @@ class RepairRegressionTests(unittest.TestCase):
                     self.assertEqual(data["build"]["ran"], ok)
                     self.assertEqual((root / "cutover-configure.log").read_text(encoding="utf-8"), 'configure output')
 
+    def test_build_wrapper_is_used_for_trial_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "report.json"
+            configure = subprocess.CompletedProcess([], 0, 'configure output', '')
+            built = subprocess.CompletedProcess([], 0, 'build output', '')
+            with mock.patch.object(ct, "make_scratch"), mock.patch.object(ct, "delete_paths", return_value=(0, [])), \
+                 mock.patch.object(ct, "deleted_data_still_referenced", return_value=[]), \
+                 mock.patch.object(ct, "restore_deleted_inputs", return_value=[]), \
+                 mock.patch.object(ct, "run", side_effect=[configure, built]) as run_mock:
+                self.assertEqual(ct.main(["--scratch", str(root / "source"), "--report", str(report),
+                                          "--no-repair", "--build-wrapper", "/usr/local/bin/leased-build"]), 0)
+            build_call = run_mock.call_args_list[1]
+            self.assertEqual(build_call.args[0][0], "/usr/local/bin/leased-build")
+            self.assertEqual(build_call.args[0][1:3], ["cmake", "--build"])
+            self.assertTrue(build_call.kwargs["env"]["CCACHE_TEMPDIR"].endswith("build/cutover-ccache-tmp"))
+
+
+class PlatformGuardedRegistrationTests(unittest.TestCase):
+    """Configure-level proof of the platform guards on two quarantined suites.
+
+    Each test manifest is included under cmake -P with every command it calls
+    stubbed to record the targets it registers, once per platform."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+    GUARDED = (
+        ("test/cmake/motion_tests.cmake", "pulp-test-motion-android-bridge", "Android"),
+        ("test/cmake/view_host_tests.cmake", "pulp-test-linux-pure-helpers", "Linux"),
+    )
+    NATIVE = {"if", "elseif", "else", "endif", "foreach", "endforeach", "while", "endwhile",
+              "function", "endfunction", "macro", "endmacro", "set", "unset", "list", "string",
+              "file", "include", "get_filename_component", "return", "block", "endblock",
+              "message", "math", "cmake_path"}
+    REGISTER = {"add_executable", "pulp_add_test_suite"}
+
+    def registered(self, manifest, system):
+        import re
+        import shutil
+        cmake = shutil.which("cmake")
+        if not cmake:
+            self.skipTest("cmake not installed")
+        text = (self.ROOT / manifest).read_text(encoding="utf-8")
+        commands = {c.lower() for c in re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\(", text, re.M)}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "targets.txt"
+            lines = []
+            for cmd in sorted(commands - self.NATIVE):
+                body = f'file(APPEND "{out}" "${{ARGV0}}\\n")' if cmd in self.REGISTER else ""
+                lines.append(f"function({cmd})\n{body}\nendfunction()")
+            android = "set(ANDROID 1)\n" if system == "Android" else ""
+            harness = Path(tmp) / "h.cmake"
+            harness.write_text(
+                f'set(CMAKE_SYSTEM_NAME {system})\n{android}' + "\n".join(lines) +
+                f'\nfile(WRITE "{out}" "")\ninclude("{self.ROOT / manifest}")\n',
+                encoding="utf-8")
+            proc = subprocess.run([cmake, "-P", str(harness)], capture_output=True, text=True,
+                                  encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return out.read_text(encoding="utf-8").split()
+
+    def test_guarded_suites_register_only_on_their_owning_platform(self):
+        for manifest, target, owner in self.GUARDED:
+            for system in ("Darwin", "Linux", "Android"):
+                with self.subTest(target=target, system=system):
+                    targets = self.registered(manifest, system)
+                    if system == owner:
+                        self.assertIn(target, targets)
+                    else:
+                        self.assertNotIn(target, targets)
+
 
 class InputTests(unittest.TestCase):
-    def test_shipped_inputs_hold_the_687_paths(self):
+    def test_shipped_deletion_paths_are_unique(self):
+        paths = ct.load_inputs()["delete_paths"]
+        self.assertEqual(len(paths), len(set(paths)))
+
+    def test_trial_inventory_keeps_retained_build_inputs(self):
+        # C4a trial failures showed that retained tests and build targets
+        # still depend on these paths.
+        retained = {
+            "core/view/cmake/PulpViewJsPreludes.cmake",
+            "core/view/include/pulp/view/recognition_audio_pack.hpp",
+            "core/view/include/pulp/view/value_channel_json.hpp",
+            "core/view/include/pulp/view/value_channel_set.hpp",
+            "core/view/include/pulp/view/value_channel_telemetry.hpp",
+            "core/view/js/css-colors.js",
+            "core/view/js/css-parser.js",
+            "core/view/js/embed_js.py",
+            "core/view/js/import-runtime.js",
+            "core/view/js/web-compat-animation.js",
+            "core/view/js/web-compat-canvas-gpu.js",
+            "core/view/js/web-compat-canvas-image.js",
+            "core/view/js/web-compat-canvas-matrix.js",
+            "core/view/js/web-compat-canvas.js",
+            "core/view/js/web-compat-document-gpu-mock.js",
+            "core/view/js/web-compat-document-selectors.js",
+            "core/view/js/web-compat-document.js",
+            "core/view/js/web-compat-dom-ops.js",
+            "core/view/js/web-compat-element-events.js",
+            "core/view/js/web-compat-element.js",
+            "core/view/js/web-compat-gpu-buffered.js",
+            "core/view/js/web-compat-observers.js",
+            "core/view/js/web-compat-scheduler.js",
+            "core/view/js/web-compat-style-decl-helpers.js",
+            "core/view/js/web-compat-style-decl-layout.js",
+            "core/view/js/web-compat-style-decl-misc.js",
+            "core/view/js/web-compat-style-decl-paint.js",
+            "core/view/js/web-compat-style-decl-transform.js",
+            "core/view/js/web-compat-style-decl-typography.js",
+            "core/view/js/web-compat-style-decl.js",
+            "core/view/js/web-compat-style-dedup-table.js",
+            "core/view/js/web-compat-transient-interaction.js",
+            "external/fonts/Inter-Regular.ttf",
+            "external/fonts/JetBrainsMono-Regular.ttf",
+            "external/fonts/Jost-Bold.ttf",
+            "external/fonts/Jost-Medium.ttf",
+            "external/fonts/Jost-Regular.ttf",
+            "external/fonts/Jost-SemiBold.ttf",
+            "tools/cmake/PulpEmbedData.cmake",
+            "tools/cmake/scripts/encode_binary_data.py",
+        }
+        self.assertEqual(retained.intersection(ct.load_inputs()["delete_paths"]), set())
+    def test_shipped_inputs_are_unique_paths(self):
         data = ct.load_inputs()
-        self.assertEqual(len(data["delete_paths"]), 687)
-        self.assertEqual(len(set(data["delete_paths"])), 687)
+        self.assertEqual(len(data["delete_paths"]), 643)
+        self.assertEqual(len(set(data["delete_paths"])), 643)
 
     def test_row_count_equals_the_ledger_stranded_count(self):
         data = ct.load_inputs()

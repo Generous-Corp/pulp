@@ -86,6 +86,13 @@ Load-bearing facts, each a trap if forgotten:
 - Each record is also published to the shared keyed registry (`registry.hpp`,
   see the `auv2` skill) at init for cross-format enumeration / editor assets.
 - Single-plugin `PULP_CLAP_PLUGIN` is unchanged behaviourally; a bundle is opt-in.
+- Scan cost: `init_record` builds a Processor only to read `descriptor()`. A heavy
+  constructor makes every host scan expensive (measured up to ~18 G instructions /
+  1 GB per scan). `PULP_CLAP_PLUGIN_WITH_DESCRIPTOR(factory, descriptor_fn)` and
+  `PULP_CLAP_BUNDLE_PLUGIN_WITH_DESCRIPTOR(Ident, factory, descriptor_fn)` store a
+  `PluginDescriptor()` function on the record so init/enumeration build nothing; the
+  Processor is built at `create_plugin`/`init`. `descriptor()` must return the same
+  value (have it call the function). Test: `test/test_clap_scan_without_processor.cpp`.
 
 Tests: `test/test_clap_bundle_entry.cpp` (two plugins, one entry) and the
 migrated `test/test_clap_entry.cpp` (single-plugin contract + per-instance
@@ -153,19 +160,19 @@ struct. It owns:
   consistent with that ordering.
 - `ara_controller` — lazily created on the first host query for the
   ARA companion-factory extension.
-- `bridge` + `editor_host` + `editor_visible` — gated on
-  `PULP_CLAP_GUI`. Editor lifecycle flows through `ViewBridge`; see the
-  `view-bridge` skill for the open/attach/close protocol.
+- `legacy_gui`: the `create_view()` editor's state (`LegacyClapGui`:
+  `bridge`, `editor_host`, GPU-surface subscription, frame timer,
+  visibility), held behind a type-erased `unique_ptr` with a function-pointer
+  deleter and created on the first GUI call. Editor lifecycle flows through
+  `ViewBridge`; see the `view-bridge` skill for the open/attach/close protocol.
 
-`PulpClapPlugin` is consumed from two translation units: the per-plugin
-`clap_entry.cpp` and the shared `clap_adapter.cpp` in `pulp-format`.
-They must see the same GUI define. Desktop plugin builds compile both
-with `PULP_CLAP_GUI=1`; WCLAP/non-GUI builds compile both with
-`PULP_CLAP_GUI=0`. Do not add GUI-only fields under a preprocessor
-condition unless the shared adapter target receives the same condition.
-A layout mismatch presents as random CLAP lifecycle corruption, often a
-REAPER crash in `gui_create()` or `clap_activate()` touching a bogus
-`bridge`/`editor_host` pointer.
+`PulpClapPlugin` has one layout whatever `PULP_CLAP_GUI` says: no field sits
+under that define, and `clap_adapter.hpp` names no view type. Keep it that
+way. A GUI-only field goes in `LegacyClapGui`
+(`core/format/src/clap_legacy_gui_state.hpp`), not in `PulpClapPlugin` under a
+preprocessor condition: the per-plugin entry and the shared adapter would
+then need to agree on the define, and a mismatch presents as random lifecycle
+corruption (a REAPER crash in `gui_create()` or `clap_activate()`).
 
 ### Parameters
 
@@ -494,9 +501,14 @@ current mode. Test: `test_clap_midi_events.cpp` `[clap][render][offline]`.
 
 ### Editor
 
-Gated on `PULP_CLAP_GUI`; for desktop CLAP, both the shared
-`pulp-format` adapter TU and the per-plugin entry TU must compile with
-the same value. Lifecycle flows through
+Gated on `PULP_CLAP_GUI`. The callbacks compile at the end of
+`clap_adapter.cpp` under that define, which only `pulp-format` sets
+(`pulp-format-clap-core` carries none of it), and the entry reaches them
+through two view-free declarations in `clap_entry.hpp`
+(`legacy_gui_extension`, `legacy_timer_extension`). Neither `clap_entry.hpp` nor
+`clap_adapter.hpp` includes a view header, even conditionally:
+`header_fanout_guard` counts conditional includes, and one such include put
+every CLAP entry TU in the canvas and view fan-out. Lifecycle flows through
 `pulp::format::ViewBridge`, constructed from
 `ViewBridge::Options::hosted_editor()` (never a hand-assembled `Options` — see
 the `view-bridge` skill for why, and for the test that enforces it):
@@ -531,9 +543,8 @@ straight:
   `PULP_CLAP_GUI` build) or none.
 - Per-instance state is `PulpClapPlugin::contract_gui`, a type-erased
   `std::shared_ptr<void>`, so `clap_adapter.hpp` and `clap_adapter.cpp` need no
-  contract types. It is declared after `processor` and outside the
-  `PULP_CLAP_GUI` block, so its offset does not depend on that define, and a
-  GUI the host never destroyed goes before the processor that owns its factory.
+  contract types. It is declared after `processor`, so a GUI the host never
+  destroyed goes before the processor that owns its factory.
 - Idle: when the host offers `timer-support`, a timer is registered at
   `set_parent()` and ticked through this plug-in's `timer-support` extension. The
   plug-in only exposes that extension when the contract applies. Without host
@@ -553,6 +564,12 @@ straight:
   is polled on a short timer only by scopes the editor makes (the process-wide
   post scope is not opened), so `post_to_main_thread` is refused there. The
   fake host in `test_clap_contract_editor.cpp` counts live timers and fds.
+  On Windows, with no loop lent (a host without `timer-support`, or any VST3
+  host), a scope made on the UI thread opens a message-only window there
+  (`main_thread_win32.cpp`) and posts and timers use `PostMessage` and
+  `SetTimer`; a registered host loop is still preferred. The window lives only
+  while a scope does, and a scope on another thread is refused, so
+  `main_thread_supported()` is true on Windows only while some scope holds it.
 - Sizing comes from `Editor::size_hints()` through the session, not the adapter:
   `can_resize` / `get_resize_hints` / `adjust_size` follow
   `ContractEditorSession::resizable()` and `constrain()`. An editor that declares
@@ -565,7 +582,10 @@ straight:
   host's scale; the contract GUI forwards it to the editor
   (`ContractEditorSession::set_scale`).
 - WebCLAP (`PULP_WCLAP`) leaves the contract GUI out; `PulpWclap.cmake`'s source
-  list carries no contract code.
+  list carries no contract code. It must still compile `host_parameter_edit.cpp`:
+  the adapter uses its `HostWriteEchoGuard` implementation, and the WebCLAP
+  subset does not link native `pulp::format`. The source-closure gate checks
+  this dependency; native adapter tests alone cannot detect its omission.
 
 ### Proportional resize with aspect lock
 
@@ -795,6 +815,18 @@ reads, then send only the event that advertisement licenses. The reachability
 tests in `test_clap_midi_events.cpp` and `test_clap_param_flags.cpp` are
 written in that order on purpose.
 
+### Fewer input buffers than declared ports are padded, not refused
+
+A simple host may call `process` with `audio_inputs_count` below the
+declared input port count (an instrument often gets none). `clap_process`
+fills each missing port with a silent buffer of the declared channel
+count, taken from a block `clap_activate` preallocates (no audio-thread
+allocation), and still runs the Processor. A count above the declared one,
+a null array with a non-zero count, a wrong channel count and a null
+channel pointer are still refused by `clap_phase_validate_layout` (outputs
+zeroed, Processor not called). The padding is logged once per instance,
+from `clap_on_main_thread`, never from `process`.
+
 ### Sidechain `data32` can be null — guard before routing
 
 A host may report `audio_inputs_count > 1` but hand the adapter a null
@@ -962,9 +994,10 @@ C-locale `strtod` wrapper shared with the `.pulpset` parser.
 Do not use `#ifdef PULP_CLAP_GUI` for CLAP GUI fields or extension
 dispatch; use `#if defined(PULP_CLAP_GUI) && PULP_CLAP_GUI`. The WCLAP
 path may define `PULP_CLAP_GUI=0`, and `#ifdef` treats that as enabled.
-The desktop shared adapter and the per-plugin entry must agree on
-whether GUI fields exist in `PulpClapPlugin`, or later lifecycle fields
-shift and hosts crash when opening or activating the editor.
+`PulpClapPlugin` keeps one layout under either value (GUI state lives in
+the type-erased `legacy_gui`), so do not reintroduce a GUI field under the
+define: the entry and the adapter would have to agree on it, or later
+lifecycle fields shift and hosts crash when opening or activating the editor.
 
 ### ARA CLAP lives outside `CLAP_EXT_*`
 
@@ -1175,7 +1208,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1299,6 +1333,48 @@ timer failure with a valid parent HWND. Propagate `try_attach_to_parent()` and
 skip the open notification and first-frame preparation on refusal. Keep the
 created GUI available for a later `set_parent()` retry or `gui_destroy()`; a
 refused attempt must not publish an editor-open lifecycle event.
+
+## `pulp.editor-automation/1` (opt-in test seam)
+
+A built plug-in exports only `clap_entry`, so a host that dlopens the bundle
+cannot call `clap_adapter::contract_gui_session()`; the editor's
+`EditorAutomation::capture_png()` was reachable only by tests that link the
+plug-in's code in. `pulp/format/clap_editor_automation.hpp` adds a CLAP
+extension for that case: `capture_png(plugin, &data, &size)` returns the open
+editor's current frame as PNG (false when no editor is open or it cannot
+capture; outputs untouched), and `free_png(plugin, data)` releases the buffer.
+Both are main-thread, like every `clap_plugin_gui` call.
+
+It is a **test-automation seam, off by default**. `get_extension` returns it only
+when the CLAP target is compiled with `PULP_EDITOR_AUTOMATION_EXTENSION`, which
+`_pulp_add_clap` sets from the CMake variable of the same name (default OFF);
+otherwise the header's code is not compiled in and the id returns null. Never
+ship a plug-in with it ON. Tests: `[editor-automation]` in
+`test/test_clap_contract_editor.cpp`, built twice (`pulp-test-clap-contract-editor`
+proves it absent, `pulp-test-clap-contract-editor-automation` exercises it).
+
+`pulp.editor-automation/2` (same opt-in) adds `observe` and `inject_input`,
+each `int32_t (plugin, request, &reply, &error)`, plus `free_text`. The ABI is
+the C header `pulp/format/clap_editor_automation.h` (status codes, string and
+null contract, `[main-thread]`); the guide is
+`docs/guides/editor-host-contract.md`. The forwarders use the editor's
+`EditorAutomationRequests` form when it has one (statuses, a hit reply) and fall
+back to `EditorAutomation::observe`/`inject_input` (UNSUPPORTED or REFUSED on
+failure). `EditorAutomation` itself is not extended, because a prebuilt UI
+package would keep the old vtable. Tests: the `[editor-automation]` cases
+(both CLAP builds), `pulp-test-pulp-vellum-editor "[editor-automation]"`,
+`clap-editor-automation-c-abi` (the header compiled and run as C), and the ship
+guard's `[editor-automation]` cases.
+
+Gotchas:
+- A control that opens at an end of its range cannot move further that way, so
+  a round-trip drag must go away from the nearer end.
+- Every out-parameter is nulled on entry, so a host may free unconditionally;
+  a test that pre-sets them to null cannot see a forwarder that forgets. The
+  forwarder tests start them as a non-null sentinel.
+- `pulp ship` finds a flagged plug-in by the `pulp.editor-automation/` bytes in
+  its binary (the ids `get_extension()` compares). The option is sticky in
+  `CMakeCache.txt`, which is why the guard reads the artifact, not the cache.
 
 ## Editor resize contract (aspect-lock vs free reflow)
 
@@ -1477,3 +1553,78 @@ at init, so a harness that sets `set_factory_presets_dir` afterwards must call
 `CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN` loads a library key. The test harness
 `Harness` does not set `plugin.get_extension`; call
 `clap_adapter::clap_get_extension` instead of the vtable slot.
+
+## Host automation mirrored back by the plug-in is not an edit
+
+A plug-in that writes a host-automated value back into the store on the main
+thread (e.g. after quantising it) must not reach the host as an edit: hosts
+treat the parameter as touched and stop applying its envelope. `PulpClapPlugin::host_write_echo_guard`, fed by the outbound param listener, shares
+`HostWriteEchoGuard` with the VST3 bridge: off-main-thread host writes are
+remembered per parameter and a non-host write inside `kWindowNs` is not
+reported unless a gesture is open on it. Do not report from a new listener
+without consulting the guard.
+
+An editor port's one-shot is the exception to "unless a gesture is open".
+`StateStoreParamPort::set` brackets a bare write in its own gesture, so a
+gesture IS open while the value lands. The port marks that bracket with
+`ScopedOneShotParameterEdit`, and `is_echo` ignores it, so a script mirroring
+automation through the port is silent like a direct store write. The gesture
+callbacks must also drop the bracket's begin and end: check
+`is_one_shot_echo(id)` there, or the host gets an empty touch with no value.
+
+The snapshot-output fallback uses audio-thread captured processor values, not a
+live store read: a concurrent suppressed main-thread mirror must not become an
+output event. Host decode is explicitly scoped separately from processor writes.
+`[echo-concurrent]` interleaves both writers and preserves processor output.
+
+Register processor-output capture before exposing the store to the plug-in.
+Otherwise a reentrant normalizing listener can deliver the nested value first
+and let the outer notification overwrite it with an older value.
+
+## Host-conformance checker
+
+`pulp-clap-conformance <plugin.clap>` (`tools/audio/clap-conformance/`, registered
+in `docs/status/tools.yaml`) runs four host-visible checks with numbers: scan cost
+(dlopen + init + descriptor reads, no plug-in created), automation echo (host
+param events must not come back as out-events or gestures), missing input ports,
+and a save/load/save state round trip. Each check has a fixture that breaks it
+(`conformance_fixture_clap.cpp`, `BREAK_*`). Every check runs in a forked child with a deadline (a crash or hang fails that check by name). Plug-in stdout is moved to stderr so `--json` stays parseable. A macOS `.clap` bundle path is resolved to `Contents/MacOS/<exe>`. The scan-cost instruction budget is measured on macOS only; elsewhere the check reports "instructions n/a". Echo turns the main run loop between blocks after a 2 s warm-up, because main-thread publishes are invisible otherwise (`BREAK_ECHO_MAIN` fixture). `--expect-fail CHECK` turns the run
+into a negative control; `test_clap_conformance.py` is the ctest.
+
+## State: a processor that carries its own parameters can skip the store
+
+`Processor::plugin_state_carries_parameters()` (default false) tells the CLAP and
+VST3 adapters that `serialize_plugin_state()` / `deserialize_plugin_state()`
+restore every parameter. With it set and a non-empty payload, `state.save` /
+`getState` write the PLST envelope with a parameter-free store blob (16 bytes,
+same `state_version`) instead of 8 bytes per parameter. Load is unchanged: the
+store is applied first, then the processor's restore runs and wins, so states
+saved with the full store still load. An empty payload keeps the full store.
+
+* A state saved with the opt-in and loaded by a release that predates it
+  restores the processor's bytes and leaves parameters those bytes do not carry
+  at their current value. This downgrade loss is accepted and tested.
+* AUv3, headless, standalone, LV2 and WAM keep the full store; only
+  `plugin_state_io::serialize(..., StoreLayout::processor_owned_when_declared)`
+  callers opt in.
+
+## Runtime context
+
+`clap_init()` publishes the context before `define_parameters()`, passing
+`clap_host::name` / `clap_host::version` as the host-reported name and version
+(either may be null; a null host is tolerated). The scan-time descriptor probe in
+`clap_entry.hpp` (plug-ins without a static descriptor) builds a throwaway
+processor; it gets `Embedding::offline_tool` built inline, without host
+detection, so a scan never pays for classifying the process. A reported name that classifies
+(e.g. "Bitwig Studio", "REAPER") wins over the process-name heuristic, and the
+adapter's quirks come from that host. The WebCLAP build of the same adapter
+(`PULP_WCLAP`) reports `WrapperFormat::webclap`. Test:
+`test/test_clap_runtime_context.cpp`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

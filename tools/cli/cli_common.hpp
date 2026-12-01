@@ -110,6 +110,37 @@ int delegate_to_build_binary(const fs::path& relative_binary,
                              const std::vector<std::string>& args,
                              const std::string& prepend_flag = {});
 
+// The first existing candidate for a build binary, or empty when none exists.
+fs::path find_build_binary(const fs::path& relative_binary);
+
+// The Vellum CLI to run, in this order: $PULP_VELLUM_CLI when set (none if that
+// file is missing), `vellum` on PATH, then the Vellum this installed SDK
+// carries (bundled_vellum_sdk_root). `program` is empty when none is found.
+struct VellumCli {
+    fs::path program;
+    // Set for the bundled Vellum: `program` is its vellum_cli.py, run by
+    // python3 with VELLUM_SDK_ROOT set to this directory.
+    fs::path sdk_root;
+};
+VellumCli find_vellum_cli();
+
+// The version of pulp.lock's pinned Vellum this CLI was built with ("0.2.4").
+const char* pinned_vellum_version();
+
+// The Vellum SDK an installed Pulp SDK carries for exactly the pinned version:
+// <prefix>/share/pulp/vellum-sdk/<pinned_vellum_version()>, where <prefix> is
+// the parent of the directory holding the real path of `executable`. Empty
+// unless that directory is real (its real path is itself) and holds a regular
+// vellum_cli.py whose real path is directly inside it, so a symlink cannot
+// lead the CLI to run a script from somewhere else.
+fs::path bundled_vellum_sdk_root(const fs::path& executable);
+
+// Run `vellum <vellum_command> <args...>` and return its exit status. When no
+// Vellum CLI is found, print the command that installs the pinned Vellum and
+// return 2.
+int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
+                      const std::vector<std::string>& args);
+
 // ── Path / Project Detection ────────────────────────────────────────────────
 
 fs::path user_home_dir();
@@ -193,6 +224,7 @@ int cmd_gpu(const std::vector<std::string>& args);
 int cmd_create(const std::vector<std::string>& args);
 int cmd_docs(const std::vector<std::string>& args);
 int cmd_authority(const std::vector<std::string>& args);
+int cmd_licenses(const std::vector<std::string>& args);
 int cmd_design(const std::vector<std::string>& args);
 int cmd_cache(const std::vector<std::string>& args);
 int cmd_upgrade(const std::vector<std::string>& args);

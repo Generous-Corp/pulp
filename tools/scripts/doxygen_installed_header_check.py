@@ -18,8 +18,14 @@ INSTALL_RULES = Path("tools/cmake/PulpInstallRules.cmake")
 # root so view-core stays audio-free, and install under the same pulp/ prefix.
 VIEW_AUDIO_ROOT = "core/view/audio/include"
 NATIVE_SURFACE_ROOT = "integrations/pulp-native/include"
+PULP_VELLUM_ROOT = "integrations/pulp-vellum/include"
+PULP_VELLUM_AUDIO_ROOT = "integrations/pulp-vellum-audio/include"
+PULP_VELLUM_COMPONENTS_ROOT = "integrations/pulp-vellum-components/include"
 RT_ALLOCATION_PROBE_ROOT = "tools/testing/rt_allocation_probe/include"
 GPU_HEALTH_TOOLING_ROOT = "tools/cli/gpu_health/include"
+# The one header installed from a build-tree path: inspect's rewritten copy of
+# pulp/view/script_inspector_bridge.hpp in the in-tree Vellum mode.
+KEPT_BRIDGE_SOURCE = "${_pulp_inspect_kept_bridge}"
 GPU_TOOLING_DOCUMENTATION_CONTRACTS = {
     Path("tools/cli/gpu_health/include/pulp_tooling/gpu_health/health_result.hpp"): (
         "@namespace pulp::tooling::gpu_health",
@@ -253,12 +259,26 @@ def _install_roots(root: Path) -> tuple[list[str], set[str], set[str]]:
             continue
         if sources == [f"${{CMAKE_CURRENT_SOURCE_DIR}}/{NATIVE_SURFACE_ROOT}/pulp/"]:
             continue
+        if sources == [f"${{CMAKE_CURRENT_SOURCE_DIR}}/{PULP_VELLUM_ROOT}/pulp/"]:
+            continue
+        if sources == [f"${{CMAKE_CURRENT_SOURCE_DIR}}/{PULP_VELLUM_AUDIO_ROOT}/pulp/"]:
+            continue
+        if sources == [f"${{CMAKE_CURRENT_SOURCE_DIR}}/{PULP_VELLUM_COMPONENTS_ROOT}/pulp/"]:
+            continue
         if sources == [f"${{CMAKE_CURRENT_SOURCE_DIR}}/{RT_ALLOCATION_PROBE_ROOT}/pulp/"]:
             continue
         if sources and all(
             source.startswith("${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/")
             for source in sources
         ):
+            continue
+        # The in-tree Vellum mode installs inspect's rewritten copy of
+        # core/view's script_inspector_bridge.hpp, which core/view's own
+        # subsystem entry already documents. Only that exact form is accepted.
+        if (sources == [KEPT_BRIDGE_SOURCE]
+                and text.count(f'install(FILES "{KEPT_BRIDGE_SOURCE}"') == 1
+                and re.fullmatch(r'"[^"]+"\s+DESTINATION\s+"\$\{CMAKE_INSTALL_INCLUDEDIR\}/pulp/view"\s*',
+                                 block)):
             continue
         raise ValueError("unsupported independent public-header install authority (possibly dynamic)")
     public_install_sources = set().union(*(set(re.findall(
@@ -270,6 +290,9 @@ def _install_roots(root: Path) -> tuple[list[str], set[str], set[str]]:
                 source == "tools/audio/analysis/include/pulp/" or
                 source == f"{VIEW_AUDIO_ROOT}/pulp/" or
                 source == f"{NATIVE_SURFACE_ROOT}/pulp/" or
+                source == f"{PULP_VELLUM_ROOT}/pulp/" or
+                source == f"{PULP_VELLUM_AUDIO_ROOT}/pulp/" or
+                source == f"{PULP_VELLUM_COMPONENTS_ROOT}/pulp/" or
                 source == f"{RT_ALLOCATION_PROBE_ROOT}/pulp/" or
                 source == "tools/cli/gpu_health/include/pulp_tooling/"):
             raise ValueError(f"unsupported independent public-header install authority: {source}")
@@ -280,6 +303,12 @@ def _install_roots(root: Path) -> tuple[list[str], set[str], set[str]]:
         roots.append(VIEW_AUDIO_ROOT)
     if f"{NATIVE_SURFACE_ROOT}/pulp/" in text:
         roots.append(NATIVE_SURFACE_ROOT)
+    if f"{PULP_VELLUM_ROOT}/pulp/" in text:
+        roots.append(PULP_VELLUM_ROOT)
+    if f"{PULP_VELLUM_AUDIO_ROOT}/pulp/" in text:
+        roots.append(PULP_VELLUM_AUDIO_ROOT)
+    if f"{PULP_VELLUM_COMPONENTS_ROOT}/pulp/" in text:
+        roots.append(PULP_VELLUM_COMPONENTS_ROOT)
     if f"{RT_ALLOCATION_PROBE_ROOT}/pulp/" in text:
         roots.append(RT_ALLOCATION_PROBE_ROOT)
     if 'tools/cli/gpu_health/include/pulp_tooling/' in text:

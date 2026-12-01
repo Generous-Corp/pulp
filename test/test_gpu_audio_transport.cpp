@@ -536,6 +536,7 @@ TEST_CASE("GpuAudioProgramDescriptor binds only to an authenticated capability",
     capability.prepared_lead_blocks = 2;
     capability.prepared = true;
     capability.fallback_available = true;
+    capability.unavailable_reason = GpuAudioUnavailableReason::None;
 
     CHECK(validate_gpu_audio_program(program, capability).accepted());
 
@@ -559,6 +560,7 @@ TEST_CASE("GpuAudioProgramDescriptor rejects capability drift before execution",
     capability.prepared_lead_blocks = 2;
     capability.prepared = true;
     capability.fallback_available = true;
+    capability.unavailable_reason = GpuAudioUnavailableReason::None;
 
     capability.path = GpuAudioExecutionPath::Staged;
     CHECK(validate_gpu_audio_program(program, capability).error ==

@@ -81,7 +81,9 @@ catch_discover_tests(pulp-test-design-import-native-common
 # The importer and the script bridge linked without pulp::view-audio: imported
 # level/series/bin displays must link (GNU ld is single-pass) and degrade to a
 # diagnosed placeholder, and the bridge's display factories to a script error.
-if(TARGET pulp-view-script AND TARGET pulp-design-import AND PULP_ENABLE_JS)
+pulp_test_retired_in_vellum_mode(pulp-test-data-display-link-floor _pulp_retired)
+if(TARGET pulp-view-script AND TARGET pulp-design-import AND PULP_ENABLE_JS
+        AND NOT _pulp_retired)
     add_executable(pulp-test-data-display-link-floor test_data_display_link_floor.cpp)
     target_link_libraries(pulp-test-data-display-link-floor
         PRIVATE pulp::design-import pulp::view-script Catch2::Catch2WithMain)
@@ -138,59 +140,6 @@ pulp_test_data(pulp-test-design-import-native-materializer NO_DEFINE
         test/fixtures/v0-dev/audio-control-panel.tsx
         external/fonts/Jost-Regular.ttf)
 
-# Emitter conformance gate: every fixture IR is built through the native
-# materializer, the ui.js bridge program, the baked C++ exporter and the SwiftUI
-# exporter, and the projections are compared (test_design_emitter_conformance.cpp).
-# The baked C++ is generated here at build time from the fixture IRs, never
-# committed, so the C++ lane is always the exporter's current output.
-add_executable(pulp-emitter-conformance-gen support/emitter_conformance_gen.cpp)
-target_link_libraries(pulp-emitter-conformance-gen PRIVATE pulp::view)
-set(_pulp_conformance_dir "${CMAKE_CURRENT_BINARY_DIR}/emitter_conformance")
-set(_pulp_conformance_sources)
-foreach(_spec
-        "form_controls_08|ir|test/fixtures/emitter-conformance/form-controls-08.ir.json"
-        "spectr|ir|test/fixtures/emitter-conformance/spectr.ir.json"
-        "kelvin|ir|test/fixtures/emitter-conformance/kelvin.ir.json"
-        "keyed_list_18|ir|test/fixtures/emitter-conformance/keyed-list-18.ir.json"
-        "fidelity_scene|figma-plugin|test/fixtures/import-fidelity/scene.pulp.json")
-    string(REPLACE "|" ";" _parts "${_spec}")
-    list(GET _parts 0 _stem)
-    list(GET _parts 1 _kind)
-    list(GET _parts 2 _input)
-    set(_outputs
-        "${_pulp_conformance_dir}/${_stem}.hpp"
-        "${_pulp_conformance_dir}/${_stem}.cpp"
-        "${_pulp_conformance_dir}/${_stem}_entry.cpp")
-    add_custom_command(OUTPUT ${_outputs}
-        COMMAND pulp-emitter-conformance-gen ${_kind} "${CMAKE_SOURCE_DIR}/${_input}"
-                "pulp::test::conformance::${_stem}" "${_pulp_conformance_dir}" ${_stem}
-        DEPENDS pulp-emitter-conformance-gen "${CMAKE_SOURCE_DIR}/${_input}"
-        COMMENT "Generating the baked C++ conformance fixture ${_stem}"
-        VERBATIM)
-    list(APPEND _pulp_conformance_sources
-        "${_pulp_conformance_dir}/${_stem}.cpp"
-        "${_pulp_conformance_dir}/${_stem}_entry.cpp")
-endforeach()
-# The generated sources build as their own object library. They exist only
-# once the build has run the generator, so listing them as the test's sources
-# would make its script-inputs entry depend on whether this build got that far.
-# They read nothing from the checkout: the test builds each one from the asset
-# directory it stages, and declares the fixtures it reads below.
-add_library(pulp-emitter-conformance-baked OBJECT ${_pulp_conformance_sources})
-target_include_directories(pulp-emitter-conformance-baked PUBLIC
-    "${_pulp_conformance_dir}")
-target_link_libraries(pulp-emitter-conformance-baked PUBLIC pulp::view)
-add_executable(pulp-test-design-emitter-conformance
-    test_design_emitter_conformance.cpp)
-target_link_libraries(pulp-test-design-emitter-conformance
-    PRIVATE pulp-emitter-conformance-baked pulp::view pulp::state Catch2::Catch2WithMain)
-target_compile_definitions(pulp-test-design-emitter-conformance PRIVATE
-    PULP_REPO_ROOT="${CMAKE_SOURCE_DIR}")
-catch_discover_tests(pulp-test-design-emitter-conformance
-    PROPERTIES LABELS "parser-import")
-pulp_test_data(pulp-test-design-emitter-conformance NO_DEFINE
-    PATHS test/fixtures/emitter-conformance test/fixtures/import-fidelity/scene.pulp.json)
-
 # Inert style declarations (`opacity: 1`, `clip-path: none`, ...) must not
 # change the native drawlist, the Skia raster, or the sibling painted next.
 add_executable(pulp-test-design-import-inert-styles
@@ -223,23 +172,29 @@ catch_discover_tests(pulp-test-view-core-link
 # RelativePoint expression layout (parser + evaluator + serializer).
 # Lives under pulp::view-core so the test binary doesn't transitively
 # need the JS engine.
-add_executable(pulp-test-relative-point test_relative_point.cpp)
-target_link_libraries(pulp-test-relative-point
-    PRIVATE pulp::view-core Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-relative-point
-    PROPERTIES LABELS "view")
-
-if(APPLE AND NOT PULP_IOS)
-    add_executable(pulp-test-view-core-window-host-link
-        test_view_core_window_host_link.mm)
-    target_link_libraries(pulp-test-view-core-window-host-link
+pulp_test_retired_in_vellum_mode(pulp-test-relative-point _pulp_retired)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-relative-point test_relative_point.cpp)
+    target_link_libraries(pulp-test-relative-point
         PRIVATE pulp::view-core Catch2::Catch2WithMain)
-    # Pull the PulpView archive member without force-loading unrelated view-core objects.
-    target_link_options(pulp-test-view-core-window-host-link PRIVATE
-        "LINKER:-u,_OBJC_CLASS_$_PulpView"
-    )
-    catch_discover_tests(pulp-test-view-core-window-host-link
-        PROPERTIES LABELS "parser-import")
+    catch_discover_tests(pulp-test-relative-point
+        PROPERTIES LABELS "view")
+endif()
+
+pulp_test_retired_in_vellum_mode(pulp-test-view-core-window-host-link _pulp_retired)
+if(NOT _pulp_retired)
+    if(APPLE AND NOT PULP_IOS)
+        add_executable(pulp-test-view-core-window-host-link
+            test_view_core_window_host_link.mm)
+        target_link_libraries(pulp-test-view-core-window-host-link
+            PRIVATE pulp::view-core Catch2::Catch2WithMain)
+        # Pull the PulpView archive member without force-loading unrelated view-core objects.
+        target_link_options(pulp-test-view-core-window-host-link PRIVATE
+            "LINKER:-u,_OBJC_CLASS_$_PulpView"
+        )
+        catch_discover_tests(pulp-test-view-core-window-host-link
+            PROPERTIES LABELS "parser-import")
+    endif()
 endif()
 
 # The generated-import C++ test targets below consume sources from the

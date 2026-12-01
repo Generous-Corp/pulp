@@ -25,6 +25,15 @@ NON_INTERACTIVE=false
 PRINT_SKIA_CI_DEST=false
 PRINT_PLAN=false
 ERRORS=0
+PULP_UI="${PULP_UI:-vellum}"
+
+case "$PULP_UI" in
+    vellum|none) ;;
+    *)
+        echo "setup.sh: unknown PULP_UI=$PULP_UI (expected vellum or none)" >&2
+        exit 2
+        ;;
+esac
 
 # Bootstrap builds Release without examples. Release is this repo's documented
 # default build type, and a from-scratch examples tree is a long cost nobody
@@ -78,6 +87,7 @@ if $PRINT_PLAN; then
     echo "build_type=$BUILD_TYPE"
     echo "examples=$BUILD_EXAMPLES"
     echo "deps_only=$DEPS_ONLY"
+    echo "ui=$PULP_UI"
     echo "generator=${GENERATOR:-default}"
     echo "configure=cmake ${GENERATOR:+-G $GENERATOR }-S $REPO_ROOT -B $REPO_ROOT/build -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DPULP_BUILD_EXAMPLES=$BUILD_EXAMPLES"
     exit 0
@@ -294,34 +304,30 @@ git_checkout_matches_cache() {
     [ "$have" = "$want" ]
 }
 
+replace_shared_source_link() (
+    local shared_dir="$1" local_dir="$2" staging_dir
+    staging_dir="$(mktemp -d "${local_dir}.link.XXXXXX")" || return 1
+    trap 'rm -f "$staging_dir/link"; rmdir "$staging_dir"' EXIT
+
+    # Stage beside the destination so the rename stays on the same filesystem.
+    MSYS=winsymlinks:nativestrict ln -s "$shared_dir" "$staging_dir/link" || return 1
+    [ -L "$local_dir" ] || return 1
+    case "$OSTYPE" in
+        darwin*|*bsd*) mv -fh "$staging_dir/link" "$local_dir" ;;
+        *)             mv -fT "$staging_dir/link" "$local_dir" ;;
+    esac
+)
+
 reuse_shared_git_source() {
     local label="$1"
     local shared_dir="$2"
     local local_dir="$3"
     local marker_path="$4"
 
-    # A symlink is only current if it points at the shared cache for the ref
-    # pinned RIGHT NOW. The cache directory name embeds the ref, so a re-pin
-    # leaves the old link intact and every later run reports "linked from shared
-    # cache" while the tree stays a version behind — which is how a GPL-era VST3
-    # checkout outlived the move to the MIT v3.8.0 pin, with the build, the
-    # tests, and the plug-ins all silently using it. Repointing a symlink
-    # destroys nothing, so repair it rather than report it.
-    if [ -L "$local_dir" ]; then
-        local link_target
-        link_target="$(readlink "$local_dir" 2>/dev/null || true)"
-        if [ "$link_target" = "$shared_dir" ] && [ -e "$local_dir/$marker_path" ]; then
-            info "$label linked from shared cache"
-            return 0
-        fi
-        if [ -n "$link_target" ] && [ "$link_target" != "$shared_dir" ]; then
-            info "$label link is stale ($link_target); re-pointing at $shared_dir"
-        fi
-        rm "$local_dir"
-    elif [ -e "$local_dir" ]; then
+    if [ ! -L "$local_dir" ] && [ -e "$local_dir" ]; then
         # A real directory is developer-managed (a hand clone, an unpacked
-        # release), so never delete it — but say so loudly, because a stale one
-        # builds everything against the wrong version in silence.
+        # release), so never delete it, but say so loudly: a stale one builds
+        # everything against the wrong version in silence.
         if [ ! -e "$local_dir/$marker_path" ]; then
             fail "$label at $local_dir is missing $marker_path — remove the directory and re-run ./setup.sh"
             return 1
@@ -335,13 +341,34 @@ reuse_shared_git_source() {
     fi
 
     if [ ! -d "$shared_dir/.git" ]; then
-        warn "Shared $label cache missing at $shared_dir"
+        warn "Shared $label cache at $shared_dir is missing .git"
+        return 1
+    fi
+    if [ ! -e "$shared_dir/$marker_path" ]; then
+        warn "Shared $label cache at $shared_dir is missing $marker_path"
         return 1
     fi
 
-    mkdir -p "$(dirname "$local_dir")"
-
-    if [ "$PLATFORM" = "Windows" ]; then
+    # A symlink is current only if it points at the shared cache for the ref
+    # pinned now. The cache directory name embeds the ref, so after a re-pin an
+    # old link keeps resolving and the build silently uses the previous SDK
+    # version. Repoint it. The shared cache is validated above first, and the
+    # replacement is a same-filesystem rename, so a failed or invalid cache
+    # never leaves the link missing.
+    if [ -L "$local_dir" ]; then
+        if [ "$(readlink "$local_dir")" = "$shared_dir" ]; then
+            info "$label linked from shared cache"
+            return 0
+        fi
+        info "Relinking $label from shared cache..."
+        if ! dry "replace link $local_dir with $shared_dir" &&
+            ! replace_shared_source_link "$shared_dir" "$local_dir"; then
+            fail "Could not replace $label link at $local_dir"
+            return 1
+        fi
+    elif ! mkdir -p "$(dirname "$local_dir")"; then
+        return 1
+    elif [ "$PLATFORM" = "Windows" ]; then
         info "Cloning $label from shared cache..."
         dry "git -c protocol.file.allow=always clone --local --no-hardlinks $shared_dir $local_dir" || {
             if ! git -c protocol.file.allow=always clone --local --no-hardlinks "$shared_dir" "$local_dir" >/dev/null 2>&1; then
@@ -361,7 +388,7 @@ reuse_shared_git_source() {
         fi
     else
         info "Linking $label from shared cache..."
-        dry "ln -s $shared_dir $local_dir" || ln -s "$shared_dir" "$local_dir"
+        dry "ln -sn $shared_dir $local_dir" || ln -sn "$shared_dir" "$local_dir" || return 1
     fi
 
     if [ -e "$local_dir/$marker_path" ]; then
@@ -1309,7 +1336,7 @@ step "Checking git-lfs files"
 # validates both the exact manifest digest and the expected library before it
 # accepts a cache hit.  Release x64/universal jobs remain isolated because they
 # call fetch_skia_for_release.py directly with their matrix-specific slice.
-if $CI_MODE && [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+if [ "$PULP_UI" != "none" ] && $CI_MODE && [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
     step "Provisioning prebuilt Skia (CI macOS arm64)"
     if [ "${PULP_USE_BAKED_SKIA:-0}" = 1 ] && [ -n "${SKIA_DIR:-}" ]; then
         # Tart goldens already carry the pinned materialized Skia/Dawn bundle.
@@ -1352,7 +1379,9 @@ if $CI_MODE && [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
     fi
 fi
 
-# Check if Skia files are actual binaries or just LFS pointers
+# Check if Skia files are actual binaries or just LFS pointers. Audio-only
+# setup must not even pull a tracked Skia LFS pointer.
+if [ "$PULP_UI" != "none" ]; then
 SKIA_CHECK="${SKIA_CI_DEST:-$REPO_ROOT/external/skia-build}"
 if [ -d "$SKIA_CHECK" ]; then
     if skia_has_lfs_pointer "$SKIA_CHECK"; then
@@ -1376,6 +1405,9 @@ if [ -d "$SKIA_CHECK" ]; then
     fi
 else
     info "Skia build directory not found (GPU rendering stays disabled unless Skia is present)"
+fi
+else
+    info "PULP_UI=none: skipping Skia/Dawn provisioning"
 fi
 
 # ── Install agent-agnostic git hooks ───────────────────────────────────────
@@ -1429,15 +1461,53 @@ DEPENDENCY_ERRORS_START=$ERRORS
 FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
 info "Shared FetchContent source cache: $FETCHCONTENT_CACHE_ROOT"
 
+vellum_lock_value() {
+    python3 - "$REPO_ROOT/pulp.lock" "$1" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["vellum"][sys.argv[2]])
+PY
+}
+
+if [ "$PULP_UI" = "vellum" ]; then
+    VELLUM_PLATFORM=""
+    if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
+        VELLUM_PLATFORM="darwin-arm64"
+    fi
+    if [ "$VELLUM_PLATFORM" = "darwin-arm64" ]; then
+        # The same helper and cache configure uses when it fetches Vellum on
+        # demand (tools/cmake/PulpVellumResolve.cmake), so a staged SDK serves both.
+        step "Staging the pinned Vellum SDK"
+        VELLUM_TAG="$(vellum_lock_value tag)"
+        VELLUM_SDK_CACHE="${PULP_VELLUM_SDK_CACHE:-${HOME}/.cache/pulp/vellum-sdk}"
+        VELLUM_SDK_ROOT="${PULP_VELLUM_SDK_ROOT:-${HOME}/.local/share/pulp/vellum}"
+        VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${VELLUM_SDK_ROOT}/${VELLUM_TAG}}"
+        VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
+        if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$(vellum_lock_value sdk_url)"))"; then
+            :
+        elif python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned \
+                --lock "$REPO_ROOT/pulp.lock" --cache-dir "$VELLUM_SDK_CACHE" \
+                --prefix "$VELLUM_PREFIX" --platform "$VELLUM_PLATFORM" \
+                --integrations "$REPO_ROOT/integrations"; then
+            info "Vellum UI projects find it with CMAKE_PREFIX_PATH=$VELLUM_STAGED/sdk"
+        else
+            fail "Vellum SDK staging failed (set PULP_UI=none to continue audio-only)"
+        fi
+    else
+        info "Vellum SDK not yet available for $OS-$ARCH; continuing audio-only"
+    fi
+fi
+
 ensure_shared_git_source_with_retry "CHOC" "https://github.com/danielraffel/choc.git" \
     "b586f33d1c9e8bee98c2b420a5b20bf525c3c7be" "$(fetchcontent_cache_dir_name "choc" "b586f33d1c9e8bee98c2b420a5b20bf525c3c7be")"
 
-ensure_shared_git_source_with_retry "WebGPU-distribution" "https://github.com/eliemichel/WebGPU-distribution.git" \
-    "17dcd42a7683355e7a40ac4e97e77f36dff5b5ab" "$(fetchcontent_cache_dir_name "webgpu" "17dcd42a7683355e7a40ac4e97e77f36dff5b5ab")"
+if [ "$PULP_UI" != "none" ]; then
+    ensure_shared_git_source_with_retry "WebGPU-distribution" "https://github.com/eliemichel/WebGPU-distribution.git" \
+        "17dcd42a7683355e7a40ac4e97e77f36dff5b5ab" "$(fetchcontent_cache_dir_name "webgpu" "17dcd42a7683355e7a40ac4e97e77f36dff5b5ab")"
+fi
 
 WGPU_NATIVE_VERSION="v24.0.3.1"
 WGPU_RUNTIME_NAME="$(wgpu_runtime_url_name || true)"
-if [ -n "$WGPU_RUNTIME_NAME" ]; then
+if [ -n "$WGPU_RUNTIME_NAME" ] && [ "$PULP_UI" != "none" ]; then
     # Digest-pinned in tools/deps/manifest.json; configure verifies the same pin.
     if WGPU_RUNTIME_PINS="$(wgpu_native_pinned_sha256 "$WGPU_RUNTIME_NAME" "$WGPU_NATIVE_VERSION")" \
         && [ -n "$WGPU_RUNTIME_PINS" ]; then

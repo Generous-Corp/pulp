@@ -40,16 +40,19 @@ class BaselineTests(unittest.TestCase):
 
     def test_web_sources_define_every_symbol_graph_serializer_uses(self):
         # graph_serializer.cpp restores Processor records through
-        # ProcessorRestoreRegistry and saves through DurableFileReplacement,
-        # so the isolated wasm profile must compile both implementation files
-        # or pulp-wam-dsp fails at link.
+        # ProcessorRestoreRegistry and graph_serializer_save.cpp saves through
+        # DurableFileReplacement, so the isolated wasm profile must compile
+        # both serializer units and both implementation files or pulp-wam-dsp
+        # fails at link.
         repo = Path(__file__).resolve().parents[2]
         listing = (repo / "tools" / "cmake" /
                    "PulpSampleRegionWebSources.cmake").read_text(encoding="utf-8")
         serializer = (repo / "core/host/src/graph_serializer.cpp").read_text(encoding="utf-8")
+        save = (repo / "core/host/src/graph_serializer_save.cpp").read_text(encoding="utf-8")
         self.assertIn("ProcessorRestoreRegistry", serializer)
-        self.assertIn("DurableFileReplacement", serializer)
+        self.assertIn("DurableFileReplacement", save)
         self.assertIn('${ROOT}/core/host/src/graph_serializer.cpp"', listing)
+        self.assertIn('${ROOT}/core/host/src/graph_serializer_save.cpp"', listing)
         self.assertIn('${ROOT}/core/runtime/src/durable_file_replacement.cpp"', listing)
         self.assertIn('${ROOT}/core/host/src/processor_restore.cpp"', listing)
 
@@ -65,6 +68,16 @@ class BaselineTests(unittest.TestCase):
         persistence = (repo / "core/host/src/spectral_graph_persistence.cpp").read_text(encoding="utf-8")
         self.assertIn("runtime::base64_encode", persistence)
         self.assertIn('${ROOT}/core/runtime/src/base64.cpp"', listing)
+
+    def test_web_sources_define_assemble_runtime_the_prepare_seam_calls(self):
+        # signal_graph_prepare.cpp calls SignalGraph::assemble_runtime_, defined
+        # in signal_graph_compile_runtime.cpp; omitting it fails wasm-ld.
+        repo = Path(__file__).resolve().parents[2]
+        listing = (repo / "tools" / "cmake" /
+                   "PulpSampleRegionWebSources.cmake").read_text(encoding="utf-8")
+        prepare = (repo / "core/host/src/signal_graph_prepare.cpp").read_text(encoding="utf-8")
+        self.assertIn("assemble_runtime_(", prepare)
+        self.assertIn('${ROOT}/core/host/src/signal_graph_compile_runtime.cpp"', listing)
 
     def test_web_sources_define_every_host_query_the_closure_calls(self):
         # The isolated web profile links only the curated closure, so a

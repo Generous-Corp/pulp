@@ -113,6 +113,11 @@ add_test(NAME shipyard-merge-gate-evidence-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_shipyard_merge_gate_evidence.py")
 
+# Clock/date guard data schema contract (data only; the guards land separately).
+add_test(NAME clock-guard-data-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/fixtures/test_clock_guard_data.py")
+
 add_test(NAME windows-vm-manifest-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_windows_vm_manifest.py")
@@ -129,6 +134,10 @@ add_test(NAME deps-patches-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_check_patches.py")
 set_tests_properties(deps-patches-selftest PROPERTIES TIMEOUT 120)
+add_test(NAME deps-notices-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_notices.py")
+set_tests_properties(deps-notices-selftest PROPERTIES TIMEOUT 120)
 add_test(NAME dead-test-guard
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/dead_test_guard.py")
@@ -148,6 +157,24 @@ add_test(NAME examples-index-guard-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_examples_index_guard.py")
 set_tests_properties(examples-index-guard-selftest PROPERTIES TIMEOUT 120)
+
+# docs/status/examples-manifest.json classifies every example directory for the
+# phased Vellum cut; the guard fails on an unclassified or phantom entry and on
+# UI code classified audio-only.
+add_test(NAME examples-manifest-guard
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/examples_manifest_guard.py")
+set_tests_properties(examples-manifest-guard PROPERTIES TIMEOUT 120)
+add_test(NAME examples-manifest-guard-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_examples_manifest_guard.py")
+set_tests_properties(examples-manifest-guard-selftest PROPERTIES TIMEOUT 120)
+
+# Target selection and receipts of the per-example build driver.
+add_test(NAME examples-build-matrix-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_examples_build_matrix.py")
+set_tests_properties(examples-build-matrix-selftest PROPERTIES TIMEOUT 120)
 
 set(_pulp_source_selftest_manifest "${CMAKE_SOURCE_DIR}/tools/ci/source_selftests.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

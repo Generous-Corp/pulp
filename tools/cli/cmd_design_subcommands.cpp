@@ -10,6 +10,7 @@
 
 #include "cli_common.hpp"
 #include "design_binding.hpp"
+#include "design_file_io.hpp"
 
 #include <pulp/design/design_adherence.hpp>
 #include <pulp/design/design_variants.hpp>
@@ -82,32 +83,9 @@ std::string read_text_file(const fs::path& p) {
     return ss.str();
 }
 
-// Atomic write: a full write to a sibling temp file, verified, then a rename
-// over the destination — so a crash or full disk mid-write leaves the previous
-// file intact rather than truncated. Matters most for the ledger sidecar, whose
-// recorded history must survive an interrupted record.
+// Atomic write; see write_text_file_atomic in design_file_io.hpp.
 bool write_text_file(const fs::path& p, const std::string& content) {
-    fs::path tmp = p;
-    tmp += ".pulp-tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f.is_open()) return false;
-        f << content;
-        f.flush();
-        if (!f.good()) {
-            f.close();
-            std::error_code ec;
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-    std::error_code ec;
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return write_text_file_atomic(p, content);
 }
 
 // Build the design manifest from the standard source options: an explicit
@@ -390,11 +368,13 @@ int run_lint_adherence(const std::vector<std::string>& rest) {
         std::cerr << "pulp design lint-adherence: --design-md and --theme are mutually exclusive\n";
         return 2;
     }
-    if (!fs::exists(js_file)) {
+    // A checked read: an unreadable or non-regular input must fail here, not
+    // read as empty and lint clean.
+    std::string js;
+    if (!read_text_file_checked(js_file, js)) {
         std::cerr << "Error: cannot read " << js_file << "\n";
         return 1;
     }
-    const std::string js = read_text_file(js_file);
 
     pulp::design::DesignManifest manifest;
     if (!manifest_file.empty()) {
@@ -511,23 +491,21 @@ int run_record(const std::vector<std::string>& rest) {
     // the recorded history on the next write.
     pulp::design::DesignLedger ledger;
     if (fs::exists(ledger_path)) {
-        const std::string raw = read_text_file(ledger_path);
+        std::string raw;
+        if (!read_text_file_checked(ledger_path, raw)) {
+            std::cerr << "Error: cannot read ledger " << ledger_path.string()
+                      << "; refusing to touch it.\n";
+            return 1;
+        }
         const bool blank = raw.find_first_not_of(" \t\r\n") == std::string::npos;
         if (!blank) {
-            bool valid = false;
-            try {
-                auto probe = choc::json::parse(raw);
-                valid = probe.isObject();
-            } catch (...) {
-                // Catch-all, not catch(std::exception&): this CLI co-links Yoga
-                // (-fno-rtti), which shadows std::exception's typeinfo so choc's
-                // ParseError slips a typed catch. A bare catch keeps the corrupt-
-                // ledger guard total instead of letting a parse throw escape.
-                valid = false;
-            }
+            // parse_ledger drops anything it cannot read, so the ledger must
+            // be one whole document of named asset objects or it is refused
+            // rather than rewritten without those entries.
+            const bool valid = ledger_json_is_intact(raw);
             if (!valid) {
                 std::cerr << "Error: ledger " << ledger_path.string()
-                          << " is not valid JSON; refusing to touch it. "
+                          << " is not a valid ledger; refusing to touch it. "
                              "Fix or delete it first.\n";
                 return 1;
             }
@@ -558,12 +536,22 @@ int run_record(const std::vector<std::string>& rest) {
         // so `--reconcile` from any cwd does not wrongly delete valid entries.
         const fs::path ledger_dir = ledger_path.has_parent_path() ? ledger_path.parent_path()
                                                                   : fs::path(".");
+        bool probe_failed = false;
         auto removed = pulp::design::reconcile(ledger, [&](const std::string& p) {
             fs::path fp(p);
             if (fp.is_relative()) fp = ledger_dir / fp;
             std::error_code ec;
-            return fs::exists(fp, ec);
+            const bool present = fs::exists(fp, ec);
+            // An inspection error is not proof the asset is gone: abort
+            // rather than drop it from the recorded history.
+            if (ec)
+                probe_failed = true;
+            return present || ec.value() != 0;
         });
+        if (probe_failed) {
+            std::cerr << "Error: cannot inspect an asset path; ledger left unchanged.\n";
+            return 1;
+        }
         if (!write_text_file(ledger_path, pulp::design::ledger_to_json(ledger))) {
             std::cerr << "Error: cannot write " << ledger_path.string() << "\n";
             return 1;
@@ -1196,33 +1184,10 @@ int run_tweak(const std::vector<std::string>& rest) {
         return 1;
     }
     fs::path dest = out.empty() ? file : out;
-    // Write atomically: a full write to a sibling temp file, verified, then a
-    // rename over the destination — so a crash or a full disk mid-write leaves
-    // the original artifact intact rather than truncated.
-    fs::path tmp = dest;
-    tmp += ".pulp-tweak.tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            std::cerr << "Error: cannot write " << dest << "\n";
-            return 1;
-        }
-        f << rewritten->text;
-        f.flush();
-        if (!f.good()) {
-            std::cerr << "Error: failed writing " << dest << "\n";
-            f.close();
-            std::error_code rm;
-            fs::remove(tmp, rm);
-            return 1;
-        }
-    }
-    std::error_code rn;
-    fs::rename(tmp, dest, rn);
-    if (rn) {
-        std::cerr << "Error: cannot replace " << dest << ": " << rn.message() << "\n";
-        std::error_code rm;
-        fs::remove(tmp, rm);
+    // Atomic, exclusive-temp write so a crash or a full disk leaves the
+    // original artifact intact and a planted link cannot redirect the write.
+    if (!write_text_file_atomic(dest, rewritten->text)) {
+        std::cerr << "Error: cannot write " << dest << "\n";
         return 1;
     }
     std::cout << "Updated " << sets.size() << " parameter(s) -> " << dest.string() << "\n";

@@ -1495,6 +1495,33 @@ public:
         return skew_ == 1.0f ? p : std::pow(p, 1.0f / skew_);
     }
 
+    static float thumb_axis_position(float box_length, float leading_border, float trailing_border,
+                                     float thumb_extent, float normalized_position) {
+        const float content = std::max(0.0f, box_length - leading_border - trailing_border);
+        const float usable = std::max(0.0f, content - std::max(0.0f, thumb_extent));
+        return leading_border + std::max(0.0f, thumb_extent) * 0.5f +
+               std::clamp(normalized_position, 0.0f, 1.0f) * usable;
+    }
+
+    /// Distance from the widget's edge to its content box on one side: the
+    /// border plus the padding, the box a browser range thumb travels inside.
+    float effective_axis_border(bool vertical, bool leading) const {
+        const auto& f = flex();
+        auto side_padding = [&](float side) { return side >= 0.0f ? side : f.padding; };
+        float border;
+        float padding;
+        if (vertical) {
+            border = leading ? (has_border_top_set() ? border_top_width() : border_width())
+                             : (has_border_bottom_set() ? border_bottom_width() : border_width());
+            padding = side_padding(leading ? f.padding_top : f.padding_bottom);
+        } else {
+            border = leading ? (has_border_left_set() ? border_left_width() : border_width())
+                             : (has_border_right_set() ? border_right_width() : border_width());
+            padding = side_padding(leading ? f.padding_left : f.padding_right);
+        }
+        return border + std::max(0.0f, padding);
+    }
+
     // Custom body shader comes from CustomShaderHost.
     void set_widget_schema(std::string json) { widget_schema_ = std::move(json); }
     const std::string& widget_schema() const { return widget_schema_; }
@@ -2072,6 +2099,16 @@ public:
     std::function<void(bool)> on_toggle;
 
     void paint(canvas::Canvas& canvas) override;
+    /// Height of the caption strip a labelled toggle reserves under its switch.
+    static constexpr float kCaptionStrip = 14.0f;
+    /// The switch's own size when layout gives it none. Without it an unsized
+    /// toggle in a flex row lays out at 0x0 and paints as a dot.
+    float intrinsic_width() const override {
+        return 36.0f;
+    }
+    float intrinsic_height() const override {
+        return label_.empty() ? 20.0f : 20.0f + kCaptionStrip;
+    }
     void on_mouse_down(Point pos) override;
     void on_mouse_enter() override;
     void on_mouse_leave() override;

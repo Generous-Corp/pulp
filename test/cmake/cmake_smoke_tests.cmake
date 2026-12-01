@@ -129,6 +129,15 @@ add_test(NAME cmake-standalone-document-types
         -DPULP_DOC_TYPE_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/standalone-document-types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_standalone_document_types.cmake)
 
+# The generated panel registrar reads a provider from an exported target
+# property, so an installed SDK consumer gets the same panels as an in-tree build.
+add_test(NAME cmake-standalone-panel-registrar
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/standalone-panel-registrar
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_standalone_panel_registrar.cmake)
+set_tests_properties(cmake-standalone-panel-registrar PROPERTIES TIMEOUT 120)
+
 add_test(NAME cmake-plugin-bundle-icon
     COMMAND ${CMAKE_COMMAND}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_bundle_icon.cmake)
@@ -279,6 +288,15 @@ add_test(NAME cmake-ios-auv3-control-shipping
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/ios-auv3-control-shipping
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ios_auv3_control_shipping.cmake)
+
+# pulp_add_ios_auv3(... UI <package>): attaches the package, refuses a missing
+# package, shared runtime libraries and a Vellum SDK without an iOS slice, and
+# leaves the extension unchanged when UI is absent.
+add_test(NAME cmake-ios-auv3-ui-package
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/ios-auv3-ui-package
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ios_auv3_ui_package.cmake)
 set_tests_properties(cmake-ios-auv3-control-shipping PROPERTIES
     LABELS "cmake;ios;auv3;control"
     TIMEOUT 30)
@@ -465,6 +483,7 @@ add_test(NAME cmake-installed-sdk-runtime-staging
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
         "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+        "-DPULP_PARENT_BUILD_WEBVIEW=${PULP_BUILD_WEBVIEW}"
         "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
         "-DPULP_PARENT_C_FLAGS=${CMAKE_C_FLAGS}"
         "-DPULP_PARENT_OBJCXX_FLAGS=${CMAKE_OBJCXX_FLAGS}"
@@ -481,6 +500,18 @@ add_test(NAME cmake-installed-sdk-runtime-staging
 set_tests_properties(cmake-installed-sdk-runtime-staging PROPERTIES
     LABELS "cmake;sdk;skia;windows;runtime;slow"
     TIMEOUT 1800)
+
+# The WebView backend edge in the installed export must use the `Pulp::`
+# namespace. The export file is generated at configure time, so this check
+# needs no build and runs whenever the composition has WebView enabled.
+if(PULP_BUILD_WEBVIEW)
+    add_test(NAME cmake-view-webview-backend-export-namespace
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_view_webview_backend_export_namespace.cmake)
+    set_tests_properties(cmake-view-webview-backend-export-namespace PROPERTIES
+        LABELS "cmake;sdk;install")
+endif()
 
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
@@ -543,20 +574,23 @@ endif()
 # Pulp with COMPONENTS rt-allocation-probe, links it into a test executable and
 # counts its own allocations.
 if(TARGET pulp-rt-allocation-probe)
-    add_test(NAME cmake-rt-allocation-probe-sdk-consumer
-        COMMAND ${CMAKE_COMMAND}
-            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
-            "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-            "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-            "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
-            "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
-            "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
-            "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_rt_allocation_probe_sdk_consumer.cmake)
-    set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
-        LABELS "cmake;sdk"
-        COST 60
-        TIMEOUT 600)
+    pulp_test_retired_in_vellum_mode(cmake-rt-allocation-probe-sdk-consumer _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME cmake-rt-allocation-probe-sdk-consumer
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+                "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
+                "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
+                "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_rt_allocation_probe_sdk_consumer.cmake)
+        set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
+            LABELS "cmake;sdk"
+            COST 60
+            TIMEOUT 600)
+    endif()
 endif()
 
 if(TARGET pulp-host)
@@ -616,7 +650,8 @@ endif()
 # Installed-SDK consumer of the audio displays: a design-imported meter is a
 # real Meter after the explicit registration the installed SDK documents, and
 # register_audio_widgets is in the installed archive and the consumer image.
-if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT)
+pulp_test_retired_in_vellum_mode(cmake-view-audio-sdk-consumer _pulp_retired)
+if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT AND NOT _pulp_retired)
     add_test(NAME cmake-view-audio-sdk-consumer
         COMMAND ${CMAKE_COMMAND}
             -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
@@ -696,24 +731,46 @@ set_tests_properties(cmake-clean-consumer-auditor-selftest PROPERTIES
 # runtime, which is deliberately absent from headless GPU-off builds.
 if(PULP_ENABLE_INSPECTOR)
     if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
-        add_test(NAME cmake-control-sdk-consumer
+        pulp_test_retired_in_vellum_mode(cmake-control-sdk-consumer _pulp_retired)
+        if(NOT _pulp_retired)
+            add_test(NAME cmake-control-sdk-consumer
+                COMMAND ${CMAKE_COMMAND}
+                    -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                    "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                    "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+                    "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+                    "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                    "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+                    "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
+                    "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_sdk_consumer.cmake)
+            # The installed control Standalone's runtime evaluator registers only
+            # when its generated factory installs the script-inspector bridge, so
+            # this test is also that install's end-to-end coverage.
+            set_tests_properties(cmake-control-sdk-consumer PROPERTIES
+                LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
+                COST 60
+                TIMEOUT 300)
+        endif()
+    endif()
+
+    # Runs in every inspector build that exports the archive. With GPU off it is
+    # the coverage of the selective header install that build takes.
+    if(TARGET pulp-inspect-installed-host-runtime AND NOT IOS AND NOT PULP_IOS AND NOT ANDROID)
+        add_test(NAME cmake-installed-host-runtime-consumer
             COMMAND ${CMAKE_COMMAND}
                 -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
                 "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-                "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+                "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
                 "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
                 "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
-                "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+                "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
                 "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
                 "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_sdk_consumer.cmake)
-        # The installed control Standalone's runtime evaluator registers only
-        # when its generated factory installs the script-inspector bridge, so
-        # this test is also that install's end-to-end coverage.
-        set_tests_properties(cmake-control-sdk-consumer PROPERTIES
-            LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
-            COST 60
-            TIMEOUT 300)
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_installed_host_runtime_consumer.cmake)
+        set_tests_properties(cmake-installed-host-runtime-consumer PROPERTIES
+            LABELS "cmake;sdk;inspect;control;headless"
+            COST 30)
     endif()
 
     add_test(NAME cmake-control-host-catalog-transaction
@@ -724,6 +781,22 @@ if(PULP_ENABLE_INSPECTOR)
     set_tests_properties(cmake-control-host-catalog-transaction PROPERTIES
         LABELS "cmake;control;installer;security"
         TIMEOUT 30)
+
+    # pulp_add_plugin keys a Standalone's control capabilities on this property,
+    # so an installed SDK must export it with the build tree's value.
+    if(TARGET pulp-inspect-standalone-runtime)
+        get_target_property(_pulp_control_composition
+            pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+        add_test(NAME cmake-control-composition-export
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                -DEXPECTED=${_pulp_control_composition}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_composition_export.cmake)
+        set_tests_properties(cmake-control-composition-export PROPERTIES
+            LABELS "cmake;sdk;control"
+            TIMEOUT 30)
+        unset(_pulp_control_composition)
+    endif()
 
 endif()
 
@@ -887,6 +960,14 @@ if(PULP_PYTHON3_FOR_TESTS)
         set_tests_properties(prepush-receipt PROPERTIES
             LABELS "tooling;hooks"
             TIMEOUT 180)
+        # The pre-push hook's last step refuses a push while any other actor
+        # holds a live repair-claim on the branch's open PR (fake gh, no network).
+        add_test(NAME prepush-claim-check
+            COMMAND ${PULP_PYTHON3_FOR_TESTS}
+                ${CMAKE_SOURCE_DIR}/tools/scripts/test_prepush_claim_check.py)
+        set_tests_properties(prepush-claim-check PROPERTIES
+            LABELS "tooling;hooks"
+            TIMEOUT 60)
         # An auto-merge-armed or queued PR re-based onto main by hand (same PR
         # diff, newer main base) gets an advisory hint; a content change, an
         # unarmed PR, a failing or hanging lookup, and the override stay silent.
@@ -941,6 +1022,14 @@ add_test(NAME cmake-sdk-provenance-contract
 set_tests_properties(cmake-sdk-provenance-contract PROPERTIES
     LABELS "cmake;sdk;provenance"
     TIMEOUT 30)
+add_test(NAME cmake-source-install-sha-at-install
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_BINARY_DIR}/test-source-install-sha-at-install
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_source_install_sha.cmake)
+set_tests_properties(cmake-source-install-sha-at-install PROPERTIES
+    LABELS "cmake;sdk;provenance"
+    TIMEOUT 60)
 # PULP_PROFILE contract: release seeds the enforced options OFF, refuses a
 # contradicting -D, stale cache or cached PULP_DEV_BUILD=ON, and only
 # PULP_PROFILE_ALLOW_OVERRIDE (with a warning) lets one through. Eight fixture
@@ -1485,6 +1574,14 @@ add_test(NAME cmake-pulp-add-plugin-editor-stack
 set_tests_properties(cmake-pulp-add-plugin-editor-stack PROPERTIES
     LABELS "cmake;format" TIMEOUT 120)
 
+add_test(NAME cmake-pulp-vellum-editor-package
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/pulp-vellum-editor-package
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_vellum_editor_package.cmake)
+set_tests_properties(cmake-pulp-vellum-editor-package PROPERTIES
+    LABELS "cmake;format;vellum" TIMEOUT 120)
+
 add_test(NAME cmake-control-shipping-matrix
     COMMAND ${CMAKE_COMMAND}
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
@@ -1492,6 +1589,21 @@ add_test(NAME cmake-control-shipping-matrix
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_shipping_matrix.cmake)
 set_tests_properties(cmake-control-shipping-matrix PROPERTIES
     LABELS "cmake;control;ship;matrix" TIMEOUT 180)
+
+add_test(NAME cmake-control-capability-markers
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_capability_markers.cmake)
+set_tests_properties(cmake-control-capability-markers PROPERTIES
+    LABELS "cmake;control;ship" TIMEOUT 60)
+
+add_test(NAME cmake-control-capability-markers-nested
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/control-capability-markers-nested
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_capability_markers_nested.cmake)
+set_tests_properties(cmake-control-capability-markers-nested PROPERTIES
+    LABELS "cmake;control;ship" TIMEOUT 60)
 
 # Every file under share/pulp is installed into each consumer's SDK, so none may
 # name a build host, a local path, a user or a private repository. This scans
@@ -1551,6 +1663,16 @@ add_test(NAME cmake-control-shipping-fresh-stamp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_shipping_fresh_stamp.cmake)
 set_tests_properties(cmake-control-shipping-fresh-stamp PROPERTIES
     LABELS "cmake;control;ship" TIMEOUT 60)
+
+if(APPLE)
+    add_test(NAME cmake-control-shipping-paren-name
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/control-shipping-paren-name
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_shipping_paren_name.cmake)
+    set_tests_properties(cmake-control-shipping-paren-name PROPERTIES
+        LABELS "cmake;control;ship" TIMEOUT 60)
+endif()
 
 add_test(NAME cmake-pulp-add-sparkle
     COMMAND ${CMAKE_COMMAND}
@@ -1639,3 +1761,249 @@ endif()
 # scanner tests above because it is the same family of `cmake -P` artifact
 # scans and the control scanner reads the same list.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/release_artifact_tests.cmake")
+
+# The installed package config puts libfontconfig after Skia on Pulp::canvas.
+add_test(NAME cmake-canvas-fontconfig-link
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/canvas-fontconfig-link
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_canvas_fontconfig_link.cmake)
+set_tests_properties(cmake-canvas-fontconfig-link PROPERTIES
+    LABELS "cmake;format" TIMEOUT 60)
+
+# The installed package config serves Pulp's UI target names from Vellum in an
+# SDK built without Pulp's own UI libraries, and defines nothing otherwise. The
+# stand-in scenarios run everywhere. `real` and `wrong-version` need a Vellum
+# SDK: in a build that found one (PULP_ENABLE_PULP_VELLUM=ON, as the Vellum SDK
+# consumer lane configures) they carry the pulp-vellum label that lane runs and
+# must not skip; elsewhere they report SKIP.
+foreach(_vellum_ui_compat_scenario
+        wiring shape pulp-ui partial-ui view-core missing twice no-bridge
+        no-vellum real wrong-version view-native gpu-guard gpu-owner-real)
+    set(_vellum_ui_compat_test "cmake-vellum-ui-compat-${_vellum_ui_compat_scenario}")
+    set(_vellum_ui_compat_args "")
+    set(_vellum_ui_compat_labels "cmake;sdk")
+    if(_vellum_ui_compat_scenario STREQUAL "real" OR _vellum_ui_compat_scenario STREQUAL "wrong-version")
+        if(Vellum_DIR)
+            set(_vellum_ui_compat_args -DVELLUM_DIR=${Vellum_DIR} -DREQUIRE_VELLUM=ON)
+            if(_vellum_ui_compat_scenario STREQUAL "real")
+                list(APPEND _vellum_ui_compat_args -DCHOC_DIR=${choc_SOURCE_DIR})
+            endif()
+            set(_vellum_ui_compat_labels "cmake;sdk;pulp-vellum")
+        endif()
+    elseif(_vellum_ui_compat_scenario STREQUAL "gpu-owner-real")
+        # Needs an installed gpu-runtime package beside the Vellum SDK; a build
+        # that fetches gpu-runtime from source has none and reports SKIP.
+        if(Vellum_DIR AND PULP_GPU_RUNTIME_PREFIX)
+            set(_vellum_ui_compat_args -DVELLUM_DIR=${Vellum_DIR}
+                -DGPU_RUNTIME_DIR=${PULP_GPU_RUNTIME_PREFIX}
+                -DGPU_RUNTIME_SKIA_DIR=${SKIA_DIR})
+        endif()
+    endif()
+    add_test(NAME ${_vellum_ui_compat_test}
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-compat
+            -DSCENARIO=${_vellum_ui_compat_scenario}
+            ${_vellum_ui_compat_args}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_compat_package.cmake)
+    set_tests_properties(${_vellum_ui_compat_test} PROPERTIES
+        LABELS "${_vellum_ui_compat_labels}"
+        SKIP_REGULAR_EXPRESSION "SKIP: (no installed Vellum SDK|gpu-owner-real needs)")
+endforeach()
+unset(_vellum_ui_compat_scenario)
+unset(_vellum_ui_compat_test)
+unset(_vellum_ui_compat_args)
+unset(_vellum_ui_compat_labels)
+
+# PULP_UI_FROM_VELLUM_IN_TREE: the source tree with Pulp's UI directories left
+# out and the UI names served from Vellum. `guards` uses stand-ins and runs
+# everywhere. `real` configures this tree twice against the Vellum SDK the build
+# found; registered with it, it carries the pulp-vellum label the Vellum SDK
+# consumer lane runs and fails rather than skips.
+add_test(NAME cmake-vellum-ui-in-tree-guards
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=guards
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-guards PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 120)
+add_test(NAME cmake-vellum-ui-in-tree-graph-editor
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=graph-editor
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-graph-editor PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 120)
+add_test(NAME cmake-vellum-ui-in-tree-sdk-provenance
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=sdk-provenance
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-sdk-provenance PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 60)
+add_test(NAME cmake-vellum-ui-in-tree-install-rules
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=install-rules
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-install-rules PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 60)
+add_test(NAME cmake-vellum-ui-in-tree-test-guards
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=test-guards
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-test-guards PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 60)
+add_test(NAME cmake-vellum-ui-in-tree-retired-tests
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=retired-tests
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-retired-tests PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 120)
+add_test(NAME cmake-vellum-ui-in-tree-cli-force-load
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=cli-force-load
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-cli-force-load PROPERTIES
+    LABELS "cmake;sdk" TIMEOUT 120
+    SKIP_REGULAR_EXPRESSION "SKIP: the CLI force-load is macOS only")
+set(_vellum_ui_in_tree_args "")
+set(_vellum_ui_in_tree_labels "cmake;sdk")
+if(Vellum_DIR)
+    set(_vellum_ui_in_tree_args -DVELLUM_DIR=${Vellum_DIR} -DREQUIRE_VELLUM=ON)
+    set(_vellum_ui_in_tree_labels "cmake;sdk;pulp-vellum")
+endif()
+add_test(NAME cmake-vellum-ui-in-tree-real
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
+        -DSCENARIO=real
+        ${_vellum_ui_in_tree_args}
+        "-DPULP_CONTROL_DAEMON_TEST=$<$<TARGET_EXISTS:pulp-test-control-broker-daemon>:$<TARGET_FILE:pulp-test-control-broker-daemon>>"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
+set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
+    LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
+    SKIP_REGULAR_EXPRESSION "SKIP: no installed Vellum SDK")
+if(Vellum_DIR)
+    # With a Vellum SDK it configures the tree with the option off and on,
+    # builds format-core, format-view, pulp-vellum and a CLAP probe plug-in in
+    # the in-tree mode and, once the GPU-on mode generates, the control broker,
+    # its Standalone control host and a control-enabled probe plug-in, so it
+    # runs in the Vellum SDK consumer lane (pulp-vellum) and not on the
+    # required gate (slow). The whole scenario took about 26 minutes on a
+    # loaded M5 with a warm compiler cache, so it gets 45.
+    set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
+        LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 2700)
+endif()
+unset(_vellum_ui_in_tree_args)
+
+# The `pulp create` templates whose program runs StandaloneApp (app, bare) or
+# opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
+# built, and run headless in the default SDK; a blank capture fails
+# (test/cmake/test_create_templates_default.cmake). The --ui vellum editors
+# are checked when Vellum_DIR names a Vellum SDK, which puts the test in the
+# Vellum SDK consumer lane too.
+if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+    set(_create_templates_default_args "")
+    set(_create_templates_default_labels "cli;create-template;sdk;slow")
+    if(Vellum_DIR)
+        set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
+        list(APPEND _create_templates_default_labels pulp-vellum)
+    endif()
+    add_test(NAME cmake-create-templates-default
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/create-templates-default
+            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            ${_create_templates_default_args}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_templates_default.cmake)
+    set_tests_properties(cmake-create-templates-default PROPERTIES
+        LABELS "${_create_templates_default_labels}" TIMEOUT 5400
+        SKIP_REGULAR_EXPRESSION "SKIP: ")
+    unset(_create_templates_default_args)
+    unset(_create_templates_default_labels)
+endif()
+unset(_vellum_ui_in_tree_labels)
+
+# The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view
+# never has Pulp's view, render or editor-adapter sources compiled against it.
+foreach(_ui_provider_scenario provider editor no-editor bundle reload objc bytecode standalone)
+    add_test(NAME cmake-ui-provider-${_ui_provider_scenario}
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/ui-provider-consumer
+            -DSCENARIO=${_ui_provider_scenario}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ui_provider_consumer_modules.cmake)
+    set_tests_properties(cmake-ui-provider-${_ui_provider_scenario} PROPERTIES
+        LABELS "cmake;sdk"
+        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only)")
+endforeach()
+unset(_ui_provider_scenario)
+
+if(UNIX)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME pulp.plugin-identity-contract
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_plugin_identity.py")
+        set_tests_properties(pulp.plugin-identity-contract PROPERTIES LABELS "pr")
+    endif()
+    add_test(NAME cmake-plugin-module-fontconfig
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-module-fontconfig
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_module_fontconfig.cmake)
+    set_tests_properties(cmake-plugin-module-fontconfig PROPERTIES
+        LABELS "cmake;format"
+        TIMEOUT 120
+        SKIP_REGULAR_EXPRESSION "SKIP: configure-and-build probe is Linux-only")
+
+    add_test(NAME cmake-plugin-module-probe-exit-status
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-module-probe-exit-status
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_module_probe.cmake)
+    set_tests_properties(cmake-plugin-module-probe-exit-status PROPERTIES
+        LABELS "cmake;format" TIMEOUT 60)
+endif()
+
+if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME sysex-dump-inspector-installed-sdk
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            -DPULP_EXAMPLE_NAME=sysex-dump-inspector
+            -DPULP_EXPECTED_TESTS=1
+            -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
+            "-DPULP_PARENT_GENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_g11_recording_publication_consumer.cmake")
+    set_tests_properties(sysex-dump-inspector-installed-sdk PROPERTIES
+        LABELS "cmake;examples;installed-sdk;midi;slow"
+        TIMEOUT 1800)
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME midi-parameter-write-installed-sdk
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            -DPULP_EXAMPLE_NAME=midi-parameter-write
+            -DPULP_EXPECTED_TESTS=1
+            -DPULP_PARENT_BUILD_TYPE=$<CONFIG>
+            "-DPULP_PARENT_GENERATOR=${CMAKE_GENERATOR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_g11_recording_publication_consumer.cmake")
+    set_tests_properties(midi-parameter-write-installed-sdk PROPERTIES
+        LABELS "cmake;examples;installed-sdk;midi;slow"
+        TIMEOUT 1800)
+endif()

@@ -138,13 +138,21 @@ target_sources(pulp-view-core PRIVATE
     src/bubble_message.cpp
 )
 
+# EditorBridge's dispatch core is pulp-editor-bridge (core/editor_bridge).
+# The attach_native_runtime overloads below name view-script types, so they
+# stay in pulp-view-tooling, which links the core.
+target_link_libraries(pulp-view-tooling PUBLIC pulp::editor-bridge)
+# Consumers of the tooling layer, where the attachments are defined, see their
+# declarations through pulp/view/editor_bridge.hpp too.
+target_compile_definitions(pulp-view-tooling PUBLIC PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS=1)
+
 # Pulp-kept plugin-host and editor facilities: the component inspector and the
-# editor bridge. They stay outside pulp-view-core's extractable closure; their
+# editor bridge attachments. They stay outside pulp-view-core's extractable closure; their
 # public headers keep their installed paths, and the view umbrellas link this
 # target. The HostParamSurface contract and its StateStore-backed adapter live
 # in core/dataplane.
 target_sources(pulp-view-tooling PRIVATE
-    src/editor_bridge.cpp
+    src/editor_bridge_native_runtime.cpp
     src/editor_bridge_scaffold.cpp
     src/inspector.cpp
     src/inspector_window.cpp

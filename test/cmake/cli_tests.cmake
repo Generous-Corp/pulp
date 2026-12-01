@@ -23,9 +23,9 @@ catch_discover_tests(pulp-test-cli-design-binding
     PROPERTIES LABELS "parser-import")
 
 # `pulp ui` keeps the user-facing help contract in the native dispatcher while
-# delegating implementation to the dependency-free Python emitter. Test both
-# the help path and the forwarding/exit-status boundary without launching a
-# subprocess or mutating a checkout.
+# delegating to the Python emitter in a checkout that carries it, or to
+# `vellum ui` elsewhere. Test the help path and both forwarding boundaries
+# without launching a subprocess.
 add_executable(pulp-test-cli-ui-command
     test_cli_ui.cpp
     ${CMAKE_SOURCE_DIR}/tools/cli/cmd_ui.cpp
@@ -36,6 +36,16 @@ target_include_directories(pulp-test-cli-ui-command PRIVATE
 target_link_libraries(pulp-test-cli-ui-command PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-cli-ui-command
     PROPERTIES LABELS "cli;ui")
+
+# `pulp import-design` without the importer maps each lane to its
+# `vellum import` spelling.
+add_executable(pulp-test-cli-import-design-moved
+    test_cli_import_design_moved.cpp
+    ${CMAKE_SOURCE_DIR}/tools/cli/import_design_moved.cpp)
+target_include_directories(pulp-test-cli-import-design-moved PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(pulp-test-cli-import-design-moved PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(pulp-test-cli-import-design-moved
+    PROPERTIES LABELS "cli;import")
 
 # CLI create target selection tests
 add_executable(pulp-test-cli-create-targets test_cli_create_targets.cpp ${CMAKE_SOURCE_DIR}/tools/cli/create_build_commands.cpp ${CMAKE_SOURCE_DIR}/tools/cli/shell_quote.cpp
@@ -75,12 +85,13 @@ target_compile_definitions(pulp-test-cli-create-shellout PRIVATE
     PULP_BUILD_DIR="${CMAKE_BINARY_DIR}"
     PULP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     PULP_CMAKE_COMMAND="${CMAKE_COMMAND}"
-    PULP_EXPECTED_SDK_VERSION="${PROJECT_VERSION}")
+    PULP_EXPECTED_SDK_VERSION="${PROJECT_VERSION}"
+    PULP_CHOC_SOURCE_DIR="${choc_SOURCE_DIR}")
 if(catch2_SOURCE_DIR)
     target_compile_definitions(pulp-test-cli-create-shellout PRIVATE
         PULP_CATCH2_SOURCE_DIR="${catch2_SOURCE_DIR}")
 endif()
-catch_discover_tests(pulp-test-cli-create-shellout)
+catch_discover_tests(pulp-test-cli-create-shellout PROPERTIES LABELS "cli;create")
 # `pulp create` reads the package kits and the built-in gain template (and
 # checks for a standalone variant of it), and the dependency-kit case copies
 # the package registry.
@@ -90,6 +101,7 @@ pulp_test_data(pulp-test-cli-create-shellout NO_DEFINE PATHS
     tools/templates/gain
     tools/templates/agent-toolkit
     tools/templates/effect
+    tools/templates/instrument
     tools/templates/standalone
     tools/packages/registry.json
     # The package dependency root is found by a packages.lock.json probe.
@@ -205,7 +217,8 @@ function(pulp_bind_cli_shellout_target target)
 endfunction()
 
 add_executable(pulp-test-cli-shellout test_cli_shellout.cpp test_cli_fmt_shellout.cpp
-    test_cli_audio_heritage.cpp test_cli_timeline_render_shellout.cpp)
+    test_cli_audio_heritage.cpp test_cli_timeline_render_shellout.cpp
+    test_cli_licenses.cpp)
 target_link_libraries(pulp-test-cli-shellout PRIVATE pulp::platform pulp::audio Catch2::Catch2WithMain)
 target_compile_definitions(pulp-test-cli-shellout PRIVATE
     PULP_TEST_INSPECTOR_ENABLED=$<BOOL:${PULP_ENABLE_INSPECTOR}>)
@@ -327,6 +340,12 @@ if(TARGET pulp::inspect-client)
 else()
     target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
         PULP_TEST_CONTROL_HEALTH_ENABLED=0)
+endif()
+# The in-tree Vellum UI mode builds pulp without its design commands, which then
+# refuse as unavailable; the design case checks that refusal there.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
+        PULP_TEST_CLI_DESIGN_UNAVAILABLE=1)
 endif()
 pulp_bind_cli_shellout_target(pulp-test-cli-shellout-lifecycle)
 # `pulp doctor --versions` reads the plugin manifest through the spawned pulp-cpp.

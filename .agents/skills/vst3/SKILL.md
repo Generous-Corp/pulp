@@ -838,6 +838,15 @@ that check runs before `has_editor()`. Things to keep straight:
 
 ## Gotchas
 
+### Linux: the VST3 is a bundle, not a bare `.so`
+
+`_pulp_add_vst3` assembles `VST3/<Name>.vst3/Contents/<machine>-linux/<Name>.so`
+after the module links (the SDK loader builds the path from `uname -m`:
+`x86_64`, `aarch64`). The linker output beside it stays for staging. The
+`linux-vst3-bundle-layout` test checks the layout with an independent
+`uname -m`, ELF magic and the exported `GetPluginFactory`, and a control run on
+the bare module must fail; the host-probe bundle test now loads the bundle.
+
 ### Linux: export only `GetPluginFactory` / `ModuleEntry` / `ModuleExit`
 
 On Linux a plug-in image exports only its entry points: `_pulp_apply_elf_exports`
@@ -1037,6 +1046,19 @@ how the echo got through. Do not "fix" it to Main.
 
 Coverage: `pulp-test-host-parameter-edit`.
 
+### A plug-in that mirrors host automation back is not an edit
+
+Host automation arrives on the audio thread and the plug-in may later
+write the value back into the store on the main thread (typically after
+quantising it). By thread alone that looks like an editor edit, and hosts
+such as REAPER then stop applying the parameter's envelope.
+`HostWriteEchoGuard` (in `host_parameter_edit.hpp`) remembers off-main-thread
+host writes per parameter; the bridge, the CLAP listener and the AU listener
+skip reporting a non-host write to a parameter the host wrote within
+`kWindowNs`, unless the editor holds a gesture on it. Host writes made on the
+main thread arm nothing. Coverage: `[echo]` cases in `pulp-test-vst3-plugin-state`,
+`pulp-test-clap-entry` and `pulp-test-host-parameter-edit`.
+
 ### `param_snapshot_` is **post-input-events, pre-process**
 
 Same contract as CLAP — host events are applied first, then snapshot,
@@ -1186,7 +1208,8 @@ Do not remove this environment just because `pluginval` also has
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1650,3 +1673,47 @@ that is already current is ignored on purpose, so a host that replays the
 restored selection cannot undo restored edits. A plug-in with no presets publishes no list and
 no extra parameter. `set_factory_presets_directory()` re-points discovery and
 must run before `initialize()`. Tests: test_vst3_program_list.cpp.
+
+Host automation decode must carry `ScopedHostParameterWrite`; the audio thread
+also runs processor writes, so its thread identity is not host provenance.
+Processor output values are captured inline under `ScopedProcessorParameterWrite`
+for both f32 and f64 dispatch, including trigger resets. Snapshot output uses
+those captured values to prevent concurrent main-thread mirrors from escaping
+through `outputParameterChanges` after the edit bridge suppresses them.
+
+Register processor-output capture before exposing the store to the plug-in.
+Otherwise a reentrant normalizing listener can deliver the nested value first
+and let the outer notification overwrite it with an older value.
+
+## State: a processor that carries its own parameters can skip the store
+
+`Processor::plugin_state_carries_parameters()` (default false) tells the CLAP and
+VST3 adapters that `serialize_plugin_state()` / `deserialize_plugin_state()`
+restore every parameter. With it set and a non-empty payload, `state.save` /
+`getState` write the PLST envelope with a parameter-free store blob (16 bytes,
+same `state_version`) instead of 8 bytes per parameter. Load is unchanged: the
+store is applied first, then the processor's restore runs and wins, so states
+saved with the full store still load. An empty payload keeps the full store.
+
+* A state saved with the opt-in and loaded by a release that predates it
+  restores the processor's bytes and leaves parameters those bytes do not carry
+  at their current value. This downgrade loss is accepted and tested.
+* AUv3, headless, standalone, LV2 and WAM keep the full store; only
+  `plugin_state_io::serialize(..., StoreLayout::processor_owned_when_declared)`
+  callers opt in.
+
+## Runtime context
+
+`PulpVst3Processor::initialize()` publishes
+`make_runtime_context(WrapperFormat::vst3, Embedding::plugin, <IHostApplication::getName>)`
+right after the factory, converting the host's UTF-16 name to UTF-8. VST3 has no
+host-version channel, so `host_reported_version` stays empty and the version
+comes from process detection. Quirks come from `processor_->runtime_context().host`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

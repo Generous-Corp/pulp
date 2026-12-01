@@ -38,8 +38,16 @@ pulp_add_plugin(PulpNoEditorLinkFloor
 # Positive control: the same processor, default link path.
 # FULL_EDITOR: the control must carry the full editor stack the NO_EDITOR
 # plug-in leaves out; the macOS default (lite) would carry no Skia or Dawn.
+# In an SDK that serves its UI from Vellum there is no Pulp editor stack: the
+# control names no editor keyword and gets the generated Vellum editor, which
+# the NO_EDITOR plug-in must leave out instead.
+_pulp_ui_provider(_no_editor_ui_provider)
+set(_no_editor_control_keyword FULL_EDITOR)
+if(_no_editor_ui_provider STREQUAL "vellum")
+    set(_no_editor_control_keyword "")
+endif()
 pulp_add_plugin(PulpNoEditorLinkFloorControl
-    FULL_EDITOR
+    ${_no_editor_control_keyword}
     FORMATS           CLAP
     PLUGIN_NAME       "Pulp No Editor Link Floor Control"
     BUNDLE_ID         "dev.pulp.test.no-editor-link-floor-control"
@@ -63,17 +71,56 @@ foreach(_fmt IN LISTS _no_editor_formats)
                 "PulpNoEditorLinkFloor_${_fmt} reaches ${_forbidden}: ${_no_editor_closure}")
         endif()
     endforeach()
+    # The UI stacks a project chooses with `pulp create --ui`: an audio-only
+    # (--ui none) plug-in reaches neither the Vellum bridge nor RmlUi, under
+    # any of their Pulp or installed-SDK target names.
+    foreach(_forbidden pulp-vellum pulp-vellum-audio pulp-vellum-components pulp-vellum-graph pulp-vellum-renderer3d pulp-vellum-scene pulp-rmlui-native pulp-rmlui-native-metal
+                       pulp-view-rmlui-importer-adapter)
+        if(_forbidden IN_LIST _no_editor_closure)
+            message(FATAL_ERROR
+                "PulpNoEditorLinkFloor_${_fmt} reaches ${_forbidden}: ${_no_editor_closure}")
+        endif()
+    endforeach()
+    foreach(_target IN LISTS _no_editor_closure)
+        if(_target MATCHES "^(Vellum|VellumRmlUi|RmlUi)::")
+            message(FATAL_ERROR
+                "PulpNoEditorLinkFloor_${_fmt} reaches ${_target}: ${_no_editor_closure}")
+        endif()
+    endforeach()
     if(NOT pulp-format-core IN_LIST _no_editor_closure)
         message(FATAL_ERROR
             "PulpNoEditorLinkFloor_${_fmt} lost pulp-format-core: ${_no_editor_closure}")
     endif()
 endforeach()
 
+# Control for the Vellum check above: when the pulp-vellum bridge is
+# configured, its own closure must match the same pattern, or the check
+# could never fire.
+if(TARGET pulp-vellum)
+    pulp_link_closure(pulp-vellum TARGETS_OUT _vellum_bridge_closure)
+    set(_vellum_bridge_seen OFF)
+    foreach(_target IN LISTS _vellum_bridge_closure)
+        if(_target MATCHES "^(Vellum|VellumRmlUi|RmlUi)::")
+            set(_vellum_bridge_seen ON)
+        endif()
+    endforeach()
+    if(NOT _vellum_bridge_seen)
+        message(FATAL_ERROR
+            "pulp-vellum's closure names no Vellum:: target, so the Vellum check is blind: "
+            "${_vellum_bridge_closure}")
+    endif()
+endif()
+
 # What the control's editor stack contains in this configuration. View and
-# canvas always; the GPU layers only when the build has them.
+# canvas always; the GPU layers only when the build has them. With the UI from
+# Vellum, the Vellum bridge and a Vellum library the editor loads.
 set(_no_editor_control_families view canvas)
 set(_no_editor_control_gpu OFF)
-if(PULP_ENABLE_GPU AND TARGET pulp-render AND (PULP_HAS_SKIA OR PULP_HAS_WEBGPU))
+set(_no_editor_control_ui_runtime "")
+if(_no_editor_ui_provider STREQUAL "vellum")
+    set(_no_editor_control_families vellum)
+    set(_no_editor_control_ui_runtime "libvellum-")
+elseif(PULP_ENABLE_GPU AND TARGET pulp-render AND (PULP_HAS_SKIA OR PULP_HAS_WEBGPU))
     list(APPEND _no_editor_control_families render)
     set(_no_editor_control_gpu ON)
     # The control must describe the provider actually linked by pulp-render.
@@ -101,7 +148,8 @@ string(REPLACE ";" "|" _no_editor_control_families "${_no_editor_control_familie
 set(_no_editor_scan_args
     "-DCONTROL=$<TARGET_FILE:PulpNoEditorLinkFloorControl_CLAP>"
     "-DCONTROL_FAMILIES=${_no_editor_control_families}"
-    "-DCONTROL_GPU_RUNTIME=${_no_editor_control_gpu}")
+    "-DCONTROL_GPU_RUNTIME=${_no_editor_control_gpu}"
+    "-DCONTROL_UI_RUNTIME=${_no_editor_control_ui_runtime}")
 foreach(_fmt IN LISTS _no_editor_formats)
     list(APPEND _no_editor_scan_args "-D${_fmt}=$<TARGET_FILE:PulpNoEditorLinkFloor_${_fmt}>")
 endforeach()
@@ -120,3 +168,57 @@ add_test(NAME no-editor-link-floor-runtime-pattern
 set_tests_properties(no-editor-link-floor-runtime-pattern PROPERTIES
     LABELS "pr;link-contract" TIMEOUT 60)
 
+
+# The ThirdPartyNotices file in each bundle comes from that bundle's own link
+# closure: the no-editor bundles list no UI stack, the control lists its own.
+#
+# The control also links two stand-in SDKs after pulp_add_plugin() returns, so
+# the closure is shown to be read at the end of the configure: one registers a
+# manifest (with one entry behind a feature that is off), the other has none
+# and must be reported under sdks_without_manifest.
+add_library(NoticesProbe::probe INTERFACE IMPORTED)
+add_library(NoticesUnclaimed::probe INTERFACE IMPORTED)
+# A plain-named library no manifest claims: it must land in the build-directory
+# report as an unattributed target and never in the bundle's file.
+add_library(notices_unattributed_probe INTERFACE)
+target_link_libraries(PulpNoEditorLinkFloorControl_CLAP PRIVATE
+    NoticesProbe::probe NoticesUnclaimed::probe notices_unattributed_probe)
+pulp_add_notice_manifest("${CMAKE_CURRENT_SOURCE_DIR}/notices_probe/notices.json")
+set(PULP_NOTICES_PROBE_DISABLED_FEATURE OFF CACHE INTERNAL "")
+set(_no_editor_notices "")
+set(_no_editor_format_sdk_CLAP CLAP)
+set(_no_editor_format_sdk_VST3 "VST3 SDK")
+set(_no_editor_format_sdk_AU AudioUnitSDK)
+foreach(_fmt IN LISTS _no_editor_formats)
+    _pulp_notices_output(_notices PulpNoEditorLinkFloor_${_fmt} ${_fmt}
+        "Pulp No Editor Link Floor" ThirdPartyNotices.json)
+    list(APPEND _no_editor_notices "${_no_editor_format_sdk_${_fmt}}=${_notices}")
+endforeach()
+string(REPLACE ";" "|" _no_editor_notices "${_no_editor_notices}")
+_pulp_notices_output(_control_notices PulpNoEditorLinkFloorControl_CLAP CLAP
+    "Pulp No Editor Link Floor Control" ThirdPartyNotices.json)
+set(_control_notice_requires CLAP Yoga "Notices Probe Component")
+if(_no_editor_ui_provider STREQUAL "vellum")
+    # Yoga is Pulp's view layer's; the Vellum editor carries its own notices.
+    set(_control_notice_requires CLAP "Notices Probe Component")
+endif()
+if(_no_editor_control_gpu AND PULP_HAS_SKIA)
+    list(APPEND _control_notice_requires Skia)
+    if(PULP_SKIA_PROVIDES_DAWN)
+        list(APPEND _control_notice_requires Dawn)
+    endif()
+endif()
+string(REPLACE ";" "|" _control_notice_requires "${_control_notice_requires}")
+add_test(NAME plugin-third-party-notices
+    COMMAND "${CMAKE_COMMAND}"
+        "-DNO_EDITOR=${_no_editor_notices}"
+        "-DCONTROL=${_control_notices}"
+        "-DCONTROL_REQUIRES=${_control_notice_requires}"
+        "-DCONTROL_FORBIDS=Notices Probe Disabled Feature"
+        "-DCONTROL_MISSING_SDKS=NoticesUnclaimed"
+        "-DCONTROL_REPORT=${CMAKE_BINARY_DIR}/pulp-notices/PulpNoEditorLinkFloorControl_CLAP/ThirdPartyNotices.report.json"
+        "-DCONTROL_UNATTRIBUTED=notices_unattributed_probe"
+        "-DNO_EDITOR_REPORT_DIR=${CMAKE_BINARY_DIR}/pulp-notices"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_third_party_notices.cmake")
+set_tests_properties(plugin-third-party-notices PROPERTIES
+    LABELS "format;link-contract;artifact" TIMEOUT 60)

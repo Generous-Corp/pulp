@@ -115,6 +115,13 @@ private:
     DeviceCalls& calls_;
 };
 
+// What the probe saw at its first callback.
+struct ProbeFirstCallback {
+    bool had_context = false;
+    RuntimeContext context;
+};
+ProbeFirstCallback g_probe_first_callback;
+
 class CaptureProbeProcessor : public Processor {
 public:
     PluginDescriptor descriptor() const override {
@@ -127,7 +134,10 @@ public:
         d.accepts_midi = false;  // no CoreMIDI client from a unit test
         return d;
     }
-    void define_parameters(state::StateStore&) override {}
+    void define_parameters(state::StateStore&) override {
+        g_probe_first_callback.had_context = has_runtime_context();
+        g_probe_first_callback.context = runtime_context();
+    }
     void prepare(const PrepareContext&) override {}
     void process(audio::BufferView<float>&,
                  const audio::BufferView<const float>&,
@@ -580,4 +590,28 @@ TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null runs audio without a device",
     CHECK(blocks <= static_cast<int>(expected * 1.15) + 4);
     // The test signal still feeds the input.
     CHECK(CountingProcessor::peak_input.load() > 0.01f);
+}
+
+TEST_CASE("StandaloneApp publishes a standalone-app context before the first callback",
+          "[format][standalone][runtime-context]") {
+    g_probe_first_callback = {};
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+
+    StandaloneConfig cfg = base_config();
+    cfg.headless = true;
+    cfg.screenshot_path = "/tmp/pulp-standalone-runtime-context-test.png";
+    app.set_config(cfg);
+    REQUIRE(app.start());
+
+    REQUIRE(g_probe_first_callback.had_context);
+    CHECK(g_probe_first_callback.context.format == WrapperFormat::standalone);
+    CHECK(g_probe_first_callback.context.embedding == Embedding::standalone_app);
+    // Derived from the embedding, not from this test binary's process name.
+    CHECK(g_probe_first_callback.context.host.type == HostType::Standalone);
+    REQUIRE(app.processor() != nullptr);
+    CHECK(app.processor()->editor_host_kind() == EditorHostKind::standalone);
+
+    app.stop();
 }

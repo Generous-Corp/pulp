@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -42,5 +43,11 @@ std::string read_text_file(const std::filesystem::path& path);
 bool normalize_structured_json(const std::string& text, std::string& normalized,
                                std::string& error);
 std::string import_design_defaults_line();
+
+/// True when this server was built where Pulp's UI comes from Vellum in tree,
+/// so Pulp's own screenshot tool and view capture are not built.
+bool ui_from_vellum();
+/// Tests only: answer ui_from_vellum() as `value`, or as built with nullopt.
+void configure_ui_from_vellum_for_testing(std::optional<bool> value);
 
 } // namespace pulp_mcp

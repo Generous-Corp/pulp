@@ -11,15 +11,19 @@
 #endif
 
 #include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include "manual_snap_timer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
+#include <string_view>
 #include <vector>
 
 namespace pulp::test_support {
@@ -30,7 +34,16 @@ struct ContractEditorLog {
     void* parent_handle = nullptr;
     format::EditorContext* context = nullptr;
     int live = 0;
+    /// Editors built for EditorRole::settings.
+    int settings_created = 0;
+    /// Editors built with a context that answered
+    /// `editor_offscreen_extension_id`, and editors built with one that did not.
+    int offscreen_editors = 0;
+    int presentable_editors = 0;
     int idles = 0;
+    int editor_idles = 0;
+    int settings_idles = 0;
+    std::vector<format::EditorRole> detached_roles;
     double last_scale = 0.0;
     /// Attach, detach, invalidate and destruction calls made off the main
     /// thread (always 0 where the main thread cannot be told apart).
@@ -60,13 +73,25 @@ struct ContractEditorConfig {
     bool identity_adjust = false;
     bool factory_builds_editor = true;
     bool factory_supports_editor = true;
+    /// Also offer and build EditorRole::settings editors.
+    bool factory_supports_settings = false;
+    std::function<void(format::EditorRole)> on_create;
+    std::function<void(format::EditorRole)> on_detach;
+    std::function<void(format::EditorRole)> on_attach;
+    std::function<void(format::EditorRole)> on_set_size;
+    /// Called from idle() with the editor's role and context.
+    std::function<void(format::EditorRole, format::EditorContext&)> on_idle;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
+    /// Whether its automation also implements EditorAutomationRequests.
+    bool automation_requests = false;
     /// Ask the host for a larger size from inside set_size(), the way an
     /// editor reacting to a resize might.
     bool resize_inside_set_size = false;
     /// set_size() refuses every size (the editor keeps its own).
     bool refuse_set_size = false;
+    /// The size a new editor starts at (inside the 200x150 to 800x600 hints).
+    format::EditorSize initial_size{400, 300, 1.0};
 };
 
 inline ContractEditorLog& contract_log() {
@@ -106,15 +131,68 @@ class RecordingAutomation final : public format::EditorAutomation {
         png = recorded_frame_png();
         return true;
     }
+    // Echoes the query back; an empty query is refused.
+    bool observe(std::string_view query_json, std::string& reply_json) override {
+        contract_log().calls.push_back("observe");
+        if (query_json.empty())
+            return false;
+        reply_json = "{\"echo\":" + std::string(query_json) + "}";
+        return true;
+    }
+    // Accepts {"type":"click"} and refuses anything else with a reason.
+    bool inject_input(std::string_view request_json, std::string& error) override {
+        contract_log().calls.push_back("inject");
+        if (request_json == "{\"type\":\"click\"}")
+            return true;
+        error = "recording editor refuses " + std::string(request_json);
+        return false;
+    }
+};
+
+/// The same automation with the status-reporting form as well. A query of
+/// {"what":"tree"} and a {"type":"click"} input succeed; the request "throw"
+/// throws, to stand for a failure inside the editor; any other query is an
+/// unknown request and any other input misses.
+class RecordingAutomationRequests final : public format::EditorAutomation,
+                                          public format::EditorAutomationRequests {
+  public:
+    bool capture_png(std::vector<std::uint8_t>& png) override {
+        png = recorded_frame_png();
+        return true;
+    }
+    format::AutomationResult observe_request(std::string_view query_json) override {
+        contract_log().calls.push_back("observe-request");
+        if (query_json == "throw")
+            throw std::runtime_error("recording editor threw");
+        if (query_json == "{\"what\":\"tree\"}")
+            return format::AutomationResult::success("{\"schema\":\"recording\"}");
+        return format::AutomationResult::failure(format::AutomationStatus::unknown_request,
+                                                 "recording editor knows only the tree");
+    }
+    format::AutomationResult input_request(std::string_view request_json) override {
+        contract_log().calls.push_back("input-request");
+        if (request_json == "throw")
+            throw std::runtime_error("recording editor threw");
+        if (request_json == "{\"type\":\"click\"}")
+            return format::AutomationResult::success("{\"hit\":{\"id\":\"recorded\"}}");
+        return format::AutomationResult::failure(format::AutomationStatus::missed,
+                                                 "recording editor: nothing there");
+    }
 };
 
 /// 400x300 preferred, 200x150 to 800x600, holds 4:3, refuses anything under
 /// 200x150, forwards Space and consumes every other key.
 class RecordingContractEditor final : public format::Editor {
   public:
-    explicit RecordingContractEditor(format::EditorContext& context) {
+    explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role)
+        : role_(role), context_(context) {
         contract_log().context = &context;
         ++contract_log().live;
+        if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
+            ++contract_log().offscreen_editors;
+        else
+            ++contract_log().presentable_editors;
+        size_ = contract_config().initial_size;
     }
     ~RecordingContractEditor() override {
         note_editor_thread();
@@ -131,11 +209,16 @@ class RecordingContractEditor final : public format::Editor {
                                            ? "attach:cocoa_view"
                                            : "attach:other");
         contract_log().parent_handle = parent.handle;
+        if (contract_config().on_attach)
+            contract_config().on_attach(role_);
         return contract_config().attach_succeeds;
     }
     void detach() override {
         note_editor_thread();
         contract_log().calls.push_back("detach");
+        contract_log().detached_roles.push_back(role_);
+        if (contract_config().on_detach)
+            contract_config().on_detach(role_);
     }
     void invalidate() override {
         note_editor_thread();
@@ -158,6 +241,8 @@ class RecordingContractEditor final : public format::Editor {
         contract_log().last_scale = size.scale;
         contract_log().calls.push_back("set_size:" + std::to_string(size.width) + "x" +
                                        std::to_string(size.height));
+        if (contract_config().on_set_size)
+            contract_config().on_set_size(role_);
         return true;
     }
     format::ViewSize size_hints() const override {
@@ -189,6 +274,12 @@ class RecordingContractEditor final : public format::Editor {
     }
     void idle() override {
         ++contract_log().idles;
+        if (role_ == format::EditorRole::settings)
+            ++contract_log().settings_idles;
+        else
+            ++contract_log().editor_idles;
+        if (contract_config().on_idle)
+            contract_config().on_idle(role_, context_);
     }
     void visibility_changed(bool visible) override {
         contract_log().calls.push_back(visible ? "visible:on" : "visible:off");
@@ -197,7 +288,11 @@ class RecordingContractEditor final : public format::Editor {
         contract_log().calls.push_back(focused ? "focus:on" : "focus:off");
     }
     format::EditorAutomation* automation() override {
-        return contract_config().captures_frames ? &automation_ : nullptr;
+        if (!contract_config().captures_frames)
+            return nullptr;
+        if (contract_config().automation_requests)
+            return &automation_requests_;
+        return &automation_;
     }
     format::KeyDisposition offer_key(const format::EditorKeyEvent& event) override {
         if (event.key == format::EditorKey::space) {
@@ -209,20 +304,29 @@ class RecordingContractEditor final : public format::Editor {
     }
 
   private:
+    format::EditorRole role_;
+    format::EditorContext& context_;
     format::EditorSize size_{400, 300, 1.0};
     RecordingAutomation automation_;
+    RecordingAutomationRequests automation_requests_;
 };
 
 class RecordingContractFactory final : public format::EditorFactory {
   public:
     bool supports(format::EditorRole role) const override {
+        if (role == format::EditorRole::settings)
+            return contract_config().factory_supports_settings;
         return role == format::EditorRole::editor && contract_config().factory_supports_editor;
     }
     std::unique_ptr<format::Editor> create(format::Processor&, format::EditorContext& context,
                                            format::EditorRole role) override {
-        if (role != format::EditorRole::editor || !contract_config().factory_builds_editor)
+        if (!supports(role) || !contract_config().factory_builds_editor)
             return nullptr;
-        return std::make_unique<RecordingContractEditor>(context);
+        if (role == format::EditorRole::settings)
+            ++contract_log().settings_created;
+        if (contract_config().on_create)
+            contract_config().on_create(role);
+        return std::make_unique<RecordingContractEditor>(context, role);
     }
 };
 

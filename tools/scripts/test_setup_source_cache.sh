@@ -262,36 +262,50 @@ echo "== git_worktree_is_complete: submodules pending update are not incompleten
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
-echo "== reuse_shared_git_source: a re-pin re-points a stale symlink"
+echo "== reuse_shared_git_source: links survive invalid caches and failed replacement"
 (
     load_setup_lib
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-    PLATFORM=macOS   # the symlink branch; Windows clones instead
+    PLATFORM=macOS
 
-    # Two shared caches, as a re-pin leaves them: the directory name embeds the
-    # ref, so the OLD one survives next to the new one.
-    for ref in v1 v2; do
-        mkdir -p "$tmp/cache/dep-$ref/marker"
-        git init -q "$tmp/cache/dep-$ref"
-        git -C "$tmp/cache/dep-$ref" config user.email t@t.t
-        git -C "$tmp/cache/dep-$ref" config user.name t
-        git -C "$tmp/cache/dep-$ref" add marker 2>/dev/null || true
-        printf '%s\n' "$ref" > "$tmp/cache/dep-$ref/marker/f"
-        git -C "$tmp/cache/dep-$ref" add -A
-        git -C "$tmp/cache/dep-$ref" commit -qm "$ref"
-    done
-
-    mkdir -p "$tmp/repo/external"
-    ln -s "$tmp/cache/dep-v1" "$tmp/repo/external/dep"   # what the v1 setup left
+    original="$tmp/cache/dep-v1"
+    replacement="$tmp/second cache/dep-v1"
+    sdk_link="$tmp/repo/external/dep"
+    mkdir -p "$original/.git" "$replacement/.git" "$tmp/missing-.git" "$tmp/missing-marker/.git"
+    touch "$original/marker" "$replacement/marker" "$tmp/missing-.git/marker"
 
     rc=0
-    reuse_shared_git_source "Dep" "$tmp/cache/dep-v2" "$tmp/repo/external/dep" "marker" >/dev/null 2>&1 || rc=$?
+    reuse_shared_git_source "Dep" "$original" "$sdk_link" marker >/dev/null || rc=$?
+    check "$rc" "0" "a valid shared cache can be linked"
+    check "$(readlink "$sdk_link")" "$original" "the new SDK link points at the cache"
 
-    check "$rc" "0" "re-pinning an existing link succeeds"
-    check "$(readlink "$tmp/repo/external/dep")" "$tmp/cache/dep-v2" \
-        "the link now points at the NEW pin's cache"
-    check "$(cat "$tmp/repo/external/dep/marker/f" 2>/dev/null)" "v2" \
-        "the tree reachable through it is the new version"
+    for missing in .git marker; do
+        invalid="$tmp/missing-$missing"
+        rc=0
+        out="$(reuse_shared_git_source "Dep" "$invalid" "$sdk_link" marker 2>&1)" || rc=$?
+        check "$rc" "1" "a cache missing $missing is rejected"
+        check "$(printf '%s' "$out" | grep -Fc "$invalid is missing $missing")" "1" \
+            "the warning identifies the cache and its missing $missing"
+        check "$(readlink "$sdk_link")" "$original" "the original link survives a cache missing $missing"
+        [ "$(readlink "$sdk_link")" = "$original" ] || ln -sfn "$original" "$sdk_link"
+    done
+
+    # Refuse replacement at the rename boundary, where the old link must still exist.
+    allow_rename=no
+    mv() {
+        [ "$(readlink "$sdk_link")" = "$original" ] &&
+            [ "$allow_rename" = yes ] &&
+            command mv "$@"
+    }
+    rc=0
+    reuse_shared_git_source "Dep" "$replacement" "$sdk_link" marker >/dev/null 2>&1 || rc=$?
+    check "$rc" "1" "a refused rename fails setup"
+    check "$(readlink "$sdk_link")" "$original" "a refused rename preserves the original link"
+    allow_rename=yes
+    rc=0
+    reuse_shared_git_source "Dep" "$replacement" "$sdk_link" marker >/dev/null || rc=$?
+    check "$rc" "0" "relinking to a different shared root succeeds"
+    check "$(readlink "$sdk_link")" "$replacement" "the link points at the replacement cache"
 
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
@@ -813,6 +827,75 @@ EOF
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
+echo "== a patched shared source updates FetchContent's cache path"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/cache/choc-v1" "$tmp/src"
+    cat > "$tmp/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(mutable_cache_path NONE)
+set(PULP_SHARED_FETCHCONTENT_SOURCE_DIR "$tmp/cache")
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+include("$REPO_ROOT/tools/cmake/PulpFetchContent.cmake")
+pulp_register_fetchcontent_source(choc REF v1)
+pulp_materialize_mutable_fetchcontent_source(choc PATCH_KEY fixture)
+get_property(cache_source CACHE FETCHCONTENT_SOURCE_DIR_CHOC PROPERTY VALUE)
+file(WRITE "\${CMAKE_BINARY_DIR}/cache-source.txt" "\${cache_source}")
+EOF
+    cmake -S "$tmp/src" -B "$tmp/build" >/dev/null 2>&1
+    check "$(cat "$tmp/build/cache-source.txt" 2>/dev/null)" "$tmp/build/_deps/pulp-mutable-choc-src" \
+        "FetchContent cache consumers use the patched build-local source"
+
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== a warm configure keeps shared CHOC origin and honors a hand-written override"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/cache/choc-v1" "$tmp/src" "$tmp/operator"
+    printf 'v1\n' > "$tmp/cache/choc-v1/value.txt"
+    printf 'operator\n' > "$tmp/operator/value.txt"
+    cat > "$tmp/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(shared_reconfigure NONE)
+set(PULP_SHARED_FETCHCONTENT_SOURCE_DIR "$tmp/cache")
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+include("$REPO_ROOT/tools/cmake/PulpFetchContent.cmake")
+pulp_register_fetchcontent_source(choc REF v1)
+file(WRITE "\${CMAKE_BINARY_DIR}/registered.txt" "\${FETCHCONTENT_SOURCE_DIR_CHOC}")
+pulp_materialize_mutable_fetchcontent_source(choc PATCH_KEY "\${TEST_KEY}")
+file(WRITE "\${CMAKE_BINARY_DIR}/selected.txt" "\${FETCHCONTENT_SOURCE_DIR_CHOC}")
+EOF
+
+    cmake -S "$tmp/src" -B "$tmp/build" -DTEST_KEY=one >/dev/null 2>&1
+    check "$(cat "$tmp/build/registered.txt")" "$tmp/cache/choc-v1" \
+        "the first configure registers the shared checkout"
+    check "$(cat "$tmp/build/selected.txt")" "$tmp/build/_deps/pulp-mutable-choc-src" \
+        "the first configure exposes the mutable consumer copy"
+    check "$(cat "$tmp/build/_deps/pulp-mutable-choc-src/value.txt")" "v1" \
+        "the first mutable copy is stamped from the shared checkout"
+
+    printf 'v2\n' > "$tmp/cache/choc-v1/value.txt"
+    cmake -S "$tmp/src" -B "$tmp/build" -DTEST_KEY=two >/dev/null 2>&1
+    check "$(cat "$tmp/build/registered.txt")" "$tmp/cache/choc-v1" \
+        "the second configure still registers the shared checkout"
+    check "$(cat "$tmp/build/selected.txt")" "$tmp/build/_deps/pulp-mutable-choc-src" \
+        "the second configure keeps the mutable consumer copy"
+    check "$(cat "$tmp/build/_deps/pulp-mutable-choc-src/value.txt")" "v2" \
+        "the second configure re-stamps the intact mutable copy"
+
+    cmake -S "$tmp/src" -B "$tmp/build" -DTEST_KEY=three \
+        -DFETCHCONTENT_SOURCE_DIR_CHOC="$tmp/operator" >/dev/null 2>&1
+    check "$(cat "$tmp/build/registered.txt")" "$tmp/operator" \
+        "a hand-written source path remains an operator override"
+    check "$(cat "$tmp/build/selected.txt")" "$tmp/operator" \
+        "the operator override is the consumer path"
+    check "$(cat "$tmp/operator/value.txt")" "operator" \
+        "the operator override is not replaced or patched"
+
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
 echo "== a warm build follows shared cache pin changes without exposing the cache"
 (
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -826,6 +909,7 @@ set(PULP_SHARED_FETCHCONTENT_SOURCE_DIR "$tmp/cache")
 set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
 include("$REPO_ROOT/tools/cmake/PulpFetchContent.cmake")
 pulp_register_fetchcontent_source(choc REF "\${TEST_REF}")
+file(WRITE "\${CMAKE_BINARY_DIR}/registered.txt" "\${FETCHCONTENT_SOURCE_DIR_CHOC}")
 pulp_materialize_mutable_fetchcontent_source(choc PATCH_KEY "\${TEST_REF}")
 file(WRITE "\${CMAKE_BINARY_DIR}/selected.txt" "\${FETCHCONTENT_SOURCE_DIR_CHOC}")
 EOF
@@ -836,8 +920,8 @@ EOF
         "a pin bump keeps the patched dependency build-local"
     check "$(cat "$selected/value.txt")" "v2" \
         "the build-local copy refreshes from the newly pinned cache"
-    check "$(grep '^FETCHCONTENT_SOURCE_DIR_CHOC:PATH=' "$tmp/build/CMakeCache.txt" | cut -d= -f2-)" \
-        "$tmp/cache/choc-v2" "the automatic cache selection advances to the new pin"
+    check "$(cat "$tmp/build/registered.txt")" "$tmp/cache/choc-v2" \
+        "the automatic shared selection advances to the new pin"
 
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))

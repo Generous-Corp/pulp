@@ -165,7 +165,7 @@ class CoreVellumDirectionTests(unittest.TestCase):
         self.assertEqual(self.repo_include_allowed, {})
         self.assertTrue(self.repo_cmake_allowed)
         self.assertEqual({reason for _count, reason in self.repo_cmake_allowed.values()},
-                         {direction._GPU_RUNTIME})
+                         {direction._GPU_RUNTIME, direction._VELLUM_BRIDGE})
         include_boundary.ALLOWED["core-vellum"].update(self.repo_include_allowed)
         direction.ALLOWED_CMAKE.update(self.repo_cmake_allowed)
         self.assertEqual(self._run(REPO), 0)
@@ -215,7 +215,7 @@ class CoreVellumDirectionTests(unittest.TestCase):
     def test_cmake_outside_core_is_scanned(self):
         for rel, text in (("CMakeLists.txt", "target_link_libraries(pulp PRIVATE Vellum::Gpu)\n"),
                           ("tools/cmake/PulpX.cmake", "find_package(VellumUi CONFIG)\n"),
-                          ("tools/cmake/PulpConfig.cmake.in", "find_dependency(Vellum)\n")):
+                          ("tools/cmake/PulpConfig.cmake.in", "find_package(Vellum CONFIG QUIET)\n")):
             with self.subTest(file=rel):
                 self._write(rel, text)
                 self.assertEqual(self._run(), 1)

@@ -16,6 +16,7 @@
 
 #include <pulp/format/au_v2_common.hpp>
 #include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/detail/au_resize_trace.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/alive_token.hpp>
 #include <pulp/state/store.hpp>
@@ -24,8 +25,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <thread>
 
 namespace pulp::format::au {
@@ -71,6 +76,11 @@ class ContractProcessor final : public pulp::format::Processor {
     pulp::format::EditorFactory* editor_factory() override {
         return has_factory_ ? &factory_ : nullptr;
     }
+    std::optional<std::uint32_t> editor_background() const override {
+        return background;
+    }
+
+    std::optional<std::uint32_t> background;
 
   private:
     bool has_factory_;
@@ -160,10 +170,11 @@ NSWindow* make_window() {
     return window;
 }
 
-NSEvent* key_event(NSEventType type, unsigned short code, NSString* chars) {
+NSEvent* key_event(NSEventType type, unsigned short code, NSString* chars,
+                   NSEventModifierFlags modifiers = 0) {
     return [NSEvent keyEventWithType:type
                             location:NSZeroPoint
-                       modifierFlags:0
+                       modifierFlags:modifiers
                            timestamp:0
                         windowNumber:0
                              context:nil
@@ -215,6 +226,9 @@ TEST_CASE("AU v2 opens, sizes and closes a contract editor, twice",
         auto* session = pulp::format::au::contract_view_session((__bridge void*)view);
         REQUIRE(session != nullptr);
         REQUIRE(session->editor() != nullptr);
+        // Its keys arrive after AppKit's key-equivalent pass, and it says so.
+        REQUIRE(contract_log().context->query_extension(
+                    pulp::format::editor_keys_after_native_pass_extension_id) != nullptr);
         NSView* other = [[NSView alloc] initWithFrame:NSZeroRect];
         REQUIRE(pulp::format::au::contract_view_session((__bridge void*)other) == nullptr);
         [other release];
@@ -508,6 +522,50 @@ TEST_CASE("disposing the AU instance off the main thread never waits for a block
         [view release];
     }
     AudioComponentInstanceDispose(au);
+}
+
+TEST_CASE("an AU v2 contract container shows the plug-in's declared editor colour",
+          "[auv2][editor-host][au-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ScopedManualSnapTimer settle;
+
+    SECTION("a declared colour backs the container before the first frame") {
+        FakeInstance instance(true);
+        instance.processor->background = 0x05070A;
+        g_instance = &instance;
+        AudioUnit au = fake_audio_unit();
+        @autoreleasepool {
+            NSView* view = [open_view(au) retain];
+            REQUIRE(view != nil);
+            REQUIRE(view.layer != nil);
+            NSColor* colour = [NSColor colorWithCGColor:view.layer.backgroundColor];
+            REQUIRE(colour != nil);
+            NSColor* srgb = [colour colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            REQUIRE(srgb != nil);
+            CHECK(static_cast<int>(srgb.redComponent * 255.0 + 0.5) == 0x05);
+            CHECK(static_cast<int>(srgb.greenComponent * 255.0 + 0.5) == 0x07);
+            CHECK(static_cast<int>(srgb.blueComponent * 255.0 + 0.5) == 0x0A);
+            CHECK(srgb.alphaComponent == 1.0);
+            [view release];
+        }
+        AudioComponentInstanceDispose(au);
+        g_instance = nullptr;
+    }
+
+    SECTION("no declared colour leaves the container's backing alone") {
+        FakeInstance instance(true);
+        g_instance = &instance;
+        AudioUnit au = fake_audio_unit();
+        @autoreleasepool {
+            NSView* view = [open_view(au) retain];
+            REQUIRE(view != nil);
+            CHECK((view.layer == nil || view.layer.backgroundColor == nullptr));
+            [view release];
+        }
+        AudioComponentInstanceDispose(au);
+        g_instance = nullptr;
+    }
 }
 
 TEST_CASE("AU v2 serves no contract view without an editor factory or in CI",
@@ -977,3 +1035,458 @@ TEST_CASE(
     AudioComponentInstanceDispose(au);
     g_instance = nullptr;
 }
+
+namespace {
+
+// A fresh directory standing in for the user's home.
+std::string make_trace_home() {
+    NSString* dir =
+        [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    return dir.UTF8String;
+}
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+struct TraceOverrideReset {
+    ~TraceOverrideReset() {
+        pulp::format::detail::set_au_resize_trace_for_testing(std::nullopt);
+    }
+};
+
+} // namespace
+
+TEST_CASE("the AU resize trace is off by default and on with its touch file or variable",
+          "[auv2][editor-host][au-contract][resize-trace]") {
+    using pulp::format::detail::resolve_au_resize_trace;
+    const auto home = make_trace_home();
+
+    auto off = resolve_au_resize_trace(nullptr, home);
+    CHECK_FALSE(off.enabled);
+    CHECK(off.log_path.empty());
+    CHECK_FALSE(resolve_au_resize_trace("0", home).enabled);
+    CHECK_FALSE(resolve_au_resize_trace("", home).enabled);
+
+    auto by_env = resolve_au_resize_trace("1", home);
+    CHECK(by_env.enabled);
+    CHECK(by_env.log_path == home + "/Library/Logs/Pulp/au-resize-trace.log");
+
+    // The touch file alone turns it on: an out-of-process host never passes
+    // the shell's environment to the plug-in.
+    std::ofstream(home + "/Library/Logs/Pulp/au-resize-trace.enabled").put('\n');
+    auto by_file = resolve_au_resize_trace(nullptr, home);
+    CHECK(by_file.enabled);
+    CHECK(by_file.log_path == home + "/Library/Logs/Pulp/au-resize-trace.log");
+}
+
+TEST_CASE("the AU resize trace log appends and rolls over at its cap",
+          "[auv2][editor-host][au-contract][resize-trace]") {
+    const auto path = make_trace_home() + "/trace.log";
+    const std::string line(40, 'x');
+    for (int i = 0; i < 3; ++i)
+        pulp::format::detail::au_resize_trace_append(path, line + "\n", 100);
+    CHECK(read_file(path).size() == 41);
+    CHECK(read_file(path + ".1").size() == 82);
+}
+
+TEST_CASE("an AU v2 contract view traces its returned frame and host frames only when enabled",
+          "[auv2][editor-host][au-contract][resize-trace]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ScopedManualSnapTimer settle;
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    TraceOverrideReset reset;
+    const auto log = make_trace_home() + "/au-resize-trace.log";
+
+    // Off: nothing is written.
+    pulp::format::detail::set_au_resize_trace_for_testing(
+        pulp::format::detail::AuResizeTraceConfig{false, log});
+    @autoreleasepool {
+        NSView* view = open_view(au);
+        REQUIRE(view != nil);
+        [view setFrameSize:NSMakeSize(640, 480)];
+    }
+    CHECK(read_file(log).empty());
+
+    // On: the frame the factory returns, the host's first frame and the
+    // editor's request are each one line.
+    pulp::format::detail::set_au_resize_trace_for_testing(
+        pulp::format::detail::AuResizeTraceConfig{true, log});
+    @autoreleasepool {
+        NSView* view = open_view(au);
+        REQUIRE(view != nil);
+        [view setFrameSize:NSMakeSize(640, 480)];
+        REQUIRE(contract_log().context->request_resize({720, 540, 1.0}));
+    }
+    const auto text = read_file(log);
+    CHECK(text.find("contract returned view=") != std::string::npos);
+    CHECK(text.find("frame=400x300") != std::string::npos);
+    CHECK(text.find("contract host-frame#1 ") != std::string::npos);
+    CHECK(text.find("host=640x480") != std::string::npos);
+    CHECK(text.find("contract request view=") != std::string::npos);
+    CHECK(text.find("720x540") != std::string::npos);
+    CHECK(text.find("[pulp-auv2-resize]") != std::string::npos);
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+}
+
+// ── An AU v2 host opening a Vellum editor ───────────────────────────────────
+//
+// The same factory, built into a second executable that links Pulp's Vellum
+// bridge: a processor whose editor factory is pulp::vellum's, so the session
+// drives a pulp::vellum::Editor and the Vellum PluginViewHost it owns. The
+// editor attaches into the factory's container at once, so no window is
+// needed. Only these cases run in that executable.
+
+#if defined(PULP_TEST_AU_VELLUM)
+
+#include <pulp/vellum/editor.hpp>
+
+#include <vellum/view/input_events.hpp>
+#include <vellum/view/plugin_view_host.hpp>
+#include <vellum/view/text_editor.hpp>
+#include <vellum/view/view.hpp>
+
+namespace {
+
+/// What the Vellum root saw, reset by each case.
+struct AuRootLog {
+    int opens = 0;
+    int closes = 0;
+    ::vellum::view::View* root = nullptr;
+    ::vellum::view::TextEditor* field = nullptr;
+};
+AuRootLog g_au_root;
+
+/// An aspect-locked root with one text field.
+class AuRootView final : public ::vellum::view::View {
+  public:
+    explicit AuRootView(pulp::vellum::EditorEnv&) {
+        auto field = std::make_unique<::vellum::view::TextEditor>();
+        g_au_root.field = field.get();
+        add_child(std::move(field));
+        g_au_root.root = this;
+    }
+    ~AuRootView() override {
+        g_au_root.root = nullptr;
+        g_au_root.field = nullptr;
+    }
+    pulp::format::ViewSize editor_view_size() const {
+        return {.preferred_width = 400,
+                .preferred_height = 300,
+                .min_width = 200,
+                .min_height = 150,
+                .max_width = 800,
+                .max_height = 600,
+                .aspect_ratio = 4.0 / 3.0};
+    }
+    void editor_opened() {
+        ++g_au_root.opens;
+    }
+    void editor_closing() {
+        ++g_au_root.closes;
+    }
+};
+
+class AuVellumProcessor final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "Vellum AU";
+        d.manufacturer = "Pulp";
+        d.bundle_id = "dev.pulp.test.au-vellum-editor";
+        d.version = "1.0.0";
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore& store) override {
+        pulp::state::ParamInfo info;
+        info.id = kGain;
+        info.name = "Gain";
+        info.range = {0.0f, 1.0f, 0.5f};
+        store.add_parameter(info);
+    }
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+    pulp::format::EditorFactory* editor_factory() override {
+        return pulp::vellum::editor_factory<AuRootView>();
+    }
+};
+
+struct VellumInstance {
+    pulp::state::StateStore store;
+    std::unique_ptr<AuVellumProcessor> processor = std::make_unique<AuVellumProcessor>();
+    pulp::runtime::AliveToken alive;
+    std::unique_ptr<pulp::format::ContractSessionRegistry> sessions =
+        std::make_unique<pulp::format::ContractSessionRegistry>();
+
+    VellumInstance() {
+        processor->set_state_store(&store);
+        processor->define_parameters(store);
+    }
+};
+VellumInstance* g_vellum_instance = nullptr;
+
+OSStatus vellum_get_property(void*, AudioUnitPropertyID id, AudioUnitScope, AudioUnitElement,
+                             void* out, UInt32* io_size) {
+    if (id != pulp::format::au::kPulpEditorContextProperty || !out || !io_size ||
+        *io_size < sizeof(pulp::format::au::PulpEditorContext) || g_vellum_instance == nullptr)
+        return kAudioUnitErr_InvalidProperty;
+    auto* ctx = static_cast<pulp::format::au::PulpEditorContext*>(out);
+    ctx->processor = g_vellum_instance->processor.get();
+    ctx->store = &g_vellum_instance->store;
+    ctx->owner_alive = g_vellum_instance->alive.capture();
+    ctx->contract_sessions = g_vellum_instance->sessions.get();
+    *io_size = sizeof(*ctx);
+    return noErr;
+}
+AudioComponentMethod vellum_lookup(SInt16 selector) {
+    if (selector == kAudioUnitGetPropertySelect)
+        return reinterpret_cast<AudioComponentMethod>(&vellum_get_property);
+    return nullptr;
+}
+AudioComponentPlugInInterface* vellum_factory(const AudioComponentDescription*) {
+    auto* au = new FakeAU;
+    au->iface.Open = fake_open;
+    au->iface.Close = fake_close;
+    au->iface.Lookup = vellum_lookup;
+    return &au->iface;
+}
+AudioUnit vellum_audio_unit() {
+    static AudioComponent comp = [] {
+        AudioComponentDescription desc{kAudioUnitType_Effect, 'VlVw', 'PlTs', 0, 0};
+        return AudioComponentRegister(&desc, CFSTR("Pulp: Vellum view test"), 1, vellum_factory);
+    }();
+    AudioUnit au = nullptr;
+    REQUIRE(comp != nullptr);
+    REQUIRE(AudioComponentInstanceNew(comp, &au) == noErr);
+    return au;
+}
+
+// Clears any host factory a case registers, even when an assertion stops it.
+struct AuFactoryReset {
+    ~AuFactoryReset() {
+        ::vellum::view::PluginViewHost::clear_factory();
+    }
+};
+
+// Both focus slots are process-global; leave them clear between cases.
+struct AuFocusReset {
+    AuFocusReset() {
+        ::vellum::view::View::focused_input_ = nullptr;
+        ::vellum::view::View::active_overlay_ = nullptr;
+    }
+    ~AuFocusReset() {
+        ::vellum::view::View::focused_input_ = nullptr;
+        ::vellum::view::View::active_overlay_ = nullptr;
+    }
+};
+
+// A host whose native view never accepts a parent.
+class AuRefusingHost final : public ::vellum::view::PluginViewHost {
+  public:
+    explicit AuRefusingHost(Size size) : size_(size) {}
+    ::vellum::view::NativeViewHandle native_handle() override {
+        return this;
+    }
+    void attach_to_parent(::vellum::view::NativeViewHandle) override {}
+    bool is_attached() const noexcept override {
+        return false;
+    }
+    void detach() override {}
+    void repaint() override {}
+    void set_size(uint32_t width, uint32_t height) override {
+        size_ = {width, height};
+    }
+    Size get_size() const override {
+        return size_;
+    }
+
+  private:
+    Size size_;
+};
+
+} // namespace
+
+TEST_CASE("AU v2 opens, sizes and closes a Vellum editor", "[auv2][vellum][editor-host]") {
+    EditorEnvironment env;
+    AuFocusReset focus;
+    g_au_root = {};
+    VellumInstance instance;
+    g_vellum_instance = &instance;
+    AudioUnit au = vellum_audio_unit();
+
+    @autoreleasepool {
+        NSView* view = [open_view(au) retain];
+        REQUIRE(view != nil);
+        // The editor is attached into the container the factory returns, at
+        // the root's declared size.
+        CHECK(g_au_root.opens == 1);
+        REQUIRE(g_au_root.root != nullptr);
+        auto* host = g_au_root.root->plugin_view_host();
+        REQUIRE(host != nullptr);
+        CHECK(host->is_attached());
+        CHECK(view.frame.size.width == 400);
+        CHECK(view.frame.size.height == 300);
+        auto* session = pulp::format::au::contract_view_session((__bridge void*)view);
+        REQUIRE(session != nullptr);
+        REQUIRE(session->editor() != nullptr);
+
+        // The host resizes the container; the Vellum host follows.
+        [view setFrameSize:NSMakeSize(640, 480)];
+        CHECK(session->editor()->size().width == 640);
+        CHECK(session->editor()->size().height == 480);
+        CHECK(host->get_size().width == 640);
+        CHECK(host->get_size().height == 480);
+        // A backing-scale change reaches the editor at the same logical size.
+        REQUIRE(session->set_scale(2.0));
+        CHECK(session->editor()->size().scale == 2.0);
+        CHECK(host->get_size().width == 640);
+
+        [view release];
+    }
+    CHECK(g_au_root.closes == 1);
+    CHECK(instance.sessions->size() == 0);
+    AudioComponentInstanceDispose(au);
+    g_vellum_instance = nullptr;
+}
+
+TEST_CASE("AU v2 hands Space from its container to a focused Vellum text field",
+          "[auv2][vellum][editor-host][keys]") {
+    EditorEnvironment env;
+    AuFocusReset focus;
+    g_au_root = {};
+    VellumInstance instance;
+    g_vellum_instance = &instance;
+    AudioUnit au = vellum_audio_unit();
+
+    @autoreleasepool {
+        NSView* view = [open_view(au) retain];
+        REQUIRE(view != nil);
+        REQUIRE(g_au_root.field != nullptr);
+        // Nothing focused: the container forwards Space to the host.
+        [view keyDown:key_event(NSEventTypeKeyDown, 49, @" ")];
+        CHECK(g_au_root.field->get_text().empty());
+        g_au_root.field->claim_input_focus();
+        [view keyDown:key_event(NSEventTypeKeyDown, 49, @" ")];
+        CHECK(g_au_root.field->get_text() == " ");
+        // Any other key reaching the container stays with the host.
+        [view keyDown:key_event(NSEventTypeKeyDown, 0, @"a")];
+        CHECK(g_au_root.field->get_text() == " ");
+        [view release];
+    }
+    AudioComponentInstanceDispose(au);
+    g_vellum_instance = nullptr;
+}
+
+// A plug-in editor shares the keyboard with its DAW: a bare key
+// continues to the host and never reaches the root's global hook, while a
+// Command chord reaches the hook exactly once per press.
+TEST_CASE("AU v2 leaves bare keys to the host and offers a Command chord to the global hook once",
+          "[auv2][vellum][editor-host][keys][global-hook]") {
+    EditorEnvironment env;
+    AuFocusReset focus;
+    g_au_root = {};
+    VellumInstance instance;
+    g_vellum_instance = &instance;
+    AudioUnit au = vellum_audio_unit();
+    // Never ordered in: it only gives AppKit a first responder.
+    NSWindow* window = make_window();
+
+    @autoreleasepool {
+        NSView* view = [open_view(au) retain];
+        REQUIRE(view != nil);
+        REQUIRE(g_au_root.root != nullptr);
+        auto* host = g_au_root.root->plugin_view_host();
+        REQUIRE(host != nullptr);
+        NSView* editor_view = (__bridge NSView*)host->native_handle();
+        REQUIRE(editor_view.superview == view);
+        [window.contentView addSubview:view];
+
+        int hook_offers = 0;
+        g_au_root.root->on_global_key = [&hook_offers](const ::vellum::view::KeyEvent&) {
+            ++hook_offers;
+            return false;
+        };
+        NSEvent* space = key_event(NSEventTypeKeyDown, 49, @" ");
+        NSEvent* chord = key_event(NSEventTypeKeyDown, 40, @"k", NSEventModifierFlagCommand);
+
+        // With no text field focused the editor does not take the keyboard.
+        CHECK_FALSE([editor_view acceptsFirstResponder]);
+        // The window dispatches each press the way AppKit does: the
+        // key-equivalent pass over the view tree, then keyDown: to the first
+        // responder, the container the DAW gave the keyboard to.
+        REQUIRE([window makeFirstResponder:view]);
+        SECTION("a bare key is not offered to the hook") {
+            [window sendEvent:space];
+            CHECK(hook_offers == 0);
+        }
+        SECTION("a Command chord is offered once") {
+            [window sendEvent:chord];
+            CHECK(hook_offers == 1);
+        }
+
+        g_au_root.root->on_global_key = nullptr;
+        [view removeFromSuperview];
+        [view release];
+    }
+    [window close];
+    [window release];
+    AudioComponentInstanceDispose(au);
+    g_vellum_instance = nullptr;
+}
+
+TEST_CASE("AU v2 returns no view when the Vellum host cannot be created",
+          "[auv2][vellum][editor-host][negative]") {
+    EditorEnvironment env;
+    AuFactoryReset reset;
+    ::vellum::view::PluginViewHost::set_factory(
+        [](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&)
+            -> std::unique_ptr<::vellum::view::PluginViewHost> { return nullptr; });
+    g_au_root = {};
+    VellumInstance instance;
+    g_vellum_instance = &instance;
+    AudioUnit au = vellum_audio_unit();
+    @autoreleasepool {
+        CHECK(open_view(au) == nil);
+    }
+    CHECK(g_au_root.opens == 0);
+    CHECK(g_au_root.closes == 0);
+    AudioComponentInstanceDispose(au);
+    g_vellum_instance = nullptr;
+}
+
+TEST_CASE("AU v2 returns no view when the Vellum view refuses its container",
+          "[auv2][vellum][editor-host][negative]") {
+    EditorEnvironment env;
+    AuFactoryReset reset;
+    ::vellum::view::PluginViewHost::set_factory(
+        [](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
+            return std::unique_ptr<::vellum::view::PluginViewHost>(
+                std::make_unique<AuRefusingHost>(options.size));
+        });
+    g_au_root = {};
+    VellumInstance instance;
+    g_vellum_instance = &instance;
+    AudioUnit au = vellum_audio_unit();
+    @autoreleasepool {
+        CHECK(open_view(au) == nil);
+    }
+    CHECK(g_au_root.opens == 0);
+    CHECK(g_au_root.closes == 0);
+    AudioComponentInstanceDispose(au);
+    g_vellum_instance = nullptr;
+}
+
+#endif // PULP_TEST_AU_VELLUM

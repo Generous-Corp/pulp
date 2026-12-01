@@ -72,6 +72,7 @@ struct GpuAudioNodeDescriptor {
 // After MissPolicy: the status header forward-declares it, and the class below
 // needs GpuAudioStatus complete for status_snapshot().
 #include <pulp/gpu_audio/gpu_audio_status.hpp>
+#include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 
 namespace pulp::gpu_audio {
 
@@ -164,6 +165,15 @@ public:
     /// worker path, which is the default.
     virtual bool bind_realtime_path(detail::RealtimeGpuNodeBinding& /*binding*/) noexcept {
         return false;
+    }
+
+    /// Host thread. Why the last prepare() acquired no GPU provider, or None
+    /// when it did. The transport copies it into its capability report at
+    /// prepare(). The default (None) suits a node with no GPU provider to
+    /// explain; a node that falls back to the CPU when acquisition fails
+    /// overrides it.
+    virtual GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept {
+        return GpuAudioUnavailableReason::None;
     }
 };
 

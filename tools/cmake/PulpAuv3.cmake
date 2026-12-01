@@ -57,6 +57,11 @@ function(_pulp_add_auv3 target name bundle_id version manufacturer category plug
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/au_v3_entry.cpp")
         set(auv3_entry "${CMAKE_CURRENT_SOURCE_DIR}/au_v3_entry.cpp")
     endif()
+    # A caller whose entry lives elsewhere sets PULP_AUV3_ENTRY_SOURCE to its
+    # absolute path before pulp_add_plugin().
+    if(PULP_AUV3_ENTRY_SOURCE)
+        set(auv3_entry "${PULP_AUV3_ENTRY_SOURCE}")
+    endif()
 
     if(PULP_IOS)
         _pulp_add_auv3_ios(${target}
@@ -95,10 +100,32 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
         ${auv3_entry}
     )
 
+    # In an SDK whose UI is Vellum the controller is built without its
+    # create_view() editor (PULP_FORMAT_LEGACY_VIEW=0), so it needs no view.
+    # A plug-in whose editor comes from a UI package (or that has none) needs
+    # none either, as for VST3, CLAP and AU v2: the controller opens the
+    # package's editor through the editor-host contract and is built without
+    # the create_view() path (PULP_AUV3_VIEW_EDITOR=0). This module can be
+    # loaded on its own, without PulpUtils.cmake, so the provider is read only
+    # when that helper is defined; Pulp's own view is the answer otherwise.
+    set(_pulp_auv3_ui_provider "")
+    if(COMMAND _pulp_ui_provider)
+        _pulp_ui_provider(_pulp_auv3_ui_provider)
+    endif()
+    set(_pulp_auv3_view_free FALSE)
+    if(_pulp_auv3_ui_provider STREQUAL "vellum")
+        set(_pulp_auv3_view_free TRUE)
+        set(_pulp_auv3_format_link ${_PULP_FORMAT_CORE_TARGET})
+    elseif(PULP_${target}_NO_EDITOR AND _PULP_FORMAT_CORE_TARGET)
+        set(_pulp_auv3_view_free TRUE)
+        set(_pulp_auv3_format_link ${_PULP_FORMAT_CORE_TARGET})
+        target_compile_definitions(${fw_target} PRIVATE PULP_AUV3_VIEW_EDITOR=0)
+    else()
+        set(_pulp_auv3_format_link ${_PULP_FORMAT_TARGET} ${PULP_${target}_VIEW_TARGET})
+    endif()
     target_link_libraries(${fw_target} PRIVATE
         ${target}_Core
-        ${_PULP_FORMAT_TARGET}
-        ${PULP_${target}_VIEW_TARGET}
+        ${_pulp_auv3_format_link}
         "-framework AudioToolbox"
         "-framework AVFoundation"
         "-framework CoreAudioKit"
@@ -114,7 +141,9 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
     # framework is the binary that links Pulp::view and registers those classes,
     # so the suffix applies here. The helper is a no-op on iOS, so the
     # extension-isolated iOS AU v3 shape stays untouched.
-    _pulp_apply_view_mac_objc_suffix(${fw_target})
+    if(NOT _pulp_auv3_view_free)
+        _pulp_apply_view_mac_objc_suffix(${fw_target})
+    endif()
 
     _pulp_apply_macho_exports(${fw_target} "${fw_target}"
         "_OBJC_CLASS_$_PulpAUMacViewController"
@@ -152,7 +181,30 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
     # installed-SDK builds, and the old `if(COMMAND ...)` guard is what let
     # a missing definition silently skip staging entirely.
     pulp_stage_runtime_dependencies(${fw_target})
+    _pulp_stage_ui_package_runtime(${target} ${fw_target})
+    # The framework holds the editor, so it embeds the UI_SCRIPT (and its
+    # theme and sibling assets) the editor reads; the appex stub carries none.
+    if(COMMAND _pulp_apply_ui_script_definition)
+        _pulp_apply_ui_script_definition(${fw_target} "${PULP_${target}_UI_SCRIPT}")
+    endif()
     pulp_assert_runtime_dependencies_staged(${fw_target})
+
+    # Sign package dylibs before the framework is signed by the outer bundle
+    # step. Nested code must be signed from the inside out.
+    set(_ui_package "${PULP_${target}_UI_PACKAGE}")
+    if(_ui_package AND TARGET "${_ui_package}")
+        get_target_property(_ui_runtime_libraries "${_ui_package}" PULP_EDITOR_RUNTIME_LIBRARIES)
+        if(_ui_runtime_libraries)
+            find_program(_pulp_codesign codesign REQUIRED)
+            foreach(_ui_runtime_library IN LISTS _ui_runtime_libraries)
+                add_custom_command(TARGET ${fw_target} POST_BUILD
+                    COMMAND "${_pulp_codesign}" --force --sign -
+                        "$<TARGET_FILE_DIR:${fw_target}>/$<TARGET_FILE_NAME:${_ui_runtime_library}>"
+                    COMMENT "Signing $<TARGET_FILE_NAME:${_ui_runtime_library}> inside ${fw_target}"
+                    VERBATIM)
+            endforeach()
+        endif()
+    endif()
     _pulp_attach_plugin_runtime_manifest(${target} ${fw_target})
     _pulp_attach_control_shipping(${target} ${fw_target} AUv3Framework)
 endfunction()
@@ -225,6 +277,8 @@ function(_pulp_add_auv3_macos_appex target name bundle_id version manufacturer m
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "@executable_path/../../../../Frameworks"
     )
+    # UI package libraries are staged inside the framework. The stub does not
+    # link the UI package, so it needs no rpath to them.
     target_link_options(${appex_target} PRIVATE
         "-e" "_NSExtensionMain"
         "-fapplication-extension"
@@ -362,7 +416,7 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         ${PULP_${target}_CORE_OBJECTS}
         ${_PULP_FORMAT_SOURCE_DIR}/au_adapter.mm
         ${_PULP_FORMAT_SOURCE_DIR}/au_entry.mm
-        ${_PULP_FORMAT_SOURCE_DIR}/au_view_controller_ios.mm
+        ${_PULP_IOS_VIEW_CONTROLLER_SOURCE}
         ${_PULP_FORMAT_SOURCE_DIR}/au_v3_contract_view.mm
         ${auv3_entry}
     )
@@ -383,6 +437,10 @@ function(_pulp_add_auv3_ios target name bundle_id version manufacturer manufactu
         "-fapplication-extension"
     )
     target_include_directories(${target}_AUv3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    # The iOS view controller imports au_audio_unit.h and au_v3_contract_view.h
+    # from the format sources; in a source tree the controller lives elsewhere.
+    set_property(SOURCE "${_PULP_IOS_VIEW_CONTROLLER_SOURCE}" APPEND PROPERTY
+        INCLUDE_DIRECTORIES "${_PULP_FORMAT_SOURCE_DIR}")
     _pulp_apply_macho_exports(${target}_AUv3 "${target}_AUv3"
         "_OBJC_CLASS_$_PulpAUViewController"
         "_OBJC_METACLASS_$_PulpAUViewController"
@@ -585,7 +643,7 @@ endfunction()
 function(pulp_add_ios_auv3)
     cmake_parse_arguments(AUV3
         "ACCEPTS_MIDI"
-        "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION"
+        "NAME;BUNDLE_ID;MANUFACTURER;MANUFACTURER_CODE;SUBTYPE_CODE;AU_TYPE;VERSION;UI"
         "SOURCES"
         ${ARGN}
     )
@@ -624,6 +682,26 @@ function(pulp_add_ios_auv3)
     endif()
 
     set(target "${AUV3_NAME}")
+
+    # UI <package>: the extension's editor comes from a UI package through the
+    # editor-host contract (PulpEditorPackage.cmake), the way pulp_add_plugin's
+    # UI keyword supplies it to the macOS formats. Checked before any target is
+    # created so a refusal leaves nothing half-built, and so an extension is
+    # never silently built editorless when a UI was asked for.
+    set(PULP_${target}_UI_PACKAGE "" CACHE INTERNAL "")
+    if(AUV3_UI AND NOT AUV3_UI STREQUAL "none")
+        _pulp_resolve_ui_package("pulp_add_ios_auv3(${AUV3_NAME})" "${AUV3_UI}"
+            _auv3_ui_function _auv3_ui_header)
+        get_target_property(_auv3_ui_runtime "${AUV3_UI}" PULP_EDITOR_RUNTIME_LIBRARIES)
+        if(_auv3_ui_runtime)
+            message(FATAL_ERROR
+                "pulp_add_ios_auv3(${AUV3_NAME}): UI package '${AUV3_UI}' needs shared "
+                "runtime libraries (${_auv3_ui_runtime}). An iOS app extension cannot load "
+                "loose shared libraries; the package must be built from static libraries "
+                "for iOS.")
+        endif()
+        set(PULP_${target}_UI_PACKAGE "${AUV3_UI}" CACHE INTERNAL "")
+    endif()
 
     # The iOS-only helper bypasses pulp_add_plugin(), so establish the same
     # production shipping declaration before _pulp_add_auv3() attaches its
@@ -668,6 +746,14 @@ function(pulp_add_ios_auv3)
 
     if(TARGET ${target}_AUv3)
         target_link_libraries(${target}_AUv3 PRIVATE ${target}_Core)
+    endif()
+    if(PULP_${target}_UI_PACKAGE)
+        if(NOT TARGET ${target}_AUv3)
+            message(FATAL_ERROR
+                "pulp_add_ios_auv3(${AUV3_NAME}): UI ${AUV3_UI} was given but no AUv3 "
+                "extension target was created for it")
+        endif()
+        _pulp_attach_ui_package(${target} "${PULP_${target}_UI_PACKAGE}")
     endif()
     set(PULP_${target}_SOURCE_GIT_SHA "" CACHE INTERNAL "")
     set(PULP_${target}_SOURCE_GIT_DIRTY "" CACHE INTERNAL "")

@@ -401,6 +401,12 @@ the same `motion::Coordinator` as the JS-bridge and design-import
 paths, so fixtures, scrubber, cost attribution, reduced-motion gating,
 and provenance envelopes all work identically.
 
+The facade's C++ side is Vellum's motion bridge
+(`integrations/pulp-vellum/src/swift_motion_bridge.cpp`, over
+`vellum::view::motion`), not Pulp's `core/view`. The
+`swift-bridge-split-guard` test fails if `PulpBridge.cpp` or the motion
+shims reach back into `pulp/view` headers.
+
 ### Quick attach (SwiftUI)
 
 ```swift
@@ -460,7 +466,7 @@ final class CardUIView: UIView {
 ### Host wiring (once at app launch)
 
 `PulpSwift` is a pure-Swift package; the C bridge lives in
-`apple/Sources/PulpSwift/PulpBridge.cpp` (excluded from SwiftPM and
+`integrations/pulp-vellum/src/swift_motion_bridge.cpp` (excluded from SwiftPM and
 linked by the AUv3 / standalone host). At launch the host installs a
 `PulpMotionBackend` that forwards into the C ABI:
 
@@ -479,9 +485,12 @@ PulpMotionRuntime.installBackend(backend)
 
 In unit tests, install a recording backend instead — `swift test
 --package-path apple` runs the facade with no C++ host linked.
-For the C bridge itself, `pulp-test-motion-swift-bridge` covers the
-`pulp_motion_*` ABI plus invalid state-buffer guards; run it whenever
-`apple/Sources/PulpSwift/PulpBridge.cpp` changes.
+Enable `PULP_ENABLE_PULP_VELLUM` with a Vellum SDK that exports
+`Vellum::MirrorView_core` and link the native host to `pulp::vellum`
+(`Pulp::vellum` for an installed Pulp SDK). Use the Vellum Coordinator
+and its bound FrameClock for Swift tracing. The
+`pulp-test-motion-swift-bridge` target covers the native motion ABI
+and invalid state-buffer guards.
 
 ### Off-by-default contract
 
@@ -494,8 +503,8 @@ cannot spam events in production.
 
 - `apple/Sources/PulpSwift/PulpBridge.h` — C ABI (publish + provenance
   + register / update / detach geometry).
-- `apple/Sources/PulpSwift/PulpBridge.cpp` — bridge to
-  `pulp::view::motion`. Internal mutex-protected registry keeps the
+- `integrations/pulp-vellum/src/swift_motion_bridge.cpp`: bridge to
+  `vellum::view::motion`. A mutex-protected registry keeps the
   `TraceHandle` separate from the lambda-captured atomic rect so
   `Coordinator::reset()` cannot self-deadlock.
 - `apple/Sources/PulpSwift/PulpMotion.swift` — `PulpMotion` facade,
@@ -506,8 +515,8 @@ cannot spam events in production.
   `PulpMotionGeometryProbe`.
 - `apple/Tests/PulpSwiftTests/PulpMotionTests.swift` — Swift facade
   XCTest coverage.
-- `test/test_motion_swift_bridge.cpp` — Catch2 round-trip test for the
-  C ABI shims and Coordinator integration.
+- `integrations/pulp-vellum/tests/test_motion_swift_bridge.cpp`: Catch2
+  round-trip test for the C ABI shims and Coordinator integration.
 
 ## Path H — Android native (Kotlin / Compose / View)
 
@@ -646,7 +655,7 @@ allocation.
 - `core/platform/include/pulp/platform/android/motion_bridge.h` — C
   ABI declarations the JNI shims forward into (also pulled by the
   Catch2 host test).
-- `core/view/platform/android/jni_motion.cpp` — bridge implementation:
+- `integrations/legacy-platform-hosts/android/src/jni_motion.cpp`: bridge implementation:
   C ABI + `Java_com_pulp_motion_PulpMotionNative_*` JNI shims.
   Internal mutex-protected registry keeps the `TraceHandle`
   separate from the lambda-captured atomic rect so
@@ -671,7 +680,7 @@ allocation.
   composable.
 - `android/app/src/test/kotlin/com/pulp/motion/PulpMotionTest.kt` —
   JVM facade unit tests (JUnit4 only, no Mockito, no native lib).
-- `test/test_motion_android_bridge.cpp` — Catch2 round-trip test for
+- `integrations/legacy-platform-hosts/tests/test_motion_android_bridge.cpp`: Catch2 round-trip test for
   the C ABI + the `Coordinator::reset()` deadlock regression.
 
 ## Agent contract
@@ -711,7 +720,7 @@ discovery.
 - `core/view/include/pulp/view/motion_preferences.hpp` — reduced-motion policy + duration_scale
 - `core/view/src/motion_preferences.cpp` — singleton + override + OS readers
 - `core/view/platform/mac/motion_preferences_mac.mm` — NSWorkspace reduced-motion query
-- `core/view/platform/win/motion_preferences_win.cpp` — SPI_GETCLIENTAREAANIMATION query
+- `integrations/legacy-platform-hosts/win/src/motion_preferences_win.cpp`: SPI_GETCLIENTAREAANIMATION query
 - `inspect/include/pulp/inspect/motion_inspector.hpp` — Motion inspector bridge
 - `inspect/src/motion_inspector.cpp` — protocol handler + event broadcaster
 - `inspect/include/pulp/inspect/motion_scrubber.hpp` — timeline scrubber (Phase 7)
@@ -726,11 +735,11 @@ discovery.
 - `tools/motion/visual/requirements.lock` — hash-pinned resolution of `requirements.txt` that CI installs; regenerate it (command in its header) whenever `requirements.txt` changes, or `test_visual_python_deps_step.py` fails
 - `examples/ui-preview/main.cpp` — env-knob wiring for the standalone host
 - `apple/Sources/PulpSwift/PulpBridge.h` — Swift C ABI surface (Path G)
-- `apple/Sources/PulpSwift/PulpBridge.cpp` — Swift bridge shims (Path G)
+- `integrations/pulp-vellum/src/swift_motion_bridge.cpp`: Swift motion bridge shims (Path G)
 - `apple/Sources/PulpSwift/PulpMotion.swift` — Swift facade + Trace DSL (Path G)
 - `apple/Sources/PulpSwift/PulpMotionProbe.swift` — SwiftUI / UIKit probe (Path G)
 - `core/platform/include/pulp/platform/android/motion_bridge.h` — Android C ABI (Path H)
-- `core/view/platform/android/jni_motion.cpp` — Android JNI bridge + C ABI (Path H)
+- `integrations/legacy-platform-hosts/android/src/jni_motion.cpp`: Android JNI bridge + C ABI (Path H)
 - `android/app/src/main/kotlin/com/pulp/motion/PulpMotion.kt` — Kotlin facade (Path H)
 - `android/app/src/main/kotlin/com/pulp/motion/PulpMotionBackend.kt` — closure-bag backend seam (Path H)
 - `android/app/src/main/kotlin/com/pulp/motion/PulpMotionNative.kt` — internal JNI declarations (Path H)
@@ -738,7 +747,7 @@ discovery.
 - `android/app/src/main/kotlin/com/pulp/motion/MotionProbe.kt` — View probe + AutoCloseable handle (Path H)
 - `android/app/src/main/kotlin/com/pulp/motion/MotionCompose.kt` — Compose modifier (Path H)
 - `android/app/src/test/kotlin/com/pulp/motion/PulpMotionTest.kt` — JVM facade unit tests (Path H)
-- `test/test_motion_android_bridge.cpp` — Catch2 round-trip for the C ABI (Path H)
+- `integrations/legacy-platform-hosts/tests/test_motion_android_bridge.cpp`: Catch2 round-trip for the C ABI (Path H)
 - `docs/guides/motion-observability.md` — full guide
 
 ## Provenance
@@ -890,3 +899,9 @@ or set an override for deterministic tests.
   later dereference. If you add another long-lived observer of a caller-owned
   clock, observe it the same way — a raw pointer parked in a singleton is a
   use-after-free waiting for the second test in the binary.
+- `inspect/src/motion_inspector.cpp` and `motion_scrubber.cpp` name the motion
+  types as `view::motion::...` inside `pulp::inspect`, never `pulp::view::motion`.
+  In a tree that serves the UI from Vellum, `pulp/inspect/ui_spelling.hpp` makes
+  `view` mean `vellum::view` there, and the includes sit in an
+  `#if PULP_INSPECT_VELLUM_UI` block; a hard-spelled `pulp::view` would compile
+  in the default build and fail only in that mode.

@@ -1,0 +1,12 @@
+{
+ "name": "vellum-sdk-bundle-selftest",
+ "record": {
+  "entry": "tools/scripts/test_bundle_vellum_sdk.py",
+  "inputs": [
+   "tools/deps/vellum_release.py",
+   "tools/scripts/bundle_vellum_sdk.py",
+   "tools/scripts/test_bundle_vellum_sdk.py"
+  ],
+  "kind": "python"
+ }
+}

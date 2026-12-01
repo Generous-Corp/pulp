@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace pulp::midi {
@@ -30,6 +32,96 @@ struct HumanizeSpec {
     std::int64_t minimum_timing_samples = 0;
     constexpr auto operator<=>(const HumanizeSpec&) const = default;
 };
+
+/// Symmetric jitter constrained to the supplied block. This mode depends on
+/// block boundaries and preserves the signed SplitMix64 sequence used by
+/// legacy patches. Use Humanize for forward timing across blocks.
+struct WithinBlockHumanizeSpec {
+    double timing_samples = 0;
+    float velocity_amount = 0;
+    std::uint64_t seed = 0;
+};
+
+/// Append transformed MIDI 1 short messages, retaining insertion order.
+/// The caller sorts if it needs chronological order and routes sidecars
+/// separately. Use distinct buffers, and reserve and limit output on a
+/// real-time thread. Reset attack_sequence when starting a new stream.
+inline MidiUtilityProcessReport humanize_within_block(const MidiBuffer& input, MidiBuffer& output,
+                                                      WithinBlockHumanizeSpec spec,
+                                                      std::int32_t block_samples,
+                                                      std::uint64_t& attack_sequence) {
+    if (&input == &output || block_samples <= 0 || !std::isfinite(spec.timing_samples) ||
+        spec.timing_samples < 0 || spec.timing_samples > std::numeric_limits<std::int32_t>::max() ||
+        !std::isfinite(spec.velocity_amount) || spec.velocity_amount < 0 ||
+        spec.velocity_amount > 127)
+        return {0, input.size(), 0, false};
+
+    constexpr std::size_t kMaxTimedEvents = 1024;
+    const auto is_attack = [](const MidiEvent& event) {
+        return event.is_note_on() && event.velocity() != 0;
+    };
+    const auto is_release = [](const MidiEvent& event) {
+        return event.is_note_off() || (event.is_note_on() && event.velocity() == 0);
+    };
+    const auto signed_draw = [](std::uint64_t hash) {
+        return static_cast<float>(hash >> 40) * (1.0f / 8388608.0f) - 1.0f;
+    };
+
+    // A reverse pass bounds the work at full capacity. Larger offline inputs
+    // keep their timing and still receive the same attack velocity draws.
+    std::array<std::int32_t, kMaxTimedEvents> release_after_attack;
+    const bool move_timing = input.size() <= release_after_attack.size();
+    if (move_timing) {
+        std::array<std::int32_t, 16 * 128> next_release;
+        next_release.fill(-1);
+        for (auto index = input.size(); index-- > 0;) {
+            const auto& event = input[index];
+            if (!is_release(event) && !is_attack(event))
+                continue;
+            const auto key = utility_detail::key_index(event.channel(), event.note());
+            if (is_release(event))
+                next_release[key] = event.sample_offset;
+            else
+                release_after_attack[index] = next_release[key];
+        }
+    }
+
+    MidiUtilityProcessReport report;
+    std::int32_t preceding_release = -1;
+    for (std::size_t index = 0; index < input.size(); ++index) {
+        auto event = input[index];
+        if (is_attack(event)) {
+            const auto timing_draw = timebase::detail::mix_coordinate(
+                spec.seed ^ (static_cast<std::uint64_t>(event.note()) << 8) ^ attack_sequence++);
+            const auto velocity_draw = timebase::detail::mix_coordinate(timing_draw);
+            auto position = static_cast<std::int64_t>(event.sample_offset);
+            if (move_timing)
+                position += std::llround(signed_draw(timing_draw) * spec.timing_samples);
+            position = std::clamp<std::int64_t>(position, 0, block_samples - 1);
+            position = std::max<std::int64_t>(position, preceding_release);
+            if (move_timing && release_after_attack[index] >= 0) {
+                const auto release = release_after_attack[index];
+                const auto bound =
+                    release > event.sample_offset ? release - 1 : event.sample_offset;
+                position = std::min<std::int64_t>(position, bound);
+            }
+            const auto velocity =
+                event.velocity() + std::lround(signed_draw(velocity_draw) * spec.velocity_amount);
+            event = MidiEvent::note_on(event.channel(), event.note(),
+                                       static_cast<std::uint8_t>(std::clamp(velocity, 1L, 127L)));
+            event.sample_offset = static_cast<std::int32_t>(position);
+        } else if (is_release(event)) {
+            preceding_release = event.sample_offset;
+        }
+        if (output.add(event)) {
+            ++report.emitted;
+        } else {
+            ++report.dropped;
+            report.complete = false;
+        }
+    }
+    return report;
+}
 
 /// `MaximumPendingAttacks` bounds how many attacks can sit in the jitter window
 /// at once. It is deliberately a polyphony bound rather than the whole 16x128

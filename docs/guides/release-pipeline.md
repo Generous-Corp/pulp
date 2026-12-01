@@ -339,6 +339,7 @@ including the Intel `darwin-x64` CLI+SDK pair, which is now a REQUIRED leg
 |-------|---------|
 | `appcast.xml` | Sparkle auto-update feed; consumed by `pulp upgrade --check-only` |
 | `pulp-darwin-arm64.tar.gz` | CLI tarball (`pulp`, `pulp-cpp`, `pulp-mcp`, `pulp-import-design`, the health-only `pulp-control-broker`, browser-capture runtime, the sibling `jsx-runtime/materialized_binding_contract.mjs` contract, and GPU runtime library) |
+| `pulp-darwin-arm64.tar.gz` (SDK) | The darwin-arm64 SDK also stages the lock-pinned Vellum SDK (SHA-256 verified against `pulp.lock`) under `share/pulp/vellum-sdk/<version>/sdk` and builds the optional `pulp-vellum`, `pulp-vellum-audio` and `pulp-vellum-scripted` bridge archives; `check_vellum_sdk_staging.py` fails the release if the installed SDK lacks them. The asset grows from about 253 MB to about 334 MB. An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) carries its Vellum from `cmake --install` itself; there `bundle_vellum_sdk.py` only adds `share/pulp/integrations` and the merged `NOTICE.md`, and `check_vellum_sdk_staging.py --lock pulp.lock` refuses the release unless `pulp-vellum-provenance.json` records `pulp.lock`'s pinned release, verified file by file at install; with `--archive` it also re-derives the bundled tree from the pinned archive and compares paths, contents, symlink targets and file modes. That tree is the whole archive, the Vellum CLI included, the same layout the default darwin-arm64 SDK stages. |
 | `pulp-darwin-x64.tar.gz` | Intel (x86_64) CLI tarball — cross-compiled on Apple Silicon |
 | `pulp-linux-arm64.tar.gz` | " |
 | `pulp-linux-x64.tar.gz` | " |
@@ -570,6 +571,30 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
 endif()
 ```
 
+### Plug-in modules
+
+The pass above covers executables and any shared or module library defined in
+the Pulp tree, and a plug-in built from an installed SDK with `pulp_add_plugin()`
+already ends up with `libfontconfig` as a needed library. A MODULE library that
+links the SDK's static `Pulp::view` / `Pulp::canvas` directly is a different
+case: a module may leave symbols undefined, so the link succeeds with the `Fc*`
+references from `libskia.a` unresolved and no `libfontconfig` in `ldd`. Such a
+module loads only in a host that already has fontconfig.
+
+The installed package config therefore calls `pulp_attach_fontconfig_to_canvas()`
+(`PulpLinkFontconfig.cmake`) right after it attaches Skia to `Pulp::canvas`. That
+appends `libfontconfig` to the canvas link interface under `--no-as-needed`, so
+it follows the Skia archive and survives Ubuntu's default `--as-needed`.
+`cmake-canvas-fontconfig-link` checks the resulting interface and that the
+package config makes the call after Skia is attached. The
+`no-unresolved-symbols-*` tests run `ldd -r` on built plug-in modules as a
+regression guard (`PulpReloadHostFixture_CLAP` in the core test tree, the
+PulpEffect modules when examples are built); the in-tree link already names
+fontconfig, so they guard against a regression there and do not prove the
+installed-SDK change. `no-unresolved-symbols-control` runs the same probe on a
+module with a deliberate undefined symbol and must report it. SDK consumers need
+`libfontconfig-dev` at build time and `libfontconfig1` at run time.
+
 ## When to update this doc
 
 Update this doc whenever you change any of these files:
@@ -599,6 +624,11 @@ Update this doc whenever you change any of these files:
 These files form the release pipeline. The `ci` skill (`.agents/skills/ci/SKILL.md`)
 maps `.github/workflows/**` so the existing skill-sync check already requires `ci`
 to be updated on workflow changes — when you do that, update this doc too.
+
+SDK archives are created by `tools/scripts/archive_sdk.py` with every member and
+the gzip header set to the commit timestamp from `SOURCE_DATE_EPOCH`. The release
+job runs `tools/scripts/check_archive_mtimes.py` against that same bound, so a
+future-dated member fails packaging before publication.
 
 ## Related docs
 

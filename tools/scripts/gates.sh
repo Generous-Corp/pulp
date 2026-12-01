@@ -89,6 +89,7 @@
 # Usage:
 #     ./tools/scripts/gates.sh                     # uses origin/main as base
 #     ./tools/scripts/gates.sh main                # custom base
+#     ./tools/scripts/gates.sh --bootstrap         # also install what preflight finds missing
 #     PULP_GATES_BASE=develop ./tools/scripts/gates.sh
 #
 # Exit codes:
@@ -104,6 +105,27 @@ if [ -z "$ROOT" ]; then
     exit 2
 fi
 cd "$ROOT" || exit 2
+
+# Every prerequisite is checked once, up front, and reported as one list with
+# its fix command (gates_preflight.py); --bootstrap also performs the safe
+# fixes. PULP_GATES_SKIP_PREFLIGHT=1 skips it and is listed as NOT CHECKED.
+gates_bootstrap_args=()
+gates_positional=()
+for gates_arg in "$@"; do
+    case "$gates_arg" in
+        --bootstrap) gates_bootstrap_args+=(--bootstrap) ;;
+        *) gates_positional+=("$gates_arg") ;;
+    esac
+done
+set -- ${gates_positional[@]+"${gates_positional[@]}"}
+gates_preflight_skipped=0
+if [ "${PULP_GATES_SKIP_PREFLIGHT:-}" = "1" ]; then
+    gates_preflight_skipped=1
+elif [ -f "$ROOT/tools/scripts/gates_preflight.py" ]; then
+    "${PYTHON:-python3}" "$ROOT/tools/scripts/gates_preflight.py" --repo-root "$ROOT" \
+        --base "${1:-${PULP_GATES_BASE:-origin/main}}" \
+        ${gates_bootstrap_args[@]+"${gates_bootstrap_args[@]}"} || exit $?
+fi
 
 if git remote get-url origin >/dev/null 2>&1; then
     if ! git fetch --quiet origin main; then
@@ -132,9 +154,31 @@ fi
 # shellcheck source=gate_host_policy.sh
 source "$ROOT/tools/scripts/gate_host_policy.sh"
 gate_host_builds_skipped=0
-gate_host_skipped_what="compiles, a kept build-gate configure and the source-selftest suites (source-only, workflow-lint, pr-fast ctest, ctest-registered Python)"
+gate_host_skipped_what="compiles, a kept build-gate configure and diff-coverage"
+# The build-free Python suites (source-selftest lanes, the sync job's fixture
+# tests) still run on a gate host: they compile nothing, and both of the
+# 2026-11-26 misses were suites of that kind. They run at nice 19, two at a
+# time, each lane under a wall-time cap (PULP_GATES_GATE_HOST_CAP_S, default
+# 600); a lane that hits the cap is listed NOT CHECKED, never passed.
+# PULP_GATES_GATE_HOST_PYTHON=0 restores the old refusal, listed NOT CHECKED.
+gate_host_python_lanes=1
+gate_host_cap_s="${PULP_GATES_GATE_HOST_CAP_S:-600}"
+gate_python_runner=()
+gate_python_jobs=()
 if pulp_gate_host_builds_reserved; then
     gate_host_builds_skipped=1
+    if [ "${PULP_GATES_GATE_HOST_PYTHON:-1}" = "0" ]; then
+        gate_host_python_lanes=0
+        gate_host_skipped_what="$gate_host_skipped_what and the source-selftest suites (source-only, workflow-lint, pr-fast ctest, ctest-registered Python, sync-job fixtures)"
+    else
+        # nice 19 and background QoS, never above two concurrent suites (or the
+        # operator's lower PULP_BUILD_JOBS), and no suite that compiles. There is
+        # no tartci lease here: the configure-only lane takes one, these do not.
+        gate_host_jobs=2
+        case "${PULP_BUILD_JOBS:-}" in 1) gate_host_jobs=1 ;; esac
+        gate_python_runner=("$PYTHON" "$ROOT/tools/scripts/run_capped.py" --seconds "$gate_host_cap_s" --nice 19 --background --)
+        gate_python_jobs=(--jobs "$gate_host_jobs" --no-compile --shared-host-labels)
+    fi
     pulp_gate_host_skip_line "$gate_host_skipped_what" "tools/scripts/gates.sh $BASE"
 fi
 
@@ -170,6 +214,7 @@ DESIGNATED_INIT_LINT="$ROOT/tools/scripts/designated_initializer_lint.py"
 WIN32_INCLUDE_LINT="$ROOT/tools/scripts/win32_include_lint.py"
 FOUNDATION_INCLUDE_LINT="$ROOT/tools/scripts/foundation_include_lint.py"
 CORE_VELLUM_DIRECTION="$ROOT/tools/scripts/core_vellum_direction.py"
+LEGACY_HOSTS_GUARD="$ROOT/tools/scripts/legacy_platform_hosts_guard.py"
 SAFE_PATH_LINT="$ROOT/tools/scripts/safe_path_guard_lint.py"
 TEXT_ENCODING_LINT="$ROOT/tools/scripts/text_encoding_lint.py"
 PYTHON_FLOOR_SYNTAX="$ROOT/tools/scripts/python_floor_syntax_check.py"
@@ -185,6 +230,7 @@ SHIPYARD_WATCHDOG_TEST="$ROOT/tools/scripts/test_shipyard_pr_watchdog.py"
 SEQ_EXPOSURE="$ROOT/tools/scripts/sequencer_exposure_check.py"
 NEG_CAPABILITY="$ROOT/tools/scripts/negative_capability_check.py"
 LABEL_EXCLUSION="$ROOT/tools/scripts/ctest_label_exclusion_guard.py"
+CLOCK_IN_TESTS="$ROOT/tools/scripts/clock_in_tests_lint.py"
 VELLUM_HINT="$ROOT/tools/scripts/vellum_watch_preflight.py"
 VELLUM_BOUNDARY="$ROOT/tools/scripts/vellum_boundary_lint.py"
 CLEAN_OUTPUT_LINT="$ROOT/tools/ui-build/lint/clean_output_lint.py"
@@ -216,8 +262,13 @@ if [ -z "${GITHUB_PR_TITLE:-}" ]; then
 fi
 
 fail=0
+failed_gates=()
+gate_fail() { fail=1; failed_gates+=("$1"); }
 # Every suite a lane could not run locally, collected for the summary.
 not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
+if [ "$gates_preflight_skipped" -eq 1 ]; then
+    echo "[preflight] NOT CHECKED: prerequisites (PULP_GATES_SKIP_PREFLIGHT=1); a gate below can fail on a missing SDK, package, merge driver or history" >>"$not_checked_log"
+fi
 if [ "$gate_host_builds_skipped" -eq 1 ]; then
     # Listed in the summary, so the verdict reads "not a full pass" here.
     echo "[gate-host] NOT CHECKED: $gate_host_skipped_what — refused on this gate host (TARTCI_ROLE=${PULP_GATE_HOST_ROLE:-unknown}); run tools/scripts/gates.sh $BASE on a TARTCI_ROLE=light host (m1) or a disposable VM" >>"$not_checked_log"
@@ -229,7 +280,7 @@ echo "gates: base = $BASE" >&2
 echo "" >&2
 echo "▸ shipyard PR stall-watchdog self-tests" >&2
 if ! "$PYTHON" "$SHIPYARD_WATCHDOG_TEST"; then
-    fail=1
+    gate_fail "shipyard PR stall-watchdog self-tests"
 fi
 
 # ── 0. host-vitals (ADVISORY) ──────────────────────────────────────────────
@@ -294,7 +345,7 @@ if [ -f "$VELLUM_HINT" ]; then
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
        [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
-        fail=1
+        gate_fail "vellum watch-event coverage"
     fi
 fi
 
@@ -305,12 +356,12 @@ fi
 # configured build, so run it in the same cheap gate as the watch preflight.
 if [ ! -f "$VELLUM_BOUNDARY" ]; then
     echo "gates: Vellum boundary linter is missing: $VELLUM_BOUNDARY" >&2
-    fail=1
+    gate_fail "Vellum extractable-package boundary"
 else
     echo "" >&2
     echo "▸ Vellum extractable-package boundary" >&2
     if ! "$PYTHON" "$VELLUM_BOUNDARY"; then
-        fail=1
+        gate_fail "Vellum extractable-package boundary"
     fi
 fi
 
@@ -323,7 +374,7 @@ fi
 # plants every lint class and the missing/empty negative controls.
 if [ ! -f "$CLEAN_OUTPUT_LINT" ]; then
     echo "gates: clean-output linter is missing: $CLEAN_OUTPUT_LINT" >&2
-    fail=1
+    gate_fail "clean-output source root"
 else
     for clean_output_root in \
         "$ROOT/tools/ui-build/lint/fixtures/clean" \
@@ -335,7 +386,7 @@ else
             clean_output_args+=(--manifest "$CLEAN_OUTPUT_CORPUS/manifest.json")
         fi
         if ! "$PYTHON" "$CLEAN_OUTPUT_LINT" "${clean_output_args[@]}"; then
-            fail=1
+            gate_fail "clean-output source root"
         fi
     done
 fi
@@ -344,7 +395,7 @@ fi
 echo "" >&2
 echo "▸ skill-sync check" >&2
 if ! "$PYTHON" "$SSC" --base "$BASE" --config "$CFG" --mode=report; then
-    fail=1
+    gate_fail "skill-sync check"
 fi
 
 # ── 1b. skill-path-map lint ────────────────────────────────────────────────
@@ -358,7 +409,7 @@ if [ -f "$SPML" ]; then
     echo "" >&2
     echo "▸ skill-path-map lint (patterns match real files; map matches its schema)" >&2
     if ! "$PYTHON" "$SPML" --base "$BASE" --mode=report; then
-        fail=1
+        gate_fail "skill-path-map lint"
     fi
 fi
 
@@ -372,7 +423,7 @@ echo "▸ version-bump check (fix:/feat: titles require a chore: bump versions c
 # CI passes (tools/ci/sync_job_parity.json pins this command to CI's).
 if ! "$PYTHON" "$VBC" --base "$BASE" --config "$CFG" --mode=report \
         --accept-intent-trailers; then
-    fail=1
+    gate_fail "version-bump check"
 fi
 
 # ── 2c. yoga-oracle lockstep ──────────────────────────────────────
@@ -388,7 +439,7 @@ if [ -f "$YOGA_ORACLE_PIN" ]; then
     echo "" >&2
     echo "▸ yoga-oracle lockstep check (compat oracle matches the Yoga pin)" >&2
     if ! "$PYTHON" "$YOGA_ORACLE_PIN"; then
-        fail=1
+        gate_fail "yoga-oracle lockstep check"
     fi
 fi
 
@@ -398,7 +449,7 @@ if [ -f "$CSC" ] && [ -f "$COMPAT_MAP" ]; then
     echo "" >&2
     echo "▸ compat-sync check" >&2
     if ! "$PYTHON" "$CSC" --base "$BASE" --mode=report --enforce; then
-        fail=1
+        gate_fail "compat-sync check"
     fi
 fi
 
@@ -407,7 +458,7 @@ if [ -f "$CDC" ] && [ -f "$CDC_MAP" ]; then
     echo "" >&2
     echo "▸ config→doc drift check" >&2
     if ! "$PYTHON" "$CDC" --base "$BASE" --mode=report; then
-        fail=1
+        gate_fail "config→doc drift check"
     fi
 fi
 
@@ -416,7 +467,7 @@ if [ -f "$COMPAT_AGG" ] && [ -f "$ROOT/compat.json" ] && [ -d "$ROOT/compat" ]; 
     echo "" >&2
     echo "▸ compat aggregate check" >&2
     if ! "$PYTHON" "$COMPAT_AGG" check; then
-        fail=1
+        gate_fail "compat aggregate check"
     fi
 fi
 
@@ -425,7 +476,7 @@ if [ -f "$NAG" ]; then
     echo "" >&2
     echo "▸ node-ABI virtual-order check" >&2
     if ! "$PYTHON" "$NAG" --base "$BASE" --mode=report; then
-        fail=1
+        gate_fail "node-ABI virtual-order check"
     fi
 fi
 
@@ -435,7 +486,7 @@ if [ -f "$HSG" ] && [ -f "$HSG_CFG" ]; then
     echo "▸ hotspot-size guard" >&2
     if ! "$PYTHON" "$HSG" --base "$BASE" --config "$HSG_CFG" --mode=report \
             --require-ceiling-reduction; then
-        fail=1
+        gate_fail "hotspot-size guard"
     fi
 fi
 
@@ -444,7 +495,7 @@ if [ -f "$HFG" ] && [ -f "$HFG_CFG" ]; then
     echo "" >&2
     echo "▸ header fan-out guard (no new umbrella include of a tracked header)" >&2
     if ! "$PYTHON" "$HFG" --base "$BASE" --config "$HFG_CFG" --mode=report; then
-        fail=1
+        gate_fail "header fan-out guard"
     fi
 fi
 
@@ -453,7 +504,7 @@ if [ -f "$PGL" ]; then
     echo "" >&2
     echo "▸ planning-gitlink guard (no accidental submodule pointer bump)" >&2
     if ! "$PYTHON" "$PGL" --base "$BASE" --mode=report; then
-        fail=1
+        gate_fail "planning-gitlink guard"
     fi
 fi
 
@@ -474,7 +525,7 @@ if [ -f "$FMT" ]; then
                 echo "format_changed: touched lines are not clang-format clean." >&2
                 echo "  Fix: tools/scripts/format_changed.sh, then stage the files it rewrote (git status) and commit" >&2
                 echo "  Demote to advisory: PULP_ENFORCE_PREPUSH_FORMAT=0" >&2
-                fail=1
+                gate_fail "diff-scoped clang-format check"
             else
                 echo "format_changed: ADVISORY (PULP_ENFORCE_PREPUSH_FORMAT=0) — touched lines are not clang-format clean; run tools/scripts/format_changed.sh" >&2
             fi
@@ -513,7 +564,7 @@ if [ -f "$GHP" ]; then
     echo "" >&2
     echo "▸ gpu-handoff pin freshness (no in-PR re-pin; no orphaned pinned path)" >&2
     if ! "$PYTHON" "$GHP" --base "$BASE" --mode=report; then
-        fail=1
+        gate_fail "gpu-handoff pin freshness"
     fi
 fi
 
@@ -528,7 +579,7 @@ if [ -f "$GLS" ]; then
     echo "" >&2
     echo "▸ gpu-ledger sentinel (no unregenerated ledger from a merge)" >&2
     if ! "$PYTHON" "$GLS" --root "$ROOT" --mode=report; then
-        fail=1
+        gate_fail "gpu-ledger sentinel"
     fi
 fi
 
@@ -545,7 +596,7 @@ if [ -f "$GPV" ]; then
     echo "" >&2
     echo "▸ gpu-provenance reachability (no pin that will not exist on the remote)" >&2
     if ! "$PYTHON" "$GPV" --root "$ROOT" --verify-only; then
-        fail=1
+        gate_fail "gpu-provenance reachability"
     fi
 fi
 
@@ -558,7 +609,7 @@ if [ -f "$SRG" ]; then
     echo "" >&2
     echo "▸ silent-revert guard (no byte-exact undo of a recent landing)" >&2
     if ! "$PYTHON" "$SRG" --base "$BASE" --mode=report; then
-        fail=1
+        gate_fail "silent-revert guard"
     fi
 fi
 
@@ -573,15 +624,16 @@ if [ -f "$DEPS_AUDIT" ]; then
     echo "▸ forge-descriptor coverage (indexed packs carry semantic descriptors)" >&2
     if ! "$PYTHON" "$ROOT/tools/scripts/forge_descriptor_coverage.py" --root "$ROOT" >/dev/null 2>&1; then
         echo "  forge-descriptor-coverage: the 77-family semantic manifest, descriptor sources, or export registry drifted — run \`python3 tools/scripts/forge_descriptor_coverage.py\` for details." >&2
-        fail=1
+        gate_fail "forge-descriptor coverage"
     else
         echo "  forge-descriptor-coverage: ok" >&2
     fi
 
-    echo "▸ deps-audit (attribution drift + license truthfulness)" >&2
-    if ! "$PYTHON" "$DEPS_AUDIT" --strict --verify-licenses >/dev/null 2>&1; then
-        echo "  deps-audit: attribution drift detected — run \`python3 tools/deps/audit.py --strict --verify-licenses\` for details." >&2
-        fail=1
+    echo "▸ deps-audit (attribution + license truthfulness + pin reads)" >&2
+    if ! _deps_audit_out="$("$PYTHON" "$DEPS_AUDIT" --strict --verify-licenses 2>&1)"; then
+        echo "  deps-audit: failed; last lines of its output:" >&2
+        printf '%s\n' "$_deps_audit_out" | tail -n 40 | sed 's/^/    /' >&2
+        gate_fail "deps-audit"
     else
         echo "  deps-audit: ok" >&2
     fi
@@ -598,7 +650,7 @@ if [ -f "$ROOT/tools/deps/test_audit.py" ]; then
     echo "▸ deps-audit self-tests" >&2
     if ! "$PYTHON" "$ROOT/tools/deps/test_audit.py" >/dev/null 2>&1; then
         echo "  deps-audit self-tests: failing — run \`python3 tools/deps/test_audit.py\` for details." >&2
-        fail=1
+        gate_fail "deps-audit self-tests"
     else
         echo "  deps-audit self-tests: ok" >&2
     fi
@@ -620,7 +672,7 @@ for _guard in "tools/deps/check_patches.py:vendored-patch verifier" \
         if ! _guard_out="$("$PYTHON" "$ROOT/$_guard_path" 2>&1)"; then
             echo "$_guard_out" | tail -n 20 >&2
             echo "  $_guard_label: failing — run \`python3 $_guard_path\` for details." >&2
-            fail=1
+            gate_fail "$_guard_label"
         else
             echo "  $_guard_label: ok" >&2
         fi
@@ -661,7 +713,7 @@ if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ]; then
     sti_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-script-inputs.XXXXXX")"
     if ! PULP_GATES_NO_CONFIGURE="$sti_no_configure" PULP_GATES_CONFIGURE_ONLY_TEMP="$sti_temp_configure" \
             "$PYTHON" "$ROOT/tools/scripts/gates_script_inputs.py" --base "$BASE" --repo-root "$ROOT" >"$sti_log" 2>&1; then
-        fail=1
+        gate_fail "generated test manifests"
     fi
     grep -v "^NOT CHECKED locally: " "$sti_log" >&2
     sed -n "s/^\(NOT CHECKED locally: .*\)/[script-inputs] \1/p" "$sti_log" >>"$not_checked_log"
@@ -686,7 +738,7 @@ fi
 # test it fails also fails there, it prints PRE-EXISTING ON BASE and does not
 # fail this script, so a red main is not chased as the branch's fault. A new
 # failing test inside that suite still fails. PULP_SKIP_SOURCE_SELFTESTS=1 skips both.
-if [ "$gate_host_builds_skipped" -eq 0 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
+if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
     for src_lane in manifest workflow-lint pr-fast ctest-python; do
         echo "" >&2
         src_lane_args=()
@@ -711,14 +763,23 @@ if [ "$gate_host_builds_skipped" -eq 0 ] && [ -f "$ROOT/tools/ci/source_selftest
                 echo "▸ source-only selftests (diff-scoped; required on Enforce version & skill sync)" >&2 ;;
         esac
         src_selftest_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-source-selftests.XXXXXX")"
-        if "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run ${src_lane_args[@]+"${src_lane_args[@]}"} \
-                --changed-from "$BASE" --label-base-failures \
-                ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} >"$src_selftest_log" 2>&1; then
+        src_rc=0
+        ${gate_python_runner[@]+"${gate_python_runner[@]}"} "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run \
+                ${src_lane_args[@]+"${src_lane_args[@]}"} --changed-from "$BASE" --label-base-failures \
+                ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} ${gate_python_jobs[@]+"${gate_python_jobs[@]}"} \
+                >"$src_selftest_log" 2>&1 || src_rc=$?
+        if [ "$src_rc" -eq 0 ]; then
             sed -n 's/^source-selftests: /  source-selftests: /p' "$src_selftest_log" >&2
+        elif [ "$src_rc" -eq 124 ] && [ "$gate_host_builds_skipped" -eq 1 ] \
+                && ! grep -qE '\*\*\*Failed|^FAIL:' "$src_selftest_log"; then
+            tail -n 5 "$src_selftest_log" >&2
+            echo "[$src_lane] NOT CHECKED: exceeded the ${gate_host_cap_s}s gate-host wall-time cap; CI runs it" >>"$not_checked_log"
         else
+            [ "$src_rc" -eq 124 ] && echo "  $src_lane: hit the ${gate_host_cap_s}s cap with failures already seen (not yet judged against the base):" >&2 \
+                && grep -E '\*\*\*Failed|^FAIL:' "$src_selftest_log" | head -n 20 >&2
             tail -n 40 "$src_selftest_log" >&2
             echo "  $src_lane: failing — CI runs these; fix before pushing." >&2
-            fail=1
+            gate_fail "$src_lane"
         fi
         # A suite that did not run is not a pass; the summary lists every one.
         sed -n "s/^source-selftests: \(NOT CHECKED locally: .*\)/[$src_lane] \1/p; s/^source-selftests: \(NO USABLE BUILD: .*\)/[$src_lane] \1/p" \
@@ -739,13 +800,14 @@ fi
 # tools/scripts/test_gates_sync_parity.py fails when the two disagree). Every
 # command runs every time except the two the manifest names as minutes long,
 # which run when the diff can reach them. A failing command is not re-run on the
-# base here: CI fails the same command. A gate host refuses local suites, so
-# there the checks run (a second each) and the fixture tests are listed NOT
-# CHECKED. PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
+# base here: CI fails the same command. A gate host runs the whole lane too, at
+# nice 19 under the wall-time cap; unless PULP_GATES_GATE_HOST_PYTHON=0, which
+# keeps the checks (a second each) and lists the fixture tests NOT CHECKED.
+# PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
 if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
     echo "" >&2
     sync_job_args=()
-    if [ "$gate_host_builds_skipped" -eq 1 ]; then
+    if [ "$gate_host_python_lanes" -eq 0 ]; then
         sync_job_args=(--sync-job-checks-only)
         echo "▸ required sync job's checks (read from version-skill-check.yml; docs-sync, screenshot-sync, release tags, CLI/MCP parity, source contracts; gate host: fixture tests not run)" >&2
     else
@@ -753,14 +815,21 @@ if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTES
     fi
     sync_job_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-sync-job.XXXXXX")"
     sync_job_base="$(git -C "$ROOT" merge-base "$BASE" HEAD)"
-    if "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run --sync-job "$sync_job_base" \
-            --pr-title "${GITHUB_PR_TITLE:-}" ${sync_job_args[@]+"${sync_job_args[@]}"} \
-            ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} >"$sync_job_log" 2>&1; then
+    sync_rc=0
+    ${gate_python_runner[@]+"${gate_python_runner[@]}"} "$PYTHON" "$ROOT/tools/ci/source_selftests.py" run \
+            --sync-job "$sync_job_base" --pr-title "${GITHUB_PR_TITLE:-}" \
+            ${sync_job_args[@]+"${sync_job_args[@]}"} ${PULP_BUILD_JOBS:+--jobs "$PULP_BUILD_JOBS"} \
+            ${gate_python_jobs[@]+"${gate_python_jobs[@]}"} >"$sync_job_log" 2>&1 || sync_rc=$?
+    if [ "$sync_rc" -eq 0 ]; then
         sed -n 's/^source-selftests: /  source-selftests: /p' "$sync_job_log" | tail -n 12 >&2
+    elif [ "$sync_rc" -eq 124 ] && [ "$gate_host_builds_skipped" -eq 1 ] \
+            && ! grep -qE '\*\*\*Failed|^FAIL:' "$sync_job_log"; then
+        tail -n 5 "$sync_job_log" >&2
+        echo "[sync-job] NOT CHECKED: exceeded the ${gate_host_cap_s}s gate-host wall-time cap; CI runs it" >>"$not_checked_log"
     else
         tail -n 60 "$sync_job_log" >&2
         echo "  sync-job: failing — the required \`Enforce version & skill sync\` check runs these; fix before pushing." >&2
-        fail=1
+        gate_fail "required sync job checks"
     fi
     sed -n "s/^source-selftests: \(NOT CHECKED locally: .*\)/[sync-job] \1/p" "$sync_job_log" >>"$not_checked_log"
     rm -f "$sync_job_log"
@@ -775,7 +844,7 @@ if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ]; then
     echo "▸ setup.sh source-cache tests" >&2
     if ! bash "$ROOT/tools/scripts/test_setup_source_cache.sh" >/dev/null 2>&1; then
         echo "  setup.sh source-cache tests: failing — run \`bash tools/scripts/test_setup_source_cache.sh\` for details." >&2
-        fail=1
+        gate_fail "setup.sh source-cache tests"
     else
         echo "  setup.sh source-cache tests: ok" >&2
     fi
@@ -787,7 +856,7 @@ if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ]; then
     echo "▸ worktree-lineage tests" >&2
     if ! bash "$ROOT/tools/scripts/test_worktree_lineage.sh" >/dev/null 2>&1; then
         echo "  worktree-lineage tests: failing — run \`bash tools/scripts/test_worktree_lineage.sh\` for details." >&2
-        fail=1
+        gate_fail "worktree-lineage tests"
     else
         echo "  worktree-lineage tests: ok" >&2
     fi
@@ -803,7 +872,7 @@ if [ -f "$ROOT/tools/scripts/test_skia_cross_process_cache.py" ]; then
        ! "$PYTHON" "$ROOT/tools/ci/test_pulp_worktree_gc.py" >/dev/null 2>&1 ||
        ! "$PYTHON" "$ROOT/tools/ci/test_cache_routing_contract.py" >/dev/null 2>&1; then
         echo "  immutable shared-cache tests: failing — run the five focused Python tests for details." >&2
-        fail=1
+        gate_fail "immutable shared-cache tests"
     else
         echo "  immutable shared-cache tests: ok" >&2
     fi
@@ -820,7 +889,7 @@ if [ -f "$MANIFEST_MIRRORS" ]; then
     echo "▸ manifest-mirror drift (VERSION.md digests + DEPENDENCIES.md versions)" >&2
     if ! "$PYTHON" "$MANIFEST_MIRRORS" >/dev/null 2>&1; then
         echo "  manifest-mirrors: drift detected — run \`python3 tools/scripts/check_manifest_mirrors.py\` for details." >&2
-        fail=1
+        gate_fail "manifest-mirror drift"
     else
         echo "  manifest-mirrors: ok" >&2
     fi
@@ -847,7 +916,7 @@ if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ] && [ -f "$CODECOV_S
         echo "    python3 tools/scripts/test_coverage_surface_contract.py" >&2
         echo "    python3 tools/scripts/test_codecov_config.py" >&2
         echo "    python3 tools/scripts/test_codecov_components.py" >&2
-        fail=1
+        gate_fail "codecov-config drift"
     else
         echo "  codecov-config: ok" >&2
     fi
@@ -864,10 +933,10 @@ if [ -f "$TERMS_LINT" ] && [ -f "$SINGLE_BACKEND_GUARD" ]; then
     echo "▸ SignalGraph governance (single-backend + reserved terminology)" >&2
     if ! "$PYTHON" "$TERMS_LINT" >/dev/null; then
         echo "  terminology lint: reserved-phrase violation — run \`python3 tools/scripts/processing_model_terms_lint.py\` for details." >&2
-        fail=1
+        gate_fail "SignalGraph governance"
     fi
     if ! "$PYTHON" "$SINGLE_BACKEND_GUARD"; then
-        fail=1
+        gate_fail "SignalGraph governance"
     fi
 fi
 
@@ -879,7 +948,7 @@ if [ -f "$DESIGNATED_INIT_LINT" ]; then
     echo "" >&2
     echo "▸ designated-initializer lint (MSVC C7560)" >&2
     if ! "$PYTHON" "$DESIGNATED_INIT_LINT" --mode=changed --base "$BASE" >&2; then
-        fail=1
+        gate_fail "designated-initializer lint"
     fi
 fi
 
@@ -893,7 +962,7 @@ if [ -f "$WIN32_INCLUDE_LINT" ]; then
     echo "" >&2
     echo "▸ win32 include lint (MSVC C2589 min/max leak)" >&2
     if ! "$PYTHON" "$WIN32_INCLUDE_LINT" --root "$ROOT" >&2; then
-        fail=1
+        gate_fail "win32 include lint"
     fi
 fi
 
@@ -905,7 +974,7 @@ if [ -f "$FOUNDATION_INCLUDE_LINT" ]; then
     echo "" >&2
     echo "▸ foundation include lint (no upper-layer includes in core/platform|runtime|simd)" >&2
     if ! "$PYTHON" "$FOUNDATION_INCLUDE_LINT" --root "$ROOT" >&2; then
-        fail=1
+        gate_fail "foundation include lint"
     fi
 fi
 
@@ -916,7 +985,19 @@ if [ -f "$CORE_VELLUM_DIRECTION" ]; then
     echo "" >&2
     echo "▸ core -> Vellum direction (no vellum/ include or Vellum link under core/)" >&2
     if ! "$PYTHON" "$CORE_VELLUM_DIRECTION" --root "$ROOT" >&2; then
-        fail=1
+        gate_fail "core → Vellum direction"
+    fi
+fi
+
+# ── 9e. legacy platform hosts quarantine ──
+# Nothing outside integrations/legacy-platform-hosts/ includes, names or links
+# the quarantined Windows, Linux, iOS, Android or web UI hosts. Known edges
+# carry an exact count. Lexical, whole-tree, a few seconds.
+if [ -f "$LEGACY_HOSTS_GUARD" ]; then
+    echo "" >&2
+    echo "▸ legacy platform hosts guard (no new dependency on the quarantined hosts)" >&2
+    if ! "$PYTHON" "$LEGACY_HOSTS_GUARD" --root "$ROOT" >&2; then
+        gate_fail "legacy platform hosts guard"
     fi
 fi
 
@@ -924,7 +1005,7 @@ if [ -f "$SAFE_PATH_LINT" ]; then
     echo "" >&2
     echo "▸ safe-path guard lint (untrusted paths screened by the shared helper)" >&2
     if ! "$PYTHON" "$SAFE_PATH_LINT" --root "$ROOT" >&2; then
-        fail=1
+        gate_fail "safe-path guard lint"
     fi
 fi
 
@@ -932,7 +1013,7 @@ if [ -f "$TEXT_ENCODING_LINT" ]; then
     echo "" >&2
     echo "▸ text-encoding lint (Python text I/O names its encoding; per-file ratchet)" >&2
     if ! "$PYTHON" "$TEXT_ENCODING_LINT" --root "$ROOT" --base "$(git -C "$ROOT" merge-base "$BASE" HEAD)" >&2; then
-        fail=1
+        gate_fail "text-encoding lint"
     fi
 fi
 
@@ -943,7 +1024,7 @@ if [ -f "$PYTHON_FLOOR_SYNTAX" ]; then
     echo "" >&2
     echo "▸ Python floor syntax (every tracked *.py parses on Python 3.11)" >&2
     if ! "$PYTHON" "$PYTHON_FLOOR_SYNTAX" >&2; then
-        fail=1
+        gate_fail "Python floor syntax"
     fi
 fi
 
@@ -957,7 +1038,7 @@ if [ -f "$IMPORT_PROV" ] && [ -n "${PULP_IMPORT_PROVENANCE_DIRS:-}" ]; then
     echo "▸ import-provenance check" >&2
     # shellcheck disable=SC2086
     if ! "$PYTHON" "$IMPORT_PROV" $PULP_IMPORT_PROVENANCE_DIRS; then
-        fail=1
+        gate_fail "import-provenance check"
     fi
 fi
 
@@ -968,7 +1049,7 @@ if [ -f "$FORK_GUARD" ]; then
     echo "" >&2
     echo "▸ scheduled-workflow fork-guard check" >&2
     if ! "$PYTHON" "$FORK_GUARD"; then
-        fail=1
+        gate_fail "scheduled-workflow fork-guard check"
     fi
 fi
 
@@ -977,7 +1058,7 @@ if [ -f "$FORK_RUNNER_GUARD" ]; then
     echo "" >&2
     echo "▸ fork-runner guard check" >&2
     if ! "$PYTHON" "$FORK_RUNNER_GUARD"; then
-        fail=1
+        gate_fail "fork-runner guard check"
     fi
 fi
 
@@ -987,7 +1068,7 @@ if [ -f "$SCHEDULE_BACKSTOP" ]; then
     echo "" >&2
     echo "▸ schedule-backstop manifest check" >&2
     if ! "$PYTHON" "$SCHEDULE_BACKSTOP" --root "$ROOT"; then
-        fail=1
+        gate_fail "schedule-backstop manifest check"
     fi
 fi
 
@@ -1021,7 +1102,7 @@ if [ -f "$CONFLICT_MARKER_GUARD" ]; then
     echo "" >&2
     echo "▸ conflict-marker guard (no committed <<<<<<< / ======= / >>>>>>>)" >&2
     if ! "$PYTHON" "$CONFLICT_MARKER_GUARD"; then
-        fail=1
+        gate_fail "conflict-marker guard"
     fi
 fi
 
@@ -1035,7 +1116,7 @@ if [ -f "$THREAD_ASSERT_GUARD" ]; then
     echo "" >&2
     echo "▸ thread-safe-assertions guard (no Catch2 assert in a worker thread)" >&2
     if ! "$PYTHON" "$THREAD_ASSERT_GUARD"; then
-        fail=1
+        gate_fail "thread-safe-assertions guard"
     fi
 fi
 
@@ -1049,7 +1130,7 @@ if [ -f "$UNBOUNDED_WAIT_LINT" ]; then
     echo "" >&2
     echo "▸ unbounded-wait lint (a test wait must be able to time out)" >&2
     if ! "$PYTHON" "$UNBOUNDED_WAIT_LINT" --base "$BASE"; then
-        fail=1
+        gate_fail "unbounded-wait lint"
     fi
 fi
 
@@ -1060,7 +1141,7 @@ if [ -f "$RAW_PID_PROBE_LINT" ]; then
     echo "" >&2
     echo "▸ raw pid-probe lint (no os.kill(pid, 0); Ctrl+C on Windows)" >&2
     if ! "$PYTHON" "$RAW_PID_PROBE_LINT" --root "$ROOT" >&2; then
-        fail=1
+        gate_fail "raw pid-probe lint"
     fi
 fi
 
@@ -1076,7 +1157,7 @@ if [ -f "$FRAMEWORK_NEUTRALITY" ]; then
     echo "" >&2
     echo "▸ framework-neutrality guard (no foreign-framework vocabulary in Pulp source)" >&2
     if ! "$PYTHON" "$FRAMEWORK_NEUTRALITY" --mode=report; then
-        fail=1
+        gate_fail "framework-neutrality guard"
     fi
 fi
 
@@ -1091,7 +1172,7 @@ if [ -f "$FORCED_RESTORE_LINT" ]; then
     echo "" >&2
     echo "▸ forced-restore lint (a forced worktree restore declares what it repairs)" >&2
     if ! "$PYTHON" "$FORCED_RESTORE_LINT"; then
-        fail=1
+        gate_fail "forced-restore lint"
     fi
 fi
 
@@ -1111,7 +1192,7 @@ if [ -f "$SEQ_EXPOSURE" ]; then
     echo "" >&2
     echo "▸ sequencer-exposure ledger (schema, evidence, append-only tombstones)" >&2
     if ! "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"; then
-        fail=1
+        gate_fail "sequencer-exposure ledger"
     fi
 fi
 
@@ -1126,7 +1207,7 @@ if [ -f "$NEG_CAPABILITY" ]; then
     echo "" >&2
     echo "▸ negative-capability registry (an authorable refusal carries a reason)" >&2
     if ! "$PYTHON" "$NEG_CAPABILITY" --repo-root "$ROOT"; then
-        fail=1
+        gate_fail "negative-capability registry"
     fi
 fi
 
@@ -1140,11 +1221,30 @@ fi
 # correct, and together they read as a missing test rather than a missing lane.
 # Whole-tree rather than diff-scoped: the condition is a property of a target's
 # whole registration set, which can live in a file this push never touched.
+# The same script also rejects a registration that raises TIMEOUT above the
+# gate's 120s default without a gate-excluded label, and (with --runtime-base)
+# a newly added test whose local timing data shows it over 30s unlabelled.
 if [ -f "$LABEL_EXCLUSION" ]; then
     echo "" >&2
     echo "▸ ctest label-exclusion guard (a suite must reach the gate or coverage)" >&2
-    if ! "$PYTHON" "$LABEL_EXCLUSION"; then
-        fail=1
+    label_exclusion_rc=0
+    "$PYTHON" "$LABEL_EXCLUSION" --runtime-base "$BASE" || label_exclusion_rc=$?
+    case $label_exclusion_rc in
+        0) ;;
+        3) echo "[ctest-label-exclusion] NOT CHECKED: slow-test runtime of changed registrations (no local CTest timing data); the static label and TIMEOUT checks passed" >>"$not_checked_log" ;;
+        *) gate_fail "ctest label-exclusion guard" ;;
+    esac
+fi
+
+# Clock-in-tests lint: a Python test under tools/ that reads the real clock
+# beside a pinned date passes until the calendar crosses a window it assumed,
+# then fails every run at once. Diff-scoped: every added or edited line is
+# judged, including lines in the baseline; the baseline is used only by --all.
+if [ -f "$CLOCK_IN_TESTS" ]; then
+    echo "" >&2
+    echo "▸ clock-in-tests lint (a test must not read the real clock unmarked)" >&2
+    if ! "$PYTHON" "$CLOCK_IN_TESTS" --base "$BASE"; then
+        gate_fail "clock-in-tests lint"
     fi
 fi
 
@@ -1171,7 +1271,7 @@ fi
 # resolves the protected tip rather than picking an integer by hand.
 capability_paths_touched() {
     git diff --name-only "$1"...HEAD 2>/dev/null | grep -qE \
-        '^(core/[^/]+/include/|tools/scripts/agent_capability_|tools/agent-capabilities/|docs/status/agent-capabilit)'
+        '^(core/[^/]+/include/|tools/scripts/agent_capability_|tools/scripts/(json_schema_lite|gate_common)\.py$|tools/agent-capabilities/|docs/status/agent-capabilit|tools/dsp_vocabulary\.py$|docs/status/forge-catalog\.json$|test/test_agent_capability_compile\.cpp$)'
 }
 
 if [ -f "$CAPABILITY_CONTRACT" ]; then
@@ -1197,7 +1297,7 @@ if [ -f "$CAPABILITY_CONTRACT" ]; then
         echo "  reset the generated artifacts to the base FIRST, then set the higher" >&2
         echo "  constant and --write. Bumping the constant after a re-derive fails the" >&2
         echo "  opposite rule ('changed without a surface change')." >&2
-        fail=1
+        gate_fail "agent-capability contract"
     fi
 fi
 
@@ -1243,7 +1343,7 @@ EOF
         if [ "$prequeue_hit" -eq 1 ]; then
             echo "  ^ this violation is on a path THIS push changes." >&2
             echo "    The merge queue rejects it and ejects the PRs batched with you." >&2
-            fail=1
+            gate_fail "pre-queue guard: ${prequeue_guard%.py}"
         else
             echo "  ^ pre-existing on $BASE; not on a path this push changes." >&2
             echo "    Not fatal here, and not a pass: it still reds the required gate." >&2
@@ -1269,7 +1369,7 @@ for local_gate in migration_note_guard.py text_encoding_lint.py script_inputs_pr
     echo "" >&2
     echo "▸ ${local_gate%.py}" >&2
     if ! "$PYTHON" "$local_path" --root "$ROOT" --base "$BASE" >&2; then
-        fail=1
+        gate_fail "${local_gate%.py}"
     fi
 done
 
@@ -1307,6 +1407,9 @@ elif [ "$fail" -eq 0 ]; then
     diff_cover_hint
     exit 0
 else
+    failed_gates_joined=$(printf '%s, ' ${failed_gates[@]+"${failed_gates[@]}"})
+    failed_gates_joined=${failed_gates_joined%, }
+    echo "gates: failed: ${failed_gates_joined}" >&2
     echo "gates: ✗ one or more gates failed (see above)." >&2
     echo "" >&2
     echo "  Fix the listed gate(s), then re-run gates.sh. After it goes" >&2

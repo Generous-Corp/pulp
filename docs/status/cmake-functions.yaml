@@ -2,9 +2,19 @@
 # Vocabulary: stable, usable, experimental, partial, planned, unsupported
 
 functions:
+  - name: pulp_add_vellum_editor_package
+    status: experimental
+    summary: Generate a concrete Vellum View editor package for pulp_add_plugin UI.
+    required:
+      - VIEW_HEADER
+      - VIEW_TYPE
+    creates:
+      - "<package>"
+    docs: reference/cmake.md#pulp_add_plugin
+
   - name: pulp_add_plugin
     status: usable
-    summary: Create plugin targets for multiple formats from a single declaration.
+    summary: Create plugin targets for multiple formats from a single declaration, including macOS AUv3 framework staging for UI package runtime libraries.
     required:
       - FORMATS
     optional:
@@ -49,6 +59,14 @@ functions:
       - pulp-install-${target}
     docs: reference/cmake.md#pulp_add_plugin
 
+  - name: pulp_add_notice_manifest
+    status: experimental
+    summary: Register an SDK's pulp.notices.v1 manifest so pulp_add_plugin bundles list its third-party notices.
+    required:
+      - manifest
+    creates: []
+    docs: guides/shipping.md#third-party-notices-in-every-bundle
+
   - name: pulp_add_plugin_bundle
     status: usable
     summary: Package MANY plugins into ONE binary per format (CLAP, VST3) — the multi-plugin counterpart to pulp_add_plugin.
@@ -86,6 +104,13 @@ functions:
       - target
     docs: guides/dsp-hot-reload.md
 
+  - name: pulp_reload_host_ui
+    status: usable
+    summary: Like pulp_reload_host, and also force-retains and exports Pulp's editor surface so a thin reload logic can build its own Pulp view. Refuses configure in an SDK that serves Pulp::view from Vellum, where the logic stays DSP-only and the editor comes from a UI package.
+    required:
+      - target
+    docs: guides/dsp-hot-reload.md
+
   - name: pulp_profile_validate
     status: usable
     summary: Final gate of the PULP_PROFILE contract (tools/cmake/PulpProfiles.cmake). Under PULP_PROFILE=release it refuses the configure when any enforced option is ON, or warns per option and publishes PULP_PROFILE_OVERRIDDEN=ON under PULP_PROFILE_ALLOW_OVERRIDE; it records the profile-neutral options in PULP_PROFILE_NEUTRAL_RECORD. Call once, after the last governed option().
@@ -99,6 +124,13 @@ functions:
       - BUNDLE_ID
       - VERSION
     docs: reference/cmake.md#pulp_add_app
+
+  - name: pulp_link_standalone_host
+    status: usable
+    summary: Link the standalone host a program running pulp::format::StandaloneApp needs, Pulp's standalone or the view-free one in an SDK that serves its UI from Vellum; pulp::format alone carries no StandaloneApp.
+    required:
+      - target
+    docs: reference/cmake.md#pulp_link_standalone_host
 
   - name: pulp_declare_standalone_document_type
     status: usable
@@ -235,6 +267,7 @@ functions:
       - AU_TYPE
       - ACCEPTS_MIDI
       - SOURCES
+      - UI
     creates:
       - ${target}_Core
       - ${target}_AUv3

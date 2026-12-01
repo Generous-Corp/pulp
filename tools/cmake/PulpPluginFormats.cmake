@@ -25,6 +25,19 @@ if(APPLE AND NOT COMMAND pulp_make_bundle_relocatable)
     include("${CMAKE_CURRENT_LIST_DIR}/PulpBundleRelocatable.cmake")
 endif()
 
+# Consumers may keep format entry points under src/entry. Preserve the
+# historical project-root lookup while allowing generated projects to use a
+# conventional source layout.
+function(_pulp_plugin_entry_path out_var filename)
+    if(DEFINED PULP_PLUGIN_ENTRY_DIR AND EXISTS "${PULP_PLUGIN_ENTRY_DIR}/${filename}")
+        set(${out_var} "${PULP_PLUGIN_ENTRY_DIR}/${filename}" PARENT_SCOPE)
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${filename}")
+        set(${out_var} "${CMAKE_CURRENT_SOURCE_DIR}/${filename}" PARENT_SCOPE)
+    else()
+        set(${out_var} "" PARENT_SCOPE)
+    endif()
+endfunction()
+
 # Plug-in modules are loaded by hosts through a handful of exported entry
 # points, so everything a module does not reach from them is dead weight in the
 # shipped binary. On Apple, optimized builds link with -dead_strip. The linker
@@ -44,6 +57,10 @@ if(NOT DEFINED PULP_DEAD_STRIP_PLUGINS)
         "Link Apple plug-in modules with -dead_strip in non-Debug configurations")
 endif()
 function(_pulp_plugin_module_link_hygiene module_target)
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpLinkFontconfig.cmake")
+        pulp_link_fontconfig_after_skia(${module_target})
+    endif()
     if(APPLE)
         set_target_properties(${module_target} PROPERTIES
             PULP_DEAD_STRIP "${PULP_DEAD_STRIP_PLUGINS}")
@@ -112,6 +129,7 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
         message(FATAL_ERROR "pulp_add_plugin(${target}): VST3 requested but the VST3 SDK is unavailable")
     endif()
     if(NOT PULP_${target}_VIEW_TARGET AND NOT PULP_${target}_NO_EDITOR)
+        _pulp_refuse_view_editor_from_vellum("pulp_add_plugin(${target}) VST3")
         message(FATAL_ERROR "pulp_add_plugin(${target}): VST3 GUI targets require a Pulp view target")
     endif()
 
@@ -134,10 +152,9 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
     # Both emit exactly one GetPluginFactory symbol, so the export list is
     # unchanged — the bundle's factory just enumerates N classes internally.
     set(vst3_entry "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vst3_bundle_entry.cpp")
-        set(vst3_entry "${CMAKE_CURRENT_SOURCE_DIR}/vst3_bundle_entry.cpp")
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vst3_entry.cpp")
-        set(vst3_entry "${CMAKE_CURRENT_SOURCE_DIR}/vst3_entry.cpp")
+    _pulp_plugin_entry_path(vst3_entry vst3_bundle_entry.cpp)
+    if(NOT vst3_entry)
+        _pulp_plugin_entry_path(vst3_entry vst3_entry.cpp)
     endif()
 
     if(PULP_${target}_NO_EDITOR)
@@ -170,8 +187,8 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
         target_compile_definitions(${target}_VST3 PRIVATE PULP_VST3_GUI=1)
         _pulp_apply_view_mac_objc_suffix(${target}_VST3)
         _pulp_dev_shared_ui_attach(${target} ${target}_VST3 _pulp_dev_shared)
-        _pulp_apply_ui_script_definition(${target}_VST3 "${PULP_${target}_UI_SCRIPT}")
     endif()
+    _pulp_apply_ui_script_definition(${target}_VST3 "${PULP_${target}_UI_SCRIPT}")
     _pulp_apply_macho_exports(${target}_VST3 "${target}_VST3"
         "_bundleEntry"
         "_bundleExit"
@@ -211,6 +228,24 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
             "${_pulp_vst3_windows_bundle}/Contents/${_pulp_vst3_windows_arch}")
     endif()
 
+    # Linux: the VST3 SDK's layout is <name>.vst3/Contents/<machine>-linux/<name>.so,
+    # where <machine> is what `uname -m` reports (the loader builds the path
+    # from it). The linker output stays where it is, for the same staging
+    # reasons as on Windows, and the assembled bundle is what a host scans.
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        execute_process(
+            COMMAND uname -m
+            OUTPUT_VARIABLE _pulp_vst3_linux_machine
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(NOT _pulp_vst3_linux_machine)
+            message(FATAL_ERROR "Unable to determine the Linux VST3 bundle architecture with uname -m")
+        endif()
+        set(_pulp_vst3_linux_bundle "${CMAKE_BINARY_DIR}/VST3/${name}.vst3")
+        set(_pulp_vst3_linux_contents
+            "${_pulp_vst3_linux_bundle}/Contents/${_pulp_vst3_linux_machine}-linux")
+    endif()
+
     # Info.plist: use custom if available, otherwise generate from template
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.vst3")
         set_target_properties(${target}_VST3 PROPERTIES
@@ -219,6 +254,7 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
         set(PULP_PLUGIN_NAME "${name}")
         set(PULP_BUNDLE_ID "${bundle_id}")
         set(PULP_VERSION "${version}")
+        set(PULP_MACOS_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}")
         configure_file(
             "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpInfoPlist.vst3.in"
             "${CMAKE_CURRENT_BINARY_DIR}/${target}_Info.plist.vst3"
@@ -266,6 +302,7 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
     # a missing definition silently skip staging entirely.
     if(PULP_${target}_NO_EDITOR)
         _pulp_mark_editorless_runtime(${target}_VST3)
+        _pulp_stage_ui_package_runtime(${target} ${target}_VST3)
     else()
         pulp_stage_runtime_dependencies(${target}_VST3)
     endif()
@@ -307,6 +344,33 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
             endforeach()
             unset(_pulp_vst3_runtime_file)
         endif()
+        _pulp_copy_ui_package_runtime(${target}_VST3 "${_pulp_vst3_windows_contents}")
+    endif()
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        add_custom_command(TARGET ${target}_VST3 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "${_pulp_vst3_linux_contents}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${target}_VST3>"
+                "${_pulp_vst3_linux_contents}/${name}.so"
+            COMMENT "Assembling Linux VST3 bundle ${name}.vst3"
+            VERBATIM)
+        # An editor-less target stages no sidecars. Otherwise the runtime files
+        # the shared helper stages beside the module go beside it in the bundle
+        # too, where the module's $ORIGIN rpath finds them.
+        if(NOT PULP_${target}_NO_EDITOR)
+            pulp_expected_runtime_dependencies(_pulp_vst3_runtime_files)
+            foreach(_pulp_vst3_runtime_file IN LISTS _pulp_vst3_runtime_files)
+                add_custom_command(TARGET ${target}_VST3 POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "$<TARGET_FILE_DIR:${target}_VST3>/${_pulp_vst3_runtime_file}"
+                        "${_pulp_vst3_linux_contents}/${_pulp_vst3_runtime_file}"
+                    COMMENT "Copying ${_pulp_vst3_runtime_file} into ${name}.vst3"
+                    VERBATIM)
+            endforeach()
+            unset(_pulp_vst3_runtime_file)
+        endif()
+        _pulp_copy_ui_package_runtime(${target}_VST3 "${_pulp_vst3_linux_contents}")
     endif()
     pulp_assert_runtime_dependencies_staged(${target}_VST3)
     # Attach build-info only after runtime staging has marked the target.  The
@@ -323,6 +387,7 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
         message(FATAL_ERROR "pulp_add_plugin(${target}): CLAP requested but the CLAP SDK is unavailable")
     endif()
     if(NOT PULP_${target}_VIEW_TARGET AND NOT PULP_${target}_NO_EDITOR)
+        _pulp_refuse_view_editor_from_vellum("pulp_add_plugin(${target}) CLAP")
         message(FATAL_ERROR "pulp_add_plugin(${target}): CLAP GUI targets require Pulp::view")
     endif()
 
@@ -332,10 +397,9 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
     # `clap_entry.cpp` (PULP_CLAP_PLUGIN). Both emit exactly one clap_entry
     # symbol — the bundle's factory enumerates N plugins internally.
     set(clap_entry "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/clap_bundle_entry.cpp")
-        set(clap_entry "${CMAKE_CURRENT_SOURCE_DIR}/clap_bundle_entry.cpp")
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/clap_entry.cpp")
-        set(clap_entry "${CMAKE_CURRENT_SOURCE_DIR}/clap_entry.cpp")
+    _pulp_plugin_entry_path(clap_entry clap_bundle_entry.cpp)
+    if(NOT clap_entry)
+        _pulp_plugin_entry_path(clap_entry clap_entry.cpp)
     endif()
 
     add_library(${target}_CLAP MODULE
@@ -361,8 +425,22 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
         target_compile_definitions(${target}_CLAP PRIVATE PULP_CLAP_GUI=1)
         _pulp_apply_view_mac_objc_suffix(${target}_CLAP)
         _pulp_dev_shared_ui_attach(${target} ${target}_CLAP _pulp_dev_shared)
-        _pulp_apply_ui_script_definition(${target}_CLAP "${PULP_${target}_UI_SCRIPT}")
     endif()
+    # Opt-in test-automation CLAP extensions (pulp.editor-automation/1 and /2);
+    # the forwarders are compiled out of the plug-in unless the consumer turns
+    # this on, and `pulp ship` refuses to distribute a plug-in that has them.
+    if(PULP_EDITOR_AUTOMATION_EXTENSION)
+        target_compile_definitions(${target}_CLAP PRIVATE PULP_EDITOR_AUTOMATION_EXTENSION=1)
+        get_property(_pulp_automation_warned GLOBAL PROPERTY PULP_EDITOR_AUTOMATION_WARNED)
+        if(NOT _pulp_automation_warned)
+            set_property(GLOBAL PROPERTY PULP_EDITOR_AUTOMATION_WARNED TRUE)
+            message(WARNING "PULP_EDITOR_AUTOMATION_EXTENSION is ON: CLAP plug-ins from this "
+                "build expose pulp.editor-automation/1 and /2, a test seam any host process "
+                "can drive. `pulp ship` refuses to distribute them; reconfigure with it OFF "
+                "for a shippable build.")
+        endif()
+    endif()
+    _pulp_apply_ui_script_definition(${target}_CLAP "${PULP_${target}_UI_SCRIPT}")
     _pulp_apply_macho_exports(${target}_CLAP "${target}_CLAP"
         "_clap_entry")
     _pulp_apply_elf_exports(${target}_CLAP "${target}_CLAP"
@@ -398,6 +476,7 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
             set(PULP_PLUGIN_NAME "${name}")
             set(PULP_BUNDLE_ID "${bundle_id}")
             set(PULP_VERSION "${version}")
+            set(PULP_MACOS_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}")
             configure_file(
                 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpInfoPlist.clap.in"
                 "${CMAKE_CURRENT_BINARY_DIR}/${target}_Info.plist.clap"
@@ -428,6 +507,7 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
     # a missing definition silently skip staging entirely.
     if(PULP_${target}_NO_EDITOR)
         _pulp_mark_editorless_runtime(${target}_CLAP)
+        _pulp_stage_ui_package_runtime(${target} ${target}_CLAP)
     else()
         pulp_stage_runtime_dependencies(${target}_CLAP)
     endif()
@@ -444,9 +524,7 @@ function(_pulp_add_lv2 target name bundle_id version manufacturer category)
 
     # Find LV2 entry point (convention: lv2_entry.cpp in source dir)
     set(lv2_entry "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lv2_entry.cpp")
-        set(lv2_entry "${CMAKE_CURRENT_SOURCE_DIR}/lv2_entry.cpp")
-    endif()
+    _pulp_plugin_entry_path(lv2_entry lv2_entry.cpp)
 
     add_library(${target}_LV2 MODULE
         ${PULP_${target}_CORE_OBJECTS}
@@ -488,6 +566,7 @@ function(_pulp_add_lv2 target name bundle_id version manufacturer category)
     # the same configure-time assertion and post-build staging path.
     if(PULP_${target}_NO_EDITOR)
         _pulp_mark_editorless_runtime(${target}_LV2)
+        _pulp_stage_ui_package_runtime(${target} ${target}_LV2)
     else()
         pulp_stage_runtime_dependencies(${target}_LV2)
     endif()
@@ -539,10 +618,8 @@ function(_pulp_add_aax target name bundle_id version manufacturer category manuf
 
     pulp_ensure_aax_sdk_targets()
 
-    set(aax_entry "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/aax_entry.cpp")
-        set(aax_entry "${CMAKE_CURRENT_SOURCE_DIR}/aax_entry.cpp")
-    else()
+    _pulp_plugin_entry_path(aax_entry aax_entry.cpp)
+    if(NOT aax_entry)
         message(FATAL_ERROR
             "pulp_add_plugin(${target}): AAX requested but no aax_entry.cpp was found "
             "in ${CMAKE_CURRENT_SOURCE_DIR}")
@@ -634,28 +711,28 @@ function(_pulp_add_aax target name bundle_id version manufacturer category manuf
 endfunction()
 
 # ── Internal: AU v2 target ──────────────────────────────────────────────
-function(_pulp_add_au target name bundle_id version manufacturer category plugin_code manufacturer_code accepts_midi)
+function(_pulp_add_au target name bundle_id version manufacturer category plugin_code manufacturer_code accepts_midi display_name)
     if(NOT _PULP_AUSDK_TARGET)
         message(FATAL_ERROR "pulp_add_plugin(${target}): AU requested but AudioUnitSDK is unavailable")
     endif()
     if(NOT PULP_${target}_VIEW_TARGET AND NOT PULP_${target}_NO_EDITOR)
+        _pulp_refuse_view_editor_from_vellum("pulp_add_plugin(${target}) AU")
         message(FATAL_ERROR "pulp_add_plugin(${target}): AU GUI targets require Pulp::view")
     endif()
 
     # Find AU entry point (convention: au_v2_entry.cpp in source dir)
-    set(au_entry "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/au_v2_entry.cpp")
-        set(au_entry "${CMAKE_CURRENT_SOURCE_DIR}/au_v2_entry.cpp")
-    endif()
+    _pulp_plugin_entry_path(au_entry au_v2_entry.cpp)
 
     if(PULP_${target}_NO_EDITOR)
         # No Pulp view editor: without PULP_AU_GUI there is no ViewBridge
         # Cocoa view factory. A plug-in that declares UI <package> gets the
         # view-free contract factory (au_v2_contract_view.mm) instead, which
         # serves the package's editor; any other editor-less AU reports no
-        # kAudioUnitProperty_CocoaUI, so hosts show their generic editor.
+        # kAudioUnitProperty_CocoaUI, so hosts show their generic editor. In an
+        # SDK whose UI is Vellum a plug-in with no editor keyword gets the
+        # contract factory too: its editor is Processor::editor_factory()'s.
         set(_pulp_au_contract_view "")
-        if(PULP_${target}_UI_PACKAGE)
+        if(PULP_${target}_UI_PACKAGE OR PULP_${target}_EDITOR_FROM_FACTORY)
             set(_pulp_au_contract_view ${_PULP_FORMAT_SOURCE_DIR}/au_v2_contract_view.mm)
         endif()
         add_library(${target}_AU MODULE
@@ -703,7 +780,7 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
     set(_pulp_au_cocoa_class_suffix "${manufacturer_code}_${plugin_code}")
     string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _pulp_au_cocoa_class_suffix
         "${_pulp_au_cocoa_class_suffix}")
-    if(PULP_${target}_NO_EDITOR AND PULP_${target}_UI_PACKAGE)
+    if(PULP_${target}_NO_EDITOR AND (PULP_${target}_UI_PACKAGE OR PULP_${target}_EDITOR_FROM_FACTORY))
         target_compile_definitions(${target}_AU PRIVATE
             PULP_AU_CONTRACT_VIEW_FACTORY_CLASS=PulpAUContractViewFactory_${_pulp_au_cocoa_class_suffix}
             PULP_AU_CONTRACT_HOST_VIEW_CLASS=PulpAUContractHostView_${_pulp_au_cocoa_class_suffix})
@@ -731,9 +808,7 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
     # this target also inherit).
     set_target_properties(${target}_AU PROPERTIES CXX_STANDARD 23)
     target_compile_features(${target}_AU PUBLIC cxx_std_23)
-    if(NOT PULP_${target}_NO_EDITOR)
-        _pulp_apply_ui_script_definition(${target}_AU "${PULP_${target}_UI_SCRIPT}")
-    endif()
+    _pulp_apply_ui_script_definition(${target}_AU "${PULP_${target}_UI_SCRIPT}")
     target_include_directories(${target}_AU PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
     # AudioUnitSDK 1.4 headers (`AUUtility.h`) use `std::expected` /
@@ -763,6 +838,13 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
         set(PULP_BUNDLE_ID "${bundle_id}")
         set(PULP_VERSION "${version}")
         set(PULP_MANUFACTURER "${manufacturer}")
+        # The display name lands inside an XML <string>; escape & first.
+        set(_pulp_au_display_xml "${display_name}")
+        string(REPLACE "&" "&amp;" _pulp_au_display_xml "${_pulp_au_display_xml}")
+        string(REPLACE "<" "&lt;" _pulp_au_display_xml "${_pulp_au_display_xml}")
+        string(REPLACE ">" "&gt;" _pulp_au_display_xml "${_pulp_au_display_xml}")
+        set(PULP_AU_DISPLAY_NAME "${_pulp_au_display_xml}")
+        set(PULP_MACOS_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}")
         set(PULP_MANUFACTURER_CODE "${manufacturer_code}")
         set(PULP_PLUGIN_CODE "${plugin_code}")
         _pulp_metadata_resolve_au(_pulp_au_meta
@@ -796,6 +878,7 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
     # a missing definition silently skip staging entirely.
     if(PULP_${target}_NO_EDITOR)
         _pulp_mark_editorless_runtime(${target}_AU)
+        _pulp_stage_ui_package_runtime(${target} ${target}_AU)
     else()
         pulp_stage_runtime_dependencies(${target}_AU)
     endif()

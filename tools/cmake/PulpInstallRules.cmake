@@ -48,9 +48,12 @@ list(APPEND PULP_SDK_TARGETS
     pulp-interchange pulp-dawproject-import pulp-dawproject-export pulp-smf-interop pulp-smf-interchange
     pulp-audio pulp-midi pulp-signal pulp-dataplane pulp-dataplane-audio pulp-graph
     pulp-format pulp-format-core pulp-format-view pulp-sequence
-    pulp-osc pulp-canvas pulp-design-ir pulp-view-core pulp-view-tooling pulp-view-platform pulp-view-native pulp-view
+    pulp-osc pulp-canvas pulp-design-ir pulp-view-core pulp-editor-bridge pulp-view-tooling pulp-view-platform pulp-view-native pulp-view
     pulp-standalone pulp-standalone-native pulp-standalone-contract pulp-dsl pulp-native-components
 )
+if(TARGET pulp-device)
+    list(APPEND PULP_SDK_TARGETS pulp-device)
+endif()
 if(TARGET pulp-audio-analysis)
     list(APPEND PULP_SDK_TARGETS pulp-audio-analysis)
 endif()
@@ -127,6 +130,9 @@ endif()
 if(TARGET pulp-gpu-device)
     list(APPEND PULP_SDK_TARGETS pulp-gpu-device)
 endif()
+if(TARGET pulp-gpu-compute)
+    list(APPEND PULP_SDK_TARGETS pulp-gpu-compute)
+endif()
 if(TARGET pulp-render)
     list(APPEND PULP_SDK_TARGETS pulp-render)
 endif()
@@ -187,12 +193,115 @@ endif()
 if(TARGET pulp-inspect-authoring)
     list(APPEND PULP_SDK_TARGETS pulp-inspect-authoring)
 endif()
+if(TARGET pulp-inspect-installed-host-runtime)
+    list(APPEND PULP_SDK_TARGETS pulp-inspect-installed-host-runtime)
+endif()
 
 # The native surface (integrations/pulp-native) for an editor that brings its
 # own renderer: MetalSurface, FramePump and input translation on macOS, GlSurface
 # on Windows, and the shared input and surface types on every platform.
 if(TARGET pulp-native)
     list(APPEND PULP_SDK_TARGETS pulp-native)
+endif()
+
+# The optional Vellum editor bridge is part of the installed SDK when it was
+# enabled for this build. Generated `pulp create --ui vellum` projects link
+# against this exported target and its public headers.
+set(PULP_SDK_HAS_VELLUM_BRIDGE OFF)
+if(TARGET pulp-vellum)
+    list(APPEND PULP_SDK_TARGETS pulp-vellum)
+    set(PULP_SDK_HAS_VELLUM_BRIDGE ON)
+endif()
+# The Vellum version the bridge was compiled against. PulpConfig requires it
+# exactly, so a consumer never pairs these archives with another Vellum ABI.
+get_property(PULP_SDK_VELLUM_VERSION GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+# Whether the installed Pulp::view, Pulp::canvas, Pulp::render,
+# Pulp::view-native and Pulp::design-import come from Vellum
+# (PulpVellumUiCompat.cmake). On in a tree configured with
+# PULP_UI_FROM_VELLUM_IN_TREE, which builds none of Pulp's own UI libraries, so
+# `cmake --install` of such a tree is a Vellum-mode SDK. It needs the bridge
+# and must not coexist with Pulp's own view core.
+set(PULP_SDK_UI_FROM_VELLUM OFF)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(PULP_SDK_UI_FROM_VELLUM ON)
+endif()
+if(PULP_SDK_UI_FROM_VELLUM AND (NOT TARGET pulp-vellum OR TARGET pulp-view-core))
+    message(FATAL_ERROR
+        "PULP_SDK_UI_FROM_VELLUM needs the Vellum bridge (pulp-vellum) and no "
+        "Pulp view core (pulp-view-core) in the same SDK")
+endif()
+# Such an SDK carries the Vellum it was compiled against, at the path PulpConfig
+# hints (share/pulp/vellum-sdk/<version>/sdk), so a consumer given only the Pulp
+# prefix resolves the exact Vellum its archives need. A Vellum staged by
+# bundle_vellum_sdk.py comes with the rest of its release archive (the Vellum
+# CLI and its tooling) beside sdk/, the layout a release has, so the CLI's
+# Vellum forwards find it. The Vellum SDK's own notices travel inside it
+# (share/doc/Vellum).
+# Checked when installing, not when configuring, so a tree built against a
+# Vellum build directory still configures and builds; only its install refuses.
+# The install copies only a root that holds a Vellum SDK and nothing else, then
+# records the copy's provenance (PulpVellumSdkProvenance.cmake): the pinned or
+# another release only when every copied file matches the manifest
+# bundle_vellum_sdk.py staged with it, and otherwise a local, unverified Vellum.
+if(PULP_SDK_UI_FROM_VELLUM)
+    get_property(_pulp_vellum_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
+    get_filename_component(_pulp_vellum_sdk_root "${_pulp_vellum_sdk_dir}/../../.." ABSOLUTE)
+    set(_pulp_vellum_installed
+        "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}")
+    set(_pulp_vellum_scripts "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake")
+    install(CODE "
+        set(PULP_VELLUM_SDK_DIR \"${_pulp_vellum_sdk_dir}\")
+        set(PULP_VELLUM_SDK_ROOT \"${_pulp_vellum_sdk_root}\")
+        set(PULP_VELLUM_SDK_VERSION \"${PULP_SDK_VELLUM_VERSION}\")
+        set(PULP_VELLUM_SDK_DEST \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_pulp_vellum_installed}\")
+        set(PULP_VELLUM_LOCK_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock\")")
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallCheck.cmake")
+    install(DIRECTORY "${_pulp_vellum_sdk_root}/"
+        DESTINATION "${_pulp_vellum_installed}/sdk"
+        USE_SOURCE_PERMISSIONS)
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallArchive.cmake")
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallRecord.cmake")
+    # The headers of the parts that are not ported, which could only fail to
+    # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).
+    pulp_vellum_in_tree_drop_installed_headers()
+    # pulp-inspect-runtime-eval compiles core/view's script inspector bridge in
+    # this mode from inspect's rewritten copy, which includes Vellum's headers;
+    # its consumers need that header, at its usual include path.
+    if(TARGET pulp-inspect-runtime-eval)
+        get_property(_pulp_inspect_kept_bridge GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER)
+        if(NOT _pulp_inspect_kept_bridge)
+            message(FATAL_ERROR "PULP_UI_FROM_VELLUM_IN_TREE: pulp-inspect-runtime-eval is "
+                "exported, but inspect/CMakeLists.txt published no PULP_INSPECT_KEPT_BRIDGE_HEADER")
+        endif()
+        install(FILES "${_pulp_inspect_kept_bridge}"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/view")
+        unset(_pulp_inspect_kept_bridge)
+    endif()
+    unset(_pulp_vellum_installed)
+    unset(_pulp_vellum_scripts)
+    unset(_pulp_vellum_sdk_dir)
+    unset(_pulp_vellum_sdk_root)
+endif()
+if(TARGET pulp-vellum-scripted)
+    list(APPEND PULP_SDK_TARGETS pulp-vellum-scripted)
+endif()
+# The optional Vellum audio meters/scopes package links Vellum::Value and
+# Vellum::MirrorView_core PUBLIC, so PulpConfig must re-find Vellum for it too.
+if(TARGET pulp-vellum-audio)
+    list(APPEND PULP_SDK_TARGETS pulp-vellum-audio)
+    set(PULP_SDK_HAS_VELLUM_BRIDGE ON)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum-audio/include/pulp/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
+endif()
+# The optional retained view components link Vellum::MirrorView_core PUBLIC for
+# the same reason.
+if(TARGET pulp-vellum-components)
+    list(APPEND PULP_SDK_TARGETS pulp-vellum-components)
+    set(PULP_SDK_HAS_VELLUM_BRIDGE ON)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum-components/include/pulp/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
 endif()
 
 # pulp-canvas links pulp-bundled-fonts privately when Skia is on.
@@ -212,6 +321,13 @@ if(TARGET pulp-arm64ec-stl-thunks)
     install(FILES "${PULP_ARM64EC_STL_THUNKS}"
         DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RENAME pulp-arm64ec-stl-thunks.lib)
+endif()
+
+# The in-tree Vellum mode leaves Pulp's UI directories out, so their targets
+# are not in this tree to export (PulpVellumUiInTree.cmake).
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_vellum_in_tree_drop_ui_targets(PULP_SDK_TARGETS)
+    pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS)
 endif()
 
 foreach(_sdk_target IN LISTS PULP_SDK_TARGETS)
@@ -361,11 +477,15 @@ if(TARGET pulp-authoring-capsule)
     list(APPEND _pulp_sdk_header_subsystems authoring_capsule)
 endif()
 list(APPEND _pulp_sdk_header_subsystems
-    simd timeline_agent_view timeline_editor playback interchange dawproject smf events content state audio midi signal dataplane graph format sequence osc canvas
-    render view gpu_audio native-components dsl
+    simd timeline_agent_view timeline_editor playback interchange dawproject smf events content state device audio midi signal dataplane graph format sequence osc canvas
+    render view editor_bridge gpu_audio native-components dsl
 )
 if(TARGET pulp-host)
     list(APPEND _pulp_sdk_header_subsystems host)
+endif()
+# Nor are the headers of the UI directories that mode leaves out.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_vellum_in_tree_drop_ui_headers(_pulp_sdk_header_subsystems)
 endif()
 foreach(subsystem IN LISTS _pulp_sdk_header_subsystems)
     set(_inc_dir "${CMAKE_CURRENT_SOURCE_DIR}/core/${subsystem}/include")
@@ -378,6 +498,18 @@ foreach(subsystem IN LISTS _pulp_sdk_header_subsystems)
 endforeach()
 unset(_pulp_sdk_header_subsystems)
 
+if(TARGET pulp-device)
+    install(FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/device/schema/pulp-device-package.schema.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/device")
+endif()
+
+if(TARGET pulp-vellum)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/include/pulp/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
+endif()
+
 if(TARGET pulp-native)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-native/include/pulp/"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
@@ -385,10 +517,13 @@ if(TARGET pulp-native)
 endif()
 
 # GraphEditorView is an audio-UI header kept outside view-core, while retaining
-# its public pulp/view/widgets include path for installed consumers.
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/core/view/audio/include/pulp/"
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
-    FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
+# its public pulp/view/widgets include path for installed consumers. Not in
+# PULP_UI_FROM_VELLUM_IN_TREE, which leaves core/view out.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/core/view/audio/include/pulp/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
+endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/audio/analysis/include/pulp")
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/audio/analysis/include/pulp/"
@@ -475,6 +610,8 @@ elseif(TARGET pulp-inspect-protocol)
     endif()
     if(TARGET pulp-inspect-runtime)
         install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/capture_source.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_development_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_ui_executor.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_standalone_ui_adapter.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_main_thread_executor.hpp"
@@ -516,6 +653,15 @@ elseif(TARGET pulp-inspect-protocol)
         install(FILES
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/value_channel_telemetry_broker.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_telemetry_tap.hpp"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
+    endif()
+    # The Motion executor header declares only the factory's config types; a
+    # host composed without Motion includes it and links no Motion code.
+    if(TARGET pulp-inspect-installed-host-runtime)
+        install(FILES
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_host_observability_bundle.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_installed_host.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/inspect/include/pulp/inspect/control_motion_executor.hpp"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/inspect")
     endif()
 endif()
@@ -770,9 +916,8 @@ file(WRITE "${CMAKE_BINARY_DIR}/sdk_build_type.txt"
      "${CMAKE_BUILD_TYPE}\n")
 install(FILES "${CMAKE_BINARY_DIR}/sdk_build_type.txt" DESTINATION ".")
 
-# Preserve the exact source identity in ordinary cmake --install prefixes.
-# This is local provenance only; release eligibility still requires the
-# separately verified release marker.
+# Capture fallback provenance for installs where Git is unavailable.
+# The generated install script refreshes it from the checkout when Git is present.
 find_package(Git REQUIRED)
 execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${PULP_ROOT_DIR}" rev-parse HEAD
     OUTPUT_VARIABLE PULP_SOURCE_INSTALL_SHA OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -888,6 +1033,14 @@ write_basic_package_version_file(
     COMPATIBILITY SameMajorVersion
 )
 
+# Whether PulpConfig verifies the installed Three.js runtime and its AUv3 build
+# assets. A Vellum-mode SDK ships no web-compat shim (a core/view script), and
+# nothing it builds consumes the runtime, so it does not advertise one.
+set(PULP_SDK_HAS_THREEJS_RUNTIME "${PULP_HAS_THREEJS}")
+if(PULP_SDK_UI_FROM_VELLUM)
+    set(PULP_SDK_HAS_THREEJS_RUNTIME FALSE)
+endif()
+
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpConfig.cmake.in"
     "${CMAKE_BINARY_DIR}/PulpConfig.cmake"
@@ -915,6 +1068,8 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpUiAssets.cmake"
     # Included by PulpUtils.cmake: pulp_add_plugin(... UI <package>).
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpEditorPackage.cmake"
+    # Included by generated --ui vellum projects.
+    "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake"
     # Included by PulpUtils.cmake: pulp_add_js_bytecode().
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpJsBytecode.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpInstall.cmake"
@@ -925,6 +1080,10 @@ install(FILES
     # build-time finalize script relative to its own directory.
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpFinalizeBuildInfo.cmake"
+    # Included by PulpUtils.cmake: ThirdPartyNotices files in plug-in bundles.
+    # It measures an installed consumer's closure with PulpConsumerClosure.
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpThirdPartyNotices.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpConsumerClosure.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpDevSharedUi.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpPluginFormats.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpWindowsTargetArch.cmake"
@@ -975,6 +1134,8 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpVerifyRuntimeStaging.cmake"
     # Included by PulpConfig.cmake to find the gpu-runtime package beside the SDK.
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpGpuRuntimeRecord.cmake"
+    # Included by PulpConfig.cmake for the Vellum-backed UI target names.
+    "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/FindSkia.cmake"
     # Included by FindSkia.cmake relative to its own directory.
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpSkiaDawnProvider.cmake"
@@ -1042,9 +1203,14 @@ install(FILES
     # pulp_add_ios_auv3() consumes these at downstream build time when the
     # installed SDK advertises its verified Three.js runtime.
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/bundle_threejs_for_jsc.mjs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/core/view/js/web-compat-three-shim.js"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Pulp/scripts
 )
+# The Three.js shim is a core/view script, which PULP_UI_FROM_VELLUM_IN_TREE
+# leaves out.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/core/view/js/web-compat-three-shim.js"
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Pulp/scripts)
+endif()
 
 # Templates for standalone project scaffolding
 install(DIRECTORY tools/templates/
@@ -1132,7 +1298,7 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/au_v2_contract_view.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/au_v3_contract_view.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/au_v3_contract_view.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/au_view_controller_ios.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/au_view_controller_mac.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/vst3_plug_view.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/core/format/src/vst3_no_editor.cpp"
@@ -1152,10 +1318,12 @@ install(FILES
 # archive references Chromium raw_ptr / PartitionAlloc support symbols without
 # shipping a PartitionAlloc archive. Installed SDK consumers need the same
 # source because they link the installed Skia archives through find_package(Pulp).
-install(FILES
-    "${CMAKE_CURRENT_SOURCE_DIR}/core/canvas/src/skia_chromium_raw_ptr_compat.cpp"
-    DESTINATION src/pulp/canvas
-)
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    install(FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/canvas/src/skia_chromium_raw_ptr_compat.cpp"
+        DESTINATION src/pulp/canvas
+    )
+endif()
 
 # macOS view/window/accessibility Objective-C cluster. _pulp_apply_view_mac_objc_suffix()
 # (PulpUtils.cmake) compiles a per-binary copy of these into each shipped plug-in /
@@ -1164,8 +1332,10 @@ install(FILES
 # there — otherwise an installed-SDK consumer silently falls back to pulp-view-core's
 # shared fixed-name copies and the cross-plug-in class collision returns. The
 # private headers (pulp_mac_objc_names.h, mac_gpu_host_config.h + the window_host_mac split headers) ship
-# alongside because the .mm include them by relative path.
-if(APPLE)
+# alongside because the .mm include them by relative path. Not in
+# PULP_UI_FROM_VELLUM_IN_TREE: the cluster is Pulp's own window host, which that
+# mode leaves out, and a plug-in must not compile it beside Vellum's.
+if(APPLE AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     install(FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/core/view/platform/mac/app_menu_mac.hpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/core/view/platform/mac/app_menu_mac.mm"

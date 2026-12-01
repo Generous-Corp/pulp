@@ -7,7 +7,7 @@
 #include <pulp/view/widget_skin_derive.hpp>
 #include <pulp/view/screenshot_compare.hpp>
 #include <pulp/view/screenshot.hpp>
-#include <pulp/view/editor_bridge.hpp>
+#include <pulp/view/editor_bridge_scaffold.hpp>
 #include <pulp/view/inspector.hpp>
 #include <choc/text/choc_JSON.h>
 #include <pulp/view/script_engine.hpp>
@@ -23,6 +23,7 @@
 #include "browser_import_session.hpp"
 #include "browser_probe_cache.hpp"
 #include "browser_capture_limits.hpp"
+#include "sealed_font_files.hpp"
 #include "node_runtime.hpp"
 #include "import_design_cli_help.hpp"
 #include "import_document_refusals.hpp"
@@ -635,12 +636,12 @@ bool has_blocking_asset_diagnostic(const IRAssetManifest& manifest) {
     return false;
 }
 
-DesignIrAssetOptions make_asset_options(const std::string& input_file,
-                                        const std::string& input_url,
-                                        bool allow_network_fetch,
-                                        int asset_timeout_ms,
-                                        const std::string& asset_cache_dir,
-                                        const std::unordered_map<std::string, std::string>& expected_asset_hashes) {
+DesignIrAssetOptions
+make_asset_options(const std::string& input_file, const std::string& input_url,
+                   bool allow_network_fetch, int asset_timeout_ms,
+                   const std::string& asset_cache_dir,
+                   const std::unordered_map<std::string, std::string>& expected_asset_hashes,
+                   const std::vector<fs::path>& extra_asset_roots = {}) {
     DesignIrAssetOptions asset_options;
     asset_options.allow_network_fetch = allow_network_fetch;
     asset_options.network_timeout_ms = asset_timeout_ms;
@@ -654,6 +655,7 @@ DesignIrAssetOptions make_asset_options(const std::string& input_file,
                                           : input_path.parent_path();
     }
     asset_options.expected_hash_by_uri = expected_asset_hashes;
+    asset_options.extra_asset_roots = extra_asset_roots;
     return asset_options;
 }
 
@@ -1702,6 +1704,7 @@ struct CliOptions {
     bool fit_authored_frame = false, offline = false;
     int asset_timeout_ms = 30000;
     std::string asset_cache_dir;
+    std::vector<fs::path> extra_asset_roots;
     std::unordered_map<std::string, std::string> expected_asset_hashes;
     // User recognition mappings are merged over the built-in Figma library.
     std::string recognition_manifest_path;
@@ -2029,6 +2032,13 @@ static std::optional<int> parse_cli_args(int argc, char* argv[], CliOptions& opt
             }
             if (!parse_positive_int_arg("--asset-timeout-ms", argv[++i], opt.asset_timeout_ms))
                 return 2;
+        } else if (std::strcmp(argv[i], "--asset-root") == 0) {
+            std::error_code root_ec;
+            if (i + 1 >= argc || !fs::is_directory(argv[i + 1], root_ec)) {
+                std::cerr << "Error: --asset-root requires an existing directory\n";
+                return 2;
+            }
+            opt.extra_asset_roots.push_back(fs::absolute(argv[++i], root_ec));
         } else if (std::strcmp(argv[i], "--asset-hash") == 0) {
             if (i + 1 >= argc) {
                 std::cerr << "Error: --asset-hash requires <uri=sha256-hex>\n";
@@ -2289,6 +2299,7 @@ int main(int argc, char* argv[]) {
     auto& offline = cli.offline;
     auto& asset_timeout_ms = cli.asset_timeout_ms;
     auto& asset_cache_dir = cli.asset_cache_dir;
+    auto& extra_asset_roots = cli.extra_asset_roots;
     auto& expected_asset_hashes = cli.expected_asset_hashes;
     auto& recognition_manifest_path = cli.recognition_manifest_path;
     auto& param_binding_manifest_path = cli.param_binding_manifest_path;
@@ -2474,11 +2485,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: --detect-only requires --file <path> or --directory <path>\n";
             return 1;
         }
-        if (!fs::exists(scan_path)) {
+        std::error_code scan_ec;
+        if (!fs::exists(scan_path, scan_ec) || scan_ec) {
             std::cerr << "Error: path does not exist: " << scan_path << "\n";
             return 1;
         }
-        if (!report_new_format && fs::is_regular_file(scan_path)) {
+        if (!report_new_format && fs::is_regular_file(scan_path, scan_ec)) {
             const auto explicit_browser = browser_path.empty()
                 ? std::optional<fs::path>{}
                 : std::optional<fs::path>{browser_path};
@@ -2494,15 +2506,15 @@ int main(int argc, char* argv[]) {
         if (!compat_override.empty()) {
             compat_path = compat_override;
         } else {
-            fs::path start = fs::is_directory(scan_path)
-                ? fs::path(scan_path)
-                : fs::path(scan_path).parent_path();
+            fs::path start = fs::is_directory(scan_path, scan_ec)
+                                 ? fs::path(scan_path)
+                                 : fs::path(scan_path).parent_path();
             if (start.empty()) start = fs::current_path();
             compat_path = det::find_compat_json(start);
             if (compat_path.empty())
                 compat_path = det::find_compat_json(fs::current_path());
         }
-        if (compat_path.empty() || !fs::exists(compat_path)) {
+        if (compat_path.empty() || !fs::exists(compat_path, scan_ec) || scan_ec) {
             std::cerr << "Error: compat.json not found"
                          " (pass --compat <path> or run from a Pulp checkout)\n";
             return 1;
@@ -3064,6 +3076,9 @@ int main(int argc, char* argv[]) {
         input_file = pulp_zip_keepalive->scene_json_path.string();
         std::cout << "Persisted ZIP assets → " << pulp_zip_keepalive->final_dir << "\n";
     }
+    const auto source_roots = pulp::import_design::import_asset_source_roots(
+        make_asset_options(input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                           asset_cache_dir, {}, extra_asset_roots));
 
     if (execute_bundle && !runtime_error.empty()) {
         // Surface the harness-fallback reason so users can tell when the
@@ -3290,17 +3305,19 @@ int main(int argc, char* argv[]) {
 
     if (artifact_emit == ArtifactEmit::ir_json) {
         if (import_preparation.refreshes_source_assets()) {
-            const auto asset_options = make_asset_options(
-                input_file, input_url, allow_network_fetch,
-                asset_timeout_ms, asset_cache_dir, expected_asset_hashes);
+            const auto asset_options =
+                make_asset_options(input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                                   asset_cache_dir, expected_asset_hashes, extra_asset_roots);
             refresh_design_ir_asset_manifest(ir, asset_options);
             print_asset_manifest_diagnostics(ir.asset_manifest);
             if (has_blocking_asset_diagnostic(ir.asset_manifest)) return 1;
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(
-                    ir, output_file, &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, output_file, source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                    &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3330,9 +3347,9 @@ int main(int argc, char* argv[]) {
     if (artifact_emit == ArtifactEmit::cpp) {
         const auto paths = resolve_cpp_output_paths(output_file);
         if (import_preparation.refreshes_source_assets()) {
-            const auto asset_options = make_asset_options(
-                input_file, input_url, allow_network_fetch,
-                asset_timeout_ms, asset_cache_dir, expected_asset_hashes);
+            const auto asset_options =
+                make_asset_options(input_file, input_url, allow_network_fetch, asset_timeout_ms,
+                                   asset_cache_dir, expected_asset_hashes, extra_asset_roots);
             refresh_design_ir_asset_manifest(ir, asset_options);
             print_asset_manifest_diagnostics(ir.asset_manifest);
             if (has_blocking_asset_diagnostic(ir.asset_manifest)) return 1;
@@ -3340,10 +3357,12 @@ int main(int argc, char* argv[]) {
                 ir, ir.asset_manifest,
                 asset_options.base_directory.string());
         }
-        if (!dry_run) {
+        {
             std::string localization_error;
-            if (!pulp::import_design::localize_ir_assets(
-                    ir, paths.source.string(), &localization_error)) {
+            if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                                ir, paths.source.string(), source_roots, &localization_error)
+                          : pulp::import_design::localize_ir_assets(
+                                ir, paths.source.string(), source_roots, &localization_error))) {
                 std::cerr << "Error: " << localization_error << "\n";
                 return 1;
             }
@@ -3535,19 +3554,21 @@ int main(int argc, char* argv[]) {
     // absolute asset_path, stamps true PNG dims / opaque-core / asset-bleed
     // metadata, derives sampled fader+meter skins, and resolves bundled fonts.
     if (import_preparation.runs_source_analysis()) {
-        pulp::import_design::resolve_sprite_skins(
-            ir, input_file, use_silver_knobs, skin_faders, skin_meters);
+        pulp::import_design::resolve_sprite_skins(ir, input_file, source_roots, use_silver_knobs,
+                                                  skin_faders, skin_meters);
     }
 
     // Self-contained JS export: copy referenced assets to `<outdir>/assets/`
     // and rewrite the IR to output-relative paths BEFORE codegen, so the
     // emitted setImageSource/registerFont calls survive the decode scratch
-    // dir's deletion. Skipped for --dry-run (must not write files) and for
+    // dir's deletion. --dry-run only verifies (writes nothing, still refuses an escape); skipped for
     // baked emits (cpp/swiftui codegen does not consume asset paths).
-    if (!dry_run && artifact_emit == ArtifactEmit::js) {
+    if (artifact_emit == ArtifactEmit::js) {
         std::string localization_error;
-        if (!pulp::import_design::localize_ir_assets(
-                ir, output_file, &localization_error)) {
+        if (!(dry_run ? pulp::import_design::verify_ir_asset_containment(
+                            ir, output_file, source_roots, &localization_error)
+                      : pulp::import_design::localize_ir_assets(ir, output_file, source_roots,
+                                                                &localization_error))) {
             std::cerr << "Error: " << localization_error << "\n";
             return 1;
         }
@@ -3855,6 +3876,11 @@ int main(int argc, char* argv[]) {
         render_root.flex().direction = FlexDirection::column;
         StateStore render_store;
         ScriptEngine render_engine;
+        // Fonts beside the script are sealed into a shipped panel and register
+        // without any path lookup; seal the same files here so the validation
+        // render resolves them the way the plug-in will.
+        const auto sealed_fonts =
+            pulp::import_design::read_sealed_font_files(ir, fs::path(output_file).parent_path());
         WidgetBridge render_bridge(render_engine, render_root, render_store);
         // The generated JS references its assets relative to the output file.
         render_bridge.set_script_base_dir(fs::path(output_file).parent_path());
@@ -3863,6 +3889,7 @@ int main(int argc, char* argv[]) {
         // import on the developer's machine, so the raw-path opt-in is safe
         // here; a hosted editor keeps the default refusal.
         render_bridge.set_allow_unreviewed_file_paths(true);
+        render_bridge.set_embedded_assets(sealed_fonts.assets);
         try {
             render_bridge.load_script(js);
         } catch (const std::exception& e) {

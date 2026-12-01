@@ -314,7 +314,7 @@ class CheckSkiaPinTests(unittest.TestCase):
         )
         self.assertEqual(
             pins.SKIA_BUILDER_REF,
-            "312f05e24a5d5a45d4a3e70ca70ff3ccff1b4d97",
+            "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2",
         )
         self.assertIn("linux-x64", pins.RELEASE_ASSET_SHA256)
         # Bundled Dawn/HarfBuzz/ICU revisions remain Skia-internal; the exact
