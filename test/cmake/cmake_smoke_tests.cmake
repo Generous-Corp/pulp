@@ -1597,6 +1597,14 @@ add_test(NAME cmake-control-capability-markers
 set_tests_properties(cmake-control-capability-markers PROPERTIES
     LABELS "cmake;control;ship" TIMEOUT 60)
 
+add_test(NAME cmake-control-capability-markers-nested
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/control-capability-markers-nested
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_capability_markers_nested.cmake)
+set_tests_properties(cmake-control-capability-markers-nested PROPERTIES
+    LABELS "cmake;control;ship" TIMEOUT 60)
+
 # Every file under share/pulp is installed into each consumer's SDK, so none may
 # name a build host, a local path, a user or a private repository. This scans
 # the source copies of the Pulp-authored files installed there; vendored and
