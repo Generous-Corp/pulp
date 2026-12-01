@@ -1352,19 +1352,28 @@ ship a plug-in with it ON. Tests: `[editor-automation]` in
 `test/test_clap_contract_editor.cpp`, built twice (`pulp-test-clap-contract-editor`
 proves it absent, `pulp-test-clap-contract-editor-automation` exercises it).
 
-`pulp.editor-automation/2` (`PULP_CLAP_EXT_EDITOR_AUTOMATION_2`, same opt-in) adds
-`observe(plugin, query_json, &reply_json)` and `inject_input(plugin, request_json,
-&error)`, forwarding to the open editor's `EditorAutomation`, plus `free_text`
-for the strings both return. The Vellum editors implement them
-(`integrations/pulp-vellum/src/view_automation.cpp`): `{"what":"tree"}` (or an
-empty query) returns every view with its kind, id, bounds in root coordinates,
-and a knob, fader or toggle's value and label; `{"type":"click","at":[x,y]}` and
-`{"type":"drag","from":[x,y],"to":[x,y],"steps":n}` drive the views' own
-`simulate_click`/`simulate_drag`. A host declares the ABI itself (it links
-nothing of the plug-in). Tests: the `[editor-automation]` cases (both CLAP
-builds) and `pulp-test-pulp-vellum-editor "[editor-automation]"`. Gotcha: a
-control that opens at an end of its range cannot move further that way, so a
-round-trip drag must go away from the nearer end.
+`pulp.editor-automation/2` (same opt-in) adds `observe` and `inject_input`,
+each `int32_t (plugin, request, &reply, &error)`, plus `free_text`. The ABI is
+the C header `pulp/format/clap_editor_automation.h` (status codes, string and
+null contract, `[main-thread]`); the guide is
+`docs/guides/editor-host-contract.md`. The forwarders use the editor's
+`EditorAutomationRequests` form when it has one (statuses, a hit reply) and fall
+back to `EditorAutomation::observe`/`inject_input` (UNSUPPORTED or REFUSED on
+failure). `EditorAutomation` itself is not extended, because a prebuilt UI
+package would keep the old vtable. Tests: the `[editor-automation]` cases
+(both CLAP builds), `pulp-test-pulp-vellum-editor "[editor-automation]"`,
+`clap-editor-automation-c-abi` (the header compiled and run as C), and the ship
+guard's `[editor-automation]` cases.
+
+Gotchas:
+- A control that opens at an end of its range cannot move further that way, so
+  a round-trip drag must go away from the nearer end.
+- Every out-parameter is nulled on entry, so a host may free unconditionally;
+  a test that pre-sets them to null cannot see a forwarder that forgets. The
+  forwarder tests start them as a non-null sentinel.
+- `pulp ship` finds a flagged plug-in by the `pulp.editor-automation/` bytes in
+  its binary (the ids `get_extension()` compares). The option is sticky in
+  `CMakeCache.txt`, which is why the guard reads the artifact, not the cache.
 
 ## Editor resize contract (aspect-lock vs free reflow)
 

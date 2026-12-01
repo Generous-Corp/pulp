@@ -26,6 +26,7 @@
 #include <clap/ext/params.h>
 #include <clap/ext/state.h>
 #include <clap/ext/posix-fd-support.h>
+#include <clap/ext/thread-check.h>
 #include <clap/ext/timer-support.h>
 
 #include <array>
@@ -33,6 +34,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -137,7 +139,10 @@ struct FakeHost {
     clap_host_state_t state{};
     clap_host_timer_support_t timers{};
     clap_host_posix_fd_support_t fds{};
+    clap_host_thread_check_t thread_check{};
     bool offers_timers = false;
+    // When set, the host offers clap.thread-check and reports this answer.
+    std::optional<bool> on_main_thread;
     bool offers_fds = false;
     std::vector<int> live_fds;
     bool refuse_timers = false;
@@ -169,7 +174,15 @@ struct FakeHost {
                 return self->offers_timers ? &self->timers : nullptr;
             if (std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT) == 0)
                 return self->offers_fds ? &self->fds : nullptr;
+            if (std::strcmp(id, CLAP_EXT_THREAD_CHECK) == 0)
+                return self->on_main_thread.has_value() ? &self->thread_check : nullptr;
             return nullptr;
+        };
+        thread_check.is_main_thread = [](const clap_host_t* h) {
+            return *static_cast<FakeHost*>(h->host_data)->on_main_thread;
+        };
+        thread_check.is_audio_thread = [](const clap_host_t* h) {
+            return !*static_cast<FakeHost*>(h->host_data)->on_main_thread;
         };
         host.request_restart = [](const clap_host_t*) {};
         host.request_process = [](const clap_host_t*) {};
@@ -987,44 +1000,158 @@ TEST_CASE("the editor-automation extension captures the open editor as PNG",
     REQUIRE(data == nullptr);
 }
 
-TEST_CASE("editor-automation/2 forwards observation and input to the open editor",
+namespace {
+// The /2 table of `plugin`, which the opt-in build offers.
+const pulp_clap_plugin_editor_automation_2_t* automation_2(const clap_plugin_t* plugin) {
+    return static_cast<const pulp_clap_plugin_editor_automation_2_t*>(
+        plugin->get_extension(plugin, PULP_CLAP_EXT_EDITOR_AUTOMATION_2));
+}
+
+// Runs one /2 call through `call` and returns its status, reply and error,
+// releasing both strings.
+struct AutomationCall {
+    int32_t status = -1;
+    std::optional<std::string> reply;
+    std::optional<std::string> error;
+};
+template <class Call>
+AutomationCall run_automation(const pulp_clap_plugin_editor_automation_2_t* ext,
+                              const clap_plugin_t* plugin, Call call) {
+    // Out-parameters start as garbage: the call must set them.
+    char* reply = reinterpret_cast<char*>(0x1);
+    char* error = reinterpret_cast<char*>(0x1);
+    AutomationCall out;
+    out.status = call(&reply, &error);
+    REQUIRE(reply != reinterpret_cast<char*>(0x1));
+    REQUIRE(error != reinterpret_cast<char*>(0x1));
+    if (reply != nullptr)
+        out.reply = reply;
+    if (error != nullptr)
+        out.error = error;
+    ext->free_text(plugin, reply);
+    ext->free_text(plugin, error);
+    return out;
+}
+} // namespace
+
+TEST_CASE("editor-automation/2 reports why it refused, and forwards to the open editor",
+          "[clap][editor-host][clap-contract][editor-automation]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    contract_config().automation_requests = true;
+    g_processor_has_factory = true;
+    FakeHost host;
+    OpenPlugin p(host);
+    const auto* ext = automation_2(p.plugin);
+    REQUIRE(ext != nullptr);
+    auto observe = [&](const char* query) {
+        return run_automation(ext, p.plugin, [&](char** reply, char** error) {
+            return ext->observe(p.plugin, query, reply, error);
+        });
+    };
+    auto inject = [&](const char* request) {
+        return run_automation(ext, p.plugin, [&](char** reply, char** error) {
+            return ext->inject_input(p.plugin, request, reply, error);
+        });
+    };
+
+    // No editor yet: both refuse with NO_EDITOR and a reason, and no reply.
+    auto r = observe("{\"what\":\"tree\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_NO_EDITOR);
+    CHECK(r.error == "no editor is open");
+    CHECK_FALSE(r.reply.has_value());
+    r = inject("{\"type\":\"click\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_NO_EDITOR);
+    CHECK_FALSE(r.reply.has_value());
+
+    REQUIRE(p.gui->create(p.plugin, platform_api(), false));
+    r = observe("{\"what\":\"tree\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_OK);
+    CHECK(r.reply == "{\"schema\":\"recording\"}");
+    CHECK_FALSE(r.error.has_value());
+    r = observe("{\"what\":\"focus\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_UNKNOWN_REQUEST);
+    CHECK(r.error == "recording editor knows only the tree");
+    CHECK_FALSE(r.reply.has_value());
+
+    r = inject("{\"type\":\"click\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_OK);
+    CHECK(r.reply == "{\"hit\":{\"id\":\"recorded\"}}");
+    r = inject("{\"type\":\"drag\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_MISSED);
+    CHECK(r.error == "recording editor: nothing there");
+
+    // An exception inside the editor never reaches the host.
+    r = observe("throw");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_INTERNAL_ERROR);
+    CHECK(r.error == "recording editor threw");
+    r = inject("throw");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_INTERNAL_ERROR);
+
+    // inject_input's reply is optional; observe's is not.
+    char* error = nullptr;
+    CHECK(ext->inject_input(p.plugin, "{\"type\":\"click\"}", nullptr, &error) ==
+          PULP_EDITOR_AUTOMATION_OK);
+    CHECK(error == nullptr);
+    CHECK(ext->observe(p.plugin, "{\"what\":\"tree\"}", nullptr, &error) ==
+          PULP_EDITOR_AUTOMATION_INVALID_ARGUMENT);
+    REQUIRE(error != nullptr);
+    CHECK(std::string(error) == "reply_json is null");
+    ext->free_text(p.plugin, error);
+    char* reply = nullptr;
+    CHECK(ext->observe(p.plugin, "{\"what\":\"tree\"}", &reply, nullptr) ==
+          PULP_EDITOR_AUTOMATION_OK);
+    ext->free_text(p.plugin, reply);
+    CHECK(ext->observe(nullptr, "{\"what\":\"tree\"}", &reply, nullptr) ==
+          PULP_EDITOR_AUTOMATION_INVALID_ARGUMENT);
+    CHECK(reply == nullptr);
+    ext->free_text(p.plugin, nullptr); // a null string is a no-op
+
+    // A host that says this is not its main thread is refused.
+    host.on_main_thread = false;
+    r = inject("{\"type\":\"click\"}");
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_WRONG_THREAD);
+    host.on_main_thread = true;
+    CHECK(inject("{\"type\":\"click\"}").status == PULP_EDITOR_AUTOMATION_OK);
+
+    // After the editor is destroyed nothing answers.
+    p.gui->destroy(p.plugin);
+    CHECK(observe("{\"what\":\"tree\"}").status == PULP_EDITOR_AUTOMATION_NO_EDITOR);
+    CHECK(inject("{\"type\":\"click\"}").status == PULP_EDITOR_AUTOMATION_NO_EDITOR);
+    CHECK(contract_log().saw("observe-request"));
+    CHECK(contract_log().saw("input-request"));
+}
+
+TEST_CASE("editor-automation/2 reaches an editor without the status form through observe and "
+          "inject_input",
           "[clap][editor-host][clap-contract][editor-automation]") {
     EditorEnvironment env;
     reset_contract_recording();
     g_processor_has_factory = true;
     FakeHost host;
     OpenPlugin p(host);
-    const auto* ext = static_cast<const pulp_clap_plugin_editor_automation_2_t*>(
-        p.plugin->get_extension(p.plugin, PULP_CLAP_EXT_EDITOR_AUTOMATION_2));
+    const auto* ext = automation_2(p.plugin);
     REQUIRE(ext != nullptr);
-
-    // No editor yet: nothing answers, and the refusal says why.
-    char* reply = nullptr;
-    REQUIRE_FALSE(ext->observe(p.plugin, "{\"what\":\"tree\"}", &reply));
-    REQUIRE(reply == nullptr);
-    char* error = nullptr;
-    REQUIRE_FALSE(ext->inject_input(p.plugin, "{\"type\":\"click\"}", &error));
-    REQUIRE(error != nullptr);
-    CHECK(std::string(error) == "no editor is open");
-    ext->free_text(p.plugin, error);
-
     REQUIRE(p.gui->create(p.plugin, platform_api(), false));
-    REQUIRE(ext->observe(p.plugin, "{\"what\":\"tree\"}", &reply));
-    REQUIRE(reply != nullptr);
-    CHECK(std::string(reply) == "{\"echo\":{\"what\":\"tree\"}}");
-    ext->free_text(p.plugin, reply);
-    reply = nullptr;
-    // The editor's own refusal reaches the host as false with no reply.
-    REQUIRE_FALSE(ext->observe(p.plugin, "", &reply));
-    REQUIRE(reply == nullptr);
-
-    error = nullptr;
-    REQUIRE(ext->inject_input(p.plugin, "{\"type\":\"click\"}", &error));
-    REQUIRE(error == nullptr);
-    REQUIRE_FALSE(ext->inject_input(p.plugin, "{\"type\":\"zoom\"}", &error));
-    REQUIRE(error != nullptr);
-    CHECK(std::string(error) == "recording editor refuses {\"type\":\"zoom\"}");
-    ext->free_text(p.plugin, error);
+    auto r = run_automation(ext, p.plugin, [&](char** reply, char** error) {
+        return ext->observe(p.plugin, "{\"what\":\"tree\"}", reply, error);
+    });
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_OK);
+    CHECK(r.reply == "{\"echo\":{\"what\":\"tree\"}}");
+    r = run_automation(ext, p.plugin, [&](char** reply, char** error) {
+        return ext->observe(p.plugin, nullptr, reply, error); // null is the empty query
+    });
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_UNSUPPORTED);
+    r = run_automation(ext, p.plugin, [&](char** reply, char** error) {
+        return ext->inject_input(p.plugin, "{\"type\":\"zoom\"}", reply, error);
+    });
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_REFUSED);
+    CHECK(r.error == "recording editor refuses {\"type\":\"zoom\"}");
+    r = run_automation(ext, p.plugin, [&](char** reply, char** error) {
+        return ext->inject_input(p.plugin, "{\"type\":\"click\"}", reply, error);
+    });
+    CHECK(r.status == PULP_EDITOR_AUTOMATION_OK);
+    CHECK(r.reply == "{\"schema\": \"pulp.editor-automation.input/1\"}");
     CHECK(contract_log().saw("observe"));
     CHECK(contract_log().saw("inject"));
     p.gui->destroy(p.plugin);
