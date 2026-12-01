@@ -10,6 +10,7 @@ from agent_capability_catalog_timing import EXPORTS as TIMING_EXPORTS
 
 REVIEWED_MINIMAL_TARGETS = {
     'pulp/audio/buffer.hpp': 'Pulp::audio',
+    "pulp/audio/output_guard.hpp": "Pulp::audio",
     'pulp/host/trigger_graph.hpp': 'Pulp::host',
     'pulp/host/signal_graph_executor_routing.hpp': 'Pulp::host',
     'pulp/host/spectral_graph.hpp': 'Pulp::host',
@@ -28,6 +29,7 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/host/signal_graph_runtime.hpp": "Pulp::host",
     "pulp/host/signal_graph_prepared_topology_edit.hpp": "Pulp::host",
     "pulp/host/custom_node_type.hpp": "Pulp::host",
+    "pulp/host/tempo_param_binding.hpp": "Pulp::host",
     "pulp/host/control_index_nodes.hpp": "Pulp::host",
     "pulp/host/custom_node_events.hpp": "Pulp::host",
     "pulp/host/custom_node_oversampling.hpp": "Pulp::host",
@@ -37,6 +39,7 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/host/catalog_descriptor.hpp": "Pulp::host",
 
     "pulp/format/processor.hpp": "Pulp::format",
+    "pulp/format/output_guard_processor.hpp": "Pulp::format-core",
     "pulp/format/processor_node_adapter.hpp": "Pulp::format",
     "pulp/audio/instrument_voice_allocator.hpp": "Pulp::audio",
     "pulp/audio/midi_voice_modulation_adapter.hpp": "Pulp::audio",

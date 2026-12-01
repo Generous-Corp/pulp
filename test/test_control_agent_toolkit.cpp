@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include <pulp/format/processor.hpp>
+#include <pulp/format/output_guard_processor.hpp>
+#include <pulp/format/processor_node_adapter.hpp>
+#include <pulp/host/signal_graph.hpp>
 #include <pulp/inspect/control_agent_toolkit.hpp>
 #include <pulp/inspect/control_broker.hpp>
 #include <pulp/runtime/crypto.hpp>
@@ -9,6 +11,7 @@
 
 #include <choc/text/choc_JSON.h>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -151,7 +154,7 @@ struct ToolkitFixture {
     ControlOperationExecutor executor;
     int requests = 0;
 
-    ToolkitFixture() {
+    explicit ToolkitFixture(pulp::state::StateStore* control_store = nullptr) {
         processor.set_state_store(&store);
         processor.define_parameters(store);
         auto allow = [](const ControlRegistration&, const ControlOperationDescriptor&) {
@@ -207,7 +210,7 @@ struct ToolkitFixture {
         REQUIRE(issued.grant);
         grant = *issued.grant;
 
-        REQUIRE(add_control_agent_toolkit(*handlers, store,
+        REQUIRE(add_control_agent_toolkit(*handlers, control_store ? *control_store : store,
                                           {.vendor_id = std::string(kVendor),
                                            .presets = presets,
                                            .render_factory = &create_synth,
@@ -310,6 +313,54 @@ TEST_CASE("the agent tool kit declaration matches the handlers it binds",
     CHECK(bound == std::vector<std::string>{
                        "dev.com.example/patch.get@1", "dev.com.example/patch.randomize@1",
                        "dev.com.example/patch.schema@1", "dev.com.example/patch.set@1"});
+}
+
+TEST_CASE("unified controls change the ceiling of a routed output guard",
+          "[inspect][control][vendor][toolkit][output-guard]") {
+    using pulp::format::OutputGuardProcessor;
+    auto guard =
+        pulp::format::ProcessorNodeInstance::create(std::make_unique<OutputGuardProcessor>());
+    REQUIRE(guard);
+
+    pulp::host::SignalGraph graph;
+    graph.set_canonical_executor_routing_enabled(true);
+    const auto input = graph.add_input_node(2);
+    const auto node = graph.add_processor_node(guard);
+    const auto output = graph.add_output_node(2);
+    REQUIRE(node != 0);
+    for (int channel = 0; channel < 2; ++channel) {
+        REQUIRE(graph.connect(input, channel, node, channel));
+        REQUIRE(graph.connect(node, channel, output, channel));
+    }
+    REQUIRE(graph.prepare(48000.0, 16));
+
+    std::array<float, 16> left, right, left_out{}, right_out{};
+    left.fill(2.0f);
+    right.fill(-2.0f);
+    const float* in_channels[] = {left.data(), right.data()};
+    float* out_channels[] = {left_out.data(), right_out.data()};
+    pulp::audio::BufferView<const float> in_view(in_channels, 2, left.size());
+    pulp::audio::BufferView<float> out_view(out_channels, 2, left_out.size());
+
+    ToolkitFixture kit(&guard->state_store());
+    const auto schema = kit.call("patch.schema", "{}");
+    REQUIRE(schema.state == ControlReceiptState::Completed);
+    REQUIRE(schema.detail["parameters"].size() == 1);
+    CHECK(schema.detail["parameters"][0]["name"].getString() == "Ceiling");
+
+    graph.process(out_view, in_view, 16);
+    CHECK(left_out.front() == 2.0f);
+    CHECK(right_out.front() == -2.0f);
+
+    const auto edit = kit.call("patch.set", R"({"values":[{"id":1,"value":0.75}]})");
+    REQUIRE(edit.state == ControlReceiptState::Completed);
+    const auto read = kit.call("patch.get", R"({"ids":[1]})");
+    REQUIRE(read.state == ControlReceiptState::Completed);
+    CHECK(value_of(read.detail, OutputGuardProcessor::kCeiling) == 0.75);
+
+    graph.process(out_view, in_view, 16);
+    CHECK(left_out.back() == 0.75f);
+    CHECK(right_out.back() == -0.75f);
 }
 
 TEST_CASE("agent tool kit patch operations run through the broker",

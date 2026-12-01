@@ -28,12 +28,14 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/host/baked_graph_processor.hpp>
 #include <pulp/host/signal_graph.hpp>
+#include <pulp/host/tempo_param_binding.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/signal/delay_line.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 
 #include "support/thread_progress.hpp"
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -772,4 +774,57 @@ TEST_CASE("Baked param injection rejects malformed declarations and missing runt
         CHECK(plan.reason == LowerRejectReason::NotPrepared);
         CHECK_FALSE(plan.plan.has_value());
     }
+}
+
+TEST_CASE("tempo-derived batch reaches the baked graph and refuses partial updates",
+          "[host][baked][tempo-parameters]") {
+    auto type = make_probe_node();
+    constexpr pulp::state::ParamID kCompanion = 2;
+    type.baked_params[0] = {kProbeId, 0, 2000, 0};
+    type.baked_params.push_back({kCompanion, 0, 1, 0});
+    type.process_instance_baked_param = [](void*, pulp::audio::BufferView<float>& out,
+                                           const pulp::audio::BufferView<const float>&, int count,
+                                           const BakedParamView& params) {
+        auto* samples = out.channel_ptr(0);
+        samples[0] = params.value_at(kProbeId, 0);
+        for (int frame = 1; frame < count; ++frame)
+            samples[frame] = params.value_at(kCompanion, frame);
+    };
+    BakedFixture fx(type);
+    auto injector = fx.baked().claim_param_injection(fx.custom_node);
+    const std::array bindings{TempoParamBinding{.parameter = kProbeId}};
+    pulp::state::ParameterEventQueue scratch;
+    pulp::format::ProcessContext context;
+    context.num_samples = kFrames;
+    context.tempo_bpm = 120;
+    const std::array plain{pulp::state::ParameterEvent{kCompanion, 4, 0.75f}};
+
+    REQUIRE(publish_tempo_parameters(injector, scratch, plain, bindings, context) ==
+            TempoParamPublishStatus::Published);
+    context.tempo_bpm = 0;
+    REQUIRE(publish_tempo_parameters(injector, scratch, {}, bindings, context) ==
+            TempoParamPublishStatus::InvalidInput);
+    const auto first = run_block(*fx.result.processor, impulse(kFrames));
+    CHECK(first.front() == 500.0f);
+    CHECK(first[3] == 0.0f);
+    CHECK(first[4] == 0.75f);
+
+    context.tempo_bpm = 60;
+    REQUIRE(publish_tempo_parameters(injector, scratch, {}, bindings, context) ==
+            TempoParamPublishStatus::Published);
+    CHECK(run_block(*fx.result.processor, impulse(kFrames)).front() == 1000.0f);
+}
+
+TEST_CASE("tempo parameter uses meter for bars and exact divisions for notes",
+          "[host][tempo-parameters]") {
+    pulp::format::ProcessContext context;
+    context.tempo_bpm = 120;
+    context.time_sig_numerator = 7;
+    context.time_sig_denominator = 8;
+    CHECK(derive_tempo_parameter({.period = TempoParamPeriod::Bars}, context) == 1750.0f);
+    CHECK(derive_tempo_parameter({.unit = TempoParamUnit::Hertz,
+                                  .division = pulp::timebase::BeatDivision::EighthTriplet},
+                                 context) == 6.0f);
+    context.time_sig_denominator = 0;
+    CHECK_FALSE(derive_tempo_parameter({.period = TempoParamPeriod::Bars}, context));
 }
