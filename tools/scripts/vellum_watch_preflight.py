@@ -955,9 +955,14 @@ def export_verdict(root: pathlib.Path, base: str, head: str,
     return done, report
 
 
+# Mirrors vellum_receipt_drift.VELLUM_REF_RE; a selftest keeps the two equal.
+VELLUM_REF_PATTERN = r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@([0-9a-f]{40}))$"
+
+
 def build_export_event(report: dict, *, event_id: str, created_at: str, inherits,
-                       rationale: str, export_id: str | None = None) -> dict:
-    return {
+                       rationale: str, export_id: str | None = None,
+                       claim: dict | None = None, covers: list[str] | None = None) -> dict:
+    event = {
         "schema_version": 1,
         "event_id": event_id,
         "kind": "exported-path-change",
@@ -967,6 +972,23 @@ def build_export_event(report: dict, *, event_id: str, created_at: str, inherits
         "vellum_inherits": inherits,
         "rationale": rationale,
     }
+    event.update(claim or {})
+    if covers:
+        event["covers_commits"] = sorted(covers)
+    return event
+
+
+def _existing_commits(root: pathlib.Path, base: str, head: str, paths: list[str]) -> list[str]:
+    """The non-merge commits already on the branch that touch ``paths``.
+
+    A new event is the first look at them, so it lists them; receipt mode
+    refuses a later commit to the same paths until someone looks again.
+    """
+    resolved = _resolve_range(root, base, head)
+    if resolved is None or not paths:
+        return []
+    out = _git(root, "rev-list", "--no-merges", f"{resolved[0]}..{resolved[1]}", "--", *paths)
+    return sorted(out.split()) if out else []
 
 
 def pinned_export_id(root: pathlib.Path, ref: str) -> str | None:
@@ -992,6 +1014,7 @@ def _default_export_event_id(root: pathlib.Path, today: dt.date) -> str:
 def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
                         fix: bool = False, inherits: str | None = None,
                         rationale: str | None = None, event_id: str | None = None,
+                        vellum_ref: str | None = None, needs_reason: str | None = None,
                         now: dt.datetime | None = None) -> int:
     """Print what is wrong; return the highest-ranked exit code (0 if clean)."""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -1025,6 +1048,27 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
                   "real --rationale (24+ characters) saying what changed and why Vellum "
                   "does or does not take it.", file=stream)
             return WRITE_REFUSED
+        claim: dict = {}
+        if inherits == "false":
+            if (vellum_ref is None) == (needs_reason is None):
+                print("vellum-export: a Pulp-only decision must say where Vellum stands: pass "
+                      "exactly one of --vellum-ref Generous-Corp/vellum#<issue> (or "
+                      "@<40-hex commit>) and --vellum-needs-none \"<why Vellum needs "
+                      "nothing>\".", file=stream)
+                return WRITE_REFUSED
+            if vellum_ref is not None:
+                if not re.fullmatch(VELLUM_REF_PATTERN, vellum_ref):
+                    print(f"vellum-export: --vellum-ref {vellum_ref!r} must be "
+                          "Generous-Corp/vellum#<issue> or Generous-Corp/vellum@<40-hex>.",
+                          file=stream)
+                    return WRITE_REFUSED
+                claim = {"vellum_ref": vellum_ref}
+            else:
+                if len(needs_reason.strip()) < 24 or needs_reason.lstrip().startswith("<"):
+                    print("vellum-export: --vellum-needs-none needs a real reason (24+ "
+                          "characters).", file=stream)
+                    return WRITE_REFUSED
+                claim = {"vellum_needs": "none", "vellum_needs_reason": needs_reason.strip()}
         eid = event_id or _default_export_event_id(root, now.date())
         if not CHANGE_EVENT_ID_RE.fullmatch(eid):
             print(f"vellum-export: --event-id {eid!r} must look like YYYYMMDD-short-slug.",
@@ -1037,7 +1081,9 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
             return WRITE_REFUSED
         event = build_export_event(report, event_id=eid, created_at=created_at,
                                    inherits=(inherits == "true"), rationale=rationale.strip(),
-                                   export_id=export_id)
+                                   export_id=export_id, claim=claim,
+                                   covers=_existing_commits(root, base, head,
+                                                            sorted(report["missing"])))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(event, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {path.relative_to(root)} (commit it: the checker reads the "
@@ -1058,7 +1104,11 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
     lines += ["", "     Or write it in one step:", "",
               "       python3 tools/scripts/vellum_watch_preflight.py --fix-export-event \\",
               "         --inherits true|false --rationale \"<what changed, and why Vellum "
-              "does or does not take it>\"", "",
+              "does or does not take it>\" \\",
+              "         [--vellum-ref Generous-Corp/vellum#<issue> | "
+              "--vellum-needs-none \"<why Vellum needs nothing>\"]", "",
+              "     After the framework transfer, false needs --vellum-ref (the Vellum issue "
+              "or commit) or --vellum-needs-none.", "",
               "     Commit it: the checker reads the commit range, not the working tree."]
     _emit(lines, stream)
     return EXPORT_OWED
@@ -1091,6 +1141,11 @@ def main(argv: list[str] | None = None) -> int:
              f"{EXPORT_EVENT_DIR_REL}/ (needs --inherits and --rationale)")
     parser.add_argument("--inherits", choices=("true", "false"),
                         help="the vellum_inherits decision for --fix-export-event")
+    parser.add_argument("--vellum-ref",
+                        help="for --fix-export-event --inherits false: the Vellum issue "
+                             "(Generous-Corp/vellum#<n>) or commit (Generous-Corp/vellum@<sha>)")
+    parser.add_argument("--vellum-needs-none", metavar="REASON",
+                        help="for --fix-export-event --inherits false: why Vellum needs nothing")
     parser.add_argument("--rationale",
                         help="rationale text for --write-event / --write-change-event / "
                              "--fix-export-event")
@@ -1106,7 +1161,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run_unit_and_export(root, args.base, args.head, sys.stdout, fix=True,
                                        inherits=args.inherits, rationale=args.rationale,
-                                       event_id=args.event_id)
+                                       event_id=args.event_id, vellum_ref=args.vellum_ref,
+                                       needs_reason=args.vellum_needs_none)
         except Exception:
             return NO_VERDICT
     if args.write_change_event:

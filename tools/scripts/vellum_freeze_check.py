@@ -1406,6 +1406,9 @@ def _receipt_mode(args: argparse.Namespace) -> int:
             # The framework-transfer record must be Vellum's transfer record at
             # its framework_commit, a commit on Vellum's main.
             problems += receipt.transfer_copy_problems(repo, (base, args.head), fetch)
+            # Each vellum_ref an added export event names must be a Vellum
+            # issue, or a commit on Vellum's main.
+            problems += receipt.claim_ref_problems(repo, base, args.head, fetch)
         except (receipt.ReceiptDriftError, FreezeError, OSError) as exc:
             print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
             return 1

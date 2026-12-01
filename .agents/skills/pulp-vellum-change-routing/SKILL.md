@@ -563,6 +563,30 @@ Traps:
   `false` (a Pulp-only edit) and make a change Vellum needs first in Vellum's
   `framework/`. Frozen paths still need `framework-backport` or
   `emergency-exception`.
+- After the transfer, `false` is a claim about Vellum and must be answerable.
+  An added export event carries exactly one of `vellum_ref`
+  (`Generous-Corp/vellum#<issue>` tracking the port, or
+  `Generous-Corp/vellum@<sha>` already holding it) or `vellum_needs: "none"`
+  with a `vellum_needs_reason`. A rationale such as "Vellum carries the same
+  behaviour in its own copy" is not evidence: written unchecked, it let a
+  combo-box visibility fix stay Pulp-only, and Pulp's copy is deleted at the
+  flip. Before claiming Vellum has it, find the Vellum commit and cite it; a
+  `vellum_needs_reason` that says Vellum has it or will make it is refused.
+  A ref is checked for existence, not relevance, so read the Vellum code.
+- The event binds to commits, not just paths. Every non-merge commit in the
+  change that touches a decided path must be the commit adding the event or be
+  listed in its `covers_commits`. The trap it closes: an event written for the
+  first fix silently covered a second, different fix to the same file later in
+  the same PR. A fix committed before its event needs listing too. Merge
+  commits are skipped, so merging main is free; if you rewrite history, the
+  listed SHAs go stale and the check names them.
+- After the transfer, a change or watch event's `false` decides nothing, so
+  the path reads as missing until an export event decides it.
+- `vellum_watch_preflight.py --fix-export-event --inherits false` takes
+  `--vellum-ref` or `--vellum-needs-none "<reason>"` and refuses neither or
+  both. It lists the branch's existing commits to the paths in
+  `covers_commits`, since writing the event is the look at them; later commits
+  are left for the author.
 - The local preflight propagates an explicit receipt-mode `status: fail`,
   including `inherited_after_transfer` when every path already has a decision.
   An export event's presence is not a passing receipt. A missing diagnostic

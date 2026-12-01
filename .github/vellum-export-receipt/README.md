@@ -63,10 +63,33 @@ a change event or expansion-watch event that covers it, or an export event under
   "created_at": "2026-11-01T12:00:00Z",
   "receipt_export_id": "20261102-0f616a440cec",
   "paths": ["core/state/src/store.cpp"],
-  "vellum_inherits": true,
-  "rationale": "What changed, and why Vellum does or does not take it."
+  "vellum_inherits": false,
+  "rationale": "What changed, and why Vellum does or does not take it.",
+  "vellum_ref": "Generous-Corp/vellum#905"
 }
 ```
+
+While the framework transfer is in effect, an added export event's `false` must
+say where Vellum stands, because Pulp's copy of these paths goes away at the
+cutover flip and a fix that lives only there is lost. State exactly one of:
+
+- `vellum_ref`: `Generous-Corp/vellum#<issue>` for the issue tracking the port,
+  or `Generous-Corp/vellum@<40-hex>` for the Vellum commit that already has the
+  change. The trusted lanes check that the issue exists and the commit is on
+  Vellum's main.
+- `vellum_needs: "none"` with a `vellum_needs_reason` of at least 24
+  characters saying why Vellum needs nothing. A reason that says Vellum
+  already has the change, or will make it, is refused: cite the commit or
+  the issue as a `vellum_ref`.
+
+The event decides the commit that adds it and any commits listed in
+`covers_commits` (full SHAs, sorted), not every later edit of its paths. Each
+non-merge commit in the change that touches a path the event decides must be
+one of those. A fix committed before its event, or a second fix to the same
+file, is listed after its claim is re-checked. Merge commits are not counted,
+so merging main needs nothing. A listed SHA outside the change's range covers
+nothing there and is ignored. A change or expansion-watch event's `false` no
+longer decides a path after the transfer; use an export event.
 
 A re-pin applies to the changes after it, so an open branch whose added event
 names the previous `receipt_export_id` fails until its event is rewritten;
