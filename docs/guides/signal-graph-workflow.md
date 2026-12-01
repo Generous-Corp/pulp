@@ -228,3 +228,45 @@ See the [capability matrix](../reference/signal-graph-capabilities.md) for the
 current split between library support, authoring/tooling exposure, evidence
 confidence, and next acceptance gate. Update that matrix and the durable planning
 ledger whenever a fixture, implementation, or no-change decision changes status.
+
+## Guarding output and following tempo
+
+**Output guard.** Link `Pulp::format-core` and include
+`<pulp/format/output_guard_processor.hpp>`. Create a retained
+`ProcessorNodeInstance` around an `OutputGuardProcessor`, add it with
+`SignalGraph::add_processor_node`, and connect both channels between the
+source and the graph output. It scrubs non-finite samples, clips finite peaks
+at the ceiling, and fades the channels together on sustained overload. The
+ceiling has stable parameter ID `OutputGuardProcessor::kCeiling`, a default of
+4.0, and a range of 0.01 to 32.0 in linear amplitude. Connect the instance's
+`state_store()` to the product's [agent toolkit](../reference/capability-control.md#agent-tool-kit)
+when the ceiling should be adjustable through unified controls. The ceiling is
+a block-rate patch control. Graph automation edges targeting it are rejected.
+
+For an existing render path, link `Pulp::audio` and use
+`<pulp/audio/output_guard.hpp>`. Set the ceiling, overload thresholds, and fade
+timings in `OutputGuardSettings` before `prepare()`. Use
+`set_ceiling()` on the audio owner to apply a live ceiling change. Read
+statistics on that same owner and publish a copy for other threads.
+
+**Tempo-derived node values.** Use an SDK that exports `Pulp::host`. Link that target and include
+`<pulp/host/tempo_param_binding.hpp>`. Choose a declared baked parameter ID, a
+canonical `BeatDivision` or whole bar count, and the target's plain unit
+(milliseconds or Hz). A dotted eighth is 375 ms at 120 BPM. One bar of 7/8 at
+that tempo is 1750 ms.
+
+Claim the node's exclusive injector with
+`BakedGraphProcessor::claim_param_injection()`. Keep one
+`ParameterEventQueue` per publisher. Call `publish_tempo_parameters()` with the
+target block context and the full batch of ordinary and derived edits when
+the tempo, meter, selection, or companion values change. Publishing again
+restages the latest batch and restarts any authored ramp. An invalid tempo,
+an undeclared parameter ID, or an over-capacity batch preserves the pending
+publication. Capacity reserves one event per declared parameter for active ramps.
+
+To offer a free-running mode and a synchronized mode, register the mode,
+division, and free value on the owning processor. Let the same publisher
+choose the ordinary value or the tempo binding for a target ID. Use the
+product's existing default for that mode. The registered controls use the
+product's normal broker operations, and the renderer consumes the resulting
+plain values from the graph mailbox.
