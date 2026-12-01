@@ -86,6 +86,7 @@ set(PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS
 # Filled from the measured build of the mode, one entry per test.
 set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-control-installed-host-lifecycle|control-full:pulp-standalone"
+    "control-installed-host-motionless-links-no-motion|control-full:pulp-standalone"
     "AgentToolkitSynth|control-full:pulp-standalone"
     "pulp-test-control-gpu-health-standalone-product|control-full:pulp-standalone"
     "script-test-inputs-drift|gate-inventory"
@@ -181,7 +182,6 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-attributed-string|pulp-ui"
     "pulp-test-au-v2-cocoa-shipping|view-seam"
     "pulp-test-au-v2-cocoa-ui|view-seam"
-    "pulp-test-audio-bridge|pulp-ui"
     "pulp-test-audio-inspector-window|unbuilt-tool:pulp-standalone"
     "pulp-test-audio-registration|pulp-ui"
     "pulp-test-auto-ui|pulp-ui"
@@ -474,7 +474,6 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-query-service|pulp-ui"
     "pulp-test-rectangle-list|pulp-ui"
     "pulp-test-relative-point|pulp-ui"
-    "pulp-test-reload-autocaps|view-seam"
     "pulp-test-reload-capabilities|view-seam"
     "pulp-test-reloadable-shell|view-seam"
     "pulp-test-renderer3d|renderer3d|PULP_ENABLE_GPU"
