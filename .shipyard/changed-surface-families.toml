@@ -10124,6 +10124,7 @@ tests = [
   "control-product-b-absence-selftest",
   "control-product-b-rust-cli-absence",
   "cutover-trial-selftest",
+  "daw-smoke-reaper-perf-capture-selftest",
   "decisions-contract-selftest",
   "decisions-contract-validate",
   "deferred-admission-selftest",
