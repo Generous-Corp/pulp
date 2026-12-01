@@ -519,6 +519,23 @@ Both event-dependent ctest decisions live in `tools/ci/ctest_gate_args.py`,
 tested by `ctest-gate-args-selftest`, which also asserts `build.yml` still
 calls it.
 
+## The Vellum suite lane is advisory until the flip
+
+`vellum-suite-lane.yml` rebuilds the suites the in-tree Vellum mode retires
+against an installed Vellum-mode SDK (`tools/scripts/vellum_suite_lane.py`).
+It runs nightly and on changes to its inputs, on the isolated advisory macOS
+runner, and is not a required check.
+
+- **A red `account` step is a manifest problem, not a test failure.** Every
+  retired Pulp-UI suite in `PulpVellumUiInTreeTests.cmake` needs exactly one
+  disposition in `test/vellum-suite-lane/manifest.json`. A newly retired or
+  un-retired suite changes that set, so update the manifest in the same PR.
+- **Retired entries come in three spellings:** `name|reason`,
+  `name|reason:detail` and `name|reason|OPTION`, the last in force only when
+  that option is on. A parser that misses one form reports the suites as stale.
+- **It becomes a flip gate** once green, with `account --gate`, which refuses
+  any suite still waiting.
+
 ## A red run names its own cause in the `ci-cause` annotation
 
 Before you read a 10 MB job log, look for the run's `ci-cause` notice. The

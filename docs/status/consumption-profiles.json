@@ -339,6 +339,7 @@
       "pulp/format/device_quotas.hpp",
       "pulp/format/diagnostic_reporter.hpp",
       "pulp/format/editor_assets.hpp",
+      "pulp/format/editor_automation.hpp",
       "pulp/format/editor_automation_requests.hpp",
       "pulp/format/editor_automation_result.hpp",
       "pulp/format/editor_host.hpp",

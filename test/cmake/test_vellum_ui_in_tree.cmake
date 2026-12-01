@@ -58,7 +58,9 @@
 #           canvas and design layer only in the else branch of
 #           #if PULP_INSPECT_VELLUM_UI (with a fixture that is refused).
 #
-# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR.
+# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR and
+# optionally PULP_CONTROL_DAEMON_TEST (the default tree's broker daemon test,
+# which drives the controller lease against the mode's control hosts).
 
 cmake_minimum_required(VERSION 3.25)
 
@@ -125,9 +127,10 @@ endfunction()
 # Builds the control broker in an option-on tree with the GPU on. The broker is
 # build-ordered after the installed Standalone control host, so the host and the
 # Standalone control runtime build with it, and the host's control-shipping scan
-# runs on the linked binary. In the mode the host holds the minimal Standalone
-# composition, so it must link the view-free Standalone core and declare no
-# capability that composition does not serve (the scan refuses one). `ninja` is
+# runs on the linked binary. In the mode the host holds the contract Standalone
+# composition: it links the view-free Standalone core, serves session control
+# and a parameter gesture through the installed host, and declares no GPU
+# health (the scan refuses a declared capability whose implementation is absent). `ninja` is
 # the scenario's ninja, or empty when it configured with the default generator;
 # the link-line check reads Ninja's build graph and is skipped without it.
 function(_vellum_in_tree_control_build build_dir ninja)
@@ -154,7 +157,21 @@ function(_vellum_in_tree_control_build build_dir ninja)
     endforeach()
     file(READ "${_manifest}" _capabilities)
     _expect("${_capabilities}" "\"dev\\.pulp\\.state/read@1\"" "state read declared by the Standalone control host")
-    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the minimal Standalone control host")
+    _expect("${_capabilities}" "\"dev\\.pulp\\.session/control@1\"" "session control declared by the contract Standalone control host")
+    _expect("${_capabilities}" "\"dev\\.pulp\\.state/parameter-gesture@1\"" "a parameter gesture declared by the contract Standalone control host")
+    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the contract Standalone control host")
+    # The broker launches the host under library validation, so the host must
+    # load no Vellum runtime library signed by another identity.
+    if(APPLE)
+        execute_process(COMMAND otool -L "${build_dir}/inspect/pulp-control-standalone-host"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _loads ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: otool could not read the Standalone control host:\n${_err}")
+        endif()
+        _vellum_in_tree_load_commands("${_loads}" _loads)
+        _expect("${_loads}" "libSystem" "the control host's load commands (control: libSystem)")
+        _reject("${_loads}" "vellum" "a Vellum runtime library among the Standalone control host's load commands")
+    endif()
     if(ninja)
         execute_process(COMMAND "${ninja}" -C "${build_dir}" -t commands pulp-control-standalone-host
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _commands ERROR_QUIET)
@@ -172,6 +189,84 @@ function(_vellum_in_tree_control_build build_dir ninja)
         message(STATUS "real: the control broker and its Standalone control host build in the mode; "
             "the host's link line is not read (it needs Ninja's build graph)")
     endif()
+    _vellum_in_tree_control_lease("${build_dir}")
+endfunction()
+
+# The controller lease through the broker, where the UI comes from Vellum. It
+# builds a test-only host on the contract composition that also holds a
+# sequencer channel and a prepared transport, then runs the default tree's
+# broker daemon test (PULP_CONTROL_DAEMON_TEST) against it and against the mode's
+# Standalone control host: each write is refused without the lease, a parameter
+# gesture, a sequencer edit and a transport loop write are accepted with it,
+# and the edit is refused again after release. With REQUIRE_VELLUM (the Vellum
+# SDK consumer lane) a missing daemon test fails the scenario; otherwise it is
+# skipped, and said so.
+function(_vellum_in_tree_control_lease build_dir)
+    if(NOT APPLE)
+        return()
+    endif()
+    if(NOT PULP_CONTROL_DAEMON_TEST OR NOT EXISTS "${PULP_CONTROL_DAEMON_TEST}")
+        if(REQUIRE_VELLUM)
+            message(FATAL_ERROR "real: REQUIRE_VELLUM is on but no broker daemon test was "
+                "passed in (PULP_CONTROL_DAEMON_TEST='${PULP_CONTROL_DAEMON_TEST}'), so the "
+                "controller lease would not be driven in the mode")
+        endif()
+        message(STATUS "real: the controller lease is not driven in the mode; "
+            "no broker daemon test was passed in (PULP_CONTROL_DAEMON_TEST)")
+        return()
+    endif()
+    file(STRINGS "${build_dir}/CMakeCache.txt" _scan_line
+        REGEX "^PULP_pulp-control-contract-sequencer-host_CONTROL_SHIPPING_SCAN_TARGET:")
+    string(REGEX REPLACE "^[^=]*=" "" _scan_target "${_scan_line}")
+    if(NOT _scan_target)
+        message(FATAL_ERROR "real: the contract sequencer host has no shipping scan in ${build_dir}")
+    endif()
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}" --target "${_scan_target}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: the contract sequencer host did not build in the mode:\n${_out}${_err}")
+    endif()
+    set(_sequencer_host "${build_dir}/inspect/pulp-control-contract-sequencer-host")
+    execute_process(COMMAND otool -L "${_sequencer_host}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _loads ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: otool could not read the contract sequencer host:\n${_err}")
+    endif()
+    _vellum_in_tree_load_commands("${_loads}" _loads)
+    _expect("${_loads}" "libSystem" "the contract sequencer host's load commands (control: libSystem)")
+    _reject("${_loads}" "vellum" "a Vellum runtime library among the contract sequencer host's load commands")
+    # A tree with tests off leaves the Standalone control host unsigned and
+    # group-readable; the broker launches only an owner-private, signed host,
+    # so both hosts run from private copies signed the way the installed one is.
+    set(_private "${build_dir}/contract-lease-host")
+    file(REMOVE_RECURSE "${_private}")
+    file(MAKE_DIRECTORY "${_private}")
+    file(CHMOD "${_private}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    foreach(_host pulp-control-standalone-host pulp-control-contract-sequencer-host)
+        foreach(_file "${_host}" "${_host}.inspector-capabilities.json")
+            file(COPY_FILE "${build_dir}/inspect/${_file}" "${_private}/${_file}")
+        endforeach()
+        execute_process(COMMAND codesign --force --sign - --options library "${_private}/${_host}"
+            RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: could not sign the private ${_host} copy:\n${_err}")
+        endif()
+        file(CHMOD "${_private}/${_host}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+        file(CHMOD "${_private}/${_host}.inspector-capabilities.json"
+            PERMISSIONS OWNER_READ OWNER_WRITE)
+    endforeach()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+            "PULP_CONTROL_CONTRACT_HOST=${_private}/pulp-control-standalone-host"
+            "PULP_CONTROL_CONTRACT_SEQUENCER_HOST=${_private}/pulp-control-contract-sequencer-host"
+            "${PULP_CONTROL_DAEMON_TEST}" "[contract-composition],[contract-sequencer]"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    string(REGEX MATCH "All tests passed \\(([0-9]+) assertions in 2 test cases\\)" _passed "${_out}")
+    if(NOT _rc EQUAL 0 OR NOT _passed)
+        message(FATAL_ERROR "real: the controller lease did not hold through the broker in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    message(STATUS "real: the broker grants the controller lease to the mode's hosts; "
+        "a gesture, a sequencer edit and a transport loop write are refused without it and accepted with it")
 endfunction()
 
 # `pulp doctor gpu` in the mode runs Pulp's compute probe and hands rendering
@@ -381,24 +476,26 @@ function(_vellum_in_tree_control_plugin build_dir)
         "        \"${_src}/probe.cmake\")\n"
         "endif()\n")
 
-    # Refused: session control is served by the full composition only.
+    # Refused: UI capture is served by the full composition only.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
-            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.session/control@1"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.ui/capture@1"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_out}${_err}")
     if(_rc EQUAL 0)
-        message(FATAL_ERROR "real: a plug-in declaring session control configured against the minimal Standalone composition:\n${_text}")
+        message(FATAL_ERROR "real: a plug-in declaring UI capture configured against the contract Standalone composition:\n${_text}")
     endif()
-    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.session/control@1' is not yet implemented by the canonical Standalone adapter"
-        "session control refused against the minimal Standalone composition")
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' is not yet implemented by the canonical Standalone adapter"
+        "UI capture refused against the contract Standalone composition")
 
+    # Accepted: the set a control-proof plug-in declares (Forge's Instrument
+    # proof), with session control and a parameter gesture.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
-            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.state/read@1"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.session/control@1,dev.pulp.state/read@1,dev.pulp.state/parameter-gesture@1"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: a plug-in declaring instance and state read did not configure in the mode:\n${_out}${_err}")
+        message(FATAL_ERROR "real: a plug-in declaring session control and a parameter gesture did not configure in the mode:\n${_out}${_err}")
     endif()
     file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
         REGEX "^PULP_InTreeControlProbe_INSPECTOR_MANIFEST:")
@@ -414,10 +511,14 @@ function(_vellum_in_tree_control_plugin build_dir)
         message(FATAL_ERROR "real: the control probe plug-in's Standalone or control host did not build in the mode:\n${_out}${_err}")
     endif()
     file(READ "${_manifest}" _capabilities)
-    _expect("${_capabilities}" "\"capabilities\": \\[\"dev\\.pulp\\.instance/read@1\", \"dev\\.pulp\\.state/read@1\"\\]"
-        "exactly instance and state read declared by the control probe plug-in")
+    foreach(_capability instance/read session/control state/read state/parameter-gesture)
+        string(REPLACE "." "\\." _escaped "${_capability}")
+        _expect("${_capabilities}" "\"dev\\.pulp\\.${_escaped}@1\""
+            "${_capability} declared by the control probe plug-in")
+    endforeach()
+    _reject("${_capabilities}" "dev\\.pulp\\.ui/" "a UI capability declared by the control probe plug-in")
     message(STATUS "real: a pulp create-shaped plug-in builds its Standalone and control host in the mode "
-        "with instance and state read, and a capability of the full Standalone composition is refused")
+        "with session control and a parameter gesture, and a UI capability of the full Standalone composition is refused")
 endfunction()
 
 if(SCENARIO STREQUAL "guards")

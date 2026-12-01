@@ -113,6 +113,65 @@ waits for a scanned entry.
 
 See [`tools/testing/daw-smoke/README.md`](../../tools/testing/daw-smoke/README.md).
 
+## Performance capture: before/after numbers with an A/A floor
+
+`tools/testing/daw-smoke/reaper_perf_capture.py` reuses the same isolated REAPER
+session to measure plug-in startup and editor cost instead of asserting a
+behavior. Each build under test is a pair: a `PULP_TRACING=ON` bundle for the
+Perfetto slices and the shipping bundle of the same SDK ref for CPU, memory and
+size. A pair whose SDK refs differ is refused.
+
+```bash
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --build trace=build-trace/CLAP/PulpGain.clap,ship=build/CLAP/PulpGain.clap \
+  --runs 10 --out aa.json                      # A/A control: the noise floor
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap \
+  --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --out cmp.json
+```
+
+Output is JSON with schema `pulp.reaper-perf-capture.v1`:
+
+| Field | Holds |
+|---|---|
+| `config` | runs, editor, idle window, launch cap, slice groups, scenario definitions |
+| `host` | platform, CPU count, `uptime` load before/after, `timing_trust` (no hostname) |
+| `builds.<label>.bundles` | name, `~`-redacted path, size, SDK ref, Perfetto symbol count |
+| `builds.<label>.runs[]` | one per launch: `scenarios.cold/warm` (wall timings, OS CPU, RSS after load and after editor open), `process.idle`, and for the traced bundle `trace.scenarios.{session,cold,warm}.slices`, `trace.frames`, `trace.expectations` |
+| `builds.<label>.observer_effect` | the same metric, shipping vs traced bundle |
+| `builds.<label>.net_of_empty_reaper` | idle CPU and RSS minus a REAPER with no plug-in |
+| `comparison.metrics.<name>` | medians, delta, baseline and candidate sigma, `standard_error`, `k`, `noise_floor`, `decides`, `flagged`, `spread_growth`, direction, or `presence_changed` / `one_sided` / `insufficient_runs` / `absent_both` |
+| `quality` | frame and repaint counts, event-driven count determinism, `ok` (true, false, or null when not checkable), `visual_parity` and `audio_parity: not_checked` |
+| `verdict` | `within_noise`, `changed`, `regression`, `quality_changed`, `fail`, `inconclusive`, `aa_noisy` |
+
+Comparisons are permutation tests, so no noise distribution is assumed: the
+shift test relabels the pooled runs and asks how often the Hodges-Lehmann
+median difference is at least as large as observed (exact for small N, seeded
+Monte Carlo sized to resolve alpha/m otherwise), with a Holm-Bonferroni
+correction across the deciding metrics. Only the shift test can exit 1;
+spread and tail growth make the verdict INCONCLUSIVE. Counts use exact range
+rules. Seeded rates under `--recipe row10-editor-ab` at 10 runs (1,000 trials
+each):
+
+| Noise | false regression | inconclusive (no change) | power, +3 sigma |
+|---|---|---|---|
+| Gaussian | 0.1% | 1.9% | 95% |
+| t, 3 d.f. | 0.8% | 1.4% | 73% |
+| lognormal | 0.6% | 1.7% | 47% |
+| 10% outlier runs (+10 sigma) | 0.6% | 1.1% | 36% |
+
+Timing, memory and size need 5 runs a side; the gate needs 10. Rules it
+enforces: anything requested but not measured, or measured on one side only,
+is never exit 0 (an expected or quality slice that vanished is a FAIL or not
+measured, and the allow-list never waives it; a one-sided or under-sampled
+metric, an unresolvable alpha/m, spread or tail growth, an editor on a locked
+display, or a leftover REAPER is INCONCLUSIVE); wall timings never decide; a
+usage error exits 1, not 2 (SKIP). Every launch is muted with the transport stopped, capped at
+60 s plus the idle window (at most 90 s), and torn down in a `finally`.
+`--bench-sections-dir` also writes `pulp-bench-sections/1` files that
+`tools/scripts/bench_diff.py` renders as a before/after table. The full rules
+are in the `daw-smoke` skill.
+
 ## Guarantees (so it's safe to run anywhere)
 
 - **No pollution.** VST3/CLAP scan from a temp path via a fresh REAPER portable dir —

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/inspect/control_host_observability_bundle.hpp>
+#include <pulp/inspect/control_telemetry_tap.hpp>
 #include <pulp/dataplane/value_channel_set.hpp>
 
 #include <choc/text/choc_JSON.h>

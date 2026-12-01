@@ -197,14 +197,19 @@ endif()
 #
 # The full composition drives Pulp's own view layer: ViewBridge, the inspector
 # overlay, UI capture and input, and GPU health read from the editor's frames.
-# Where the UI comes from Vellum in tree that layer is not built, so the archive
-# holds the minimal composition (session describe and state read), as it does
-# with the GPU off. PULP_CONTROL_STANDALONE_COMPOSITION records which one it
-# holds; the installed control host declares its capabilities from it.
+# Where the UI comes from Vellum in tree that layer is not built; the archive
+# holds the contract composition instead: the same installed host, session
+# control and processor- and state-facing operations, with no editor view. With
+# the GPU off it holds the minimal composition (session describe and state
+# read). PULP_CONTROL_STANDALONE_COMPOSITION records which one it holds; the
+# installed control host declares its capabilities from it.
 if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS
         AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_inspect_standalone_composition full)
     set(_pulp_inspect_standalone_runtime_source src/control_standalone_host.cpp)
+elseif(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+    set(_pulp_inspect_standalone_composition contract)
+    set(_pulp_inspect_standalone_runtime_source src/control_standalone_host_contract.cpp)
 else()
     set(_pulp_inspect_standalone_composition minimal)
     set(_pulp_inspect_standalone_runtime_source src/control_standalone_host_minimal.cpp)
@@ -262,6 +267,10 @@ endif()
 if(_pulp_inspect_standalone_composition STREQUAL "full")
     target_link_libraries(pulp-inspect-standalone-runtime
         PUBLIC pulp-inspect pulp-inspect-ui-runtime)
+elseif(_pulp_inspect_standalone_composition STREQUAL "contract")
+    # The installed host without Motion, so the Standalone links no view.
+    target_link_libraries(pulp-inspect-standalone-runtime
+        PUBLIC pulp-inspect-installed-host-runtime)
 endif()
 
 # T0 offline integration is a separate headless adapter archive so the shared

@@ -660,14 +660,24 @@ AudioComponentRegister factory C function) anywhere in the macOS AU v3
 lane.** The macOS path uses `_NSExtensionMain` + `NSExtensionPrincipalClass`
 to find the factory class.
 
-### The macOS controller without Pulp's view (`PULP_FORMAT_LEGACY_VIEW=0`)
+### The macOS controller without Pulp's view (`PULP_AUV3_VIEW_EDITOR=0`)
 
 `au_view_controller_mac.mm` keeps its ViewBridge editor, the deferred GPU host
-and the initial-size sync under `#if PULP_FORMAT_LEGACY_VIEW`. With the macro 0
-(an SDK whose UI is Vellum) the controller only opens a contract editor for a
-processor with an `editor_factory()`, logs and shows nothing otherwise, and the
-framework links `pulp-format-core` alone (`PulpAuv3.cmake` picks it when the UI
-provider is Vellum). Keep new view code inside the guard:
+and the initial-size sync under `#if PULP_AUV3_VIEW_EDITOR`, which defaults to
+`PULP_FORMAT_LEGACY_VIEW`. With it 0 the controller only opens a contract
+editor for a processor with an `editor_factory()`, logs and shows nothing
+otherwise, and the framework links `pulp-format-core` alone. `PulpAuv3.cmake`
+builds that framework when the UI provider is Vellum (an SDK whose UI is
+Vellum, where `PULP_FORMAT_LEGACY_VIEW` is 0 everywhere) and also for a
+`NO_EDITOR` plug-in, which includes every `UI <package>` and `UI_ENGINE vellum`
+plug-in: it then sets `PULP_AUV3_VIEW_EDITOR=0` on the framework alone and
+skips the view ObjC suffix, as AU v2 builds without `PULP_AU_GUI`. Never set
+`PULP_FORMAT_LEGACY_VIEW` per target: it changes `Processor`'s declaration, and
+format-core and the plug-in's Core objects are built with the global value.
+Linking the view stack beside a Vellum package is not only waste: Pulp's view
+exports `PULP_VIEW_HAS_AUDIO_WIDGETS`, which makes Vellum's `widgets.hpp`
+include a header the Vellum SDK does not ship, so the generated AutoUi editor
+does not compile. Keep new view code inside the guard:
 `pulp-test-au-v3-view-controller-ui-free` builds the controller under a poison
 header with no view target, so a stray view include fails there. The iOS
 controller has no such split yet.
@@ -1858,8 +1868,18 @@ Both view controllers consult `Processor::editor_factory()` in
 `rebuildEditorIfReady` and open a `ContractEditorSession` through
 `PulpAUv3ContractView` when it is non-null (see "Contract editors" above), so
 an AUv3 built with `pulp_add_plugin(... UI <package>)` has its package's editor
-(an RmlUi or native-surface editor included). The module still links the view
-stack for the ViewBridge path, and the iOS path is compile-checked only.
+(an RmlUi or native-surface editor included). The macOS framework links no view
+stack (see above), and the iOS path is compile-checked only.
+`UI_ENGINE vellum` accepts AUv3 on macOS and refuses it for iOS. The framework
+embeds the `UI_SCRIPT` (`_pulp_apply_ui_script_definition`), as VST3, CLAP and
+AU v2 do; the stub embeds nothing. `vellum-auv3-engine-editor-scripted` and
+`-auto` sign a copy of the host app ad hoc from the inside out, verify the
+app, appex and framework with `codesign --verify --deep --strict`, then load
+the framework into `pulp-test-auv3-vellum-engine-probe`, which creates the unit
+through `PulpAUMacViewController`'s `AUAudioUnitFactory` method (no pluginkit,
+no component registration), reads the editor's tree through its automation
+surface and captures it with no window. Each probe runs in its own process,
+because every framework exports `PulpAUMacViewController` by that name.
 On macOS, `PULP_EDITOR_RUNTIME_LIBRARIES` from the UI package are copied beside
 `${target}_AUv3Framework` and given an `@loader_path` rpath. The nested dylibs
 are ad-hoc signed before the containing framework is signed. iOS AUv3 keeps its

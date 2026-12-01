@@ -533,6 +533,31 @@ class LabelledTargetTests(unittest.TestCase):
         self.assertEqual(vsc.vellum_test_targets(self.EXECUTABLES, programs),
                          ["pulp-test-elsewhere", "pulp-test-pulp-vellum", "pulp-test-vellum-scripted-wiring"])
 
+    def test_an_executable_a_script_test_names_in_its_arguments_is_selected(self):
+        # cmake-vellum-ui-in-tree-real runs `cmake -P` and hands the broker
+        # daemon test over as -DPULP_CONTROL_DAEMON_TEST=<artifact>; its
+        # program is cmake, so only its arguments name the executable.
+        command = ["/usr/bin/cmake", "-DPULP_SOURCE_DIR=/src", "-DFIXTURE_DIR=/b/fixtures",
+                   "-DPULP_CONTROL_DAEMON_TEST=/b/t/pulp-test-elsewhere", "-P", "/src/test/scenario.cmake"]
+        arguments = [("scenario", Path(p)) for p in vsc._test_argument_paths(command)]
+        self.assertIn(("scenario", Path("/b/t/pulp-test-elsewhere")), arguments)
+        self.assertEqual(vsc.vellum_test_targets(self.EXECUTABLES, [], arguments),
+                         ["pulp-test-elsewhere", "pulp-test-pulp-vellum", "pulp-test-vellum-scripted-wiring"])
+
+    def test_an_argument_path_that_is_not_the_artifact_is_not_selected(self):
+        # Control: a path that only shares the executable's name, or a
+        # directory, selects nothing.
+        arguments = [("scenario", Path("/b/fixtures/pulp-test-unrelated")),
+                     ("scenario", Path("/b/fixtures"))]
+        self.assertEqual(vsc.vellum_test_targets(self.EXECUTABLES, [], arguments),
+                         ["pulp-test-pulp-vellum", "pulp-test-vellum-scripted-wiring"])
+
+    def test_argument_paths_read_name_value_and_bare_arguments(self):
+        self.assertEqual(
+            vsc._test_argument_paths(["/usr/bin/cmake", "-DA=/x/a", "B=C:/y/b", "/z/c", "-P", "rel.cmake",
+                                      "-DEMPTY=", "[tag]"]),
+            ["/x/a", "C:/y/b", "/z/c"])
+
     def test_cmake_env_wrapper_is_looked_through(self):
         self.assertEqual(vsc._test_program(["/usr/bin/cmake", "-E", "env", "CI=0", "DISPLAY=:0", "/b/exe"]), "/b/exe")
         self.assertEqual(vsc._test_program(["/b/exe", "[tag]"]), "/b/exe")

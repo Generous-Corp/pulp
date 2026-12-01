@@ -106,8 +106,10 @@ int main(int argc, char** argv) {
                         .result = {.result_code = ControlResultCode::StateConflict,
                                    .explanation = "reached the host executor"}};
                 },
-            .heartbeat_interval = 20ms,
-            .heartbeat_ttl = 200ms,
+            // No case here exercises heartbeat expiry. A short TTL let a host starved
+            // of CPU on a loaded runner miss it and lose its registration mid-test.
+            .heartbeat_interval = 100ms,
+            .heartbeat_ttl = 10s,
             .handshake_timeout = 3s,
         };
     };

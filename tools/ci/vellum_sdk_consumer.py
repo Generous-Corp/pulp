@@ -608,26 +608,72 @@ def _test_program(command: list[str]) -> str | None:
     return command[0]
 
 
-def labelled_test_programs(build_dir: Path, label: str = LABEL_REGEX) -> list[tuple[str, Path]]:
-    """(test name, executable) for each labelled ctest entry that runs a file under build_dir."""
+def _test_argument_paths(command: list[str]) -> list[str]:
+    """Absolute paths a ctest entry hands its program as arguments.
+
+    A script test (`cmake -P`, a Python driver) names the binaries it runs as
+    arguments, often `-DNAME=$<TARGET_FILE:...>`, rather than as its program.
+    Each argument, or the value after `=` in a NAME=VALUE argument, that is an
+    absolute path is returned; the caller keeps only those that are a built
+    executable's artifact.
+    """
+    paths = []
+    for token in command[1:]:
+        value = token.split("=", 1)[1] if "=" in token else token
+        if value and (value.startswith("/") or (len(value) > 2 and value[1:3] in (":/", ":\\"))):
+            paths.append(value)
+    return paths
+
+
+def labelled_test_inputs(
+    build_dir: Path, label: str = LABEL_REGEX
+) -> tuple[list[tuple[str, Path]], list[tuple[str, Path]]]:
+    """For each labelled ctest entry: the file it runs, and the paths its arguments name.
+
+    Both are kept only when they lie under build_dir.
+    """
     out = subprocess.run(["ctest", "--test-dir", str(build_dir), "-L", label, "--show-only=json-v1"],
                          capture_output=True, text=True, encoding="utf-8", check=False)
     if out.returncode != 0:
         raise LabelError(f"ctest could not list '{label}' tests: {out.stderr.strip() or out.stdout.strip()}")
     root = build_dir.resolve()
     programs = []
+    arguments = []
     for test in json.loads(out.stdout).get("tests", []):
-        program = _test_program(test.get("command") or [])
+        command = test.get("command") or []
+        program = _test_program(command)
         if program and Path(program).is_absolute() and root in Path(program).resolve().parents:
             programs.append((test["name"], Path(program)))
-    return programs
+        for value in _test_argument_paths(command):
+            if root in Path(value).resolve().parents:
+                arguments.append((test["name"], Path(value)))
+    return programs, arguments
 
 
-def vellum_test_targets(executables: dict[str, dict], programs: list[tuple[str, Path]]) -> list[str]:
-    """Every executable the lane must build, by target name."""
+def labelled_test_programs(build_dir: Path, label: str = LABEL_REGEX) -> list[tuple[str, Path]]:
+    """(test name, executable) for each labelled ctest entry that runs a file under build_dir."""
+    return labelled_test_inputs(build_dir, label)[0]
+
+
+def vellum_test_targets(
+    executables: dict[str, dict],
+    programs: list[tuple[str, Path]],
+    arguments: list[tuple[str, Path]] = (),
+) -> list[str]:
+    """Every executable the lane must build, by target name.
+
+    That is the executables built from the integration directories, the
+    programs labelled tests run, and the executables labelled tests name in
+    their arguments (an executable a script test drives).
+    """
     names = {name for name, info in executables.items()
              if checkout_relative(info["source"], info.get("source_root", "")).startswith(INTEGRATION_SOURCE_PREFIX)}
     names.update(path.name for _, path in programs if path.name in executables)
+    for _, path in arguments:
+        info = executables.get(path.name)
+        artifact = info and info.get("artifact")
+        if artifact and path.as_posix().endswith("/" + Path(artifact).as_posix()):
+            names.add(path.name)
     return sorted(names)
 
 
@@ -652,8 +698,8 @@ def labelled_targets(args: argparse.Namespace) -> int:
             prepare_codemodel_query(build_dir)
             return 0
         executables = codemodel_executables(build_dir)
-        programs = labelled_test_programs(build_dir)
-        targets = vellum_test_targets(executables, programs)
+        programs, arguments = labelled_test_inputs(build_dir)
+        targets = vellum_test_targets(executables, programs, arguments)
         absent = [t for t in MINIMUM_TARGETS if t not in targets]
         if absent:
             raise LabelError(f"the selection is blind: {', '.join(absent)} is missing from {targets}")

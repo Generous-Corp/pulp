@@ -487,6 +487,11 @@ the platform font manager, about 15-18 ms for CoreText) lands in the first
 layout after `vst3_editor_attached` returns, so it does not show up as part of
 attach.
 
+To compare these spans between two builds in REAPER, with an A/A noise floor
+instead of a single capture, use `tools/testing/daw-smoke/reaper_perf_capture.py`
+(see the `daw-smoke` skill). It splits them into a cold instance and a warm
+second instance and fails a run whose expected lifecycle spans are absent.
+
 ### Editor-open recipe for a scripted / imported plug-in editor
 
 Measure the open the way the host does it, and measure the *full UI drawn*,

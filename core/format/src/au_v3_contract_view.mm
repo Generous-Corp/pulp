@@ -93,6 +93,12 @@
     return _session.get();
 }
 
+- (pulp::format::EditorAutomation*)editorAutomation {
+    if (!_session || _session->editor() == nullptr)
+        return nullptr;
+    return _session->editor()->automation();
+}
+
 - (void)closeEditor {
     if (_session) {
         _session->detach();
