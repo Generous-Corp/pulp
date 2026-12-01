@@ -44,6 +44,8 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     processor_ = factory();
     render_context_.bind(processor_.get());
     if (!processor_) return;
+    // Before any call into the processor.
+    processor_->set_runtime_context(make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
 
     processor_->set_state_store(&store_);
     processor_->define_parameters(store_);
@@ -58,7 +60,7 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     // bundle (a unit-test binary, a standalone host).
     factory_presets_.bind(store_, descriptor_.manufacturer, descriptor_.name);
 
-    const auto host_info = detect_host_info();
+    const auto& host_info = processor_->runtime_context().host;
     host_quirks_ = resolved_quirks(host_info.type, host_info.version);
 
     // Honour a plugin-DECLARED bypass control. Nothing is synthesized here (see

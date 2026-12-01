@@ -49,8 +49,8 @@ pulp_add_test_suite(pulp-test-view-bridge GROUP pulp-test-group-script-format
     TEST_PREFIX "lifecycle::"
     LABELS lifecycle)
 pulp_test_data(pulp-test-view-bridge NO_DEFINE
-    PATHS core/format/include/pulp/format/clap_entry.hpp core/format/src/vst3_plug_view.cpp
-        core/format/src/au_view_controller_mac.mm core/format/src/au_view_controller_ios.mm
+    PATHS core/format/src/clap_adapter.cpp core/format/src/vst3_plug_view.cpp
+        core/format/src/au_view_controller_mac.mm integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm
         core/format/src/au_v2_cocoa_view.mm core/format/src/aax_effect_gui.cpp
         core/format/src/standalone.cpp)
 
@@ -593,6 +593,9 @@ pulp_add_test_suite(pulp-test-edit-history LIBRARIES pulp::state)
 pulp_add_test_suite(pulp-test-host-version GROUP pulp-test-group-script-format
     LIBRARIES pulp::format)
 pulp_add_test_suite(pulp-test-host-quirks GROUP pulp-test-group-script-format
+    LIBRARIES pulp::format)
+# Processor runtime context + once-per-process host detection
+pulp_add_test_suite(pulp-test-runtime-context GROUP pulp-test-group-script-format
     LIBRARIES pulp::format)
 
 # Host-quirks catalog parity: the

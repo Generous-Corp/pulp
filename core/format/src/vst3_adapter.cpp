@@ -16,6 +16,7 @@
 #include <pulp/format/detail/vst3_frame_rate.hpp>
 #include <pulp/format/detail/vst3_midi_mapping.hpp>
 #include <pulp/format/detail/vst3_program_list.hpp>
+#include <pulp/format/detail/utf16_to_utf8.hpp>
 #include <pulp/midi/message.hpp>
 #include <pulp/format/max_block_contract.hpp>
 #include <pulp/format/mpe_expression.hpp>
@@ -46,6 +47,19 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 
 namespace {
+
+// IHostApplication::getName as UTF-8, or empty when the host gives none.
+std::string host_application_name(FUnknown* context) {
+    if (!context)
+        return {};
+    FUnknownPtr<IHostApplication> host_app(context);
+    if (!host_app)
+        return {};
+    String128 name{};
+    if (host_app->getName(name) != kResultOk)
+        return {};
+    return pulp::format::detail::utf16_to_utf8(name, 128);
+}
 
 // Opt-in diagnostics for a host that stalls while instantiating a VST3. The
 // existing process-wide tracing session is the switch and sink, so the default
@@ -910,6 +924,9 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     processor_ = factory_();
     trace.mark("after_factory");
     if (!processor_) return kInternalError;
+    // Before any call into the processor: define_parameters() below may read it.
+    processor_->set_runtime_context(make_runtime_context(WrapperFormat::vst3, Embedding::plugin,
+                                                         host_application_name(context)));
     panic_state_ = processor_->panic_state();
     panic_state_->attach(processor_->descriptor().produces_midi);
     sample_accurate_params_ = processor_->wants_sample_accurate_parameters();
@@ -920,7 +937,7 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     // host-specific quirks key off the detected host. The runtime policy
     // applies here via resolved_quirks().
     {
-        const auto host_info = detect_host_info();
+        const auto& host_info = processor_->runtime_context().host;
         quirks_ = resolved_quirks(host_info.type, host_info.version);
     }
 

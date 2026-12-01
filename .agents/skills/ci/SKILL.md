@@ -38,8 +38,22 @@ on a real PR. Do them in order.
    VMs it refuses its heavy half.** `tools/scripts/gate_host_policy.sh` reads
    `tartci host-profile`, not the hostname: when `TARTCI_SERVES_GATE=1` and
    `TARTCI_ROLE` is anything but `light` (today m3 `dedicated-builder`, m5 and
-   m5s `dev-overflow`), `gates.sh` compiles nothing and skips every
-   source-selftest lane. The generated-manifest lane keeps the one allowance
+   m5s `dev-overflow`), `gates.sh` compiles nothing and runs no diff-coverage.
+   The build-free Python lanes (source-only selftests, workflow-lint, pr-fast,
+   ctest-registered Python, and the sync job's fixture tests) still run there, at
+   `nice -n 19` and background QoS (`taskpolicy -b`), at most two suites at a time
+   (one when `PULP_BUILD_JOBS=1`), each lane under a wall-time cap
+   (`PULP_GATES_GATE_HOST_CAP_S`, default 600 s, via `run_capped.py`; the cap holds
+   if the wrapper is killed, and a descendant that ignores TERM is SIGKILLed).
+   Suites that configure or compile something (`--no-compile`: `test_object_deps`,
+   `test_ccache_pch_isolation`, `test_check_installed_rpaths`,
+   `test_vellum_sdk_consumer`) are listed NOT CHECKED there. This is a priority
+   bound, not a tartci lease: unlike the configure-only lane these lanes take no
+   share, and a suite may still fan out its own processes. A lane that hits the
+   cap is NOT CHECKED unless its log already shows a failure, in which case the
+   gate fails. A cap during the base re-run leaves no `.source-selftests-base-*`
+   worktree behind.
+   `PULP_GATES_GATE_HOST_PYTHON=0` restores the old refusal. The generated-manifest lane keeps the one allowance
    the policy names (`pulp_gate_host_configure_only_allowance`): a
    configure-only tree in a temporary `build-configure-only.*` directory under
    the worktree, governed as one background core (`governed-build.sh`,
@@ -47,8 +61,27 @@ on a real PR. Do them in order.
    leaves a `.ninja_log` or a target object, and removed when the lane ends
    (`tools/scripts/configure_only.py`). `PULP_GATES_NO_CONFIGURE=1` still keeps
    it build-free; its families prediction can still fail.
-   The skipped lanes are listed as NOT CHECKED, so the verdict reads "not a full
-   pass" rather than "safe to push". The cheap gates still run.
+   The refused heavy half is listed as NOT CHECKED, so the verdict reads "not a
+   full pass" rather than "safe to push". The cheap gates still run.
+   Before any gate runs, `gates_preflight.py` checks every prerequisite once and
+   prints one list with the exact fix command for each: a shallow clone
+   (`git fetch --unshallow`), the `pulp-gpu-ledger` merge driver and hooks path
+   (set for this worktree only: `git config extensions.worktreeConfig true`, then
+   `git config --worktree ...`; `install-githooks.sh` sets them for every worktree
+   of the clone), the VST3 and AU SDKs the committed census records for this
+   platform (`./setup.sh --deps-only`), the jsx-runtime packages (`npm ci`), and a
+   build dir with no CMake file-API reply. Only the first two always apply; the
+   SDK, package and file-API checks block only when the diff reaches a lane that
+   configures a build (generated manifests, families, census) and are otherwise
+   printed as notes, so a docs-only diff in a fresh worktree is not stopped.
+   `gates.sh --bootstrap` performs the blocking ones (setup.sh and `npm ci` at
+   nice 10, npm cache under the git dir or `npm_config_cache`, a configure-only
+   rerun of your existing build dir for the file-API reply, announced first, and never on a
+   host that serves the required gate, where it only prints a note) and
+   continues. A Vellum-enabled build dir (`PULP_ENABLE_PULP_VELLUM*`,
+   `PULP_ENABLE_RMLUI_ADAPTER` ON) is never chosen as the gate build dir, so it
+   stays where it is and the gates use `build/` or configure `build-gate`; naming
+   one in `PULP_GATES_BUILD_DIR` is a blocking finding. `PULP_GATES_SKIP_PREFLIGHT=1` skips it and lists it NOT CHECKED.
    When a gate fails, the final summary names every failed gate in a comma-separated
    `gates: failed:` line before the remediation advice.
    Two lanes read their commands from the CI jobs themselves, so a step added
@@ -57,8 +90,8 @@ on a real PR. Do them in order.
    (docs-sync, screenshot-sync, release-tag report, CLI/MCP parity, source
    contracts, the gate-script fixture tests) run from
    `source_selftests.py run --sync-job`, and the `drift-fast` job's selection
-   (`tools/ci/drift_fast.json`) runs from `--drift-fast`. On a gate host the
-   sync job's checks still run and its fixture tests are listed NOT CHECKED.
+   (`tools/ci/drift_fast.json`) runs from `--drift-fast`. On a gate host both run
+   under the cap described above.
    `tools/ci/sync_job_parity.json` names what `gates.sh` runs itself, and
    `tools/scripts/test_gates_sync_parity.py` fails when the workflow and
    `gates.sh` disagree.
@@ -97,6 +130,19 @@ on a real PR. Do them in order.
      the neutral device layer, not a Vellum edge: it depends on neither repo,
      and its target names do not match the check. Its source half is
      `include_boundary.py --boundary core-vellum`.
+   - **legacy platform hosts guard** — `legacy_platform_hosts_guard.py` fails
+     when code outside `integrations/legacy-platform-hosts/` includes a
+     quarantined Windows, Linux, iOS, Android or web host header (by its
+     `pulp/view/...` spelling or a path into the host directory), names a host
+     file or directory in a CMake argument, or links a target a quarantine
+     CMake file defines. The host directories count at both their original
+     `core/` paths and their quarantine paths. Today's edges are allowlisted
+     per (file, platform, kind) with an exact count, so a new reference, or a
+     removed one whose row stayed, fails. `--report` lists every edge. Do not
+     grow the allowlist for new code: port it to Vellum instead.
+     The path filters of `android.yml` and `web-plugins.yml` list the
+     quarantine directories of the hosts they build, so moving a host keeps
+     its workflow trigger.
    - **change events** (`vellum_freeze_check.py`) — a range touching a path in
      a transferred slice of `.github/vellum-ownership.json` (e.g.
      `core/view/src/pointer_dispatch.cpp` in `retained-ui-kernel`) without a
@@ -110,7 +156,11 @@ on a real PR. Do them in order.
      covers `Processor`, `PluginSlot`, and the experimental `GpuAudioNode`
      surface. New GPU-audio virtual hooks belong at the end of that class;
      inserting one in the middle shifts existing slots even though the SDK
-     remains source-rebuild oriented. The editor-host interfaces (`Editor`,
+     remains source-rebuild oriented. The gate reads
+     `PULP_FORMAT_LEGACY_VIEW_NAME(x)` in `processor.hpp` as `x` (the reserved
+     names a UI-free SDK gives the view hooks) and expands no other macro, so
+     a renamed spelling of an existing slot passes and a changed signature
+     inside the macro still fails. The editor-host interfaces (`Editor`,
      `EditorContext`, `EditorFactory`, `NativeSurfaceHost`) are checked under a
      stricter FROZEN policy: an appended virtual fails too, because a UI
      package and a format adapter are separate prebuilt binaries. Don't "fix"
@@ -121,6 +171,15 @@ on a real PR. Do them in order.
    Commit the event(s) before re-running — both checkers read the commit
    range, never the working tree. Run `python3 tools/scripts/vellum_watch_preflight.py --enforce`
    on its own for just the Vellum verdict.
+
+   A new `integrations/pulp-vellum-*` package is built and tested by the
+   `Vellum SDK consumer` lane only: add its directory to that workflow's
+   `paths:` list and its `PULP_ENABLE_*` flag to the bridge configure line, and
+   give its ctest targets a label that starts with `pulp-vellum` so
+   `labelled-targets` selects them. Any new TU that includes a tracked core
+   header (for example `pulp/host/signal_graph.hpp`) trips the header fan-out
+   guard; the package needs a `Fanout-Grow: all reason="..."` trailer naming
+   the legacy TU it replaces.
 2. **Know the required contexts, and only those.** They come from branch
    protection, not from the check list on the PR page:
 
@@ -187,6 +246,12 @@ on a real PR. Do them in order.
    `shipyard wait pr <N> --state merged`, then
    `git fetch origin main -q && git merge-base --is-ancestor <merge-sha> origin/main`.
    A `wait` exit code is not merge proof.
+
+The PR route of `version-at-land` keeps the standing bump description aligned
+with its commit. It compares the complete normalized body, filters the bump
+branch to this repository's head owner, and emits an Actions error plus a
+failing status when the description GET or PATCH fails; the next drain retries
+the reconciliation.
 
 ## A `run:` step stops at the first failing command
 
@@ -1182,8 +1247,14 @@ never from the check run alone.
   IDs use the same grammar); only a bare release clears all claims. An
   unreadable expiry remains live until released or corrected. A whitespace-separated
   explanation after a valid UTC timestamp does not extend its expiry; malformed
-  timestamp tokens still count as live. Name your own
-  claim with `PULP_REPAIR_CLAIM_ID`. A failed read warns and
+  timestamp tokens still count as live. Claim with `shipyard claim post --pr
+  <n> --owner <id> --until 2h` from the worktree you push from: it posts the
+  claim and records that comment in the worktree's own git config, and the hook
+  then counts that one claim as yours (same id, same comment, still live, not
+  released or taken; another worktree's record never counts). `shipyard claim
+  release --pr <n>` ends it. `repair-claim-taken: <new> from <old>` moves a
+  claim to its new owner. The fleet runner's `SHIPYARD_CLAIM_OWNER` (or
+  `PULP_REPAIR_CLAIM_ID`) still names an own claim by id. A failed read warns and
   allows. With `PULP_AGENT_OWNER` set, it also refuses a push from an active
   worktree whose lineage owner is someone else
   (`worktree_lineage.sh assert-owner`). Edit only worktrees you created, and
@@ -1509,6 +1580,11 @@ build is about 2.5 hours and the suite 30 minutes, so its `timeout-minutes` is
 300; when a hosted Windows run is cancelled at the limit, read the step timings
 before blaming the test step.
 
+A hosted Windows checkout must keep LF bytes: Git for Windows defaults to
+`core.autocrlf=true`, so `cross-platform-check.yml` sets `core.autocrlf=false`
+and `core.eol=lf` before `actions/checkout`. Without it, tests that diff a
+committed artifact against a regenerated one fail on CRLF nobody committed.
+
 ## The Windows nightly skips the source-selftest lane
 
 `cross-platform-check.yml`'s Windows ctest excludes the `source-selftest` label.
@@ -1516,6 +1592,14 @@ Those Python registrations read only the checkout and run on ubuntu-latest in
 the required `Enforce version & skill sync` job, so the Windows copy added
 failures from POSIX-only fixtures and about 48 minutes of serial time, not
 coverage. A Windows-specific script belongs outside that manifest.
+
+The same ctest also excludes `browser-capture` and `windows-pr-quarantine`.
+Hosted Windows images do carry Chrome, but its CDP capability probe times out
+under the `-j8` load, so those tests report a missing browser that is really a
+slow one; the macOS gate runs them on every merge group. `windows-pr-quarantine`
+is the label `build.yml`'s Windows PR lane already excludes. When a Windows
+failure group looks like "no browser", read the probe's timeout line before
+concluding the runner lacks Chrome.
 
 ## Android minimum-API allocation check
 
@@ -3354,7 +3438,11 @@ grep -rc "PULP_ENABLE_GPU" .github/workflows/build.yml                    # 2
 Without the second line a zero is ambiguous between "not wired" and "bad grep".
 
 `.github/workflows/scene3d-advisory.yml` now covers that surface: path-filtered,
-advisory, `macos-15`, SCENE3D ON, not on `merge_group`. Three things about it
+advisory, `macos-15`, SCENE3D ON, not on `merge_group`. The `Vellum SDK
+consumer` lane also turns SCENE3D ON, for `integrations/pulp-vellum-renderer3d`
+(the scene3d renderer on gpu-runtime's device) and `integrations/pulp-vellum-scene`
+(Vellum's Draco decoder behind the glTF loader hook): those packages refuse to
+configure without `pulp::scene`. Three things about the scene3d lane
 generalize to any lane you add:
 
 - **`ctest -R` is case-sensitive** and `grep -i` is not, so a regex checked with
@@ -7979,6 +8067,35 @@ A new `core/<module>/` needs TWO entries even on a short-lived branch: the
 `codecov.yml` component, and the component's name in a producer's set in
 `ci/coverage-surfaces.yaml` (or an explicit `not_applicable` disposition) —
 `test_coverage_surface_contract.py` rejects a component no producer claims.
+The diff-coverage tiers in `ci/coverage-targets.yaml` want the new path too: a
+file no tier claims falls back to the global floor silently, so place it
+beside the module it was split from (`core/editor_bridge/**` sits with
+`core/view/**`).
+It is also a new link-floor module. `PulpLinkFloor.cmake` names a target's
+module after its source directory, so giving a target its own `core/<dir>`
+adds a module to every closure that reaches it, and every
+`pulp_assert_link_floor()` claimant whose tier does not name it fails at
+configure. Moving `pulp-editor-bridge` into `core/editor_bridge` did this to
+`StepSequencer_CLAP` and `TimelinePluginProof_CLAP` through
+`pulp-view -> pulp-view-tooling`; the fix is a debt entry beside the module the
+edge comes through, not a wider tier.
+
+A ratchet test that pins consumers in other files only judges a change if its
+lane runs on that change. `cmake-vellum-ui-in-tree-real` runs only in the
+advisory Vellum SDK consumer lane (it needs a Vellum SDK), so that lane's
+`pull_request.paths` include `core/**/CMakeLists.txt` and
+`inspect/CMakeLists.txt`, where its pinned consumers live. Widen the paths when
+the pin list gains a consumer elsewhere. `cmake-create-templates-default` joins
+the same lane once a Vellum SDK is configured, so its driver and its CLAP host
+probe are trigger paths too.
+
+A runner sets `CI=true`, and a plug-in offers no `clap.gui` (and no AU/VST3
+view) while `CI`, `PULP_HEADLESS`, `PULP_TEST_MODE` or
+`PULP_DISABLE_PLUGIN_EDITOR` is set (`editor_environment.hpp`). A test that
+opens an editor in a host probe must clear them for the probe
+(`cmake -E env --unset=CI ...`), or it passes locally and fails on every
+runner, and a "this plug-in has no editor" check passes for the wrong reason.
+
 Run `tools/scripts/gates.sh <integration-branch>` locally first — the fast gates
 are sub-second and catch all of this before a multi-minute ship cycle. Reconciling
 config you didn't author trips skill-sync/version-bump (config maps to the `ci`
@@ -11073,7 +11190,7 @@ Locally:
 - Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed best-effort. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
 - A blocked pre-push ends with `FAILED GATE(S):`, one line per failing gate with the line that says why and its fix line, followed by the "gate failure(s) above" verdict. Every failure site in `.githooks/pre-push` calls `prepush_fail` (never a bare `fail=1`), which names the gate that ran last, or takes a label for a check that is not a captured gate; a gate that exits non-zero without failing the push (a skipped lane) is not named. `tools/scripts/test_prepush_gate_output.py` fails if a bare `fail=1` is added.
 - `tools/scripts/docs_noise_lint.py` (pre-push only, report mode) — scans changed/added lines for transient breadcrumbs across the markdown default scope (docs/reference + skills) **and source comments + test tags** under `core/examples/tools/test/apple/inspect/ship`. Source is diff-scoped only (never `--all`), so the historical backlog never blocks; it is comment-aware (only `//`, `/* */`, `#` comment text + string-literal Catch2 `[tag]`s, never code). Escape a legitimate line with an inline `docs-noise-lint: skip <reason>` comment. Full guidance on *writing* durable comments lives in the `code-comments` skill.
-- `tools/scripts/gates.sh` — on-demand runner for JUST the cheap gates (skill-sync + skill-path-map lint + version-bump + compat-sync + compat-aggregate + node-ABI + hotspot-size + deps-audit + codecov-config). Runs in ~1 second, exits non-zero on any hard failure with a one-liner pointing at the right surgical bypass. The codecov-config gate is a *global invariant* (not diff-scoped): it runs the `test_codecov_config.py` / `test_codecov_components.py` contract tests so a new `core/<sub>/` subsystem can't land without a matching `codecov.yml` flag+component (graph/scene drifted onto main exactly this way), no platform subtree gets double-counted, and `codecov.yml`'s `ignore:` stays mirrored to `coverage_config.json`'s `diff_cover_excludes`. Needs PyYAML locally; skips cleanly if absent (the CI `codecov-config-validation` job in `coverage.yml` is the authoritative gate). Use it before `git push` when you've made changes that might touch mapped paths but you don't want to wait for the pre-push hook OR the 20-minute CI roundtrip. Independent of the git hook (no install step needed). Named to align with Shipyard's planned `shipyard gates` subcommand (see `planning/2026-05-19-shipyard-preflight-upstream-proposal.md`); avoids collision with Shipyard's existing `preflight` namespace (SSH backend reachability probes).
+- `tools/scripts/gates.sh` — on-demand runner for JUST the cheap gates (skill-sync + skill-path-map lint + version-bump + compat-sync + compat-aggregate + node-ABI + hotspot-size + deps-audit + codecov-config). Runs in ~1 second, exits non-zero on any hard failure with a one-liner pointing at the right surgical bypass. On a deps-audit failure (here and in the pre-push hook) the audit's own last 40 lines are printed; a network/TLS pin read is reported as `unreadable (network/TLS)` with the interpreter path, not as drift. If `python3` lacks CA certificates (python.org builds before running Install Certificates), use another interpreter or `pip install certifi`. The codecov-config gate is a *global invariant* (not diff-scoped): it runs the `test_codecov_config.py` / `test_codecov_components.py` contract tests so a new `core/<sub>/` subsystem can't land without a matching `codecov.yml` flag+component (graph/scene drifted onto main exactly this way), no platform subtree gets double-counted, and `codecov.yml`'s `ignore:` stays mirrored to `coverage_config.json`'s `diff_cover_excludes`. Needs PyYAML locally; skips cleanly if absent (the CI `codecov-config-validation` job in `coverage.yml` is the authoritative gate). Use it before `git push` when you've made changes that might touch mapped paths but you don't want to wait for the pre-push hook OR the 20-minute CI roundtrip. Independent of the git hook (no install step needed). Named to align with Shipyard's planned `shipyard gates` subcommand (see `planning/2026-05-19-shipyard-preflight-upstream-proposal.md`); avoids collision with Shipyard's existing `preflight` namespace (SSH backend reachability probes).
 
 **Bypass-priority cheat sheet** — reach for the surgical knob first; the nuclear one masks fast checks too:
 
@@ -13889,6 +14006,13 @@ about that path are not obvious:
   forwarded GitHub `Authorization` header with HTTP 401. Python's `urllib`
   forwards it by default; `tools/ci/vellum_sdk_consumer.py` drops it on any
   cross-host redirect. `curl -L` without `--location-trusted` already drops it.
+- **Build the labelled set from the target graph, not a list.** A Catch2
+  executable that was never built registers no ctest entry (discovery runs
+  after the build), so `ctest -N` cannot show what is missing, while a plain
+  `add_test()` whose program was not built fails with "no such file".
+  `vellum_sdk_consumer.py labelled-targets` (`--prepare` before configure,
+  `--verify` after the build) selects executables from the CMake file API, so a
+  new `pulp-vellum*` test target needs no workflow edit.
 - **Skip by head, but only from a green run.** The nightly lane stops early when
   Vellum main's head equals the head recorded in the last *successful* run's
   receipt artifact, and it uploads that receipt only when the whole run is
@@ -13918,6 +14042,13 @@ with `-k 0`, and uploads a JSON report grouped by capability-ledger row. Notes:
   (`cmake-vellum-ui-compat-real`, `-wrong-version`) take the label only when the
   configure found Vellum, and with `REQUIRE_VELLUM` they fail instead of
   printing SKIP, which ctest reports as skipped and leaves the lane green.
+- **The installed-SDK smoke is a separate configure and build.** `cmake
+  --install` aborts on any unbuilt target, and the labelled build above builds
+  only test targets, so the smoke step configures `build-vellum-install` with
+  the release profile and builds everything before running
+  `test/cmake/test_vellum_installed_sdk_smoke.cmake` (an install to an empty
+  prefix, then a from-scratch consumer). Its control configures the same
+  consumer with Vellum unfindable and must be refused.
 
 ## Exporting a platform's Vellum closure
 
@@ -13968,3 +14099,58 @@ main's SDK. A new optional Vellum integration package needs its option, its
 `pulp-test-*` target and a `paths:` entry added there, or no lane compiles it
 against main. The tests' ctest label should start with `pulp-vellum` so the
 lane's `-L pulp-vellum` filter runs them.
+
+Its `installed-in-tree` job builds the whole tree with
+`PULP_UI_FROM_VELLUM_IN_TREE` against the same SDK, so it is the slowest thing
+in the lane and has its own job and time budget. It needs
+`PULP_ENABLE_PULP_VELLUM_GRAPH=ON` (the mode refuses to configure without it).
+The installed-SDK consumer tests it drives come from a default-mode tests-on
+configure that is never built; that tree only supplies the registered commands,
+because the mode cannot configure with tests on until the UI test suites are
+ported. A consumer that cannot run in the mode goes on the driver's own list
+with a reason, never silently skipped.
+
+The lane also runs the Yoga layout fixtures on Vellum's layout (`runner.py
+--verify --engine vellum`, `VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`).
+Keep it a parallel mode: the `pulp-test-visual` lane stays until the UI cutover,
+and exit 3 (nothing measured) must keep failing the step.
+
+The lane's `-L pulp-vellum` run includes the GPU adapter probe and its
+empty-adapter negative control (`PASS_REGULAR_EXPRESSION` on the fail JSON, since
+the control must exit non-zero). The probe target is picked up by the
+`labelled-targets` derivation, so it needs no workflow edit.
+
+The same lane also runs the MCP UI tool cases (`pulp-test-mcp-server "[ui]"`)
+against the SDK's `bin/vellum-app-host` through `PULP_TEST_VELLUM_APP_HOST`. The
+step greps the output for `SKIPPED`, because Catch2 reports a skipped live case
+as a pass: keep that check if the step is edited.
+
+## Release SDK archive helpers are linted by workflow-lint
+
+`tools/scripts/test_archive_sdk.py` runs in `workflow-lint.yml` and its paths
+are in `tools/ci/workflow_lint_paths.txt`. A new script that a release step
+calls needs both, plus a regenerated `.shipyard/changed-surface-families.toml`
+(`changed_surface_script_families.py --configure-only --write`).
+
+## Windows coverage runs only on an explicit dispatch
+
+`coverage.yml` treats Linux and macOS as the required native report producers.
+Windows coverage is skipped on pushes and schedules, so a missing Windows
+runner cannot stall a refresh. It runs only when a dispatch passes a Windows
+`runs-on` selector, and then it is required for that run. The contract is
+pinned by `tools/scripts/test_codecov_upload_contract.py` and
+`tools/scripts/test_windows_x64_routing.py`.
+
+## The Vellum pin bump workflow downloads before it holds a credential
+
+`vellum-pin-bump.yml` runs `tools/deps/pulp_lock_update.py` (which downloads
+Vellum archives and hashes them) in steps that reference no secret;
+`RELEASE_BOT_TOKEN` (the PAT version-at-land uses, so the PR's checks run) is
+referenced only by the last substantive step, which runs
+`tools/ci/vellum_pin_bump_pr.py` to push `bot/vellum-pin-<tag>` and open the
+one `chore(deps)` PR. Keep that order: `test_vellum_pin_bump.py` fails if a
+secret appears anywhere else. A refusal opens or comments on one "Vellum pin
+bump failed" issue and the next success closes it, and the run still goes red.
+The workflow never arms or merges, closes a superseded older bump PR, and does
+not reopen a bump PR a human closed. Its cron is slower than hourly on purpose,
+so it needs no `schedule-backstop.json` entry.

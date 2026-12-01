@@ -1997,6 +1997,16 @@ Figma plugin, Stitch, v0, Pencil, Claude Design, generic runnable HTML, React
 JSX, or Google DESIGN.md source files into generated Pulp UI code. Runnable
 HTML auto-detects its source, so `--from` is optional for that lane.
 
+When this Pulp build has no `pulp-import-design` binary, the command runs
+nothing. It exits 2 and prints the equivalent `vellum import` spelling, for
+example `vellum import pencil ui.json`, or says that Vellum has no route yet
+for the source. Vellum imports into a Vellum project and writes canonical
+DesignIR rather than `ui.js`. A baked emit translates in full
+(`--from figma --file d.json --mode baked --emit cpp --output ui.cpp` becomes
+`vellum import --source-type figma d.json --mode baked --emit cpp --out ui.cpp`).
+An argument Vellum cannot express, such as `--output` on a project import or
+`--tokens`, is named instead of being dropped from the spelling.
+
 ```bash
 pulp import-design --from fig --file design.fig --outline
 pulp import-design --from fig --file design.fig --frame 'Plugin UI' --output ui.js
@@ -2055,6 +2065,7 @@ exit codes, diagnostics, and current limitations).
 | `--offline` | Explicitly use the lower-fidelity static HTML parser instead of Chromium. |
 | `--allow-browser-network` | Permit only public HTTPS origins declared by the source document during browser evaluation; local/private destinations remain blocked and fetched content is recorded in capture provenance. |
 | `--asset-cache <path>` | Asset cache directory for HTTP(S) imports. Defaults to `PULP_IMPORT_ASSET_CACHE` or the user cache. |
+| `--asset-root <dir>` | Also allow local assets under `<dir>` (relative to the working directory; symlinks are resolved, so a link cannot leave it). May be repeated. By default an import reads and copies local assets only from the design's own folder and the asset cache, and refuses any other path. |
 | `--asset-timeout-ms <ms>` | Per-request network asset timeout. |
 | `--asset-hash <uri=sha256>` | Expected content hash for an asset URI; may be repeated. |
 | `--classnames <path>` | Where to write the classname artifact (default: `classnames.json`). Only emitted for `--from claude`. |

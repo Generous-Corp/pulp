@@ -1,0 +1,27 @@
+{
+ "name": "pulp-lock-update-selftest",
+ "record": {
+  "entry": "tools/deps/test_pulp_lock_update.py",
+  "inputs": [
+   "pulp.lock",
+   "tools/ci/tart-provision.sh",
+   "tools/cmake",
+   "tools/cmake/PulpFetchContent.cmake",
+   "tools/cmake/PulpGpuRuntime.cmake",
+   "tools/cmake/PulpGpuRuntimeRecord.cmake",
+   "tools/cmake/PulpVellumLock.cmake",
+   "tools/deps",
+   "tools/deps/audit.py",
+   "tools/deps/cmake_commands.py",
+   "tools/deps/gpu_runtime_driver.cmake",
+   "tools/deps/manifest.json",
+   "tools/deps/pin_transition.json",
+   "tools/deps/pulp_lock.py",
+   "tools/deps/pulp_lock_update.py",
+   "tools/deps/test_pulp_lock_update.py",
+   "tools/deps/vellum_release.py",
+   "tools/packages/test-stubs"
+  ],
+  "kind": "python"
+ }
+}

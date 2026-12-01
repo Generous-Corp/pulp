@@ -278,6 +278,13 @@ pulp_add_test_suite(pulp-test-widget-bridge-dispatch-global-key GROUP pulp-test-
 pulp_add_test_suite(pulp-test-widget-bridge-dispatch-document-event GROUP pulp-test-group-design-import-tool
     LIBRARIES pulp::view pulp::runtime)
 
+# File IO and ledger-shape checks behind `pulp design record` and
+# `pulp design lint-adherence`; header-only, so no CLI binary is needed.
+pulp_add_test_suite(pulp-test-design-file-io GROUP pulp-test-group-design-import-tool
+    LIBRARIES pulp::view
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}
+    LABELS "parser-import")
+
 # `pulp import-design --from claude` classnames.json
 # emission. Combines library-level fixture coverage (no binary
 # dependency) with a shell-out against the built CLI when available.
@@ -542,9 +549,9 @@ if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
         SKIP_RETURN_CODE 77)
 endif()
 
-# pulp-import-design carries a local asset named outside the source design's
-# directory into the saved document's assets/, so the document still renders
-# under the loader's document-root containment after the source is gone.
+# pulp-import-design refuses to copy a local asset named outside the source
+# design's directory into the saved document, so a crafted design cannot pull
+# an arbitrary host file into an exported artifact.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
     add_test(NAME import-design-external-asset-localized
         COMMAND ${Python3_EXECUTABLE}

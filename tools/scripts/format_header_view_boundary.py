@@ -22,10 +22,10 @@ the list fails this check, which is the signal that either the include is
 unintended or the target boundary has moved.
 
 The walk deliberately ignores preprocessor conditionals: it follows every
-#include regardless of #if. That over-approximates -- clap_adapter.hpp is
-view-free when PULP_CLAP_GUI is off, and is still listed here -- which is the
-safe direction, because it can only classify a header as more coupled than it
-is, never less.
+#include regardless of #if. That over-approximates (a header whose view include
+sits under an #if is classified as view-coupled even in a configuration that
+leaves it out), which is the safe direction, because it can only classify a
+header as more coupled than it is, never less.
 
 Exit codes: 0 clean, 1 boundary violated, 2 the walker could not resolve part of
 the include graph and its verdicts cannot be trusted.
@@ -55,21 +55,16 @@ GENERATED_TEMPLATES = {
 VIEW_HEADERS = {
     "pulp/format/app_updates_bridge.hpp",
     "pulp/format/app_updates_settings_view.hpp",
-    "pulp/format/clap_adapter.hpp",
-    "pulp/format/clap_entry.hpp",
     "pulp/format/detail/au_v2_editor_resize.hpp",
     "pulp/format/detail/standalone_editor_chrome.hpp",
     "pulp/format/detail/standalone_musical_typing.hpp",
-    "pulp/format/detail/standalone_updater.hpp",
+    "pulp/format/detail/standalone_updater_menu.hpp",
     "pulp/format/detail/standalone_window_factory.hpp",
     "pulp/format/editor_idle_pump.hpp",
     "pulp/format/editor_ui.hpp",
     "pulp/format/gpu_host_select.hpp",
     "pulp/format/panic_target.hpp",
-    "pulp/format/reload/pack_build.hpp",
     "pulp/format/reload/reloadable_shell.hpp",
-    "pulp/format/reload/remote_update.hpp",
-    "pulp/format/reload/remote_update_fetch.hpp",
     "pulp/format/reload/scripted_ui_swap_unit.hpp",
     "pulp/format/settings_panel.hpp",
     "pulp/format/standalone_settings.hpp",
@@ -159,7 +154,16 @@ def build_walker(dirs: list[str], repo: str):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="repository root")
+    parser.add_argument(
+        "--print-view-headers", action="store_true",
+        help="print the declared view-coupled headers (one per line, relative "
+             "to core/format/include) and exit; the build reads this list to "
+             "compile every other format header at PULP_FORMAT_LEGACY_VIEW=0")
     args = parser.parse_args()
+    if args.print_view_headers:
+        for rel in sorted(VIEW_HEADERS):
+            print(rel)
+        return 0
 
     repo = os.path.abspath(args.repo)
     fmt_include = os.path.join(repo, "core", "format", "include")

@@ -34,6 +34,39 @@ opens inside the screen's usable frame (`detail::fit_size_to_area`). A test
 reaches the delegate and a small screen through `StandaloneConfig`'s
 `test_on_editor_window`, `test_on_editor_frame` and `test_screen_visible_*`.
 
+A headless contract run writes the live audio readouts (`audio_probe_json_path`,
+`audio_scope_json_path` and the capture WAVs) through
+`StandaloneContractEditorOptions::on_headless_dump`, at the capture frame. With
+a readout requested it needs no screenshot path, as the view standalone does.
+Without the hook, `pulp run --audio-probe-json` on a contract-editor
+Standalone (every Standalone whose UI comes from Vellum) exits 1 asking for a
+screenshot path, and the MCP probe and live scope tools go dead with it.
+
+A factory that offers `EditorRole::settings` gets a "<name> Settings…" item
+(Cmd+Option+,) in the contract window's app menu; it opens the settings editor
+in a second window through its own `ContractEditorSession`
+(`ContractEditorSession::create(..., role)`). The editor window's loop ticks
+it and closes it before the main editor detaches. This is where a plug-in's
+settings sections show once its editor comes from a factory: the
+`settings_sections()` tabs exist only in the create_view() window. Tests open it
+with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
+
+The window's app menu is a model (`StandaloneContractMenuItem`, each item with
+a role) that AppKit and tests both read. `set_test_hooks({.on_app_menu = ...})`
+sees the items in a headless run, which installs no menu, and
+`{.update_service = ...}` plans an updater there so "Check for Updates…" can be
+asserted and invoked; the window removes that service when it closes. A new
+menu item goes into `build_app_menu_model()`, never straight into the NSMenu,
+and separators follow roles, never titles. Both standalones install the updater
+through `install_standalone_updater()`.
+
+Disarm the settings menu action before closing either editor: detach callbacks
+can reenter AppKit. Guard the entire settings open operation as well: factory
+and attach callbacks can dispatch a second action before initialization finishes.
+Both windows set `keys_after_native_pass` because AppKit
+has already offered keys to the native view tree. The standalone contract tests
+exercise menu dispatch, role gating, teardown and settings-window key delivery.
+
 Fixed user sizing does not forbid an editor-origin resize: preserve the
 `EditorContext::request_resize` acknowledgment even when `can_resize` is false.
 Install the pending request before calling the host because an acknowledgment
@@ -41,6 +74,20 @@ may be synchronous (VST3/AU) or deferred (CLAP). A newer editor request cancels
 an older debounced host correction. In standalone, acknowledge the requested
 size before moving the native window and propagate editor refusal; suppress
 only the native frame echo so the editor does not miss its layout update.
+
+The window's app menu (Audio/MIDI Settings, panels, Quit) must be set before
+`-finishLaunching`. On macOS 27 a regular-policy app that reaches
+`-finishLaunching` with no main menu gets AppKit's default one-item menu, and
+a menu installed afterwards with a "keep any existing menu" rule never appears.
+Ownership is decided at entry: no main menu means the standalone owns it; a
+menu that is already set belongs to an embedding app and is kept. Teardown
+clears the menu only while it is still the standalone's own. After launch,
+`-setMainMenu:nil` does not clear the menu: AppKit installs its default one
+again, so the standalone remembers that exact menu as unowned for its next run
+in the same process. A test for this
+must run the real launch order non-headless (headless skips both the menu and
+`-finishLaunching`) in a fresh process, and Accessory policy does not
+reproduce it: AppKit adds no default menu there.
 
 
 ## Native Metal surfaces (`integrations/pulp-native`)
@@ -822,11 +869,12 @@ the `clap` skill's Parameters section for the complete transport contract.
 | Format | `open()` is called here | `notify_attached()` is called here |
 |---|---|---|
 | VST3 | `CPluginView::attached()` before `attach_to_parent` | After `CPluginView::attached` returns `kResultTrue` |
-| CLAP | `gui_create` | Inside `gui_set_parent` on the matched window API |
+| CLAP | `gui_create` (the `create_view()` GUI at the end of `clap_adapter.cpp`; its `ViewBridge` lives in `LegacyClapGui`, not in `PulpClapPlugin`) | Inside `gui_set_parent` on the matched window API |
 | AU v2 | `uiViewForAudioUnit` — after fetching context via `kPulpEditorContextProperty` | After `PluginViewHost::create` succeeds |
 | AU v3 | `viewDidLoad` | After `PluginViewHost::attach_to_parent` in `viewDidLoad` |
 | AU v3, processor with an `editor_factory()` | `rebuildEditorIfReady` opens a `ContractEditorSession` in `PulpAUv3ContractView` and never creates a ViewBridge | n/a: the contract editor's `attach()` is the attach point |
 | AAX | `AAX_CEffectGUI::CreateViewContainer()` — not `CreateViewContents()`, which runs before any window exists | After `try_attach_to_parent` succeeds |
+| AAX, processor with an `editor_factory()` | `CreateViewContents()` builds the contract editor unattached through `aax::ContractEditorShell`, so `GetViewSize` knows its size; no ViewBridge | n/a: `CreateViewContainer()` calls the editor's `attach()` |
 | Standalone | Before `WindowHost::create` | After `WindowHost::create` succeeds |
 
 AAX keeps a host-side data model and a real-time algorithm instance, but the
@@ -1739,7 +1787,7 @@ do, or it will report menu rows as dead when they are not.
    callbacks on the floor — `setTimeout(fn, 100)` queues forever and
    only fires when an unrelated event happens to pump the message loop.
    `ScriptedUiSession::poll()` does this pair on Mac/iOS standalone;
-   `core/render/platform/android/gpu_surface_android.cpp::android_render_frame()`
+   `integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp::android_render_frame()`
    does the same pair on Android. Tests live under `[issue-1412]` in
    `test/test_widget_bridge.cpp`.
 7. **Design-viewport pointTransform block holds raw `this` — clear it
@@ -1923,10 +1971,10 @@ class MyEditor : public pulp::view::View {
             // ... apply to processor ...
             return pulp::view::EditorBridge::ok_response();
         });
-        bridge_.attach_webview(panel);          // routes WebView postMessage → handlers
+        attach_webview(bridge_, panel);         // routes WebView postMessage → handlers
     }
     void unwire(pulp::view::WebViewPanel& panel) {
-        bridge_.detach_webview(panel);          // clears the installed callback before teardown
+        detach_webview(bridge_, panel);         // clears the installed callback before teardown
     }
 private:
     pulp::view::EditorBridge bridge_;
@@ -1935,12 +1983,13 @@ private:
 
 Key invariants:
 
-- **Renderer-agnostic.** `attach_webview(WebViewPanel&)` today;
-  `attach_native_runtime(JsRuntime&, "<handler_name>")` for the low-level
-  native runtime, or `attach_native_runtime(ScriptEngine&, "<handler_name>")`
+- **Renderer-agnostic.** The attachments are free functions in
+  `pulp/view/editor_bridge_attach.hpp`: `attach_webview(bridge, WebViewPanel&)`
+  today; `attach_native_runtime(bridge, JsRuntime&, "<handler_name>")` for the low-level
+  native runtime, or `attach_native_runtime(bridge, ScriptEngine&, "<handler_name>")`
   when a product owns Pulp's public engine wrapper. A product built on
   `ScriptedUiSession` must use
-  `attach_native_runtime(session, "<handler_name>")`: the session owns the
+  `attach_native_runtime(bridge, session, "<handler_name>")`: the session owns the
   attachment, installs it before the live script runs, and reinstalls it after
   every realm replacement without exposing or borrowing the replaceable
   `ScriptEngine`. Native overloads register one global function that accepts a
@@ -1948,14 +1997,14 @@ Key invariants:
   same handler registrations and error vocabulary.
 - **Session attachment has explicit teardown.** An `EditorBridge` attached to
   a `ScriptedUiSession` must outlive the attachment. Call
-  `detach_native_runtime(session, "<handler_name>")` before either the bridge
+  `detach_native_runtime(bridge, session, "<handler_name>")` before either the bridge
   or a handler capture expires. The live realm's symbol then fails closed, and
   future realm replacements omit it.
 - **Reload validation does not replay product effects.** A scripted reload
   first executes code in a probe realm. That realm receives fail-closed native
   message stubs so script validation can resolve the globals without calling
   processor handlers twice; only the committed live realm dispatches messages.
-- **Explicit WebView teardown.** `detach_webview(WebViewPanel&)`
+- **Explicit WebView teardown.** `detach_webview(bridge, WebViewPanel&)`
   clears the callback installed by `attach_webview`. Use it when the
   bridge and `WebViewPanel` are side-by-side members and you want to
   sever queued WebView messages before native detach or panel destruction.
@@ -1974,7 +2023,29 @@ Key invariants:
   the framework explicitly does NOT carry `EditorBridgeState`-style
   per-session state. Capture it on `[this]` instead.
 
-When you change `core/view/src/editor_bridge.cpp` or its header, the
+EditorBridge's dispatch core (`core/editor_bridge/src/editor_bridge.cpp`: handlers,
+`dispatch`, `dispatch_json`, `dispatch_webview_message`, the response and
+`get_*` helpers) is its own view-free target, `pulp-editor-bridge`, which needs
+only CHOC and the runtime. Its header, `pulp/view/editor_bridge.hpp`, declares
+only what that library defines. The attachments (`attach_webview`,
+`detach_webview`, `attach_native_runtime`, `detach_native_runtime`) name view
+and view-script types, so they are free functions declared in
+`pulp/view/editor_bridge_attach.hpp` and defined in `pulp-view-tooling`, which
+links the core; `render_claude_bridge_scaffold` is in
+`pulp/view/editor_bridge_scaffold.hpp`. A member declared in the core header
+but defined in view-tooling compiles for a core-only consumer and fails only at
+link time. The old member spellings survive as deprecated member templates
+that forward through argument-dependent lookup, so the core header names no
+view type: `pulp::view-tooling` defines `PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS`,
+which makes `editor_bridge.hpp` include the attach header for its consumers,
+and a core-only consumer gets a compile error instead of an undefined symbol
+(`editor-bridge-deprecated-forwarders` proves both). Do not turn a forwarder
+back into a non-template member: that reintroduces the link-time trap. Keep any new
+dispatch code free of view-script includes; in an SDK that serves its UI names
+from Vellum, `Pulp::view-tooling` links the core and nothing else of Pulp's
+view, so a WebView editor's bridge comes from it.
+
+When you change `core/editor_bridge/src/editor_bridge.cpp` or its header, the
 skill-sync gate requires updates to either *this* skill or the
 `import-design` skill (or both). The path map maps both to the file.
 
@@ -2374,13 +2445,13 @@ and asserted nothing, so it passed for the entire life of the bug.
 
 ## The browser host — a fourth host, and the one with no plugin ABI
 
-`core/view/platform/web/` adds `pulp::view::web::BrowserWindowHost`: the same
+`integrations/legacy-platform-hosts/web/src/` adds `pulp::view::web::BrowserWindowHost`: the same
 `core/view` widget tree, flex layout, text shaping, and Ink & Signal theme,
 compiled to wasm and painted into a `<canvas>` by **Skia Ganesh on WebGL2**
 (*not* Graphite/Dawn — see the `skia-gpu-build` skill's wasm section), driven by
 a `requestAnimationFrame` render loop (`render_loop_emscripten.cpp`). DOM
 pointer/key events are translated into View events by
-`core/view/include/pulp/view/web/web_event_translate.hpp`.
+`integrations/legacy-platform-hosts/web/include/pulp/view/web/web_event_translate.hpp`.
 
 What is different about it, and what to keep true:
 
@@ -2415,16 +2486,121 @@ nothing for processors that don't opt in. (What the hooks *do*, and which format
 actually call them — CLAP does, including native CLAP; VST3/AU/standalone do
 not — is documented in the `clap` skill.)
 
+### The legacy view hooks keep their slots in a UI-free SDK
+
+`create_view()`, `on_view_opened/closed/resized()`, `settings_sections()`,
+`active_scripted_ui()` and `visit_active_scripted_ui()` are declared through
+`PULP_FORMAT_LEGACY_VIEW_NAME(name)`. With `PULP_FORMAT_LEGACY_VIEW=0` (an SDK
+whose UI is Vellum, set PUBLIC on pulp-format-core) each keeps its vtable slot
+under a reserved name, with opaque `pulp::format::view` types nothing can
+construct, so the slot can only return null or do nothing. Gotchas:
+
+- **Never `#if` a virtual out instead.** Every later slot would move, and a
+  binary built in the other mode would call the wrong one without any error.
+  `format-legacy-view-slot-layout` compares the slot positions of both modes
+  and of a header with one slot removed; it fails if they drift.
+- **A ViewProcessor offers what `has_view(role)` says**, answered without
+  building anything (default: the editor only); `create_view()` is pure, and a
+  plug-in whose view can be null overrides `has_view`. It cannot be adopted
+  before the switch: in a mode-1 SDK its header `#error`s with the reason, and
+  docs/guides/editor-host-contract.md lists each downstream's changes.
+- **A plug-in keeps `create_view()` by deriving from `pulp::vellum::ViewProcessor<>`**
+  (`view_processor.hpp`), which `#error`s unless the macro is 0. Its factory is
+  one static per `Base`, shared by every processor; it reaches the processor
+  only through the `Processor&` the host passes to `create()`. Its test links a
+  mode-0 `format.cpp` ahead of the mode-1 `pulp-format-core` archive, which works
+  only because the slot layout matches; a duplicate-symbol or missing
+  `reserved_legacy_view_*` link error there means a slot or a name drifted.
+- **In an SDK whose UI is Vellum, the default editor builds view-free.**
+  `pulp_add_plugin` with no editor keyword takes the Vellum generated editor
+  when the bridge is installed and `NO_EDITOR` otherwise, so a `ViewProcessor<>`
+  or any `editor_factory()` override opens through the contract. The VST3 and
+  CLAP contract tests also build at macro 0 with every adapter source
+  (`ui-free.` prefix); `format-adapters-ui-free-symbols` nm-checks those
+  binaries against the mode-1 builds, because a mode-0 claim that silently
+  linked mode-1 objects would pass every behavioural case.
+- **AU v2 and AU v3 open an `editor_factory()` editor without a package.**
+  In a Vellum-UI SDK, `PULP_<target>_EDITOR_FROM_FACTORY` makes the AU v2
+  module build the contract Cocoa view factory (otherwise only a `UI <package>`
+  gets it), and the macOS AU v3 controller compiles its ViewBridge path under
+  `PULP_FORMAT_LEGACY_VIEW` only, so its framework links format-core alone.
+  The iOS controller still has the ViewBridge path unconditionally.
+- **Any format header that names a view type takes the same switch.**
+  `legacy_view.hpp` defaults the macro; `standalone.hpp` and
+  `standalone_control_host.hpp` declare their view types in `pulp::format::view`
+  when it is 0. The poison found both only once the standalone sources were
+  compiled at mode 0, so a new header-level view name shows up there first.
+- **A ViewProcessor's settings tabs are `settings_sections()`, offered when
+  `has_settings()` says so.** `supports(settings)` asks `has_settings()` and
+  builds nothing; a plug-in overrides both together. One section is shown
+  alone, two or more in a tab panel built in `src/settings_view.cpp`, so
+  `view_processor.hpp` does not pull in `ui_components.hpp`.
+- **Public pulp-vellum headers carry weight tests** (`header-weight` label,
+  `test/support/PulpHeaderWeight.cmake`): each preprocesses on its own within
+  a line budget and fails if it pulls in a header it keeps out.
+- **All of pulp-format-core builds at macro 0 under the poison**
+  (`pulp-test-format-core-ui-free-all`, built with the tests), and so does every
+  public format-core header on its own (`pulp-test-format-core-ui-free-headers`,
+  one generated TU per installed header less the declared view-coupled ones).
+  The per-header build exists because a header-only file that no source
+  includes (`reloadable_shell_core.hpp`, `reload_swap_units.hpp`) is invisible
+  to the source build; `reloadable_shell_core.hpp` still overrode the legacy
+  slots by their plain names until it caught it. AAX headers join only when the
+  Avid SDK is configured.
+- **The in-app updater runs in every standalone.** `install_standalone_updater()`
+  (standalone_updater.hpp, now view-free) installs the plan's service in both
+  the view and the contract standalone; only the WindowHost menu command lives
+  in `standalone_updater_menu.hpp`. The contract window adds "Check for
+  Updates…" itself. `app_update_message_response()` answers the four
+  `pulp_updates_*` messages with no UI type, so a Vellum editor's bridge
+  registers them without Pulp's EditorBridge; `add_app_update_handlers()` is a
+  loop over it. `pulp::vellum::AppUpdatesSettingsView` is the Settings group.
+- **A new view-named virtual goes through the macro too.** `node_abi_gate.py`
+  reads `PULP_FORMAT_LEGACY_VIEW_NAME(x)` as `x`, expands no other macro, and
+  fails when the macro's default definition is anything but the plain name.
+- **The layout probe covers the whole vtable.** It also reports the first
+  virtual a subclass adds, whose slot is Processor's vtable length, so a
+  virtual one mode adds at the end moves it too.
+- **A macro-0 caller linked against a mode-1 pulp-format-core fails on a named
+  marker.** processor.hpp makes every macro-0 TU refer to
+  `pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0`, which only a
+  macro-0 format.cpp defines; `format-core-mode-mismatch-link` checks the link
+  error names it. A mode-0 test that builds no format.cpp defines it itself.
+- **`Processor::SettingsSection` is private at macro 0**: it only fills the
+  reserved slot there, and has no view to adopt.
+- **The hot-reload fingerprint carries the mode** (`legacyview=` in
+  `abi_flags`), so a logic library from the other mode is refused rather than
+  dispatched through renamed slots.
+- **`format-core-ui-free-compile` forces a poison header** that turns any
+  `pulp::view` use into a compile error and fails if `pulp/view/view.hpp` is on
+  the include path; `format-core-poison-control` proves the poison bites with
+  the macro 1 while the view headers are reachable.
+
 ## The UI-agnostic editor-host contract (`editor_host.hpp`)
 
 `pulp/format/editor_host.hpp` (`EditorFactory`, `Editor`, `EditorContext`,
 `ParamPort`, `VisualPort`) is the toolkit-free way to open an editor; the guide
 is `docs/guides/editor-host-contract.md`. Things that are easy to get wrong:
 
-- **No adapter consumes `Processor::editor_factory()` yet.** A processor that
-  returns a factory still opens through `has_editor()` / `create_view()` /
-  `ViewBridge` in every format. Do not assume a factory changes what a DAW
-  shows until an adapter is wired to it.
+- **Every adapter except AAX prefers `Processor::editor_factory()`.** VST3,
+  AU v2, AU v3, CLAP and standalone open a non-null factory's editor through
+  `ContractEditorSession` and fall back to `has_editor()` / `create_view()` /
+  `ViewBridge` only when it is null. That fallback is what keeps a default
+  build's legacy editors unchanged; do not route `create_view()` through a
+  default factory in format-core.
+- **A `create_view()`-shaped tree on Vellum is `pulp::vellum::ViewEditorFactory`**
+  (`integrations/pulp-vellum/include/pulp/vellum/view_editor.hpp`). Its hooks
+  follow the ViewBridge protocol, with two differences worth knowing. An
+  offscreen `NativeParentKind::none` attach fires no opened hook, as for any
+  `pulp::vellum::Editor`. After the editor's `StateStoreParamPort` is
+  disconnected (the instance went away), no hook runs and the store is not
+  touched, so a gesture the view opened directly stays for the host's own
+  teardown. The root sizes the view in `layout_children()`, not `on_resized()`:
+  Vellum's flex layout runs after `on_resized()` and would replace the bounds.
+  The header only declares; the root lives in `src/view_editor.cpp`, and the
+  `pulp-vellum-header-weight-view-editor` test keeps `editor.hpp` and the
+  Vellum view layer out of it. A view anywhere in the hosted tree that
+  implements `EditorIdleTarget` gets the editor's idle tick while attached.
 - **The header must stay view-free.** It names no `pulp::view`, canvas, render,
   Dawn or Vellum type, and `format_header_view_boundary.py` classifies it as a
   `pulp-format-core` header automatically, so an include that reaches the view
@@ -2627,7 +2803,7 @@ called directly from adapters):
 
 Adapters call this after the host is built. Reference wiring in:
 
-- `core/format/src/au_view_controller_ios.mm` (iOS AUv3)
+- `integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm` (iOS AUv3)
 - `core/format/src/au_view_controller_mac.mm` (macOS AUv3)
 - `core/format/src/vst3_plug_view.cpp` (VST3)
 - `core/format/src/au_v2_cocoa_view.mm` (AU v2)
@@ -2699,10 +2875,10 @@ this boundary. Parameter text and custom state have matching containment in
   unchanged — that include is the compatibility contract, not an incidental
   one. The same split moved `ProcessContext` to `process_context.hpp` and
   `PrepareContext` to `prepare_resources.hpp`.
-- `core/view/include/pulp/view/editor_bridge.hpp` — EditorBridge API
+- `core/editor_bridge/include/pulp/view/editor_bridge.hpp`: EditorBridge API
 - `core/view/include/pulp/view/scripted_ui.hpp` — session-owned native message
   attachment and realm-replacement persistence
-- `core/view/src/editor_bridge.cpp` — EditorBridge implementation
+- `core/editor_bridge/src/editor_bridge.cpp`: EditorBridge implementation
 - `docs/guides/view-bridge.md` — user-facing guide
 - `docs/reference/editor-bridge.md` — EditorBridge reference
 - `examples/view-bridge-demo/main.cpp` — runnable headless demo
@@ -2935,6 +3111,19 @@ session and a real host observer registry; publish a new surface after close to
 prove the subscription was removed, then reopen to prove it is re-established.
 Keep the prewarm recorder in its own executable so it can replace Vellum's
 external scheduler without changing the ordinary scripted editor tests.
+
+A script that fails to load opens no editor: the scripted root reports
+`editor_failed_to_open()`, `pulp::vellum::EditorFactory` then returns null
+before any `PluginViewHost` exists, and the adapter shows the host's own
+editor. It never opens an empty Vellum window.
+
+`ui-script-vellum-route-*` (test/fixtures/ui_script_plugin) prove the route on
+built images: each format of the `UI_ENGINE vellum` fixture defines
+`scripted_editor_factory` and no `pulp::view`, `ViewBridge` or legacy builder
+symbol, with the plain fixture as the control. The plug-ins are not test
+executables, so `ui-script-vellum-route-build` builds them first through
+`tools/ci/governed-build.sh`; a lane that builds only labelled executables
+would otherwise run the census on files that do not exist.
 
 `pulp_add_plugin(UI_SCRIPT)` no longer ships a plug-in that reads `ui.js` from
 the developer's absolute source path at every editor open. The script's bytes,
@@ -4023,6 +4212,36 @@ for exactly that, and a linker applies no predicate.
 definition in that file: it is compiled per-plugin, so the symbol resolves the
 same way `PulpPlugView`'s constructor always did.
 
+## Tool windows in the view-free standalone are panels
+
+`pulp::standalone-contract` (a UI package plug-in's Standalone) cannot own a
+Pulp view, so tool windows such as the musical typing keyboard reach it as
+`StandalonePanel`s (`pulp/format/standalone_panel.hpp`) that a UI integration
+installs through an explicit registrar call. Things that are easy to get wrong:
+
+- The registrar must be linked into the Standalone. A static-init object in an
+  archive member that nothing references is dropped, so the standalone calls
+  `detail::install_standalone_panels()` itself before it builds its panels.
+  format-core's definition is empty and sits in its own archive member; the
+  generated per-target source (`_pulp_add_standalone_panel_registrar`, view-free
+  standalones only) defines the same symbol, so the linker takes it instead and
+  it installs the integration's factory. The generator learns of a provider from
+  the global property `PULP_STANDALONE_PANEL_PROVIDERS`. In-tree the integration
+  appends to it; an installed SDK consumer never runs the integration's
+  CMakeLists.txt, so `PulpConfig.cmake` appends it from the exported target
+  property `PULP_STANDALONE_PANEL_PROVIDER` (`<header>|<function>`) instead.
+- The shortcut toggle runs from the editor content view's
+  `performKeyEquivalent:`, not only from the menu. A headless run has no menu,
+  and the key driver offers `performKeyEquivalent:` first, so
+  `PULP_TEST_KEY_SEQUENCE=cmd+k` reaches it.
+- A panel that listens for keys app-wide must leave them to a text field.
+  `StandalonePanelContext::text_input_focused` answers whether an editable
+  field in any app window has focus (macOS: the first responders' field
+  editors); without that check typing into a field also plays notes.
+- `drain_midi_into` runs on the audio thread until the standalone destroys the
+  panel, which happens after audio stops. A panel must not free what drain reads
+  in `shutdown()`.
+
 ## The standalone harness can press keys, not just move a pointer
 
 `core/format/src/standalone.cpp` arms three harness hooks off `StandaloneConfig`
@@ -4177,3 +4396,30 @@ is not reachable from a host that dlopens it. The opt-in CLAP extension
 `pulp.editor-automation/1` (`PULP_EDITOR_AUTOMATION_EXTENSION`, default OFF)
 forwards `capture_png` to the open session's `EditorAutomation`; it is a test
 seam and absent from release plug-ins. See the `clap` skill.
+`pulp.editor-automation/2`, a separate id under the same opt-in, also
+forwards `observe` and `inject_input`, which the Vellum editors answer with
+their element tree and synthetic clicks and drags, so a host can check which
+controls an editor shows and that moving one reaches the parameter.
+
+`inspect::ControlGpuHealthViewAdapter` takes its captured-PNG analysis as `Config::analyze_png` rather than calling the view layer, so a host on Vellum views supplies `pulp::vellum_components::analyze_png_content`. The field order matters for designated initializers: `analyze_png` follows `provider`.
+
+## Runtime context and `editor_host_kind()`
+
+`Processor::editor_host_kind()` is derived from `runtime_context().embedding`
+(only `Embedding::standalone_app` is `standalone`) and is lock-free; the old
+mutex-guarded standalone map is gone. `StandaloneApp` publishes
+`make_runtime_context(WrapperFormat::standalone, Embedding::standalone_app)`
+before `define_parameters()`. `set_editor_host_kind()` survives as a shim:
+`standalone` on a fresh processor publishes a standalone-app context; a kind
+that contradicts a published context is refused as a rewrite.
+`HostType::Standalone` now comes only from that embedding; the "pulp"
+process-name match is deleted, so a binary named `pulp-*` classifies as
+`Unknown`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

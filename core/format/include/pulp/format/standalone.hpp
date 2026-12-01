@@ -7,6 +7,7 @@
 #include <pulp/audio/rolling_audio_capture_buffer.hpp>
 #endif
 #include <pulp/format/detail/playhead_diff.hpp>
+#include <pulp/format/legacy_view.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone_config.hpp>
 #include <pulp/format/standalone_control_host.hpp>
@@ -32,19 +33,33 @@
 #include <string>
 #include <vector>
 
+// View-layer members are owned through ViewLayerPtr; without Pulp's view
+// layer (legacy_view.hpp) their types are opaque and the pointers stay null.
+#if PULP_FORMAT_LEGACY_VIEW
 namespace pulp::view {
 class AudioInspectorWindow;
 class CommandRegistry;
 }  // namespace pulp::view
+#else
+namespace pulp::format::view {
+class AudioInspectorWindow;
+class CommandRegistry;
+} // namespace pulp::format::view
+#endif
 
 namespace pulp::state {
 class PresetManager;
 class PresetLibrary;
 } // namespace pulp::state
 
+namespace pulp::format::detail {
+struct StandaloneTestHooks;
+}
+
 namespace pulp::format {
 
 class PresetProgramRouter;
+class StandalonePanel;
 
 namespace detail {
 class StandaloneMusicalTyping;
@@ -191,6 +206,10 @@ public:
     void set_config(const StandaloneConfig& config) { config_ = config; }
     const StandaloneConfig& config() const { return config_; }
 
+    /// Test-only controls for the editor-host contract window
+    /// (detail/standalone_test_hooks.hpp). An app never calls this.
+    void set_test_hooks(const detail::StandaloneTestHooks& hooks);
+
     bool start();
     void stop();
     bool is_running() const { return running_.load(); }
@@ -333,6 +352,12 @@ public:
         return state_persist_.saves;
     }
 
+    /// How many tool panels this run holds (standalone_panel.hpp). Valid from
+    /// the moment the panels are built, before audio starts, until shutdown.
+    std::size_t panel_count() const noexcept {
+        return panels_.size();
+    }
+
   private:
     // run_with_editor() for a processor with an editor factory: the editor-host
     // contract editor in its own native window (detail/standalone_contract_editor.hpp).
@@ -398,6 +423,13 @@ public:
     // that injects `midi_system_factory_` and reads the opened MIDI input.
     friend struct StandaloneMidiTestAccess;
 
+    // Tool windows installed by a UI integration (standalone_panel.hpp).
+    // Created before audio starts and destroyed after it stops, so the audio
+    // thread can drain them without a lock.
+    void create_panels(const StandaloneConfig& config);
+    void shutdown_panels() noexcept;
+    std::vector<std::unique_ptr<StandalonePanel>> panels_;
+
     ProcessorFactory factory_;
     // The store is declared before the Processor so it is destroyed after it.
     // `Processor::state()` dereferences a pointer to this store, and a Processor
@@ -419,6 +451,7 @@ public:
     // explicitly links and registers a canonical control host adapter.
     std::unique_ptr<StandaloneControlHost> control_host_;
     StandaloneConfig config_;
+    std::unique_ptr<detail::StandaloneTestHooks> test_hooks_;
     bool persisted_config_loaded_ = false;  // overlay persisted settings once, not on soft restarts
 
     // Plug-in state persistence. Main thread only.

@@ -21,30 +21,31 @@ target_include_directories(pulp-tool-gpu-probe-model
         # library stays free of a pulp::runtime link.
         "${CMAKE_SOURCE_DIR}/core/runtime/include"
         "${CMAKE_CURRENT_BINARY_DIR}/generated")
-if(PULP_ENABLE_GPU)
-    target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
-        PULP_GPU_PROBE_GPU_CALLABLE=1)
-else()
-    target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
-        PULP_GPU_PROBE_GPU_CALLABLE=0)
-endif()
-if(PULP_ENABLE_GPU AND PULP_ENABLE_SCENE3D)
-    target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
-        PULP_GPU_PROBE_RENDERER3D_CALLABLE=1)
-else()
-    target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
-        PULP_GPU_PROBE_RENDERER3D_CALLABLE=0)
-endif()
-if(PULP_ENABLE_GPU AND PULP_ENABLE_JS AND PULP_HAS_THREEJS
-        AND PULP_JS_ENGINE STREQUAL "v8")
-    target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
-        PULP_GPU_PROBE_THREEJS_CALLABLE=1)
-else()
-    target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
-        PULP_GPU_PROBE_THREEJS_CALLABLE=0)
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/PulpGpuProbeCapabilities.cmake")
+pulp_gpu_probe_capabilities(_pulp_gpu_probe_native _pulp_gpu_probe_gpu_callable
+    _pulp_gpu_probe_renderer3d_callable _pulp_gpu_probe_threejs_callable)
+target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
+    PULP_GPU_PROBE_GPU_CALLABLE=${_pulp_gpu_probe_gpu_callable}
+    PULP_GPU_PROBE_RENDERER3D_CALLABLE=${_pulp_gpu_probe_renderer3d_callable}
+    PULP_GPU_PROBE_THREEJS_CALLABLE=${_pulp_gpu_probe_threejs_callable})
+
+# The compute and STFT recipes need only the GPU device layer and GPU audio,
+# so they build wherever the GPU is on, the in-tree Vellum UI mode included.
+if(_pulp_gpu_probe_gpu_callable)
+    add_library(pulp-tool-gpu-compute-recipes STATIC
+        src/compute_recipes.cpp)
+    add_library(pulp::tool-gpu-compute-recipes ALIAS pulp-tool-gpu-compute-recipes)
+    target_compile_features(pulp-tool-gpu-compute-recipes PUBLIC cxx_std_20)
+    target_compile_definitions(pulp-tool-gpu-compute-recipes PRIVATE
+        PULP_GPU_PROBE_NATIVE_TEST_FAULTS=$<BOOL:${PULP_BUILD_TESTS}>)
+    target_link_libraries(pulp-tool-gpu-compute-recipes
+        PUBLIC pulp::tool-gpu-probe-model
+        PRIVATE pulp::gpu-audio pulp::gpu-device pulp::signal pulp::runtime)
 endif()
 
-if(PULP_ENABLE_GPU)
+# The renderer recipes, built under the same predicate the callable flags above
+# come from (see PulpGpuProbeCapabilities.cmake).
+if(_pulp_gpu_probe_native)
     if(UNIX AND NOT EMSCRIPTEN)
         add_library(pulp-tool-gpu-dpr-measurement STATIC
             src/dpr_measurement.cpp
@@ -95,8 +96,8 @@ if(PULP_ENABLE_GPU)
         PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_link_libraries(pulp-tool-gpu-probe-recipes
-        PUBLIC pulp::tool-gpu-probe-model
-        PRIVATE pulp::gpu-audio pulp::render pulp::runtime)
+        PUBLIC pulp::tool-gpu-compute-recipes
+        PRIVATE pulp::render pulp::runtime)
     if(PULP_HAS_THREEJS)
         file(SHA256 "${threejs_SOURCE_DIR}/build/three.webgpu.js"
             PULP_GPU_PROBE_THREEJS_WEBGPU_SHA256)
@@ -129,14 +130,47 @@ if(PULP_ENABLE_GPU)
         pulp::tool-gpu-probe-recipes)
 endif()
 
+# Verdict rules of the Vellum-backed adapter probe. No GPU or Vellum types, so
+# it builds everywhere; the probe executable itself is in integrations/pulp-vellum.
+add_library(pulp-tool-gpu-adapter-probe STATIC src/adapter_probe.cpp)
+add_library(pulp::tool-gpu-adapter-probe ALIAS pulp-tool-gpu-adapter-probe)
+target_compile_features(pulp-tool-gpu-adapter-probe PUBLIC cxx_std_20)
+target_include_directories(pulp-tool-gpu-adapter-probe
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+
 if(PULP_BUILD_TESTS)
+    add_executable(pulp-test-gpu-adapter-probe
+        ${CMAKE_SOURCE_DIR}/test/test_gpu_adapter_probe.cpp)
+    target_link_libraries(pulp-test-gpu-adapter-probe PRIVATE
+        pulp::tool-gpu-adapter-probe Catch2::Catch2WithMain)
+    add_test(NAME gpu-adapter-probe COMMAND pulp-test-gpu-adapter-probe)
+
     add_executable(pulp-test-gpu-probe-result
         ${CMAKE_SOURCE_DIR}/test/test_gpu_probe_result.cpp)
     target_link_libraries(pulp-test-gpu-probe-result PRIVATE
         pulp::tool-gpu-probe-model Catch2::Catch2WithMain)
     add_test(NAME gpu-probe-result COMMAND pulp-test-gpu-probe-result)
+    add_test(NAME gpu-probe-capabilities
+        COMMAND ${CMAKE_COMMAND}
+            -DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/PulpGpuProbeCapabilities.cmake
+            -P ${CMAKE_SOURCE_DIR}/test/cmake/check_gpu_probe_capabilities.cmake)
+    set_tests_properties(gpu-probe-capabilities PROPERTIES
+        LABELS "gpu;gpu-probe" TIMEOUT 30)
+    add_test(NAME gpu-probe-capabilities-configured
+        COMMAND ${CMAKE_COMMAND}
+            -DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/PulpGpuProbeCapabilities.cmake
+            "-DDEFINITIONS=$<JOIN:$<TARGET_PROPERTY:pulp-tool-gpu-probe-model,INTERFACE_COMPILE_DEFINITIONS>,$<COMMA>>"
+            -DPULP_ENABLE_GPU=${PULP_ENABLE_GPU}
+            -DPULP_UI_FROM_VELLUM_IN_TREE=${PULP_UI_FROM_VELLUM_IN_TREE}
+            -DPULP_ENABLE_SCENE3D=${PULP_ENABLE_SCENE3D}
+            -DPULP_ENABLE_JS=${PULP_ENABLE_JS}
+            -DPULP_HAS_THREEJS=${PULP_HAS_THREEJS}
+            -DPULP_JS_ENGINE=${PULP_JS_ENGINE}
+            -P ${CMAKE_SOURCE_DIR}/test/cmake/check_gpu_probe_capabilities.cmake)
+    set_tests_properties(gpu-probe-capabilities-configured PROPERTIES
+        LABELS "gpu;gpu-probe" TIMEOUT 30)
 
-    if(PULP_ENABLE_GPU AND UNIX AND NOT EMSCRIPTEN)
+    if(_pulp_gpu_probe_native AND UNIX AND NOT EMSCRIPTEN)
         add_executable(pulp-test-gpu-dpr-native-measurement
             ${CMAKE_SOURCE_DIR}/test/test_gpu_dpr_native_measurement.cpp)
         target_link_libraries(pulp-test-gpu-dpr-native-measurement PRIVATE
@@ -146,7 +180,7 @@ if(PULP_BUILD_TESTS)
         pulp_test_spawns(pulp-test-gpu-dpr-native-measurement NONE REASON "forks and runs a temp shell script, nothing the tree builds")
     endif()
 
-    if(PULP_ENABLE_GPU)
+    if(_pulp_gpu_probe_native)
         add_executable(pulp-test-gpu-probe-native-recipes
             ${CMAKE_SOURCE_DIR}/test/test_gpu_probe_native_recipes.cpp)
         target_link_libraries(pulp-test-gpu-probe-native-recipes PRIVATE

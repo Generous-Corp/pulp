@@ -21,6 +21,29 @@ if(COMMAND pulp_add_plugin)
     return()
 endif()
 
+# Sets `out` to the composition (full or minimal) that the canonical Standalone
+# control runtime holds, from its exported PULP_CONTROL_STANDALONE_COMPOSITION
+# (inspect/CMakeLists.txt). An SDK installed before the property existed held
+# the full one exactly on macOS with the GPU on.
+function(_pulp_control_standalone_composition out)
+    set(_composition "")
+    if(_PULP_CONTROL_STANDALONE_TARGET AND TARGET "${_PULP_CONTROL_STANDALONE_TARGET}")
+        get_target_property(_runtime "${_PULP_CONTROL_STANDALONE_TARGET}" ALIASED_TARGET)
+        if(NOT _runtime)
+            set(_runtime "${_PULP_CONTROL_STANDALONE_TARGET}")
+        endif()
+        get_target_property(_composition "${_runtime}" PULP_CONTROL_STANDALONE_COMPOSITION)
+    endif()
+    if(NOT _composition)
+        if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+            set(_composition full)
+        else()
+            set(_composition minimal)
+        endif()
+    endif()
+    set(${out} "${_composition}" PARENT_SCOPE)
+endfunction()
+
 # An argument cmake_parse_arguments() did not recognise is a misspelled or
 # unsupported keyword (or a stray value before the first keyword). Ignoring it
 # builds something other than what the caller asked for -- a NO_EDITOR passed to
@@ -168,9 +191,9 @@ function(pulp_add_plugin target)
         if(NOT PLUGIN_UI_ENGINE STREQUAL "vellum")
             message(FATAL_ERROR "pulp_add_plugin(${target}): UI_ENGINE must be vellum")
         endif()
-        if(NOT PLUGIN_UI_SCRIPT OR DEFINED PLUGIN_UI OR PLUGIN_NO_EDITOR)
+        if(DEFINED PLUGIN_UI OR PLUGIN_NO_EDITOR)
             message(FATAL_ERROR
-                "pulp_add_plugin(${target}): UI_ENGINE vellum requires UI_SCRIPT and cannot be combined with UI or NO_EDITOR")
+                "pulp_add_plugin(${target}): UI_ENGINE vellum cannot be combined with UI or NO_EDITOR")
         endif()
         _pulp_reject_unknown_formats("pulp_add_plugin(${target} UI_ENGINE vellum)"
             "${PLUGIN_FORMATS}" VST3 CLAP AU Standalone)
@@ -181,8 +204,42 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): UI_ENGINE vellum requires PULP_ENABLE_PULP_VELLUM=ON")
         endif()
-        _pulp_vellum_scripted_package("pulp_add_plugin(${target})" PLUGIN_UI)
-        set(_pulp_vellum_scripted TRUE)
+        if(PLUGIN_UI_SCRIPT)
+            _pulp_vellum_scripted_package("pulp_add_plugin(${target})" PLUGIN_UI)
+            set(_pulp_vellum_scripted TRUE)
+        else()
+            # No script: the generated parameter editor on Vellum views.
+            _pulp_vellum_auto_ui_package("pulp_add_plugin(${target})" PLUGIN_UI)
+        endif()
+    endif()
+
+    # An SDK that serves its UI from Vellum has no Pulp view layer to link. A
+    # plug-in that names no editor there gets what Pulp's default editor was:
+    # the generated parameter editor, on Vellum (as UI_ENGINE vellum without
+    # UI_SCRIPT), or no editor when the SDK has no Vellum bridge. Either way its
+    # modules build view-free and a Processor::editor_factory() override, such as
+    # pulp::vellum::ViewProcessor<>, opens instead. A keyword that selects
+    # Pulp's own view editor is refused further down.
+    set(_pulp_vellum_default_no_editor FALSE)
+    if(NOT DEFINED PLUGIN_UI AND NOT PLUGIN_NO_EDITOR)
+        _pulp_ui_provider(_pulp_plugin_ui_provider)
+        set(_pulp_view_keywords "")
+        foreach(_kw NATIVE_UI UI_SCRIPT GPU_UI FULL_EDITOR LITE_EDITOR)
+            if(PLUGIN_${_kw})
+                list(APPEND _pulp_view_keywords ${_kw})
+            endif()
+        endforeach()
+        if(_pulp_plugin_ui_provider STREQUAL "vellum" AND NOT _pulp_view_keywords)
+            if(NOT COMMAND _pulp_vellum_auto_ui_package)
+                include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
+            endif()
+            if(COMMAND _pulp_vellum_auto_ui_package)
+                _pulp_vellum_auto_ui_package("pulp_add_plugin(${target})" PLUGIN_UI)
+            else()
+                set(PLUGIN_NO_EDITOR TRUE)
+                set(_pulp_vellum_default_no_editor TRUE)
+            endif()
+        endif()
     endif()
 
     # Defaults
@@ -233,6 +290,9 @@ function(pulp_add_plugin target)
     # contradict that and are a configure error. `UI none` selects no package
     # and leaves the link as it would be without UI.
     set(_pulp_no_editor_reason "NO_EDITOR")
+    if(_pulp_vellum_default_no_editor)
+        set(_pulp_no_editor_reason "editor from Processor::editor_factory()")
+    endif()
     # Read by format helpers that build a contract editor of their own (the AU
     # v2 Cocoa view factory); always refreshed so a removed UI leaves nothing.
     set(PULP_${target}_UI_PACKAGE "" CACHE INTERNAL "")
@@ -270,10 +330,15 @@ function(pulp_add_plugin target)
                 "pulp_add_plugin(${target} ${_pulp_no_editor_reason}): this Pulp SDK does not export Pulp::format-clap-core")
         endif()
         set(PULP_${target}_NO_EDITOR TRUE CACHE INTERNAL "")
+        # Read by format helpers that build a contract editor of their own (the
+        # AU v2 Cocoa view factory): TRUE when the editor comes from
+        # Processor::editor_factory() without a UI package.
+        set(PULP_${target}_EDITOR_FROM_FACTORY "${_pulp_vellum_default_no_editor}" CACHE INTERNAL "")
         set(_pulp_core_format_target "${_PULP_FORMAT_CORE_TARGET}")
     else()
         _pulp_refuse_view_editor_from_vellum("pulp_add_plugin(${target})")
         set(PULP_${target}_NO_EDITOR FALSE CACHE INTERNAL "")
+        set(PULP_${target}_EDITOR_FROM_FACTORY FALSE CACHE INTERNAL "")
         set(_pulp_core_format_target "${_PULP_FORMAT_TARGET}")
     endif()
     # AAX_HEADLESS: a processor-only AAX artifact (no custom EffectGUI). Its
@@ -317,9 +382,10 @@ function(pulp_add_plugin target)
 
     _pulp_normalize_ui_script_path(_PULP_UI_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}" "${PLUGIN_UI_SCRIPT}")
     set(PULP_${target}_UI_SCRIPT "${_PULP_UI_SCRIPT}" CACHE INTERNAL "")
-    if(PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none")
-        # UI <package> implies a view-free link for the standalone too: its
-        # editor is the package's, so Pulp's view, render and Dawn stay out of
+    if((PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none") OR _pulp_vellum_default_no_editor)
+        # UI <package> implies a view-free link for the standalone too, and so
+        # does an editor from Processor::editor_factory() in an SDK whose UI is
+        # Vellum: its editor is the package's (or the processor's), so Pulp's view, render and Dawn stay out of
         # the app, and a package that draws with Dawn brings the only copy.
         set(PULP_${target}_VIEW_TARGET "${_PULP_VIEW_TARGET}" CACHE INTERNAL "")
         set(PULP_${target}_STANDALONE_TARGET "${_PULP_CONTRACT_STANDALONE_TARGET}" CACHE INTERNAL "")
@@ -335,7 +401,7 @@ function(pulp_add_plugin target)
         set(PULP_${target}_VIEW_TARGET "${_PULP_VIEW_TARGET}" CACHE INTERNAL "")
         set(PULP_${target}_STANDALONE_TARGET "${_PULP_STANDALONE_TARGET}" CACHE INTERNAL "")
     endif()
-    if(NOT PLUGIN_UI OR PLUGIN_UI STREQUAL "none")
+    if((NOT PLUGIN_UI OR PLUGIN_UI STREQUAL "none") AND NOT _pulp_vellum_default_no_editor)
         set(PULP_${target}_VIEW_FREE_STANDALONE FALSE CACHE INTERNAL "")
     endif()
     set(PULP_${target}_CONTENT_CAPABILITIES "${PLUGIN_CONTENT_CAPABILITIES}" CACHE INTERNAL "")
@@ -373,7 +439,10 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): CONTROL_CAPABILITIES require the installed canonical Standalone host adapter")
         endif()
-        if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+        # The minimal composition (the GPU off, or the UI served from Vellum in
+        # tree) serves instance and state read only.
+        _pulp_control_standalone_composition(_pulp_control_composition)
+        if(_pulp_control_composition STREQUAL "full")
             set(_pulp_standalone_control_capabilities
                 dev.pulp.instance/read@1
                 dev.pulp.session/control@1

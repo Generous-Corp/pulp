@@ -26,7 +26,37 @@ def fill_nonblocking_pipe(write_fd: int) -> None:
             return
 
 
+def check_deps_audit_failure_is_visible() -> int:
+    """The hook must show the deps audit's output when it fails, not discard it."""
+    source = PREPUSH.read_text(encoding="utf-8")
+    start = source.index('DEPS_AUDIT="$ROOT/tools/deps/audit.py"')
+    block = source[start:source.index("# Codecov config drift", start)]
+    with tempfile.TemporaryDirectory(prefix="pulp-prepush-deps-") as temp:
+        fake = Path(temp) / "audit.py"
+        fake.write_text(
+            "import sys\nprint('unreadable (network/TLS): CERTIFICATE_VERIFY_FAILED')\n"
+            "sys.exit(1)\n", encoding="utf-8")
+        script = (
+            'prepush_fail() { echo "FAILED:$1" >&2; }\n'
+            f'ROOT=/nonexistent; PYTHON="{sys.executable}"\n'
+            + block.replace('DEPS_AUDIT="$ROOT/tools/deps/audit.py"', f'DEPS_AUDIT="{fake}"', 1)
+        )
+        result = subprocess.run(("bash", "-c", script), capture_output=True, text=True, encoding="utf-8",
+                                check=False, timeout=10)
+    if "CERTIFICATE_VERIFY_FAILED" not in result.stderr or "FAILED:deps audit" not in result.stderr:
+        print("FAIL: deps-audit failure output is hidden from the pre-push user\n"
+              + result.stderr, file=sys.stderr)
+        return 1
+    if "attribution drift" in result.stderr:
+        print("FAIL: deps-audit failure is mislabelled as attribution drift", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
+    rc = check_deps_audit_failure_is_visible()
+    if rc:
+        return rc
     prepush_source = PREPUSH.read_text(encoding="utf-8")
     helper_source = GATE_OUTPUT_HELPER.read_text(encoding="utf-8")
     if 'source "$ROOT/.githooks/lib/gate-output.sh"' not in prepush_source:

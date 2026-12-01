@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.210.0
+    VERSION 1.262.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -143,10 +143,63 @@ if(PULP_RT_WORK_COUNTERS)
     add_compile_definitions(PULP_RT_WORK_COUNTERS=1)
 endif()
 option(PULP_BUILD_EXAMPLES "Build example projects" ON)
+option(PULP_ENABLE_DEVICE_PACKAGE "Build the offline hardware device-package SDK leaf" ON)
 option(PULP_CHANGED_SURFACE_INVENTORY_TARGET
        "Validate the exact filtered CTest inventory for Shipyard's declared shadow-selection target"
        OFF)
 option(PULP_ENABLE_GPU "Enable GPU rendering (Dawn/Skia)" ON)
+# PULP_UI / PULP_VELLUM: find or fetch the Vellum SDK when a Vellum option asks
+# for it, before any of those options is read.
+include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpVellumResolve.cmake)
+pulp_resolve_vellum()
+# Serve pulp::view, canvas, render, design-import, view-audio and view-tooling
+# from an installed Vellum SDK instead of building Pulp's own UI directories
+# (integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake). Off by default;
+# while off it changes nothing. It needs the Vellum integration packages.
+option(PULP_UI_FROM_VELLUM_IN_TREE
+    "Serve Pulp's UI target names from an installed Vellum SDK and leave Pulp's own UI directories out"
+    OFF)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    if(NOT PULP_ENABLE_PULP_VELLUM OR NOT PULP_ENABLE_PULP_VELLUM_AUDIO)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM=ON and "
+            "PULP_ENABLE_PULP_VELLUM_AUDIO=ON, the packages behind pulp::view-tooling "
+            "and pulp::view-audio")
+    endif()
+    # core/view/audio (pulp::view-graph-editor) is left out with core/view, so
+    # the SignalGraph node editor in this mode is pulp::vellum-graph.
+    if(NOT PULP_ENABLE_PULP_VELLUM_GRAPH)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
+            "the node editor comes from the Vellum graph package, Pulp's own "
+            "pulp::view-graph-editor is left out with core/view")
+    endif()
+    # The inspector overlay (pulp-inspect, GPU builds) links the package that holds its
+    # component tree walker. The option defaults ON in this mode, but a cache
+    # left by an earlier configure, or an explicit OFF, would otherwise surface
+    # as a missing-target error at generate time.
+    if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS
+            AND DEFINED PULP_ENABLE_PULP_VELLUM_COMPONENTS
+            AND NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs "
+            "PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON: pulp-inspect links "
+            "the retained-components package for its view tree walker. Remove the OFF "
+            "from the configure or from the build directory's cache.")
+    endif()
+    include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
+endif()
+# Pulp's own UI directories are added through this, so the option above can leave
+# them out. A macro, so each directory's parent scope stays the top level.
+macro(_pulp_add_ui_subdirectory _pulp_ui_dir)
+    set(_pulp_skip_ui_dir FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_skips(${_pulp_ui_dir} _pulp_skip_ui_dir)
+    endif()
+    if(NOT _pulp_skip_ui_dir)
+        add_subdirectory(${_pulp_ui_dir})
+    endif()
+endmacro()
 option(PULP_GPU_AUDIO_WGPU_NATIVE_DIAGNOSTIC
        "Build the private staged wgpu-native architecture diagnostic" OFF)
 if(PULP_GPU_AUDIO_WGPU_NATIVE_DIAGNOSTIC AND
@@ -520,6 +573,9 @@ add_subdirectory(core/playback)
 add_subdirectory(core/events)
 add_subdirectory(core/sample_bank_manifest)
 add_subdirectory(core/content)
+if(PULP_ENABLE_DEVICE_PACKAGE)
+    add_subdirectory(core/device)
+endif()
 add_subdirectory(core/state)
 add_subdirectory(core/audio)
 if(PULP_ENABLE_AUTHORING_CAPSULE)
@@ -534,7 +590,7 @@ add_subdirectory(core/dataplane)
 add_subdirectory(core/graph)
 add_subdirectory(core/format)
 add_subdirectory(core/sequence)
-add_subdirectory(core/canvas)
+_pulp_add_ui_subdirectory(core/canvas)
 if(PULP_ENABLE_SCENE3D)
     add_subdirectory(core/scene)
 endif()
@@ -548,10 +604,20 @@ endif()
 # After core/render so the GPU convolver node can link pulp::gpu-device when GPU is
 # enabled. The transport itself is GPU-agnostic and builds regardless.
 add_subdirectory(core/gpu_audio)
-add_subdirectory(core/view)
+# The view-free editor bridge comes before core/view, whose tooling layer links it.
+add_subdirectory(core/editor_bridge)
+_pulp_add_ui_subdirectory(core/view)
+# The Windows, Linux and iOS UI hosts, kept as porting reference until each
+# platform's Vellum host lands. The package adds their sources to the
+# core/view targets, so core/view names none of them. It returns at once when
+# pulp-view-core is not defined, which is the case when core/view is skipped.
+add_subdirectory(integrations/legacy-platform-hosts)
 # The lite editor stack's replacement objects (see PulpLiteEditorObjects.cmake).
 # Apple only: the lite TextShaper measures through CoreText.
-if(APPLE AND NOT IOS AND PULP_HAS_SKIA AND TARGET pulp-canvas AND TARGET pulp-view-core)
+# Off in PULP_UI_FROM_VELLUM_IN_TREE by design: the objects replace members of
+# Pulp's own canvas and view archives, which that mode does not build.
+if(APPLE AND NOT IOS AND PULP_HAS_SKIA AND NOT PULP_UI_FROM_VELLUM_IN_TREE
+        AND TARGET pulp-canvas AND TARGET pulp-view-core)
     include("${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpLiteEditorObjects.cmake")
     _pulp_add_lite_editor_objects(pulp-canvas-lite-objects HOME pulp-canvas
         SOURCES core/canvas/src/text_shaper.cpp core/canvas/src/font_resolver.cpp)
@@ -560,7 +626,7 @@ if(APPLE AND NOT IOS AND PULP_HAS_SKIA AND TARGET pulp-canvas AND TARGET pulp-vi
 endif()
 # The arranger rung sits above both the editor kernel and the view stack, so it
 # is added after core/view rather than beside core/timeline_editor.
-add_subdirectory(core/timeline_view)
+_pulp_add_ui_subdirectory(core/timeline_view)
 add_subdirectory(core/osc)
 add_subdirectory(core/native-components)
 # pulp-host is a plugin HOST library — iOS App Store policy disallows dlopen
@@ -578,6 +644,9 @@ add_subdirectory(core/dsl)
 # Optional integration packages (integrations/CMakeLists.txt). Core never links
 # them.
 add_subdirectory(integrations)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_vellum_in_tree_define_ui_targets()
+endif()
 
 # Wire Android-specific sources into subsystem targets (must come after add_subdirectory)
 if(ANDROID)
@@ -593,11 +662,12 @@ set(_pulp_standalone_core_sources
     core/format/src/standalone_control_host.cpp
     core/format/src/null_audio_device.cpp
     core/format/src/standalone_settings_model.cpp
+    core/format/src/standalone_updater.cpp
     core/format/src/test_signal.cpp)
 set(_pulp_standalone_view_sources
     core/format/src/standalone_view_layer.cpp
     core/format/src/standalone_musical_typing.cpp
-    core/format/src/standalone_updater.cpp
+    core/format/src/standalone_updater_menu.cpp
     core/format/src/settings_panel.cpp)
 # Synthetic key delivery for the test harness needs AppKit, so the macOS
 # backend is Obj-C++; every other platform links the unsupported stub.
@@ -606,21 +676,25 @@ if(APPLE)
         core/format/src/standalone_key_driver_mac.mm
         core/format/src/standalone_settings_window_mac.mm
         core/format/src/standalone_contract_editor_mac.mm
-        core/format/src/standalone_persistence_mac.mm)
-    list(APPEND _pulp_standalone_view_sources core/format/src/standalone_updater_mac.mm)
+        core/format/src/standalone_persistence_mac.mm
+        core/format/src/standalone_updater_mac.mm)
 else()
     list(APPEND _pulp_standalone_core_sources
         core/format/src/standalone_key_driver_stub.cpp
         core/format/src/standalone_settings_window_stub.cpp
         core/format/src/standalone_contract_editor_stub.cpp
-        core/format/src/standalone_persistence_stub.cpp)
-    list(APPEND _pulp_standalone_view_sources core/format/src/standalone_updater_stub.cpp)
+        core/format/src/standalone_persistence_stub.cpp
+        core/format/src/standalone_updater_stub.cpp)
 endif()
 set(_pulp_standalone_sources ${_pulp_standalone_core_sources} ${_pulp_standalone_view_sources})
 add_library(pulp-standalone STATIC ${_pulp_standalone_sources})
 add_library(pulp::standalone ALIAS pulp-standalone)
-add_library(pulp-standalone-native STATIC ${_pulp_standalone_sources})
-add_library(pulp::standalone-native ALIAS pulp-standalone-native)
+# The native standalone links pulp::view-native, which a Vellum-backed tree does
+# not define (PulpVellumUiInTree.cmake).
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    add_library(pulp-standalone-native STATIC ${_pulp_standalone_sources})
+    add_library(pulp::standalone-native ALIAS pulp-standalone-native)
+endif()
 # The standalone of a UI package plug-in (pulp_add_plugin(... UI <package>)):
 # the core alone, with no Pulp view, canvas or render code, so Dawn reaches the
 # app only through its UI package. Its sources read no view, canvas or render
@@ -634,7 +708,8 @@ target_include_directories(pulp-standalone-contract PUBLIC
 target_link_libraries(pulp-standalone-contract PUBLIC pulp::format-core)
 target_compile_definitions(pulp-standalone-contract PRIVATE PULP_ENABLE_INSPECTOR=0)
 if(APPLE AND NOT IOS)
-    target_link_libraries(pulp-standalone-contract PUBLIC "-framework AppKit")
+    # The updater reads the app's own code signature (standalone_updater_mac.mm).
+    target_link_libraries(pulp-standalone-contract PUBLIC "-framework AppKit" "-framework Security")
 endif()
 function(_pulp_configure_standalone_target target view_target)
     target_include_directories(${target} PUBLIC
@@ -652,7 +727,9 @@ function(_pulp_configure_standalone_target target view_target)
     endif()
 endfunction()
 _pulp_configure_standalone_target(pulp-standalone pulp::view)
-_pulp_configure_standalone_target(pulp-standalone-native pulp::view-native)
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    _pulp_configure_standalone_target(pulp-standalone-native pulp::view-native)
+endif()
 
 # Native standalone consumers select the deliberately narrow view-native
 # umbrella. On Skia desktop targets that umbrella contains the renderer and
@@ -663,7 +740,8 @@ _pulp_configure_standalone_target(pulp-standalone-native pulp::view-native)
 # Keep this closure on the native standalone target so native plugin targets
 # retain their existing link floor while every future native standalone gets
 # the platform host it needs.
-if((WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)) AND PULP_HAS_SKIA)
+if((WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)) AND PULP_HAS_SKIA
+        AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     target_link_libraries(pulp-standalone-native PUBLIC pulp::view-tooling)
     get_target_property(_native_standalone_links
         pulp-standalone-native INTERFACE_LINK_LIBRARIES)
@@ -956,13 +1034,27 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
         inspect/src/control_standalone_host_main.cpp)
     set_target_properties(pulp-control-standalone-host PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/inspect")
+    # The host is headless and needs only the Standalone core. Where the UI
+    # comes from Vellum in tree, pulp::standalone (whose chrome is built on
+    # Pulp's own view layer) does not build, so the host links the view-free
+    # core, pulp::standalone-contract.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_control_host_standalone pulp::standalone-contract)
+    else()
+        set(_pulp_control_host_standalone pulp::standalone)
+    endif()
     target_link_libraries(pulp-control-standalone-host PRIVATE
-        pulp::inspect-standalone-runtime pulp::standalone)
+        pulp::inspect-standalone-runtime ${_pulp_control_host_standalone})
     target_link_options(pulp-control-standalone-host PRIVATE
         "LINKER:-dead_strip_dylibs")
     set(_pulp_control_standalone_capabilities
         "dev.pulp.instance/read@1;dev.pulp.state/read@1")
-    if(PULP_ENABLE_GPU)
+    # GPU health is served by the full Standalone composition only
+    # (inspect/CMakeLists.txt). The shipping scan refuses a declared capability
+    # whose implementation is not linked.
+    get_target_property(_pulp_control_standalone_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+    if(_pulp_control_standalone_composition STREQUAL "full")
         list(APPEND _pulp_control_standalone_capabilities
             "dev.pulp.gpu/health.read@1")
     endif()
@@ -1344,7 +1436,7 @@ endif()
 if(ANDROID)
     add_library(pulp-jni SHARED
         core/platform/src/android/jni_bridge.cpp
-        core/view/platform/android/jni_motion.cpp
+        integrations/legacy-platform-hosts/android/src/jni_motion.cpp
         core/audio/platform/android/audio_jni.cpp
     )
     set_target_properties(pulp-jni PROPERTIES OUTPUT_NAME "pulp")
@@ -1375,9 +1467,9 @@ if(ANDROID)
     # the closure with the JNI bridge rather than inside pulp-render.
     if(TARGET pulp-render AND PULP_ENABLE_GPU)
         target_sources(pulp-jni PRIVATE
-            core/render/platform/android/gpu_surface_android.cpp
-            core/render/platform/android/gpu_surface_android_jni.cpp
-            core/render/platform/android/surface_runtime_android.cpp
+            integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp
+            integrations/legacy-platform-hosts/android/src/gpu_surface_android_jni.cpp
+            integrations/legacy-platform-hosts/android/src/surface_runtime_android.cpp
         )
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
@@ -1394,7 +1486,7 @@ if(ANDROID)
         -Wl,--no-whole-archive)
 
     # TalkBack accessibility JNI entry points live in pulp-view
-    # (core/view/platform/android/accessibility_android.cpp). pulp-view is
+    # (integrations/legacy-platform-hosts/android/src/accessibility_android.cpp). pulp-view is
     # not whole-archived — doing so pulls in SDL3's JNI_OnLoad and
     # duplicates ours. Instead, force-reference
     # each Java_com_pulp_accessibility_* symbol so the linker keeps the

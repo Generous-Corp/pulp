@@ -22,7 +22,9 @@ if(PULP_ENABLE_GPU)
 
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/render_gpu_device_closure_tests.cmake")
 
-    if(PULP_ENABLE_SCENE3D)
+    # The 3D renderer is part of pulp-render, which the in-tree Vellum UI mode
+    # leaves to Vellum.
+    if(PULP_ENABLE_SCENE3D AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
         include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/renderer3d_core_tests.cmake")
         include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/renderer3d_probe_tests.cmake")
     endif()
@@ -38,7 +40,7 @@ if(PULP_ENABLE_GPU)
     # Public API only (no Dawn headers); the cases SKIP when no device is available.
     pulp_add_test_suite(pulp-test-gpu-compute-kernel-override
         SOURCES test_gpu_compute_kernel_override.cpp
-        LIBRARIES pulp::render
+        LIBRARIES pulp::gpu-compute
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})
 endif()
 

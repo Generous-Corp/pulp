@@ -174,7 +174,8 @@ if(NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     add_executable(pulp-test-mcp-server
         test_mcp_server.cpp
         test_mcp_audio_tools.cpp
-        test_mcp_control_adapter.cpp)
+        test_mcp_control_adapter.cpp
+        test_mcp_ui_tools.cpp)
     target_link_libraries(pulp-test-mcp-server PRIVATE
         pulp-mcp-core
         pulp::tool-gpu-probe-model
@@ -225,6 +226,11 @@ endif()
 pulp_add_test_suite(pulp-test-midi GROUP pulp-test-group-cap-midi
     LIBRARIES pulp::midi)
 
+# Standalone clock follower suite owns the allocation probe global operators.
+pulp_add_test_suite(pulp-test-midi-clock
+    SOURCES test_midi_clock_chaser.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::midi)
+
 pulp_add_test_suite(pulp-test-midi-file GROUP pulp-test-group-cap-midi
     LIBRARIES pulp::midi)
 
@@ -242,7 +248,7 @@ pulp_add_test_suite(pulp-test-tuning GROUP pulp-test-group-cap-midi
 # State tests
 pulp_add_test_suite(pulp-test-state
     SOURCES test_state.cpp harness/rt_allocation_probe.cpp
-    LIBRARIES pulp::state pulp::events)
+    LIBRARIES pulp::state pulp::events pulp::dataplane)
 
 add_test(
     NAME pulp-state-link-closure
@@ -731,6 +737,13 @@ if(PULP_HAS_CLAP)
     target_link_libraries(pulp-test-clap-latency-quirk PRIVATE pulp::format clap Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-clap-latency-quirk PRIVATE PULP_CLAP_GUI=1)
     catch_discover_tests(pulp-test-clap-latency-quirk)
+
+    # The CLAP adapter publishes the processor's runtime context (wrapper,
+    # embedding, host-reported name/version) before the first callback.
+    add_executable(pulp-test-clap-runtime-context test_clap_runtime_context.cpp)
+    target_link_libraries(pulp-test-clap-runtime-context PRIVATE pulp::format clap Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-clap-runtime-context PRIVATE PULP_CLAP_GUI=1)
+    catch_discover_tests(pulp-test-clap-runtime-context)
 
     # Shared boundary-helper normalization plus production CLAP anchors.
     # Format-shaped transport fixtures do not stand in for other adapters.
@@ -1328,3 +1341,4 @@ pulp_test_spawns(pulp-test-mcp-server NOT_RUN pulp-mcp pulp-screenshot)
 
 # The editor-host slice (opt-in; configures only with an installed Vellum SDK).
 include("${CMAKE_CURRENT_LIST_DIR}/editor_host_slice_tests.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/format_legacy_view_tests.cmake")

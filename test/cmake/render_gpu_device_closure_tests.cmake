@@ -48,17 +48,29 @@ foreach(_pulp_gpu_entry IN ITEMS
         "render.interface_link;pulp-render;INTERFACE_LINK_LIBRARIES"
         "gpu_audio.link;pulp-gpu-audio;LINK_LIBRARIES"
         "gpu_audio.source_dir;pulp-gpu-audio;SOURCE_DIR"
+        "compute.type;pulp-gpu-compute;TYPE"
+        "compute.interface_link;pulp-gpu-compute;INTERFACE_LINK_LIBRARIES"
         "api_consumer.link;pulp-test-gpu-device-api-only-consumer;LINK_LIBRARIES"
         "device_consumer.link;pulp-test-gpu-device-only-consumer;LINK_LIBRARIES")
     list(GET _pulp_gpu_entry 0 _pulp_gpu_key)
     list(GET _pulp_gpu_entry 1 _pulp_gpu_target)
     list(GET _pulp_gpu_entry 2 _pulp_gpu_property)
+    # The in-tree Vellum UI mode has no pulp-render (Vellum serves the renderer);
+    # the checker is told so below and skips only the renderer-side rules.
+    if(_pulp_gpu_target STREQUAL "pulp-render" AND NOT TARGET pulp-render)
+        continue()
+    endif()
     get_target_property(_pulp_gpu_value ${_pulp_gpu_target} ${_pulp_gpu_property})
     string(APPEND _pulp_gpu_device_props "${_pulp_gpu_key}\t${_pulp_gpu_value}\n")
 endforeach()
 # pulp-gpu-audio's GPU path is compiled exactly when the device target exists,
 # which is always the case inside this PULP_ENABLE_GPU manifest.
 string(APPEND _pulp_gpu_device_props "gpu_audio.expects_device\t1\n")
+if(TARGET pulp-render)
+    string(APPEND _pulp_gpu_device_props "render.present\t1\n")
+else()
+    string(APPEND _pulp_gpu_device_props "render.present\t0\n")
+endif()
 if(PULP_HAS_GPU_RUNTIME)
     string(APPEND _pulp_gpu_device_props "gpu_runtime\t1\n")
 else()
@@ -69,17 +81,71 @@ set(_pulp_gpu_device_props_file
 file(WRITE "${_pulp_gpu_device_props_file}" "${_pulp_gpu_device_props}")
 
 if(Python3_Interpreter_FOUND)
+    # Without pulp-render (the in-tree Vellum UI mode) the checker skips only the
+    # renderer-side rules; the device, compute, include and deletion-list rules
+    # still run.
     add_test(NAME gpu-device-link-closure
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_SOURCE_DIR}/tools/scripts/gpu_device_link_closure_check.py
                 --properties "${_pulp_gpu_device_props_file}"
-                --render-include "${CMAKE_SOURCE_DIR}/core/render/include")
+                --render-include "${CMAKE_SOURCE_DIR}/core/render/include"
+                --cutover-inputs "${CMAKE_SOURCE_DIR}/tools/scripts/cutover_trial_inputs.json"
+                --repo-root "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(gpu-device-link-closure
+        PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
     add_test(NAME gpu-device-link-closure-rules
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_device_link_closure_check.py)
-    set_tests_properties(gpu-device-link-closure gpu-device-link-closure-rules
+    set_tests_properties(gpu-device-link-closure-rules
         PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
 endif()
+
+# pulp-gpu-compute is the consumption target for compute and diagnostics code:
+# the device layer plus the provider usage requirements pulp-render exports,
+# with no canvas, view or renderer behind it. The walk is transitive, so a
+# forbidden layer that arrives through an intermediate archive, or through a
+# PRIVATE static link, is found too. Also checked: no device-layer header or
+# source is on the cutover deletion list, which is how the carve fails when the
+# list drifts from the layering.
+set(_pulp_link_closure_checker "${CMAKE_SOURCE_DIR}/tools/scripts/link_closure_check.py")
+set(_pulp_gpu_compute_forbidden
+    --forbid "pulp-view*" --forbid "pulp-canvas*" --forbid "pulp-render"
+    --forbid "pulp-design*" --forbid "pulp-bundled*" --forbid "pulp-vellum*"
+    # Threads::Threads is a directory-scoped import of CMake's own FindThreads
+    # that the native writer records as an opaque placeholder; named, not wildcarded.
+    --external-ok "threads::threads")
+if(Python3_Interpreter_FOUND)
+    add_test(NAME gpu-compute-link-closure
+        COMMAND ${Python3_EXECUTABLE}
+                "${_pulp_link_closure_checker}"
+                --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                --root pulp-gpu-compute --root pulp-gpu-device
+                --root pulp-gpu-device-api --root pulp-gpu-audio
+                ${_pulp_gpu_compute_forbidden})
+    # The same walk over a control chain that reaches pulp::canvas the way the
+    # failure it guards would: through an intermediate static archive, by a
+    # PRIVATE link. The control must be reported, or the walk is blind to
+    # transitive and PRIVATE edges and the pass above proves nothing.
+    add_library(pulp-gpu-compute-closure-control-leaf STATIC EXCLUDE_FROM_ALL
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/link_closure_control/empty.cpp)
+    target_link_libraries(pulp-gpu-compute-closure-control-leaf PRIVATE pulp::canvas)
+    add_library(pulp-gpu-compute-closure-control INTERFACE)
+    target_link_libraries(pulp-gpu-compute-closure-control INTERFACE
+        pulp::gpu-compute pulp-gpu-compute-closure-control-leaf)
+    add_test(NAME gpu-compute-link-closure-control
+        COMMAND ${Python3_EXECUTABLE}
+                "${_pulp_link_closure_checker}"
+                --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                --root pulp-gpu-compute-closure-control
+                ${_pulp_gpu_compute_forbidden})
+    set_tests_properties(gpu-compute-link-closure-control PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "FAIL pulp-gpu-compute-closure-control reaches pulp-canvas: .*-> pulp-gpu-compute-closure-control-leaf -> pulp-canvas")
+    set_tests_properties(gpu-compute-link-closure gpu-compute-link-closure-control
+        PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+endif()
+unset(_pulp_gpu_compute_forbidden)
+unset(_pulp_link_closure_checker)
 
 # The device-layer mode is one fact for every consumer: PULP_GPU_RUNTIME sits
 # on pulp::platform and pulp::gpu-device-api exactly when this build forwards to
@@ -165,6 +231,15 @@ add_test(NAME gpu-runtime-apple-targets
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_runtime_apple_targets.cmake)
 set_tests_properties(gpu-runtime-apple-targets PROPERTIES LABELS "render;gpu-device" TIMEOUT 30)
+add_test(NAME gpu-runtime-imported-global
+    COMMAND ${CMAKE_COMMAND}
+        -DMODULE=${CMAKE_SOURCE_DIR}/tools/cmake/PulpGpuRuntimeRecord.cmake
+        -DMODULE_DIR=${CMAKE_SOURCE_DIR}/tools/cmake
+        -DLOCK_FILE=${CMAKE_SOURCE_DIR}/pulp.lock
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-runtime-imported-global
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_runtime_imported_global.cmake)
+set_tests_properties(gpu-runtime-imported-global PROPERTIES LABELS "render;gpu-device" TIMEOUT 60)
 # The installed SDK finds gpu-runtime through pulp_find_gpu_runtime_package(),
 # checked here against the gpu-runtime this build fetched.
 if(PULP_HAS_GPU_RUNTIME AND DEFINED vellum_gpu_runtime_BINARY_DIR AND NOT PULP_GPU_RUNTIME_PREFIX)

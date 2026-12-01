@@ -102,6 +102,13 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         std::function<bool(const EditorSize&)> request_resize;
         /// Take a host action. Null declines every action.
         std::function<bool(const HostActionRequest&)> host_action;
+        /// The keys this host offers have already been through the native
+        /// key-equivalent pass over the editor's view; the context then
+        /// answers `editor_keys_after_native_pass_extension_id`.
+        bool keys_after_native_pass = false;
+        /// The host never shows the editor's window; the context then answers
+        /// `editor_offscreen_extension_id`.
+        bool offscreen = false;
     };
 
     /// Who calls `tick()` while attached.
@@ -110,12 +117,11 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         host_driven, ///< the adapter, from a host timer
     };
 
-    /// A session over a new editor from `factory`, or null when the factory
-    /// does not offer the editor role or builds no editor.
-    static std::unique_ptr<ContractEditorSession> create(Processor& processor,
-                                                         state::StateStore& store,
-                                                         EditorFactory& factory, HostHooks hooks,
-                                                         IdleSource idle = IdleSource::self_paced);
+    /// A session over a new editor from `factory` in `role`, or null when the
+    /// factory does not offer that role or builds no editor.
+    static std::unique_ptr<ContractEditorSession>
+    create(Processor& processor, state::StateStore& store, EditorFactory& factory, HostHooks hooks,
+           IdleSource idle = IdleSource::self_paced, EditorRole role = EditorRole::editor);
 
     ~ContractEditorSession();
     ContractEditorSession(const ContractEditorSession&) = delete;

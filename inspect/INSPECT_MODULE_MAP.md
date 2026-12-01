@@ -25,6 +25,44 @@ this file, CMake wiring, tests, and any newly added hotspot ceilings in the same
 change. `hotspot_size_guard.json` tracks the largest current inspect hotspots
 and watches newly added `inspect/**` files for large-file warnings.
 
+## Control Stack and View Side
+
+`inspect/` holds two stacks that move independently. The control stack
+(`pulp-inspect-protocol`, `-control`, `-client`, `-runtime`, `-telemetry`,
+`-observability-runtime`, `-authoring`, the sample-region and graph runtimes and
+`pulp-control-broker`) builds without `pulp::view`, `pulp::canvas` or
+`pulp::render`: it reads the editor data plane through `pulp/dataplane/*`, not
+through the view-layer spellings of those names. The view side (the overlay,
+window, motion tools, script inspector and the Standalone UI adapters, in
+`pulp-inspect`, `-ui-runtime`, `-runtime-eval` and `-standalone-runtime`) draws
+or reads the view tree and goes with the UI layer.
+
+The view side builds against Pulp's own layer or, in a tree that serves the UI
+from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), against Vellum's view mirror. CMake
+sets `PULP_INSPECT_VELLUM_SPELLING` on the inspect targets only in that mode;
+`pulp/inspect/ui_spelling.hpp` then selects `<vellum/...>` over `<pulp/view/...>`
+(an `#error` if the mirror is missing) and gives `pulp::inspect` the aliases
+`view`, `canvas`, `render` and `design`. A source that includes a UI header does
+it inside the same `#if PULP_INSPECT_VELLUM_UI` switch. The tree walker the
+overlay and domain handler call (`ViewInspector`) is
+`pulp::vellum_components::ViewInspector` there, and `pulp-inspect` links that
+package. In the mode `pulp-inspect-runtime-eval` compiles the Pulp-kept
+`core/view/src/script_inspector_bridge.cpp` through a configure-time rewrite of
+its includes into the build tree (core/ may not name a Vellum header). The `guards` scenario of
+`cmake-vellum-ui-in-tree-guards` reads every inspector source and refuses a
+Pulp-layer name outside the `#else` branch.
+
+Two checks hold the line. `inspect-control-link-closure` walks the configured
+link graph from every control root and fails when one reaches a view, canvas or
+render target, directly, through an intermediate archive, or through a PRIVATE
+static link; its controls must be reported. `inspect-control-includes` reads the
+sources: `inspect_control_include_check.py` names the view-side files exactly, so
+every other file under `inspect/` must include no UI header and a listed file
+that no longer does is reported as stale. `pulp-inspect-offline-runtime` and
+`pulp-inspect-agent-toolkit` link `pulp::format`, which still reaches the view
+layer through `pulp-format-view`; that single edge is allowed by name until the
+Processor editor seam leaves the format layer.
+
 ## Dependency Tiers
 
 Classify extraction candidates by their minimum dependency, not by the current

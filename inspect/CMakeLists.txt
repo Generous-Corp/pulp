@@ -194,15 +194,29 @@ endif()
 # Standalone archive and every production-stripped plugin artifact. Only an
 # explicitly control-enabled executable links this archive and installs its
 # lifecycle factory.
-if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+#
+# The full composition drives Pulp's own view layer: ViewBridge, the inspector
+# overlay, UI capture and input, and GPU health read from the editor's frames.
+# Where the UI comes from Vellum in tree that layer is not built, so the archive
+# holds the minimal composition (session describe and state read), as it does
+# with the GPU off. PULP_CONTROL_STANDALONE_COMPOSITION records which one it
+# holds; the installed control host declares its capabilities from it.
+if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS
+        AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_inspect_standalone_composition full)
     set(_pulp_inspect_standalone_runtime_source src/control_standalone_host.cpp)
 else()
+    set(_pulp_inspect_standalone_composition minimal)
     set(_pulp_inspect_standalone_runtime_source src/control_standalone_host_minimal.cpp)
 endif()
 add_library(pulp-inspect-standalone-runtime
     ${_pulp_inspect_standalone_runtime_source})
 add_library(pulp::inspect-standalone-runtime ALIAS
     pulp-inspect-standalone-runtime)
+# Exported, so pulp_add_plugin reads the same answer from an installed SDK.
+set_target_properties(pulp-inspect-standalone-runtime PROPERTIES
+    PULP_CONTROL_STANDALONE_COMPOSITION "${_pulp_inspect_standalone_composition}"
+    EXPORT_PROPERTIES PULP_CONTROL_STANDALONE_COMPOSITION)
 target_include_directories(pulp-inspect-standalone-runtime
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -241,8 +255,11 @@ target_include_directories(pulp-inspect-ui-runtime
         $<INSTALL_INTERFACE:include>)
 target_link_libraries(pulp-inspect-ui-runtime
     PUBLIC pulp::inspect-runtime pulp::view)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    target_compile_definitions(pulp-inspect-ui-runtime PUBLIC PULP_INSPECT_VELLUM_SPELLING=1)
+endif()
 
-if(APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS)
+if(_pulp_inspect_standalone_composition STREQUAL "full")
     target_link_libraries(pulp-inspect-standalone-runtime
         PUBLIC pulp-inspect pulp-inspect-ui-runtime)
 endif()
@@ -270,7 +287,7 @@ target_include_directories(pulp-inspect-telemetry
 target_link_libraries(pulp-inspect-telemetry
     PUBLIC
         pulp::inspect-protocol
-        pulp::view-core)
+        pulp::dataplane)
 
 add_library(pulp-inspect-observability-objects OBJECT
     src/control_host_observability_bundle.cpp)
@@ -309,6 +326,59 @@ target_include_directories(pulp-inspect-runtime-eval
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
 target_link_libraries(pulp-inspect-runtime-eval PRIVATE pulp::view)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    # ScriptInspectorBridge is Pulp's, kept in core/view, and core/view is not
+    # built here. This archive is its only consumer, so it compiles the kept
+    # source against Vellum's script engine and inspector port. core/ may not
+    # name a Vellum header, so the two kept files are read from their own path
+    # and rewritten into the build tree: only their includes and the forward
+    # declarations of the types Vellum now owns change. They stay in
+    # namespace pulp::view.
+    set(_pulp_kept_view_dir "${PULP_ROOT_DIR}/core/view")
+    set(_pulp_kept_hpp "${_pulp_kept_view_dir}/include/pulp/view/script_inspector_bridge.hpp")
+    set(_pulp_kept_cpp "${_pulp_kept_view_dir}/src/script_inspector_bridge.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_pulp_kept_hpp}" "${_pulp_kept_cpp}")
+    file(READ "${_pulp_kept_hpp}" _pulp_kept_text)
+    string(REPLACE "#include <pulp/view/script_inspector_port.hpp>"
+        "#include <vellum/view/script_inspector_port.hpp>\n#include <vellum/view/scripted_ui.hpp>" _pulp_kept_text "${_pulp_kept_text}")
+    string(REPLACE "\nclass ScriptEngine;\n"
+        "\nusing ::vellum::view::CapabilitySet;\nusing ::vellum::view::ScriptEngine;\nusing ::vellum::view::ScriptInspectorPort;\n"
+        _pulp_kept_text "${_pulp_kept_text}")
+    string(REPLACE "\nclass ScriptedUiSession;\n" "\nusing ::vellum::view::ScriptedUiSession;\n"
+        _pulp_kept_text "${_pulp_kept_text}")
+    foreach(_pulp_kept_marker IN ITEMS "vellum/view/script_inspector_port.hpp"
+            "using ::vellum::view::ScriptEngine;" "using ::vellum::view::ScriptedUiSession;")
+        if(NOT _pulp_kept_text MATCHES "${_pulp_kept_marker}")
+            message(FATAL_ERROR "inspect: the kept script_inspector_bridge.hpp changed shape; "
+                "update the in-tree Vellum rewrite (missing '${_pulp_kept_marker}')")
+        endif()
+    endforeach()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/kept/pulp/view/script_inspector_bridge.hpp" "${_pulp_kept_text}")
+    # The installed SDK ships this rewritten copy; the install rules read the
+    # path from here rather than repeating it.
+    set_property(GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER
+        "${CMAKE_CURRENT_BINARY_DIR}/kept/pulp/view/script_inspector_bridge.hpp")
+    file(READ "${_pulp_kept_cpp}" _pulp_kept_text)
+    foreach(_pulp_kept_header IN ITEMS js_engine script_engine scripted_ui)
+        string(REPLACE "#include <pulp/view/${_pulp_kept_header}.hpp>"
+            "#include <vellum/view/${_pulp_kept_header}.hpp>" _pulp_kept_text "${_pulp_kept_text}")
+        if(NOT _pulp_kept_text MATCHES "vellum/view/${_pulp_kept_header}.hpp")
+            message(FATAL_ERROR "inspect: the kept script_inspector_bridge.cpp no longer includes "
+                "pulp/view/${_pulp_kept_header}.hpp; update the in-tree Vellum rewrite")
+        endif()
+    endforeach()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/kept/script_inspector_bridge.cpp" "${_pulp_kept_text}")
+    target_sources(pulp-inspect-runtime-eval PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/kept/script_inspector_bridge.cpp")
+    target_include_directories(pulp-inspect-runtime-eval PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/kept")
+    target_compile_definitions(pulp-inspect-runtime-eval PUBLIC PULP_INSPECT_VELLUM_SPELLING=1)
+    unset(_pulp_kept_view_dir)
+    unset(_pulp_kept_hpp)
+    unset(_pulp_kept_cpp)
+    unset(_pulp_kept_text)
+endif()
 
 add_library(pulp-inspect)
 add_library(pulp::inspect ALIAS pulp-inspect)
@@ -346,11 +416,20 @@ target_sources(pulp-inspect PRIVATE
 )
 
 target_link_libraries(pulp-inspect
-    PUBLIC pulp::view pulp::render pulp::state pulp::events pulp::audio
+    PUBLIC pulp::view pulp::render pulp::state pulp::events pulp::audio pulp::dataplane
     PRIVATE
         pulp::inspect-runtime
         pulp::inspect-telemetry
         pulp::inspect-authoring)
+
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    # No <pulp/view> headers here: the overlay builds on Vellum's view mirror
+    # (inspect/include/pulp/inspect/ui_spelling.hpp). ViewInspector is the
+    # Vellum-view tree walker in pulp-vellum-components, and the atlas
+    # inventory is a Pulp-owned header in the retained GPU device include root.
+    target_link_libraries(pulp-inspect PUBLIC pulp::vellum-components pulp::gpu-device-api)
+    target_compile_definitions(pulp-inspect PUBLIC PULP_INSPECT_VELLUM_SPELLING=1)
+endif()
 endif()
 
 # Configure-time dependency proof: these base targets must remain usable

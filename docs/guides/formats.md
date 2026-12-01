@@ -1071,8 +1071,8 @@ Additional precision notes:
   64-bit host, so bypassed passthrough with nonzero reported latency carries an
   f32-precision floor; non-delayed bypass is a bit-exact copy.
 - Denormal flushing (`ScopedFlushDenormals`) wraps the audio callback on both
-  the f32 and f64 paths — FTZ/DAZ on x86 and FPCR.FZ on arm64 apply to both
-  sample widths.
+  the f32 and f64 paths. It enables MXCSR.FTZ on x86-64 and FPCR.FZ on arm64,
+  while `snap_to_zero` remains the input and unsupported-target fallback.
 
 ---
 

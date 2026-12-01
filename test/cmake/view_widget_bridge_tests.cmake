@@ -480,6 +480,15 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
         ${CMAKE_SOURCE_DIR}/inspect/src)
     target_link_libraries(pulp-control-broker-crash-fixture PRIVATE
         pulp::inspect-control)
+    # The installed Standalone control host serves GPU health only when its
+    # control runtime holds the full composition (inspect/CMakeLists.txt).
+    get_target_property(_pulp_installed_control_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+    if(_pulp_installed_control_composition STREQUAL "full")
+        set(_pulp_installed_control_gpu_health 1)
+    else()
+        set(_pulp_installed_control_gpu_health 0)
+    endif()
     add_executable(pulp-test-control-broker-daemon
         test_control_broker_daemon.cpp
         ${CMAKE_SOURCE_DIR}/inspect/src/control_broker_daemon.cpp)
@@ -491,7 +500,7 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
     target_compile_definitions(pulp-test-control-broker-daemon PRIVATE
         PULP_CONTROL_TRUSTED_HOST_E2E_FIXTURE="$<TARGET_FILE:pulp-control-trusted-host-e2e-fixture>"
         PULP_CONTROL_BROKER_DAEMON="$<TARGET_FILE:pulp-control-broker>"
-        PULP_TEST_INSTALLED_CONTROL_GPU_HEALTH=$<BOOL:${PULP_ENABLE_GPU}>
+        PULP_TEST_INSTALLED_CONTROL_GPU_HEALTH=${_pulp_installed_control_gpu_health}
         $<$<BOOL:${PULP_SANITIZER}>:PULP_TEST_WITH_SANITIZER=1>
         PULP_CONTROL_BROKER_CRASH_FIXTURE="$<TARGET_FILE:pulp-control-broker-crash-fixture>")
     add_dependencies(pulp-test-control-broker-daemon
@@ -867,6 +876,8 @@ if(PULP_ENABLE_JS)
         LIBRARIES pulp::view-script pulp::runtime
         INCLUDE_DIRS $<TARGET_PROPERTY:pulp-view-script,BINARY_DIR>)
     pulp_test_data(pulp-test-js-preludes PATHS core/view/js/*.js)
+    target_compile_definitions(pulp-test-js-preludes PRIVATE
+        "PULP_VIEW_JS_DIR=\"${PULP_VIEW_JS_DIR}\"")
 endif()
 # The late GPU/lifetime and stderr-diagnostic cases use the same private support
 # but compile as a second translation unit, keeping the original bridge suite
@@ -1138,6 +1149,24 @@ pulp_test_data(pulp-test-editor-bridge NO_DEFINE
 # Only test_editor_bridge.cpp spawns in this group (spawning_sources), so the
 # group-level NONE covers exactly that process call.
 pulp_test_spawns(pulp-test-group-view-widgets NONE REASON "its only spawn runs the system node interpreter on the checked-in bridge, nothing the tree builds")
+# EditorBridge's dispatch core against pulp::editor-bridge alone: a working
+# bridge with no Pulp view library linked and no legacy view header reachable.
+# NO_PCH because the shared test PCH is built with the view headers on its
+# include path.
+pulp_add_test_suite(pulp-test-editor-bridge-core NO_PCH
+    LIBRARIES pulp::editor-bridge)
+# The deprecated attachment members compile with editor_bridge_attach.hpp and
+# fail to compile without it, instead of failing to link.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    add_test(NAME editor-bridge-deprecated-forwarders
+        COMMAND ${CMAKE_COMMAND}
+            -DCXX=${CMAKE_CXX_COMPILER}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DCHOC_DIR=${choc_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_editor_bridge_forwarders.cmake)
+    set_tests_properties(editor-bridge-deprecated-forwarders PROPERTIES
+        LABELS "editor-bridge" TIMEOUT 60)
+endif()
 
 # Input events tests
 pulp_add_test_suite(pulp-test-input-events GROUP pulp-test-group-view-widgets LIBRARIES pulp::view)
