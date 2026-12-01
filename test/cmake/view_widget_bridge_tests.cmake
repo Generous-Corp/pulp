@@ -403,8 +403,13 @@ if(TARGET pulp::inspect)
                     "$<TARGET_FILE:pulp-control-installed-host-motionless-fixture>"
             COMMENT "Ad-hoc signing Motion-less installed host E2E fixture"
             VERBATIM)
-        # No Motion or view symbol reaches the Motion-less host; the
-        # Motion-composing fixture is the positive control.
+    endif()
+    # No Motion or view symbol reaches the Motion-less host; the
+    # Motion-composing fixture is the positive control. A sanitizer build loads its compiler runtime from outside the system
+    # prefixes, so the load-command check would fail on instrumentation rather
+    # than on the host's own closure; the e2e launch skips there for the same
+    # reason.
+    if(APPLE AND NOT PULP_SANITIZER)
         add_test(NAME control-installed-host-motionless-links-no-motion
             COMMAND ${CMAKE_COMMAND}
                 "-DMOTIONLESS=$<TARGET_FILE:pulp-control-installed-host-motionless-fixture>"
