@@ -2547,7 +2547,7 @@ class SdkUiSourceDetection(unittest.TestCase):
     def test_the_installed_config_template_sets_the_flag_the_reader_parses(self) -> None:
         # Control: the reader is only meaningful if the template writes the
         # line in the form it looks for.
-        template = (ROOT / "tools/cmake/PulpConfig.cmake.in").read_text()
+        template = (ROOT / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
         self.assertIn('set(PULP_SDK_UI_FROM_VELLUM "@PULP_SDK_UI_FROM_VELLUM@")', template)
 
 
