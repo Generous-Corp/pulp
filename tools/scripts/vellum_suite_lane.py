@@ -191,6 +191,9 @@ def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_s
 
     for name in lane:
         suite = suites[name]
+        if not suite["sources"]:
+            problems.append(f"{name}: its registration records no sources")
+            continue
         texts: list[str] = []
         sources = []
         roots = [Path(suite["directory"]), test_root, source_root] + \
