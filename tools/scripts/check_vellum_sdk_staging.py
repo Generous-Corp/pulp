@@ -2,7 +2,10 @@
 """Check the installed Pulp SDK surface required by ``--ui vellum``.
 
 With ``--lock``, it is also the release gate for an SDK whose UI comes from
-Vellum (PulpConfig records ``PULP_SDK_UI_FROM_VELLUM`` ON). Such an SDK carries
+Vellum (PulpConfig records ``PULP_SDK_UI_FROM_VELLUM`` ON). The release build
+states which mode it built with ``--expect-ui-from-vellum``; the artifact's own
+PulpConfig must record exactly that, so missing, unrecognised or mismatched mode
+metadata fails rather than skipping the checks below. Such an SDK carries
 the Vellum it was built against, and its ``pulp-vellum-provenance.json`` must
 say that Vellum is ``pulp.lock``'s pinned release, verified file by file when
 it was installed. Anything else (a local Vellum, another release, a missing
@@ -12,7 +15,10 @@ The record is the install's own claim, checked against a manifest staged
 beside the Vellum it copied. The gate does not take that manifest's word: it
 also needs ``--archive``, pulp.lock's pinned archive, re-hashes it against the
 lock, extracts it the way staging does, and compares the bundled tree with it:
-the same paths, file contents, symlink targets and file modes, nothing added.
+the same paths, directories, file contents, symlink targets and modes, nothing
+added. The archive is read once into a private copy that is both hashed and
+extracted, every directory on the way to the bundle is a real directory, and
+the bundle namespace holds the pinned version and nothing else.
 """
 
 from __future__ import annotations
@@ -43,13 +49,58 @@ VELLUM_CONFIG_LAYOUTS = (
 )
 
 TARGET_RE = re.compile(r"^\s*add_library\(\s*Pulp::vellum\s", re.MULTILINE)
-UI_FROM_VELLUM_RE = re.compile(r'^set\(PULP_SDK_UI_FROM_VELLUM "ON"\)$', re.MULTILINE)
+UI_MODE_RE = re.compile(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)$', re.MULTILINE)
+CMAKE_TRUE = {"ON", "TRUE", "YES", "Y", "1"}
+CMAKE_FALSE = {"OFF", "FALSE", "NO", "N", "0", ""}
+BUNDLE_NAMESPACE = "share/pulp/vellum-sdk"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def ui_from_vellum(prefix: Path) -> bool:
+def cmake_bool(value: str) -> bool | None:
+    """A CMake boolean spelling as True or False, or None when it is not one."""
+    upper = value.strip().upper()
+    if upper in CMAKE_TRUE:
+        return True
+    if upper in CMAKE_FALSE or upper.endswith("-NOTFOUND"):
+        return False
+    return None
+
+
+def recorded_ui_mode(prefix: Path) -> tuple[bool | None, str | None]:
+    """The UI mode the artifact's PulpConfig records, or (None, why it cannot be read)."""
     config = prefix / "lib/cmake/Pulp/PulpConfig.cmake"
-    return config.is_file() and bool(UI_FROM_VELLUM_RE.search(config.read_text(encoding="utf-8")))
+    if not config.is_file():
+        return None, "lib/cmake/Pulp/PulpConfig.cmake is missing, so the SDK's UI mode is unknown"
+    found = UI_MODE_RE.findall(config.read_text(encoding="utf-8"))
+    if len(found) != 1:
+        return None, (f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {len(found)} times; "
+                      "exactly one set(PULP_SDK_UI_FROM_VELLUM \"ON\"|\"OFF\") is required")
+    if found[0] not in ("ON", "OFF"):
+        return None, f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {found[0]!r}, not ON or OFF"
+    return found[0] == "ON", None
+
+
+def ui_from_vellum(prefix: Path) -> bool:
+    return recorded_ui_mode(prefix)[0] is True
+
+
+def mode_errors(prefix: Path, expected: bool | None) -> tuple[bool, list[str]]:
+    """(whether to run the Vellum-mode gate, why the mode is wrong).
+
+    The release build says which mode it configured; the artifact must agree.
+    Anything unreadable fails closed and still runs the Vellum-mode checks.
+    """
+    if expected is None:
+        return True, ["--expect-ui-from-vellum is required with --lock: the release build "
+                      "states the UI mode it configured, and the artifact must record it"]
+    recorded, why = recorded_ui_mode(prefix)
+    if recorded is None:
+        return True, [why]
+    if recorded != expected:
+        return True, [f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM "
+                      f"{'ON' if recorded else 'OFF'}, but the release build configured "
+                      f"{'ON' if expected else 'OFF'}"]
+    return expected, []
 
 
 def provenance_errors(prefix: Path, lock: Path) -> list[str]:
@@ -81,10 +132,17 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     return errors
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def _tree(root: Path) -> dict[str, tuple[str, str, int]]:
-    """Every file and symlink under <root>: (kind, sha256 or link target, mode)."""
+    """Every directory, file and symlink under <root>: (kind, sha256 or link target, mode).
+
+    A directory that cannot be read raises rather than reading as empty.
+    """
     entries: dict[str, tuple[str, str, int]] = {}
-    for here, dirs, files in os.walk(root, followlinks=False):
+    for here, dirs, files in os.walk(root, followlinks=False, onerror=_raise):
         base = Path(here)
         for name in [*dirs, *files]:
             path = base / name
@@ -95,7 +153,9 @@ def _tree(root: Path) -> dict[str, tuple[str, str, int]]:
             elif stat.S_ISREG(info.st_mode):
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 entries[relative] = ("file", digest, stat.S_IMODE(info.st_mode))
-            elif not stat.S_ISDIR(info.st_mode):
+            elif stat.S_ISDIR(info.st_mode):
+                entries[relative] = ("dir", "", stat.S_IMODE(info.st_mode))
+            else:
                 entries[relative] = ("other", "", stat.S_IMODE(info.st_mode))
         dirs[:] = [d for d in dirs if not (base / d).is_symlink()]
     return entries
@@ -110,10 +170,11 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
                 f"pinned {tag} archive, not with the manifest staged beside it"]
     if not archive.is_file():
         return [f"--archive {archive} does not exist"]
-    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if actual != digest:
-        return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
-    root = prefix / "share/pulp/vellum-sdk" / tag.removeprefix("v")
+    version = tag.removeprefix("v")
+    root = prefix / BUNDLE_NAMESPACE / version
+    layout = layout_errors(prefix, version)
+    if layout:
+        return layout
     record_path = root / "pulp-vellum-provenance.json"
     # The gate compares the WHOLE archive root. The install's own record is not
     # trusted to narrow that: a record naming a subtree (for example "sdk/")
@@ -129,9 +190,21 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
     if not installed.is_dir():
         return [f"the bundled Vellum tree {installed} is missing"]
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-gate-") as raw:
-        bundle_vellum_sdk._safe_extract(archive, Path(raw))
-        expected = _tree(Path(raw))
-    present = _tree(installed)
+        # Hash and extract the same private bytes: the path is read once, so an
+        # archive swapped after its check cannot be what gets compared.
+        unpacked = Path(raw) / "unpacked"
+        unpacked.mkdir()
+        try:
+            private = bundle_vellum_sdk._private_copy(archive, Path(raw) / "archive.tar.gz", digest)
+        except ValueError:
+            actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+            return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
+        bundle_vellum_sdk._safe_extract(private, unpacked)
+        expected = _tree(unpacked)
+    try:
+        present = _tree(installed)
+    except OSError as exc:
+        return [f"the bundled Vellum tree cannot be read completely: {exc}"]
     present.pop("pulp-vellum-provenance.json", None)
     errors = []
     label = f"share/pulp/vellum-sdk/{root.name}"
@@ -149,6 +222,28 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
         elif want[2] != have[2]:
             errors.append(f"{label}/{relative} has mode {have[2]:04o}, not the archive's "
                           f"{want[2]:04o}")
+    return errors
+
+
+def layout_errors(prefix: Path, version: str) -> list[str]:
+    """Why the bundle's path is not real directories down to the one pinned version."""
+    errors = []
+    here = prefix
+    for part in [*BUNDLE_NAMESPACE.split("/"), version]:
+        here = here / part
+        label = here.relative_to(prefix).as_posix()
+        try:
+            info = here.lstat()
+        except FileNotFoundError:
+            return [f"the bundled Vellum tree {label} is missing"]
+        if not stat.S_ISDIR(info.st_mode):
+            kind = "symlink" if stat.S_ISLNK(info.st_mode) else "non-directory"
+            return [f"{label} is a {kind}; the bundled Vellum must be real directories, so "
+                    "what is verified is what is packaged"]
+    for entry in sorted(os.listdir(prefix / BUNDLE_NAMESPACE)):
+        if entry != version:
+            errors.append(f"{BUNDLE_NAMESPACE}/{entry} is not pulp.lock's Vellum {version}; "
+                          "the bundle namespace holds only the pinned version")
     return errors
 
 
@@ -185,14 +280,27 @@ def main() -> int:
     parser.add_argument("--lock", type=Path,
                         help="pulp.lock: also require a Vellum-mode SDK's bundled Vellum to be "
                              "its verified pinned release")
+    parser.add_argument("--expect-ui-from-vellum", metavar="BOOL",
+                        help="with --lock: the UI mode the release build configured "
+                             "(its PULP_UI_FROM_VELLUM_IN_TREE); the SDK's PulpConfig must record it")
     parser.add_argument("--archive", type=Path,
                         help="pulp.lock's pinned Vellum archive; with --lock, required for a "
                              "Vellum-mode SDK, whose bundled Vellum must match it file by file")
     args = parser.parse_args()
     errors = check(args.prefix)
-    if args.lock is not None and ui_from_vellum(args.prefix):
-        errors += provenance_errors(args.prefix, args.lock)
-        errors += bundled_tree_errors(args.prefix, args.lock, args.archive)
+    if args.lock is not None:
+        expected = None
+        if args.expect_ui_from_vellum is not None:
+            expected = cmake_bool(args.expect_ui_from_vellum)
+            if expected is None:
+                errors.append(f"--expect-ui-from-vellum {args.expect_ui_from_vellum!r} is not "
+                              "a CMake boolean")
+        if expected is not None or args.expect_ui_from_vellum is None:
+            gate, problems = mode_errors(args.prefix, expected)
+            errors += problems
+            if gate:
+                errors += provenance_errors(args.prefix, args.lock)
+                errors += bundled_tree_errors(args.prefix, args.lock, args.archive)
     if errors:
         for error in errors:
             print(f"vellum-sdk-staging: ERROR: {error}")

@@ -2287,13 +2287,27 @@ library or `Pulp::vellum` target are missing. Check an SDK by hand with
 An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) is different:
 `cmake --install` already carries its Vellum and writes
 `pulp-vellum-provenance.json` beside it. The release runs
-`check_vellum_sdk_staging.py sdk-staging --lock pulp.lock`, which refuses such
-an SDK unless that record says `pinned-release`, `verified: true`, with
+
+```bash
+python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
+  --expect-ui-from-vellum "$PULP_UI_FROM_VELLUM_IN_TREE" \
+  --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
+```
+
+`--expect-ui-from-vellum` is the mode the build configured (from
+`build-sdk/CMakeCache.txt`). The SDK's `PulpConfig.cmake` must record exactly
+one matching `PULP_SDK_UI_FROM_VELLUM` line; missing, unrecognised or
+mismatched mode metadata fails rather than skipping the Vellum checks. The gate
+refuses such an SDK unless that record says `pinned-release`, `verified: true`, with
 `pulp.lock`'s tag and archive digest. A developer's local Vellum is recorded
 `local` and can never ship. The record rests on a manifest staged beside the
 Vellum, so the gate also takes `--archive` (the pinned archive the release
-already downloaded), re-hashes it against the lock, extracts it and compares
-the bundled tree with it: paths, contents, symlink targets and file modes.
+already downloaded), re-hashes it against the lock, hashes and extracts one
+private copy of it and compares the bundled tree with it: paths, directories,
+contents, symlink targets and modes. Every directory down to the pinned version
+must be real (no symlinks), and `share/pulp/vellum-sdk` may hold only that
+version. The macOS re-signer walks only `bin/`, `lib/` and `libexec/`, so it
+never changes the compared bytes.
 Without `--archive` it refuses. The bundled tree is the whole archive (sdk/ plus
 the Vellum CLI and its tooling), the same layout a release stages, so a changed
 or missing `vellum_cli.py` is refused like a changed dylib. `bundle_vellum_sdk.py`

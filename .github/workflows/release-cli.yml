@@ -1344,7 +1344,12 @@ jobs:
             # with the pinned archive itself (paths, contents, links, modes).
             # bundle_vellum_sdk.py above leaves such an installed Vellum in
             # place and only adds the integrations and NOTICE.
+            # The build states the UI mode it configured; the artifact's PulpConfig
+            # must record the same, so missing mode metadata cannot skip the gate.
+            UI_FROM_VELLUM="$(sed -n 's/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt)"
+            [ -n "$UI_FROM_VELLUM" ] || { echo "::error::build-sdk records no PULP_UI_FROM_VELLUM_IN_TREE"; exit 1; }
             python3 tools/scripts/check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \
+              --expect-ui-from-vellum "$UI_FROM_VELLUM" \
               --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"
             # Configure-level proof: a consumer given only the SDK prefix must
             # resolve both find_package(Pulp) and the staged Vellum package, the
