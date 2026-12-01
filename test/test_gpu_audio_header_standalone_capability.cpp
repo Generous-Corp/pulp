@@ -7,4 +7,6 @@
 TEST_CASE("gpu_audio_capability.hpp compiles as the first include", "[gpu_audio][headers]") {
     STATIC_REQUIRE(pulp::gpu_audio::GpuAudioCapabilityReport{}.recovery_policy ==
                    pulp::gpu_audio::GpuAudioRecoveryPolicy::Manual);
+    STATIC_REQUIRE(pulp::gpu_audio::GpuAudioCapabilityReport{}.unavailable_reason ==
+                   pulp::gpu_audio::GpuAudioUnavailableReason::NotPrepared);
 }

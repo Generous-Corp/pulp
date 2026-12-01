@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <pulp/gpu_audio/gpu_audio_availability.hpp>
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <pulp/gpu_audio/gpu_neural_realtime_node.hpp>
 
@@ -449,6 +450,49 @@ TEST_CASE("WaveNet family reports its GPU backend truthfully", "[gpu_audio][neur
         CHECK(hosted_status.recovery_reason == GpuAudioRecoveryReason::ProviderFailure);
         CHECK(hosted_status.missed_blocks == 0);
     }
+}
+
+// The force seam treats an injected GPU backend as absent: the CPU model
+// serves the stream exactly as without a GPU, and the node says why. Each
+// case is its own process, so the process-wide force reaches no other case.
+TEST_CASE("a forced-unavailable GPU never prepares the injected backend",
+          "[gpu_audio][neural][force]") {
+    ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
+    REQUIRE(force.engaged());
+    Rig rig(kWaveNetGpu);
+    REQUIRE(rig.prepare());
+    constexpr std::uint32_t blocks = 12;
+    rig.render(blocks);
+    // The backend never ran: no epoch opened, nothing submitted.
+    CHECK(rig.node->epoch() == 0);
+    CHECK(rig.plan.submissions == 0);
+    CHECK_FALSE(rig.node->gpu_kernel_available());
+    CHECK(rig.node->gpu_unavailable_reason() == GpuAudioUnavailableReason::ForcedUnavailable);
+    const auto capability = rig.node->capability_report();
+    CHECK(capability.path == GpuAudioExecutionPath::Cpu);
+    CHECK(capability.unavailable_reason == GpuAudioUnavailableReason::ForcedUnavailable);
+    CHECK(validate_gpu_audio_capability(capability).accepted());
+    const auto hosted = rig.transport.capability_report();
+    CHECK(hosted.unavailable_reason == GpuAudioUnavailableReason::ForcedUnavailable);
+    CHECK(validate_gpu_audio_capability(hosted).accepted());
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks == 0);
+    // The CPU model carries the stream sample for sample.
+    CHECK(max_abs_difference(
+              rig.output, direct_reference(kWaveNetGpu, std::uint64_t{blocks} * kBlock)) == 0.0f);
+}
+
+// The control for the case above: unforced, the same rig opens an epoch and
+// reports no reason.
+TEST_CASE("an unforced GPU backend opens an epoch and reports no reason",
+          "[gpu_audio][neural][force]") {
+    REQUIRE(forced_unavailable_reason() == GpuAudioUnavailableReason::None);
+    Rig rig(kWaveNetGpu);
+    REQUIRE(rig.prepare());
+    rig.render(6);
+    CHECK(rig.node->epoch() > 0);
+    CHECK(rig.plan.submissions > 0);
+    CHECK(rig.node->gpu_unavailable_reason() == GpuAudioUnavailableReason::None);
+    CHECK(rig.node->capability_report().unavailable_reason == GpuAudioUnavailableReason::None);
 }
 
 TEST_CASE("WaveNet family stays continuous across provider faults",

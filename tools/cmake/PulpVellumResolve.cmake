@@ -202,19 +202,29 @@ endfunction()
 
 # _pulp_vellum_staged(<prefix> <tag> <expected-digest-or-empty> <out-sdk-dir>)
 # The staged SDK directory when a completed staging of <tag> is present (and,
-# when a digest is given, recorded that digest); otherwise empty.
+# when a digest is given, recorded that digest); otherwise empty. A staging
+# without a whole-archive pulp-sdk-manifest.txt predates it and is not
+# complete: bundle_vellum_sdk.py stages it again, so an install can re-check
+# its copy.
 function(_pulp_vellum_staged prefix tag digest out)
     set(${out} "" PARENT_SCOPE)
     string(REGEX REPLACE "^v" "" _version "${tag}")
     set(_root "${prefix}/share/pulp/vellum-sdk/${_version}")
     if(EXISTS "${prefix}/share/pulp/.vellum-sdk-publish-pending"
        OR NOT EXISTS "${_root}/pulp-sdk-digest.txt"
+       OR NOT EXISTS "${_root}/pulp-sdk-manifest.txt"
        OR NOT EXISTS "${_root}/sdk/lib/cmake/Vellum/VellumConfig.cmake")
         return()
     endif()
     file(READ "${_root}/pulp-sdk-digest.txt" _recorded)
     string(STRIP "${_recorded}" _recorded)
-    if(NOT digest STREQUAL "" AND NOT _recorded STREQUAL digest)
+    if(_recorded STREQUAL "" OR (NOT digest STREQUAL "" AND NOT _recorded STREQUAL digest))
+        return()
+    endif()
+    # A manifest of the whole archive (v2) for the archive the marker names; an
+    # older one covers only sdk/, and one for another archive lists other files.
+    file(STRINGS "${_root}/pulp-sdk-manifest.txt" _head LIMIT_COUNT 1)
+    if(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v2\t${_recorded}")
         return()
     endif()
     set(${out} "${_root}/sdk" PARENT_SCOPE)
