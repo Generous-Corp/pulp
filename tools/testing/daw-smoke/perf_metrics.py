@@ -190,8 +190,16 @@ def permutation_p(b: list[float], c: list[float], statistic, *, draws: int, seed
 
     `statistic(b, c)` returns a number where larger is more extreme. Exact
     when C(nB + nC, nB) <= EXACT_LIMIT, else seeded Monte Carlo of at most
-    `draws` relabellings with sequential stopping. `resolution` is the
-    smallest p this test could have returned.
+    `draws` relabellings with sequential stopping.
+
+    `resolution` is the smallest p this test can return for these runs. For
+    exact enumeration it is measured, not assumed: the share of relabellings
+    whose statistic ties the most extreme one. A statistic that is symmetric
+    under swapping the groups (|Hodges-Lehmann| with nB == nC) always ties
+    the observed labelling with its mirror, so it is at least 2/total there,
+    and ties in the data raise it further. For Monte Carlo it is
+    1/(draws + 1): a sample of relabellings need not contain the mirror, so
+    the symmetry does not raise the Monte Carlo floor.
     """
     pooled = list(b) + list(c)
     nb, n = len(b), len(b) + len(c)
@@ -208,8 +216,11 @@ def permutation_p(b: list[float], c: list[float], statistic, *, draws: int, seed
             value = statistic(bb, cc)
             null.append(value)
             count += value >= observed - eps
+        top = max(null)
+        top_eps = 1e-12 * max(1.0, abs(top))
+        extreme = sum(1 for v in null if v >= top - top_eps)
         return {"p": count / total, "method": "exact", "relabellings": total,
-                "resolution": 1.0 / total, "observed": observed, "null": null}
+                "resolution": extreme / total, "observed": observed, "null": null}
     rng = random.Random(seed)
     count = drawn = 0
     null = []

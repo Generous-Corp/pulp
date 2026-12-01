@@ -8,6 +8,7 @@ otherwise; every other test is pure Python.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
@@ -520,14 +521,84 @@ class ResolutionTests(unittest.TestCase):
         self.assertIn("m000.total_ms", result["regressions"])
 
     def test_five_runs_cannot_resolve_the_gate_alpha(self):
-        # 5 + 5 runs: exact enumeration of 252 relabellings, resolution 1/252,
-        # cannot resolve alpha/m = 0.01/7. The gate needs 10 runs.
+        # 5 + 5 runs: exact enumeration of 252 relabellings. |HL| is symmetric
+        # under swapping equal-sized groups, so the smallest attainable p is
+        # 2/252, which cannot resolve alpha/m = 0.01/7. The gate needs 10 runs.
         rng = random.Random(32)
         b = [{f"m{j}.total_ms": rng.gauss(0, 1) for j in range(7)} for _ in range(5)]
         c = [{f"m{j}.total_ms": rng.gauss(0, 1) for j in range(7)} for _ in range(5)]
         result = pm.compare(b, c, alpha=0.01)
         self.assertEqual(result["verdict"], "inconclusive")
         self.assertEqual(len(result["unresolvable"]), 7)
+
+
+class ExactResolutionTests(unittest.TestCase):
+    """13194-r3-f1: the reported resolution is the true smallest attainable p."""
+
+    @staticmethod
+    def separated(nb, nc, m, gap=100.0):
+        rng = random.Random(51)
+        b = [{f"m{j}.total_ms": 10.0 + rng.gauss(0, 1) for j in range(m)} for _ in range(nb)]
+        c = [{f"m{j}.total_ms": 10.0 + rng.gauss(0, 1) for j in range(m)} for _ in range(nc)]
+        for r in c:
+            r["m0.total_ms"] += gap
+        return b, c
+
+    def test_six_plus_six_separated_regression_is_never_within_noise(self):
+        # 6 + 6 runs: 924 relabellings, smallest attainable p = 2/924 = 0.00216.
+        # With 5-9 deciding metrics at alpha 0.01, Holm can never flag it, so
+        # the run must be inconclusive (unresolvable), never within_noise.
+        for m in (5, 7, 9):
+            b, c = self.separated(6, 6, m)
+            result = pm.compare(b, c, alpha=0.01)
+            self.assertNotEqual(result["verdict"], "within_noise", m)
+            self.assertEqual(result["verdict"], "inconclusive", m)
+            self.assertIn("m0.total_ms", result["unresolvable"])
+            self.assertTrue(result["reasons"])
+            self.assertAlmostEqual(result["metrics"]["m0.total_ms"]["p_resolution"], 2 / 924)
+
+    def test_resolvable_equal_n_case_still_flags_a_gross_regression(self):
+        # 6 + 6 with 2 metrics: alpha/m = 0.005 >= 2/924, so it is resolvable.
+        # (With 4, alpha/m = 0.0025 sits so close to 2/924 that a metric whose
+        # data ties its most extreme relabelling three ways is honestly
+        # unresolvable; the true resolution is per metric and per data set.)
+        b, c = self.separated(6, 6, 2)
+        result = pm.compare(b, c, alpha=0.01)
+        self.assertEqual(result["unresolvable"], [])
+        self.assertIn("m0.total_ms", result["regressions"])
+        self.assertEqual(result["verdict"], "regression")
+
+    def test_reported_resolution_is_the_minimum_returned_p(self):
+        # Property: for random sizes the exact branch's resolution equals the
+        # smallest p permutation_p returns over every relabelling of the data.
+        rng = random.Random(52)
+        stats = [("shift", pm._shift_stat), ("spread", pm._spread_stat(0.001)),
+                 ("tail", pm._tail_stat(0.001))]
+        for _ in range(12):
+            nb, nc = rng.randint(2, 5), rng.randint(2, 5)
+            pooled = [round(rng.gauss(0, 1), 1) for _ in range(nb + nc)]  # ties included
+            for label, stat in stats:
+                ps = []
+                reported = None
+                for idx in itertools.combinations(range(nb + nc), nb):
+                    chosen = set(idx)
+                    b = [pooled[i] for i in idx]
+                    c = [pooled[i] for i in range(nb + nc) if i not in chosen]
+                    out = pm.permutation_p(b, c, stat, draws=999, seed=1)
+                    self.assertEqual(out["method"], "exact")
+                    ps.append(out["p"])
+                    reported = out["resolution"] if reported is None else reported
+                    self.assertAlmostEqual(out["resolution"], reported)
+                self.assertAlmostEqual(min(ps), reported, msg=f"{label} nb={nb} nc={nc}")
+
+    def test_monte_carlo_floor_is_one_over_draws_plus_one(self):
+        rng = random.Random(53)
+        b = [rng.gauss(0, 1) for _ in range(10)]
+        c = [100 + rng.gauss(0, 1) for _ in range(10)]
+        out = pm.permutation_p(b, c, pm._shift_stat, draws=999, seed=1)
+        self.assertEqual(out["method"], "monte-carlo")
+        self.assertAlmostEqual(out["resolution"], 1 / 1000)
+        self.assertAlmostEqual(out["p"], 1 / 1000)
 
 
 class HeavyTailTests(unittest.TestCase):
