@@ -341,8 +341,11 @@ stopped compiling and no Pulp check noticed.
 - **Every labelled test is built.** The bridge configure does not list targets
   by hand. `tools/ci/vellum_sdk_consumer.py labelled-targets` reads the CMake
   file API (requested with `--prepare` before the configure) and names every
-  executable defined under `integrations/pulp-vellum*/` plus every program a
-  `pulp-vellum*` ctest entry runs; the lane builds exactly that set. A Catch2
+  executable defined under `integrations/pulp-vellum*/`, every program a
+  `pulp-vellum*` ctest entry runs, and every executable such an entry names in
+  its arguments (a `cmake -P` scenario that is handed
+  `-DPULP_CONTROL_DAEMON_TEST=$<TARGET_FILE:...>`, for example); the lane
+  builds exactly that set. A Catch2
   executable that is never built registers no ctest entry at all, so the target
   graph, not `ctest -N`, is the source of truth. After the build, `--verify`
   fails when a selected target or a labelled test's program is absent, and the
