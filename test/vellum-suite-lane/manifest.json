@@ -1,0 +1,1494 @@
+{
+ "schema": "pulp.vellum-suite-lane.v1",
+ "note": "Every suite PULP_UI_FROM_VELLUM_IN_TREE retires as Pulp-UI code, with what covers it at the flip. tools/scripts/vellum_suite_lane.py account checks it.",
+ "suites": {
+  "PulpUiScriptFixture": {
+   "disposition": "triage-pending"
+  },
+  "cmake-view-audio-sdk-consumer": {
+   "disposition": "triage-pending"
+  },
+  "design-unit-boundary": {
+   "disposition": "triage-pending"
+  },
+  "pulp-bridge-exec-ship-symbol-absence": {
+   "disposition": "lane-queued"
+  },
+  "pulp-canvas-native-no-ganesh": {
+   "disposition": "triage-pending"
+  },
+  "pulp-motion-frame-stamp-decode-cpp-frames": {
+   "disposition": "triage-pending"
+  },
+  "pulp-motion-frame-stamp-emit": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-ab-compare": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/ab_compare.hpp"
+  },
+  "pulp-test-accessibility-provider": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-accessibility-tree": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-animation": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-animation-3d": {
+   "disposition": "not-shipping",
+   "note": "tests animator_set.hpp, which has no user and no Vellum home"
+  },
+  "pulp-test-animator-set": {
+   "disposition": "not-shipping",
+   "note": "AnimatorSetBuilder has no user outside its tests, in Pulp or downstream, and Vellum did not take it"
+  },
+  "pulp-test-announce": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-app-framework": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-app-menu-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-appearance": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-appearance-defects": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-aria-roles": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-asset-manager": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-atspi-mapping": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-attributed-string": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-au-v2-cocoa-shipping": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: "
+  },
+  "pulp-test-au-v2-cocoa-ui": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: "
+  },
+  "pulp-test-audio-bridge": {
+   "disposition": "mis-retired",
+   "note": "pulp/view/audio_bridge.hpp aliases pulp/dataplane/audio_bridge.hpp, which Pulp keeps; respell to it (c4a-row7 follow-up)"
+  },
+  "pulp-test-audio-registration": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-auto-ui": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-bidi-text": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-box-shadow-cache": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-browser-capture-import": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-bubble-message": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-buttons": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-arcs": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/frame_cost_probe.hpp"
+  },
+  "pulp-test-canvas-capabilities": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-cg-gradients": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-cg-image": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-cg-paths": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-color": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-drawlist-format": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-emoji": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-filter-chain": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-fonts": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-image-fit": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-path": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-path-measure": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-shader-effects": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-svg": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-widget": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-widget-backdrop": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas-widget-layer-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-canvas-widget-sanitize": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas-widget-shadow": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas2d-cached-group": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas2d-call-budget": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas2d-dommatrix": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-canvas2d-shim": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-canvas2d-shim-late": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-caret": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-channel-strip-view": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-chart-shader-presets": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-cli-import-design": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/editor_bridge_scaffold.hpp, pulp/view/inspector.hpp, pulp/view/recognition_audio_pack.hpp"
+  },
+  "pulp-test-cluster-step": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-code-editor": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-code-editor-tokenizer": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-combo-dropdown": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-command-registry": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/inspector_window.hpp"
+  },
+  "pulp-test-component-dragger": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/component_dragger.hpp"
+  },
+  "pulp-test-context-menu": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-continuous-frames": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/eq_curve_view.hpp"
+  },
+  "pulp-test-coretext-text": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-css-backdrop-opacity": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-css-gradient-dither": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-css-gradient-dither-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-css-gradient-geometry": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-css-gradient-interpolation": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-css-gradient-interpolation-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-css-gradient-render": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-css-translator-gaps-1434": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-data-display-link-floor": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-debug-contracts": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-design-export": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-fidelity": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-frame-momentary": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-frame-view": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-design-import-anchors": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-benchmark-contracts": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-design-import-claude-bundle": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-claude-runtime": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-designmd": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-inert-styles": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-inline-babel": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-jsx-runtime": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-native-common": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-native-materializer": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-react-runtime": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-screenshot-parity": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-design-import-shortcuts": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-toggle-binding": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-import-w3c-tokens": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-multi-state": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-swift-codegen": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-system": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-system-interaction": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/midi_keyboard.hpp"
+  },
+  "pulp-test-design-token-widget-derive": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-tokens-w3c": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-tool-layout": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-tool-viewport-resolver": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-design-viewport-inverse": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-dirty-region-consumption": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-disabled-input-contract": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-dnd": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-document-window": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-face-identity-full": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-face-identity-lite": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-faithful-port-toolkit": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-faithful-specimens": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/waveform_recorder_view.hpp"
+  },
+  "pulp-test-file-browser": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-file-chooser": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-focus-cause": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/platform/win_plugin_input_router.hpp"
+  },
+  "pulp-test-focused-input": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-font-aa-hinting": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-async-lifecycle": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-font-axis-animation": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-color-mode": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-flight-recorder": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-locale-shaping": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-font-options": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-font-rendering-goldens": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-rendering-goldens-gpu": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-font-scope-budget": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-security": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-font-variable-axes": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-weight-match": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-font-woff2": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-foreign-framework-coexistence": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-frame-clock": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-frame-stamp": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-gap-widgets": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-gesture-recognizer": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-gpu-acquire-diagnostics": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-gpu-capabilities": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/render/gpu_pass.hpp"
+  },
+  "pulp-test-gpu-pass": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/render/gpu_pass.hpp"
+  },
+  "pulp-test-gpu-surface-binding": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-gpu-surface-lifecycle": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-gpu-surface-swapchain-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-graph-editor-open": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/hosted_editor_attachment.hpp, pulp/view/widgets/graph_editor_view.hpp"
+  },
+  "pulp-test-graph-editor-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/widgets/graph_editor_view.hpp"
+  },
+  "pulp-test-gui-components": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/lasso.hpp"
+  },
+  "pulp-test-headless-frame-pump": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-headless-surface": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-hit-slop": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-host-drag-coalescer": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-host-frame-pump": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/audio_widgets.hpp"
+  },
+  "pulp-test-host-param-surface": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/host_param_surface.hpp"
+  },
+  "pulp-test-hosted-editor-migration": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/hosted_editor_attachment.hpp"
+  },
+  "pulp-test-hosting-input-smoke": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/platform/win_surface_lifecycle.hpp"
+  },
+  "pulp-test-hot-reload": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-hot-reload-morph": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-hover-cursor": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-cache": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-codecs-extended": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-convolution": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-decode": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-file-cache": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-image-view-cache": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-view-fill": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-image-view-fill-gpu": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-import-object-coverage": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-inline-image-cache-gpu": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-input-events": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-interaction-multiinstance": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-ios-foundation": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-js-bytecode-embed": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-js-engine": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-js-engine-interrupt": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-js-preludes": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-jsx-lock": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-lasso": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/lasso.hpp"
+  },
+  "pulp-test-layout-snapshot": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-layout-w3c": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-lite-editor-host-mac": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-lock-to-source": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-lottie-view": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-mac-frame-timing": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-held-button-cursor": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-hover-cursor-delivery": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-hover-cursor-live": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-hover-cursor-stationary": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-mousedown-stale-focus": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-native-child-cursor": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-open-document": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-perform-key-equivalent": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-mac-platform-harness": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-mac-test-pointer-drag": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-meter-source": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-midi-learn-example": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-midi-learn-menu": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/midi_learn_menu.hpp, pulp/view/midi_learn_target.hpp"
+  },
+  "pulp-test-minimal-append": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-modal": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-model-manager-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/model_manager_view.hpp"
+  },
+  "pulp-test-modifier-keys-changed": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-modulation-matrix-widget": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-motion": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-motion-animation-smoke": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-motion-cost": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/motion_cost_render.hpp"
+  },
+  "pulp-test-motion-input-replay": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-motion-preferences": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/animator_set.hpp"
+  },
+  "pulp-test-motion-provenance": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/animator_set.hpp"
+  },
+  "pulp-test-msdf-atlas": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-multi-window": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-musical-typing": {
+   "disposition": "covered-elsewhere",
+   "note": "integrations/pulp-vellum-audio: musical_typing_test.cpp, musical_typing_keyboard_test.cpp"
+  },
+  "pulp-test-musical-typing-keyboard": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/musical_typing_keyboard.hpp"
+  },
+  "pulp-test-native-canvas-painter": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-native-filter-render": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-native-view-host": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-ns-role-mapping": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-offscreen-capture-rt-contract": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-overflow-scroll": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-overlay-routing": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-paint-layer-balance": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-panel": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-paragraph-cache": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-paragraph-cache-bridge": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-paragraph-cache-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-param-attachment": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/param_attachment.hpp"
+  },
+  "pulp-test-parity": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-partial-invalidation": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-partial-repaint-equivalence": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/frame_cost_probe.hpp"
+  },
+  "pulp-test-partial-repaint-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-path-to-sdf": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-pending-damage": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-pending-resize": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-phase9-widgets": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/eq_curve_view.hpp, pulp/view/graph_scale.hpp, pulp/view/midi_keyboard.hpp"
+  },
+  "pulp-test-platform-key-wireup": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-platform-maturity": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-plugin-editor-headless-gpu": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/inspector.hpp"
+  },
+  "pulp-test-plugin-editor-host-smoke-mac": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-frame-clip": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/plugin_frame_renderer.hpp"
+  },
+  "pulp-test-plugin-frame-renderer": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/plugin_frame_renderer.hpp"
+  },
+  "pulp-test-plugin-key-routing": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-plugin-manager-panel": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/plugin_manager_panel.hpp"
+  },
+  "pulp-test-plugin-view-drag-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-first-frame-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-first-mouse-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-host-design-viewport": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-hover-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-resize-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-wheel-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-pointer-coalescer": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-pointer-coordinate-mapping": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-pointer-delivery": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-pointer-focus-lifecycle": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-pointer-gestures": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-popover-row-template-1147": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-preferences-panel": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/preferences_panel.hpp"
+  },
+  "pulp-test-present-policy": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/plugin_frame_renderer.hpp"
+  },
+  "pulp-test-preset-browser": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/preset_browser.hpp"
+  },
+  "pulp-test-preset-program-editor": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/preset_browser.hpp, pulp/view/preset_program_editor.hpp"
+  },
+  "pulp-test-press-reach": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-property-list": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-property-panel": {
+   "disposition": "covered-elsewhere",
+   "note": "integrations/pulp-vellum-components: property_panel_test.cpp"
+  },
+  "pulp-test-psdf-atlas": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-query-service": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-rectangle-list": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-relative-point": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-reload-autocaps": {
+   "disposition": "mis-retired",
+   "note": "pulp/view/reload_autocaps.hpp aliases pulp/runtime/reload_autocaps.hpp, which Pulp keeps; respell to it (c4a-row7 follow-up)"
+  },
+  "pulp-test-reload-capabilities": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-reloadable-shell": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-renderer3d": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-rendering-integration": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-resizable-shell": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-retained-layer-store": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-rmlui-host-bridge": {
+   "disposition": "covered-elsewhere",
+   "note": "Vellum rmlui/include/vellum/rmlui/host_bridge.hpp and rmlui/tests"
+  },
+  "pulp-test-rmlui-importer-adapter": {
+   "disposition": "covered-elsewhere",
+   "note": "Vellum rmlui/include/vellum/rmlui/importer_adapter.hpp and rmlui/tests"
+  },
+  "pulp-test-runtime-effect-names-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-sample-asset-drop-target": {
+   "disposition": "not-shipping",
+   "note": "dropped at the flip; post-cutover backlog: port to pulp-vellum-audio if a sampler UI needs a drop target"
+  },
+  "pulp-test-sampler-starter": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/design/sampler_starter.hpp"
+  },
+  "pulp-test-screenshot": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-screenshot-cli-contracts": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-screenshot-compare": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-screenshot-gpu": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-script": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: "
+  },
+  "pulp-test-scripted-ui": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: "
+  },
+  "pulp-test-scripted-ui-embedded": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-scripted-ui-runtime-eval": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/script_inspector_bridge.hpp"
+  },
+  "pulp-test-scroll-bar": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-scroll-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/inspector.hpp"
+  },
+  "pulp-test-sdf-atlas": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-sdf-atlas-cache": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-sdf-effects": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-sdf-software-renderer": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-sdf-text": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-sdl-native-input": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-selectable-text": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-settings-sections": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/audio_bridge.hpp, pulp/view/visualizers.hpp"
+  },
+  "pulp-test-side-panel": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-skia-frame-outcome-gpu": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-skia-surface": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-skia-surface-frames-in-flight": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-skia-surface-readback-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-slider-core": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-spectr-regression": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-splash-screen": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-split-view": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-sprite-strip": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-stationary-hover": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/platform/win_plugin_input_router.hpp, pulp/view/platform/win_surface_lifecycle.hpp"
+  },
+  "pulp-test-step-grid-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/step_grid_view.hpp"
+  },
+  "pulp-test-step-sequencer-roundtrip": {
+   "disposition": "covered-elsewhere",
+   "note": "integrations/pulp-vellum-audio: step_grid_view_test.cpp"
+  },
+  "pulp-test-style-pack": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-subtree-cache": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-subtree-cache-gpu": {
+   "disposition": "vellum-side-render",
+   "note": "also vellum-side-skia"
+  },
+  "pulp-test-svg": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-svg-path-range-orientation-1899": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-svg-path-widget": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-svg-primitives-1926": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-svg-rect-widget": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-table-list-box": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-table-model": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-template-ui-scripts": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-accessibility": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-accessibility-linux": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-accessibility-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-text-accessibility-windows": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-editor": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-text-editor-mouse": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-editor-multiline": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-editor-paint": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-editor-policy": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-text-input": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-overflow": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-raster-policy": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/widget_gallery.hpp"
+  },
+  "pulp-test-text-run-planner-icu": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-text-run-planner-parallel": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-text-shaper": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-theme": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-theme-contrast": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-theme-presets": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-threejs-bridge": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-threejs-resources": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-timeline-arranger-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/timeline_view/arranger_view.hpp"
+  },
+  "pulp-test-timeline-piano-roll-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/timeline_view/piano_roll_view.hpp"
+  },
+  "pulp-test-token-lock": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-toolbar": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-tooltip-window": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/tooltip_window.hpp"
+  },
+  "pulp-test-trace-frame-pipeline": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-tracing-badge": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-tracing-canvas-layers": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-tree-view": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-typography-inheritance": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-ui-components": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-ui-preview-viewport": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-uia-mapping": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-vector-scene": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-border-render": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-bridge": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/host_param_surface.hpp"
+  },
+  "pulp-test-view-core-link": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-core-plugin-host-seam": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/frame_cost_probe.hpp"
+  },
+  "pulp-test-view-core-window-host-link": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-view-corner-radius": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-design-viewport": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-geometry": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-host-bridge": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/inspector_window.hpp"
+  },
+  "pulp-test-view-layout-widgets": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-lifecycle-bridge": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-lifecycle-contract": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-mask-overflow": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-pool": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-view-zindex-overflow": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-virtual-grid": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-virtual-list": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/midi_keyboard.hpp"
+  },
+  "pulp-test-virtual-list-sample-manager": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-visual": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-visualization": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/visualization_bridge.hpp, pulp/view/visualizers.hpp"
+  },
+  "pulp-test-w3c-tokens": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-waveform-editor": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/waveform_editor.hpp"
+  },
+  "pulp-test-waveform-gpu-primitives": {
+   "disposition": "covered-elsewhere",
+   "note": "integrations/pulp-vellum-audio: waveform_gpu_primitives_test.cpp"
+  },
+  "pulp-test-waveform-gpu-render-controller": {
+   "disposition": "covered-elsewhere",
+   "note": "integrations/pulp-vellum-audio, only through waveform_gpu_primitives_test.cpp; a gap the lane should fill"
+  },
+  "pulp-test-waveform-headless-render-backend": {
+   "disposition": "covered-elsewhere",
+   "note": "integrations/pulp-vellum-audio, only through waveform_gpu_primitives_test.cpp; a gap the lane should fill"
+  },
+  "pulp-test-waveform-overview": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-waveform-overview-view": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/waveform_overview_view.hpp"
+  },
+  "pulp-test-waveform-recorder": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-web-compat-animation": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-web-compat-events": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-web-compat-fixture": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-web-compat-layout": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-web-compat-menu-keynav": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-web-compat-overlay": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-web-compat-parser": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-web-compat-prelude": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-web-compat-react-shims": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-web-compat-reftest": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-webgpu-mock-buffer": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-webgpu-native-draw": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-webview-backend-detect": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-webview-backend-platform": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-animation": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bounded-repaint": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/frame_cost_probe.hpp"
+  },
+  "pulp-test-widget-bridge": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-widget-bridge-animation": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/frame_cost_probe.hpp"
+  },
+  "pulp-test-widget-bridge-canvas2d": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-canvas2d-bridge-fns": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-canvas2d-wave2": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-capabilities": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-captured-lines": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-child-order": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-clip-mask": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-css-animations": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-css-grid": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-css-misc": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-css-per-edge": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-dispatch-document-event": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-dispatch-global-key": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-flex-text-children": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-gpu-tail": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-widget-bridge-html-aria": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-include-fanout": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-param-binding": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-query": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-removal-lifetime": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-rn-oos-fixup": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-rn-outline": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-rn-style": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-runtime-import": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-style-reset": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-svg": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-tier4-oos": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-wave2-cheap": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-widget-bridge-wave5-css": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-widget-bridge-yoga": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-yoga-a4-oos": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-bridge-yoga-border": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-characterization": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-gallery": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/widget_gallery.hpp"
+  },
+  "pulp-test-widget-metrics": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-painter": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-promotion": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widget-regressions": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-widgets": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/graph_scale.hpp, pulp/view/register_audio_widgets.hpp, pulp/view/visualizers.hpp"
+  },
+  "pulp-test-widgets-label": {
+   "disposition": "vellum-side-skia"
+  },
+  "pulp-test-win-plugin-input-router": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/platform/win_plugin_input_router.hpp, pulp/view/platform/win_surface_lifecycle.hpp"
+  },
+  "pulp-test-win-pointer-input": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/platform/win_plugin_input_router.hpp, pulp/view/platform/win_surface_lifecycle.hpp"
+  },
+  "pulp-test-window-host-first-frame-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-window-host-repaint": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-window-host-web": {
+   "disposition": "split-pending",
+   "note": "not in Vellum: pulp/view/web/web_event_translate.hpp"
+  },
+  "pulp-test-window-manager": {
+   "disposition": "vellum-side-render"
+  },
+  "pulp-test-yoga-layout-bench": {
+   "disposition": "lane-queued"
+  },
+  "pulp-test-yoga-tree-reuse": {
+   "disposition": "lane-queued"
+  },
+  "pulp-view-audio-symbol-floor": {
+   "disposition": "triage-pending"
+  },
+  "pulp-view-audio-symbol-floor-negative-contract": {
+   "disposition": "triage-pending"
+  },
+  "pulp-view-audio-widgets-gate": {
+   "disposition": "triage-pending"
+  },
+  "pulp-view-core-audio-free": {
+   "disposition": "triage-pending"
+  },
+  "pulp-view-tooling-symbol-floor": {
+   "disposition": "triage-pending"
+  },
+  "release-artifact-scan-plugin-bundle-PulpUiScriptFixture_CLAP": {
+   "disposition": "triage-pending"
+  },
+  "release-artifact-scan-standalone-PulpUiScriptFixture_Standalone": {
+   "disposition": "triage-pending"
+  },
+  "render-provider-floor-plugin-images": {
+   "disposition": "triage-pending"
+  },
+  "renderer3d-probe-tests": {
+   "disposition": "triage-pending"
+  },
+  "sdl-native-input": {
+   "disposition": "triage-pending"
+  },
+  "test/fixtures/data_display_editor": {
+   "disposition": "triage-pending"
+  },
+  "ui-script-plugin-editor-au": {
+   "disposition": "triage-pending"
+  },
+  "ui-script-plugin-editor-clap": {
+   "disposition": "triage-pending"
+  },
+  "ui-script-plugin-editor-installed-sdk": {
+   "disposition": "triage-pending"
+  },
+  "ui-script-plugin-editor-vst3": {
+   "disposition": "triage-pending"
+  },
+  "ui-script-plugin-standalone-registers-script": {
+   "disposition": "triage-pending"
+  },
+  "view-webview-detector-owner": {
+   "disposition": "triage-pending"
+  },
+  "visual-harness-self-test": {
+   "disposition": "triage-pending"
+  }
+ }
+}

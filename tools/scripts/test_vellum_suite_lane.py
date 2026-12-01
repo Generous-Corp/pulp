@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""vellum_suite_lane.py: the accounting check, the respelling, the blocker
+scan and the generated lane project."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vellum_suite_lane as lane  # noqa: E402
+
+RETIRED = """
+set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
+    "pulp-test-a|pulp-ui"
+    "pulp-test-b|design-import"
+    "pulp-test-c|respell:source:test/test_c.cpp"
+    "pulp-test-d|gate-inventory"
+)
+"""
+
+
+class AccountTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.list = Path(self.tmp.name) / "list.cmake"
+        self.list.write_text(RETIRED, encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_only_ui_reasons_are_accounted(self) -> None:
+        self.assertEqual(lane.retired_ui_suites(self.list), {"pulp-test-a": "pulp-ui", "pulp-test-b": "design-import"})
+
+    def test_complete_manifest_passes(self) -> None:
+        manifest = {"pulp-test-a": {"disposition": "lane"}, "pulp-test-b": {"disposition": "lane-queued"}}
+        self.assertEqual(lane.account(lane.retired_ui_suites(self.list), manifest, gate=False), [])
+
+    def test_a_suite_with_no_disposition_fails(self) -> None:
+        errors = lane.account(lane.retired_ui_suites(self.list), {"pulp-test-a": {"disposition": "lane"}}, False)
+        self.assertTrue(any("pulp-test-b" in e and "no disposition" in e for e in errors), errors)
+
+    def test_a_stale_entry_fails(self) -> None:
+        manifest = {"pulp-test-a": {"disposition": "lane"}, "pulp-test-b": {"disposition": "lane"},
+                    "pulp-test-gone": {"disposition": "lane"}}
+        errors = lane.account(lane.retired_ui_suites(self.list), manifest, False)
+        self.assertTrue(any("pulp-test-gone" in e and "stale" in e for e in errors), errors)
+
+    def test_unknown_disposition_and_missing_note_fail(self) -> None:
+        manifest = {"pulp-test-a": {"disposition": "maybe"}, "pulp-test-b": {"disposition": "covered-elsewhere"}}
+        errors = lane.account(lane.retired_ui_suites(self.list), manifest, False)
+        self.assertTrue(any("unknown disposition" in e for e in errors), errors)
+        self.assertTrue(any("needs a note" in e for e in errors), errors)
+
+    def test_the_gate_refuses_waiting_suites(self) -> None:
+        manifest = {"pulp-test-a": {"disposition": "lane"}, "pulp-test-b": {"disposition": "triage-pending"}}
+        retired = lane.retired_ui_suites(self.list)
+        self.assertEqual(lane.account(retired, manifest, gate=False), [])
+        self.assertTrue(any("still triage-pending" in e for e in lane.account(retired, manifest, gate=True)))
+
+    def test_the_repository_manifest_accounts_for_every_retired_suite(self) -> None:
+        self.assertEqual(lane.account(lane.retired_ui_suites(), lane.load_manifest(), gate=False), [])
+
+
+class RespellTests(unittest.TestCase):
+    def test_includes_namespaces_and_using(self) -> None:
+        source = ('#include <pulp/view/view.hpp>\n#include "pulp/canvas/canvas.hpp"\n'
+                  "#include <pulp/runtime/log.hpp>\nusing namespace pulp;\n"
+                  "pulp::view::View v; pulp::state::StateStore s; pulp::runtime::Clock c;\n"
+                  "namespace pulp::view { void f(); }\n")
+        out = lane.respell(source)
+        self.assertIn("#include <vellum/view/view.hpp>", out)
+        self.assertIn('#include "vellum/canvas/canvas.hpp"', out)
+        self.assertIn("#include <pulp/runtime/log.hpp>", out)
+        self.assertIn("using namespace pulp;\nusing namespace vellum;", out)
+        self.assertIn("vellum::view::View v; vellum::state::StateStore s; pulp::runtime::Clock c;", out)
+        self.assertIn("namespace vellum::view {", out)
+
+    def test_blocker_scan(self) -> None:
+        self.assertEqual(lane.blockers(["#include <pulp/render/skia_surface.hpp>\n"]), ["vellum-side-render"])
+        self.assertEqual(lane.blockers(["SkString s;\nauto t = SkString(\"x\");\n"]), ["vellum-side-skia"])
+        self.assertEqual(lane.blockers(['#include "include/core/SkCanvas.h"\n']), ["vellum-side-skia"])
+        self.assertEqual(lane.blockers(["#include <pulp/view/view.hpp>\nSkiaThing x;\n"]), [])
+
+
+class GenerateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        src = self.root / "src"
+        (src / "test/harness").mkdir(parents=True)
+        (src / "test/test_a.cpp").write_text(
+            '#include <pulp/view/view.hpp>\n#include "harness/h.hpp"\nint a = 1;\n', encoding="utf-8")
+        (src / "test/harness/h.hpp").write_text("#include <pulp/canvas/canvas.hpp>\n", encoding="utf-8")
+        (src / "test/harness/h.cpp").write_text('#include "harness/h.hpp"\n', encoding="utf-8")
+        (src / "test/test_r.cpp").write_text("#include <pulp/render/gpu_surface.hpp>\n", encoding="utf-8")
+        self.reg = self.root / "reg.json"
+        self.reg.write_text(json.dumps({
+            "schema": lane.REGISTRATIONS_SCHEMA, "source_dir": str(src),
+            "suites": {
+                "pulp-test-a": {"name": "pulp-test-a", "directory": str(src / "test"),
+                                "sources": [str(src / "test/test_a.cpp"), str(src / "test/harness/h.cpp")],
+                                "libraries": ["pulp::view"], "include_dirs": [],
+                                "compile_definitions": ['FIX="/x"'], "test_spec": ""},
+                "pulp-test-r": {"name": "pulp-test-r", "directory": str(src / "test"),
+                                "sources": [str(src / "test/test_r.cpp")], "libraries": [],
+                                "include_dirs": [], "compile_definitions": [], "test_spec": ""},
+            }}), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_lane_suites_are_respelt_with_their_registration(self) -> None:
+        out = self.root / "out"
+        built = lane.generate(self.reg, {"pulp-test-a": {"disposition": "lane"},
+                                         "pulp-test-r": {"disposition": "lane-queued"}},
+                              out, self.root / "catch2")
+        self.assertEqual(built, ["pulp-test-a"])
+        suites = json.loads((out / "suites.json").read_text(encoding="utf-8"))
+        self.assertEqual([s["name"] for s in suites], ["pulp-test-a"])
+        self.assertEqual(suites[0]["definitions"], ['FIX="/x"'])
+        self.assertEqual(len(suites[0]["sources"]), 2)
+        respelt = (out / suites[0]["sources"][0]).read_text(encoding="utf-8")
+        self.assertIn("#include <vellum/view/view.hpp>", respelt)
+        # The test-local header is respelt into the overlay that shadows it.
+        self.assertIn("vellum/canvas/canvas.hpp", (out / "overlay/harness/h.hpp").read_text(encoding="utf-8"))
+        self.assertIn("find_package(Pulp CONFIG REQUIRED)", (out / "CMakeLists.txt").read_text(encoding="utf-8"))
+
+    def test_a_lane_suite_with_a_blocker_is_refused(self) -> None:
+        with self.assertRaisesRegex(lane.LaneError, "pulp-test-r: marked lane, but the scan finds vellum-side-render"):
+            lane.generate(self.reg, {"pulp-test-r": {"disposition": "lane"}}, self.root / "out", self.root / "c")
+
+    def test_a_lane_suite_with_no_registration_is_refused(self) -> None:
+        with self.assertRaisesRegex(lane.LaneError, "no recorded registration"):
+            lane.generate(self.reg, {"pulp-test-x": {"disposition": "lane"}}, self.root / "out", self.root / "c")
+
+
+if __name__ == "__main__":
+    unittest.main()
