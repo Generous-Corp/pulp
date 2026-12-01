@@ -644,6 +644,7 @@ static std::optional<std::string> vellum_mode_control_guidance(const std::string
     const bool trace_alias = name == "pulp_trace_start" || name == "pulp_trace_stop";
     if (!error["code"].isString() ||
         (error["code"].getString() != "not_built" &&
+         error["code"].getString() != "capability-unavailable" &&
          !(trace_alias && error["code"].getString() == "tracing_unavailable")))
         return std::nullopt;
 
@@ -660,6 +661,11 @@ static std::optional<std::string> vellum_mode_control_guidance(const std::string
         return choc::json::toString(guided, false);
     };
     const auto broker_message = std::string(error["message"].getString());
+    if (trace_alias || name == "pulp_control_trace_session_control")
+        return guidance(
+            broker_message,
+            "select a target that provides trace session control, built with -DPULP_TRACING=ON",
+            "https://github.com/Generous-Corp/pulp/issues/13180");
     constexpr const char* kEditorTracking = "https://github.com/Generous-Corp/pulp/issues/13175";
     if (name == "pulp_control_ui_capture" || name == "pulp_control_ui_input" ||
         name == "pulp_control_ui_observe")
@@ -674,8 +680,9 @@ static std::optional<std::string> vellum_mode_control_guidance(const std::string
         return guidance(
             "pulp_control_gpu_health_read is unavailable on the selected target (" +
                 broker_message + "): this SDK's UI comes from Vellum",
-            "`vellum diagnose-gpu` for the GPU and renderer; `pulp doctor gpu` for the GPU "
-            "compute probe",
+            "`vellum diagnose-gpu` for the GPU and renderer; "
+            "`pulp gpu probe --recipe gpu-compute.magnitude.v1 --artifacts ./gpu-artifacts --json` "
+            "for GPU compute in a GPU-enabled SDK",
             "https://github.com/Generous-Corp/vellum/issues/891");
     return guidance(
         name + " is unavailable on the selected target (" + broker_message +

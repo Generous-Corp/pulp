@@ -55,6 +55,7 @@ struct FakeState {
     bool vendor_operations = false;
     bool not_built = false;
     bool trace_unavailable = false;
+    std::string grant_status;
 };
 
 constexpr std::string_view kFakeVendorOperations =
@@ -242,6 +243,9 @@ class FakeSession final : public ControlMcpSession {
         }
         if (command == "grant-request") {
             ++state_->grant_requests;
+            if (!state_->grant_status.empty())
+                return {.status_id = state_->grant_status,
+                        .explanation = "selected target grant was refused"};
             const auto params = choc::json::parse(params_json);
             REQUIRE(params["instance_id"].getString() == "instance-1");
             if (params.hasObjectMember("operation_id"))
@@ -393,6 +397,45 @@ TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][c
     const auto error = compiled_out["result"]["structuredContent"]["error"];
     CHECK(error["code"].getString() == "capability-unavailable");
     CHECK_FALSE(error["data"]["compiled_in"].getBool());
+    CHECK(std::string(error["replacement"].getString()).find("-DPULP_TRACING=ON") !=
+          std::string::npos);
+    CHECK(error["message"].getString() == "tracing is compiled out");
+}
+
+TEST_CASE("Vellum guidance distinguishes absent capability from denied consent",
+          "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    set_control_mcp_session_factory_for_test(factory(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            reset_control_mcp_session_factory_for_test();
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+    const auto request = [] {
+        return pulp_mcp::server::handle_request(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_control_gpu_health_read","arguments":{"instance_id":"instance-1","input":{}}}})");
+    };
+    state->grant_status = "capability-unavailable";
+    const auto absent = choc::json::parse(request());
+    const auto absent_error = absent["result"]["structuredContent"]["error"];
+    CHECK(absent_error["code"].getString() == "capability-unavailable");
+    CHECK(absent_error["data"]["status"].getString() == "capability-unavailable");
+    CHECK(absent_error["tracking"].getString() ==
+          "https://github.com/Generous-Corp/vellum/issues/891");
+    CHECK(std::string(absent_error["replacement"].getString())
+              .find("gpu-compute.magnitude.v1 --artifacts") != std::string::npos);
+    CHECK_FALSE(state->request.has_value());
+    REQUIRE(state->grant_requests == 1);
+
+    state->grant_status = "consent-required";
+    const auto denied = choc::json::parse(request());
+    const auto denied_error = denied["result"]["structuredContent"]["error"];
+    CHECK(denied_error["code"].getString() == "consent-required");
+    CHECK_FALSE(denied_error.hasObjectMember("replacement"));
+    CHECK_FALSE(state->request.has_value());
+    CHECK(state->grant_requests == 2);
 }
 
 TEST_CASE("control MCP bindings are generated from every canonical operation",

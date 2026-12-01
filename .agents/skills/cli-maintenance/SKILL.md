@@ -611,7 +611,8 @@ in `tools/mcp/mcp_command.hpp`). `pulp_validate screenshot=true` and
 selected project's CLI and retain its failures. Registered
 control operations still go through the broker so a separately built target
 can serve them even when this client uses Vellum. If the selected target
-reports `not_built` (or `tracing_unavailable` through a trace alias), the MCP
+reports `not_built`, the broker denies an absent capability with
+`capability-unavailable`, or a trace alias reports `tracing_unavailable`, the MCP
 result adds Vellum replacement guidance and the relevant tracking issue while
 preserving broker receipt data; unknown `pulp_control_` names retain the normal
 unknown-tool response. When Vellum ships a replacement, update that guidance.
