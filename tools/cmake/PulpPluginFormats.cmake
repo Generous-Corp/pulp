@@ -649,7 +649,9 @@ function(_pulp_add_aax target name bundle_id version manufacturer category manuf
         set(_pulp_aax_contract_only TRUE)
     endif()
     if(headless OR _pulp_aax_contract_only)
-        target_link_libraries(${target}_AAX PRIVATE pulp::format-core)
+        # The consumer-resolved name: an installed SDK exports Pulp::format-core
+        # and may not define the source tree's lowercase alias.
+        target_link_libraries(${target}_AAX PRIVATE ${_PULP_FORMAT_CORE_TARGET})
     else()
         target_link_libraries(${target}_AAX PRIVATE ${_PULP_FORMAT_TARGET})
     endif()

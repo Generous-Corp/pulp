@@ -18,6 +18,8 @@
 #   no-editor  an editor-less plug-in, a UI <package> plug-in and a `UI none`
 #              plug-in configure in both modes; the editor-less one's Standalone is view-free in
 #              vellum mode only.
+#   aax        an editor-less AAX in vellum mode links the format core by the
+#              installed SDK's Pulp::format-core name.
 #   bundle     pulp_add_plugin_bundle() links Pulp's view editor host in pulp
 #              mode; in vellum mode it builds view-free on the UI-free format
 #              core, as a plug-in with no editor keyword does.
@@ -49,11 +51,19 @@ file(MAKE_DIRECTORY "${FIXTURE_DIR}/stand-in/pulp/include" "${FIXTURE_DIR}/stand
 # (integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake) define the Pulp
 # names, so the property it sets is the one the consumer modules read.
 function(_stand_ins mode out)
-    set(_text
-        "add_library(pulp-format INTERFACE)\n"
-        "add_library(pulp::format ALIAS pulp-format)\n"
-        "add_library(pulp-format-core INTERFACE)\n"
-        "add_library(pulp::format-core ALIAS pulp-format-core)\n"
+    if(SCENARIO STREQUAL "aax")
+        # An installed SDK's names only: no source-tree lowercase alias.
+        set(_text
+            "add_library(Pulp::format INTERFACE IMPORTED)\n"
+            "add_library(Pulp::format-core INTERFACE IMPORTED)\n")
+    else()
+        set(_text
+            "add_library(pulp-format INTERFACE)\n"
+            "add_library(pulp::format ALIAS pulp-format)\n"
+            "add_library(pulp-format-core INTERFACE)\n"
+            "add_library(pulp::format-core ALIAS pulp-format-core)\n")
+    endif()
+    list(APPEND _text
         "add_library(ui-pkg INTERFACE)\n"
         "set_target_properties(ui-pkg PROPERTIES PULP_EDITOR_FACTORY_FUNCTION ui::factory PULP_EDITOR_FACTORY_HEADER ui.hpp)\n")
     if(mode STREQUAL "vellum")
@@ -202,6 +212,30 @@ elseif(SCENARIO STREQUAL "no-editor")
     _expect_pass(vellum none "${_none}")
     _expect_text("none: no-editor=[TRUE] view-free-standalone=[TRUE] package=[]"
         "UI none as the view-free editor-less plug-in in vellum mode")
+
+elseif(SCENARIO STREQUAL "aax")
+    # The contract-only AAX glue of a Vellum-UI SDK links the format core by
+    # the name the SDK exports (Pulp::format-core), not the source tree's
+    # lowercase alias, which an installed SDK need not define. The AAX SDK's
+    # own targets are stand-ins; only the generated link line is read.
+    if(NOT APPLE AND NOT WIN32)
+        message(STATUS "SKIP: AAX builds only on macOS and Windows")
+        return()
+    endif()
+    set(_call
+        "set(PULP_HAS_AAX TRUE)\n"
+        "function(pulp_ensure_aax_sdk_targets)\nendfunction()\n"
+        "file(WRITE \"\${CMAKE_BINARY_DIR}/aax_stub.cpp\" \"int pulp_aax_stub() { return 0; }\\n\")\n"
+        "add_library(pulp-aax-library INTERFACE)\n"
+        "add_library(pulp-aax-export OBJECT \"\${CMAKE_BINARY_DIR}/aax_stub.cpp\")\n"
+        "file(WRITE \"\${CMAKE_CURRENT_SOURCE_DIR}/aax_entry.cpp\" \"int pulp_aax_entry() { return 0; }\\n\")\n"
+        "pulp_add_plugin(Paax BUNDLE_ID dev.pulp.aax FORMATS AAX NO_EDITOR\n"
+        "    MANUFACTURER_CODE Pulp AAX_PRODUCT_CODE Paax AAX_NATIVE_CODE Paxn)\n"
+        "get_target_property(_aax_links Paax_AAX LINK_LIBRARIES)\n"
+        "message(STATUS \"aax-links=[\${_aax_links}]\")\n")
+    string(JOIN "" _call ${_call})
+    _expect_pass(vellum aax "${_call}")
+    _expect_text("aax-links=[Pulp::format-core;" "the AAX module on the SDK's Pulp::format-core")
 
 elseif(SCENARIO STREQUAL "bundle")
     set(_call "pulp_add_plugin_bundle(Pbundle BUNDLE_NAME Pbundle BUNDLE_ID dev.pulp.bundle VERSION 1.0.0 MANUFACTURER Pulp)\nmessage(STATUS \"bundle-view=[\${PULP_Pbundle_VIEW_TARGET}]\")")
