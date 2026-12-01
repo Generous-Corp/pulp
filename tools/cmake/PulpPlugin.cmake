@@ -195,8 +195,21 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): UI_ENGINE vellum cannot be combined with UI or NO_EDITOR")
         endif()
+        # A macOS AUv3 carries the Vellum editor in its framework. An iOS AUv3
+        # needs a Vellum SDK with an iOS slice and a flat extension bundle that
+        # can carry its runtime libraries, so it stays refused.
+        if(IOS OR PULP_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            if("AUv3" IN_LIST PLUGIN_FORMATS)
+                message(FATAL_ERROR
+                    "pulp_add_plugin(${target} UI_ENGINE vellum): an iOS AUv3 cannot "
+                    "carry a Vellum editor yet; AUv3 with UI_ENGINE vellum is macOS only.")
+            endif()
+            set(_pulp_vellum_engine_formats VST3 CLAP AU Standalone)
+        else()
+            set(_pulp_vellum_engine_formats VST3 CLAP AU AUv3 Standalone)
+        endif()
         _pulp_reject_unknown_formats("pulp_add_plugin(${target} UI_ENGINE vellum)"
-            "${PLUGIN_FORMATS}" VST3 CLAP AU Standalone)
+            "${PLUGIN_FORMATS}" ${_pulp_vellum_engine_formats})
         if(NOT COMMAND _pulp_vellum_scripted_package)
             include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
         endif()
@@ -277,12 +290,13 @@ function(pulp_add_plugin target)
     endif()
 
     # NO_EDITOR: an editor-less plug-in. Its VST3, CLAP, AU v2 and LV2 modules
-    # link pulp::format-core (and the view-free CLAP adapter) instead of the
+    # and its macOS AUv3 framework link pulp::format-core (and the view-free CLAP adapter) instead of the
     # format + view umbrella, so the image carries no view, canvas, render,
     # Skia, Dawn or wgpu code and stages no GPU runtime. The processor must not
     # override create_view(); if it does, the link fails on the view symbols.
-    # Standalone, AUv3 and AAX still link the view stack: a standalone app and
-    # an app-extension host need a window, and the AAX GUI glue is not split.
+    # Standalone, the iOS AUv3 and AAX still link the view stack: a standalone
+    # app and the iOS extension host need a window, and the AAX GUI glue is not
+    # split.
     #
     # UI <package> implies NO_EDITOR: the plug-in's editor is the package's,
     # reached through Processor::editor_factory(), so its modules link no Pulp
