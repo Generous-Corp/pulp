@@ -8,8 +8,10 @@
 # has no Pulp view to build on, so the suites compile the processor headless
 # (PULP_HEADLESS drops its create_view()) against the UI-free format core and
 # Pulp's own GPU device: one device per binary, and the DSP under test is the
-# same.
+# same. pulp::render there is Vellum's and exists with the GPU off, so the
+# suites need Pulp's device instead, as the default build needs its renderer.
 if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_sc_device pulp::gpu-device)
     set(_pulp_sc_view_sources "")
     set(_pulp_sc_libs pulp::format-core pulp::signal pulp::gpu-audio pulp::gpu-device)
     set(_pulp_sc_definitions PULP_HEADLESS=1)
@@ -17,12 +19,13 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     # the format core alone does not.
     set(_pulp_sc_clap_sources ${CMAKE_SOURCE_DIR}/core/format/src/clap_note_name.cpp)
 else()
+    set(_pulp_sc_device pulp::render)
     set(_pulp_sc_view_sources ${CMAKE_SOURCE_DIR}/examples/super-convolver/super_convolver_view.cpp)
     set(_pulp_sc_libs pulp::format pulp::signal pulp::gpu-audio pulp::render pulp::view pulp::canvas)
     set(_pulp_sc_definitions "")
     set(_pulp_sc_clap_sources "")
 endif()
-if(PULP_BUILD_TESTS AND TARGET pulp::gpu-audio AND TARGET pulp::render)
+if(PULP_BUILD_TESTS AND TARGET pulp::gpu-audio AND TARGET ${_pulp_sc_device})
     pulp_add_test_suite(pulp-test-super-convolver-dsp
         SOURCES test_super_convolver_dsp.cpp
                 harness/rt_allocation_probe.cpp
@@ -36,7 +39,7 @@ endif()
 # host through clap_plugin_params.value_to_text (clap_param_info has no unit
 # field), and the WAM / WebCLAP demo pages assert the same golden strings. Needs
 # the CLAP adapter TUs + headers, hence its own target rather than the DSP one.
-if(PULP_BUILD_TESTS AND PULP_HAS_CLAP AND TARGET pulp::gpu-audio AND TARGET pulp::render)
+if(PULP_BUILD_TESTS AND PULP_HAS_CLAP AND TARGET pulp::gpu-audio AND TARGET ${_pulp_sc_device})
     pulp_add_test_suite(pulp-test-super-convolver-clap-params
         SOURCES test_super_convolver_clap_params.cpp
                 ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
