@@ -582,8 +582,8 @@ TEST_CASE("an earlier gesture's queued end is reported before a one-shot echo",
     store.acquire_gesture(kGain);
     store.defer_gesture_release(kGain); // a realm replacement deferred this end
     host_writes_on_audio_thread(store, kGain, 0.4f);
-    port.set(kGain, 0.4f); // mirrors the host: an echo, silent itself
-    CHECK(log.stream() == "B E");
+    port.set(kGain, 0.4f);          // mirrors the host: an echo, silent itself
+    CHECK(log.stream() == "B V E"); // the bridge reports the final value with every end
 }
 
 TEST_CASE("a real gesture opened while a one-shot echo lands is reported whole",
