@@ -9062,8 +9062,8 @@
               "kind": "profile_policy",
               "path": "inspect/src/control_standalone_host.cpp",
               "needles": [
-                "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_READ_V1",
-                "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_WRITE_V1"
+                "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_LOOP_READ_V1",
+                "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_LOOP_WRITE_V1"
               ]
             },
             {

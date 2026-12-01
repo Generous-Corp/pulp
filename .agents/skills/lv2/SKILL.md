@@ -354,7 +354,7 @@ variables and function-local statics with every other one: they are
 `STB_GNU_UNIQUE`, which glibc binds process-wide **even under `RTLD_LOCAL`**,
 so two different plug-ins' factories each listed both plug-ins. Measured on an editor-less LV2 module before the change: each module still
 listed its own URI, but it exported about 400 internal symbols, the unique
-`pulp::format::detail::standalone_processors()::table` among them, so the
+process-wide side tables from `processor.hpp` among them, so the
 shared state was there even though the descriptor survived. A new symbol that
 `pulp-lv2-ttlgen` or a host `dlsym`s must be added to the version-script list
 in `_pulp_add_lv2`. `linux-plugin-isolation-lv2` covers it.
@@ -423,3 +423,18 @@ you know what you are looking at:
 Each of those is a real gap rather than a hidden feature. If you find this page
 or the matrix disagreeing with the code, the code wins — fix the matrix in the
 same change and say so.
+
+## Runtime context
+
+`instantiate()` publishes `make_runtime_context(WrapperFormat::lv2,
+Embedding::plugin)` before `define_parameters()`; LV2 has no host-name feature,
+so the host comes from process detection. `pulp_lv2_write_bundle_ttl` is a build
+step, so its throwaway processor gets `Embedding::offline_tool`.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.
