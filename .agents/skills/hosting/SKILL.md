@@ -3827,3 +3827,20 @@ cannot add (a second Control index input, a plugin record without plugin info)
 and lists it in `LoadResult::unrestored_node_ids`; `from_saved_document` and
 the CLI rewrites (`save`, `fmt`, `canonicalize`) refuse such a document as
 `node_not_restored` rather than write a file that silently lost the node.
+
+## Runtime context of an offline-rendered processor
+
+`HeadlessHost` publishes `WrapperFormat::none` + `Embedding::offline_tool`
+before `define_parameters()`, so everything built on it (`RenderScenario`,
+`OfflineRenderHost`, `ValidationHarness`, `.pulpset` replay, in-tree
+`pulp audio render`) reports an offline tool. A bundle loaded through
+`PluginSlot` runs its own adapter and reports that format with
+`Embedding::plugin`: the slot cannot reach the other binary's processor.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

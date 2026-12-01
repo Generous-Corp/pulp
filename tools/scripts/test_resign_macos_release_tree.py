@@ -64,6 +64,22 @@ class ResignMacosReleaseTreeTests(unittest.TestCase):
                 str(node) in command and "--force" in command for command in commands
             ))
 
+    def test_the_bundled_vellum_tree_is_never_re_signed(self) -> None:
+        # The release gate compares share/pulp/vellum-sdk with the pinned
+        # archive before this runs, so signing must leave those bytes alone.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "bin").mkdir()
+            (root / "lib").mkdir()
+            tool = root / "bin" / "pulp-cpp"
+            tool.write_bytes(b"macho")
+            vellum = root / "share/pulp/vellum-sdk/0.2.2/sdk/lib/libvellum.dylib"
+            vellum.parent.mkdir(parents=True)
+            vellum.write_bytes(b"macho")
+            with mock.patch.object(rmrt, "is_macho", return_value=True):
+                found = rmrt.macho_files(root)
+            self.assertEqual(found, [tool])  # control: the walk does find bin/
+
     def test_negative_control_failed_signature_is_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

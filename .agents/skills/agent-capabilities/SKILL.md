@@ -139,6 +139,14 @@ for that named include, then `--write` and `--check`. Inspect the diff to retain
 only the corresponding fingerprint and surface-header records; preserve unrelated
 records and leave capability counters at their base values.
 
+`pulp/format/processor.hpp` is a binding header too, so ANY edit to it (a new
+inline accessor, a side table in `detail`, a comment) fails the
+`agent-capability-manifest-check` ctest with "public header fingerprint
+mismatch" until the new digest is accepted the same way. Format-adapter work
+that never touches a capability still trips it; budget the
+`--accept-fingerprint pulp/format/processor.hpp` + `--write` + `--check` step
+into any change to that header.
+
 ## Why open PRs no longer conflict on these files
 
 Before 2026-11-08 nearly every capability PR went DIRTY against `main` on the
@@ -1720,9 +1728,13 @@ the bypass trailer by reflex:
   accepts. Entries of those `|`-separated lists must never contain a
   semicolon: it splits the entry, and the smoke then reports a phantom name.
   The bundled Vellum's provenance is computed when installing, from the copy:
-  `bundle_vellum_sdk.py` writes `pulp-sdk-manifest.txt` (a sha256 per file of
-  `sdk/`) beside its digest marker, and only a copy that matches it file for
-  file is recorded as a verified release. Never trust the marker text alone; it
+  `bundle_vellum_sdk.py` writes `pulp-sdk-manifest.txt` (schema v2: a sha256
+  per file of the whole release archive, sdk/ and the Vellum CLI and tooling
+  beside it) beside its digest marker. The install copies sdk/ and then, through
+  `PulpVellumSdkInstallArchive.cmake`, the other top-level entries the manifest
+  records, so the SDK carries a runnable `vellum_cli.py` the way a release does;
+  only a copy that matches the manifest file for file is recorded as a verified
+  release. A v1 (sdk-only) manifest is treated as not staged and restaged. Never trust the marker text alone; it
   is a plain file anyone can write. The install steps are `install(SCRIPT)`
   files, not `install(CODE)` with `include()`, because the Doxygen header check
   allows only two `include()` calls in PulpInstallRules.cmake.

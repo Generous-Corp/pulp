@@ -270,6 +270,15 @@ bool clap_init(const clap_plugin_t* plugin) {
     self->owner_alive.reset();
     self->processor = self->factory();
     if (!self->processor) return false;
+    // Before any call into the processor: define_parameters() below may read it.
+    self->processor->set_runtime_context(make_runtime_context(
+#if defined(PULP_WCLAP) && PULP_WCLAP
+        WrapperFormat::webclap,
+#else
+        WrapperFormat::clap,
+#endif
+        Embedding::plugin, self->host && self->host->name ? self->host->name : "",
+        self->host && self->host->version ? self->host->version : ""));
     if (self->descriptor_is_static)
         check_descriptor_agreement(self->descriptor_snapshot, self->processor->descriptor());
     self->panic_state = self->processor->panic_state();
@@ -341,7 +350,7 @@ bool clap_init(const clap_plugin_t* plugin) {
     // Resolve host accommodations once via the runtime policy
     // (PULP_HOST_QUIRKS env / set_host_quirk_policy API).
     {
-        const auto host_info = detect_host_info();
+        const auto& host_info = self->processor->runtime_context().host;
         self->host_quirks = resolved_quirks(host_info.type, host_info.version);
     }
 

@@ -23,11 +23,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -205,6 +207,64 @@ TEST_CASE("a headless standalone contract editor without frame capture fails clo
     REQUIRE(contract_log().live == 0);
     reset_contract_recording();
 }
+
+#if PULP_ENABLE_AUDIO_PROBES
+TEST_CASE("a headless standalone contract editor writes the audio probe and scope dumps",
+          "[standalone][editor-host][standalone-contract]") {
+    // The null device renders in real time through no platform audio API, so
+    // the readouts see the live render path without reaching a speaker.
+    struct NullAudioDevice {
+        NullAudioDevice() {
+            if (const char* value = std::getenv("PULP_AUDIO_DEVICE"))
+                previous = value;
+            ::setenv("PULP_AUDIO_DEVICE", "null", 1);
+        }
+        ~NullAudioDevice() {
+            if (previous)
+                ::setenv("PULP_AUDIO_DEVICE", previous->c_str(), 1);
+            else
+                ::unsetenv("PULP_AUDIO_DEVICE");
+        }
+        std::optional<std::string> previous;
+    } null_device;
+    EditorEnvironment env;
+    reset_contract_recording();
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("pulp-standalone-contract-dumps-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto probe = dir / "probe.json";
+    const auto scope = dir / "scope.json";
+
+    pulp::format::StandaloneApp app(create_contract_processor);
+    pulp::format::StandaloneConfig config;
+    config.headless = true;
+    config.screenshot_frame_delay = 10;
+    config.persist_settings = false;
+    config.show_settings_tab = false;
+    config.audio_probe_json_path = probe.string();
+    config.audio_scope_json_path = scope.string();
+    app.set_config(config);
+    // No screenshot path: the dumps alone are a complete headless run.
+    REQUIRE(app.run_with_editor(false));
+    REQUIRE_FALSE(app.audio_skipped_for_capture());
+    REQUIRE_FALSE(contract_log().saw("capture"));
+    REQUIRE(contract_log().saw("detach"));
+    REQUIRE(contract_log().live == 0);
+
+    const auto text = [](const std::filesystem::path& path) {
+        const auto bytes = read_file(path.string());
+        return std::string(bytes.begin(), bytes.end());
+    };
+    const auto probe_json = text(probe);
+    INFO(probe_json);
+    REQUIRE(probe_json.find("\"stage\"") != std::string::npos);
+    REQUIRE(probe_json.find("\"sample_rate\"") != std::string::npos);
+    REQUIRE_FALSE(text(scope).empty());
+    std::filesystem::remove_all(dir);
+    reset_contract_recording();
+}
+#endif
 
 TEST_CASE("a standalone contract editor that will not build or attach fails the run",
           "[standalone][editor-host][standalone-contract]") {

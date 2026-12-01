@@ -747,6 +747,25 @@ if(PULP_ENABLE_INSPECTOR)
             TIMEOUT 300)
     endif()
 
+    # Runs in every inspector build that exports the archive. With GPU off it is
+    # the coverage of the selective header install that build takes.
+    if(TARGET pulp-inspect-installed-host-runtime AND NOT IOS AND NOT PULP_IOS AND NOT ANDROID)
+        add_test(NAME cmake-installed-host-runtime-consumer
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+                "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                "-DPULP_PARENT_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+                "-DPULP_PARENT_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+                "-DPULP_PARENT_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+                "-DPULP_PARENT_SANITIZER=${PULP_SANITIZER}"
+                "-DPULP_PARENT_INSTRUMENTATION_CXX_FLAGS=${_sdk_consumer_instrumentation_compile_flags}"
+                "-DPULP_PARENT_INSTRUMENTATION_LINKER_FLAGS=${_sdk_consumer_instrumentation_link_flags}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_installed_host_runtime_consumer.cmake)
+        set_tests_properties(cmake-installed-host-runtime-consumer PROPERTIES
+            LABELS "cmake;sdk;inspect;control;headless"
+            COST 30)
+    endif()
+
     add_test(NAME cmake-control-host-catalog-transaction
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}

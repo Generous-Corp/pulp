@@ -7463,3 +7463,53 @@ TEST_CASE("VST3 instrument input buses follow the declared optional flag",
         REQUIRE(processor.terminate() == Steinberg::kResultOk);
     }
 }
+
+namespace {
+struct Vst3FirstCallbackSeen {
+    bool had_context = false;
+    pulp::format::RuntimeContext context;
+};
+Vst3FirstCallbackSeen g_vst3_seen;
+
+class Vst3RuntimeContextProbe final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "Vst3RuntimeContextProbe";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = "com.pulp.test.vst3-runtime-context";
+        d.input_buses = {{"In", 2}};
+        d.output_buses = {{"Out", 2}};
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {
+        g_vst3_seen.had_context = has_runtime_context();
+        g_vst3_seen.context = runtime_context();
+    }
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+};
+
+std::unique_ptr<pulp::format::Processor> make_vst3_runtime_context_probe() {
+    return std::make_unique<Vst3RuntimeContextProbe>();
+}
+} // namespace
+
+TEST_CASE("VST3 adapter publishes the runtime context before the first callback",
+          "[vst3][runtime-context]") {
+    g_vst3_seen = {};
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(make_vst3_runtime_context_probe);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+
+    REQUIRE(g_vst3_seen.had_context);
+    CHECK(g_vst3_seen.context.format == pulp::format::WrapperFormat::vst3);
+    CHECK(g_vst3_seen.context.embedding == pulp::format::Embedding::plugin);
+    // IHostApplication::getName, verbatim. The name is no DAW, so the host
+    // type comes from the process classification.
+    CHECK(g_vst3_seen.context.host_reported_name == "PulpTest");
+    CHECK(g_vst3_seen.context.host.type == pulp::format::detect_host_info().type);
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}

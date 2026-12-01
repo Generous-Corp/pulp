@@ -382,6 +382,43 @@ if(TARGET pulp::inspect)
             VERBATIM)
     endif()
 
+    # The same installed host composed without Motion links the view-free
+    # archive alone and is signed with library validation, as a broker-launched
+    # host is: a Motion, view or Vellum reference fails its link or its launch.
+    add_executable(pulp-control-installed-host-motionless-fixture
+        fixtures/control_installed_host_motionless_fixture.cpp)
+    target_link_libraries(pulp-control-installed-host-motionless-fixture PRIVATE
+        pulp::inspect-installed-host-runtime)
+    target_include_directories(pulp-control-installed-host-motionless-fixture PRIVATE
+        ${CMAKE_SOURCE_DIR}/test)
+    target_compile_definitions(pulp-test-control-trusted-host-e2e PRIVATE
+        PULP_CONTROL_INSTALLED_HOST_MOTIONLESS_FIXTURE="$<TARGET_FILE:pulp-control-installed-host-motionless-fixture>")
+    add_dependencies(pulp-test-control-trusted-host-e2e
+        pulp-control-installed-host-motionless-fixture)
+    if(APPLE)
+        target_link_options(pulp-control-installed-host-motionless-fixture PRIVATE
+            LINKER:-dead_strip LINKER:-dead_strip_dylibs)
+        add_custom_command(TARGET pulp-control-installed-host-motionless-fixture POST_BUILD
+            COMMAND "${_pulp_trusted_host_e2e_codesign}" --force --sign - --options library
+                    "$<TARGET_FILE:pulp-control-installed-host-motionless-fixture>"
+            COMMENT "Ad-hoc signing Motion-less installed host E2E fixture"
+            VERBATIM)
+    endif()
+    # No Motion or view symbol reaches the Motion-less host; the
+    # Motion-composing fixture is the positive control. A sanitizer build loads its compiler runtime from outside the system
+    # prefixes, so the load-command check would fail on instrumentation rather
+    # than on the host's own closure; the e2e launch skips there for the same
+    # reason.
+    if(APPLE AND NOT PULP_SANITIZER)
+        add_test(NAME control-installed-host-motionless-links-no-motion
+            COMMAND ${CMAKE_COMMAND}
+                "-DMOTIONLESS=$<TARGET_FILE:pulp-control-installed-host-motionless-fixture>"
+                "-DCONTROL=$<TARGET_FILE:pulp-control-installed-host-e2e-fixture>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_installed_host_motionless.cmake")
+        set_tests_properties(control-installed-host-motionless-links-no-motion PROPERTIES
+            LABELS "inspect;control;host" TIMEOUT 60)
+    endif()
+
     add_executable(pulp-test-control-installed-host-lifecycle
         test_control_installed_host_lifecycle.cpp)
     target_link_libraries(pulp-test-control-installed-host-lifecycle PRIVATE
@@ -609,7 +646,7 @@ pulp_add_test_suite(pulp-test-control-inspector-client GROUP pulp-test-group-con
     LABELS "inspect;control;client;trace")
 
 pulp_add_test_suite(pulp-test-control-agent-toolkit
-    LIBRARIES pulp::inspect-agent-toolkit pulp::inspect-control
+    LIBRARIES pulp::inspect-agent-toolkit pulp::inspect-control pulp::host
     LABELS "inspect;control;vendor;toolkit")
 pulp_test_data(pulp-test-control-agent-toolkit
     PATHS tools/cmake/control_agent_toolkit_operations.json.in)

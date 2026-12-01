@@ -660,7 +660,7 @@ bool standalone_text_input_has_focus() {
 bool run_standalone_contract_editor(Processor& processor, state::StateStore& store,
                                     EditorFactory& factory,
                                     const StandaloneContractEditorOptions& options) {
-    if (options.headless && options.screenshot_path.empty()) {
+    if (options.headless && options.screenshot_path.empty() && !options.on_headless_dump) {
         runtime::log_error("Standalone: a headless contract editor needs a screenshot path");
         return false;
     }
@@ -824,6 +824,10 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
                 frame + (options.screenshot_frame_delay > 0 ? options.screenshot_frame_delay : 1);
         if (frame < capture_frame)
             continue;
+        if (options.on_headless_dump)
+            options.on_headless_dump();
+        if (options.screenshot_path.empty())
+            break;
         std::vector<std::uint8_t> png;
         auto* editor = session->editor();
         auto* automation = editor != nullptr ? editor->automation() : nullptr;
