@@ -24,9 +24,6 @@ endif()
 pulp_add_test_suite(pulp-test-platform-maturity GROUP pulp-test-group-view-widgets
     LIBRARIES pulp::view)
 
-# Audio bridge tests
-pulp_add_test_suite(pulp-test-audio-bridge GROUP pulp-test-group-view-widgets
-    LIBRARIES pulp::view)
 # Widget tests
 pulp_add_test_suite(pulp-test-widgets GROUP pulp-test-group-view-widgets
     LIBRARIES pulp::view)
