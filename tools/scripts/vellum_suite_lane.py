@@ -278,7 +278,9 @@ def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_s
         # resolved beside itself ("sibling.hpp", "../../tools/...") is found
         # through the original's directory instead.
         incs = [d for d in suite["include_dirs"] if "$<" not in d]
-        for original in sorted({Path(src).parent for src in suite["sources"] if "$<" not in src}):
+        dirs = {Path(src).parent for src in suite["sources"] if "$<" not in src}
+        dirs |= {Path(d) for d in suite["include_dirs"] if "$<" not in d}
+        for original in sorted(dirs):
             # The respelt copies of headers beside the original come first.
             try:
                 shadow = overlay / original.relative_to(test_root)
