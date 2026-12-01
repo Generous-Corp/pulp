@@ -10,7 +10,8 @@
     "test/CMakeLists.txt",
     "test/cmake/sample_region_sequencer_tests.cmake",
     "test/test_sample_region_sequencer.cpp",
-    "docs/status/sequencer-exposure/rows/sample-region-sequencer-interoperability.json"
+    "docs/status/sequencer-exposure/rows/sample-region-sequencer-interoperability.json",
+    "core/host/include/pulp/host/plugin_slot.hpp"
   ],
   "evidence": [
     {
@@ -18,7 +19,8 @@
       "needles": [
         "#include <pulp/format/processor_node_adapter.hpp>",
         "processor_node_parameters",
-        "validate_timeline_automation_routes"
+        "validate_timeline_automation_routes",
+        "host_param_info_from"
       ]
     },
     {
@@ -53,12 +55,20 @@
         "query_custom_node_diagnostics",
         "diagnostic_graph_identity_"
       ]
+    },
+    {
+      "path": "core/host/include/pulp/host/plugin_slot.hpp",
+      "needles": [
+        "host_param_info_from",
+        "read_only",
+        "automatable"
+      ]
     }
   ],
   "surfaces": {
     "installed_sdk": {
       "disposition": "not_applicable",
-      "rationale": "This pending host interoperability slice also carries the graph-owned diagnostics query used to inspect the actual GPU audio node instance during lifecycle-safe, non-realtime observation. It adds no installed SDK target or exported catalog entry; the diagnostic report remains a host inspection seam."
+      "rationale": "This pending host interoperability slice also carries the graph-owned diagnostics query used to inspect the actual GPU audio node instance during lifecycle-safe, non-realtime observation. It adds no installed SDK target or exported catalog entry; the diagnostic report remains a host inspection seam. The shared host metadata projection now preserves read-only and automation permissions for both processor graph and timeline admission."
     },
     "offline_timeline_cli": {
       "disposition": "not_applicable",

@@ -531,7 +531,33 @@ class TrustAndIsolationTest(unittest.TestCase):
                     "a2t_receipt_attestation_required == 'true'")):
                 continue
             reachable.add(step["name"])
-        self.assertEqual(reachable, {"Upload ctest logs and JUnit report"})
+        self.assertEqual(reachable, DIAGNOSTIC_UPLOADS)
+
+    def test_expected_derived_file_uploads_match_the_config_and_ctest_dirs(self) -> None:
+        """Each expected-file upload is macOS-only and failure-only, uploads the
+        directory its drift ctest emits to, and carries the artifact name
+        `shipyard apply-derived` reads from .shipyard/config.toml."""
+        import tomllib
+        config = tomllib.loads((ROOT / ".shipyard/config.toml").read_text(encoding="utf-8"))
+        names = {a["name"] for a in config["derived_files"]["artifacts"]}
+        self.assertEqual(names, {"script-inputs-expected", "changed-surface-families-expected"})
+        cmake = {"script-inputs-expected": ("test/cmake/pr_fast_tests.cmake", "PULP_SCRIPT_INPUTS_EMIT_DIR"),
+                 "changed-surface-families-expected": ("test/cmake/quality_tests.cmake",
+                                                       "PULP_FAMILIES_EMIT_DIR")}
+        uploads = {step["with"]["name"]: step for step in self.workflow["jobs"]["build"]["steps"]
+                   if str(step.get("uses", "")).startswith("actions/upload-artifact")
+                   and step.get("with", {}).get("name") in names}
+        self.assertEqual(set(uploads), names)
+        for name, step in uploads.items():
+            with self.subTest(artifact=name):
+                self.assertEqual(self._condition(step), "failure() && matrix.key == 'macos'")
+                self.assertIs(step.get("continue-on-error"), True)
+                self.assertEqual(step["with"]["path"], "${{ runner.temp }}/" + name)
+                # A rerun attempt keeps the run id; its upload must replace the earlier one.
+                self.assertIs(step["with"].get("overwrite"), True)
+                source, var = cmake[name]
+                text = " ".join((ROOT / source).read_text(encoding="utf-8").split())
+                self.assertIn(f'"{var}=$ENV{{RUNNER_TEMP}}/{name}"', text)
 
     def test_the_protected_receipt_is_pull_request_only(self) -> None:
         build = steps("build")
@@ -932,6 +958,8 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("build", "Publish A2T structural verification"): ((), "classify sets attestation_required only on pull_request: dead on this path"),
     ("build", "Surface ctest failures (non-Windows)"): ((), "writes the job summary"),
     ("build", "Upload ctest logs and JUnit report"): ((), "diagnostic upload (7 days); no run consumes it"),
+    ("build", "Upload expected script-inputs fragments (macos)"): ((), "failure-only diagnostic upload (7 days) of the expected script-inputs fragments, macos leg; `shipyard apply-derived` reads it and only the base branch's [derived_files] paths can be committed from it"),
+    ("build", "Upload expected changed-surface families file (macos)"): ((), "failure-only diagnostic upload (7 days) of the expected changed-surface families file, macos leg; `shipyard apply-derived` reads it and only the base branch's [derived_files] paths can be committed from it"),
     ("build", "Record per-test results for reuse replay (macOS)"): ((), "writes a local record; its upload is skipped on this path"),
     ("build", "Publish exact protected-validation receipt"): ((), "publishes only the pull_request-only issuer's output: dead on this path"),
     ("build", "Restore FetchContent sources (GitHub-hosted)"): ((), "restore-only cache"),
@@ -950,7 +978,8 @@ PR_DISPATCH_ALLOWLIST: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("cheap-first", "Wait for the cheap required checks at this head"): (("pr_number",), "passes a pr_number dispatch to the gate as its dispatch PR so it reads that PR's head; read-only, withholds the native build only on an explicit block verdict"),
     ("macos-cheap-first-blocked", "Refuse a head whose cheap required check is red"): ((), "prints an annotation and fails; reads only the cheap-first verdict and reason"),
 }
-DIAGNOSTIC_UPLOADS = {"Upload ctest logs and JUnit report"}
+DIAGNOSTIC_UPLOADS = {"Upload ctest logs and JUnit report", "Upload expected script-inputs fragments (macos)",
+                       "Upload expected changed-surface families file (macos)"}
 DEAD_UPLOADS = {"Upload exact GPU-audio SDK (macOS ARM64, retry)", "Publish A2T structural verification",
                 "Publish exact protected-validation receipt"}
 

@@ -1,0 +1,11 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/output_guard.hpp",
+  "fingerprint": "sha256:332a074dbee3c149395a2e2303c02865d97a3108d3dfbbda4b89c009585fc940",
+  "include": "pulp/audio/output_guard.hpp",
+  "disposition": "capability_entrypoint",
+  "capability_keys": [
+    "audio.output-guard"
+  ],
+  "rationale": "Public binding for a curated consumer capability."
+}

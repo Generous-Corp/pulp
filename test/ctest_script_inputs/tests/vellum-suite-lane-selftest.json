@@ -1,0 +1,13 @@
+{
+ "name": "vellum-suite-lane-selftest",
+ "record": {
+  "entry": "tools/scripts/test_vellum_suite_lane.py",
+  "inputs": [
+   "test/harness",
+   "test/vellum-suite-lane/manifest.json",
+   "tools/scripts/test_vellum_suite_lane.py",
+   "tools/scripts/vellum_suite_lane.py"
+  ],
+  "kind": "python"
+ }
+}

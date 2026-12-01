@@ -112,9 +112,15 @@ int delegate_to_python_script(const fs::path& relative_script,
     return run(cmd);
 }
 
-int delegate_to_build_binary(const fs::path& relative_binary,
-                             const std::vector<std::string>& args,
-                             const std::string& prepend_flag) {
+namespace {
+
+struct BuildBinaryLookup {
+    fs::path binary;
+    std::vector<fs::path> candidates;
+    fs::path project_root;
+};
+
+BuildBinaryLookup lookup_build_binary(const fs::path& relative_binary) {
     // pulp #-friction-1+#-friction-2 - delegate lookup must NOT require
     // cwd to be inside a Pulp project. Sibling binaries (pulp-import-design,
     // pulp-design-debug) live next to the CLI binary itself, so we can
@@ -208,7 +214,21 @@ int delegate_to_build_binary(const fs::path& relative_binary,
             break;
         }
     }
+    return {std::move(binary), std::move(candidates), std::move(root)};
+}
 
+} // namespace
+
+fs::path find_build_binary(const fs::path& relative_binary) {
+    return lookup_build_binary(relative_binary).binary;
+}
+
+int delegate_to_build_binary(const fs::path& relative_binary, const std::vector<std::string>& args,
+                             const std::string& prepend_flag) {
+    auto lookup = lookup_build_binary(relative_binary);
+    const auto& binary = lookup.binary;
+    const auto& candidates = lookup.candidates;
+    const auto& root = lookup.project_root;
     if (binary.empty()) {
         const auto leaf = fs::path(relative_binary).filename().string();
         std::cerr << "Error: " << leaf << " helper not found.\n";
@@ -234,6 +254,97 @@ int delegate_to_build_binary(const fs::path& relative_binary,
     std::string cmd = shell_quote(binary);
     if (!prepend_flag.empty()) cmd += " " + prepend_flag;
     for (auto& arg : args) cmd += " " + shell_quote(arg);
+    return run(cmd);
+#endif
+}
+
+#ifndef PULP_VELLUM_PINNED_VERSION
+#error "PULP_VELLUM_PINNED_VERSION must name pulp.lock's pinned Vellum version"
+#endif
+
+const char* pinned_vellum_version() {
+    return PULP_VELLUM_PINNED_VERSION;
+}
+
+fs::path bundled_vellum_sdk_root(const fs::path& executable) {
+    std::error_code ec;
+    const auto exe = fs::canonical(executable, ec);
+    if (ec || exe.empty())
+        return {};
+    const auto expected =
+        exe.parent_path().parent_path() / "share" / "pulp" / "vellum-sdk" / pinned_vellum_version();
+    // The pinned directory must be itself, not a symlink to somewhere else.
+    const auto root = fs::canonical(expected, ec);
+    if (ec || root != expected || !fs::is_directory(root, ec))
+        return {};
+    const auto script = fs::canonical(root / "vellum_cli.py", ec);
+    if (ec || script.parent_path() != root || !fs::is_regular_file(script, ec))
+        return {};
+    return root;
+}
+
+VellumCli find_vellum_cli() {
+    if (const char* env = std::getenv("PULP_VELLUM_CLI"); env && *env) {
+        fs::path explicit_path(env);
+        std::error_code ec;
+        return {fs::is_regular_file(explicit_path, ec) ? explicit_path : fs::path{}, {}};
+    }
+    if (auto on_path = find_executable_in_path("vellum"); !on_path.empty()) {
+        return {fs::path(on_path), {}};
+    }
+    if (auto root = bundled_vellum_sdk_root(current_executable_path()); !root.empty()) {
+        return {root / "vellum_cli.py", root};
+    }
+    return {};
+}
+
+int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
+                      const std::vector<std::string>& args) {
+    const auto vellum = find_vellum_cli();
+    const std::string version = pinned_vellum_version();
+    if (vellum.program.empty()) {
+        std::cerr << "pulp " << pulp_command << ": this command is provided by the Vellum CLI, "
+                  << "which was not found.\n"
+                  << "  This Pulp uses Vellum " << version << ". Install it with:\n"
+                  << "    bootstrap_dir=\"$(mktemp -d)\"\n"
+                  << "    gh release download v" << version
+                  << " --repo Generous-Corp/vellum --pattern install.sh --dir \"$bootstrap_dir\"\n"
+                  << "    sh \"$bootstrap_dir/install.sh\" --version " << version << "\n"
+                  << "  then put ~/.local/bin on PATH (or set PULP_VELLUM_CLI) and run: vellum "
+                  << vellum_command << " ...\n";
+        return 2;
+    }
+    std::vector<std::string> forwarded{vellum_command};
+    forwarded.insert(forwarded.end(), args.begin(), args.end());
+    fs::path program = vellum.program;
+    if (!vellum.sdk_root.empty()) {
+        // The bundled Vellum, run the way Vellum's own `vellum` launcher runs it.
+#ifdef _WIN32
+        const auto python = find_executable_in_path("python");
+#else
+        const auto python = find_executable_in_path("python3");
+#endif
+        if (python.empty()) {
+            std::cerr << "pulp " << pulp_command << ": the Vellum CLI this SDK carries ("
+                      << vellum.sdk_root.string() << ") needs python3 on PATH.\n";
+            return 2;
+        }
+#ifdef _WIN32
+        _putenv_s("VELLUM_SDK_ROOT", vellum.sdk_root.string().c_str());
+        _putenv_s("PYTHONDONTWRITEBYTECODE", "1");
+#else
+        setenv("VELLUM_SDK_ROOT", vellum.sdk_root.c_str(), 1);
+        setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
+#endif
+        forwarded.insert(forwarded.begin(), vellum.program.string());
+        program = python;
+    }
+#ifdef _WIN32
+    return run_delegate_inheriting_stdio(program, forwarded);
+#else
+    std::string cmd = shell_quote(program);
+    for (const auto& arg : forwarded)
+        cmd += " " + shell_quote(arg);
     return run(cmd);
 #endif
 }

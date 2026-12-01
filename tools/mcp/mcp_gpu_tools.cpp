@@ -37,11 +37,13 @@ std::string tool_result(int exit_code, const std::string& evidence_json, bool is
 }
 
 std::string local_error(int, const std::string& code, const std::string& message,
-                        const std::string& raw_output = {}) {
+                        const std::string& raw_output = {}, const std::string& stderr_output = {}) {
     auto evidence = "{\"ok\":false,\"error\":{\"code\":" + json_string(code) +
                     ",\"message\":" + json_string(message);
     if (!raw_output.empty())
         evidence += ",\"raw_output\":" + json_string(raw_output);
+    if (!stderr_output.empty())
+        evidence += ",\"stderr\":" + json_string(stderr_output);
     evidence += "}}";
     return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(evidence) +
            "}],\"isError\":true}";
@@ -195,8 +197,9 @@ std::string handle_gpu_doctor(const std::string& params_json) {
     const auto evidence = pulp::tooling::gpu_health::from_json(run.output, &parse_error);
     if (!evidence.has_value())
         return local_error(run.status, "malformed-cli-output",
-                           "pulp-cpp doctor gpu returned invalid versioned evidence: " + parse_error,
-                           run.output);
+                           "pulp-cpp doctor gpu returned invalid versioned evidence: " +
+                               parse_error,
+                           run.output, process.stderr_output);
     if (evidence->schema != pulp::tooling::gpu_health::kSchema ||
         evidence->version != pulp::tooling::gpu_health::kVersion)
         return local_error(
@@ -308,7 +311,7 @@ std::string handle_gpu_probe(const std::string& params_json) {
     if (!evidence)
         return local_error(run.status, "malformed-cli-output",
                            "pulp-cpp gpu probe returned invalid v1 evidence: " + parse_error,
-                           run.output);
+                           run.output, process.stderr_output);
     const auto* recipe_contract = pulp::tooling::gpu_probe::find_recipe(recipe);
     const auto expected_mutation =
         negative_control ? std::optional<std::string>{recipe_contract->negative_mutation}

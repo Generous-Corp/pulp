@@ -25,6 +25,9 @@ LOCK_FILE = Path(sys.argv[1]) if len(sys.argv) > 1 else pulp_lock.LOCK
 LOCK_READER = REPO / "tools/cmake/PulpVellumLock.cmake"
 GPU_RUNTIME_MODULE = REPO / "tools/cmake/PulpGpuRuntime.cmake"
 GPU_RUNTIME_RECORD = REPO / "tools/cmake/PulpGpuRuntimeRecord.cmake"
+MANIFEST = REPO / "tools/deps/manifest.json"
+DEPENDENCIES = REPO / "DEPENDENCIES.md"
+NOTICE = REPO / "NOTICE.md"
 
 
 class PulpLockTests(unittest.TestCase):
@@ -223,23 +226,29 @@ class GpuRuntimePrefixTests(unittest.TestCase):
 
 
 class RepositoryLockTests(unittest.TestCase):
-    def test_repository_lock_tracks_published_vellum_release(self) -> None:
+    def test_repository_lock_is_consistent_with_its_tag(self) -> None:
+        # Every field is derived from the lock itself, so a pin bump needs no
+        # edit here; the digests are proved by the updater and the strict audit.
         vellum = pulp_lock.load(LOCK_FILE)["vellum"]
-        self.assertEqual(vellum["tag"], "v0.2.2")
-        self.assertEqual(vellum["sha"], "2a01d9d61855c8682db44b96ec27ca3d2566ed81")
+        version = vellum["tag"].removeprefix("v")
         self.assertEqual(
             vellum["sdk_url"],
             "https://github.com/Generous-Corp/vellum/releases/download/"
-            "v0.2.2/vellum-sdk-0.2.2-darwin-arm64.tar.gz",
+            f"{vellum['tag']}/vellum-sdk-{version}-darwin-arm64.tar.gz",
         )
-        self.assertEqual(
-            vellum["sdk_digest"],
-            "d87655d847987a6aa50992b2e90c91cceb9ec15e84ca01d8ef69265275d048f2",
-        )
-        self.assertEqual(
-            vellum["gpu_runtime_digest"],
-            "c368786555cdfd28c44af6dc336b107d475de8bf493f25230ca297733f2a7c59",
-        )
+
+    def test_repository_mirrors_agree_with_the_lock(self) -> None:
+        lock = pulp_lock.load(LOCK_FILE)
+        vellum = lock["vellum"]
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))["dependencies"]
+        by_name = {dep["name"]: dep for dep in manifest}
+        version = vellum["tag"].removeprefix("v")
+        self.assertEqual(by_name["vellum-sdk"]["version"], version)
+        self.assertEqual(by_name["vellum-gpu-runtime"]["version"], f"{version} ({vellum['sha'][:8]})")
+        self.assertEqual(by_name["vellum-gpu-runtime"]["upstream"]["commit"], vellum["sha"])
+        self.assertEqual(by_name["Skia"]["vellum_renderer_drift_check"]["commit"], vellum["sha"])
+        self.assertIn(f"| vellum-sdk | {version} |", DEPENDENCIES.read_text(encoding="utf-8"))
+        self.assertIn(vellum["sha"], NOTICE.read_text(encoding="utf-8"))
 
     def test_repository_lock_validates(self) -> None:
         # The lock the build actually reads, not a temporary copy.

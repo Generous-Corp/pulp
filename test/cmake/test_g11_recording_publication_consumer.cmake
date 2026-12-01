@@ -14,7 +14,7 @@ if(NOT DEFINED PULP_EXAMPLE_NAME)
     set(PULP_EXAMPLE_NAME g11-recording-publication)
 endif()
 if(NOT DEFINED PULP_EXPECTED_TESTS)
-    set(PULP_EXPECTED_TESTS 5)
+    set(PULP_EXPECTED_TESTS 6)
 endif()
 
 set(_config Release)

@@ -339,7 +339,7 @@ including the Intel `darwin-x64` CLI+SDK pair, which is now a REQUIRED leg
 |-------|---------|
 | `appcast.xml` | Sparkle auto-update feed; consumed by `pulp upgrade --check-only` |
 | `pulp-darwin-arm64.tar.gz` | CLI tarball (`pulp`, `pulp-cpp`, `pulp-mcp`, `pulp-import-design`, the health-only `pulp-control-broker`, browser-capture runtime, the sibling `jsx-runtime/materialized_binding_contract.mjs` contract, and GPU runtime library) |
-| `pulp-darwin-arm64.tar.gz` (SDK) | The darwin-arm64 SDK also stages the lock-pinned Vellum SDK (SHA-256 verified against `pulp.lock`) under `share/pulp/vellum-sdk/<version>/sdk` and builds the optional `pulp-vellum`, `pulp-vellum-audio` and `pulp-vellum-scripted` bridge archives; `check_vellum_sdk_staging.py` fails the release if the installed SDK lacks them. The asset grows from about 253 MB to about 334 MB. |
+| `pulp-darwin-arm64.tar.gz` (SDK) | The darwin-arm64 SDK also stages the lock-pinned Vellum SDK (SHA-256 verified against `pulp.lock`) under `share/pulp/vellum-sdk/<version>/sdk` and builds the optional `pulp-vellum`, `pulp-vellum-audio` and `pulp-vellum-scripted` bridge archives; `check_vellum_sdk_staging.py` fails the release if the installed SDK lacks them. The asset grows from about 253 MB to about 334 MB. An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) carries its Vellum from `cmake --install` itself; there `bundle_vellum_sdk.py` only adds `share/pulp/integrations` and the merged `NOTICE.md`, and `check_vellum_sdk_staging.py --lock pulp.lock` refuses the release unless `pulp-vellum-provenance.json` records `pulp.lock`'s pinned release, verified file by file at install; with `--archive` it also re-derives the bundled tree from the pinned archive and compares paths, contents, symlink targets and file modes. That tree is the whole archive, the Vellum CLI included, the same layout the default darwin-arm64 SDK stages. |
 | `pulp-darwin-x64.tar.gz` | Intel (x86_64) CLI tarball — cross-compiled on Apple Silicon |
 | `pulp-linux-arm64.tar.gz` | " |
 | `pulp-linux-x64.tar.gz` | " |
@@ -624,6 +624,11 @@ Update this doc whenever you change any of these files:
 These files form the release pipeline. The `ci` skill (`.agents/skills/ci/SKILL.md`)
 maps `.github/workflows/**` so the existing skill-sync check already requires `ci`
 to be updated on workflow changes — when you do that, update this doc too.
+
+SDK archives are created by `tools/scripts/archive_sdk.py` with every member and
+the gzip header set to the commit timestamp from `SOURCE_DATE_EPOCH`. The release
+job runs `tools/scripts/check_archive_mtimes.py` against that same bound, so a
+future-dated member fails packaging before publication.
 
 ## Related docs
 

@@ -2563,6 +2563,32 @@ TEST_CASE_METHOD(ShipShelloutFixture,
 }
 
 TEST_CASE_METHOD(ShipShelloutFixture,
+                 "pulp ship sign refuses a plug-in built with the editor-automation seam",
+                 "[cli][shellout][ship][sign][editor-automation]") {
+    if (!binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    auto root = make_fake_project("sign-path-editor-automation", true);
+    auto bundle = root.parent_path() / (root.filename().string() + "-outside.clap");
+    const auto module = bundle / "Contents" / "MacOS" / "Probe";
+    fs::create_directories(module.parent_path());
+    std::ofstream(module, std::ios::binary)
+        << "\xcf\xfa\xed\xfe" << '\0' << "pulp.editor-automation/1" << '\0';
+
+    auto r = run_pulp_in(root, {"ship", "sign", "--identity", "Developer ID Application: Fake",
+                                "--path", bundle.string()});
+    REQUIRE_FALSE(r.timed_out);
+    REQUIRE(r.exit_code == 1);
+    const auto combined = r.stdout_output + r.stderr_output;
+    INFO(combined);
+    REQUIRE(contains(combined, "PULP_EDITOR_AUTOMATION_EXTENSION=ON"));
+    REQUIRE(contains(combined, "Probe"));
+    REQUIRE_FALSE(contains(combined, "Signing " + bundle.filename().string()));
+    fs::remove_all(bundle);
+    fs::remove_all(root);
+}
+
+TEST_CASE_METHOD(ShipShelloutFixture,
                  "pulp ship sign rejects a scanned bundle carrying the dev-shared runtime",
                  "[cli][shellout][ship][sign][dev-shared]") {
     if (!binary_exists()) {

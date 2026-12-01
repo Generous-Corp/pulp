@@ -5,6 +5,7 @@
 #include <pulp/midi/mpe_buffer.hpp>
 #include <pulp/midi/ump_buffer.hpp>
 #include <pulp/format/editor_host_kind.hpp>
+#include <pulp/format/runtime_context.hpp>
 #include <pulp/format/process_block.hpp>
 #include <pulp/runtime/node_abi.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
@@ -16,6 +17,7 @@
 #include <pulp/format/process_context.hpp>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -46,11 +48,52 @@ namespace pulp::state {
 class MidiLearnEngine;
 }
 
+/// 1 (the default) while Processor still declares the editor hooks that name
+/// Pulp's view layer (`create_view()`, `on_view_*`, `settings_sections()`,
+/// `active_scripted_ui()`). An SDK whose UI comes from Vellum defines it 0 on
+/// pulp-format-core, PUBLIC, so every consumer agrees: those virtuals keep
+/// their slots, in the same order, under reserved names, with parameter types
+/// that format-core owns and never defines. Processor's vtable layout is then
+/// identical in both modes, so a binary built against one header never calls
+/// the wrong slot of a Processor built against the other; it reaches a
+/// reserved body that returns null or does nothing. The reserved names leave
+/// `create_view` free for an integration's own editor hook. Hot reload also
+/// refuses a logic library built in the other mode (build_fingerprint.hpp).
+#include <pulp/format/legacy_view.hpp>
+
+#if PULP_FORMAT_LEGACY_VIEW
+#define PULP_FORMAT_LEGACY_VIEW_NAME(name) name
 namespace pulp::view {
 class ScriptedUiSession;
 class View;
 using dataplane::ValueChannelSet;
 }
+#else
+#define PULP_FORMAT_LEGACY_VIEW_NAME(name) reserved_legacy_view_##name##_
+// Opaque stand-ins for the reserved slots. Nothing completes them except
+// format.cpp's anchor, so nothing outside format-core can make one. Inside
+// pulp::format, `view::View` finds these before any pulp::view.
+namespace pulp::format::view {
+class ScriptedUiSession;
+class View;
+using ::pulp::dataplane::ValueChannelSet;
+} // namespace pulp::format::view
+
+// A pulp-format-core built with Pulp's view layer has the view hooks under
+// their plain names, so code compiled with the macro 0 cannot link against it.
+// format.cpp built with the macro 0 defines this symbol, and every translation
+// unit that includes this header with the macro 0 refers to it, so linking such
+// code against the wrong pulp-format-core fails on this name, which says why,
+// rather than on a reserved slot.
+extern "C" const char pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0;
+#if defined(__has_attribute)
+#if __has_attribute(used)
+[[gnu::used]]
+#endif
+#endif
+static const char* const pulp_format_legacy_view_link_check =
+    &pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0;
+#endif
 
 namespace pulp::format {
 
@@ -87,12 +130,185 @@ editor_resize_handlers() {
     return table;
 }
 
-/// Processors a Pulp standalone app owns, keyed by `this` so `Processor`'s
-/// layout is unchanged. Absent means the processor is hosted as a plug-in.
-/// Guarded by editor_resize_mutex().
-inline std::unordered_map<const void*, bool>& standalone_processors() {
-    static std::unordered_map<const void*, bool> table;
-    return table;
+/// The runtime context each adapter publishes, keyed by processor address for
+/// the same layout reason as the handlers above.
+///
+/// Readers never lock or allocate, so `Processor::runtime_context()` is safe on
+/// the audio thread: a slot's context pointer is stored before its owner is
+/// published with release, a published context is never modified, and a slot
+/// is cleared only when its processor is destroyed (or a new one is
+/// constructed at the same address), which no reader of that processor can
+/// observe.
+///
+/// The first kRuntimeContextSlots contexts live in a hashed table. Deletion
+/// leaves holes, so lookups scan the longest displacement any insert has used
+/// rather than stopping at an empty slot. Beyond that, contexts go to
+/// append-only overflow segments linked through atomic pointers: a segment is
+/// published with release after its first slot is filled and is never freed,
+/// so a reader walks the chain without locking. A lookup that reaches the
+/// overflow costs one pass over every overflow slot, which only processes
+/// holding more than kRuntimeContextSlots live processors in one image pay;
+/// the segments they grew stay allocated until the process exits.
+///
+/// Writers are rare (one publish and one release per processor) and serialize
+/// on runtime_context_write_mutex(). Neither allocation nor deletion happens
+/// under that mutex.
+///
+/// These are inline variables, so two images that share them (a platform that
+/// coalesces weak symbols across images) share one table. Both sizes are
+/// therefore part of the table's layout: never change them.
+struct RuntimeContextSlot {
+    std::atomic<const void*> owner{nullptr};
+    std::atomic<const RuntimeContext*> context{nullptr};
+};
+inline constexpr std::size_t kRuntimeContextSlots = 2048;
+inline constexpr std::size_t kRuntimeContextSegmentSlots = 1024;
+struct RuntimeContextSegment {
+    RuntimeContextSlot slots[kRuntimeContextSegmentSlots];
+    std::atomic<RuntimeContextSegment*> next{nullptr};
+};
+inline RuntimeContextSlot runtime_context_slots[kRuntimeContextSlots];
+inline std::atomic<std::size_t> runtime_context_max_probe{0};
+inline std::atomic<RuntimeContextSegment*> runtime_context_overflow_head{nullptr};
+
+inline std::mutex& runtime_context_write_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+/// What a processor reads when no adapter published a context.
+inline const RuntimeContext default_runtime_context{};
+
+/// Called instead of asserting when something tries to replace a published
+/// context; the first context always stays. Null (the default) asserts in
+/// debug builds and ignores the write in release builds. Tests install a
+/// handler to observe the refusal without aborting.
+using RuntimeContextRewriteHandler = void (*)(const void* processor);
+inline std::atomic<RuntimeContextRewriteHandler> runtime_context_rewrite_handler{nullptr};
+
+inline std::size_t runtime_context_home(const void* owner) noexcept {
+    auto v = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(owner));
+    v ^= v >> 33;
+    v *= 0xff51afd7ed558ccdULL;
+    v ^= v >> 33;
+    return static_cast<std::size_t>(v) & (kRuntimeContextSlots - 1);
+}
+
+/// The slot holding @p owner, or null. Lock-free; any thread.
+inline RuntimeContextSlot* find_runtime_context_slot(const void* owner) noexcept {
+    const auto home = runtime_context_home(owner);
+    const auto probe = runtime_context_max_probe.load(std::memory_order_acquire);
+    for (std::size_t i = 0; i <= probe && i < kRuntimeContextSlots; ++i) {
+        auto& slot = runtime_context_slots[(home + i) & (kRuntimeContextSlots - 1)];
+        if (slot.owner.load(std::memory_order_acquire) == owner)
+            return &slot;
+    }
+    for (auto* segment = runtime_context_overflow_head.load(std::memory_order_acquire); segment;
+         segment = segment->next.load(std::memory_order_acquire)) {
+        for (auto& slot : segment->slots) {
+            if (slot.owner.load(std::memory_order_acquire) == owner)
+                return &slot;
+        }
+    }
+    return nullptr;
+}
+
+inline const RuntimeContext* find_runtime_context(const void* owner) noexcept {
+    if (auto* slot = find_runtime_context_slot(owner))
+        return slot->context.load(std::memory_order_acquire);
+    return nullptr;
+}
+
+/// How many contexts are published right now. Tests only.
+inline std::size_t runtime_context_published_count_for_test() {
+    std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
+    std::size_t count = 0;
+    for (auto& slot : runtime_context_slots)
+        count += slot.owner.load(std::memory_order_relaxed) != nullptr;
+    for (auto* segment = runtime_context_overflow_head.load(std::memory_order_acquire); segment;
+         segment = segment->next.load(std::memory_order_acquire)) {
+        for (auto& slot : segment->slots)
+            count += slot.owner.load(std::memory_order_relaxed) != nullptr;
+    }
+    return count;
+}
+
+inline void report_runtime_context_rewrite(const void* owner) {
+    if (auto handler = runtime_context_rewrite_handler.load(std::memory_order_acquire)) {
+        handler(owner);
+        return;
+    }
+    assert(false && "a processor's RuntimeContext is set once and never rewritten");
+}
+
+inline void fill_runtime_context_slot(RuntimeContextSlot& slot, const void* owner,
+                                      const RuntimeContext* context) noexcept {
+    slot.context.store(context, std::memory_order_relaxed);
+    slot.owner.store(owner, std::memory_order_release);
+}
+
+/// Publish @p context for @p owner. Returns false, keeping the first context,
+/// when @p owner already has one.
+inline bool publish_runtime_context(const void* owner, RuntimeContext context) {
+    // Allocate before taking the lock; on refusal the copy is freed after it.
+    auto published = std::make_unique<const RuntimeContext>(std::move(context));
+    std::unique_ptr<RuntimeContextSegment> spare;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
+            if (find_runtime_context_slot(owner) != nullptr)
+                break;
+
+            const auto home = runtime_context_home(owner);
+            for (std::size_t i = 0; i < kRuntimeContextSlots; ++i) {
+                auto& slot = runtime_context_slots[(home + i) & (kRuntimeContextSlots - 1)];
+                if (slot.owner.load(std::memory_order_relaxed) != nullptr)
+                    continue;
+                if (i > runtime_context_max_probe.load(std::memory_order_relaxed))
+                    runtime_context_max_probe.store(i, std::memory_order_release);
+                fill_runtime_context_slot(slot, owner, published.release());
+                return true;
+            }
+
+            std::atomic<RuntimeContextSegment*>* tail = &runtime_context_overflow_head;
+            for (auto* segment = tail->load(std::memory_order_acquire); segment;
+                 segment = tail->load(std::memory_order_acquire)) {
+                for (auto& slot : segment->slots) {
+                    if (slot.owner.load(std::memory_order_relaxed) != nullptr)
+                        continue;
+                    fill_runtime_context_slot(slot, owner, published.release());
+                    return true;
+                }
+                tail = &segment->next;
+            }
+
+            if (spare) {
+                // Fill the first slot before the segment becomes reachable.
+                fill_runtime_context_slot(spare->slots[0], owner, published.release());
+                tail->store(spare.release(), std::memory_order_release);
+                return true;
+            }
+        }
+        // Every slot is taken: grow outside the lock, then look again (another
+        // writer may have freed a slot or appended a segment meanwhile).
+        spare = std::make_unique<RuntimeContextSegment>();
+    }
+    report_runtime_context_rewrite(owner);
+    return false;
+}
+
+/// Drop @p owner's context. Called when a processor is destroyed and when a
+/// new one is constructed at a reused address. The context is freed after the
+/// lock is released.
+inline void release_runtime_context(const void* owner) noexcept {
+    std::unique_ptr<const RuntimeContext> doomed;
+    {
+        std::lock_guard<std::mutex> lock(runtime_context_write_mutex());
+        if (auto* slot = find_runtime_context_slot(owner)) {
+            slot->owner.store(nullptr, std::memory_order_release);
+            doomed.reset(slot->context.exchange(nullptr, std::memory_order_acq_rel));
+        }
+    }
 }
 
 /// Panic request/state per processor, in a side table for the same layout
@@ -189,35 +405,73 @@ public:
         // Adapters clear the handler on editor close. If abnormal teardown
         // skips that close, make address reuse safe before this new instance
         // can observe a stale handler left under the same `this` key. Keep the
-        // virtual destructor exactly defaulted: its spelling/order is part of
+        // virtual destructor's declaration exactly as it is (declared here,
+        // defined out of line in format.cpp): its spelling/order is part of
         // the frozen Processor node ABI.
         std::lock_guard<std::mutex> lock(detail::editor_resize_mutex());
         detail::editor_resize_handlers().erase(this);
-        detail::standalone_processors().erase(this);
         detail::panic_states().erase(this);
         detail::midi_learn_engines().erase(this);
+        detail::release_runtime_context(this);
     }
     virtual ~Processor();
 
-    /// Whether this processor runs inside a plug-in host or the Pulp
-    /// standalone app. Every plug-in format adapter leaves the default,
-    /// `plugin`; only `StandaloneApp` marks its processor `standalone`. Safe
-    /// to call from `create_view()` and from any editor code on the main
-    /// thread. The same answer reaches scripted editors as `hostKind()`.
-    EditorHostKind editor_host_kind() const {
-        std::lock_guard<std::mutex> lock(detail::editor_resize_mutex());
-        return detail::standalone_processors().count(this) != 0
-                   ? EditorHostKind::standalone
-                   : EditorHostKind::plugin;
+    /// Where this processor runs: wrapper format, embedding and host. The
+    /// format adapter (or StandaloneApp, or an offline renderer) publishes it
+    /// once, before the first callback, so it is already correct in
+    /// `define_parameters()`, `prepare()`, `process()` and `create_view()`.
+    /// It never changes afterwards, so the returned reference stays valid and
+    /// its fields (strings included) may be read from any thread, the audio
+    /// thread included; the lookup itself does not lock or allocate. A
+    /// processor nothing published a context for reads a default context
+    /// (`WrapperFormat::none`, `Embedding::plugin`, unknown host).
+    const RuntimeContext& runtime_context() const noexcept {
+        if (const auto* context = detail::find_runtime_context(this))
+            return *context;
+        return detail::default_runtime_context;
     }
 
-    /// @internal Set by `StandaloneApp` when it creates its processor.
+    /// Whether an adapter has published this processor's runtime context.
+    bool has_runtime_context() const noexcept {
+        return detail::find_runtime_context(this) != nullptr;
+    }
+
+    /// @internal Called by the format adapter that owns this processor, once,
+    /// right after creating it and before any other call into it. A second
+    /// call keeps the first context, returns false, and asserts in debug
+    /// builds. Host thread only.
+    bool set_runtime_context(RuntimeContext context) {
+        return detail::publish_runtime_context(this, std::move(context));
+    }
+
+    /// Whether this processor runs inside a plug-in host or the Pulp
+    /// standalone app, derived from `runtime_context().embedding`: only
+    /// `Embedding::standalone_app` reads as `standalone`. Lock-free; safe to
+    /// call from `create_view()` and from any editor code. The same answer
+    /// reaches scripted editors as `hostKind()`.
+    EditorHostKind editor_host_kind() const noexcept {
+        return runtime_context().embedding == Embedding::standalone_app ? EditorHostKind::standalone
+                                                                        : EditorHostKind::plugin;
+    }
+
+    /// @internal Kept for callers that only know the editor host kind; new
+    /// code publishes a full context with `set_runtime_context()`. Marking a
+    /// processor `standalone` publishes a standalone-app context when none
+    /// exists. Asking for a kind that contradicts a published context is a
+    /// rewrite and is refused like one; asking for the kind it already has,
+    /// or for `plugin` before any context exists, changes nothing.
     void set_editor_host_kind(EditorHostKind kind) {
-        std::lock_guard<std::mutex> lock(detail::editor_resize_mutex());
-        if (kind == EditorHostKind::standalone)
-            detail::standalone_processors()[this] = true;
-        else
-            detail::standalone_processors().erase(this);
+        if (editor_host_kind() == kind)
+            return;
+        if (has_runtime_context()) {
+            detail::report_runtime_context_rewrite(this);
+            return;
+        }
+        RuntimeContext context;
+        context.format = WrapperFormat::standalone;
+        context.embedding = Embedding::standalone_app;
+        context.host.type = HostType::Standalone;
+        set_runtime_context(std::move(context));
     }
 
     /// Return the plugin's metadata. Called once during initialization.
@@ -647,7 +901,7 @@ public:
     /// closes. This method may be called multiple times during the lifetime
     /// of the processor (one per attached editor window).
     ///
-    virtual std::unique_ptr<view::View> create_view();
+    virtual std::unique_ptr<view::View> PULP_FORMAT_LEGACY_VIEW_NAME(create_view)();
 
     /// A custom settings tab this plugin contributes to the host's Settings UI.
     /// (The matching virtual `settings_sections()` is appended at the end of this class
@@ -658,6 +912,12 @@ public:
     /// consumer of pulp::format-core alone (the inline `settings_sections()`
     /// below destroys a vector of them) never needs the view layer. Only the
     /// constructor that adopts a view, and take_view(), live on the view side.
+    ///
+    /// Without Pulp's view layer (PULP_FORMAT_LEGACY_VIEW=0) there is no view
+    /// to adopt: the type is private there and only fills the reserved slot.
+#if !PULP_FORMAT_LEGACY_VIEW
+  private:
+#endif
     struct SettingsSection {
         using ViewDeleter = void (*)(view::View*);
 
@@ -680,19 +940,23 @@ public:
     private:
         static void no_view(view::View*) noexcept {}
     };
+#if !PULP_FORMAT_LEGACY_VIEW
+  public:
+#endif
 
     /// Called after a view has been constructed and attached. Runs on the
     /// host/UI thread. Safe to read state and register UI listeners.
-    virtual void on_view_opened(view::View& /*view*/) {}
+    virtual void PULP_FORMAT_LEGACY_VIEW_NAME(on_view_opened)(view::View& /*view*/) {}
 
     /// Called immediately before a view is destroyed. Runs on the UI thread.
     /// Use to unregister listeners; do not assume the view is still usable
     /// for drawing after this returns.
-    virtual void on_view_closed(view::View& /*view*/) {}
+    virtual void PULP_FORMAT_LEGACY_VIEW_NAME(on_view_closed)(view::View& /*view*/) {}
 
     /// Called when the host resizes the editor window. Dimensions are in
     /// logical pixels. Runs on the UI thread.
-    virtual void on_view_resized(view::View& /*view*/, uint32_t /*w*/, uint32_t /*h*/) {}
+    virtual void PULP_FORMAT_LEGACY_VIEW_NAME(on_view_resized)(view::View& /*view*/, uint32_t /*w*/,
+                                                               uint32_t /*h*/) {}
 
     /// Editor-INITIATED host-window resize (the plugin↔host direction that
     /// `on_view_resized` does not cover). The editor calls this to ask the
@@ -776,8 +1040,13 @@ public:
     /// path owns one. The default framework editor path is tracked by
     /// ViewBridge directly; processor-owned sessions use this hook so format
     /// adapters can still select scripted/GPU hosting and poll the session.
-    virtual view::ScriptedUiSession* active_scripted_ui() { return nullptr; }
-    virtual const view::ScriptedUiSession* active_scripted_ui() const { return nullptr; }
+    virtual view::ScriptedUiSession* PULP_FORMAT_LEGACY_VIEW_NAME(active_scripted_ui)() {
+        return nullptr;
+    }
+    virtual const view::ScriptedUiSession*
+    PULP_FORMAT_LEGACY_VIEW_NAME(active_scripted_ui)() const {
+        return nullptr;
+    }
 
     /// Settings tabs this plugin contributes, composed by the host alongside its own
     /// host-owned tabs (e.g. Audio/MIDI device selection in the standalone). This keeps
@@ -785,7 +1054,15 @@ public:
     /// device — while letting a plugin surface its own settings (e.g. a model picker) in
     /// one unified Settings panel. Called when the settings UI is built; may be called
     /// again if it is rebuilt. (Appended last to preserve additive-only vtable ordering.)
-    virtual std::vector<SettingsSection> settings_sections() { return {}; }
+#if !PULP_FORMAT_LEGACY_VIEW
+  private:
+#endif
+    virtual std::vector<SettingsSection> PULP_FORMAT_LEGACY_VIEW_NAME(settings_sections)() {
+        return {};
+    }
+#if !PULP_FORMAT_LEGACY_VIEW
+  public:
+#endif
 
     /// Estimate storage the next prepare() will allocate or reserve.
     ///
@@ -1147,16 +1424,18 @@ public:
     /// callback must stay bounded and must not re-enter this processor.
     ///
     /// Appended to preserve additive-only vtable ordering (node_abi_gate).
-    virtual void visit_active_scripted_ui(
+    virtual void PULP_FORMAT_LEGACY_VIEW_NAME(visit_active_scripted_ui)(
         const std::function<void(view::ScriptedUiSession*)>& visitor) {
-        if (visitor) visitor(active_scripted_ui());
+        if (visitor)
+            visitor(PULP_FORMAT_LEGACY_VIEW_NAME(active_scripted_ui)());
     }
 
     /// Const counterpart to visit_active_scripted_ui().
     /// Appended to preserve additive-only vtable ordering (node_abi_gate).
-    virtual void visit_active_scripted_ui(
+    virtual void PULP_FORMAT_LEGACY_VIEW_NAME(visit_active_scripted_ui)(
         const std::function<void(const view::ScriptedUiSession*)>& visitor) const {
-        if (visitor) visitor(active_scripted_ui());
+        if (visitor)
+            visitor(PULP_FORMAT_LEGACY_VIEW_NAME(active_scripted_ui)());
     }
 
     /// Opt in when a processor-owned scripted editor must reload its existing

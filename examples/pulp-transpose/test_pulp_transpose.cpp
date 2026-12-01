@@ -25,12 +25,12 @@ struct Harness {
         store.set_value(TransposeProcessor::kOctaves, octaves);
     }
 
-    void run() {
+    void run(pulp::format::ProcessContext context = {}) {
         out.clear();
         out.clear_sysex();
         pulp::audio::BufferView<float> no_output;
         pulp::audio::BufferView<const float> no_input;
-        processor.process(no_output, no_input, in, out, {});
+        processor.process(no_output, no_input, in, out, context);
     }
 
     std::vector<std::uint8_t> message(std::size_t index) const {
@@ -128,4 +128,82 @@ TEST_CASE("PulpTranspose declares a MIDI-effect descriptor with no audio buses",
     REQUIRE(desc.produces_midi);
     REQUIRE(desc.input_buses.empty());
     REQUIRE(desc.output_buses.empty());
+}
+
+TEST_CASE("PulpTranspose releases the held pitch after automation", "[example][transpose][midi]") {
+    Harness h;
+    h.set_shift(7.0f, 0.0f);
+    h.in.add(short_message(0x92, 60, 101));
+    h.run();
+    REQUIRE(h.out.size() == 1);
+    REQUIRE(h.message(0) == std::vector<std::uint8_t>{0x92, 67, 101});
+
+    h.in.clear();
+    h.set_shift(12.0f, 0.0f);
+    auto release = short_message(0x82, 60, 17, 23);
+    release.timestamp = 1.25;
+    h.in.add(release);
+    h.run();
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x82, 67, 17});
+    CHECK(h.out[0].sample_offset == 23);
+    CHECK(h.out[0].timestamp == 1.25);
+}
+
+TEST_CASE("PulpTranspose preserves held pitches across reprepare and a transport jump",
+          "[example][transpose][midi]") {
+    Harness h;
+    h.set_shift(7.0f, 0.0f);
+    h.in.add(short_message(0x90, 60, 101));
+    h.run();
+    REQUIRE(h.message(0) == std::vector<std::uint8_t>{0x90, 67, 101});
+
+    h.processor.prepare({});
+    h.in.clear();
+    h.set_shift(12.0f, 0.0f);
+    h.in.add(short_message(0x80, 60, 17));
+    h.run({.transport_jump = true});
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x80, 67, 17});
+}
+
+TEST_CASE("PulpTranspose releases held notes before new input on host reset",
+          "[example][transpose][midi]") {
+    Harness h;
+    h.set_shift(7.0f, 0.0f);
+    h.in.add(short_message(0x90, 60, 101));
+    h.run();
+    REQUIRE(h.message(0) == std::vector<std::uint8_t>{0x90, 67, 101});
+
+    h.in.clear();
+    h.set_shift(12.0f, 0.0f);
+    h.in.add(short_message(0x90, 60, 111, 8));
+    h.run({.reset_requested = true});
+    REQUIRE(h.out.size() == 2);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x80, 67, 0});
+    CHECK(h.out[0].sample_offset == 0);
+    CHECK(h.message(1) == std::vector<std::uint8_t>{0x90, 72, 111});
+}
+
+TEST_CASE("PulpTranspose reset release cannot silence a newly clamped note",
+          "[example][transpose][midi]") {
+    Harness h;
+    h.in.add(short_message(0x90, 120, 101));
+    h.run();
+    REQUIRE(h.message(0) == std::vector<std::uint8_t>{0x90, 120, 101});
+
+    h.in.clear();
+    h.set_shift(12.0f, 0.0f);
+    h.in.add(short_message(0x90, 119, 111, 8));
+    h.in.add(short_message(0x80, 120, 17, 10));
+    h.run({.reset_requested = true});
+    REQUIRE(h.out.size() == 2);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x80, 120, 0});
+    CHECK(h.message(1) == std::vector<std::uint8_t>{0x90, 127, 111});
+
+    h.in.clear();
+    h.in.add(short_message(0x80, 119, 23));
+    h.run();
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.message(0) == std::vector<std::uint8_t>{0x80, 127, 23});
 }

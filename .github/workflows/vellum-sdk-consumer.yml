@@ -30,7 +30,11 @@ on:
       - 'test/editor_host_slice/**'
       - 'integrations/pulp-vellum/**'
       - 'integrations/pulp-vellum-audio/**'
+      - 'integrations/pulp-vellum-scene/**'
+      - 'test/fixtures/scene3d/DracoTriangle/**'
       - 'integrations/pulp-vellum-components/**'
+      - 'integrations/pulp-vellum-renderer3d/**'
+      - 'integrations/pulp-vellum-graph/**'
       - 'integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake'
       - 'test/test_pulp_vellum_editor.cpp'
       - 'test/test_pulp_vellum_audio.cpp'
@@ -40,15 +44,63 @@ on:
       - 'integrations/CMakeLists.txt'
       - 'CMakeLists.txt'
       - 'test/test_pulp_vellum_param_bridge.cpp'
+      # The view-free DAW reload shell that pulp-test-vellum-reload-shell drives
+      # under the Vellum scripted editor.
+      - 'core/format/include/pulp/format/reload/reloadable_shell_core.hpp'
       - 'test/cmake/editor_host_slice_tests.cmake'
       - 'tools/scripts/editor_host_acceptance.py'
       - 'tools/ci/vellum_sdk_consumer.py'
+      # Yoga layout fixtures run on Vellum's layout through the SDK's app host.
+      - 'tools/harness/visual/vellum_layout.py'
+      - 'tools/harness/visual/runner.py'
+      - 'tools/harness/visual/fixtures/yoga/**'
+      - 'tools/harness/visual/goldens/yoga/**'
+      - 'tools/harness/visual/tests/test_vellum_layout.py'
+      # The GPU adapter probe built by the bridge configure.
+      - 'tools/cli/gpu_probe/src/adapter_probe.cpp'
+      - 'tools/cli/gpu_probe/include/pulp_tooling/gpu_probe/adapter_probe.hpp'
+      # The MCP UI tools that run bundles on the SDK's vellum-app-host.
+      - 'tools/mcp/mcp_ui_tools.cpp'
+      - 'test/test_mcp_ui_tools.cpp'
       # The Vellum-backed UI target names: the package config that defines
       # them, their scenario driver and the installed consumer it builds. The
       # `real` and `wrong-version` scenarios carry the pulp-vellum label.
       - 'tools/cmake/PulpConfig.cmake.in'
       - 'test/cmake/test_vellum_ui_compat_package.cmake'
       - 'tools/validation/sdk-smoke/vellum-ui-compat/**'
+      # The installed-SDK smoke: the install rules that ship the Vellum
+      # packages, its driver and its consumer.
+      - 'tools/cmake/PulpInstallRules.cmake'
+      - 'test/cmake/test_vellum_installed_sdk_smoke.cmake'
+      - 'test/cmake/test_vellum_installed_sdk_consumers.cmake'
+      - 'tools/validation/sdk-smoke/vellum-installed/**'
+      - 'tools/validation/sdk-smoke/vellum-mode-plugin/**'
+      - 'tools/validation/sdk-smoke/vellum-mode-headers/**'
+      # PULP_UI_FROM_VELLUM_IN_TREE: its module, its scenario driver, and the
+      # CMake files whose consumers the `real` scenario pins, so a change that
+      # ports or adds a consumer runs the test that judges it.
+      - 'integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake'
+      - 'test/cmake/test_vellum_ui_in_tree.cmake'
+      # The in-tree mode's full-set check compares every test registration
+      # with the default build's, so a change to how tests register reruns it.
+      - 'test/CMakeLists.txt'
+      - 'test/cmake/*_tests.cmake'
+      - 'test/web-compat/CMakeLists.txt'
+      - 'test/fixtures/**'
+      - 'tools/cmake/PulpTestSuite.cmake'
+      - 'tools/cmake/PulpCatch.cmake'
+      - 'tools/cmake/PulpTestData.cmake'
+      - 'core/**/CMakeLists.txt'
+      - 'inspect/CMakeLists.txt'
+      - 'tools/cli/cmake/PulpCliForceLoad.cmake'
+      - 'tools/cli/CMakeLists.txt'
+      - 'tools/cli/gpu_probe/CMakeLists.txt'
+      - 'tools/clap-worker/CMakeLists.txt'
+      - 'integrations/pulp-native/examples/metal-probe/CMakeLists.txt'
+      # The `pulp create` templates whose --ui vellum editors run against the
+      # SDK: their driver and the CLAP host probe it builds.
+      - 'test/cmake/test_create_templates_default.cmake'
+      - 'test/fixtures/create_templates_in_tree/**'
       - '.github/workflows/vellum-sdk-consumer.yml'
   workflow_dispatch:
     inputs:
@@ -157,17 +209,86 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -I tools/ci/vellum_sdk_consumer.py labelled-targets \
+            --build-dir build-vellum-bridge --prepare
           cmake -S . -B build-vellum-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_BUILD_TESTS=ON \
             -DPULP_ENABLE_PULP_VELLUM=ON \
+            -DPULP_ENABLE_SCENE3D=ON \
+            -DPULP_ENABLE_PULP_VELLUM_SCENE=ON \
             -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \
             -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON \
+            -DPULP_ENABLE_SCENE3D=ON \
+            -DPULP_ENABLE_PULP_VELLUM_RENDERER3D=ON \
+            -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON \
             -DCMAKE_PREFIX_PATH="${{ steps.sdk.outputs.prefix }}"
-          tools/ci/governed-build.sh cmake --build build-vellum-bridge \
-            --target pulp-test-pulp-vellum pulp-test-pulp-vellum-editor pulp-test-pulp-vellum-audio \
-            pulp-test-pulp-vellum-components
-          ctest --test-dir build-vellum-bridge -L pulp-vellum --output-on-failure \
+          # Every executable under integrations/pulp-vellum*/ and every program
+          # a pulp-vellum* ctest entry runs, from the CMake target graph, so a
+          # new test target needs no edit here.
+          target_list=$(python3 -I tools/ci/vellum_sdk_consumer.py labelled-targets \
+            --build-dir build-vellum-bridge | tr '\n' ' ')
+          read -r -a targets <<< "$target_list"
+          echo "Building ${#targets[@]} Vellum test targets: ${targets[*]}"
+          tools/ci/governed-build.sh cmake --build build-vellum-bridge --target "${targets[@]}"
+          # Fails when a selected target or a labelled test's program is absent.
+          python3 -I tools/ci/vellum_sdk_consumer.py labelled-targets \
+            --build-dir build-vellum-bridge --verify
+          ctest --test-dir build-vellum-bridge -L pulp-vellum --no-tests=error --output-on-failure \
             | tee "$RUNNER_TEMP/vellum-sdk/bridge.log"
+
+      # Installs a release-profile SDK to an empty prefix and configures a
+      # consumer of the two Vellum integration packages from scratch against
+      # it. `cmake --install` needs every target built, which the labelled
+      # build above does not do, so this is its own configure and build.
+      - name: Installed SDK smoke (empty prefix, fresh consumer)
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-vellum-install -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_PROFILE=release \
+            -DPULP_ENABLE_PULP_VELLUM=ON \
+            -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \
+            -DCMAKE_PREFIX_PATH="${{ steps.sdk.outputs.prefix }}"
+          tools/ci/governed-build.sh cmake --build build-vellum-install
+          cmake -DPULP_SOURCE_DIR="$PWD" \
+            -DBUILD_DIR="$PWD/build-vellum-install" \
+            -DFIXTURE_DIR="$RUNNER_TEMP/vellum-installed-sdk" \
+            -DVELLUM_PREFIX="${{ steps.sdk.outputs.prefix }}" \
+            -P test/cmake/test_vellum_installed_sdk_smoke.cmake \
+            | tee "$RUNNER_TEMP/vellum-sdk/installed-sdk.log"
+          grep -q "vellum-installed-sdk-smoke: ok" "$RUNNER_TEMP/vellum-sdk/installed-sdk.log"
+
+      # The MCP UI tools resolve vellum-app-host from the SDK this run
+      # resolved. The live case must run, so a skip fails the step.
+      - name: MCP UI tools against the SDK's app host
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools/ci/governed-build.sh cmake --build build-vellum-bridge --target pulp-test-mcp-server
+          host="${{ steps.sdk.outputs.prefix }}/bin/vellum-app-host"
+          test -x "$host"
+          PULP_TEST_VELLUM_APP_HOST="$host" MTL_DEBUG_LAYER=0 \
+            build-vellum-bridge/test/pulp-test-mcp-server "[ui]" | tee "$RUNNER_TEMP/vellum-sdk/mcp-ui.log"
+          if grep -q "SKIPPED" "$RUNNER_TEMP/vellum-sdk/mcp-ui.log"; then
+            echo "the live MCP UI case skipped" >&2
+            exit 1
+          fi
+
+      # Layout fixtures on Vellum's layout, through the SDK's vellum-app-host.
+      # The runner exits 3 when nothing was measured, so a run that skipped
+      # every fixture fails here instead of passing.
+      - name: Yoga layout fixtures on Vellum's layout
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="${{ steps.sdk.outputs.prefix }}/bin/vellum-app-host"
+          test -x "$host"
+          export VELLUM_APP_HOST="$host" MTL_DEBUG_LAYER=0
+          python3 -m tools.harness.visual.runner --verify --engine vellum
+          python3 -m unittest tools.harness.visual.tests.test_vellum_layout -v
 
       - name: Negative control (a renamed SDK header must fail the build)
         if: steps.sdk.outputs.unchanged != 'true'
@@ -201,3 +322,98 @@ jobs:
             ${{ runner.temp }}/vellum-sdk/receipt.json
             ${{ runner.temp }}/vellum-sdk/acceptance.json
           retention-days: 30
+
+  # An SDK installed from a tree whose UI comes from Vellum in tree
+  # (PULP_UI_FROM_VELLUM_IN_TREE): the whole tree builds in the mode, installs,
+  # carries the Vellum it was built against, and serves a consumer and a
+  # plug-in from the Pulp prefix alone. Its own job, so the full build does not
+  # share the consumer job's time budget.
+  installed-in-tree:
+    name: Vellum-mode installed SDK (macOS)
+    needs: resolve-advisory-macos
+    runs-on: ${{ fromJSON(needs.resolve-advisory-macos.outputs.selector_json) }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Resolve Vellum main's SDK archive
+        id: sdk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.vellum_run_id }}
+        run: |
+          set -euo pipefail
+          args=(resolve --out-dir "$RUNNER_TEMP/vellum-sdk" --min-vellum-sha 6f76e3e6ea453554df40b0844bc94f524337487f)
+          if [ -n "${RUN_ID:-}" ]; then
+            args+=(--run-id "$RUN_ID")
+          elif [ "${{ github.event_name }}" = schedule ]; then
+            args+=(--skip-if-unchanged "${{ github.repository }}:vellum-sdk-consumer.yml")
+          fi
+          python3 -I tools/ci/vellum_sdk_consumer.py "${args[@]}"
+
+      - name: Fetch Skia (darwin-arm64)
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/fetch_skia_for_release.py darwin-arm64 \
+            --cache-root "${PULP_SKIA_CACHE_ROOT:-$HOME/.cache/pulp/skia}" \
+            --cache-lock-timeout "${PULP_SKIA_CACHE_LOCK_TIMEOUT_SECS:-300}"
+
+      - name: Deps
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: ./setup.sh --ci --deps-only
+
+      - name: Installed SDK smoke from the in-tree Vellum mode
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          vellum_dir="${{ steps.sdk.outputs.prefix }}/lib/cmake/Vellum"
+          cmake -S . -B build-vellum-mode -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_BUILD_TESTS=OFF -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
+            -DPULP_ENABLE_PULP_VELLUM=ON \
+            -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON \
+            -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON \
+            -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON \
+            -DPULP_UI_FROM_VELLUM_IN_TREE=ON \
+            -DVellum_DIR="$vellum_dir"
+          tools/ci/governed-build.sh cmake --build build-vellum-mode
+          mkdir -p "$RUNNER_TEMP/vellum-sdk"
+          cmake -DPULP_SOURCE_DIR="$PWD" \
+            -DBUILD_DIR="$PWD/build-vellum-mode" \
+            -DFIXTURE_DIR="$RUNNER_TEMP/vellum-mode-installed-sdk" \
+            -DVELLUM_PREFIX="${{ steps.sdk.outputs.prefix }}" \
+            -P test/cmake/test_vellum_installed_sdk_smoke.cmake \
+            | tee "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
+          grep -q "vellum-mode SDK: without Vellum, NO_EDITOR configures" "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
+          grep -q "vellum-installed-sdk-smoke: ok" "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
+
+      # The installed-SDK consumer tests register only with tests on, which the
+      # mode does not configure yet, so their commands come from a default-mode
+      # tests-on configure (no build) and run against the mode tree.
+      - name: Installed-SDK consumer tests against the Vellum-mode tree
+        if: steps.sdk.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-consumer-registry -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_BUILD_TESTS=ON -DPULP_BUILD_EXAMPLES=OFF
+          cmake -DPULP_SOURCE_DIR="$PWD" \
+            -DMODE_BUILD_DIR="$PWD/build-vellum-mode" \
+            -DREGISTRY_DIR="$PWD/build-consumer-registry" \
+            -P test/cmake/test_vellum_installed_sdk_consumers.cmake \
+            2>&1 | tee "$RUNNER_TEMP/vellum-sdk/vellum-mode-consumers.log"
+
+      - name: Upload the Vellum-mode logs
+        if: failure() && steps.sdk.outputs.unchanged != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vellum-mode-installed-sdk-logs
+          path: |
+            ${{ runner.temp }}/vellum-sdk/vellum-mode-installed-sdk.log
+            ${{ runner.temp }}/vellum-sdk/vellum-mode-consumers.log
+          if-no-files-found: ignore
+          retention-days: 14

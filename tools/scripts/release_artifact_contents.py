@@ -92,8 +92,10 @@ CONTROL_MANIFEST_PERMISSION_TERMS = (
 )
 # CMake owns this set, not this file. CMakeLists.txt seeds
 # _pulp_control_standalone_capabilities with the operations every build declares,
-# then appends the GPU health probe only under PULP_ENABLE_GPU. Both
-# configurations ship, so any single hardcoded list is wrong for one of them.
+# then appends the GPU health probe only when the host's control runtime holds
+# the full Standalone composition (macOS with the GPU on, outside the in-tree
+# Vellum UI mode). Both configurations ship, so any single hardcoded list is
+# wrong for one of them.
 # Keep the split here identical to the split there; the capability-contract tests
 # parse that CMake block and fail if the two declarations drift apart.
 CONTROL_STANDALONE_HOST_BASE_CAPABILITIES = (
@@ -101,6 +103,12 @@ CONTROL_STANDALONE_HOST_BASE_CAPABILITIES = (
     "dev.pulp.state/read@1",
 )
 CONTROL_STANDALONE_HOST_GPU_CAPABILITIES = ("dev.pulp.gpu/health.read@1",)
+# Declared when the host's control runtime holds the contract composition (an
+# SDK whose UI comes from Vellum).
+CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES = (
+    "dev.pulp.session/control@1",
+    "dev.pulp.state/parameter-gesture@1",
+)
 # The host emits its capabilities sorted, so each accepted configuration is
 # pinned sorted and a reordering reads as a mismatch rather than passing.
 CONTROL_STANDALONE_HOST_CAPABILITY_SETS = (
@@ -111,7 +119,141 @@ CONTROL_STANDALONE_HOST_CAPABILITY_SETS = (
             + CONTROL_STANDALONE_HOST_GPU_CAPABILITIES
         )
     ),
+    tuple(
+        sorted(
+            CONTROL_STANDALONE_HOST_BASE_CAPABILITIES
+            + CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES
+        )
+    ),
 )
+# The binary marker the broker requires for each capability a Standalone host
+# may declare: PULP_INSPECT_CAPABILITY_<adapter id>_V1, with the adapter id from
+# capability_definitions.inc (the test checks this table against it). Written
+# out because a backfill run copies this verifier without the source tree.
+CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS = {
+    "dev.pulp.instance/read@1": "PULP_INSPECT_CAPABILITY_SESSION_DESCRIBE_V1",
+    "dev.pulp.state/read@1": "PULP_INSPECT_CAPABILITY_STATE_READ_V1",
+    "dev.pulp.gpu/health.read@1": "PULP_INSPECT_CAPABILITY_GPU_HEALTH_READ_V1",
+    "dev.pulp.session/control@1": "PULP_INSPECT_CAPABILITY_SESSION_CONTROL_V1",
+    "dev.pulp.state/parameter-gesture@1": "PULP_INSPECT_CAPABILITY_STATE_WRITE_V1",
+}
+
+SDK_PULP_CONFIG_MEMBER = "pulp-sdk/lib/cmake/Pulp/PulpConfig.cmake"
+
+
+def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple[str, ...], ...]:
+    """The capability sets a host may declare, given where the SDK's UI comes from.
+
+    The contract composition exists only where the UI comes from Vellum, and the
+    full composition (with GPU health) only where it does not; either SDK may
+    hold the minimal composition when GPU is off.
+    """
+    excluded = set(
+        CONTROL_STANDALONE_HOST_GPU_CAPABILITIES
+        if ui_from_vellum
+        else CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES
+    )
+    return tuple(
+        entry
+        for entry in CONTROL_STANDALONE_HOST_CAPABILITY_SETS
+        if not excluded.intersection(entry)
+    )
+
+
+# The UI-mode rule is check_vellum_sdk_staging.py's (the staged-SDK gate),
+# kept in step by test_release_artifact_contents.UiModeParity. It is mirrored
+# rather than imported because a backfill run copies this verifier alone.
+_UI_MODE_RE = re.compile(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)$')
+_UI_MODE_TOKEN = "UI_FROM_VELLUM"
+_UI_MODE_READ_RE = re.compile(r"^\s*(?:else)?if\s*\(|^\s*endif\s*\(", re.IGNORECASE)
+_UI_MODE_DEREF_RE = re.compile(r"\$\{PULP_SDK_UI_FROM_VELLUM\}")
+_UI_MODE_ASSIGN_RE = re.compile(
+    r"\b(?:set|unset|option)\s*\(\s*\"?[\w${}]*UI_FROM_VELLUM|^\s*\"?[\w${}]*UI_FROM_VELLUM\b",
+    re.IGNORECASE,
+)
+
+
+def _ui_mode_code_lines(text: str) -> list[tuple[int, str]]:
+    lines = []
+    for number, line in enumerate(text.splitlines(), 1):
+        code = line.split("#", 1)[0]
+        if _UI_MODE_TOKEN in code:
+            lines.append((number, code.rstrip()))
+    return lines
+
+
+def pulp_config_ui_mode(text: str) -> tuple[list[str], str | None]:
+    """The PULP_SDK_UI_FROM_VELLUM values PulpConfig.cmake text assigns.
+
+    Only the one form the install writes, a quoted
+    ``set(PULP_SDK_UI_FROM_VELLUM "...")`` line, is read. Any other line that
+    names the mode, other than a condition or a ``${...}`` read, could change
+    what CMake evaluates, so it is returned as the error.
+    """
+    found = []
+    for number, code in _ui_mode_code_lines(text):
+        match = _UI_MODE_RE.match(code)
+        if match:
+            found.append(match.group(1))
+        elif not _UI_MODE_ASSIGN_RE.search(code) and (
+            _UI_MODE_READ_RE.match(code)
+            or _UI_MODE_TOKEN not in _UI_MODE_DEREF_RE.sub("", code)
+        ):
+            continue
+        else:
+            return found, (
+                f"PulpConfig.cmake:{number} names PULP_SDK_UI_FROM_VELLUM in a form "
+                f"the verifier cannot evaluate ({code.strip()!r})"
+            )
+    return found, None
+
+
+def sdk_ui_from_vellum(archive: "Archive") -> bool:
+    """Whether the archive's PulpConfig.cmake records an SDK whose UI comes from Vellum.
+
+    It must assign PULP_SDK_UI_FROM_VELLUM exactly once, as the install
+    writes it, to ON or OFF, and no other installed CMake file may assign it.
+    An SDK from before the flag existed assigns it nowhere and reads as one
+    with Pulp's own UI.
+    """
+    names = set(archive.members)
+    if SDK_PULP_CONFIG_MEMBER not in names:
+        return False
+    config = archive.read(SDK_PULP_CONFIG_MEMBER, limit=4 * 1024 * 1024).decode(
+        "utf-8", errors="replace"
+    )
+    found, error = pulp_config_ui_mode(config)
+    if error is None and len(found) > 1:
+        error = (
+            f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {len(found)} times; "
+            "exactly one set(PULP_SDK_UI_FROM_VELLUM \"ON\"|\"OFF\") is allowed"
+        )
+    if error is None and found and found[0] not in ("ON", "OFF"):
+        error = f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {found[0]!r}, not ON or OFF"
+    if error is None:
+        cmake_dir = SDK_PULP_CONFIG_MEMBER.rsplit("/", 2)[0] + "/"
+        for member in sorted(names):
+            if (
+                member == SDK_PULP_CONFIG_MEMBER
+                or not member.startswith(cmake_dir)
+                or not member.endswith(".cmake")
+            ):
+                continue
+            text = archive.read(member, limit=4 * 1024 * 1024).decode("utf-8", errors="replace")
+            for number, code in _ui_mode_code_lines(text):
+                if _UI_MODE_ASSIGN_RE.search(code):
+                    error = (
+                        f"{member}:{number} assigns the UI mode ({code.strip()!r}); "
+                        "only PulpConfig.cmake may record it"
+                    )
+                    break
+            if error:
+                break
+    if error:
+        raise ContentError(f"{archive.path.name}: {error}")
+    return bool(found) and found[0] == "ON"
+
+
 CONTROL_STANDALONE_HOST_MANIFEST_FIELDS = frozenset(
     {
         "schema",
@@ -954,6 +1096,8 @@ def verify_control_standalone_host(
     host_member: str,
     manifest_member: str,
     expected_registry_digest: str | None = None,
+    *,
+    ui_from_vellum: bool = False,
 ) -> None:
     manifest_bytes = archive.read(manifest_member, limit=64 * 1024)
     try:
@@ -992,16 +1136,16 @@ def verify_control_standalone_host(
     }
     # capabilities are validated apart from the uniform comparison above because
     # more than one set is legitimate: a GPU-disabled build declares the base
-    # operations, a GPU-enabled build declares those plus the GPU health probe.
+    # operations; a GPU-enabled build declares those plus the GPU health probe,
+    # or, where the UI comes from Vellum, plus session control and a parameter
+    # gesture. Which of the last two is accepted follows the SDK, so a contract
+    # host cannot ship in an SDK with Pulp's own UI or the reverse.
+    accepted = control_standalone_host_capability_sets(ui_from_vellum)
     capabilities = document.get("capabilities")
-    if (
-        not isinstance(capabilities, list)
-        or tuple(capabilities) not in CONTROL_STANDALONE_HOST_CAPABILITY_SETS
-    ):
+    if not isinstance(capabilities, list) or tuple(capabilities) not in accepted:
         mismatches["capabilities"] = (
             capabilities,
-            "one of "
-            + repr([list(entry) for entry in CONTROL_STANDALONE_HOST_CAPABILITY_SETS]),
+            "one of " + repr([list(entry) for entry in accepted]),
         )
     build_id = document.get("build_id")
     if not isinstance(build_id, str) or not re.fullmatch(r"build:[0-9a-f]{32}", build_id):
@@ -1017,13 +1161,17 @@ def verify_control_standalone_host(
 
     host_bytes = archive.read(host_member, limit=512 * 1024 * 1024)
     digest = hashlib.sha256(manifest_bytes).hexdigest().encode()
+    # The host must carry the marker of every capability its manifest
+    # declares; the capability check above has already limited them to the
+    # accepted sets, every member of which this table names.
     markers = (
         b"PULP_STANDALONE_COMPONENT_V1",
         b"PULP_INSPECT_SHIPPING_MANIFEST_V1",
         b"PULP_CONTROL_PROFILE_DEVELOPER_LOCAL_V1",
         b"PULP_CONTROL_MANIFEST_SHA256_" + digest + b"_V1",
-        b"PULP_INSPECT_CAPABILITY_SESSION_DESCRIBE_V1",
-        b"PULP_INSPECT_CAPABILITY_STATE_READ_V1",
+    ) + tuple(
+        CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS[capability].encode()
+        for capability in capabilities
     )
     missing_markers = [marker.decode() for marker in markers if marker not in host_bytes]
     if missing_markers:
@@ -1040,6 +1188,8 @@ def verify_cli_archive(
     matrix: ProductMatrix = DEFAULT_MATRIX,
     expected_registry_digest: str | None = None,
     source_root: Path | None = None,
+    *,
+    ui_from_vellum: bool = False,
 ) -> None:
     with Archive(path) as archive:
         expected = cli_members(platform, matrix, version)
@@ -1065,6 +1215,7 @@ def verify_cli_archive(
                 CONTROL_STANDALONE_HOST_CLI_MEMBER,
                 CONTROL_STANDALONE_HOST_CLI_MANIFEST,
                 expected_registry_digest,
+                ui_from_vellum=ui_from_vellum,
             )
 
 
@@ -1278,6 +1429,7 @@ def verify_sdk_archive(
                 CONTROL_STANDALONE_HOST_SDK_MEMBER,
                 CONTROL_STANDALONE_HOST_SDK_MANIFEST,
                 expected_registry_digest,
+                ui_from_vellum=sdk_ui_from_vellum(archive),
             )
 
         if not platform.startswith("darwin-"):
@@ -1323,6 +1475,7 @@ def verify_native_macos_signatures(
                         ["codesign", "--verify", "--strict", "--verbose=2", str(target)],
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
                     )
                     if result.returncode != 0:
                         detail = (result.stderr or result.stdout).strip()
@@ -1349,6 +1502,10 @@ def verify_platform(
     for path in (cli, sdk):
         if not path.is_file():
             raise ContentError(f"missing release archive: {path.name}")
+    # The CLI archive carries no PulpConfig; its Standalone host comes from the
+    # same build as the SDK, so the SDK says where the UI comes from.
+    with Archive(sdk) as sdk_archive:
+        ui_from_vellum = sdk_ui_from_vellum(sdk_archive)
     verify_cli_archive(
         cli,
         platform,
@@ -1356,6 +1513,7 @@ def verify_platform(
         matrix,
         expected_registry_digest,
         source_root,
+        ui_from_vellum=ui_from_vellum,
     )
     verify_sdk_archive(
         sdk, platform, version, source_sha, matrix, expected_registry_digest

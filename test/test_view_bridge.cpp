@@ -23,6 +23,8 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/format/registry.hpp>
 #include <pulp/format/view_bridge.hpp>
+#include <pulp/runtime/trace.hpp>
+#include <pulp/runtime/trace_session.hpp>
 #include <pulp/state/listener_token.hpp>
 #include <pulp/state/store.hpp>
 #include <pulp/view/auto_ui.hpp>
@@ -936,6 +938,66 @@ TEST_CASE("Editor open: content-first serves the document's settle rounds before
     std::filesystem::remove_all(p.script_path.parent_path());
 }
 
+namespace {
+// The bytes of a trace recorded around @p open, or nullopt when tracing is
+// compiled out (the macros are then no-ops and no session starts).
+template <typename Open>
+std::optional<std::string> trace_bytes_around(const char* file_name, Open&& open) {
+    const auto out = std::filesystem::temp_directory_path() / file_name;
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    const bool started = pulp::runtime::Tracing::start({}, out.string());
+    open();
+    const auto stopped = pulp::runtime::Tracing::stop();
+    if (!pulp::runtime::kTracingEnabled) {
+        REQUIRE_FALSE(started);
+        return std::nullopt;
+    }
+    REQUIRE(started);
+    REQUIRE(stopped.ok);
+    std::ifstream in(stopped.path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
+
+// A trace comparing editor stacks measures an open from `editor_attach_begin`
+// to the host's `editor_first_present`; every attach marks the start, whether
+// it opens content-first or view-first.
+TEST_CASE("Editor open: attaching marks editor_attach_begin in a trace",
+          "[view_bridge][scripted-ui][editor-open][trace]") {
+    for (const bool content_first : {true, false}) {
+        DYNAMIC_SECTION((content_first ? "content-first" : "view-first")) {
+            state::StateStore store;
+            DeferredScriptEditorProcessor p;
+            p.set_state_store(&store);
+            p.define_parameters(store);
+            p.script_path = write_editor_script("pulp-editor-attach-trace",
+                                                "createLabel('status', 'mounted', '');\n");
+            auto options = format::ViewBridge::Options::hosted_editor();
+            options.content_first_open = content_first;
+            format::ViewBridge bridge(p, store, options);
+            REQUIRE(bridge.open());
+            FirstFrameRecordingHost host;
+            const auto bytes = trace_bytes_around("pulp-editor-attach-begin.pftrace",
+                                                  [&] { (void)bridge.prepare_first_frame(host); });
+            if (!bytes) {
+                SUCCEED("tracing is compiled out: the marks are no-ops");
+            } else {
+                CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+            }
+            // Control: the same session with no attach carries no mark.
+            const auto idle = trace_bytes_around("pulp-editor-attach-idle.pftrace", [] {
+                PULP_TRACE_INSTANT("render", "control_instant");
+            });
+            if (idle) {
+                CHECK(idle->find("control_instant") != std::string::npos);
+                CHECK(idle->find("editor_attach_begin") == std::string::npos);
+            }
+            std::filesystem::remove_all(p.script_path.parent_path());
+        }
+    }
+}
+
 TEST_CASE("Editor open: view-first leaves the document to the idle tick",
           "[view_bridge][scripted-ui][editor-open][content-first]") {
     state::StateStore store;
@@ -1650,7 +1712,7 @@ TEST_CASE("every hosted format adapter builds its editor from hosted_editor()",
     // Each of these constructs a ViewBridge for an editor embedded in a host.
     // Adding a new format adapter with an editor means adding it here.
     const AdapterSource hosted[] = {
-        {"core/format/include/pulp/format/clap_entry.hpp", "CLAP gui_create"},
+        {"core/format/src/clap_adapter.cpp", "CLAP gui_create"},
         {"core/format/src/vst3_plug_view.cpp", "VST3 IPlugView"},
         {"core/format/src/au_view_controller_mac.mm", "AU v3 macOS"},
         {"integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm", "AU v3 iOS"},

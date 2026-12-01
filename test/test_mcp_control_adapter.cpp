@@ -3,6 +3,7 @@
 #include "mcp_control_tool_catalog.hpp"
 #include "mcp_control_tools.hpp"
 #include "mcp_server.hpp"
+#include "mcp_tools_internal.hpp"
 #include "support/thread_progress.hpp"
 
 #include <pulp/inspect/capabilities.hpp>
@@ -52,6 +53,11 @@ struct FakeState {
     bool request_started = false;
     bool cancellation_seen = false;
     bool vendor_operations = false;
+    bool not_built = false;
+    bool trace_unavailable = false;
+    std::string grant_status;
+    std::string transport_error;
+    bool no_trace_session = false;
 };
 
 constexpr std::string_view kFakeVendorOperations =
@@ -78,6 +84,9 @@ class FakeTransport final : public ControlClientTransport {
         if (const auto* request = std::get_if<ControlRequestEnvelope>(&envelope->payload)) {
             record_timeout("request", timeout);
             state_->request = *request;
+            if (!state_->transport_error.empty())
+                return {.error_code = state_->transport_error,
+                        .explanation = "opaque broker denial"};
             if (state_->block_request) {
                 std::unique_lock lock(state_->request_mutex);
                 state_->request_started = true;
@@ -96,6 +105,22 @@ class FakeTransport final : public ControlClientTransport {
                                   .current = 1,
                                   .total = 2,
                                   .detail_json = R"({"phase":"read"})"});
+            if (state_->not_built)
+                return encoded_response(ControlEnvelope{
+                    .payload = ControlReceiptEnvelope{
+                        .request_id = request->request_id,
+                        .receipt_id = "receipt-1",
+                        .operation_id = request->operation_id,
+                        .operation_version = request->operation_version,
+                        .state = ControlReceiptState::Failed,
+                        .result_code = ControlResultCode::NotBuilt,
+                        .explanation = "selected target has no executor",
+                        .detail_json = state_->trace_unavailable
+                                           ? *encode_control_legacy_inspector_error(
+                                                 {.error_code = "tracing_unavailable",
+                                                  .error_message = "tracing is compiled out",
+                                                  .error_data_json = R"({"compiled_in":false})"})
+                                           : "{}"}});
             const auto revoked = state_->revoke_during_call;
             const auto detail = request->operation_id == "dev.pulp.trace/session-control@1"
                                     ? R"({"active":true,"compiled_in":true,"ok":true})"
@@ -223,6 +248,9 @@ class FakeSession final : public ControlMcpSession {
         }
         if (command == "grant-request") {
             ++state_->grant_requests;
+            if (!state_->grant_status.empty())
+                return {.status_id = state_->grant_status,
+                        .explanation = "selected target grant was refused"};
             const auto params = choc::json::parse(params_json);
             REQUIRE(params["instance_id"].getString() == "instance-1");
             if (params.hasObjectMember("operation_id"))
@@ -262,6 +290,8 @@ class FakeTraceOpener final : public InspectorControlSessionOpener {
     explicit FakeTraceOpener(std::shared_ptr<FakeState> state) : state_(std::move(state)) {}
 
     std::optional<InspectorControlSession> open(std::chrono::milliseconds) override {
+        if (state_->no_trace_session)
+            return std::nullopt;
         return InspectorControlSession{
             .transport = std::make_unique<FakeTransport>(state_),
             .client_id = ControlClientId{"client-1"},
@@ -294,6 +324,141 @@ std::string state_read_args(std::string_view grant = {}) {
 }
 
 } // namespace
+
+TEST_CASE("Vellum-mode MCP dispatches through the broker before replacement guidance",
+          "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    set_control_mcp_session_factory_for_test(factory(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            reset_control_mcp_session_factory_for_test();
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+
+    const auto request = [] {
+        return pulp_mcp::server::handle_request(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_control_trace_session_control","arguments":{"instance_id":"instance-1","input":{"action":"start"}}}})");
+    };
+
+    const auto supported_response = choc::json::parse(request());
+    const auto supported = supported_response["result"];
+    REQUIRE(!supported.hasObjectMember("isError"));
+    REQUIRE(state->request.has_value());
+    CHECK(state->request->operation_id == "dev.pulp.trace/session-control@1");
+    CHECK(state->request->grant_id == "grant-1");
+    CHECK(state->grant_requests == 1);
+
+    state->request.reset();
+    state->not_built = true;
+    const auto unavailable_response = choc::json::parse(request());
+    const auto unavailable = unavailable_response["result"];
+    REQUIRE(state->request.has_value());
+    const auto error = unavailable["structuredContent"]["error"];
+    REQUIRE(error["code"].getString() == "capability-unavailable");
+    CHECK(error["tracking"].getString() == "https://github.com/Generous-Corp/pulp/issues/13180");
+    CHECK(error["data"]["request_id"].getString() == state->request->request_id);
+    CHECK(error["data"]["receipt_id"].getString() == "receipt-1");
+    CHECK(error["data"]["operation_id"].getString() == "dev.pulp.trace/session-control@1");
+    CHECK(error["data"]["progress"].size() == 1);
+    CHECK(std::string(error["message"].getString()).find("selected target has no executor") !=
+          std::string::npos);
+
+    configure_ui_from_vellum_for_testing(false);
+    const auto native_response = choc::json::parse(request());
+    const auto native = native_response["result"];
+    CHECK(native["structuredContent"]["error"]["code"].getString() == "not_built");
+    configure_ui_from_vellum_for_testing(true);
+    state->not_built = false;
+    for (const auto code : {"admission-denied", "permission-denied"}) {
+        state->transport_error = code;
+        const auto denied = choc::json::parse(request());
+        const auto denied_error = denied["result"]["structuredContent"]["error"];
+        CHECK(denied_error["code"].getString() == code);
+        CHECK_FALSE(denied_error.hasObjectMember("replacement"));
+        CHECK(denied_error["data"]["may_have_applied"].getBool());
+    }
+}
+
+TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    pulp_mcp::server::set_trace_control_session_opener_for_test(
+        std::make_shared<FakeTraceOpener>(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            pulp_mcp::server::set_trace_control_session_opener_for_test({});
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+    const auto request = [] {
+        return pulp_mcp::server::handle_request(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_trace_start","arguments":{}}})");
+    };
+    const auto supported = choc::json::parse(request());
+    REQUIRE(!supported["result"].hasObjectMember("isError"));
+    REQUIRE(state->request.has_value());
+    CHECK(state->request->grant_id == "grant-1");
+
+    state->request.reset();
+    state->not_built = true;
+    const auto unavailable = choc::json::parse(request());
+    REQUIRE(state->request.has_value());
+    CHECK(unavailable["result"]["structuredContent"]["error"]["code"].getString() ==
+          "capability-unavailable");
+    state->request.reset();
+    state->trace_unavailable = true;
+    const auto compiled_out = choc::json::parse(request());
+    REQUIRE(state->request.has_value());
+    const auto error = compiled_out["result"]["structuredContent"]["error"];
+    CHECK(error["code"].getString() == "capability-unavailable");
+    CHECK_FALSE(error["data"]["compiled_in"].getBool());
+    CHECK(std::string(error["replacement"].getString()).find("-DPULP_TRACING=ON") !=
+          std::string::npos);
+    CHECK(error["message"].getString() == "tracing is compiled out");
+    state->no_trace_session = true;
+    const auto no_session = choc::json::parse(request());
+    const auto no_session_error = no_session["result"]["structuredContent"]["error"];
+    CHECK(no_session_error["code"].getString() == "control_session_unavailable");
+    CHECK_FALSE(no_session_error.hasObjectMember("replacement"));
+}
+
+TEST_CASE("Vellum guidance distinguishes absent capability from denied consent",
+          "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    set_control_mcp_session_factory_for_test(factory(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            reset_control_mcp_session_factory_for_test();
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+    const auto request = [] {
+        return pulp_mcp::server::handle_request(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_control_gpu_health_read","arguments":{"instance_id":"instance-1","input":{}}}})");
+    };
+    state->grant_status = "capability-unavailable";
+    const auto absent = choc::json::parse(request());
+    const auto absent_error = absent["result"]["structuredContent"]["error"];
+    CHECK(absent_error["code"].getString() == "capability-unavailable");
+    CHECK(absent_error["data"]["status"].getString() == "capability-unavailable");
+    CHECK(absent_error["tracking"].getString() ==
+          "https://github.com/Generous-Corp/vellum/issues/891");
+    CHECK(std::string(absent_error["replacement"].getString())
+              .find("gpu-compute.magnitude.v1 --artifacts") != std::string::npos);
+    CHECK_FALSE(state->request.has_value());
+    REQUIRE(state->grant_requests == 1);
+
+    state->grant_status = "consent-required";
+    const auto denied = choc::json::parse(request());
+    const auto denied_error = denied["result"]["structuredContent"]["error"];
+    CHECK(denied_error["code"].getString() == "consent-required");
+    CHECK_FALSE(denied_error.hasObjectMember("replacement"));
+    CHECK_FALSE(state->request.has_value());
+    CHECK(state->grant_requests == 2);
+}
 
 TEST_CASE("control MCP bindings are generated from every canonical operation",
           "[mcp][control][protocol]") {

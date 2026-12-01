@@ -49,8 +49,10 @@ import functools
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -1159,6 +1161,33 @@ class VellumPinUnavailable(RuntimeError):
     """Vellum's pinned renderer module could not be read at the pinned commit."""
 
 
+class VellumPinNetworkError(VellumPinUnavailable):
+    """The pin could not be fetched over the network (DNS, TLS, timeout).
+
+    This is an environment problem, not attribution or pin drift, so its text
+    names the interpreter whose CA store failed.
+    """
+
+
+def https_ssl_context() -> ssl.SSLContext | None:
+    """An SSL context backed by certifi's CA bundle, or None for urllib's default.
+
+    A python.org framework build ships without CA certificates until its
+    "Install Certificates" step runs; certifi, when importable, supplies them.
+    """
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # certifi missing or its bundle unreadable: use the default
+        return None
+
+
+def network_failure_message(error: object) -> str:
+    return (f"unreadable (network/TLS): {error}; interpreter {sys.executable} "
+            f"{platform.python_version()}; try a python with CA certificates "
+            f"or install certifi")
+
+
 def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
     """The exact bytes of Vellum's `path` at `commit`, from a local checkout or GitHub.
 
@@ -1187,10 +1216,10 @@ def read_vellum_pin_bytes(repository: str, commit: str, path: str) -> bytes:
     owner, name = match.groups()
     url = f"https://raw.githubusercontent.com/{owner}/{name}/{commit}/{path}"
     try:
-        with urllib.request.urlopen(url, timeout=30) as response:
+        with urllib.request.urlopen(url, timeout=30, context=https_ssl_context()) as response:
             return response.read()
     except (urllib.error.URLError, OSError) as error:
-        raise VellumPinUnavailable(f"cannot read {url}: {error}") from error
+        raise VellumPinNetworkError(network_failure_message(f"{url}: {error}")) from error
 
 
 def read_vellum_pin_source(repository: str, commit: str, path: str) -> str:
@@ -1240,6 +1269,8 @@ def vellum_renderer_drift(manifest: list[dict], read_source=None, *,
     try:
         source = (read_source or read_vellum_pin_source)(repository, commit, path)
     except VellumPinUnavailable as error:
+        if isinstance(error, VellumPinNetworkError):
+            return "unavailable", [f"Vellum renderer pin at {commit} {error}"]
         return "unavailable", [f"Vellum renderer pin unreadable at {commit}: {error}"]
     where = f"{repository} @ {commit} {path}"
     if path.endswith(".json"):
@@ -2010,7 +2041,7 @@ def github_latest_release(repo: str) -> str | None:
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30, context=https_ssl_context()) as response:
             payload = json.load(response)
     except urllib.error.HTTPError as error:
         # 404 is a real answer: this project publishes tags but not releases, so
@@ -2334,20 +2365,20 @@ def main() -> int:
     if args.strict:
         vellum_status, vellum_problems = vellum_renderer_drift(manifest)
         if vellum_problems:
-            print(f"\nVellum renderer pin drift ({vellum_status}):")
+            print(f"\nVellum renderer pin check failed ({vellum_status}):")
             for problem in vellum_problems:
                 print(f"  - {problem}")
         elif vellum_status == "match":
             print("\nVellum renderer pin: matches the manifest or is covered by the base pin transition")
         pin_problems = gpu_runtime_pin_agreement(manifest)
         if pin_problems:
-            print("\ngpu-runtime pin drift:")
+            print("\ngpu-runtime pin problems:")
             for problem in pin_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *pin_problems]
         lock_problems = pulp_lock_agreement(manifest)
         if lock_problems:
-            print("\npulp.lock drift:")
+            print("\npulp.lock problems:")
             for problem in lock_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *lock_problems]

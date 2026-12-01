@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261201-control-installed-host-optional-motion-watch",
+  "created_at": "2026-12-01T04:20:42Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "visual-proof-harness"
+  ],
+  "rationale": "The installed control host gains start_composed, so a host composed without Motion links a new view-free archive (pulp-inspect-installed-host-runtime) holding the same installed-host objects pulp-inspect already carries; a Motion-less e2e fixture, an nm/otool check and the link-closure check prove it carries no Motion or view code. Only control-host composition and its tests change: no design-import, Chromium, rendering, capture or packaging authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-control-trusted-host-e2e",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

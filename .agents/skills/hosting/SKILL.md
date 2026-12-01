@@ -192,6 +192,18 @@ host implementation. Build both `pulp-host` and the focused header-compile
 target so the dependency reduction does not silently break existing umbrella
 consumers.
 
+`pulp::host` links `pulp::format-core`, not the `pulp::format` umbrella, so
+linking the host no longer brings in `pulp::format-view` and Pulp's view,
+canvas and render stack. A target that includes a view-coupled format header
+(the CLAP, VST3 or AU adapter headers, `view_bridge.hpp`, the standalone
+chrome) must link `pulp::format` itself. Such a target fails to compile with
+`pulp/view/...` not found rather than at link time, and it fails only in the
+configurations that build it: `PULP_HAS_VST3`, `PULP_HAS_AUSDK` and examples
+are off in a fresh worktree, so grep the gated suites' sources for the headers
+listed in `VIEW_HEADERS` (`tools/scripts/format_header_view_boundary.py`)
+before trusting a green default build. `pulp-host-link-edges`
+walks the host's link closure and fails when the umbrella returns.
+
 ## Mental model
 
 The bounded G6 in-process voice bank is `voice_bank_binding.hpp` plus one
@@ -3815,3 +3827,20 @@ cannot add (a second Control index input, a plugin record without plugin info)
 and lists it in `LoadResult::unrestored_node_ids`; `from_saved_document` and
 the CLI rewrites (`save`, `fmt`, `canonicalize`) refuse such a document as
 `node_not_restored` rather than write a file that silently lost the node.
+
+## Runtime context of an offline-rendered processor
+
+`HeadlessHost` publishes `WrapperFormat::none` + `Embedding::offline_tool`
+before `define_parameters()`, so everything built on it (`RenderScenario`,
+`OfflineRenderHost`, `ValidationHarness`, `.pulpset` replay, in-tree
+`pulp audio render`) reports an offline tool. A bundle loaded through
+`PluginSlot` runs its own adapter and reports that format with
+`Embedding::plugin`: the slot cannot reach the other binary's processor.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

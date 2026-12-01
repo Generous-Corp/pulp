@@ -876,10 +876,9 @@ static void cache_network_asset(const std::string& url,
     asset.local_path = cache_path.string();
 }
 
-static std::optional<std::vector<uint8_t>> resolve_local_asset(
-    const std::string& uri,
-    const fs::path& base_directory,
-    IRAssetRef& asset) {
+static std::optional<std::vector<uint8_t>>
+resolve_local_asset(const std::string& uri, const fs::path& base_directory,
+                    const std::vector<fs::path>& extra_roots, IRAssetRef& asset) {
     fs::path path;
     if (has_prefix(uri, "file://")) {
         path = fs::path(uri.substr(7));
@@ -887,6 +886,19 @@ static std::optional<std::vector<uint8_t>> resolve_local_asset(
         path = fs::path(uri);
         if (path.is_relative() && !base_directory.empty())
             path = base_directory / path;
+    }
+    // Judged before any lookup or read, so the outcome is the same whether the
+    // file exists, and a dry run reveals nothing about it either.
+    const bool in_extra_root =
+        std::any_of(extra_roots.begin(), extra_roots.end(),
+                    [&](const fs::path& root) { return asset_path_within(path, root); });
+    if (!base_directory.empty() && !asset_path_within(path, base_directory) && !in_extra_root) {
+        asset.diagnostics.push_back(make_import_diagnostic(
+            ImportDiagnosticSeverity::error, "asset-outside-design", asset.original_uri,
+            "asset path resolves outside the design directory; copy the asset into the design's "
+            "folder, or pass --asset-root <dir> to allow the folder that holds it",
+            ImportDiagnosticKind::unresolved_asset));
+        return std::nullopt;
     }
     std::error_code ec;
     if (!fs::exists(path, ec) || fs::is_directory(path, ec)) {
@@ -909,9 +921,8 @@ static std::optional<std::vector<uint8_t>> resolve_local_asset(
         return std::nullopt;
     }
     // A packaged DesignIR loads its document directory as the asset base, so
-    // keep paths inside it portable. An external file keeps its absolute path;
-    // the loader refuses paths outside the document, so whoever writes the
-    // document must copy the file in first (see collect_design_ir_assets).
+    // keep paths inside it portable. Without a base directory a file keeps its
+    // absolute path.
     if (!base_directory.empty()) {
         const auto canonical_base = fs::weakly_canonical(base_directory, ec);
         const auto canonical_path = fs::weakly_canonical(path, ec);
@@ -1265,6 +1276,11 @@ static void collect_font_family_metadata_from_node(
         collect_font_family_metadata_from_node(child, font_family_by_uri);
 }
 
+fs::path effective_asset_cache_directory(const DesignIrAssetOptions& options) {
+    return options.cache_directory.empty() ? design_import_asset_cache_directory()
+                                           : options.cache_directory;
+}
+
 IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
                                          const DesignIrAssetOptions& options) {
     IRAssetManifest manifest;
@@ -1274,8 +1290,7 @@ IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
     collect_font_family_metadata_from_node(ir.root, font_family_by_uri);
 
     std::unordered_map<std::string, size_t> asset_index_by_key;
-    const auto cache_dir = options.cache_directory.empty() ? design_import_asset_cache_directory()
-                                                           : options.cache_directory;
+    const auto cache_dir = effective_asset_cache_directory(options);
 
     for (const auto& uri : uris) {
         const auto resolved_uri = (!is_data_uri(uri) && !is_network_url(uri)
@@ -1311,7 +1326,8 @@ IRAssetManifest collect_design_ir_assets(const DesignIR& ir,
             bytes = fetch_network_asset(resolved_uri, cache_dir, options.network_timeout_ms,
                                         options.allow_network_fetch, asset);
         } else {
-            bytes = resolve_local_asset(resolved_uri, options.base_directory, asset);
+            bytes = resolve_local_asset(resolved_uri, options.base_directory,
+                                        options.extra_asset_roots, asset);
         }
 
         if (bytes && !bytes->empty()) {

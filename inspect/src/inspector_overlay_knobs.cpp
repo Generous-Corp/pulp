@@ -24,9 +24,8 @@ namespace {
 // The value string a click on `pos` emits — the same string the design core's
 // select_position() resolves back to this position. A Slider matches by numeric
 // anchor, so it emits `at`; an Enum/Toggle matches by label.
-std::string position_value(const pulp::design::KnobSpec& knob,
-                           const pulp::design::KnobPosition& pos) {
-    if (knob.kind == pulp::design::KnobKind::Slider) {
+std::string position_value(const design::KnobSpec& knob, const design::KnobPosition& pos) {
+    if (knob.kind == design::KnobKind::Slider) {
         std::ostringstream oss;
         // Whole anchors print without a trailing ".0" so the label reads clean;
         // fractional anchors keep two places. Either form parses as the number

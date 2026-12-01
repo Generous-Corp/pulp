@@ -131,6 +131,8 @@ _REASON_SDK = "installed SDK ships the iOS AUv3 view controller source"
 _REASON_PACKAGE = ("the root build adds the package, which attaches the Windows, Linux and iOS "
                    "hosts to the core/view targets")
 _REASON_DEMO = "web demo drives the browser host's event translation"
+_REASON_SHAPE = ("SDK include path include/pulp/view shares its shape with the moved Linux "
+                 "headers; it does not name the quarantine")
 
 # (referencing file, platform, kind) -> (count, reason). Each row is an edge
 # that exists today; when the platform's subtree is removed, its rows go too.

@@ -1569,3 +1569,22 @@ The wasi-sdk and Skia wasm archives are downloaded with
 `python3 tools/scripts/download_retry.py URL DEST` (6 attempts, jittered
 backoff on 5xx/timeouts, immediate failure on 4xx), then sha256-verified as
 before. Do not reintroduce a bare `curl -fsSL` for these.
+
+## Runtime context in the browser
+
+The WAM bridge (and each chain stage) publishes a context with
+`WrapperFormat::wam` built inline: no host detection runs, because the WAM
+source list does not compile `host_version.cpp` and a browser worklet has no
+host process to classify. The WebCLAP module compiles `clap_adapter.cpp` with
+`PULP_WCLAP`, so it reports `WrapperFormat::webclap` and does run
+`make_runtime_context()` (from `host_version.cpp`, already in its source list).
+`Processor::~Processor()` frees the published context, so
+`headless_defaults.cpp` defines that destructor body too.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

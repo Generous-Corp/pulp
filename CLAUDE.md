@@ -1118,6 +1118,8 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
   - ⚠ **Cannot see:** Reads back the host's own window with CGWindowListCreateImage, which must run in the logged-in GUI session (hence --gui-session over ssh) and has read back only the host backdrop on a macOS 27 host while the editor was demonstrably drawing; a run whose every image is host-empty proves the instrument blind, not the editor. It sees what is composited, not why — pair it with a trace from the plug-in process (~/.config/pulp/trace-autostart in a traced build).
 - You need host-side evidence that built plug-in bundles (CLAP, VST3, AU v2) load, open/resize/close/reopen their editors, keep audio byte-identical with the editor open, and coexist with another plug-in in one process — the data the Vellum parity host lane compares. → `tools/editor-open/host_lane_probe.sh`
   - ⚠ **Cannot see:** Records observations, never a verdict — the paired comparison and its negative controls live in Vellum tools/parity/host_lane.py. Read-back uses CGWindowListCreateImage on the probe's own off-screen window; a frame with read=false is a blind instrument, not an empty editor. Animated editors do not reproduce pixel for pixel across runs.
+- You need before/after numbers for plug-in startup or editor cost in a real host (instantiate, editor open, first frame, idle CPU, RSS, bundle size), with an A/A noise floor so only a real move is flagged. → `tools/testing/daw-smoke/reaper_perf_capture.py`
+  - ⚠ **Cannot see:** Measures only what the named slices cover; an uninstrumented cost shows up only in the OS CPU and RSS numbers. Slice times are wall clock (a macOS plug-in trace has no thread CPU time) and wall timings on a shared host are noise, reported but never deciding. No param-to-pixel latency. Editor metrics are INCONCLUSIVE, never zero, when the display is locked. Comparisons are distribution-free permutation tests (Hodges-Lehmann shift, Holm-corrected); seeded under the gate recipe at 10 runs the false-regression rate is under 1% and no-change runs are inconclusive under 2% for Gaussian, t(3), lognormal and 10%-outlier noise, but power for a +3 sigma shift falls from 95% (Gaussian) to 36% (outlier runs), and a tail of 3 bad runs in 10 cannot be flagged by any distribution-free test (5 can). Only the shift family exits 1; spread and tail growth are INCONCLUSIVE. Timing, memory and size need 5 runs a side, a gate needs 10 (--recipe row10-editor-ab), and a 3-run capture proves counts only. Quality covers frame, repaint and present counts and event-driven determinism only, and visual and audio parity are not checked, and with --editor the quality block is null (INCONCLUSIVE) when frame counts are missing. A/A runs through the same comparison, so its flags are the measured false-positive rate, not a proof the floor is right. No AU.
 
 **artifact-census**
 - Before shipping or reviewing a plug-in or app that draws with Dawn (a Vellum editor, a GPU view) — prove each artifact brings at most one Dawn into a process, keeps a bundled one hidden, and installs the proc table only through the one bootstrap. → `tools/scripts/dawn_binding_census.py`
@@ -1864,11 +1866,9 @@ every agent (Claude and Codex) and contributor, not optional:
 2. **Adversarial review** (complete-feature bar, not happy-path) — hunt for
    correctness bugs, missed edge cases, and unverified claims.
 
-Run both **inline by default** (cheap — you read the diff and apply the two
-lenses) or via `/code-review`. The heavier `autoreview` (Codex panel) and
-`thermo-nuclear-code-quality-review` skills are **opt-in** — use them only when
-you want the deep/expensive pass. Either way the review happens and findings are
-swept before the PR lands.
+Run both **inline by default** or via `/code-review`; `autoreview` and the thermo-nuclear
+skills are **opt-in**. Depth scales with risk ([`docs/guides/code-review.md`](docs/guides/code-review.md));
+new public headers follow [`docs/guides/api-design.md`](docs/guides/api-design.md) (`api-design` skill).
 
 ---
 
@@ -1981,6 +1981,7 @@ Alphabetical. One line of purpose per skill. Each directory at `.agents/skills/<
 | `ableton-link` | Configure, implement, and test Pulp's optional desktop Ableton Link tempo-sync adapter while preserving the developer-supplied SDK, licensing, realtime, latency-compensation, and no-install boundaries. |
 | `agent-capabilities` | Maintain Pulp's installed design-time agent capability manifest and public-surface ledger. |
 | `android` | Android platform development for Pulp — NDK cross-compilation, Oboe audio, Dawn/Skia GPU rendering, JNI bridge, touch interaction, emulator workflows, and end-to-end smoke validation. |
+| `api-design` | Design rules for new public headers and APIs in Pulp: layering of the audio core, strong types for quantities, small composable processors, separation of processing, model and presentation, lean includes, and docs order. |
 | `ara` | Optional ARA support for Pulp, including developer-supplied ARA SDK setup, CMake enablement, adapter companion APIs, validation, and ARA-aware plugin implementation guidance. |
 | `audio-harness` | The measurement surface for ALL Pulp DSP and audio-pipeline work — read it BEFORE writing or gating DSP, not only when something already sounds wrong. |
 | `audio-headless-debug` | Reproduce and debug "only happens in a DAW" audio plugin bugs (cutouts, glitches, parameter-change failures) entirely offline — headless Processor scenes for DSP bugs and a standalone AudioUnit host probe for adapter/host-interaction bugs. |
@@ -2050,7 +2051,7 @@ Alphabetical. One line of purpose per skill. Each directory at `.agents/skills/<
 | `web-plugins` | Pulp in the browser — the WAM v2 and WebCLAP adapters, the wasm runtime, the Skia/WebGL2 browser window host, and the WebGPU (emdawnwebgpu) GPU-audio lane. |
 | `webview-ui` | Build or iterate on a Pulp WebView UI using the native WebView bridge, embedded assets, directory-backed dev resources, and focused WebView validation. |
 
-This table of 72 skills is GENERATED from each
+This table of 73 skills is GENERATED from each
 `.agents/skills/<name>/SKILL.md` frontmatter by
 `tools/scripts/skills_doc_check.py --write`. Do not edit it by hand.
 <!-- generated:end id=skills-digest -->

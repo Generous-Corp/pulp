@@ -106,6 +106,10 @@ class ContractEditorSession::Context final : public EditorContext {
     void* query_extension(std::string_view id) override {
         if (id == native_surface_extension_id)
             return as_extension(native_surface_);
+        if (id == editor_keys_after_native_pass_extension_id && hooks_.keys_after_native_pass)
+            return &hooks_;
+        if (id == editor_offscreen_extension_id && hooks_.offscreen)
+            return &hooks_;
         return nullptr;
     }
     NativeSurfaceHostState& native_surface() {
@@ -196,13 +200,14 @@ void ContractEditorSession::disconnect_owner() {
 
 std::unique_ptr<ContractEditorSession>
 ContractEditorSession::create(Processor& processor, state::StateStore& store,
-                              EditorFactory& factory, HostHooks hooks, IdleSource idle) {
-    if (!factory.supports(EditorRole::editor))
+                              EditorFactory& factory, HostHooks hooks, IdleSource idle,
+                              EditorRole role) {
+    if (!factory.supports(role))
         return nullptr;
     std::unique_ptr<ContractEditorSession> session(
         new ContractEditorSession(processor, store, std::move(hooks), idle));
     try {
-        session->editor_ = factory.create(processor, *session->context_, EditorRole::editor);
+        session->editor_ = factory.create(processor, *session->context_, role);
     } catch (const std::exception& error) {
         runtime::log_error("editor host: editor factory threw: {}", error.what());
         return nullptr;

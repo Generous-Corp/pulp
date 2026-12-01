@@ -40,6 +40,13 @@ function(_pulp_ui_provider out_var)
             break()
         endif()
     endforeach()
+    # An installed SDK whose UI comes from Vellum defines Pulp::view only when it
+    # finds that Vellum. Without it the SDK is still a Vellum one: a plug-in with
+    # no editor keyword then asks for the Vellum editor and is told what is
+    # missing, and NO_EDITOR still builds.
+    if(NOT _provider AND PULP_SDK_UI_FROM_VELLUM)
+        set(_provider "vellum")
+    endif()
     set(${out_var} "${_provider}" PARENT_SCOPE)
 endfunction()
 
@@ -50,9 +57,14 @@ function(_pulp_refuse_view_editor_from_vellum context)
     if(_provider STREQUAL "vellum")
         message(FATAL_ERROR
             "${context}: this Pulp SDK serves Pulp::view from Vellum, so Pulp's own "
-            "view editor (the default editor, NATIVE_UI, GPU_UI, FULL_EDITOR or a "
-            "Pulp UI_SCRIPT) cannot be built with it. Use UI_ENGINE vellum with "
-            "UI_SCRIPT, UI <package> with a Vellum editor package, or NO_EDITOR.")
+            "view editor (NATIVE_UI, GPU_UI, FULL_EDITOR, LITE_EDITOR, a Pulp "
+            "UI_SCRIPT or a plug-in bundle's shared editor) cannot be built with it. "
+            "Use UI_ENGINE vellum (with "
+            "UI_SCRIPT for a scripted editor, or alone for the generated parameter "
+            "editor), UI <package> with a Vellum editor package, NO_EDITOR, or no "
+            "editor keyword, which builds view-free and opens the editor that "
+            "Processor::editor_factory() returns (ViewProcessor<> in pulp-vellum for "
+            "a create_view() tree).")
     endif()
 endfunction()
 

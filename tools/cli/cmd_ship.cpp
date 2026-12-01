@@ -613,14 +613,34 @@ static int enforce_no_dev_shared_ui(const std::vector<fs::path>& artifacts) {
     return 0;
 }
 
-// Development-only runtimes that must never reach a distributed artifact. A
-// dev-shared build may still be signed with a local identity (ad hoc or Apple
-// Development) so a host on this machine loads it; `allow_dev_shared` says so.
+static int enforce_no_editor_automation(const std::vector<fs::path>& artifacts) {
+    for (const auto& artifact : artifacts) {
+        const auto offender = pulp::cli::editor_automation_artifact_offender(artifact);
+        if (offender.empty())
+            continue;
+        std::cerr << "Error: refusing to distribute a plug-in built with the editor-automation "
+                     "test seam (PULP_EDITOR_AUTOMATION_EXTENSION=ON).\n"
+                  << "  Offending artifact: " << offender.string() << "\n"
+                  << "  It lets any host process drive its editor. Reconfigure with "
+                     "-DPULP_EDITOR_AUTOMATION_EXTENSION=OFF, rebuild, and re-run.\n";
+        return 1;
+    }
+    return 0;
+}
+
+// Development-only runtimes and test seams that must never reach a distributed
+// artifact. A dev-shared build, or one with the editor-automation seam, may
+// still be signed with a local identity (ad hoc or Apple Development) so a
+// host on this machine loads it; `allow_dev_shared` says so.
 static int enforce_no_development_runtimes(const std::vector<fs::path>& artifacts,
                                            bool allow_dev_shared = false) {
     if (int rc = enforce_no_vellum_d15(artifacts); rc != 0)
         return rc;
-    return allow_dev_shared ? 0 : enforce_no_dev_shared_ui(artifacts);
+    if (allow_dev_shared)
+        return 0;
+    if (int rc = enforce_no_editor_automation(artifacts); rc != 0)
+        return rc;
+    return enforce_no_dev_shared_ui(artifacts);
 }
 
 // Containers another tool built (a .zip, a flat .pkg, a .dmg) cannot be
@@ -934,19 +954,29 @@ static int scan_ship_container(const fs::path& artifact, ShipContainer kind,
                                                      "cannot be opened unattended");
     auto offender = pulp::cli::vellum_d15_artifact_offender(contents, false);
     const bool d15 = !offender.empty();
-    if (!d15)
+    bool automation = false;
+    if (!d15) {
+        offender = pulp::cli::editor_automation_artifact_offender(contents, false);
+        automation = !offender.empty();
+    }
+    if (!d15 && !automation)
         offender = pulp::cli::dev_shared_artifact_offender(contents, false);
     if (offender == contents)
         return refuse("its contents could not be read");
     if (!offender.empty()) {
         std::cerr << "Error: refusing to distribute " << chain << ": it contains "
-                  << (d15 ? "a development-only Vellum D15 GPU-audio runtime"
-                          : "a development-only dev-shared build (PULP_DEV_SHARED_UI=ON)")
+                  << (d15          ? "a development-only Vellum D15 GPU-audio runtime"
+                      : automation ? "a plug-in built with the editor-automation test seam "
+                                     "(PULP_EDITOR_AUTOMATION_EXTENSION=ON)"
+                                   : "a development-only dev-shared build (PULP_DEV_SHARED_UI=ON)")
                   << ".\n"
                   << "  Offending file inside it: " << fs::relative(offender, contents).string()
                   << "\n";
         if (d15)
             std::cerr << "  Rebuild what it packages without D15 before shipping it.\n";
+        else if (automation)
+            std::cerr << "  Rebuild what it packages with -DPULP_EDITOR_AUTOMATION_EXTENSION=OFF "
+                         "before shipping it.\n";
         else
             std::cerr << "  Rebuild what it packages with static links and re-run:\n"
                       << "    " << g_dev_shared_fix << "\n";

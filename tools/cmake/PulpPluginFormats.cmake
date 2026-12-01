@@ -426,10 +426,19 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
         _pulp_apply_view_mac_objc_suffix(${target}_CLAP)
         _pulp_dev_shared_ui_attach(${target} ${target}_CLAP _pulp_dev_shared)
     endif()
-    # Opt-in test-automation CLAP extension (pulp.editor-automation/1); the code
-    # is compiled out of the plug-in unless the consumer turns this on.
+    # Opt-in test-automation CLAP extensions (pulp.editor-automation/1 and /2);
+    # the forwarders are compiled out of the plug-in unless the consumer turns
+    # this on, and `pulp ship` refuses to distribute a plug-in that has them.
     if(PULP_EDITOR_AUTOMATION_EXTENSION)
         target_compile_definitions(${target}_CLAP PRIVATE PULP_EDITOR_AUTOMATION_EXTENSION=1)
+        get_property(_pulp_automation_warned GLOBAL PROPERTY PULP_EDITOR_AUTOMATION_WARNED)
+        if(NOT _pulp_automation_warned)
+            set_property(GLOBAL PROPERTY PULP_EDITOR_AUTOMATION_WARNED TRUE)
+            message(WARNING "PULP_EDITOR_AUTOMATION_EXTENSION is ON: CLAP plug-ins from this "
+                "build expose pulp.editor-automation/1 and /2, a test seam any host process "
+                "can drive. `pulp ship` refuses to distribute them; reconfigure with it OFF "
+                "for a shippable build.")
+        endif()
     endif()
     _pulp_apply_ui_script_definition(${target}_CLAP "${PULP_${target}_UI_SCRIPT}")
     _pulp_apply_macho_exports(${target}_CLAP "${target}_CLAP"
@@ -719,9 +728,11 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
         # Cocoa view factory. A plug-in that declares UI <package> gets the
         # view-free contract factory (au_v2_contract_view.mm) instead, which
         # serves the package's editor; any other editor-less AU reports no
-        # kAudioUnitProperty_CocoaUI, so hosts show their generic editor.
+        # kAudioUnitProperty_CocoaUI, so hosts show their generic editor. In an
+        # SDK whose UI is Vellum a plug-in with no editor keyword gets the
+        # contract factory too: its editor is Processor::editor_factory()'s.
         set(_pulp_au_contract_view "")
-        if(PULP_${target}_UI_PACKAGE)
+        if(PULP_${target}_UI_PACKAGE OR PULP_${target}_EDITOR_FROM_FACTORY)
             set(_pulp_au_contract_view ${_PULP_FORMAT_SOURCE_DIR}/au_v2_contract_view.mm)
         endif()
         add_library(${target}_AU MODULE
@@ -769,7 +780,7 @@ function(_pulp_add_au target name bundle_id version manufacturer category plugin
     set(_pulp_au_cocoa_class_suffix "${manufacturer_code}_${plugin_code}")
     string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _pulp_au_cocoa_class_suffix
         "${_pulp_au_cocoa_class_suffix}")
-    if(PULP_${target}_NO_EDITOR AND PULP_${target}_UI_PACKAGE)
+    if(PULP_${target}_NO_EDITOR AND (PULP_${target}_UI_PACKAGE OR PULP_${target}_EDITOR_FROM_FACTORY))
         target_compile_definitions(${target}_AU PRIVATE
             PULP_AU_CONTRACT_VIEW_FACTORY_CLASS=PulpAUContractViewFactory_${_pulp_au_cocoa_class_suffix}
             PULP_AU_CONTRACT_HOST_VIEW_CLASS=PulpAUContractHostView_${_pulp_au_cocoa_class_suffix})

@@ -36,6 +36,7 @@
 /// editors. `ParamPort::get()` and `ParamPort::info()` may be called from any
 /// thread.
 
+#include <pulp/format/editor_automation.hpp>
 #include <pulp/format/editor_host_kind.hpp>
 #include <pulp/format/plugin_descriptor.hpp>
 #include <pulp/state/parameter.hpp>
@@ -54,7 +55,8 @@
 
 namespace pulp::state {
 class StateStore;
-}
+struct ParamGroup;
+} // namespace pulp::state
 
 namespace pulp::format {
 
@@ -126,6 +128,11 @@ class ParamPort {
     virtual std::span<const state::ParamInfo> params() const = 0;
     /// One parameter's description, or null for an unknown id. Any thread.
     virtual const state::ParamInfo* info(state::ParamID id) const = 0;
+    /// The named parameter groups `ParamInfo::group_id` refers to, in
+    /// registration order. Empty by default, which a generated editor reads
+    /// as one ungrouped grid. `state::ParamGroup` is declared in
+    /// pulp/state/store.hpp, which a caller reading the groups includes.
+    virtual std::span<const state::ParamGroup> groups() const;
     /// The current plain value (the host's automation included). Any thread.
     virtual float get(state::ParamID id) const = 0;
 
@@ -180,8 +187,8 @@ class ParamPort {
 /// `add_listener()` are then refused, and the port's subscriptions are
 /// already removed.
 ///
-/// `params()` and `info()` describe the parameters as they were when the port
-/// was made. The span and pointers they return stay valid for the port's
+/// `params()`, `info()` and `groups()` describe the parameters as they were
+/// when the port was made. The span and pointers they return stay valid for the port's
 /// lifetime, connected or not, so an editor may keep them.
 class StateStoreParamPort final : public ParamPort {
   public:
@@ -193,6 +200,7 @@ class StateStoreParamPort final : public ParamPort {
 
     std::span<const state::ParamInfo> params() const override;
     const state::ParamInfo* info(state::ParamID id) const override;
+    std::span<const state::ParamGroup> groups() const override;
     float get(state::ParamID id) const override;
     void begin(state::ParamID id) override;
     void set(state::ParamID id, float plain_value) override;
@@ -383,32 +391,27 @@ enum class KeyDisposition : std::uint8_t {
     consumed = 1, ///< the editor handled it; the host must not act on it
 };
 
+/// `EditorContext::query_extension()` id a host answers with a non-null
+/// pointer when every key it offers through `Editor::offer_key()` has already
+/// been through the platform's key-equivalent pass over the editor's own
+/// native view, as the keys reaching an AppKit container have. That pass gave
+/// the editor's global shortcuts their one look at the press, so the editor's
+/// `offer_key()` must not offer the press to them again. A host that offers
+/// keys outside the native event path (VST3 `IPlugView::onKeyDown`) answers
+/// null, and there the offer is the only one.
+inline constexpr std::string_view editor_keys_after_native_pass_extension_id =
+    "dev.pulp.editor.keys-after-native-pass/1";
+
+/// `EditorContext::query_extension()` id a host answers with a non-null
+/// pointer when the editor's window is never shown: a headless capture, where
+/// the only output is the editor's frame capture. The editor should then
+/// render offscreen and create no presentable drawable or swapchain for its
+/// native view. The host still attaches the editor to a native parent, so size
+/// and backing scale behave as for a shown window. A host that may show the
+/// window answers null.
+inline constexpr std::string_view editor_offscreen_extension_id = "dev.pulp.editor.offscreen/1";
+
 // ── Editor ───────────────────────────────────────────────────────────────────
-
-/// Optional automation surface of an editor, so tooling (the `pulp control`
-/// UI tools, tests) can see and drive any editor whatever draws it. Requests
-/// and replies are JSON text. Each member reports false when the editor does
-/// not support it. Main thread.
-class EditorAutomation {
-  public:
-    virtual ~EditorAutomation() = default;
-
-    /// Encode the editor's current frame as PNG into `png`.
-    virtual bool capture_png(std::vector<std::uint8_t>& /*png*/) {
-        return false;
-    }
-    /// Apply one synthetic input request (a click, drag, key or text entry
-    /// described as JSON). On failure `error` says why.
-    virtual bool inject_input(std::string_view /*request_json*/, std::string& error) {
-        error = "input injection is not supported by this editor";
-        return false;
-    }
-    /// Answer an observation query (for example the element tree, or one
-    /// element's state) with a JSON snapshot in `reply_json`.
-    virtual bool observe(std::string_view /*query_json*/, std::string& /*reply_json*/) {
-        return false;
-    }
-};
 
 /// Optional attach diagnostics for an editor implementation.
 class EditorAttachDiagnostics {

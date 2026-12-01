@@ -100,6 +100,9 @@ class GpuWaveNetRealtimeNode : public GpuAudioNode {
     /// own this stamped node directly.
     GpuAudioStatus status_snapshot() const noexcept override;
     bool bind_realtime_path(detail::RealtimeGpuNodeBinding& binding) noexcept override;
+    /// Why the last prepare() acquired no provider (prepare() then fails), or
+    /// None. NotPrepared before the first prepare().
+    GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept override;
     /// Not a legacy FIFO node. GpuAudioTransport rejects an unprepared instance.
     void process_block(const audio::BufferView<const float>&, audio::BufferView<float>&,
                        std::uint32_t) final;

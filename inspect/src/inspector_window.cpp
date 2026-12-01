@@ -1,9 +1,16 @@
 // inspector_window.cpp — Tabbed inspector window implementation
 #include <pulp/inspect/inspector_window.hpp>
 #include <pulp/inspect/source_jump.hpp>          // launch_editor_url (Reveal in Figma)
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/design_frame_view.hpp>
+#include <vellum/view/buttons.hpp>     // TextButton (Reveal / Export)
+#include <vellum/view/text_editor.hpp> // note field
+#else
 #include <pulp/view/design_frame_view.hpp>
 #include <pulp/view/buttons.hpp>                 // TextButton (Reveal / Export)
 #include <pulp/view/text_editor.hpp>             // note field
+#endif
 
 #include <choc/text/choc_JSON.h>
 

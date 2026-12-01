@@ -52,123 +52,135 @@
     endif()
 
     add_executable(pulp-test-gpu-surface test_gpu_surface.cpp)
-    target_link_libraries(pulp-test-gpu-surface PRIVATE pulp::render Catch2::Catch2WithMain)
+    target_link_libraries(pulp-test-gpu-surface PRIVATE pulp::gpu-compute Catch2::Catch2WithMain)
     catch_discover_tests(pulp-test-gpu-surface ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
-    # SkiaSurface readback size on a real CAMetalLayer swapchain.
-    if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
-        add_executable(pulp-test-skia-surface-readback-macos
-            test_skia_surface_readback_macos.mm)
-        target_link_libraries(pulp-test-skia-surface-readback-macos PRIVATE
-            pulp::render Catch2::Catch2WithMain
-            "-framework Metal" "-framework QuartzCore")
-        catch_discover_tests(pulp-test-skia-surface-readback-macos
-            ${PULP_GPU_TEST_DISCOVERY_ARGS})
-    endif()
+    # The suites below drive the 2D renderer (surfaces, the Skia context, the
+    # typed pass API) or the view layer, which the in-tree Vellum UI mode serves
+    # from Vellum under its own API, so the mode leaves them out. The device and
+    # compute suites in this file link only pulp::gpu-compute or pulp::gpu-audio
+    # and stay. The mode reports each one it retires.
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        pulp-test-skia-surface-readback-macos pulp-test-gpu-surface-swapchain-macos
+        pulp-test-plugin-view-resize-macos pulp-test-skia-surface
+        pulp-test-text-raster-policy pulp-test-headless-surface pulp-test-gpu-pass
+        pulp-test-gpu-capabilities)
+    if(NOT _pulp_retired)
+        # SkiaSurface readback size on a real CAMetalLayer swapchain.
+        if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
+            add_executable(pulp-test-skia-surface-readback-macos
+                test_skia_surface_readback_macos.mm)
+            target_link_libraries(pulp-test-skia-surface-readback-macos PRIVATE
+                pulp::render Catch2::Catch2WithMain
+                "-framework Metal" "-framework QuartzCore")
+            catch_discover_tests(pulp-test-skia-surface-readback-macos
+                ${PULP_GPU_TEST_DISCOVERY_ARGS})
+        endif()
 
-    # Swapchain configures counted on a real CAMetalLayer. Reads the acquired
-    # wgpu::Texture's size, so it needs the Dawn headers Skia ships.
-    if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
-        add_executable(pulp-test-gpu-surface-swapchain-macos
-            test_gpu_surface_swapchain_macos.mm)
-        target_link_libraries(pulp-test-gpu-surface-swapchain-macos PRIVATE
-            pulp::render Catch2::Catch2WithMain
-            "-framework AppKit" "-framework Metal" "-framework QuartzCore")
-        target_include_directories(pulp-test-gpu-surface-swapchain-macos PRIVATE
-            ${SKIA_INCLUDE_DIRS})
-        if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
+        # Swapchain configures counted on a real CAMetalLayer. Reads the acquired
+        # wgpu::Texture's size, so it needs the Dawn headers Skia ships.
+        if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
+            add_executable(pulp-test-gpu-surface-swapchain-macos
+                test_gpu_surface_swapchain_macos.mm)
+            target_link_libraries(pulp-test-gpu-surface-swapchain-macos PRIVATE
+                pulp::render Catch2::Catch2WithMain
+                "-framework AppKit" "-framework Metal" "-framework QuartzCore")
             target_include_directories(pulp-test-gpu-surface-swapchain-macos PRIVATE
-                "${SKIA_INCLUDE_DIRS}/dawn")
+                ${SKIA_INCLUDE_DIRS})
+            if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
+                target_include_directories(pulp-test-gpu-surface-swapchain-macos PRIVATE
+                    "${SKIA_INCLUDE_DIRS}/dawn")
+            endif()
+            catch_discover_tests(pulp-test-gpu-surface-swapchain-macos
+                ${PULP_GPU_TEST_DISCOVERY_ARGS})
         endif()
-        catch_discover_tests(pulp-test-gpu-surface-swapchain-macos
+
+        # Live resize through the GPU plug-in host: a set_size flood, one final
+        # set_size, and a native resize with no host call (Logic's AU v2 path).
+        # Each frame configures once and notifies the processor once, with the
+        # latest size. It reads the host's GpuSurface, so it lives with the GPU
+        # tests (this file is included only with PULP_ENABLE_GPU) and links
+        # pulp::render, not in the pulp::view-only AppKit group.
+        if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
+            add_executable(pulp-test-plugin-view-resize-macos
+                test_plugin_view_host_resize_macos.mm)
+            target_link_libraries(pulp-test-plugin-view-resize-macos PRIVATE
+                pulp::view pulp::render Catch2::Catch2WithMain "-framework AppKit")
+            catch_discover_tests(pulp-test-plugin-view-resize-macos
+                ${PULP_GPU_TEST_DISCOVERY_ARGS})
+        endif()
+
+        # Skia surface test. It also covers SkPicture (.skp) serialization on the
+        # Graphite backend. The .skp round-trip cases include
+        # Skia headers directly (SkPicture, SkPictureRecorder, SkSerialProcs,
+        # SkPngEncoder), so this target needs SKIA_INCLUDE_DIRS even though
+        # pulp::render carries Skia privately.
+        # pulp::view for the SvgPathWidget gradient-stroke raster proof.
+        add_executable(pulp-test-skia-surface test_skia_surface.cpp)
+        target_link_libraries(pulp-test-skia-surface PRIVATE pulp::render pulp::view Catch2::Catch2WithMain)
+        if(PULP_HAS_SKIA)
+            target_compile_definitions(pulp-test-skia-surface PRIVATE PULP_HAS_SKIA=1)
+            target_include_directories(pulp-test-skia-surface PRIVATE ${SKIA_INCLUDE_DIRS})
+            if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
+                target_include_directories(pulp-test-skia-surface PRIVATE
+                    "${SKIA_INCLUDE_DIRS}/dawn")
+            endif()
+        endif()
+        catch_discover_tests(pulp-test-skia-surface ${PULP_GPU_TEST_DISCOVERY_ARGS})
+
+        # The glyph preblend every Skia surface is created with: selection rule,
+        # props, and that retained layers, screenshots and GPU surfaces carry it.
+        # The raster cases run everywhere; the GPU cases skip without an adapter.
+        add_executable(pulp-test-text-raster-policy test_text_raster_policy.cpp)
+        target_link_libraries(pulp-test-text-raster-policy PRIVATE
+            pulp::render pulp::view Catch2::Catch2WithMain)
+        target_compile_definitions(pulp-test-text-raster-policy PRIVATE
+            PULP_TEST_JETBRAINS_TTF="${CMAKE_SOURCE_DIR}/external/fonts/JetBrainsMono-Regular.ttf")
+        if(PULP_HAS_SKIA)
+            target_compile_definitions(pulp-test-text-raster-policy PRIVATE PULP_HAS_SKIA=1)
+            target_include_directories(pulp-test-text-raster-policy PRIVATE ${SKIA_INCLUDE_DIRS})
+        endif()
+        pulp_test_data(pulp-test-text-raster-policy NO_DEFINE
+            PATHS external/fonts/JetBrainsMono-Regular.ttf)
+        catch_discover_tests(pulp-test-text-raster-policy ${PULP_GPU_TEST_DISCOVERY_ARGS})
+
+        # HeadlessSurface CI wrapper: one-call offscreen Dawn/Skia helper
+        # for golden-test fixtures. Compiles on every
+        # build; runtime cases gate on PULP_HAS_SKIA && __APPLE__ at the
+        # source level and otherwise soft-skip when no Dawn adapter is
+        # available. Needs Skia headers directly for the SkPngEncoder /
+        # SkPixmap symbols the wrapper uses to PNG-encode the readback.
+        add_executable(pulp-test-headless-surface test_headless_surface.cpp)
+        target_link_libraries(pulp-test-headless-surface PRIVATE
+            pulp::render pulp::canvas Catch2::Catch2WithMain)
+        if(PULP_HAS_SKIA)
+            target_compile_definitions(pulp-test-headless-surface PRIVATE
+                PULP_HAS_SKIA=1)
+            target_include_directories(pulp-test-headless-surface PRIVATE
+                ${SKIA_INCLUDE_DIRS})
+        endif()
+        catch_discover_tests(pulp-test-headless-surface
             ${PULP_GPU_TEST_DISCOVERY_ARGS})
-    endif()
 
-    # Live resize through the GPU plug-in host: a set_size flood, one final
-    # set_size, and a native resize with no host call (Logic's AU v2 path).
-    # Each frame configures once and notifies the processor once, with the
-    # latest size. It reads the host's GpuSurface, so it lives with the GPU
-    # tests (this file is included only with PULP_ENABLE_GPU) and links
-    # pulp::render, not in the pulp::view-only AppKit group.
-    if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
-        add_executable(pulp-test-plugin-view-resize-macos
-            test_plugin_view_host_resize_macos.mm)
-        target_link_libraries(pulp-test-plugin-view-resize-macos PRIVATE
-            pulp::view pulp::render Catch2::Catch2WithMain "-framework AppKit")
-        catch_discover_tests(pulp-test-plugin-view-resize-macos
-            ${PULP_GPU_TEST_DISCOVERY_ARGS})
-    endif()
-
-    # Skia surface test — also covers SkPicture (.skp) serialization on the
-    # Graphite backend. The .skp round-trip cases include
-    # Skia headers directly (SkPicture, SkPictureRecorder, SkSerialProcs,
-    # SkPngEncoder), so this target needs SKIA_INCLUDE_DIRS even though
-    # pulp::render carries Skia privately.
-    # pulp::view for the SvgPathWidget gradient-stroke raster proof.
-    add_executable(pulp-test-skia-surface test_skia_surface.cpp)
-    target_link_libraries(pulp-test-skia-surface PRIVATE pulp::render pulp::view Catch2::Catch2WithMain)
-    if(PULP_HAS_SKIA)
-        target_compile_definitions(pulp-test-skia-surface PRIVATE PULP_HAS_SKIA=1)
-        target_include_directories(pulp-test-skia-surface PRIVATE ${SKIA_INCLUDE_DIRS})
-        if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
-            target_include_directories(pulp-test-skia-surface PRIVATE
-                "${SKIA_INCLUDE_DIRS}/dawn")
+        # Typed GPU pass API. The pure suite (format table, tier, readback layout,
+        # diagnostics) needs no device. The GPU suite draws on a native adapter
+        # and SKIPs without one; its validation cases fall back to Dawn's Null
+        # adapter, which still runs the WGSL compiler.
+        pulp_add_test_suite(pulp-test-gpu-capabilities
+            SOURCES test_gpu_capabilities.cpp
+            LIBRARIES pulp::render
+            INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/core/render/src)
+        add_executable(pulp-test-gpu-pass test_gpu_pass.cpp)
+        target_link_libraries(pulp-test-gpu-pass PRIVATE
+            pulp::render pulp::canvas Catch2::Catch2WithMain)
+        if(PULP_HAS_SKIA)
+            target_include_directories(pulp-test-gpu-pass PRIVATE ${SKIA_INCLUDE_DIRS})
+            if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
+                target_include_directories(pulp-test-gpu-pass PRIVATE "${SKIA_INCLUDE_DIRS}/dawn")
+            endif()
         endif()
+        catch_discover_tests(pulp-test-gpu-pass ${PULP_GPU_TEST_DISCOVERY_ARGS})
     endif()
-    catch_discover_tests(pulp-test-skia-surface ${PULP_GPU_TEST_DISCOVERY_ARGS})
-
-    # The glyph preblend every Skia surface is created with: selection rule,
-    # props, and that retained layers, screenshots and GPU surfaces carry it.
-    # The raster cases run everywhere; the GPU cases skip without an adapter.
-    add_executable(pulp-test-text-raster-policy test_text_raster_policy.cpp)
-    target_link_libraries(pulp-test-text-raster-policy PRIVATE
-        pulp::render pulp::view Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-text-raster-policy PRIVATE
-        PULP_TEST_JETBRAINS_TTF="${CMAKE_SOURCE_DIR}/external/fonts/JetBrainsMono-Regular.ttf")
-    if(PULP_HAS_SKIA)
-        target_compile_definitions(pulp-test-text-raster-policy PRIVATE PULP_HAS_SKIA=1)
-        target_include_directories(pulp-test-text-raster-policy PRIVATE ${SKIA_INCLUDE_DIRS})
-    endif()
-    pulp_test_data(pulp-test-text-raster-policy NO_DEFINE
-        PATHS external/fonts/JetBrainsMono-Regular.ttf)
-    catch_discover_tests(pulp-test-text-raster-policy ${PULP_GPU_TEST_DISCOVERY_ARGS})
-
-    # HeadlessSurface CI wrapper: one-call offscreen Dawn/Skia helper
-    # for golden-test fixtures. Compiles on every
-    # build; runtime cases gate on PULP_HAS_SKIA && __APPLE__ at the
-    # source level and otherwise soft-skip when no Dawn adapter is
-    # available. Needs Skia headers directly for the SkPngEncoder /
-    # SkPixmap symbols the wrapper uses to PNG-encode the readback.
-    add_executable(pulp-test-headless-surface test_headless_surface.cpp)
-    target_link_libraries(pulp-test-headless-surface PRIVATE
-        pulp::render pulp::canvas Catch2::Catch2WithMain)
-    if(PULP_HAS_SKIA)
-        target_compile_definitions(pulp-test-headless-surface PRIVATE
-            PULP_HAS_SKIA=1)
-        target_include_directories(pulp-test-headless-surface PRIVATE
-            ${SKIA_INCLUDE_DIRS})
-    endif()
-    catch_discover_tests(pulp-test-headless-surface
-        ${PULP_GPU_TEST_DISCOVERY_ARGS})
-
-    # Typed GPU pass API. The pure suite (format table, tier, readback layout,
-    # diagnostics) needs no device. The GPU suite draws on a native adapter
-    # and SKIPs without one; its validation cases fall back to Dawn's Null
-    # adapter, which still runs the WGSL compiler.
-    pulp_add_test_suite(pulp-test-gpu-capabilities
-        SOURCES test_gpu_capabilities.cpp
-        LIBRARIES pulp::render
-        INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/core/render/src)
-    add_executable(pulp-test-gpu-pass test_gpu_pass.cpp)
-    target_link_libraries(pulp-test-gpu-pass PRIVATE
-        pulp::render pulp::canvas Catch2::Catch2WithMain)
-    if(PULP_HAS_SKIA)
-        target_include_directories(pulp-test-gpu-pass PRIVATE ${SKIA_INCLUDE_DIRS})
-        if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
-            target_include_directories(pulp-test-gpu-pass PRIVATE "${SKIA_INCLUDE_DIRS}/dawn")
-        endif()
-    endif()
-    catch_discover_tests(pulp-test-gpu-pass ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
     # pulp_add_wgsl_shaders' validator must reject a broken shader and accept
     # a valid one; 77 (no Null adapter on the host) is a skip.
@@ -198,21 +210,25 @@
             RESOURCE_LOCK pulp_gpu LABELS "render;wgsl" TIMEOUT 60)
     endif()
 
-    # Caller SkSL whose locals share Graphite's runtime-effect parameter names
-    # (pos, inColor, destColor), drawn and read back on offscreen Graphite
-    # against a control shader.
-    add_executable(pulp-test-runtime-effect-names-gpu
-        test_runtime_effect_names_gpu.cpp)
-    target_link_libraries(pulp-test-runtime-effect-names-gpu PRIVATE
-        pulp::render pulp::canvas Catch2::Catch2WithMain)
-    if(PULP_HAS_SKIA)
-        target_compile_definitions(pulp-test-runtime-effect-names-gpu PRIVATE
-            PULP_HAS_SKIA=1)
-        target_include_directories(pulp-test-runtime-effect-names-gpu PRIVATE
-            ${SKIA_INCLUDE_DIRS})
+    # Drives the 2D renderer, which the in-tree Vellum UI mode serves from Vellum.
+    pulp_test_retired_in_vellum_mode(pulp-test-runtime-effect-names-gpu _pulp_retired)
+    if(NOT _pulp_retired)
+        # Caller SkSL whose locals share Graphite's runtime-effect parameter names
+        # (pos, inColor, destColor), drawn and read back on offscreen Graphite
+        # against a control shader.
+        add_executable(pulp-test-runtime-effect-names-gpu
+            test_runtime_effect_names_gpu.cpp)
+        target_link_libraries(pulp-test-runtime-effect-names-gpu PRIVATE
+            pulp::render pulp::canvas Catch2::Catch2WithMain)
+        if(PULP_HAS_SKIA)
+            target_compile_definitions(pulp-test-runtime-effect-names-gpu PRIVATE
+                PULP_HAS_SKIA=1)
+            target_include_directories(pulp-test-runtime-effect-names-gpu PRIVATE
+                ${SKIA_INCLUDE_DIRS})
+        endif()
+        catch_discover_tests(pulp-test-runtime-effect-names-gpu
+            ${PULP_GPU_TEST_DISCOVERY_ARGS})
     endif()
-    catch_discover_tests(pulp-test-runtime-effect-names-gpu
-        ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
     # Direct native Metal availability/timing probe. This is test-only: it
     # establishes the host capability before any production backend integration.
@@ -282,7 +298,10 @@
         # The kernel digest reads the WGSL the provider compiles from its source.
         pulp_test_data(pulp-test-native-metal-audio-comparator NO_DEFINE
             PATHS core/gpu_audio/src/detail/dawn_shared_io_provider.cpp)
-        if(PULP_HAS_SKIA AND TARGET pulp::render AND TARGET pulp::canvas)
+        # The render load uses Pulp's 2D renderer; in the in-tree Vellum UI mode
+        # pulp::render and pulp::canvas name Vellum's, so the load is left out.
+        if(PULP_HAS_SKIA AND TARGET pulp::render AND TARGET pulp::canvas
+                AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
             target_link_libraries(pulp-test-native-metal-audio-comparator PRIVATE
                 pulp::render pulp::canvas)
             target_compile_definitions(pulp-test-native-metal-audio-comparator PRIVATE
@@ -302,7 +321,7 @@
 
     # GPU compute tests.
     add_executable(pulp-test-gpu-compute test_gpu_compute.cpp)
-    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::render pulp::signal Catch2::Catch2WithMain)
+    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain)
     catch_discover_tests(pulp-test-gpu-compute ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
     # Read the production library identity; probes do not initialize it.
@@ -1025,11 +1044,11 @@
     # table. Confirms the WaveNet one-thread-per-sample gap and its siblings.
     add_executable(pulp-gpu-roofline-harness
         "${PROJECT_SOURCE_DIR}/tools/gpu_roofline/gpu_roofline_harness.cpp")
-    target_link_libraries(pulp-gpu-roofline-harness PRIVATE pulp::render pulp::signal)
+    target_link_libraries(pulp-gpu-roofline-harness PRIVATE pulp::gpu-compute pulp::signal)
 
     # Multi-instance WaveNet scaling bench (tooling, not a test): per-period wall,
     # thread CPU and GPU-busy time for N streams via per-instance or batched
     # forwards, each stream checked against a double-precision CPU reference.
     add_executable(pulp-gpu-wavenet-scaling-bench
         "${PROJECT_SOURCE_DIR}/tools/gpu_roofline/gpu_wavenet_scaling_bench.cpp")
-    target_link_libraries(pulp-gpu-wavenet-scaling-bench PRIVATE pulp::render pulp::runtime)
+    target_link_libraries(pulp-gpu-wavenet-scaling-bench PRIVATE pulp::gpu-compute pulp::runtime)

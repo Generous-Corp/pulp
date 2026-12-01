@@ -138,6 +138,7 @@
         "tools/cmake/PulpGpuAudioProviderIdentity.cmake",
         "tools/cmake/PulpGpuRuntime.cmake",
         "tools/cmake/PulpVellumLock.cmake",
+        "tools/cmake/PulpVellumResolve.cmake",
         "tools/cmake/PulpLiteEditorObjects.cmake",
         "tools/cmake/PulpMacOsArch.cmake",
         "tools/cmake/PulpPortableWav.cmake",
