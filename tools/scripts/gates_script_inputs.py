@@ -309,6 +309,8 @@ def check_census(root: Path, build: Path, shown: str) -> int:
     for line in out.splitlines()[-12:]:
         say(f"  {line}")
     if rc in (0, SKIP_EXIT):
+        if rc == SKIP_EXIT:
+            say(f"NOT CHECKED locally: {CENSUS_TEST} (consumption_census.py --check skipped on {shown})")
         verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out)
         return check_other_profiles(root, verified.group(1) if verified else None)
     if rc == 1:

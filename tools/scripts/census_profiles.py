@@ -16,9 +16,10 @@ governed background core, removed afterwards) with exactly its features. The two
 SDK switches are decided by what exists under external/, so a profile that
 records no VST3 or AudioUnit SDK is configured from a symlink overlay of the
 checkout that omits them; the checkout itself is never touched. A profile whose
-tree configures to a different key than the one asked for (no Skia library on
-this host, a platform the census records but this host is not) is reported as
-not configurable and left exactly as committed.
+tree configures to a different key than the one asked for is reported as not
+configurable only when the host explains the mismatch (no Skia library, or a
+different platform); a mismatch with the host's available features is a
+configuration error and fails the check.
 
 An uncommitted result cache (under the git common dir) remembers which profiles
 were verified for a digest of every tracked CMake file, the header inventory,
@@ -180,6 +181,32 @@ def environment_signature(root: Path) -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
+def skia_libraries_present(root: Path) -> bool:
+    """Whether this host has a Skia archive CMake could use for a GPU profile."""
+    roots = [root / "external" / "skia-build"]
+    for name in ("SKIA_DIR", "PULP_SKIA_CACHE", "PULP_SKIA_CACHE_ROOT"):
+        value = os.environ.get(name)
+        if value:
+            roots.append(Path(value))
+    for candidate in roots:
+        if not candidate.is_dir():
+            continue
+        if any(path.name in {"libskia.a", "skia.lib"} for path in candidate.rglob("*")):
+            return True
+    return False
+
+
+def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict) -> bool:
+    """Return true only for a mismatch explained by this host's capabilities."""
+    actual_platform = (f"{str(facts['system_name']).lower()}-"
+                       f"{str(facts['system_processor']).lower()}-")
+    if actual_platform != host_prefix():
+        return True
+    expected_skia = str(spec.features.get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
+    actual_skia = str(facts.get("features", {}).get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
+    return expected_skia and not actual_skia and not skia_libraries_present(root)
+
+
 def inputs_digest(root: Path) -> str:
     """A digest of everything a profile's measurement depends on that is checked in or ambient."""
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
@@ -299,11 +326,14 @@ def configure_profile(root: Path, spec: Spec, build: Path, scratch: Path,
     if compiled:
         return BROKEN, f"the configure compiled {', '.join(compiled[:3])}", source
     try:
-        configured = census.profile_key(census.load_facts(build))
+        facts = census.load_facts(build)
+        configured = census.profile_key(facts)
     except (census.CensusError, KeyError, ValueError, OSError) as error:
         return BROKEN, f"the configure left no usable census facts: {error}", source
     if configured != spec.key:
-        return UNAVAILABLE, f"this host configures that feature set as {configured}", source
+        if mismatch_is_host_unavailable(root, spec, facts):
+            return UNAVAILABLE, f"this host configures that feature set as {configured}", source
+        return BROKEN, f"configure produced feature set {configured}, expected {spec.key}", source
     return "", "", source
 
 

@@ -216,9 +216,18 @@ class CensusProfilesTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--census") + 1], str(self.root / "docs/status/consumption-profiles.json"))
         self.assertEqual(cmd[-1], "--check")
 
-    def test_a_configure_that_lands_on_another_key_is_not_configurable(self) -> None:
+    def test_a_gpu_profile_without_skia_is_not_configurable(self) -> None:
         why, _ = self.configure(cp.Spec(f"{HOST}-js+skia", features("OFF", gpu="ON")), features("OFF"))
         self.assertIn("configures that feature set as", why)
+        self.assertEqual(self.kind, cp.UNAVAILABLE)
+
+    def test_a_feature_mismatch_with_available_skia_is_a_configuration_error(self) -> None:
+        skia = self.root / "external" / "skia-build" / "darwin-arm64-gpu" / "lib" / "Release" / "libskia.a"
+        skia.parent.mkdir(parents=True)
+        skia.write_bytes(b"skia")
+        why, _ = self.configure(cp.Spec(KEY_NONE, features("OFF")), features("ON"))
+        self.assertEqual(self.kind, cp.BROKEN)
+        self.assertIn("expected", why)
 
     def test_a_broken_configure_is_an_error_never_an_unavailable_host(self) -> None:
         # What a change that breaks one sibling profile looks like must fail the gate, not exit 3.
@@ -470,6 +479,12 @@ class GatesIntegrationTests(unittest.TestCase):
     def test_a_host_the_census_does_not_record_prints_not_checked_on_the_77_path(self) -> None:
         result, out = self.run_check_census(77, "consumption_census_skipped reason=profile-not-recorded host=linux-x",
                                             3, "census_profiles: NOT CHECKED here: the census records no profile")
+        self.assertEqual(result, 0)
+        self.assertIn("NOT CHECKED locally: consumption-census-drift", out)
+
+    def test_a_local_77_stays_visible_when_siblings_are_current(self) -> None:
+        result, out = self.run_check_census(77, "consumption_census_skipped reason=profile-not-recorded",
+                                            0, "census_profiles: 1 profile(s) current")
         self.assertEqual(result, 0)
         self.assertIn("NOT CHECKED locally: consumption-census-drift", out)
 
