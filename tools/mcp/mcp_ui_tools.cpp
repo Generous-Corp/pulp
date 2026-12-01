@@ -485,8 +485,9 @@ std::string handle_fixture_screenshot(const std::string& params_json) {
     const auto binary = resolve_build_dir(root) / "tools" / "screenshot" / "pulp-screenshot";
     // Explicit scripts belong to the selected project, which may use Pulp's UI
     // even when this client uses Vellum. Demo rendering stays on the Vellum host.
+    std::error_code probe_error;
     if (ui_from_vellum() && (extract_string(params_json, "script").empty() || root.empty() ||
-                             !fs::is_regular_file(binary)))
+                             !fs::is_regular_file(binary, probe_error)))
         return vellum_mode_fixture_screenshot(params_json);
     if (root.empty())
         return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}],"
