@@ -2544,6 +2544,60 @@ class SdkUiSourceDetection(unittest.TestCase):
                 with rac.Archive(self._archive(Path(td), config)) as archive:
                     self.assertIs(rac.sdk_ui_from_vellum(archive), expected)
 
+    def _platform(self, root: Path, capabilities: list[str], ui_from_vellum: str) -> None:
+        platform = "darwin-arm64"
+        hosts = {
+            rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: standalone_manifest_payload(capabilities),
+            rac.CONTROL_STANDALONE_HOST_CLI_MEMBER: standalone_host_payload(capabilities),
+        }
+        write_archive(
+            root / rac.cli_asset_name(platform),
+            set(rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION)),
+            as_zip=False,
+            platform=platform,
+            payload_overrides=hosts,
+        )
+        write_archive(
+            root / rac.sdk_asset_name(platform),
+            set(rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION)),
+            as_zip=False,
+            platform=platform,
+            payload_overrides={
+                rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(capabilities),
+                rac.CONTROL_STANDALONE_HOST_SDK_MEMBER: standalone_host_payload(capabilities),
+                rac.SDK_PULP_CONFIG_MEMBER: (
+                    f'set(PULP_SDK_UI_FROM_VELLUM "{ui_from_vellum}")\n'.encode()
+                ),
+            },
+        )
+
+    def test_verify_platform_reads_the_sdk_for_both_archives(self) -> None:
+        contract = sorted(
+            STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._platform(root, contract, "ON")
+            rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False)
+        # Control: the same contract hosts in an SDK with Pulp's own UI fail,
+        # so the pass above came from the SDK's flag.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._platform(root, contract, "OFF")
+            with self.assertRaisesRegex(rac.ContentError, "capabilities"):
+                rac.verify_platform(
+                    root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False
+                )
+
+    def test_verify_platform_refuses_a_full_host_in_a_vellum_sdk(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._platform(root, STANDALONE_GPU_CAPABILITIES, "ON")
+            with self.assertRaisesRegex(rac.ContentError, "capabilities"):
+                rac.verify_platform(
+                    root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False
+                )
+
     def test_the_installed_config_template_sets_the_flag_the_reader_parses(self) -> None:
         # Control: the reader is only meaningful if the template writes the
         # line in the form it looks for.

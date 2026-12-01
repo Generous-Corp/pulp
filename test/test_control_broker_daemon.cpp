@@ -1434,9 +1434,21 @@ TEST_CASE("a contract-composition Standalone host serves a leased sequencer edit
     const auto denied_edit = invoke("dev.pulp.sequencer/state.edit@1", std::string{kEdit});
     REQUIRE(denied_edit.response);
     CHECK(denied_edit.response->result_code == ControlResultCode::LeaseConflict);
+    const auto read_loop = [&] {
+        const auto read = invoke("dev.pulp.sequencer/transport.loop.read@1", "{}");
+        INFO(read.explanation);
+        REQUIRE(read.succeeded());
+        const auto state = choc::json::parse(read.response->detail_json);
+        return std::pair{state["start_tick"].getWithDefault<std::int64_t>(-1),
+                         state["end_tick"].getWithDefault<std::int64_t>(-1)};
+    };
+    const auto loop_before = read_loop();
     const auto denied_loop = invoke("dev.pulp.sequencer/transport.loop.write@1", loop_write);
     REQUIRE(denied_loop.response);
     CHECK(denied_loop.response->result_code == ControlResultCode::LeaseConflict);
+    // The refused write left the transport's loop as it was.
+    CHECK(read_loop() == loop_before);
+    CHECK(loop_before != std::pair<std::int64_t, std::int64_t>{0, kFourQuarters});
     CHECK(engine_report().find("popped=0") != std::string::npos);
 
     const auto acquired = invoke("dev.pulp.session/control@1", R"({"action":"acquire"})");
@@ -1473,6 +1485,10 @@ TEST_CASE("a contract-composition Standalone host serves a leased sequencer edit
     const auto after_release = invoke("dev.pulp.sequencer/state.edit@1", std::string{kEdit});
     REQUIRE(after_release.response);
     CHECK(after_release.response->result_code == ControlResultCode::LeaseConflict);
+    // The refused edit never reached the engine: it still popped one command.
+    const auto final_report = engine_report();
+    INFO(final_report);
+    CHECK(final_report.find("popped=1") != std::string::npos);
     daemon.stop();
 #else
     SKIP("the installed control host is macOS-only");
