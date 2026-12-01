@@ -322,6 +322,16 @@ function(pulp_add_plugin target)
     # Read by format helpers that build a contract editor of their own (the AU
     # v2 Cocoa view factory); always refreshed so a removed UI leaves nothing.
     set(PULP_${target}_UI_PACKAGE "" CACHE INTERNAL "")
+    # `UI none` names no package. In an SDK that serves its UI from Vellum
+    # there is no Pulp view editor for it to leave in place, so it is the
+    # view-free editor-less plug-in there, as NO_EDITOR is.
+    if(PLUGIN_UI STREQUAL "none" AND NOT PLUGIN_NO_EDITOR)
+        _pulp_ui_provider(_pulp_ui_none_provider)
+        if(_pulp_ui_none_provider STREQUAL "vellum")
+            set(_pulp_no_editor_reason "UI none")
+            set(PLUGIN_NO_EDITOR TRUE)
+        endif()
+    endif()
     if(PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none")
         set(PULP_${target}_UI_PACKAGE "${PLUGIN_UI}" CACHE INTERNAL "")
         set(_pulp_ui_conflicts "")

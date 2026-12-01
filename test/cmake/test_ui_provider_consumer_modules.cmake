@@ -15,8 +15,8 @@
 #              view in pulp mode and view-free in vellum mode, where its editor
 #              is Processor::editor_factory()'s; a keyword that selects Pulp's
 #              own view editor is refused in vellum mode.
-#   no-editor  an editor-less plug-in and a UI <package> plug-in configure in
-#              both modes; the editor-less one's Standalone is view-free in
+#   no-editor  an editor-less plug-in, a UI <package> plug-in and a `UI none`
+#              plug-in configure in both modes; the editor-less one's Standalone is view-free in
 #              vellum mode only.
 #   bundle     pulp_add_plugin_bundle() links Pulp's view editor host in pulp
 #              mode; in vellum mode it builds view-free on the UI-free format
@@ -193,6 +193,15 @@ elseif(SCENARIO STREQUAL "no-editor")
         _expect_pass(${_mode} package "${_package}")
         _expect_text("no-editor=[TRUE] package=[ui-pkg]" "a UI package plug-in in ${_mode} mode")
     endforeach()
+    # `UI none` selects no package: Pulp's own editor stays in pulp mode, and in
+    # vellum mode, which has none, it is the view-free editor-less plug-in.
+    set(_none "pulp_add_plugin(Pnone BUNDLE_ID dev.pulp.none UI none)\nmessage(STATUS \"none: no-editor=[\${PULP_Pnone_NO_EDITOR}] view-free-standalone=[\${PULP_Pnone_VIEW_FREE_STANDALONE}] package=[\${PULP_Pnone_UI_PACKAGE}]\")")
+    _expect_pass(pulp none "${_none}")
+    _expect_text("none: no-editor=[FALSE] view-free-standalone=[FALSE] package=[]"
+        "UI none on Pulp's own editor in pulp mode")
+    _expect_pass(vellum none "${_none}")
+    _expect_text("none: no-editor=[TRUE] view-free-standalone=[TRUE] package=[]"
+        "UI none as the view-free editor-less plug-in in vellum mode")
 
 elseif(SCENARIO STREQUAL "bundle")
     set(_call "pulp_add_plugin_bundle(Pbundle BUNDLE_NAME Pbundle BUNDLE_ID dev.pulp.bundle VERSION 1.0.0 MANUFACTURER Pulp)\nmessage(STATUS \"bundle-view=[\${PULP_Pbundle_VIEW_TARGET}]\")")
