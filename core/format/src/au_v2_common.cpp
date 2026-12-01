@@ -439,11 +439,20 @@ void wire_host_parameter_bridge(state::StateStore& store, AudioUnit unit,
                                 state::ListenerToken& out_listener, HostParameterNotify notify) {
     if (!notify)
         notify = notify_host_parameter_event;
+    // The guard remembers what the host wrote, so a plug-in that mirrors a
+    // host-written value back on the main thread (e.g. after quantising it) is
+    // not reported as editing that parameter, including through the bracket a
+    // one-shot edit opens around itself.
+    auto guard = std::make_shared<HostWriteEchoGuard>();
     store.set_gesture_callbacks(
-        [unit, notify](state::ParamID id) {
+        [unit, notify, guard](state::ParamID id) {
+            if (pthread_main_np() != 0 && guard->is_one_shot_echo(id))
+                return;
             notify(unit, kAudioUnitEvent_BeginParameterChangeGesture, id);
         },
-        [unit, notify](state::ParamID id) {
+        [unit, notify, guard](state::ParamID id) {
+            if (pthread_main_np() != 0 && guard->is_one_shot_echo(id))
+                return;
             notify(unit, kAudioUnitEvent_EndParameterChangeGesture, id);
         });
 
@@ -452,11 +461,6 @@ void wire_host_parameter_bridge(state::StateStore& store, AudioUnit unit,
     // thread (correct); a host write fires it inside ScopedHostParamWrite, so
     // the echo is suppressed. The render thread never writes the store, so
     // this never notifies from the render thread.
-    //
-    // The guard remembers what the host wrote, so a plug-in that mirrors a
-    // host-written value back on the main thread (e.g. after quantising it) is
-    // not reported as editing that parameter.
-    auto guard = std::make_shared<HostWriteEchoGuard>();
     out_listener = store.add_listener(
         [unit, guard, &store, notify](state::ParamID id, float /*value*/) {
             const bool on_main = pthread_main_np() != 0;

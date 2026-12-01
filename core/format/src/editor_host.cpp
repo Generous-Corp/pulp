@@ -3,6 +3,10 @@
 
 #include <pulp/format/editor_host.hpp>
 
+#include <pulp/format/host_parameter_edit.hpp>
+
+#include <optional>
+
 #include <pulp/runtime/log.hpp>
 #include <pulp/state/listener_token.hpp>
 #include <pulp/state/store.hpp>
@@ -175,6 +179,13 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
         // A write outside a gesture is a complete edit. Hosts expect every
         // editor value change inside a begin/end bracket (VST3 performEdit is
         // only valid between beginEdit and endEdit), so bracket it here.
+        // With no gesture open on it from anywhere, the bracket is marked as
+        // the write's own, so a format's echo guard still treats a script
+        // mirroring a host-written value as the bare write it is and reports
+        // nothing, as it does for a write straight to the store.
+        std::optional<ScopedOneShotParameterEdit> one_shot;
+        if (!store.gesture_open(id))
+            one_shot.emplace(id);
         store.acquire_gesture(id);
         store.set_value(id, plain_value);
         store.release_gesture(id);

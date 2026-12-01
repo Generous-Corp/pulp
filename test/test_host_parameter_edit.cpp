@@ -17,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/format/editor_host.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/state/store.hpp>
 
@@ -436,4 +437,86 @@ TEST_CASE("an unmarked background write is not host automation", "[host-paramete
     std::thread([&] { store.set_value_rt(kGain, 0.2f); }).join();
     store.set_value(kGain, 0.3f);
     REQUIRE(log.count(EditLog::Entry::Kind::value) == 1);
+}
+
+// A script that mirrors host automation through a ParamPort (an editor with no
+// gesture of its own, such as a scripted UI reacting to playback) writes a bare
+// one-shot that the port brackets itself. The bracket must not turn the echo
+// into a user edit: the host sees nothing, as for the same write made straight
+// to the store.
+TEST_CASE("a port one-shot mirroring host automation reports nothing",
+          "[host-parameter-edit][echo][one-shot]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+    StateStoreParamPort port(store);
+
+    for (int block = 0; block < 20; ++block) {
+        const float host_value = 0.04f * static_cast<float>(block) + 0.01f;
+        host_writes_on_audio_thread(store, kGain, host_value);
+        port.set(kGain, std::round(host_value * 10.0f) / 10.0f);
+    }
+    CHECK(log.stream().empty());
+
+    // The same mirror written straight to the store, the default editor path.
+    host_writes_on_audio_thread(store, kGain, 0.33f);
+    store.set_value(kGain, 0.3f);
+    CHECK(log.stream().empty());
+}
+
+TEST_CASE("a port one-shot to a parameter the host has not written keeps its bracket",
+          "[host-parameter-edit][echo][one-shot]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    constexpr ParamID kOther = 2;
+    add_unit_param(store, kOther, "Other");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+    StateStoreParamPort port(store);
+
+    host_writes_on_audio_thread(store, kGain, 0.4f);
+    port.set(kOther, 0.9f);
+    CHECK(log.stream() == "B V V E");
+    for (const auto& entry : log.entries)
+        CHECK(entry.id == kOther);
+}
+
+TEST_CASE("a port gesture on a host-written parameter is still the user's edit",
+          "[host-parameter-edit][echo][one-shot]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+    StateStoreParamPort port(store);
+
+    host_writes_on_audio_thread(store, kGain, 0.4f);
+    port.begin(kGain);
+    port.set(kGain, 0.8f);
+    port.end(kGain);
+    CHECK(log.stream() == "B V V E");
+
+    // A bare write while another editor holds a gesture is that gesture's value.
+    log.entries.clear();
+    host_writes_on_audio_thread(store, kGain, 0.5f);
+    store.begin_gesture(kGain);
+    port.set(kGain, 0.6f);
+    store.end_gesture(kGain);
+    CHECK(log.stream() == "B V V E");
+}
+
+TEST_CASE("a one-shot echo needs the one-shot scope and a recent host write",
+          "[host-parameter-edit][echo][one-shot]") {
+    HostWriteEchoGuard guard;
+    guard.note_host_write(kGain);
+    const auto after_write = HostWriteEchoGuard::now_ns();
+    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write));  // no scope
+    {
+        const ScopedOneShotParameterEdit one_shot(kGain);
+        CHECK(guard.is_one_shot_echo_at(kGain, after_write));
+        CHECK_FALSE(guard.is_one_shot_echo_at(kGain + 1, after_write));  // other parameter
+        CHECK_FALSE(guard.is_one_shot_echo_at(
+            kGain, after_write + HostWriteEchoGuard::kWindowNs + 1'000'000));
+    }
+    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write));  // scope closed
 }

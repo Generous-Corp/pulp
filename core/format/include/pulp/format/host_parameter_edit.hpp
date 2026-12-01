@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <functional>
 #include <thread>
+#include <utility>
 
 namespace pulp::format {
 
@@ -93,6 +94,37 @@ inline bool in_non_editor_parameter_write() noexcept {
            ScopedProcessorParameterWrite::active();
 }
 
+/// Marks a one-shot editor write to @p id that the writer brackets itself: a
+/// write made outside any gesture that opens and closes its own gesture around
+/// the value (StateStoreParamPort::set). The bracket keeps the write legal for
+/// a format that only accepts values inside a gesture, but it must not make
+/// a mirrored host value look like a user edit, so an echo guard treats the
+/// whole bracket as one bare write: a host-written parameter's one-shot is an
+/// echo and reaches the host as nothing at all.
+///
+/// Only a write made while no gesture is open on @p id may be marked: inside a
+/// gesture someone else holds, the write is that gesture's value.
+class ScopedOneShotParameterEdit {
+public:
+    explicit ScopedOneShotParameterEdit(state::ParamID id) noexcept
+        : previous_(std::exchange(current(), static_cast<std::uint64_t>(id) + 1)) {}
+    ScopedOneShotParameterEdit(const ScopedOneShotParameterEdit&) = delete;
+    ScopedOneShotParameterEdit& operator=(const ScopedOneShotParameterEdit&) = delete;
+    ~ScopedOneShotParameterEdit() noexcept { current() = previous_; }
+
+    /// True on this thread inside a one-shot edit of @p id.
+    static bool active_for(state::ParamID id) noexcept {
+        return current() == static_cast<std::uint64_t>(id) + 1;
+    }
+
+private:
+    static std::uint64_t& current() noexcept {
+        thread_local std::uint64_t key = 0;  // id + 1; 0 means none
+        return key;
+    }
+    std::uint64_t previous_;
+};
+
 /// Remembers which parameters the host wrote recently, so a plug-in that
 /// mirrors a host-written value back into the store is not reported as editing
 /// that parameter.
@@ -130,8 +162,16 @@ class HostWriteEchoGuard {
     void note_host_write(state::ParamID id) noexcept;
 
     /// True when @p id was host-written within the window and the editor has no
-    /// gesture open on it. Call on the main thread, for a non-host write.
+    /// gesture open on it, or the only gesture is a one-shot edit's own
+    /// bracket (ScopedOneShotParameterEdit). Call on the main thread, for a
+    /// non-host write.
     bool is_echo(const state::StateStore& store, state::ParamID id) const noexcept;
+
+    /// True inside a one-shot edit of @p id that is an echo: the begin and end
+    /// of its bracket are then not reported either. Main thread.
+    bool is_one_shot_echo(state::ParamID id) const noexcept;
+    /// Test seam: same as `is_one_shot_echo` with an explicit clock reading.
+    bool is_one_shot_echo_at(state::ParamID id, std::int64_t now_ns) const noexcept;
 
     /// Test seam: same as `is_echo` with an explicit clock reading.
     bool is_echo_at(const state::StateStore& store, state::ParamID id,
@@ -144,6 +184,8 @@ class HostWriteEchoGuard {
     }
 
   private:
+    bool written_within_window(state::ParamID id, std::int64_t now_ns) const noexcept;
+
     static constexpr std::size_t kSlots = 1024;
     static constexpr std::size_t kProbe = 16;
     struct Slot {
