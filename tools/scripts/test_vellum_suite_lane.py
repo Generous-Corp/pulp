@@ -35,6 +35,12 @@ class AccountTests(unittest.TestCase):
     def test_only_ui_reasons_are_accounted(self) -> None:
         self.assertEqual(lane.retired_ui_suites(self.list), {"pulp-test-a": "pulp-ui", "pulp-test-b": "design-import"})
 
+    def test_an_option_gated_entry_is_still_retired(self) -> None:
+        self.list.write_text('set(_l\n    "pulp-test-gpu|pulp-ui|PULP_ENABLE_GPU"\n'
+                             '    "pulp-test-cli|control-full:pulp-standalone"\n)\n',
+                             encoding="utf-8")
+        self.assertEqual(lane.retired_ui_suites(self.list), {"pulp-test-gpu": "pulp-ui"})
+
     def test_complete_manifest_passes(self) -> None:
         manifest = {"pulp-test-a": {"disposition": "lane"}, "pulp-test-b": {"disposition": "lane-queued"}}
         self.assertEqual(lane.account(lane.retired_ui_suites(self.list), manifest, gate=False), [])
