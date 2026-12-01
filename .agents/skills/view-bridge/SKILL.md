@@ -274,7 +274,20 @@ function whose body depends on a per-TU define is also an ODR hazard: the
 linker keeps whichever copy it sees first. The proof is
 `ui-script-plugin-editor-{vst3,clap,au}` (built bundles opened through
 `PluginSlot`, asserting `mode=scripted`, `gpu=true`, and the script's own
-console line) plus `ui-script-plugin-editor-installed-sdk`.
+console line) plus `ui-script-plugin-editor-installed-sdk`. The fixture is a
+`UI_ENGINE vellum` plug-in, so those tests run on the Vellum route in the
+default build and in the in-tree mode alike; Pulp's own `UI_SCRIPT` plug-in
+was removed with the cutover. The Vellum scripted editor root
+(`integrations/pulp-vellum/src/scripted_editor_root.hpp`) logs
+`Vellum editor: opened '<script>' (mode=scripted, gpu=...)` when it attaches
+and Vellum's scripted session logs the script's console as
+`script-ui[<level>] <message>`, the form Pulp's scripted editor used, so do
+not forward the console again (each line would print twice). A generated
+editor logs neither, so a fallback to AutoUi fails those tests. The CLAP probe scans through the
+isolated scan worker and is handed `PULP_SCAN_WORKER`; without it the scanner
+finds no CLAP bundle at all. The fixture's tests carry the `pulp-vellum` label
+and require the `ui-script-vellum-route` build fixture, which builds the
+bundles, the probe and the worker.
 
 ### Pick the UI stack before writing the editor
 

@@ -362,7 +362,11 @@ hard error in every wrapper, not a vacuous pass. The per-class scans
 (`release-artifact-scan-sdk-libraries`, `-cli-pulp-cli`,
 `-plugin-bundle-…`, `-standalone-…`) apply the gates the configure derives
 (`pulp_release_artifact_active_gates`) to every installed SDK library, the
-C++ CLI and the fixture plug-in built through `pulp_add_plugin`.
+C++ CLI and the fixture plug-in built through `pulp_add_plugin`. That fixture
+is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
+plug-in-bundle and standalone scans exist only in a build with the scripted
+Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
+neither and says nothing, because the scan helper skips a missing target.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of
