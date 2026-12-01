@@ -6161,9 +6161,14 @@
         {
           "path": "inspect/src/control_standalone_host.cpp",
           "needles": [
-            "dev.pulp.sequencer/state.read@1",
-            "dev.pulp.sequencer/state.edit@1",
             "create_standalone_sequencer_state_channel"
+          ]
+        },
+        {
+          "path": "inspect/src/control_standalone_host_core.hpp",
+          "needles": [
+            "dev.pulp.sequencer/state.read@1",
+            "dev.pulp.sequencer/state.edit@1"
           ]
         },
         {
@@ -6217,7 +6222,7 @@
             },
             {
               "kind": "executor_binding",
-              "path": "inspect/src/control_standalone_host.cpp",
+              "path": "inspect/src/control_standalone_host_core.hpp",
               "needles": [
                 "make_control_sequencer_state_read_executor(sequencer_target)",
                 "make_control_sequencer_state_edit_executor(sequencer_target)",
@@ -8705,10 +8710,15 @@
           ]
         },
         {
-          "path": "inspect/src/control_standalone_host.cpp",
+          "path": "inspect/src/control_standalone_host_core.hpp",
           "needles": [
             "make_control_timeline_document_session_executor(",
-            "create_standalone_timeline_document_session_source(plan)",
+            "create_standalone_timeline_document_session_source(plan)"
+          ]
+        },
+        {
+          "path": "inspect/src/control_standalone_registry.inc",
+          "needles": [
             "install_standalone_timeline_document_session_factory(",
             "std::atomic<detail::StandaloneTimelineDocumentSessionFactory>& timeline_document_session_factory() {",
             "compare_exchange_strong"
@@ -8810,10 +8820,16 @@
             },
             {
               "kind": "executor_binding",
-              "path": "inspect/src/control_standalone_host.cpp",
+              "path": "inspect/src/control_standalone_host_core.hpp",
               "needles": [
                 "make_control_timeline_document_session_executor(",
-                "detail::create_standalone_timeline_document_session_source(plan)",
+                "detail::create_standalone_timeline_document_session_source(plan)"
+              ]
+            },
+            {
+              "kind": "executor_binding",
+              "path": "inspect/src/control_standalone_registry.inc",
+              "needles": [
                 "install_standalone_timeline_document_session_factory("
               ]
             },

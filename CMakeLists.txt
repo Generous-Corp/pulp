@@ -1057,6 +1057,11 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
     if(_pulp_control_standalone_composition STREQUAL "full")
         list(APPEND _pulp_control_standalone_capabilities
             "dev.pulp.gpu/health.read@1")
+    elseif(_pulp_control_standalone_composition STREQUAL "contract")
+        # Session control and a parameter gesture prove the installed host's
+        # controller lease and a write round trip where the UI comes from Vellum.
+        list(APPEND _pulp_control_standalone_capabilities
+            "dev.pulp.session/control@1" "dev.pulp.state/parameter-gesture@1")
     endif()
     _pulp_cache_control_declarations(pulp-control-standalone-host
         developer-local

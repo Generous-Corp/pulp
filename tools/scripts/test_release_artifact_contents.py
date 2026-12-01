@@ -2307,7 +2307,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             )
 
 
-def cmake_standalone_capability_declaration() -> tuple[list[str], list[str]]:
+def cmake_standalone_capability_declaration() -> tuple[list[str], list[str], list[str]]:
     """Read the host's capability sets out of CMakeLists.txt.
 
     CMake decides what the standalone host declares and this module decides what
@@ -2333,25 +2333,30 @@ def cmake_standalone_capability_declaration() -> tuple[list[str], list[str]]:
     base = [entry for entry in seed.group(1).split(";") if entry]
     # The optional set is declared only when the host's control runtime holds
     # the full Standalone composition, which needs the GPU (inspect/CMakeLists.txt).
+    # The contract composition (the UI from Vellum) declares its own set.
     guarded = re.search(
         r"if\(_pulp_control_standalone_composition STREQUAL \"full\"\)\s*"
         r"list\(APPEND _pulp_control_standalone_capabilities\s*\"([^\"]*)\"\s*\)\s*"
+        r"elseif\(_pulp_control_standalone_composition STREQUAL \"contract\"\)\s*"
+        r"(?:#[^\n]*\n\s*)*"
+        r"list\(APPEND _pulp_control_standalone_capabilities\s*((?:\"[^\"]*\"\s*)+)\)\s*"
         r"endif\(\)",
         text,
     )
     if guarded is None:
         raise AssertionError(
-            "CMakeLists.txt no longer guards a capability behind the full Standalone "
-            "composition in a form this test can read; update the parser with the "
-            "CMake change"
+            "CMakeLists.txt no longer guards a capability behind the full and contract "
+            "Standalone compositions in a form this test can read; update the parser "
+            "with the CMake change"
         )
     optional = [entry for entry in guarded.group(1).split(";") if entry]
-    if not base or not optional:
+    contract = re.findall(r"\"([^\"]+)\"", guarded.group(2))
+    if not base or not optional or not contract:
         raise AssertionError(
             f"parsed an empty capability set from CMakeLists.txt: "
-            f"base={base}, optional={optional}"
+            f"base={base}, optional={optional}, contract={contract}"
         )
-    return base, optional
+    return base, optional, contract
 
 
 def standalone_capability_archive(root: Path, capabilities: list[str]) -> Path:
@@ -2379,23 +2384,32 @@ class StandaloneHostCapabilityContract(unittest.TestCase):
     """The accepted capability sets, checked against the build that emits them."""
 
     def test_python_sets_match_the_cmake_declaration(self) -> None:
-        base, optional = cmake_standalone_capability_declaration()
+        base, optional, contract = cmake_standalone_capability_declaration()
         self.assertEqual(
             sorted(rac.CONTROL_STANDALONE_HOST_BASE_CAPABILITIES), sorted(base)
         )
         self.assertEqual(
             sorted(rac.CONTROL_STANDALONE_HOST_GPU_CAPABILITIES), sorted(optional)
         )
+        self.assertEqual(
+            sorted(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES), sorted(contract)
+        )
 
-    def test_accepted_sets_are_exactly_base_and_base_plus_optional(self) -> None:
+    def test_accepted_sets_are_exactly_base_and_base_plus_each_composition(self) -> None:
         base = tuple(sorted(rac.CONTROL_STANDALONE_HOST_BASE_CAPABILITIES))
-        both = tuple(
+        full = tuple(
             sorted(
                 rac.CONTROL_STANDALONE_HOST_BASE_CAPABILITIES
                 + rac.CONTROL_STANDALONE_HOST_GPU_CAPABILITIES
             )
         )
-        self.assertEqual(rac.CONTROL_STANDALONE_HOST_CAPABILITY_SETS, (base, both))
+        contract = tuple(
+            sorted(
+                rac.CONTROL_STANDALONE_HOST_BASE_CAPABILITIES
+                + rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES
+            )
+        )
+        self.assertEqual(rac.CONTROL_STANDALONE_HOST_CAPABILITY_SETS, (base, full, contract))
 
     def test_accepted_sets_are_sorted_and_unique(self) -> None:
         # The host emits them sorted, so a mismatch reads as a missing or extra
@@ -2407,10 +2421,12 @@ class StandaloneHostCapabilityContract(unittest.TestCase):
     def test_the_parser_finds_a_real_declaration(self) -> None:
         # Control: the parser above returns nothing when pointed at the wrong
         # text, so a passing drift test cannot be an empty comparison.
-        base, optional = cmake_standalone_capability_declaration()
+        base, optional, contract = cmake_standalone_capability_declaration()
         self.assertTrue(base)
         self.assertTrue(optional)
+        self.assertTrue(contract)
         self.assertNotEqual(base, optional)
+        self.assertNotEqual(optional, contract)
 
 
 class StandaloneHostCapabilityConfigurations(unittest.TestCase):
@@ -2420,6 +2436,29 @@ class StandaloneHostCapabilityConfigurations(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = standalone_capability_archive(Path(td), STANDALONE_GPU_CAPABILITIES)
             rac.verify_cli_archive(path, "darwin-arm64", VERSION)
+
+    def test_contract_composition_artifact_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = standalone_capability_archive(
+                Path(td),
+                sorted(
+                    STANDALONE_BASE_CAPABILITIES
+                    + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+                ),
+            )
+            rac.verify_cli_archive(path, "darwin-arm64", VERSION)
+
+    def test_negative_control_rejects_contract_and_gpu_together(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = standalone_capability_archive(
+                Path(td),
+                sorted(
+                    STANDALONE_GPU_CAPABILITIES
+                    + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+                ),
+            )
+            with self.assertRaisesRegex(rac.ContentError, "capabilities"):
+                rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_gpu_disabled_artifact_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as td:

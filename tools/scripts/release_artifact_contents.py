@@ -103,6 +103,12 @@ CONTROL_STANDALONE_HOST_BASE_CAPABILITIES = (
     "dev.pulp.state/read@1",
 )
 CONTROL_STANDALONE_HOST_GPU_CAPABILITIES = ("dev.pulp.gpu/health.read@1",)
+# Declared when the host's control runtime holds the contract composition (an
+# SDK whose UI comes from Vellum).
+CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES = (
+    "dev.pulp.session/control@1",
+    "dev.pulp.state/parameter-gesture@1",
+)
 # The host emits its capabilities sorted, so each accepted configuration is
 # pinned sorted and a reordering reads as a mismatch rather than passing.
 CONTROL_STANDALONE_HOST_CAPABILITY_SETS = (
@@ -111,6 +117,12 @@ CONTROL_STANDALONE_HOST_CAPABILITY_SETS = (
         sorted(
             CONTROL_STANDALONE_HOST_BASE_CAPABILITIES
             + CONTROL_STANDALONE_HOST_GPU_CAPABILITIES
+        )
+    ),
+    tuple(
+        sorted(
+            CONTROL_STANDALONE_HOST_BASE_CAPABILITIES
+            + CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES
         )
     ),
 )

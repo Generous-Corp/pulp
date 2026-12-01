@@ -125,9 +125,10 @@ endfunction()
 # Builds the control broker in an option-on tree with the GPU on. The broker is
 # build-ordered after the installed Standalone control host, so the host and the
 # Standalone control runtime build with it, and the host's control-shipping scan
-# runs on the linked binary. In the mode the host holds the minimal Standalone
-# composition, so it must link the view-free Standalone core and declare no
-# capability that composition does not serve (the scan refuses one). `ninja` is
+# runs on the linked binary. In the mode the host holds the contract Standalone
+# composition: it links the view-free Standalone core, serves session control
+# and a parameter gesture through the installed host, and declares no GPU
+# health (the scan refuses a declared capability whose implementation is absent). `ninja` is
 # the scenario's ninja, or empty when it configured with the default generator;
 # the link-line check reads Ninja's build graph and is skipped without it.
 function(_vellum_in_tree_control_build build_dir ninja)
@@ -154,7 +155,21 @@ function(_vellum_in_tree_control_build build_dir ninja)
     endforeach()
     file(READ "${_manifest}" _capabilities)
     _expect("${_capabilities}" "\"dev\\.pulp\\.state/read@1\"" "state read declared by the Standalone control host")
-    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the minimal Standalone control host")
+    _expect("${_capabilities}" "\"dev\\.pulp\\.session/control@1\"" "session control declared by the contract Standalone control host")
+    _expect("${_capabilities}" "\"dev\\.pulp\\.state/parameter-gesture@1\"" "a parameter gesture declared by the contract Standalone control host")
+    _reject("${_capabilities}" "dev\\.pulp\\.gpu/health\\.read@1" "GPU health declared by the contract Standalone control host")
+    # The broker launches the host under library validation, so the host must
+    # load no Vellum runtime library signed by another identity.
+    if(APPLE)
+        execute_process(COMMAND otool -L "${build_dir}/inspect/pulp-control-standalone-host"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _loads ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: otool could not read the Standalone control host:\n${_err}")
+        endif()
+        _vellum_in_tree_load_commands("${_loads}" _loads)
+        _expect("${_loads}" "libSystem" "the control host's load commands (control: libSystem)")
+        _reject("${_loads}" "vellum" "a Vellum runtime library among the Standalone control host's load commands")
+    endif()
     if(ninja)
         execute_process(COMMAND "${ninja}" -C "${build_dir}" -t commands pulp-control-standalone-host
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _commands ERROR_QUIET)
@@ -292,24 +307,26 @@ function(_vellum_in_tree_control_plugin build_dir)
         "        \"${_src}/probe.cmake\")\n"
         "endif()\n")
 
-    # Refused: session control is served by the full composition only.
+    # Refused: UI capture is served by the full composition only.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
-            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.session/control@1"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.ui/capture@1"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_out}${_err}")
     if(_rc EQUAL 0)
-        message(FATAL_ERROR "real: a plug-in declaring session control configured against the minimal Standalone composition:\n${_text}")
+        message(FATAL_ERROR "real: a plug-in declaring UI capture configured against the contract Standalone composition:\n${_text}")
     endif()
-    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.session/control@1' is not yet implemented by the canonical Standalone adapter"
-        "session control refused against the minimal Standalone composition")
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' is not yet implemented by the canonical Standalone adapter"
+        "UI capture refused against the contract Standalone composition")
 
+    # Accepted: the set a control-proof plug-in declares (Forge's Instrument
+    # proof), with session control and a parameter gesture.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
-            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.state/read@1"
+            "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.session/control@1,dev.pulp.state/read@1,dev.pulp.state/parameter-gesture@1"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: a plug-in declaring instance and state read did not configure in the mode:\n${_out}${_err}")
+        message(FATAL_ERROR "real: a plug-in declaring session control and a parameter gesture did not configure in the mode:\n${_out}${_err}")
     endif()
     file(STRINGS "${build_dir}/CMakeCache.txt" _manifest_line
         REGEX "^PULP_InTreeControlProbe_INSPECTOR_MANIFEST:")
@@ -325,10 +342,14 @@ function(_vellum_in_tree_control_plugin build_dir)
         message(FATAL_ERROR "real: the control probe plug-in's Standalone or control host did not build in the mode:\n${_out}${_err}")
     endif()
     file(READ "${_manifest}" _capabilities)
-    _expect("${_capabilities}" "\"capabilities\": \\[\"dev\\.pulp\\.instance/read@1\", \"dev\\.pulp\\.state/read@1\"\\]"
-        "exactly instance and state read declared by the control probe plug-in")
+    foreach(_capability instance/read session/control state/read state/parameter-gesture)
+        string(REPLACE "." "\\." _escaped "${_capability}")
+        _expect("${_capabilities}" "\"dev\\.pulp\\.${_escaped}@1\""
+            "${_capability} declared by the control probe plug-in")
+    endforeach()
+    _reject("${_capabilities}" "dev\\.pulp\\.ui/" "a UI capability declared by the control probe plug-in")
     message(STATUS "real: a pulp create-shaped plug-in builds its Standalone and control host in the mode "
-        "with instance and state read, and a capability of the full Standalone composition is refused")
+        "with session control and a parameter gesture, and a UI capability of the full Standalone composition is refused")
 endfunction()
 
 if(SCENARIO STREQUAL "guards")

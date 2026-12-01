@@ -1,0 +1,52 @@
+{
+  "id": "standalone-control-contract-composition",
+  "title": "A Standalone whose UI comes from Vellum composes the canonical control executors through a view-free core",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "standalone-control-contract-composition-20261201",
+  "owned_paths": [
+    "inspect/src/control_standalone_host.cpp",
+    "inspect/src/control_standalone_host_contract.cpp",
+    "inspect/src/control_standalone_host_core.hpp",
+    "inspect/src/control_standalone_registry.inc",
+    "docs/status/sequencer-exposure/rows/standalone-control-contract-composition.json"
+  ],
+  "evidence": [
+    {
+      "path": "inspect/src/control_standalone_host_core.hpp",
+      "needles": [
+        "inline ControlOperationExecutor make_host_executor(HostExecutorSources sources)",
+        "dev.pulp.sequencer/transport.loop.write@1"
+      ]
+    },
+    {
+      "path": "inspect/src/control_standalone_host_contract.cpp",
+      "needles": [
+        "class ContractStandaloneControlHost final",
+        "ControlInstalledHost::start_composed("
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "No public header, target or exported symbol changes; the sequencer, transport, timeline, sample-region and graph factory installers keep their signatures and now install real factories in an SDK whose UI comes from Vellum instead of returning false."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI command, flag, or output contract changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation, schema, or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No runtime operation, executor binding, grant, or profile policy changes: the same executors serve the same operations behind the same installed host, moved into a core the full and contract compositions share."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No design-time capability or authoring contract changes."
+    }
+  }
+}

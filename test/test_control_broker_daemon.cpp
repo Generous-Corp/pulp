@@ -1129,6 +1129,160 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
 #endif
 }
 
+// The contract composition (a Standalone whose editor comes from Vellum) runs
+// the same installed host as the full one, so session control and its
+// controller lease gate a parameter gesture exactly as they do there. The host
+// is the one an in-tree Vellum-mode build produces, named by
+// PULP_CONTROL_CONTRACT_HOST; this build's own host holds the full composition.
+TEST_CASE("a contract-composition Standalone host serves session control and a leased gesture",
+          "[inspect][control][daemon][host][standalone][e2e][contract-composition]") {
+    if (pulp::test::skip_when_sanitizer_perturbs_runtime_closure())
+        return;
+#ifdef __APPLE__
+    const auto* contract_host_environment = std::getenv("PULP_CONTROL_CONTRACT_HOST");
+    if (contract_host_environment == nullptr || *contract_host_environment == '\0')
+        SKIP("PULP_CONTROL_CONTRACT_HOST names no contract-composition Standalone host");
+    const std::filesystem::path installed_host{contract_host_environment};
+    REQUIRE(std::filesystem::is_regular_file(installed_host));
+    DaemonRoot root;
+    const auto broker_executable = current_executable();
+    ControlBrokerDaemon daemon({
+        .runtime_root = root.runtime,
+        .state_root = root.state,
+        .sdk_version = "0.798.0-test",
+        .executable_path = broker_executable,
+        .process_generation = 212,
+        .installed_host_selections = {{.host_id = "contract-standalone",
+                                       .intent = {.executable = installed_host,
+                                                  .arguments = {},
+                                                  .working_directory = installed_host.parent_path(),
+                                                  .host_tier = ControlHostTier::Standalone}}},
+        .decide_consent =
+            [](const ControlGrantConsentRequest&) {
+                return ControlConsentDecision{true,
+                                              ControlConsentAuthority::TrustedHostUi,
+                                              "contract-standalone-test-consent",
+                                              {}};
+            },
+    });
+    REQUIRE(daemon.start());
+    ControlClientConnection connection(
+        {.endpoint_path = daemon.endpoint_path(), .expected_broker_executable = broker_executable});
+    REQUIRE(connection.connect());
+    const auto enrolled = connection.manage("enroll");
+    REQUIRE(enrolled.status_id == "accepted");
+    const auto client_id =
+        std::string(choc::json::parse(enrolled.data_json)["client_id"].getString());
+
+    auto named = choc::value::createObject("");
+    named.addMember("host_id", choc::value::createString("contract-standalone"));
+    const auto prepared =
+        connection.manage("host-prepare-installed", choc::json::toString(named, false), 15s);
+    INFO(prepared.explanation);
+    REQUIRE(prepared.status_id == "prepared");
+    auto launch = choc::value::createObject("");
+    launch.addMember("inventory_id",
+                     choc::value::createString(std::string(
+                         choc::json::parse(prepared.data_json)["inventory_id"].getString())));
+    REQUIRE(connection.manage("host-launch", choc::json::toString(launch, false), 15s).status_id ==
+            "launched");
+
+    std::string instance_id;
+    std::string registration_id;
+    std::string publication_id;
+    for (const auto deadline = poll_deadline(); polling(deadline);) {
+        const auto inventory = connection.manage("instances");
+        REQUIRE(inventory.status_id == "completed");
+        const auto inventory_data = choc::json::parse(inventory.data_json);
+        const auto instances = inventory_data["instances"];
+        if (instances.size() == 1) {
+            CHECK(choc::json::toString(instances[0]["capabilities"], false)
+                      .find("dev.pulp.session/control@1") != std::string::npos);
+            instance_id = std::string(instances[0]["instance_id"].getString());
+            registration_id = std::string(instances[0]["registration_id"].getString());
+            publication_id = std::string(instances[0]["publication_id"].getString());
+            break;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE_FALSE(instance_id.empty());
+    auto grant = choc::value::createObject("");
+    grant.addMember("instance_id", choc::value::createString(instance_id));
+    grant.addMember("profile", choc::value::createString("develop"));
+    const auto granted = connection.manage("grant-request", choc::json::toString(grant, false));
+    INFO(granted.explanation);
+    REQUIRE(granted.status_id == "granted");
+    const auto grant_id = std::string(choc::json::parse(granted.data_json)["grant_id"].getString());
+
+    ControlClient client(connection);
+    REQUIRE(
+        client.negotiate({.mandatory_features = {"receipts"}, .optional_features = {"artifacts"}})
+            .succeeded());
+    std::uint64_t sequence = 0;
+    const auto invoke = [&](std::string operation, std::string params,
+                            std::uint64_t expected_generation = 0) {
+        ControlRequestEnvelope next{
+            .request_id = "contract-standalone-" + std::to_string(++sequence),
+            .client_id = client_id,
+            .registration_id = registration_id,
+            .grant_id = grant_id,
+            .instance_generation = publication_id,
+            .operation_id = std::move(operation),
+            .operation_version = 1,
+            .idempotency_key = "contract-standalone-key-" + std::to_string(sequence),
+            .deadline_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    (std::chrono::system_clock::now() + 5s).time_since_epoch())
+                                    .count(),
+            .params_json = std::move(params),
+        };
+        next.expected_state_generation = expected_generation;
+        next.request_hash = *control_request_hash(next);
+        return client.request(next, 5s);
+    };
+
+    const auto read = invoke("dev.pulp.state/read@1", R"({"include_catalog":true})");
+    INFO(read.explanation);
+    REQUIRE(read.succeeded());
+    REQUIRE(read.response->state == ControlReceiptState::Completed);
+    const auto initial_generation = static_cast<std::uint64_t>(
+        choc::json::parse(read.response->detail_json)["state_generation"].getInt64());
+
+    // Control: without the controller lease the gesture is refused.
+    const auto denied = invoke(
+        "dev.pulp.state/parameter-gesture@1",
+        R"({"idempotency_key":"contract-missing-controller","normalized_value":0.75,"parameter_id":1})",
+        initial_generation);
+    REQUIRE(denied.response);
+    CHECK(denied.response->result_code == ControlResultCode::LeaseConflict);
+
+    const auto acquired = invoke("dev.pulp.session/control@1", R"({"action":"acquire"})");
+    INFO(acquired.explanation);
+    REQUIRE(acquired.succeeded());
+    REQUIRE(acquired.response->state == ControlReceiptState::Completed);
+    REQUIRE_FALSE(acquired.response->result_code);
+
+    const auto gesture =
+        invoke("dev.pulp.state/parameter-gesture@1",
+               R"({"idempotency_key":"contract-gesture","normalized_value":0.75,"parameter_id":1})",
+               initial_generation);
+    INFO(gesture.explanation);
+    REQUIRE(gesture.succeeded());
+    REQUIRE(gesture.response->state == ControlReceiptState::Completed);
+    CHECK(choc::json::parse(gesture.response->detail_json)["applied"].getBool());
+    const auto after = invoke("dev.pulp.state/read@1", R"({"include_catalog":true})");
+    REQUIRE(after.succeeded());
+    CHECK(choc::json::parse(after.response->detail_json)["parameters"][0]["normalized"]
+              .getFloat64() == 0.75);
+
+    const auto released = invoke("dev.pulp.session/control@1", R"({"action":"release"})");
+    REQUIRE(released.succeeded());
+    REQUIRE(released.response->state == ControlReceiptState::Completed);
+    daemon.stop();
+#else
+    SKIP("the installed control host is macOS-only");
+#endif
+}
+
 TEST_CASE("installed SDK ordinary author Standalone full parity aggregate",
           "[inspect][control][daemon][host][standalone][e2e][aggregate][installed-author-full-parity][author-catalog]") {
     if (pulp::test::skip_when_sanitizer_perturbs_runtime_closure())
