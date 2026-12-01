@@ -609,7 +609,7 @@ pulp_add_test_suite(pulp-test-control-inspector-client GROUP pulp-test-group-con
     LABELS "inspect;control;client;trace")
 
 pulp_add_test_suite(pulp-test-control-agent-toolkit
-    LIBRARIES pulp::inspect-agent-toolkit pulp::inspect-control
+    LIBRARIES pulp::inspect-agent-toolkit pulp::inspect-control pulp::host
     LABELS "inspect;control;vendor;toolkit")
 pulp_test_data(pulp-test-control-agent-toolkit
     PATHS tools/cmake/control_agent_toolkit_operations.json.in)
