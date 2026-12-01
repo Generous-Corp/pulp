@@ -252,7 +252,7 @@ def parse_rows(output: str):
 def run_trace_processor(processor: list[str], trace: Path, query: str,
                         timeout: float = 120.0) -> str:
     result = subprocess.run([*processor, "--query-string", query, str(trace)],
-                            capture_output=True, text=True, timeout=timeout, check=False)
+                            capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=False)
     if result.returncode != 0:
         tail = result.stderr.strip().splitlines()[-3:]
         raise RuntimeError(f"trace_processor exited {result.returncode}: {' | '.join(tail)}")

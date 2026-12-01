@@ -150,7 +150,7 @@ class Sampler(threading.Thread):
         if self.phase_override:
             return self.phase_override
         try:
-            events = parse_journal(self.journal.read_text(errors="replace"))
+            events = parse_journal(self.journal.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return "startup"
         return events[-1][0] if events else "startup"
@@ -251,7 +251,7 @@ def tracing_symbols(bundle: Path) -> int | None:
     with open(exe, "rb") as f:
         if f.read(4) not in MACHO_MAGIC:
             return None
-    r = subprocess.run(["nm", "-U", str(exe)], capture_output=True, text=True, check=False)
+    r = subprocess.run(["nm", "-U", str(exe)], capture_output=True, text=True, encoding="utf-8", check=False)
     if r.returncode != 0:
         return None
     return sum(1 for line in r.stdout.splitlines() if "perfetto" in line)
@@ -332,7 +332,7 @@ def verify_pair(facts: dict[str, dict[str, Any]], allow_unverified: bool) -> lis
 # ── host facts ───────────────────────────────────────────────────────────────
 
 def host_load() -> list[float] | None:
-    r = subprocess.run(["uptime"], capture_output=True, text=True, check=False)
+    r = subprocess.run(["uptime"], capture_output=True, text=True, encoding="utf-8", check=False)
     return pm.parse_uptime(r.stdout)
 
 
@@ -360,7 +360,7 @@ def frame_metrics(trace: Path, span: str, processor: str) -> dict[str, Any]:
     argv = [sys.executable, str(FRAME_COST), "--trace", str(trace), "--frame", span, "--json"]
     if processor:
         argv += ["--processor", processor]
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=180, check=False)
+    r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", timeout=180, check=False)
     if r.returncode == 2:
         return {"status": "not_observed", "frame_span": span, "reason": r.stderr.strip()[-300:]}
     try:
@@ -426,15 +426,15 @@ def _write_empty_profile(session) -> None:
             shutil.copy2(src, session.portable / extra)
     base = ""
     if (real_dir / "reaper.ini").exists():
-        base = (real_dir / "reaper.ini").read_text(errors="replace")
+        base = (real_dir / "reaper.ini").read_text(encoding="utf-8", errors="replace")
     (session.portable / "reaper.ini").write_text(
-        guard.isolated_ini_text(base, session.scan_dir, platform.machine(), {}))
+        guard.isolated_ini_text(base, session.scan_dir, platform.machine(), {}), encoding="utf-8")
 
 
 def _wait_status(session, status: Path, deadline: float) -> int | None:
     while time.time() < deadline:
         time.sleep(0.5)
-        if status.exists() and status.read_text().startswith("FX_SHOWN"):
+        if status.exists() and status.read_text(encoding="utf-8").startswith("FX_SHOWN"):
             return None
         blocked = session.stall_reason(session.proc, status)
         if blocked:
@@ -483,7 +483,7 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
         if kind == "empty":
             _write_empty_profile(session)
             ini = session.portable / "reaper.ini"
-            with open(session.reaper_out, "w") as out:
+            with open(session.reaper_out, "w", encoding="utf-8") as out:
                 session.proc = subprocess.Popen(guard.launch_argv(reaper, ini, str(PERF_LUA)),
                                                 stdout=out, stderr=subprocess.STDOUT, env=env)
             session.launch_times[session.proc.pid] = launched
@@ -503,7 +503,7 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
             return run
         deadline = launched + cfg.cap
         if cfg.editor and kind != "empty":
-            events = dict(parse_journal(journal.read_text(errors="replace")))
+            events = dict(parse_journal(journal.read_text(encoding="utf-8", errors="replace")))
             opened = all(events.get(f"{s}_editor_shown", {}).get("open") == "1"
                          for s in pm.SCENARIOS)
             if console_locked():
@@ -548,7 +548,7 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
                     time.sleep(0.5)
         final = probe.read(session.proc.pid)
         sampler.stop()
-        events = parse_journal(journal.read_text(errors="replace")) if journal.exists() else []
+        events = parse_journal(journal.read_text(encoding="utf-8", errors="replace")) if journal.exists() else []
         run["scenarios"] = (scenario_metrics(sampler.samples, events, cfg.editor)
                             if kind != "empty" else {})
         run["process"] = {"idle": idle, "samples": len(sampler.samples),
@@ -921,7 +921,7 @@ def main(argv: list[str] | None = None) -> int:
                       and r["kind"] == "trace"), None)) for n in range(args.runs)]
             safe = label.replace("'", "-prime")
             (out_dir / f"{safe}.bench.json").write_text(
-                json.dumps(pm.bench_sections(f"REAPER perf capture: {label}", flats), indent=2))
+                json.dumps(pm.bench_sections(f"REAPER perf capture: {label}", flats), indent=2), encoding="utf-8")
     emit(doc, args)
     return exit_code(doc["verdict"])
 

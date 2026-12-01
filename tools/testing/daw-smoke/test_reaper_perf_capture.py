@@ -348,7 +348,7 @@ class TraceProcessorTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "synthetic.json"
-            path.write_text(json.dumps({"traceEvents": events}))
+            path.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
             exp = pm.load_expectations("clap", [], None, True, GROUPS)
             out = rpc.analyze_trace(path, GROUPS, exp, processor=processor,
                                     editor_measured=False, editor_reason="not requested",
@@ -365,7 +365,7 @@ class TraceProcessorTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def run_cli(self, *args, env=None):
-        return subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True,
+        return subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True, encoding="utf-8",
                               env=env, timeout=120)
 
     def make_bundle(self, root: Path, name: str, sha: str) -> Path:
@@ -376,7 +376,7 @@ class CliTests(unittest.TestCase):
         (bundle / "Contents" / "Resources" / "pulp-build-info.json").write_text(json.dumps({
             "product": {"name": "Plug"},
             "pulp_sdk": {"version": "1.0.0"},
-            "runtime_pins": {"pulp": {"source_git_sha": sha, "source_git_dirty": False}}}))
+            "runtime_pins": {"pulp": {"source_git_sha": sha, "source_git_dirty": False}}}), encoding="utf-8")
         return bundle
 
     def test_help(self):
