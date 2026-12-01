@@ -1,5 +1,6 @@
 // mcp_kit_content_tools.cpp — Kit and installed-content MCP handlers.
 
+#include "mcp_command.hpp"
 #include "mcp_json.hpp"
 #include "mcp_shell.hpp"
 #include "mcp_tools.hpp"
@@ -25,8 +26,7 @@ std::string handle_kit_validate(const std::string& params_json) {
     }
     cmd += " 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit(const std::string& params_json) {
@@ -85,8 +85,7 @@ std::string handle_kit_search(const std::string& params_json) {
         cmd += " --lane " + shell_quote(lane);
     cmd += " --json 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_inspect(const std::string& params_json) {
@@ -102,8 +101,7 @@ std::string handle_kit_inspect(const std::string& params_json) {
     std::string cmd = shell_quote(resolve_cli_binary(root).string()) + " kit inspect " +
                       shell_quote(path) + " --json 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_plan(const std::string& params_json) {
@@ -120,8 +118,7 @@ std::string handle_kit_plan(const std::string& params_json) {
                       shell_quote(path) + " --project " + shell_quote(root.string()) +
                       " --json 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_verify(const std::string& params_json) {
@@ -149,8 +146,7 @@ std::string handle_kit_verify(const std::string& params_json) {
         cmd += " 2>&1";
     }
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_apply(const std::string& params_json) {
@@ -171,8 +167,7 @@ std::string handle_kit_apply(const std::string& params_json) {
                       shell_quote(path) + " --project " + shell_quote(root.string()) +
                       " --yes 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_remove(const std::string& params_json) {
@@ -195,8 +190,7 @@ std::string handle_kit_remove(const std::string& params_json) {
     std::string cmd = shell_quote(resolve_cli_binary(root).string()) + " kit remove " +
                       shell_quote(id) + " --project " + shell_quote(root.string()) + " --yes 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_pack(const std::string& params_json) {
@@ -216,8 +210,7 @@ std::string handle_kit_pack(const std::string& params_json) {
         cmd += " --output " + shell_quote(output);
     cmd += " 2>&1";
 
-    auto result = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(result) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_publish_check(const std::string& params_json) {
@@ -239,8 +232,7 @@ std::string handle_kit_publish_check(const std::string& params_json) {
         cmd += " --registry-manifest " + shell_quote(registry_manifest);
     cmd += " 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_kit_init(const std::string& params_json) {
@@ -266,8 +258,7 @@ std::string handle_kit_init(const std::string& params_json) {
         cmd += " --force";
     cmd += " 2>&1";
 
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content(const std::string& params_json) {
@@ -306,8 +297,7 @@ std::string handle_content_validate(const std::string& params_json) {
 
     std::string cmd = shell_quote(resolve_cli_binary(root).string()) + " content validate " +
                       shell_quote(path) + " --json 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_preview(const std::string& params_json) {
@@ -333,8 +323,7 @@ std::string handle_content_preview(const std::string& params_json) {
     if (!plugin.empty())
         cmd += " --plugin " + shell_quote(plugin);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_install(const std::string& params_json) {
@@ -359,8 +348,7 @@ std::string handle_content_install(const std::string& params_json) {
     if (!data_root.empty())
         cmd += " --root " + shell_quote(data_root);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_update(const std::string& params_json) {
@@ -385,8 +373,7 @@ std::string handle_content_update(const std::string& params_json) {
     if (!data_root.empty())
         cmd += " --root " + shell_quote(data_root);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_list(const std::string& params_json) {
@@ -402,8 +389,7 @@ std::string handle_content_list(const std::string& params_json) {
     if (!data_root.empty())
         cmd += " --root " + shell_quote(data_root);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_rescan(const std::string& params_json) {
@@ -416,8 +402,7 @@ std::string handle_content_rescan(const std::string& params_json) {
     if (!data_root.empty())
         cmd += " --root " + shell_quote(data_root);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_remove(const std::string& params_json) {
@@ -447,8 +432,7 @@ std::string handle_content_remove(const std::string& params_json) {
     if (!data_root.empty())
         cmd += " --root " + shell_quote(data_root);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 std::string handle_content_reveal(const std::string& params_json) {
@@ -474,8 +458,7 @@ std::string handle_content_reveal(const std::string& params_json) {
     if (!data_root.empty())
         cmd += " --root " + shell_quote(data_root);
     cmd += " 2>&1";
-    auto output = exec(cmd);
-    return "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+    return run_text_tool(resolve_cli_binary(root), cmd, "pulp CLI");
 }
 
 } // namespace pulp_mcp

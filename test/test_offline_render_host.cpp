@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/format/offline_render_host.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -49,6 +50,7 @@ public:
                  pulp::midi::MidiBuffer& midi_in,
                  pulp::midi::MidiBuffer&,
                  const pulp::format::ProcessContext& context) override {
+        observed_denormal_flush = pulp::signal::denormals_are_flushed();
         const auto slot = static_cast<std::size_t>(std::min(process_calls,
             static_cast<int>(block_sizes.size() - 1)));
         block_sizes[slot] = context.num_samples;
@@ -94,6 +96,7 @@ public:
     pulp::format::PrepareContext last_prepare_context{};
     int prepare_calls = 0;
     int process_calls = 0;
+    bool observed_denormal_flush = false;
     std::array<int, 16> block_sizes{};
     std::array<std::int64_t, 16> sample_positions{};
     std::array<double, 16> beat_positions{};
@@ -237,6 +240,35 @@ TEST_CASE("OfflineRenderHost copies input and returns rendered audio",
     REQUIRE_THAT(result.audio.channel(0)[9], WithinAbs(20.0, 0.000001));
     REQUIRE_THAT(result.audio.channel(1)[0], WithinAbs(20.0, 0.000001));
     REQUIRE_THAT(result.audio.channel(1)[9], WithinAbs(38.0, 0.000001));
+}
+
+TEST_CASE("OfflineRenderHost enables and restores denormal flush mode",
+          "[format][offline][denormal][numeric-mode]") {
+    pulp::format::OfflineRenderHost host(create_offline_probe);
+    REQUIRE(host.prepare({
+        .sample_rate = 48000.0,
+        .max_block_frames = 16,
+        .input_channels = 2,
+        .output_channels = 2,
+    }));
+
+    const bool before = pulp::signal::denormals_are_flushed();
+    bool observed = false;
+    pulp::format::OfflineRenderOptions options;
+    options.frame_count = 4;
+    options.block_frames = 4;
+
+    const auto result = host.render(options, [&] {
+        observed = pulp::signal::denormals_are_flushed();
+        return true;
+    });
+
+    REQUIRE(result.ok);
+    if constexpr (pulp::signal::kHardwareFlushSupported) {
+        REQUIRE(observed);
+        REQUIRE(OfflineProbeProcessor::last->observed_denormal_flush);
+    }
+    REQUIRE(pulp::signal::denormals_are_flushed() == before);
 }
 
 TEST_CASE("OfflineRenderHost pads short input with silence",

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261130-c4a-gpu-compute-recipes-in-mode-watch",
+  "created_at": "2026-11-30T21:54:35Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "The rendering-tree paths touched are the GPU probe tool (tools/cli/gpu_probe), the CLI's GPU probe wiring (tools/cli/CMakeLists.txt, cmd_gpu.cpp) and the in-tree mode's real scenario. The compute and STFT probe recipes move to pulp-tool-gpu-compute-recipes, which links only pulp::gpu-device and pulp::gpu-audio. In an SDK whose UI comes from Vellum, pulp gpu probe therefore runs those two recipes. The renderer recipes stay left out of the mode and now name vellum#892. No importer, Chromium, rendering, packaging or design-ingest authority moves; Pulp's 2D renderer stays Vellum's in the mode.",
+  "tests": [
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
