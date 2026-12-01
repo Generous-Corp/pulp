@@ -2800,6 +2800,7 @@ private:
     // teardown is a no-op (DAW teardown order is not under our control).
     std::shared_ptr<std::atomic<bool>> alive_;
     int frame_ok_count_ = 0;
+    bool first_present_traced_ = false;
     int display_link_ticks_ = 0;  // env-gated diagnostic counter only
     // Design viewport: when (>0, >0) root paints at design size and the
     // Skia canvas applies translate+scale to fit the host bounds. Mouse
@@ -3067,6 +3068,13 @@ private:
         if (sync_before_present_)
             skia_surface_->wait_for_submitted_work();
         gpu_surface_->end_frame();
+        // The end of an editor open, for a trace that compares editor stacks:
+        // the first frame this host presents, whether content-first or from
+        // the display link. Pairs with `editor_attach_begin`.
+        if (!first_present_traced_) {
+            first_present_traced_ = true;
+            PULP_TRACE_INSTANT("render", "editor_first_present");
+        }
 
         needs_repaint_.store(animating_frames_.load(std::memory_order_relaxed),
                              std::memory_order_relaxed);

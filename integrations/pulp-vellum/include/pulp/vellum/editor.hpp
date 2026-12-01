@@ -21,6 +21,7 @@
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/trace.hpp>
 #include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor_env.hpp>
 #include <pulp/vellum/editor_keys.hpp>
@@ -213,6 +214,9 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
             attached_ || closing_)
             return false;
+        // The start of an editor open, for a trace that compares editor stacks;
+        // Vellum's host marks the other end with `editor_first_present`.
+        PULP_TRACE_INSTANT("render", "editor_attach_begin");
         if (!host_->try_attach_to_parent(parent.handle))
             return false;
         if (!env_.lifetime_) {

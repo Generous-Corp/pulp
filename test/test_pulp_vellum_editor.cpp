@@ -14,6 +14,8 @@
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log_sink.hpp>
+#include <pulp/runtime/trace.hpp>
+#include <pulp/runtime/trace_session.hpp>
 #include <pulp/state/store.hpp>
 
 #include <vellum/graphics/dawn_bootstrap.hpp>
@@ -43,6 +45,8 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <iterator>
+#include <filesystem>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -1903,6 +1907,48 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     f.editor->idle();
     CHECK(f.host->resume_presentation_calls == 0);
     CHECK(f.host->presentation_allowed());
+}
+
+namespace {
+// The bytes of a trace recorded around @p open, or nullopt when tracing is
+// compiled out (the macros are then no-ops and no session starts).
+template <typename Open>
+std::optional<std::string> trace_bytes_around(const char* file_name, Open&& open) {
+    const auto out = std::filesystem::temp_directory_path() / file_name;
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    const bool started = pulp::runtime::Tracing::start({}, out.string());
+    open();
+    const auto stopped = pulp::runtime::Tracing::stop();
+    if (!pulp::runtime::kTracingEnabled) {
+        REQUIRE_FALSE(started);
+        return std::nullopt;
+    }
+    REQUIRE(started);
+    REQUIRE(stopped.ok);
+    std::ifstream in(stopped.path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
+
+// A trace comparing editor stacks measures an open from `editor_attach_begin`
+// to the host's `editor_first_present`; the Vellum editor marks the start.
+TEST_CASE("A Vellum editor's attach marks editor_attach_begin in a trace",
+          "[pulp-vellum][editor][trace]") {
+    PresentationFixture<DeferredNativeView> f;
+    const auto bytes =
+        trace_bytes_around("pulp-vellum-attach-begin.pftrace", [&] { REQUIRE(f.attach()); });
+    if (!bytes) {
+        SUCCEED("tracing is compiled out: the mark is a no-op");
+        return;
+    }
+    CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    // Control: a session with the editor already open carries no new mark.
+    const auto idle = trace_bytes_around("pulp-vellum-attach-idle.pftrace",
+                                         [] { PULP_TRACE_INSTANT("render", "control_instant"); });
+    REQUIRE(idle);
+    CHECK(idle->find("control_instant") != std::string::npos);
+    CHECK(idle->find("editor_attach_begin") == std::string::npos);
 }
 
 // ── A VST3 host opening a Vellum editor ─────────────────────────────────────
