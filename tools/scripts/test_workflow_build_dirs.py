@@ -143,17 +143,24 @@ class WorkflowBuildDirTests(unittest.TestCase):
             'cmake -S . -B "$PULP_BUILD_DIR" "${gen[@]}" ${cmake_extra[@]+"${cmake_extra[@]}"} "${cmake_args[@]}"',
             text,
         )
-        # The one addition is keyed on the runner, not the event: the arm64
-        # macOS gate compiles the GPU-audio proof targets on every event alike.
+        # Both additions are keyed on the runner, not the event: the arm64
+        # macOS gate compiles the GPU-audio proof targets on every event alike,
+        # and the non-macOS legs build UI-off on every event alike.
         # Control: the assembly line above is present, so this count is the
         # absence of per-event divergence and not a missed search.
+        ui_off = (
+            'if [ "${RUNNER_OS}" != "macOS" ]; then\n'
+            "            cmake_args+=(-DPULP_ENABLE_GPU=OFF)\n"
+            "          fi"
+        )
+        self.assertIn(ui_off, text)
         runner_gated = (
             'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
             "            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)\n"
             "          fi"
         )
         self.assertIn(runner_gated, text)
-        self.assertEqual(text.count("cmake_args+="), 1)
+        self.assertEqual(text.count("cmake_args+="), 2)
 
     def test_build_workflow_fetches_event_pinned_capability_base(self) -> None:
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")
