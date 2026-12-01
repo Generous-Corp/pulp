@@ -2532,11 +2532,37 @@ class SdkUiSourceDetection(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(data))
         return path
 
+    def test_an_override_or_ambiguous_assignment_is_refused(self) -> None:
+        refused = [
+            'set(PULP_SDK_UI_FROM_VELLUM "ON")\nset(PULP_SDK_UI_FROM_VELLUM "OFF")\n',
+            'set(PULP_SDK_UI_FROM_VELLUM "ON")\nunset(PULP_SDK_UI_FROM_VELLUM)\n',
+            'set(PULP_SDK_UI_FROM_VELLUM ON)\n',
+            'set(PULP_SDK_UI_FROM_VELLUM "ON" CACHE BOOL "")\n',
+            '# set(PULP_SDK_UI_FROM_VELLUM "ON")\nset(PULP_SDK_UI_FROM_VELLUM "OFF")\n',
+            'set(PULP_SDK_UI_FROM_VELLUM "maybe")\n',
+        ]
+        for config in refused:
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as td:
+                with rac.Archive(self._archive(Path(td), config)) as archive:
+                    with self.assertRaises(rac.ContentError):
+                        rac.sdk_ui_from_vellum(archive)
+
+    def test_the_installed_template_has_exactly_one_assignment(self) -> None:
+        # Control: the strict reader accepts what the build installs.
+        template = (ROOT / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            config = template.replace("@PULP_SDK_UI_FROM_VELLUM@", "ON")
+            with rac.Archive(self._archive(Path(td), config)) as archive:
+                self.assertTrue(rac.sdk_ui_from_vellum(archive))
+
     def test_reads_the_configured_value(self) -> None:
         cases = {
             'set(PULP_SDK_UI_FROM_VELLUM "ON")\n': True,
             'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n': False,
             'set(PULP_SDK_UI_FROM_VELLUM "")\n': False,
+            # An SDK from before the flag: it only reads it, or names it nowhere.
+            'if(PULP_SDK_UI_FROM_VELLUM)\nendif()\n': False,
+            "include(Other)\n": False,
             None: False,
         }
         for config, expected in cases.items():

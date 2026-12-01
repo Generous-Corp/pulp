@@ -149,14 +149,47 @@ def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple
 
 
 def sdk_ui_from_vellum(archive: "Archive") -> bool:
-    """Whether the archive's PulpConfig.cmake records an SDK whose UI comes from Vellum."""
+    """Whether the archive's PulpConfig.cmake records an SDK whose UI comes from Vellum.
+
+    The installed template writes exactly one quoted assignment; an SDK from
+    before the flag existed writes none and is not one. Any other form (a
+    second assignment, an unset, an unquoted, cached or commented-out one) is
+    refused rather than read, so the verifier never takes a value CMake would
+    not end up with.
+    """
     if SDK_PULP_CONFIG_MEMBER not in set(archive.members):
         return False
     config = archive.read(SDK_PULP_CONFIG_MEMBER, limit=4 * 1024 * 1024).decode(
         "utf-8", errors="replace"
     )
-    match = re.search(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)', config, re.M)
-    return bool(match) and match.group(1).upper() in {"ON", "TRUE", "1", "YES"}
+    mentions = re.findall(r"^.*\bPULP_SDK_UI_FROM_VELLUM\b.*$", config, re.M)
+    writes = [
+        line
+        for line in mentions
+        if re.match(r"\s*(?:set|unset|option)\s*\(\s*PULP_SDK_UI_FROM_VELLUM\b", line, re.I)
+        or re.match(r"\s*#.*\bset\s*\(\s*PULP_SDK_UI_FROM_VELLUM\b", line, re.I)
+    ]
+    if not writes:
+        return False
+    match = (
+        re.fullmatch(r'set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)', writes[0].strip())
+        if len(writes) == 1
+        else None
+    )
+    if match is None:
+        raise ContentError(
+            f"{archive.path.name}: {SDK_PULP_CONFIG_MEMBER} must assign "
+            f"PULP_SDK_UI_FROM_VELLUM exactly once as set(PULP_SDK_UI_FROM_VELLUM \"...\"); "
+            f"found {len(writes)} assignment(s)"
+        )
+    value = match.group(1).upper()
+    if value in {"ON", "TRUE", "1", "YES"}:
+        return True
+    if value in {"", "OFF", "FALSE", "0", "NO"}:
+        return False
+    raise ContentError(
+        f"{archive.path.name}: PULP_SDK_UI_FROM_VELLUM has an unrecognised value {match.group(1)!r}"
+    )
 
 
 CONTROL_STANDALONE_HOST_MANIFEST_FIELDS = frozenset(
@@ -1376,6 +1409,7 @@ def verify_native_macos_signatures(
                         ["codesign", "--verify", "--strict", "--verbose=2", str(target)],
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
                     )
                     if result.returncode != 0:
                         detail = (result.stderr or result.stdout).strip()
