@@ -1074,6 +1074,11 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
     if(_pulp_control_standalone_composition STREQUAL "full")
         list(APPEND _pulp_control_standalone_capabilities
             "dev.pulp.gpu/health.read@1")
+    elseif(_pulp_control_standalone_composition STREQUAL "contract")
+        # Session control and a parameter gesture prove the installed host's
+        # controller lease and a write round trip where the UI comes from Vellum.
+        list(APPEND _pulp_control_standalone_capabilities
+            "dev.pulp.session/control@1" "dev.pulp.state/parameter-gesture@1")
     endif()
     _pulp_cache_control_declarations(pulp-control-standalone-host
         developer-local
@@ -1120,6 +1125,46 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND
     install(FILES
         "${CMAKE_BINARY_DIR}/pulp-control-shipping-manifests/pulp-control-standalone-host.Standalone.control-shipping.json"
         DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/pulp)
+endif()
+
+# Where the Standalone control runtime holds the contract composition, a
+# test-only host on it installs a sequencer state channel and a prepared master
+# transport, so the in-tree scenario can drive a leased sequencer edit and
+# transport loop write through the broker. Built on request only, never
+# installed.
+if(APPLE AND NOT IOS AND NOT PULP_IOS AND
+   TARGET pulp-inspect-standalone-runtime AND _pulp_control_host_codesign)
+    get_target_property(_pulp_control_fixture_composition
+        pulp-inspect-standalone-runtime PULP_CONTROL_STANDALONE_COMPOSITION)
+    if(_pulp_control_fixture_composition STREQUAL "contract")
+        add_executable(pulp-control-contract-sequencer-host EXCLUDE_FROM_ALL
+            test/fixtures/control_contract_sequencer_host.cpp)
+        set_target_properties(pulp-control-contract-sequencer-host PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/inspect")
+        target_link_libraries(pulp-control-contract-sequencer-host PRIVATE
+            pulp::inspect-standalone-runtime pulp::standalone-contract
+            pulp::playback pulp::timebase)
+        target_link_options(pulp-control-contract-sequencer-host PRIVATE
+            "LINKER:-dead_strip_dylibs")
+        _pulp_cache_control_declarations(pulp-control-contract-sequencer-host
+            developer-local
+            "dev.pulp.instance/read@1;dev.pulp.state/read@1;dev.pulp.session/control@1;dev.pulp.diagnostics/read@1;dev.pulp.sequencer/state.read@1;dev.pulp.sequencer/state.edit@1;dev.pulp.sequencer/transport.loop.read@1;dev.pulp.sequencer/transport.loop.write@1"
+            FALSE)
+        _pulp_configure_control_shipping(pulp-control-contract-sequencer-host
+            "dev.pulp.control-contract-sequencer-host"
+            "Pulp Control Contract Sequencer Host")
+        _pulp_attach_control_shipping(pulp-control-contract-sequencer-host
+            pulp-control-contract-sequencer-host Standalone)
+        add_custom_command(TARGET pulp-control-contract-sequencer-host POST_BUILD
+            COMMAND "${_pulp_control_host_codesign}" --force --sign - --options library
+                    "$<TARGET_FILE:pulp-control-contract-sequencer-host>"
+            COMMAND /bin/chmod 0700 "$<TARGET_FILE:pulp-control-contract-sequencer-host>"
+            COMMAND /bin/chmod 0600
+                    "$<TARGET_FILE:pulp-control-contract-sequencer-host>.inspector-capabilities.json"
+            COMMENT "Ad-hoc signing contract sequencer control host"
+            VERBATIM)
+    endif()
+    unset(_pulp_control_fixture_composition)
 endif()
 
 # Inbound link-floor check. Reads the resolved link graph, so it has to be
