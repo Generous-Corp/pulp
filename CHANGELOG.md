@@ -9,6 +9,13 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12620"></a>
+## [1.262.0] - 2026-12-01
+
+- release/version bump ([#13191](https://github.com/Generous-Corp/pulp/pull/13191))
+- fix/standalone contract editor audio dumps ([#13178](https://github.com/Generous-Corp/pulp/pull/13178))
+- feature/plugin runtime context ([#13171](https://github.com/Generous-Corp/pulp/pull/13171))
+
 <a id="v12610"></a>
 ## [1.261.0] - 2026-12-01
 
@@ -14179,6 +14186,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.262.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.262.0
 [1.261.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.261.0
 [1.259.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.259.0
 [1.258.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.258.0
