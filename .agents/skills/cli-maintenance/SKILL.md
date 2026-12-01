@@ -605,17 +605,13 @@ failing CLI` and the two `pulp_screenshot without a bundle` cases in
 running `pulp-screenshot`, and refuses `theme`, `width` and `height` rather than
 dropping them. `script`, `pulp_validate screenshot=true` and
 `pulp_kit_verify execute_screenshots=true` return `capability-unavailable` with
-`replacement` and `tracking` fields (`capability_unavailable_result` in
-`tools/mcp/mcp_command.hpp`). The same build answers
-`pulp_control_ui_capture`, `pulp_control_ui_input`, `pulp_control_ui_observe`
-and `pulp_control_gpu_health_read` with `capability-unavailable` before the
-broker is asked, because no Standalone built from that SDK composes them; the
-result's `tracking` field names the issue for each. Its minimal Standalone
-composition serves instance and state reads only, so every other
-`pulp_control_*` operation tool and `pulp_trace_start`/`pulp_trace_stop` are
-refused the same way; broker-side tools (instances, status, grants, revoke,
-cancel, artifacts, profiles) still run. When Vellum ships these,
-forward to them here and drop the refusal.
+`replacement` and, where a tracking issue exists, `tracking` fields
+(`capability_unavailable_result` in `tools/mcp/mcp_command.hpp`). Registered
+control operations still go through the broker so a separately built target
+can serve them even when this client uses Vellum. If the selected target
+reports `not_built`, the MCP result adds Vellum replacement guidance and the
+relevant tracking issue; unknown `pulp_control_` names retain the normal
+unknown-tool response. When Vellum ships a replacement, update that guidance.
 
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 

@@ -3,6 +3,7 @@
 #include "mcp_control_tool_catalog.hpp"
 #include "mcp_control_tools.hpp"
 #include "mcp_server.hpp"
+#include "mcp_tools_internal.hpp"
 #include "support/thread_progress.hpp"
 
 #include <pulp/inspect/capabilities.hpp>
@@ -52,6 +53,7 @@ struct FakeState {
     bool request_started = false;
     bool cancellation_seen = false;
     bool vendor_operations = false;
+    bool not_built = false;
 };
 
 constexpr std::string_view kFakeVendorOperations =
@@ -96,6 +98,17 @@ class FakeTransport final : public ControlClientTransport {
                                   .current = 1,
                                   .total = 2,
                                   .detail_json = R"({"phase":"read"})"});
+            if (state_->not_built)
+                return encoded_response(
+                    ControlEnvelope{.payload = ControlReceiptEnvelope{
+                                        .request_id = request->request_id,
+                                        .receipt_id = "receipt-1",
+                                        .operation_id = request->operation_id,
+                                        .operation_version = request->operation_version,
+                                        .state = ControlReceiptState::Failed,
+                                        .result_code = ControlResultCode::NotBuilt,
+                                        .explanation = "selected target has no executor",
+                                        .detail_json = R"({"generation":1,"parameters":[]})"}});
             const auto revoked = state_->revoke_during_call;
             const auto detail = request->operation_id == "dev.pulp.trace/session-control@1"
                                     ? R"({"active":true,"compiled_in":true,"ok":true})"
@@ -294,6 +307,76 @@ std::string state_read_args(std::string_view grant = {}) {
 }
 
 } // namespace
+
+TEST_CASE("Vellum-mode MCP dispatches through the broker before replacement guidance",
+          "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    set_control_mcp_session_factory_for_test(factory(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            reset_control_mcp_session_factory_for_test();
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+
+    const auto request = [] {
+        return pulp_mcp::server::handle_request(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_control_trace_session_control","arguments":{"instance_id":"instance-1","input":{"action":"start"}}}})");
+    };
+
+    const auto supported_response = choc::json::parse(request());
+    const auto supported = supported_response["result"];
+    REQUIRE(!supported.hasObjectMember("isError"));
+    REQUIRE(state->request.has_value());
+    CHECK(state->request->operation_id == "dev.pulp.trace/session-control@1");
+    CHECK(state->request->grant_id == "grant-1");
+    CHECK(state->grant_requests == 1);
+
+    state->request.reset();
+    state->not_built = true;
+    const auto unavailable_response = choc::json::parse(request());
+    const auto unavailable = unavailable_response["result"];
+    REQUIRE(state->request.has_value());
+    const auto error = unavailable["structuredContent"]["error"];
+    REQUIRE(error["code"].getString() == "capability-unavailable");
+    CHECK(error["tracking"].getString() == "https://github.com/Generous-Corp/pulp/issues/13180");
+    CHECK(std::string(error["message"].getString()).find("selected target has no executor") !=
+          std::string::npos);
+
+    configure_ui_from_vellum_for_testing(false);
+    const auto native_response = choc::json::parse(request());
+    const auto native = native_response["result"];
+    CHECK(native["structuredContent"]["error"]["code"].getString() == "not_built");
+}
+
+TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    pulp_mcp::server::set_trace_control_session_opener_for_test(
+        std::make_shared<FakeTraceOpener>(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            pulp_mcp::server::set_trace_control_session_opener_for_test({});
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+    const auto request = [] {
+        return pulp_mcp::server::handle_request(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_trace_start","arguments":{}}})");
+    };
+    const auto supported = choc::json::parse(request());
+    REQUIRE(!supported["result"].hasObjectMember("isError"));
+    REQUIRE(state->request.has_value());
+    CHECK(state->request->grant_id == "grant-1");
+
+    state->request.reset();
+    state->not_built = true;
+    const auto unavailable = choc::json::parse(request());
+    REQUIRE(state->request.has_value());
+    CHECK(unavailable["result"]["structuredContent"]["error"]["code"].getString() ==
+          "capability-unavailable");
+}
 
 TEST_CASE("control MCP bindings are generated from every canonical operation",
           "[mcp][control][protocol]") {

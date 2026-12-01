@@ -391,50 +391,18 @@ TEST_CASE("screenshot flags on validate and kit verify name their replacement in
     CHECK(plain.find("capability-unavailable") == std::string::npos);
 }
 
-TEST_CASE("editor control tools name their replacement where the UI comes from Vellum",
+TEST_CASE("Vellum mode leaves registered and unknown control names to dispatch",
           "[mcp][tools][ui]") {
-    {
-        ScopedVellumMode mode(true);
-        for (const auto& [tool, tracking] :
-             {std::pair<std::string, std::string>{"pulp_control_ui_capture", "pulp/issues/13175"},
-              {"pulp_control_ui_input", "pulp/issues/13175"},
-              {"pulp_control_ui_observe", "pulp/issues/13175"},
-              {"pulp_control_gpu_health_read", "vellum/issues/891"}}) {
-            INFO(tool);
-            const auto response = call(tool, "{}");
-            CHECK(is_error(response));
-            require_contains(response, R"JSON("code":"capability-unavailable")JSON");
-            require_contains(response, R"JSON("replacement":)JSON");
-            require_contains(response, tracking);
-        }
-        // Every operation the minimal Standalone composition cannot serve,
-        // Control-risk writes and session control included, is refused with a
-        // pointer rather than left to a NotBuilt or a hang.
-        for (const char* tool :
-             {"pulp_control_state_parameter_gesture", "pulp_control_sequencer_state_edit",
-              "pulp_control_sequencer_transport_loop_write",
-              "pulp_control_graph_sample_region_edit", "pulp_control_graph_modulation_route_edit",
-              "pulp_control_graph_file_reload", "pulp_control_test_input",
-              "pulp_control_authoring_tweaks", "pulp_control_vendor_call",
-              "pulp_control_session_control", "pulp_control_trace_session_control",
-              "pulp_control_logs_read", "pulp_control_telemetry_subscribe",
-              "pulp_control_diagnostics_read", "pulp_trace_start", "pulp_trace_stop"}) {
-            INFO(tool);
-            const auto response = call(tool, "{}");
-            CHECK(is_error(response));
-            require_contains(response, R"JSON("code":"capability-unavailable")JSON");
-            require_contains(response, "pulp/issues/13180");
-        }
-        // What the minimal composition serves, and broker-side tools, are left
-        // to the broker.
-        for (const char* tool :
-             {"pulp_control_state_read", "pulp_control_instance_read", "pulp_control_revoke"})
-            CHECK(call(tool, "{}").find("capability-unavailable") == std::string::npos);
-    }
-    // Control: outside the mode the same call reaches the control adapter.
-    ScopedVellumMode mode(false);
-    CHECK(call("pulp_control_ui_capture", "{}").find("capability-unavailable") ==
+    ScopedVellumMode mode(true);
+    // A registered operation is validated by the broker adapter, rather than
+    // being intercepted solely because this client was built with Vellum.
+    CHECK(call("pulp_control_trace_session_control", "{}").find("capability-unavailable") ==
           std::string::npos);
+    // A typo must retain the existing unknown-tool response; the Vellum
+    // guidance applies only to registered operations after broker dispatch.
+    const auto unknown = choc::json::parse(call("pulp_control_not_registered", "{}"));
+    CHECK(unknown["error"]["code"].getInt32() == -32601);
+    CHECK(unknown["error"]["message"].getString() == "Unknown tool: pulp_control_not_registered");
 }
 
 #endif // !_WIN32
@@ -473,4 +441,21 @@ TEST_CASE("UI tools drive a real Vellum app host when one is named", "[mcp][tool
     const auto refused = call("pulp_simulate_click", "{\"node_id\":\"absent\"}");
     CHECK(is_error(refused));
     require_contains(refused, "not pressable");
+}
+
+TEST_CASE("screenshot tool description qualifies project capture by build mode",
+          "[mcp][tools][ui]") {
+    const auto response = choc::json::parse(tools_list_json());
+    const auto tools = response["tools"];
+    bool found = false;
+    for (const auto& tool : tools) {
+        if (tool["name"].getString() != "pulp_screenshot")
+            continue;
+        found = true;
+        const auto description = std::string(tool["description"].getString());
+        CHECK(description.find("project plugin screenshots in a Pulp-UI build") !=
+              std::string::npos);
+        CHECK(description.find("in Vellum mode, use the bundle form") != std::string::npos);
+    }
+    REQUIRE(found);
 }
