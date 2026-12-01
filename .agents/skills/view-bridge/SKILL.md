@@ -34,6 +34,14 @@ opens inside the screen's usable frame (`detail::fit_size_to_area`). A test
 reaches the delegate and a small screen through `StandaloneConfig`'s
 `test_on_editor_window`, `test_on_editor_frame` and `test_screen_visible_*`.
 
+A headless contract run writes the live audio readouts (`audio_probe_json_path`,
+`audio_scope_json_path` and the capture WAVs) through
+`StandaloneContractEditorOptions::on_headless_dump`, at the capture frame. With
+a readout requested it needs no screenshot path, as the view standalone does.
+Without the hook, `pulp run --audio-probe-json` on a contract-editor
+Standalone (every Standalone whose UI comes from Vellum) exits 1 asking for a
+screenshot path, and the MCP probe and live scope tools go dead with it.
+
 A factory that offers `EditorRole::settings` gets a "<name> Settings…" item
 (Cmd+Option+,) in the contract window's app menu; it opens the settings editor
 in a second window through its own `ContractEditorSession`
