@@ -10,6 +10,7 @@
 #include <pulp/host/control_index_nodes.hpp>
 #include <pulp/host/signal_graph_execution_snapshot.hpp>
 #include <pulp/host/signal_graph_executor_routing.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/runtime/log.hpp>
 
 #include <algorithm>
@@ -180,6 +181,7 @@ void SignalGraph::process_snapshot_impl(audio::BufferView<float>& output,
                                         CompiledGraph* cg, bool trigger_admitted,
                                         HostEventResult* host_event_result, bool control_admitted,
                                         bool* control_rendered) {
+    pulp::signal::ScopedFlushDenormals flush_denormals;
     if (control_rendered != nullptr)
         *control_rendered = false;
     if (host_event_result != nullptr)

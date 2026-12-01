@@ -40,6 +40,7 @@
 
 #include "gpu_health_result_schema.h"
 #include "gpu_probe_result_schema.h"
+#include "mcp_command.hpp"
 #include "mcp_compat.hpp"
 #include "mcp_control_tools.hpp"
 #include "mcp_json.hpp"
@@ -850,27 +851,7 @@ static std::string handle_request_raw(const std::string& json) {
         } else if (name == "pulp_screenshot" && ui_request_uses_vellum_host(args_json)) {
             result = handle_ui_screenshot(args_json);
         } else if (name == "pulp_screenshot") {
-            // Demo and script fixtures delegate to the pulp-screenshot binary.
-            auto root = find_project_root();
-            if (root.empty()) {
-                result =
-                    "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}]}";
-            } else {
-                auto screenshot_bin = root / "build" / "tools" / "screenshot" / "pulp-screenshot";
-                auto demo = extract_string(args_json, "demo");
-                auto script = extract_string(args_json, "script");
-                std::string cmd = shell_quote(screenshot_bin.string()) + " --base64";
-                if (!script.empty())
-                    cmd += " --script " + shell_quote(script);
-                else
-                    cmd += " --demo";
-                auto theme = extract_string(args_json, "theme");
-                if (!theme.empty())
-                    cmd += " --theme " + shell_quote(theme);
-                auto output = exec(cmd + " 2>/dev/null");
-                result = "{\"content\":[{\"type\":\"image\",\"data\":\"" + output +
-                         "\",\"mimeType\":\"image/png\"}]}";
-            }
+            result = pulp_mcp::handle_fixture_screenshot(args_json);
         } else if (name == "pulp_create") {
             auto root = find_project_root();
             if (root.empty()) {
@@ -891,9 +872,7 @@ static std::string handle_request_raw(const std::string& json) {
                         cmd += " --type " + shell_quote(plugin_type);
                     if (!manufacturer.empty())
                         cmd += " --manufacturer " + shell_quote(manufacturer);
-                    auto output = exec(cmd + " 2>&1");
-                    result =
-                        "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+                    result = pulp_mcp::run_path_text_tool(cmd + " 2>&1", "create-project.py");
                 }
             }
         } else if (name == "pulp_docs_check") {
@@ -902,9 +881,9 @@ static std::string handle_request_raw(const std::string& json) {
                 result =
                     "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}]}";
             } else {
-                auto output = exec(
-                    "bash " + shell_quote((root / "tools" / "check-docs.sh").string()) + " 2>&1");
-                result = "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+                const auto script = root / "tools" / "check-docs.sh";
+                result = pulp_mcp::run_text_tool(
+                    script, "bash " + shell_quote(script.string()) + " 2>&1", "check-docs.sh");
             }
         } else if (name == "pulp_docs_search") {
             auto root = find_project_root();
@@ -916,9 +895,10 @@ static std::string handle_request_raw(const std::string& json) {
                 result =
                     "{\"content\":[{\"type\":\"text\",\"text\":\"Error: query is required\"}]}";
             } else {
-                auto output = exec(shell_quote(pulp_mcp::resolve_cli_binary(root).string()) +
-                                   " docs search " + shell_quote(query) + " 2>&1");
-                result = "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(output) + "}]}";
+                const auto cli = pulp_mcp::resolve_cli_binary(root);
+                result = pulp_mcp::run_text_tool(
+                    cli, shell_quote(cli.string()) + " docs search " + shell_quote(query) + " 2>&1",
+                    "pulp CLI");
             }
         }
         // Perfetto lifecycle is control-plane-only. No trace tool may enter

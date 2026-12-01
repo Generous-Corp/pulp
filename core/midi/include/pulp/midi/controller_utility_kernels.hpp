@@ -2,7 +2,83 @@
 
 #include <pulp/midi/utility_contract.hpp>
 
+#include <cmath>
+
 namespace pulp::midi {
+
+enum class CcLfoWaveform { Sine, Triangle, Saw, Square };
+
+struct CcLfoSpec {
+    std::uint8_t channel = 0;
+    std::uint8_t controller = 1;
+    CcLfoWaveform waveform = CcLfoWaveform::Sine;
+    float depth = 1;
+    float offset = 0.5f;
+    /// Zero emits once at the start of each block.
+    std::int32_t interval_samples = 0;
+};
+
+struct CcLfoBlock {
+    timebase::SamplePosition stream_position{};
+    std::int32_t frames = 0;
+    double phase = 0;
+    double cycles_per_sample = 0;
+};
+
+/// Append a MIDI CC contour. A positive interval puts updates on an absolute
+/// sample grid, independent of block boundaries. The caller supplies phase
+/// from the host transport or a free-running clock. Reserve and limit output
+/// for audio-thread use.
+inline MidiUtilityProcessReport append_cc_lfo(MidiBuffer& output, CcLfoSpec spec,
+                                              CcLfoBlock block) {
+    if (block.frames <= 0 || spec.interval_samples < 0 || spec.channel > 15 ||
+        spec.controller > 127 || !std::isfinite(spec.depth) || !std::isfinite(spec.offset) ||
+        !std::isfinite(block.phase) || !std::isfinite(block.cycles_per_sample) || block.phase < 0 ||
+        block.phase >= 1 || block.cycles_per_sample < 0 || block.cycles_per_sample > 1)
+        return {0, 0, 0, false};
+    const auto depth = std::clamp(spec.depth, 0.0f, 1.0f);
+    if (depth <= 0)
+        return {};
+    const auto center = std::clamp(spec.offset, 0.0f, 1.0f);
+    const auto interval = spec.interval_samples > 0 ? spec.interval_samples : block.frames;
+    std::int64_t sample = 0;
+    if (spec.interval_samples > 0) {
+        const auto remainder = block.stream_position.value % interval;
+        sample = remainder > 0 ? interval - remainder : -remainder;
+    }
+
+    MidiUtilityProcessReport report;
+    for (; sample < block.frames; sample += interval) {
+        double phase = block.phase + static_cast<double>(sample) * block.cycles_per_sample;
+        phase -= std::floor(phase);
+        float wave = 0;
+        switch (spec.waveform) {
+        case CcLfoWaveform::Sine:
+            wave = 0.5f + 0.5f * static_cast<float>(std::sin(6.283185307179586 * phase));
+            break;
+        case CcLfoWaveform::Triangle:
+            wave = 1.0f - std::abs(2.0f * static_cast<float>(phase) - 1.0f);
+            break;
+        case CcLfoWaveform::Saw:
+            wave = static_cast<float>(phase);
+            break;
+        case CcLfoWaveform::Square:
+            wave = phase < 0.5 ? 1.0f : 0.0f;
+            break;
+        }
+        const auto value = std::clamp(center + depth * ((wave - 0.5f) * 2.0f) * 0.5f, 0.0f, 1.0f);
+        auto event = MidiEvent::cc(spec.channel, spec.controller,
+                                   static_cast<std::uint8_t>(std::lround(value * 127.0f)));
+        event.sample_offset = static_cast<std::int32_t>(sample);
+        if (!output.add(event)) {
+            report.dropped = static_cast<std::size_t>((block.frames - 1 - sample) / interval + 1);
+            report.complete = false;
+            break;
+        }
+        ++report.emitted;
+    }
+    return report;
+}
 
 using ControllerCurve = float (*)(float normalized, float amount) noexcept;
 

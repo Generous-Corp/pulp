@@ -1,6 +1,7 @@
 #include <pulp/format/native_core_processor.hpp>
 
 #include <pulp/native_components/native_core.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
 #include <algorithm>
@@ -188,6 +189,7 @@ void NativeCoreProcessor::process(audio::BufferView<float>& audio_output,
                                   midi::MidiBuffer& /*midi_out*/,
                                   const ProcessContext& context) {
     pulp::runtime::ScopedNoAlloc no_alloc_guard;
+    pulp::signal::ScopedFlushDenormals flush_denormals;
 
     if (instance_ == nullptr || !prepared_) {
         audio_output.clear();

@@ -56,10 +56,11 @@ tails decaying toward silence. Pulp addresses this at two levels:
 
    On targets without a hardware mode (e.g. MSVC/ARM64) the guard is a
    correct no-op (`kHardwareFlushSupported == false`); `snap_to_zero`
-   remains the safety net there. The standalone host and **every** format
-   adapter — VST3, AU v2, AU v3, CLAP, and AAX — wrap their real-time
-   callback body in this guard, so a plugin gets denormal flushing in every
-   host, not just the standalone app.
+   remains the safety net there. The standalone host, format adapters, offline
+   and headless hosts, native-core bridge, direct graph entry points, and graph
+   executor wrap their CPU processing boundaries in this guard. LV2 is included
+   in the native adapter coverage. WAM/WebAssembly remains a software-fallback
+   lane because this guard is a no-op there.
 
 **Determinism contract.** Flush-to-zero changes denormal results to
 zero, so a flushed render is *not bit-identical* to an unflushed one for
