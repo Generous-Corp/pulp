@@ -474,6 +474,10 @@ struct ScopedAuV3HostWriting {
         }
         return nil;
     }
+    // Before any call into the processor. The AU v3 wrapper identity is
+    // resolved for this instance, not from the process-wide host cache.
+    _bridge.processor->set_runtime_context(pulp::format::make_runtime_context(
+        pulp::format::WrapperFormat::au_v3, pulp::format::Embedding::plugin));
     // MIDI output reaches the host through MIDIOutputEventBlock when it
     // installs one; the descriptor flag is the adapter's claim.
     _bridge.panic_state = _bridge.processor->panic_state();
@@ -497,7 +501,7 @@ struct ScopedAuV3HostWriting {
     // Qualified: this @implementation method body is at file scope, not
     // inside namespace pulp::format::au, so unqualified lookup misses it.
     {
-        const auto host_info = pulp::format::detect_host_info();
+        const auto& host_info = _bridge.processor->runtime_context().host;
         _bridge.host_quirks =
             pulp::format::resolved_quirks(host_info.type, host_info.version);
     }

@@ -247,12 +247,17 @@ else()
         pulp::ship pulp::view pulp::render pulp::format pulp::host
         pulp::content $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-probes>)
 endif()
-# The native GPU probes and health oracles render through Pulp's 2D renderer,
+# The renderer GPU probes and health oracles render through Pulp's 2D renderer,
 # so a tree without them (the in-tree Vellum mode) keeps the result models and
-# reports `pulp gpu probe` and `pulp doctor gpu` unavailable.
+# reports those recipes and `pulp doctor gpu` unavailable. The compute and STFT
+# recipes need only the GPU device layer, so the mode still runs them.
 if(NOT TARGET pulp::tool-gpu-probe-recipes)
-    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-probe-model)
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-probe-model
+        $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-compute-recipes>)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_NATIVE_GPU_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-compute-recipes)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_COMPUTE_GPU_PROBES=0)
 endif()
 if(NOT TARGET pulp::tool-gpu-health-probes)
     target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model)

@@ -693,7 +693,8 @@ bool StandaloneApp::start() {
             runtime::log_error("Standalone: failed to create processor");
             return false;
         }
-        processor_->set_editor_host_kind(EditorHostKind::standalone);
+        processor_->set_runtime_context(
+            make_runtime_context(WrapperFormat::standalone, Embedding::standalone_app));
         processor_->set_state_store(&store_);
         processor_->define_parameters(store_);
         init_program_change();

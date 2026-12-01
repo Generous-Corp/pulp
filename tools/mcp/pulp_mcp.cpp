@@ -690,7 +690,43 @@ std::string pulp_mcp::server::handle_request(const std::string& json) {
     return compact_for_wire(handle_request_raw(json));
 }
 
+static std::string handle_request_unguarded(const std::string& json);
+
+// A handler that throws must not take the server down with it: every later
+// call from the client would fail with a dead pipe and no reason. The throw
+// becomes a typed `internal-error` result for a tool call, and a JSON-RPC
+// internal error for anything else.
 static std::string handle_request_raw(const std::string& json) {
+    std::string what;
+    try {
+        return handle_request_unguarded(json);
+    } catch (const std::exception& exception) {
+        what = exception.what();
+    } catch (...) {
+        what = "unknown exception";
+    }
+    std::string id = "null";
+    std::string method;
+    try {
+        const auto request = choc::json::parse(json);
+        if (request.isObject() && request.hasObjectMember("id"))
+            id = choc::json::toString(request["id"], false);
+        if (request.isObject() && request.hasObjectMember("method") && request["method"].isString())
+            method = std::string(request["method"].getString());
+    } catch (...) {
+    }
+    const auto message = "the request handler threw: " + what;
+    if (method != "tools/call")
+        return json_error(id, -32603, "Internal error: " + message);
+    const auto evidence =
+        "{\"ok\":false,\"error\":{\"code\":\"internal-error\",\"message\":" + json_string(message) +
+        "}}";
+    return json_result(id, "{\"content\":[{\"type\":\"text\",\"text\":" +
+                               json_string("Error (internal-error): " + message) +
+                               "}],\"isError\":true,\"structuredContent\":" + evidence + "}");
+}
+
+static std::string handle_request_unguarded(const std::string& json) {
     choc::value::Value request;
     try {
         if (!strict_json_lexemes(json) || !has_one_complete_root_object(json))

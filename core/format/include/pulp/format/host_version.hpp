@@ -10,7 +10,9 @@
 
 #include <pulp/format/host_type.hpp>
 
+#include <cstddef>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace pulp::format {
@@ -74,6 +76,26 @@ struct HostInfo {
     HostVersion version;
 };
 
+/// The host this process belongs to, detected once per process.
+///
+/// The first call classifies the process (on Apple platforms the AU v3
+/// wrapper or in-process bundle identifier first, then the executable path)
+/// and reads the version; later calls return that answer without touching the
+/// process again. AU v3 instances must not rely on it: their wrapper identity
+/// can change after the first instance, so `make_runtime_context` resolves it
+/// per instance.
 HostInfo detect_host_info();
+
+/// The identifier the first detection saw for the host (an AU host bundle id
+/// such as "com.cockos.reaper"), or empty. Cached with `detect_host_info()`.
+std::string detected_host_identifier();
+
+/// How many times the process has actually been classified since the last
+/// reset. Lets tests prove the detection runs once.
+std::size_t host_detection_count_for_test() noexcept;
+
+/// Forget the cached detection so the next `detect_host_info()` classifies
+/// the process again. Tests only; must not race a detection.
+void reset_host_detection_for_test();
 
 }  // namespace pulp::format

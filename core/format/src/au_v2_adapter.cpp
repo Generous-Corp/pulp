@@ -43,6 +43,9 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
         processor_ = factory();
         render_context_.bind(processor_.get());
         if (processor_) {
+            // Before any call into the processor.
+            processor_->set_runtime_context(
+                make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
             sample_accurate_params_ = processor_->wants_sample_accurate_parameters();
             param_events_monitor_.arm(!sample_accurate_params_, &param_events_);
             slice_scheduled_params_ =
@@ -67,7 +70,7 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
             factory_presets_.bind(store_, descriptor_.manufacturer, descriptor_.name);
 
             // Resolve host accommodations once via the runtime policy.
-            const auto host_info = detect_host_info();
+            const auto& host_info = processor_->runtime_context().host;
             host_quirks_ = resolved_quirks(host_info.type, host_info.version);
 
             // Inject an automatable Bypass when host-quirk policy requests

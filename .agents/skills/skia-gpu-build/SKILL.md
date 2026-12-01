@@ -511,13 +511,17 @@ artifact brings that second Dawn back.
 The in-tree Vellum UI mode (`PULP_UI_FROM_VELLUM_IN_TREE`) has the same hazard
 at configure time. Its owner walk (`_pulp_vellum_check_gpu_runtime_owners`)
 refuses a binary that reaches both Pulp's static device layer and a Vellum-backed
-name, so the native GPU tools are not defined in the mode: the health probes
-(`tools/cli/gpu_health`) render through Pulp's 2D renderer and, with scene3d,
-the scene layer; the probe recipes and DPR measurement (`tools/cli/gpu_probe`)
-drive the 2D renderer and view widgets and link `pulp::gpu-audio`. The probe
-model's callable flags come from the same predicate as the native target
-(`PulpGpuProbeCapabilities.cmake`), so the mode reports every recipe unavailable
-without changing the recipe IDs. With the GPU on, the mode also refuses to
+name, so the native GPU tools that render are not defined in the mode: the
+health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,
+with scene3d, the scene layer; the renderer probe recipes and DPR measurement
+(`tools/cli/gpu_probe`) drive the 2D renderer and view widgets. The compute and
+STFT recipes (`pulp::tool-gpu-compute-recipes`) reach only `pulp::gpu-device`
+and `pulp::gpu-audio`, and `pulp-cpp` reaches no Vellum-backed name, so the walk
+passes and the mode runs them. Keep it that way: a Vellum-backed link on
+`pulp-cli` would make the walk refuse it. The probe model's callable flags come
+from the same predicate as the targets (`PulpGpuProbeCapabilities.cmake`), so
+the mode reports only the renderer recipes unavailable, without changing the
+recipe IDs. With the GPU on, the mode also refuses to
 configure while any consumer still links a skipped UI target; the refusal lifts
 once the scan finds none. Targets that stay defined but do not build in the
 mode (`PULP_VELLUM_IN_TREE_UNBUILT_TARGETS`) and everything that depends on one
