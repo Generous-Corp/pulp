@@ -83,9 +83,13 @@ endforeach()
 if(NOT MARKER_SCAN_ROOT)
     set(MARKER_SCAN_ROOT "${PULP_SOURCE_DIR}/inspect")
 endif()
-file(GLOB_RECURSE _sources
-    "${MARKER_SCAN_ROOT}/*.cpp" "${MARKER_SCAN_ROOT}/*.mm" "${MARKER_SCAN_ROOT}/*.hpp"
-    "${MARKER_SCAN_ROOT}/*.h" "${MARKER_SCAN_ROOT}/*.inc")
+# The patterns are built from bare suffixes: a literal source glob here would
+# read to dead_test_guard.py as a reference to every test source.
+set(_patterns "")
+foreach(_suffix IN ITEMS cpp mm hpp h inc)
+    list(APPEND _patterns "${MARKER_SCAN_ROOT}/*.${_suffix}")
+endforeach()
+file(GLOB_RECURSE _sources ${_patterns})
 set(_literal_count 0)
 foreach(_source IN LISTS _sources)
     file(STRINGS "${_source}" _lines REGEX "\"PULP_INSPECT_CAPABILITY_[A-Z0-9_]+_V1")
