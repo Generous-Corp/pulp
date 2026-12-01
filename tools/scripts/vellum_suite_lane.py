@@ -161,13 +161,13 @@ def respell(text: str) -> str:
     text = RESPELL_NAMESPACE_DECL.sub(lambda m: f"namespace vellum::{m.group(1)}", text)
     text = RESPELL_NAMESPACE.sub(lambda m: f"vellum::{m.group(1)}", text)
     text = USING_PULP.sub(lambda m: f"{m.group(1)}using namespace pulp;\n{m.group(1)}using namespace vellum;", text)
-    # Code inside `namespace pulp {` that spells view:: or canvas:: relative to
+    # Code inside `namespace pulp {` (or a namespace nested in it) that spells view:: or canvas:: relative to
     # pulp now names Vellum's, through a namespace alias at the top of the block.
-    if re.search(r"^\s*namespace pulp\s*\{", text, re.M):
+    if re.search(r"^\s*namespace pulp(?:::\w+)*\s*\{", text, re.M):
         aliases = [f"namespace {ns} = ::vellum::{ns};" for ns in ("view", "canvas", "render")
                    if re.search(rf"(?<![:\w]){ns}::", text)]
         if aliases:
-            text = re.sub(r"^(\s*)namespace pulp\s*\{", lambda m: f"{m.group(0)}\n{m.group(1)}" + " ".join(aliases),
+            text = re.sub(r"^(\s*)namespace pulp(?:::\w+)*\s*\{", lambda m: f"{m.group(0)}\n{m.group(1)}" + " ".join(aliases),
                           text, count=1, flags=re.M)
     if audio:
         text = re.sub(r"^(\s*)using namespace vellum::view;\s*$",

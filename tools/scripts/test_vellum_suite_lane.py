@@ -79,6 +79,11 @@ class RespellTests(unittest.TestCase):
         self.assertIn("vellum::view::View v; vellum::state::StateStore s; pulp::runtime::Clock c;", out)
         self.assertIn("namespace vellum::view {", out)
 
+    def test_vellum_namespaces_are_aliased_inside_pulp(self) -> None:
+        out = lane.respell("namespace pulp::test {\ninline view::KeyEvent k(canvas::Canvas& c);\n}\n")
+        self.assertIn("namespace pulp::test {\nnamespace view = ::vellum::view; namespace canvas = ::vellum::canvas;", out)
+        self.assertNotIn("namespace view =", lane.respell("namespace pulp::test { int x; }\n"))
+
     def test_blocker_scan(self) -> None:
         self.assertEqual(lane.blockers(["#include <pulp/render/skia_surface.hpp>\n"]), ["vellum-side-render"])
         self.assertEqual(lane.blockers(["SkString s;\nauto t = SkString(\"x\");\n"]), ["vellum-side-skia"])
