@@ -272,6 +272,8 @@ target_link_libraries(pulp-cli PRIVATE pulp::inspect-protocol)
 if(PULP_ENABLE_PROJECT_PACKAGE)
     target_link_libraries(pulp-cli PRIVATE pulp::tool-timeline)
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliVellumPin.cmake)
+pulp_cli_vellum_pin(pulp-cli _pulp_cli_vellum_version)
 target_compile_definitions(pulp-cli PRIVATE
     PULP_ENABLE_PROJECT_PACKAGE=$<BOOL:${PULP_ENABLE_PROJECT_PACKAGE}>
     PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${_pulp_cli_design_import}>
@@ -479,7 +481,7 @@ if(PULP_BUILD_TESTS)
     if(NOT WIN32)
         add_test(NAME cli-vellum-forward
             COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_forward_test.sh"
-                "$<TARGET_FILE:pulp-cli>")
+                "$<TARGET_FILE:pulp-cli>" "${_pulp_cli_vellum_version}")
         set_tests_properties(cli-vellum-forward PROPERTIES
             LABELS "cli"
             ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"

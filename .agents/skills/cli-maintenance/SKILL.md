@@ -651,8 +651,18 @@ once passed while no CLI command could produce a diff input.
 `pulp ui` runs `tools/ui-build/ui_build.py` only when the checkout carries it;
 otherwise `forward_to_vellum()` (`cli_delegate.cpp`) passes the arguments and
 exit status to `vellum ui`. The Vellum CLI is `$PULP_VELLUM_CLI` when set, else
-`vellum` on PATH; when neither exists the command exits 2 and names the install
-step. Never fall back to a silent success.
+`vellum` on PATH, else the Vellum an installed SDK carries:
+`<prefix>/share/pulp/vellum-sdk/<pin>/vellum_cli.py`, run by `python3` with
+`VELLUM_SDK_ROOT` set to that directory, the way Vellum's own launcher runs it.
+`<prefix>` comes from the real path of the running `pulp-cpp`, and `<pin>` is
+pulp.lock's version compiled in as `PULP_VELLUM_PINNED_VERSION`
+(`tools/cli/cmake/PulpCliVellumPin.cmake`, which any target compiling
+`cli_delegate.cpp` must call). Only that exact directory counts, never another
+staged version, and only when the directory is its own real path and
+`vellum_cli.py` resolves directly inside it, so a symlink cannot point the CLI
+at a script elsewhere. When nothing resolves the command exits 2 and prints the
+`gh release download` plus `install.sh --version <pin>` lines for the pinned
+Vellum. Never fall back to a silent success.
 
 `pulp import-design` is different: when `find_build_binary()` finds no
 `pulp-import-design`, it exits 2 and prints the `vellum import` spelling
@@ -663,7 +673,11 @@ design-import headers so the CLI can stop linking those targets.
 
 The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
 sibling importer is not found, and runs it against a stub `vellum` that records
-its argv.
+its argv. It then lays the copy out as an installed SDK with a stub
+`vellum_cli.py` and, with `PATH=/usr/bin:/bin`, checks that the bundle is
+reached, that `$PULP_VELLUM_CLI` and PATH still win, that a symlinked script,
+a symlinked pin directory or another version is refused, and (the negative
+control) that with no bundle the install command is printed with exit 2.
 
 With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
 renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
