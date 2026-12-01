@@ -592,9 +592,9 @@ recorded as unavailable, so the JSON result's own verdict is `unavailable`
 Under `--json` Vellum's output goes to standard error, so standard output stays
 one document. The exit status combines the compute probe's verdict with
 Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
-passes, `1` when either fails, and `2` otherwise. Until the Vellum SDK ships its GPU adapter probe
-([vellum#891](https://github.com/Generous-Corp/vellum/issues/891)),
-`vellum diagnose-gpu` reports the check unavailable, so the command exits `2`.
+passes, `1` when either fails, and `2` otherwise. While the Vellum SDK has no
+GPU adapter probe, `vellum diagnose-gpu` reports the check unavailable, so the
+command exits `2`.
 `--no-render` runs neither.
 
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
