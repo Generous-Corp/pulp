@@ -1564,6 +1564,13 @@ add_test(NAME cmake-control-shipping-matrix
 set_tests_properties(cmake-control-shipping-matrix PROPERTIES
     LABELS "cmake;control;ship;matrix" TIMEOUT 180)
 
+add_test(NAME cmake-control-capability-markers
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_capability_markers.cmake)
+set_tests_properties(cmake-control-capability-markers PROPERTIES
+    LABELS "cmake;control;ship" TIMEOUT 60)
+
 # Every file under share/pulp is installed into each consumer's SDK, so none may
 # name a build host, a local path, a user or a private repository. This scans
 # the source copies of the Pulp-authored files installed there; vendored and
