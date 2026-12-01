@@ -1929,6 +1929,31 @@ if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
     unset(_create_templates_default_args)
     unset(_create_templates_default_labels)
 endif()
+
+# What `pulp create` gives a developer in the in-tree mode: every template
+# variant, scaffolded by the built CLI into a scratch root and built there with
+# the UI from Vellum, its entry points, host load, editor and offline render
+# checked (test/cmake/test_create_templates_in_tree.cmake). It needs a Vellum
+# SDK and the CLI (which it builds when absent), so it runs in the Vellum SDK
+# consumer lane, not on the required gate.
+if(APPLE AND Vellum_DIR AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
+    set(_create_templates_aax "")
+    if(PULP_AAX_SDK_DIR)
+        set(_create_templates_aax -DAAX_SDK_DIR=${PULP_AAX_SDK_DIR})
+    endif()
+    add_test(NAME cmake-create-templates-vellum-in-tree
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/create-templates-vellum-in-tree
+            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -DVELLUM_DIR=${Vellum_DIR} -DREQUIRE_VELLUM=ON
+            ${_create_templates_aax}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_templates_in_tree.cmake)
+    set_tests_properties(cmake-create-templates-vellum-in-tree PROPERTIES
+        LABELS "cli;create-template;sdk;pulp-vellum;slow" TIMEOUT 5400)
+    unset(_create_templates_aax)
+endif()
 unset(_vellum_ui_in_tree_labels)
 
 # The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view

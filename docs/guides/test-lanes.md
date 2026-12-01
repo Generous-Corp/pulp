@@ -278,7 +278,12 @@ stopped compiling and no Pulp check noticed.
   ports or adds one must be judged by it before it lands. So do pull requests
   that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
   probe, because with a Vellum SDK `cmake-create-templates-default` opens the
-  `--ui vellum` effect and instrument editors and joins this lane. A nightly run stops after the
+  `--ui vellum` effect and instrument editors and joins this lane. The `pulp
+  create` templates, the plug-in packaging modules (`PulpPlugin.cmake`,
+  `PulpPluginFormats.cmake`, `PulpUtils.cmake`, `PulpEditorPackage.cmake`),
+  `cmd_create.cpp` and the editor-less link-floor fixture trigger it too, for
+  `cmake-create-templates-vellum-in-tree`, which builds every template in that
+  mode and opens, renders and loads each one. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the

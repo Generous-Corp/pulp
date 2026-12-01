@@ -216,9 +216,11 @@ switch to such an SDK, not before. What changes:
 | `on_view_opened/closed/resized(pulp::view::View&)` | the same names over `::vellum::view::View&` |
 | a `create_view()` that can return null | also override `has_view(role)` to say when it does not |
 | `std::vector<SettingsSection> settings_sections()` | `std::vector<pulp::vellum::ViewSettingsSection> settings_sections()`, plus `has_settings()` |
-| `active_scripted_ui()` / `visit_active_scripted_ui()` | no equivalent; a scripted editor comes from `UI_ENGINE vellum` |
+| `active_scripted_ui()` / `visit_active_scripted_ui()` | no equivalent; a scripted editor comes from `UI_SCRIPT` (with or without `UI_ENGINE vellum`) |
 | the editor's body, written against `pulp::view` | rewritten against `vellum::view` (the widget port) |
 | `pulp_add_plugin(... NATIVE_UI/GPU_UI/FULL_EDITOR/LITE_EDITOR)` | no editor keyword |
+| `pulp_add_plugin(... UI_SCRIPT "ui/main.js")` | unchanged: the script opens on Vellum's scripted editor |
+| `pulp_add_plugin_bundle(...)` | unchanged: each bundled plug-in opens the generated Vellum editor, or its own `editor_factory()` |
 
 A plug-in compiled with the macro 0 but linked against a pulp-format-core built
 with Pulp's view layer fails to link on
