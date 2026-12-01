@@ -116,6 +116,17 @@ inline void init_record(ClapPluginRecord& rec) {
         auto proc = rec.factory();
         if (!proc)
             return;
+        // A throwaway processor built only to read its descriptor during a
+        // scan. It is never hosted, so it gets an offline-tool context without
+        // host detection.
+        RuntimeContext probe;
+#if defined(PULP_WCLAP) && PULP_WCLAP
+        probe.format = WrapperFormat::webclap;
+#else
+        probe.format = WrapperFormat::clap;
+#endif
+        probe.embedding = Embedding::offline_tool;
+        proc->set_runtime_context(std::move(probe));
         rec.desc = proc->descriptor();
     }
 

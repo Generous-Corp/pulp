@@ -158,6 +158,7 @@ DefinitionResult build_plugin_definition(ProcessorFactory factory, const PluginC
     // parameter default reads state() here, and an unbound store would crash
     // the plug-in while Pro Tools (or the AAX validator) is still registering
     // it. Latency is therefore reported for the default parameter values.
+    processor->set_runtime_context(make_runtime_context(WrapperFormat::aax, Embedding::plugin));
     processor->set_state_store(&store);
     processor->define_parameters(store);
 

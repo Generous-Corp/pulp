@@ -481,3 +481,63 @@ TEST_CASE("WAM rack coalesces every stage's non-realtime tick to once per block"
     REQUIRE(g_tick_counts.ticks == 3);
     REQUIRE(g_tick_counts.values_seen.back() == Catch::Approx(7.0f).margin(1e-5f));
 }
+
+namespace {
+struct WamRuntimeContextSeen {
+    int calls = 0;
+    int with_wam_context = 0;
+};
+WamRuntimeContextSeen g_wam_runtime_seen;
+
+class WamRuntimeContextProbe final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "WamRuntimeContextProbe";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = "com.pulp.test.wam-runtime-context";
+        d.input_buses = {{"In", 2}};
+        d.output_buses = {{"Out", 2}};
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {
+        ++g_wam_runtime_seen.calls;
+        if (has_runtime_context() && runtime_context().format == pulp::format::WrapperFormat::wam &&
+            runtime_context().embedding == pulp::format::Embedding::plugin)
+            ++g_wam_runtime_seen.with_wam_context;
+    }
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+};
+
+std::unique_ptr<pulp::format::Processor> make_wam_runtime_context_probe() {
+    return std::make_unique<WamRuntimeContextProbe>();
+}
+
+std::vector<std::unique_ptr<pulp::format::Processor>> make_wam_runtime_context_chain() {
+    std::vector<std::unique_ptr<pulp::format::Processor>> stages;
+    stages.push_back(std::make_unique<WamRuntimeContextProbe>());
+    stages.push_back(std::make_unique<WamRuntimeContextProbe>());
+    return stages;
+}
+} // namespace
+
+TEST_CASE("WAM bridges publish the runtime context before the first callback",
+          "[wam][runtime-context]") {
+    SECTION("single processor") {
+        g_wam_runtime_seen = {};
+        WamProcessorBridge bridge(make_wam_runtime_context_probe);
+        REQUIRE(bridge.initialize(48000.0, 128));
+        CHECK(g_wam_runtime_seen.calls == 1);
+        CHECK(g_wam_runtime_seen.with_wam_context == 1);
+    }
+    SECTION("every chain stage") {
+        g_wam_runtime_seen = {};
+        WamChainBridge chain(make_wam_runtime_context_chain);
+        REQUIRE(chain.initialize(48000.0, 128));
+        CHECK(g_wam_runtime_seen.calls == 2);
+        CHECK(g_wam_runtime_seen.with_wam_context == 2);
+    }
+}

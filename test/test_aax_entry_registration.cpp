@@ -419,6 +419,12 @@ TEST_CASE("AAX mono instance renders through the mono layout even when stereo is
     std::vector<std::byte> block(private_data_block_size());
     REQUIRE(reset_private_data(model.unknown, block.data(), block.size()) == AAX_SUCCESS);
     REQUIRE(algorithm_processor(block.data()) != nullptr);
+    // The algorithm instance carries the AAX runtime context.
+    REQUIRE(algorithm_processor(block.data())->has_runtime_context());
+    CHECK(algorithm_processor(block.data())->runtime_context().format ==
+          pulp::format::WrapperFormat::aax);
+    CHECK(algorithm_processor(block.data())->runtime_context().embedding ==
+          pulp::format::Embedding::plugin);
     CHECK(instance_component_index(block.data()) == 0);
 
     // The host says mono: the instance adopts the second component and is
