@@ -917,7 +917,7 @@ class DeletionTests(FixtureTestCase):
             self.assertIn("kept 1 of 1", r.stdout)
             self.assertTrue((wt / "build").is_dir())
         finally:
-            release.write_text("done")
+            release.write_text("done", encoding="utf-8")
             try:
                 holder.wait(timeout=30)
             except subprocess.TimeoutExpired:
