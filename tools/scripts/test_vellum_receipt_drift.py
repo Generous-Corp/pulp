@@ -1002,6 +1002,30 @@ class InheritanceClaimTests(unittest.TestCase):
                 self.decide(vellum_needs="none", vellum_needs_reason=reason)
                 self.assertEqual(self.fixture.check()["status"], "pass")
 
+    def test_a_present_tense_claim_that_vellum_has_the_change_must_be_a_ref(self):
+        claiming = [
+            "Vellum has this behavior in its own framework copy.",
+            "Vellum owns the combo box code after the transfer.",
+            "Vellum's copy has the hidden-ancestor check.",
+            "Vellum's framework copy already carries this guard.",
+            "The popup code is owned by Vellum now.",
+        ]
+        for reason in claiming:
+            with self.subTest(reason=reason):
+                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
+                self.decide(vellum_needs="none", vellum_needs_reason=reason)
+                with self.assertRaisesRegex(drift.ReceiptDriftError, "vellum_ref claim"):
+                    self.fixture.check()
+        # Control: an honest reason, including one that says what Vellum lacks,
+        # still passes, so the rule does not refuse every mention of Vellum.
+        for reason in ("Pulp-only CI tooling with no counterpart in Vellum.",
+                       "Pulp-only; the file is not mirrored and Vellum has no equivalent.",
+                       "This script exists only in Pulp; Vellum does not ship it."):
+            with self.subTest(reason=reason):
+                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
+                self.decide(vellum_needs="none", vellum_needs_reason=reason)
+                self.assertEqual(self.fixture.check()["status"], "pass")
+
     def test_a_change_events_false_no_longer_decides_after_the_transfer(self):
         self.fixture.write(CANVAS, "// edited\n")
         self.fixture.write(".github/vellum-change-events/20261108-canvas.json",

@@ -131,7 +131,15 @@ DEFERS_TO_VELLUM_RE = re.compile(
     r"|\balready (?:has|carries|applies|contains|does)\b"
     r"|\blands? separately\b"
     r"|\b(?:made|done|applied|landed|lands|taken|handled) (?:directly |separately )?in vellum\b"
-    r"|\bvellum (?:will|should|can) (?:make|take|apply|land|port|do)\b",
+    r"|\bvellum (?:will|should|can) (?:make|take|apply|land|port|do)\b"
+    # A present-tense claim that Vellum, or its copy, has or owns the change:
+    # "Vellum has this behaviour", "Vellum owns it", "Vellum's copy has it".
+    # A negated one ("Vellum has no equivalent") is an honest reason.
+    r"|\bvellum(?:'s)?(?:\s+(?:own|framework|copy|code|tree|version|side|fork))*\s+"
+    r"(?:already\s+)?(?:has|have|owns|own|carries|contains|includes|keeps|ships|implements"
+    r"|covers|handles|provides|matches)\b(?!\s+(?:no|nothing|none|not)\b)"
+    r"|\b(?:owned|carried|kept|implemented|covered|handled|maintained) by vellum\b"
+    r"|\blives in vellum\b",
     re.IGNORECASE,
 )
 MAX_EVENT_BYTES = 32 * 1024
