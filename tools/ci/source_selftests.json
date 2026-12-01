@@ -407,6 +407,13 @@
       "timeout": 120.0
     },
     {
+      "name": "flake-rerun-once-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_flake_rerun_once.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "fleet-remote-probe-selftest",
       "argv": [
         "{repo}/tools/fleet/test_probe_remote.py"

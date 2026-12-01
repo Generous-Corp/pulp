@@ -1041,6 +1041,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME flake-quarantine-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_quarantine.py")
         set_tests_properties(flake-quarantine-selftest PROPERTIES TIMEOUT 120)
+        # One-shot sanitizer rerun decision: each admission condition true and
+        # false, plus run_attempt, merge_group and unknown-mapping refusals.
+        add_test(NAME flake-rerun-once-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_flake_rerun_once.py")
+        set_tests_properties(flake-rerun-once-selftest PROPERTIES TIMEOUT 120)
         # Advance notice on the gate before the A2T history-window guard fails.
         add_test(NAME a2t-headroom-annotation-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/ci/test_a2t_headroom_annotation.py")
