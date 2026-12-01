@@ -106,7 +106,7 @@ target_sources(pulp-audio PRIVATE
 if(MSVC)
     set_property(SOURCE src/output_guard.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:precise)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set_property(SOURCE src/output_guard.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math)
+    set_property(SOURCE src/output_guard.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -fno-finite-math-only)
 endif()
 
 # CoreAudioFormat reader (macOS only — AAC, ALAC, CAF via ExtAudioFile)

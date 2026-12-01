@@ -12,7 +12,7 @@ target_include_directories(pulp-host
 if(MSVC)
     set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:precise)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math)
+    set_property(SOURCE src/tempo_param_binding.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -fno-finite-math-only)
 endif()
 
 target_sources(pulp-host PRIVATE

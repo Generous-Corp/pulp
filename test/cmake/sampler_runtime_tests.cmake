@@ -638,3 +638,14 @@ pulp_add_test_suite(pulp-test-voice-template
 pulp_add_test_suite(pulp-test-subgraph-voices
     SOURCES test_subgraph_voices.cpp
     LIBRARIES pulp::host pulp::format pulp::graph)
+
+# Consumer compiled with fast math. The guard implementation itself is compiled
+# with the library's strict finite-math options, so this proves the SDK boundary.
+pulp_add_test_suite(pulp-test-output-guard-fast-math
+    SOURCES test_output_guard_fast_math.cpp
+    LIBRARIES pulp::audio)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(pulp-test-output-guard-fast-math PRIVATE -ffast-math)
+elseif(MSVC)
+    target_compile_options(pulp-test-output-guard-fast-math PRIVATE /fp:fast)
+endif()
