@@ -594,6 +594,9 @@ pulp_add_test_suite(pulp-test-host-version GROUP pulp-test-group-script-format
     LIBRARIES pulp::format)
 pulp_add_test_suite(pulp-test-host-quirks GROUP pulp-test-group-script-format
     LIBRARIES pulp::format)
+# Processor runtime context + once-per-process host detection
+pulp_add_test_suite(pulp-test-runtime-context GROUP pulp-test-group-script-format
+    LIBRARIES pulp::format)
 
 # Host-quirks catalog parity: the
 # machine-readable core/format/host-quirks.json must list EXACTLY the
