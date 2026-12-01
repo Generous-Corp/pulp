@@ -1247,6 +1247,40 @@ pulp_add_test_suite(pulp-test-gpu-convolver GROUP pulp-test-group-core-gpu-audio
     ${_pulp_gpu_convolver_defs}
     PROPERTIES RESOURCE_LOCK pulp_gpu)
 
+# The GPU-audio force seam is process-global, so its suite is its own binary
+# rather than a group member: no other suite's cases share a force scope.
+set(_pulp_gpu_audio_availability_def_list "")
+if(TARGET pulp::gpu-device)
+    list(APPEND _pulp_gpu_audio_availability_def_list PULP_TEST_HAS_GPU_COMPUTE=1)
+endif()
+if(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    list(APPEND _pulp_gpu_audio_availability_def_list PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+endif()
+set(_pulp_gpu_audio_availability_defs "")
+if(_pulp_gpu_audio_availability_def_list)
+    set(_pulp_gpu_audio_availability_defs
+        COMPILE_DEFINITIONS ${_pulp_gpu_audio_availability_def_list})
+endif()
+pulp_add_test_suite(pulp-test-gpu-audio-availability
+    SOURCES test_gpu_audio_availability.cpp
+    LIBRARIES pulp::gpu-audio pulp::audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+    ${_pulp_gpu_audio_availability_defs}
+    PROPERTIES RESOURCE_LOCK pulp_gpu)
+# The environment form of the force, read once per process.
+add_test(NAME gpu-audio-force-env
+    COMMAND pulp-test-gpu-audio-availability "[.gpu-audio-force-env]")
+set_tests_properties(gpu-audio-force-env PROPERTIES
+    ENVIRONMENT "PULP_GPU_AUDIO_FORCE=unavailable"
+    RESOURCE_LOCK pulp_gpu)
+# Every GPU-audio device comes through the acquisition helper that applies the
+# force; a direct GpuCompute::create() elsewhere in the sources fails this.
+add_test(NAME gpu-audio-acquisition-seam
+    COMMAND "${CMAKE_COMMAND}"
+        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}/core/gpu_audio/src"
+        "-DINCLUDE_DIR=${CMAKE_SOURCE_DIR}/core/gpu_audio/include"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check_gpu_audio_acquisition_seam.cmake")
+
 if(PULP_HAS_SKIA)
     # GPU STFT primitive: window+FFT analyze, inverse-FFT synthesize,
     # and COLA overlap-add reconstruction.
@@ -1656,6 +1690,8 @@ pulp_add_test_suite(pulp-test-gpu-audio-header-standalone
             test_gpu_audio_header_standalone_node.cpp
             test_gpu_audio_header_standalone_program.cpp
             test_gpu_audio_header_standalone_provider_pool.cpp
+            test_gpu_audio_header_standalone_availability.cpp
+            test_gpu_audio_header_standalone_unavailable_reason.cpp
     GROUP pulp-test-group-core-gpu-audio-private)
 
 # Host-memory shared-I/O provider: lifecycle, terminal contract, and the
