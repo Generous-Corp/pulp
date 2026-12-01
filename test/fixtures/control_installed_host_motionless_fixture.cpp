@@ -5,7 +5,9 @@
 // Before starting for real it asks start_composed to accept a factory with no
 // inspector, an inspector with no factory, and a scrubber with no Motion. Each
 // must be refused before the host touches its enrollment; a refusal that comes
-// later consumes the one enrollment and the real start then fails.
+// later consumes the one enrollment and the real start then fails. Given a
+// fourth argument, it instead starts with a valid pairing and a factory that
+// throws or builds nothing, and records whether the start was refused.
 
 #include "support/control_manifest_fixtures.hpp"
 
@@ -20,6 +22,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
+#include <string_view>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -71,7 +75,7 @@ ControlHostBootstrapRecord copy_of(const ControlHostBootstrapRecord& source) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3 || kStandalone[0] != 'P' || kShipping[0] != 'P' || kProfile[0] != 'P' ||
+    if ((argc != 3 && argc != 4) || kStandalone[0] != 'P' || kShipping[0] != 'P' || kProfile[0] != 'P' ||
         kManifest.bytes[0] != 'P' || kTraceControl[0] != 'P' || kTraceSession[0] != 'P' ||
         kUiInput[0] != 'P')
         return 64;
@@ -112,6 +116,27 @@ int main(int argc, char** argv) {
     scrubber_without_motion.motion_scrubber = reinterpret_cast<MotionScrubber*>(placeholder);
     if (ControlInstalledHost::start_composed(std::move(scrubber_without_motion), {}))
         return 73;
+
+    // With a valid pairing, a factory that throws or builds nothing must fail
+    // the start. Each mode consumes the enrollment, so it is its own launch,
+    // and it reports "refused" in place of a registration.
+    if (argc == 4) {
+        const std::string_view mode = argv[3];
+        ControlInstalledHostMotionFactory factory;
+        if (mode == "throwing-factory")
+            factory = [](ControlMotionExecutorConfig) -> ControlOperationExecutor {
+                throw std::runtime_error("Motion factory failed");
+            };
+        else if (mode == "empty-factory")
+            factory = no_motion;
+        else
+            return 64;
+        auto paired = config(std::move(*bootstrap));
+        paired.motion_inspector = reinterpret_cast<MotionInspector*>(placeholder);
+        const auto started = ControlInstalledHost::start_composed(std::move(paired), factory);
+        std::ofstream(argv[1]) << (started ? "started" : "refused") << '\n';
+        return started ? 74 : 0;
+    }
 
     auto installed = ControlInstalledHost::start_composed(config(std::move(*bootstrap)), {});
     if (!installed || !installed->ready())

@@ -17,7 +17,9 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #ifdef __APPLE__
 #include <sys/stat.h>
@@ -265,7 +267,7 @@ TEST_CASE("raw signed T1 host reaches a correlated trace receipt through canonic
 }
 
 TEST_CASE("an installed host composed without Motion keeps the lease and answers trace control as "
-          "not implemented",
+          "not implemented, and a failing Motion factory fails the start",
           "[inspect][control][e2e][t1][security][motionless]") {
     if (pulp::test::skip_when_sanitizer_perturbs_runtime_closure())
         return;
@@ -306,15 +308,6 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
     REQUIRE(endpoint.start());
     ControlTrustedHostInventory inventory(
         {.staging_root = directory.root / "stage", .broker_generation = 31, .ttl = 30s});
-    ControlTrustedHostLaunchIntent intent{.executable = executable,
-                                          .arguments = {(directory.root / "registration").string(),
-                                                        (directory.root / "stop").string()},
-                                          .working_directory = directory.root / "source",
-                                          .host_tier = ControlHostTier::Standalone};
-    const auto policy = pin_control_trusted_host_preparation_policy(intent);
-    REQUIRE(policy);
-    const auto prepared = inventory.prepare(intent, *policy);
-    REQUIRE(prepared.ticket);
     ControlTrustedHostLauncher launcher(inventory, enrollments,
                                         {.endpoint_path = directory.root / "broker.sock",
                                          .expected_broker = {.evidence = broker_evidence},
@@ -322,7 +315,34 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
                                          .preflight_timeout = 15s});
     pulp::platform::ProcessOptions options;
     options.timeout_ms = 20'000;
-    auto launched = launcher.launch(prepared.ticket->inventory_id, options);
+    const auto launch = [&](std::vector<std::string> arguments) {
+        ControlTrustedHostLaunchIntent intent{.executable = executable,
+                                              .arguments = std::move(arguments),
+                                              .working_directory = directory.root / "source",
+                                              .host_tier = ControlHostTier::Standalone};
+        const auto policy = pin_control_trusted_host_preparation_policy(intent);
+        REQUIRE(policy);
+        const auto prepared = inventory.prepare(intent, *policy);
+        REQUIRE(prepared.ticket);
+        return launcher.launch(prepared.ticket->inventory_id, options);
+    };
+
+    // A Motion factory paired with an inspector that throws or builds nothing
+    // fails the start: the host reports a refused start and publishes nothing.
+    for (const std::string mode : {"throwing-factory", "empty-factory"}) {
+        INFO(mode);
+        const auto outcome = directory.root / ("outcome-" + mode);
+        auto failing = launch({outcome.string(), (directory.root / "stop").string(), mode});
+        INFO(failing.explanation);
+        REQUIRE(failing.launched());
+        const auto exited = failing.process->wait();
+        INFO(exited.stderr_output);
+        CHECK(exited.exit_code == 0);
+        CHECK(wait_for_registration(outcome) == "refused");
+    }
+
+    auto launched = launch(
+        {(directory.root / "registration").string(), (directory.root / "stop").string()});
     INFO(launched.explanation);
     REQUIRE(launched.launched());
     // The host refused every unpaired Motion composition before touching its
@@ -333,42 +353,59 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
     const auto registration = broker.registration(registration_id);
     REQUIRE(registration);
 
-    const auto client_evidence =
-        observe_current_process(directory.root / "client-ready.sock", ControlPeerRole::Client);
-    auto client_peer = verify_for_broker(client_evidence);
-    const auto bootstrap = broker.issue_bootstrap(client_peer);
-    REQUIRE(bootstrap.ticket);
-    const auto redeemed = broker.redeem_bootstrap(bootstrap.ticket->ticket_id,
-                                                  bootstrap.ticket->secret.bytes(), client_peer);
-    REQUIRE(redeemed.client);
-    const auto admission =
-        admissions.issue({.evidence = client_evidence},
-                         ControlClientConnectionPrincipal{redeemed.client->client_id});
-    REQUIRE(admission.ticket);
-    ControlClientConnection connection({.endpoint_path = directory.root / "broker.sock",
-                                        .expected_broker = {.evidence = broker_evidence}});
-    REQUIRE(connection.connect());
-    REQUIRE(connection.open_session(admission.ticket->admission_id).accepted);
-    ControlClient client(connection);
-    REQUIRE(client.negotiate({.mandatory_features = {"receipts"}}).succeeded());
-    const auto grant = broker.issue_grant(
-        client_peer,
-        {.client_id = redeemed.client->client_id,
-         .registration_id = registration_id,
-         .capabilities = {InspectorCapability::SessionControl, InspectorCapability::TraceControl},
-         .ttl = 1min},
-        {.approved = true,
-         .authority = ControlConsentAuthority::TrustedPulpCli,
-         .decision_id = "motionless"});
-    REQUIRE(grant.grant);
+    // Each redeemed client is a distinct controller principal at the host.
+    struct Controller {
+        std::unique_ptr<ControlClientConnection> connection;
+        std::unique_ptr<ControlClient> client;
+        ControlGrantId grant_id;
+        ControlClientId client_id;
+    };
+    const auto connect_controller = [&](std::string_view name) {
+        const auto evidence = observe_current_process(
+            directory.root / (std::string(name) + "-ready.sock"), ControlPeerRole::Client);
+        auto peer = verify_for_broker(evidence);
+        const auto bootstrap = broker.issue_bootstrap(peer);
+        REQUIRE(bootstrap.ticket);
+        const auto redeemed = broker.redeem_bootstrap(bootstrap.ticket->ticket_id,
+                                                      bootstrap.ticket->secret.bytes(), peer);
+        REQUIRE(redeemed.client);
+        const auto admission =
+            admissions.issue({.evidence = evidence},
+                             ControlClientConnectionPrincipal{redeemed.client->client_id});
+        REQUIRE(admission.ticket);
+        Controller controller;
+        controller.connection = std::make_unique<ControlClientConnection>(
+            ControlClientConnectionConfig{.endpoint_path = directory.root / "broker.sock",
+                                          .expected_broker = {.evidence = broker_evidence}});
+        REQUIRE(controller.connection->connect());
+        REQUIRE(controller.connection->open_session(admission.ticket->admission_id).accepted);
+        controller.client = std::make_unique<ControlClient>(*controller.connection);
+        REQUIRE(controller.client->negotiate({.mandatory_features = {"receipts"}}).succeeded());
+        const auto grant = broker.issue_grant(
+            peer,
+            {.client_id = redeemed.client->client_id,
+             .registration_id = registration_id,
+             .capabilities = {InspectorCapability::SessionControl,
+                              InspectorCapability::TraceControl},
+             .ttl = 1min},
+            {.approved = true,
+             .authority = ControlConsentAuthority::TrustedPulpCli,
+             .decision_id = "motionless-" + std::string(name)});
+        REQUIRE(grant.grant);
+        controller.grant_id = grant.grant->grant_id;
+        controller.client_id = grant.grant->client_id;
+        return controller;
+    };
+    auto owner = connect_controller("owner");
     unsigned sequence = 0;
-    const auto invoke = [&](std::string operation, std::string params) {
+    const auto invoke_as = [&](Controller& controller, std::string operation,
+                               std::string params) {
         ++sequence;
         ControlRequestEnvelope request{
             .request_id = "motionless-" + std::to_string(sequence),
-            .client_id = grant.grant->client_id.value,
+            .client_id = controller.client_id.value,
             .registration_id = registration_id.value,
-            .grant_id = grant.grant->grant_id.value,
+            .grant_id = controller.grant_id.value,
             .instance_generation = registration->publication_id,
             .operation_id = std::move(operation),
             .operation_version = 1,
@@ -379,7 +416,10 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
             .params_json = std::move(params),
         };
         request.request_hash = *control_request_hash(request);
-        return client.request(request, 5s);
+        return controller.client->request(request, 5s);
+    };
+    const auto invoke = [&](std::string operation, std::string params) {
+        return invoke_as(owner, std::move(operation), std::move(params));
     };
     const auto trace_params = std::string{
         R"({"action":"motion-start-trace","view_name":"motionless","fps":30,"metrics":[{"kind":"geometry","node_id":"root","properties":["width"]}]})"};
@@ -404,11 +444,33 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
     REQUIRE(leased.response->result_code);
     CHECK(*leased.response->result_code == ControlResultCode::NotImplemented);
 
+    // A second principal is refused while the owner's lease is live, and its
+    // refusal leaves that lease intact: the owner's next lease-requiring
+    // request still reaches routing.
+    auto intruder = connect_controller("intruder");
+    const auto intruding = invoke_as(intruder, "dev.pulp.trace/control@1", trace_params);
+    INFO(intruding.explanation);
+    REQUIRE(intruding.response);
+    REQUIRE(intruding.response->result_code);
+    CHECK(*intruding.response->result_code == ControlResultCode::LeaseConflict);
+    const auto contested =
+        invoke_as(intruder, "dev.pulp.session/control@1", R"({"action":"acquire"})");
+    INFO(contested.explanation);
+    REQUIRE(contested.response);
+    REQUIRE(contested.response->result_code);
+    CHECK(*contested.response->result_code == ControlResultCode::LeaseConflict);
+    const auto retained = invoke("dev.pulp.trace/control@1", trace_params);
+    INFO(retained.explanation);
+    REQUIRE(retained.response);
+    REQUIRE(retained.response->result_code);
+    CHECK(*retained.response->result_code == ControlResultCode::NotImplemented);
+
     std::ofstream(directory.root / "stop") << "stop\n";
     const auto exited = launched.process->wait();
     INFO(exited.stderr_output);
     CHECK(exited.exit_code == 0);
-    connection.disconnect();
+    intruder.connection->disconnect();
+    owner.connection->disconnect();
     endpoint.stop();
 #else
     SKIP("the Motion-less installed host E2E is macOS-only");
