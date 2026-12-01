@@ -268,7 +268,9 @@ if(_pulp_inspect_standalone_composition STREQUAL "full")
     target_link_libraries(pulp-inspect-standalone-runtime
         PUBLIC pulp-inspect pulp-inspect-ui-runtime)
 elseif(_pulp_inspect_standalone_composition STREQUAL "contract")
-    target_link_libraries(pulp-inspect-standalone-runtime PUBLIC pulp-inspect)
+    # The installed host without Motion, so the Standalone links no view.
+    target_link_libraries(pulp-inspect-standalone-runtime
+        PUBLIC pulp-inspect-installed-host-runtime)
 endif()
 
 # T0 offline integration is a separate headless adapter archive so the shared
