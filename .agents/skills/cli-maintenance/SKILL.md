@@ -603,14 +603,17 @@ failing CLI` and the two `pulp_screenshot without a bundle` cases in
 `configure_ui_from_vellum_for_testing`). In that build `pulp_screenshot` with no
 `bundle` renders the built-in demo bundle on `vellum-app-host` instead of
 running `pulp-screenshot`, and refuses `theme`, `width` and `height` rather than
-dropping them. `script`, `pulp_validate screenshot=true` and
-`pulp_kit_verify execute_screenshots=true` return `capability-unavailable` with
-`replacement` and, where a tracking issue exists, `tracking` fields
-(`capability_unavailable_result` in `tools/mcp/mcp_command.hpp`). Registered
+dropping them. Explicit `script` calls use the selected project's
+`pulp-screenshot` when present; otherwise they return `capability-unavailable`
+with `replacement` and optional `tracking` fields (`capability_unavailable_result`
+in `tools/mcp/mcp_command.hpp`). `pulp_validate screenshot=true` and
+`pulp_kit_verify execute_screenshots=true` delegate capability decisions to the
+selected project's CLI and retain its failures. Registered
 control operations still go through the broker so a separately built target
 can serve them even when this client uses Vellum. If the selected target
-reports `not_built`, the MCP result adds Vellum replacement guidance and the
-relevant tracking issue; unknown `pulp_control_` names retain the normal
+reports `not_built` (or `tracing_unavailable` through a trace alias), the MCP
+result adds Vellum replacement guidance and the relevant tracking issue while
+preserving broker receipt data; unknown `pulp_control_` names retain the normal
 unknown-tool response. When Vellum ships a replacement, update that guidance.
 
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison

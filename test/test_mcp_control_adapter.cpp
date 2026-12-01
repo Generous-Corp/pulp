@@ -54,6 +54,7 @@ struct FakeState {
     bool cancellation_seen = false;
     bool vendor_operations = false;
     bool not_built = false;
+    bool trace_unavailable = false;
 };
 
 constexpr std::string_view kFakeVendorOperations =
@@ -99,16 +100,21 @@ class FakeTransport final : public ControlClientTransport {
                                   .total = 2,
                                   .detail_json = R"({"phase":"read"})"});
             if (state_->not_built)
-                return encoded_response(
-                    ControlEnvelope{.payload = ControlReceiptEnvelope{
-                                        .request_id = request->request_id,
-                                        .receipt_id = "receipt-1",
-                                        .operation_id = request->operation_id,
-                                        .operation_version = request->operation_version,
-                                        .state = ControlReceiptState::Failed,
-                                        .result_code = ControlResultCode::NotBuilt,
-                                        .explanation = "selected target has no executor",
-                                        .detail_json = R"({"generation":1,"parameters":[]})"}});
+                return encoded_response(ControlEnvelope{
+                    .payload = ControlReceiptEnvelope{
+                        .request_id = request->request_id,
+                        .receipt_id = "receipt-1",
+                        .operation_id = request->operation_id,
+                        .operation_version = request->operation_version,
+                        .state = ControlReceiptState::Failed,
+                        .result_code = ControlResultCode::NotBuilt,
+                        .explanation = "selected target has no executor",
+                        .detail_json = state_->trace_unavailable
+                                           ? *encode_control_legacy_inspector_error(
+                                                 {.error_code = "tracing_unavailable",
+                                                  .error_message = "tracing is compiled out",
+                                                  .error_data_json = R"({"compiled_in":false})"})
+                                           : "{}"}});
             const auto revoked = state_->revoke_during_call;
             const auto detail = request->operation_id == "dev.pulp.trace/session-control@1"
                                     ? R"({"active":true,"compiled_in":true,"ok":true})"
@@ -341,6 +347,10 @@ TEST_CASE("Vellum-mode MCP dispatches through the broker before replacement guid
     const auto error = unavailable["structuredContent"]["error"];
     REQUIRE(error["code"].getString() == "capability-unavailable");
     CHECK(error["tracking"].getString() == "https://github.com/Generous-Corp/pulp/issues/13180");
+    CHECK(error["data"]["request_id"].getString() == state->request->request_id);
+    CHECK(error["data"]["receipt_id"].getString() == "receipt-1");
+    CHECK(error["data"]["operation_id"].getString() == "dev.pulp.trace/session-control@1");
+    CHECK(error["data"]["progress"].size() == 1);
     CHECK(std::string(error["message"].getString()).find("selected target has no executor") !=
           std::string::npos);
 
@@ -376,6 +386,13 @@ TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][c
     REQUIRE(state->request.has_value());
     CHECK(unavailable["result"]["structuredContent"]["error"]["code"].getString() ==
           "capability-unavailable");
+    state->request.reset();
+    state->trace_unavailable = true;
+    const auto compiled_out = choc::json::parse(request());
+    REQUIRE(state->request.has_value());
+    const auto error = compiled_out["result"]["structuredContent"]["error"];
+    CHECK(error["code"].getString() == "capability-unavailable");
+    CHECK_FALSE(error["data"]["compiled_in"].getBool());
 }
 
 TEST_CASE("control MCP bindings are generated from every canonical operation",

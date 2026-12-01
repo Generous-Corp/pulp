@@ -461,7 +461,7 @@ std::string vellum_mode_fixture_screenshot(const std::string& params_json) {
     if (params.hasObjectMember("script"))
         return capability_unavailable_result(
             "pulp_screenshot script renders a Pulp JS UI script through Pulp's view layer, "
-            "which this SDK does not build: its UI comes from Vellum",
+            "which is unavailable in the selected project",
             "pulp_screenshot with bundle (a Vellum authoring bundle on vellum-app-host), or "
             "`vellum screenshot --bundle B --output shot.png`");
     for (const char* key : {"theme", "width", "height"}) {
@@ -481,14 +481,17 @@ std::string vellum_mode_fixture_screenshot(const std::string& params_json) {
 } // namespace
 
 std::string handle_fixture_screenshot(const std::string& params_json) {
-    if (ui_from_vellum())
-        return vellum_mode_fixture_screenshot(params_json);
     const auto root = find_project_root();
+    const auto binary = resolve_build_dir(root) / "tools" / "screenshot" / "pulp-screenshot";
+    // Explicit scripts belong to the selected project, which may use Pulp's UI
+    // even when this client uses Vellum. Demo rendering stays on the Vellum host.
+    if (ui_from_vellum() && (extract_string(params_json, "script").empty() || root.empty() ||
+                             !fs::is_regular_file(binary)))
+        return vellum_mode_fixture_screenshot(params_json);
     if (root.empty())
         return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}],"
                "\"isError\":true}";
 
-    const auto binary = resolve_build_dir(root) / "tools" / "screenshot" / "pulp-screenshot";
     constexpr std::string_view kLabel = "pulp-screenshot";
     constexpr std::string_view kHint =
         "pulp-screenshot is not built when Pulp's UI comes from Vellum. Pass `bundle` to "

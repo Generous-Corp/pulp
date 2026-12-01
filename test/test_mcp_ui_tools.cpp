@@ -365,30 +365,36 @@ TEST_CASE("pulp_screenshot demo renders on the Vellum host where the UI comes fr
     CHECK(host.log() == before);
 }
 
-TEST_CASE("screenshot flags on validate and kit verify name their replacement in the Vellum mode",
-          "[mcp][tools][ui]") {
+TEST_CASE("Vellum clients use the selected project screenshot tools", "[mcp][tools][ui]") {
     TempDir scratch;
     const auto project = scratch.path / "Project";
     fs::create_directories(project / "core");
+    fs::create_directories(project / "build/tools/screenshot");
     std::ofstream(project / "CMakeLists.txt") << "project(FakePulp VERSION 1.2.3)\n";
+    const auto cli = project / "build/pulp";
+    std::ofstream(cli) << "#!/bin/sh\nprintf '%s\\n' \"$*\"\n";
+    fs::permissions(cli, fs::perms::owner_all, fs::perm_options::add);
+    const auto screenshot = project / "build/tools/screenshot/pulp-screenshot";
+    std::ofstream(screenshot) << "#!/bin/sh\nprintf '%s' '" << kPixelPngBase64 << "'\n";
+    fs::permissions(screenshot, fs::perms::owner_all, fs::perm_options::add);
     ScopedCurrentPath cwd(project);
     ScopedVellumMode mode(true);
 
-    for (const auto& [tool, args] :
-         {std::pair<std::string, std::string>{"pulp_validate", "{\"screenshot\":true}"},
-          {"pulp_kit_verify", "{\"path\":\"kit\",\"execute_screenshots\":true}"}}) {
-        INFO(tool);
-        const auto response = call(tool, args);
-        CHECK(is_error(response));
-        require_contains(response, R"JSON("code":"capability-unavailable")JSON");
-        require_contains(response, "vellum/issues/894");
-        require_contains(response, "vellum screenshot --bundle");
-    }
+    const auto validated = call("pulp_validate", R"({"screenshot":true})");
+    CHECK_FALSE(is_error(validated));
+    require_contains(validated, "validate --json --screenshot");
+    const auto verified = call("pulp_kit_verify", R"({"path":"kit","execute_screenshots":true})");
+    CHECK_FALSE(is_error(verified));
+    require_contains(verified, "--execute-screenshots");
+    const auto captured = call("pulp_screenshot", R"({"script":"ui.js"})");
+    CHECK_FALSE(is_error(captured));
+    require_contains(captured, kPixelPngBase64);
 
-    // Without the screenshot flag the tool still runs its CLI: the refusal is
-    // scoped to the capability.
-    const auto plain = call("pulp_validate", "{}");
-    CHECK(plain.find("capability-unavailable") == std::string::npos);
+    std::ofstream(cli) << "#!/bin/sh\necho 'project cannot capture' >&2\nexit 2\n";
+    const auto failed = call("pulp_validate", R"({"screenshot":true})");
+    CHECK(is_error(failed));
+    require_contains(failed, "project cannot capture");
+    require_contains(failed, "command-failed");
 }
 
 TEST_CASE("Vellum mode leaves registered and unknown control names to dispatch",
@@ -455,7 +461,7 @@ TEST_CASE("screenshot tool description qualifies project capture by build mode",
         const auto description = std::string(tool["description"].getString());
         CHECK(description.find("project plugin screenshots in a Pulp-UI build") !=
               std::string::npos);
-        CHECK(description.find("in Vellum mode, use the bundle form") != std::string::npos);
+        CHECK(description.find("for a Vellum project, use the bundle form") != std::string::npos);
     }
     REQUIRE(found);
 }
