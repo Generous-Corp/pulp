@@ -379,6 +379,24 @@ class BundleVellumSdkTests(unittest.TestCase):
         self.assertTrue(bundle.current_manifest(restaged))
         self.assertEqual(bundle.staged_digest(prefix, tag), digest)
 
+    def test_a_manifest_for_another_archive_is_staged_again(self):
+        prefix = self.root / "prefix"
+        staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                               archive=self.archive, archive_dir=None, integrations=self.integration)
+        tag, digest, _ = bundle._lock(self.lock)
+        self.assertTrue(bundle.current_manifest(staged))  # control: the fresh staging is current
+        manifest = staged / bundle.MANIFEST_NAME
+        lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines[0] = f"{bundle.MANIFEST_SCHEMA}\t{'0' * 64}\n"
+        manifest.write_text("".join(lines), encoding="utf-8")
+        self.assertFalse(bundle.current_manifest(staged))
+        self.assertIsNone(bundle.staged_digest(prefix, tag))
+        restaged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                                 archive=self.archive, archive_dir=None, integrations=self.integration)
+        self.assertEqual((restaged / bundle.MANIFEST_NAME).read_text(encoding="utf-8").splitlines()[0],
+                         f"{bundle.MANIFEST_SCHEMA}\t{digest}")
+        self.assertEqual(bundle.staged_digest(prefix, tag), digest)
+
     def test_notice_merge_is_idempotent(self):
         prefix = self.root / "prefix"
         prefix.mkdir()

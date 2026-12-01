@@ -49,7 +49,7 @@ VELLUM_CONFIG_LAYOUTS = (
 )
 
 TARGET_RE = re.compile(r"^\s*add_library\(\s*Pulp::vellum\s", re.MULTILINE)
-UI_MODE_RE = re.compile(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)$', re.MULTILINE)
+UI_MODE_RE = re.compile(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)$')
 CMAKE_TRUE = {"ON", "TRUE", "YES", "Y", "1"}
 CMAKE_FALSE = {"OFF", "FALSE", "NO", "N", "0", ""}
 BUNDLE_NAMESPACE = "share/pulp/vellum-sdk"
@@ -66,17 +66,64 @@ def cmake_bool(value: str) -> bool | None:
     return None
 
 
+MODE_TOKEN = "UI_FROM_VELLUM"
+# Lines that only read the mode: a condition, or a ${...} dereference.
+MODE_READ_RE = re.compile(r"^\s*(?:else)?if\s*\(|^\s*endif\s*\(", re.IGNORECASE)
+MODE_DEREF_RE = re.compile(r"\$\{PULP_SDK_UI_FROM_VELLUM\}")
+# An assignment anywhere on a line (CMake allows several commands per line), or
+# the variable name opening a line, as the argument of a command split over lines.
+MODE_ASSIGN_RE = re.compile(
+    r"\b(?:set|unset|option)\s*\(\s*\"?[\w${}]*UI_FROM_VELLUM|^\s*\"?[\w${}]*UI_FROM_VELLUM\b", re.IGNORECASE)
+
+
+def _code_lines(text: str) -> list[tuple[int, str]]:
+    """(line number, text before any # comment) for each line that mentions the mode."""
+    lines = []
+    for number, line in enumerate(text.splitlines(), 1):
+        code = line.split("#", 1)[0]
+        if MODE_TOKEN in code:
+            lines.append((number, code.rstrip()))
+    return lines
+
+
 def recorded_ui_mode(prefix: Path) -> tuple[bool | None, str | None]:
-    """The UI mode the artifact's PulpConfig records, or (None, why it cannot be read)."""
-    config = prefix / "lib/cmake/Pulp/PulpConfig.cmake"
+    """The UI mode the artifact's PulpConfig records, or (None, why it cannot be read).
+
+    The gate does not evaluate CMake, so it accepts the mode only in the one
+    form the install writes: a single quoted ``set(PULP_SDK_UI_FROM_VELLUM
+    "ON"|"OFF")`` line in PulpConfig.cmake. Any other line there that names
+    the mode, other than a condition or a ``${...}`` read, could change what
+    CMake evaluates and fails the gate, as does an assignment of it in any
+    other installed CMake file.
+    """
+    cmake_dir = prefix / "lib/cmake/Pulp"
+    config = cmake_dir / "PulpConfig.cmake"
     if not config.is_file():
         return None, "lib/cmake/Pulp/PulpConfig.cmake is missing, so the SDK's UI mode is unknown"
-    found = UI_MODE_RE.findall(config.read_text(encoding="utf-8"))
+    found = []
+    for number, code in _code_lines(config.read_text(encoding="utf-8")):
+        match = UI_MODE_RE.match(code)
+        if match:
+            found.append(match.group(1))
+        elif not MODE_ASSIGN_RE.search(code) and (
+                MODE_READ_RE.match(code) or MODE_TOKEN not in MODE_DEREF_RE.sub("", code)):
+            continue
+        else:
+            return None, (f"PulpConfig.cmake:{number} names PULP_SDK_UI_FROM_VELLUM in a form "
+                          f"the gate cannot evaluate ({code.strip()!r}); only one "
+                          "set(PULP_SDK_UI_FROM_VELLUM \"ON\"|\"OFF\") line may set it")
     if len(found) != 1:
         return None, (f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {len(found)} times; "
                       "exactly one set(PULP_SDK_UI_FROM_VELLUM \"ON\"|\"OFF\") is required")
     if found[0] not in ("ON", "OFF"):
         return None, f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {found[0]!r}, not ON or OFF"
+    for other in sorted(prefix.glob("lib/cmake/**/*.cmake")):
+        if other == config:
+            continue
+        for number, code in _code_lines(other.read_text(encoding="utf-8", errors="replace")):
+            if MODE_ASSIGN_RE.search(code):
+                return None, (f"{other.relative_to(prefix).as_posix()}:{number} assigns the UI "
+                              f"mode ({code.strip()!r}); only PulpConfig.cmake may record it")
     return found[0] == "ON", None
 
 

@@ -319,6 +319,57 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("is not a CMake boolean", out)
 
+    # The gate does not evaluate CMake: any other assignment of the mode fails.
+    def test_an_assignment_after_the_recorded_mode_fails(self) -> None:
+        overrides = {
+            "unquoted": 'set(PULP_SDK_UI_FROM_VELLUM ON)',
+            "lower-case command": 'SET(PULP_SDK_UI_FROM_VELLUM "ON")',
+            "cache": 'set(PULP_SDK_UI_FROM_VELLUM ON CACHE BOOL "" FORCE)',
+            "same line as a condition": 'if(TRUE) set(PULP_SDK_UI_FROM_VELLUM ON) endif()',
+            "split over lines": 'set(\n  PULP_SDK_UI_FROM_VELLUM ON)',
+            "unset": 'unset(PULP_SDK_UI_FROM_VELLUM)',
+            "option": 'option(PULP_SDK_UI_FROM_VELLUM "" ON)',
+        }
+        for name, line in overrides.items():
+            with self.subTest(name):
+                self.tearDown(); self.setUp()
+                prefix, lock, archive = self.make_archived_mode_prefix()
+                (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
+                    f'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n{line}\n', encoding="utf-8")
+                code, out = self.run_gate(prefix, lock, "--archive", str(archive),
+                                          "--expect-ui-from-vellum", "OFF")
+                self.assertEqual(code, 1, out)
+                self.assertIn("PULP_SDK_UI_FROM_VELLUM", out)
+
+    def test_an_assignment_in_another_installed_cmake_file_fails(self) -> None:
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(
+            'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n', encoding="utf-8")
+        (prefix / "lib/cmake/Pulp/PulpExtra.cmake").write_text(
+            "set(PULP_SDK_UI_FROM_VELLUM ON)\n", encoding="utf-8")
+        code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "OFF")
+        self.assertEqual(code, 1, out)
+        self.assertIn("lib/cmake/Pulp/PulpExtra.cmake:1 assigns the UI mode", out)
+
+    def test_the_real_config_and_installed_helpers_read_cleanly(self) -> None:
+        # Control for the two tests above: the shipped template and the
+        # installed CMake that reads the mode are not mistaken for assignments.
+        prefix = self.make_prefix()
+        cmake_dir = prefix / "lib/cmake/Pulp"
+        template = (REPO / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
+        for mode in ("ON", "OFF"):
+            with self.subTest(mode):
+                (cmake_dir / "PulpConfig.cmake").write_text(
+                    template.replace("@PULP_SDK_UI_FROM_VELLUM@", mode), encoding="utf-8")
+                for helper in ("tools/cmake/PulpUtils.cmake",
+                               "integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake",
+                               "integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake",
+                               "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake"):
+                    source = REPO / helper
+                    (cmake_dir / source.name).write_text(
+                        source.read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertEqual(checker.recorded_ui_mode(prefix), (mode == "ON", None))
+
     # The archive is read once; what is hashed is what is extracted.
     def test_an_archive_swapped_after_its_check_is_not_what_gets_compared(self) -> None:
         prefix, lock, archive = self.make_archived_mode_prefix()

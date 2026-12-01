@@ -216,12 +216,20 @@ MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v2"
 
 
 def current_manifest(staged: Path) -> bool:
-    """Whether <staged> has a manifest of the current schema (the whole archive)."""
+    """Whether <staged> has a current-schema manifest of the archive its marker names.
+
+    The header must carry the digest in pulp-sdk-digest.txt: a manifest left
+    from another archive describes other files, so the staging is not complete.
+    """
     manifest = staged / MANIFEST_NAME
-    if not manifest.is_file():
+    marker = staged / "pulp-sdk-digest.txt"
+    if not manifest.is_file() or not marker.is_file():
+        return False
+    recorded = marker.read_text(encoding="utf-8").strip()
+    if not recorded:
         return False
     with manifest.open(encoding="utf-8") as handle:
-        return handle.readline().startswith(f"{MANIFEST_SCHEMA}\t")
+        return handle.readline().rstrip("\n") == f"{MANIFEST_SCHEMA}\t{recorded}"
 
 
 def write_sdk_manifest(staged: Path, digest: str) -> Path:
