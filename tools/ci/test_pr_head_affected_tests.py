@@ -1240,6 +1240,16 @@ class DiffScopedRegistrationTests(unittest.TestCase):
         tests = [self.registration("script-test-inputs-drift", True)]
         self.assertEqual(step.diff_scoped_registration_problems(tests), [])
 
+    def test_a_retired_anchor_moves_to_the_next_kept_check(self) -> None:
+        retired = frozenset({"script-test-inputs-drift", "changed-surface-script-families-drift"})
+        tests = [self.registration("hotspot-edit-guard", True)]
+        self.assertEqual(step.diff_scoped_registration_problems(tests, retired), [])
+        # Control: the kept anchor missing too still fails.
+        problems = step.diff_scoped_registration_problems(
+            [self.registration("other", None)], retired)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("hotspot-edit-guard is not registered", problems[0])
+
     def test_control_an_inventory_without_the_anchor_check_fails(self) -> None:
         problems = step.diff_scoped_registration_problems([self.registration("other", None)])
         self.assertEqual(len(problems), 1)

@@ -309,6 +309,13 @@ TEST_CASE("pulp design validates owned option values before autobind",
         INFO("stderr: " << r.stderr_output);
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code == 2);
+#if defined(PULP_TEST_CLI_DESIGN_UNAVAILABLE)
+        // A CLI built without its design commands refuses each of them as
+        // unavailable before reading any option.
+        REQUIRE(r.stderr_output.find("pulp design is unavailable in this SDK build") !=
+                std::string::npos);
+        continue;
+#endif
         REQUIRE(r.stderr_output.find(c.needle) != std::string::npos);
         REQUIRE(r.stderr_output.find("Cannot infer design binding") == std::string::npos);
     }

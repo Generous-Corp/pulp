@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
+#include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 
 namespace pulp::gpu_audio {
 
@@ -65,6 +66,9 @@ struct GpuAudioCapabilityReport {
     /// configured for AutoReacquire reports Manual when its prepared node
     /// cannot re-acquire a provider.
     GpuAudioRecoveryPolicy recovery_policy = GpuAudioRecoveryPolicy::Manual;
+    /// Appended: why no GPU provider is in use. NotPrepared until the node
+    /// prepares; None while a GPU kernel is prepared.
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::NotPrepared;
 };
 
 /// Why a capability snapshot is not self-consistent. Like the status
@@ -82,6 +86,14 @@ enum class GpuAudioCapabilityError : std::uint8_t {
     CpuPathWithGpuKernel = 7,
     SharedLeadMissing = 8,
     FallbackUnavailable = 9,
+    /// Appended: a prepared report still says NotPrepared.
+    PreparedReasonNotPrepared = 10,
+    /// Appended: a prepared GPU kernel is reported alongside a reason that
+    /// rules a GPU provider out.
+    GpuKernelWithUnavailableReason = 11,
+    /// Appended: a named GPU provider (Dawn, Metal) is reported alongside a
+    /// reason that says no provider was ever acquired.
+    GpuProviderWithUnavailableReason = 12,
 };
 
 struct GpuAudioCapabilityValidation {
@@ -93,9 +105,15 @@ struct GpuAudioCapabilityValidation {
 };
 
 /// Validate a capability snapshot. An unprepared report must be the default
-/// snapshot. A prepared report must name an eligible path; the CPU path and
-/// the CPU provider imply each other, and a CPU path has no GPU kernel. A
-/// shared-memory path declares its algorithmic lead.
+/// snapshot, including `unavailable_reason == NotPrepared`. A prepared report
+/// must name an eligible path; the CPU path and the CPU provider imply each
+/// other, and a CPU path has no GPU kernel. A shared-memory path declares its
+/// algorithmic lead. A prepared report never says NotPrepared, and a report
+/// with a prepared GPU kernel says None (or DeviceLost, when the loss raced
+/// the kernel sample). A report naming a GPU provider (Dawn or Metal) allows
+/// only None, DeviceLost or DeviceInitFailed. A prepared report without a GPU
+/// kernel may carry any other reason: a node that could not acquire a GPU keeps its path and runs
+/// its CPU fallback behind it, and the reason says why.
 ///
 /// Known gaps, deliberately not checked because a shipped producer emits the
 /// state today:
@@ -129,7 +147,9 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         static_cast<int>(capability.fallback_policy) < 0 ||
         static_cast<int>(capability.fallback_policy) > static_cast<int>(MissPolicy::CpuFallback) ||
         static_cast<std::uint8_t>(capability.recovery_policy) >
-            static_cast<std::uint8_t>(GpuAudioRecoveryPolicy::AutoReacquire))
+            static_cast<std::uint8_t>(GpuAudioRecoveryPolicy::AutoReacquire) ||
+        static_cast<std::uint8_t>(capability.unavailable_reason) >
+            static_cast<std::uint8_t>(GpuAudioUnavailableReason::NoDeviceLayer))
         return {Error::InvalidEnumValue};
 
     if (!capability.prepared) {
@@ -140,7 +160,8 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
             capability.prepared_lead_blocks != 0 || capability.fallback_available ||
             capability.diagnostics_available || capability.prepared_latency_blocks != 0 ||
             capability.gpu_kernel_available ||
-            capability.recovery_policy != GpuAudioRecoveryPolicy::Manual)
+            capability.recovery_policy != GpuAudioRecoveryPolicy::Manual ||
+            capability.unavailable_reason != GpuAudioUnavailableReason::NotPrepared)
             return {Error::UnpreparedStateHasPreparation};
         return {};
     }
@@ -161,6 +182,22 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         return {Error::SharedLeadMissing};
     if (capability.fallback_policy == MissPolicy::CpuFallback && !capability.fallback_available)
         return {Error::FallbackUnavailable};
+    // Checked after every established rule, so a report breaking one of those
+    // keeps its earlier error.
+    if (capability.unavailable_reason == GpuAudioUnavailableReason::NotPrepared)
+        return {Error::PreparedReasonNotPrepared};
+    if (capability.gpu_kernel_available &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::None &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::DeviceLost)
+        return {Error::GpuKernelWithUnavailableReason};
+    // A named GPU provider was acquired, so only a later failure explains its
+    // absence: initialization of its kernel, or the loss of its device.
+    if ((capability.provider == GpuAudioProvider::Dawn ||
+         capability.provider == GpuAudioProvider::Metal) &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::None &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::DeviceLost &&
+        capability.unavailable_reason != GpuAudioUnavailableReason::DeviceInitFailed)
+        return {Error::GpuProviderWithUnavailableReason};
     return {};
 }
 
