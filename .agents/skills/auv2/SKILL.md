@@ -1009,8 +1009,11 @@ when the bridge owns that scripted session; custom and AutoUi trees have no such
 destructor and must notify their observers before normal bridge close. The
 native `PluginViewHost` still tears down; keeping a scripted bridge and view
 tree process-live prevents a freed-store access. The
-`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covers this
-owner-disposed ordering, while `test_au_v2_cocoa_ui.mm` covers custom-tree close.
+`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covered this
+owner-disposed ordering until the fixture moved to `UI_ENGINE vellum`: it now
+opens the AU v2 contract view, which never logs that line, so the legacy
+scripted retention path has no host-level test. `test_au_v2_cocoa_ui.mm`
+covers custom-tree close.
 
 ### Plugin-initiated resize is a Logic-only editor transaction
 

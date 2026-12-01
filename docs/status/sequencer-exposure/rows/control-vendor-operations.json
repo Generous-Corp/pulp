@@ -18,9 +18,14 @@
       ]
     },
     {
-      "path": "inspect/src/control_standalone_host.cpp",
+      "path": "inspect/src/control_standalone_host_core.hpp",
       "needles": [
-        "declared_vendor_handlers",
+        "declared_vendor_handlers"
+      ]
+    },
+    {
+      "path": "inspect/src/control_standalone_registry.inc",
+      "needles": [
         "sequencer_channel_factory()"
       ]
     }

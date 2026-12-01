@@ -1,5 +1,7 @@
 #include <pulp/inspect/control_standalone_host.hpp>
 
+#include "control_standalone_host_core.hpp"
+
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone.hpp>
 #include <pulp/format/view_bridge.hpp>
@@ -89,8 +91,8 @@ extern "C" PULP_CONTROL_COMPONENT_MARKER const volatile char
         "PULP_INSPECT_CAPABILITY_TEST_INPUT_V1\0"
         "PULP_INSPECT_CAPABILITY_AUTHORING_TWEAKS_V1\0"
         "PULP_INSPECT_CAPABILITY_TELEMETRY_STREAM_V1\0"
-        "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_READ_V1\0"
-        "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_WRITE_V1\0"
+        "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_LOOP_READ_V1\0"
+        "PULP_INSPECT_CAPABILITY_SEQUENCER_TRANSPORT_LOOP_WRITE_V1\0"
         "PULP_INSPECT_CAPABILITY_TIMELINE_DOCUMENT_SESSION_V1\0"
         "PULP_INSPECT_CAPABILITY_GRAPH_SAMPLE_REGION_READ_V1\0"
         "PULP_INSPECT_CAPABILITY_GRAPH_SAMPLE_REGION_EDIT_V1\0"
@@ -101,9 +103,9 @@ extern "C" PULP_CONTROL_COMPONENT_MARKER const volatile char
 
 #undef PULP_CONTROL_COMPONENT_MARKER
 
-bool has_capability(const ControlManifest& manifest, InspectorCapability capability) {
-    return std::ranges::find(manifest.capabilities, capability) != manifest.capabilities.end();
-}
+using standalone_core::has_capability;
+using standalone_core::installed_manifest;
+using standalone_core::MainThreadQueue;
 
 std::optional<std::string> random_evidence_id() noexcept {
     try {
@@ -113,129 +115,6 @@ std::optional<std::string> random_evidence_id() noexcept {
         return std::nullopt;
     }
 }
-
-std::atomic<detail::StandaloneSequencerStateChannelFactory>& sequencer_channel_factory() {
-    static std::atomic<detail::StandaloneSequencerStateChannelFactory> factory{nullptr};
-    return factory;
-}
-
-std::atomic<detail::StandaloneRuntimeEvaluatorFactory>& evaluator_factory() {
-    static std::atomic<detail::StandaloneRuntimeEvaluatorFactory> factory{nullptr};
-    return factory;
-}
-
-std::atomic<detail::StandaloneControlAuthorHooksFactory>& author_hooks_factory() {
-    static std::atomic<detail::StandaloneControlAuthorHooksFactory> factory{nullptr};
-    return factory;
-}
-
-std::atomic<detail::StandaloneTimelineDocumentSessionFactory>& timeline_document_session_factory() {
-    static std::atomic<detail::StandaloneTimelineDocumentSessionFactory> factory{nullptr};
-    return factory;
-}
-
-std::atomic<detail::StandaloneSignalGraphAuthorityFactory>& signal_graph_authority_factory() {
-    static std::atomic<detail::StandaloneSignalGraphAuthorityFactory> factory{nullptr};
-    return factory;
-}
-
-std::atomic<detail::StandaloneSampleRegionTargetFactory>& sample_region_target_factory() {
-    static std::atomic<detail::StandaloneSampleRegionTargetFactory> factory{nullptr};
-    return factory;
-}
-
-std::atomic<StandaloneVendorOperationsFactory>& vendor_operations_factory() {
-    static std::atomic<StandaloneVendorOperationsFactory> factory{nullptr};
-    return factory;
-}
-
-/// Keeps only handlers for operations the exact manifest declares, so code
-/// that drifted from the build-time declaration can never be reached.
-std::shared_ptr<const ControlVendorOperationHandlers>
-declared_vendor_handlers(const ControlManifest& manifest,
-                         const std::shared_ptr<const ControlVendorOperationHandlers>& bound) {
-    if (!bound || manifest.vendor_operations.empty())
-        return {};
-    const auto table =
-        parse_control_vendor_operations(manifest.vendor_operations, manifest.bundle_id);
-    if (!table)
-        return {};
-    auto declared = std::make_shared<ControlVendorOperationHandlers>();
-    for (const auto& operation : table->operations())
-        if (const auto* handler = bound->find(operation.id))
-            (void)declared->add(operation.id, *handler);
-    return declared;
-}
-
-std::filesystem::path current_executable() {
-#ifdef __APPLE__
-    std::uint32_t size = 0;
-    (void)_NSGetExecutablePath(nullptr, &size);
-    std::vector<char> buffer(size);
-    if (size == 0 || _NSGetExecutablePath(buffer.data(), &size) != 0)
-        return {};
-    std::error_code error;
-    auto result = std::filesystem::weakly_canonical(buffer.data(), error);
-    return error ? std::filesystem::path{} : result;
-#else
-    return {};
-#endif
-}
-
-std::optional<ControlManifest> installed_manifest() {
-    const auto executable = current_executable();
-    if (executable.empty())
-        return std::nullopt;
-    const auto sidecar = executable.filename().string() + ".inspector-capabilities.json";
-    for (const auto& directory : control_sidecar_directories(executable.parent_path())) {
-        std::ifstream input(directory / sidecar, std::ios::binary);
-        if (!input)
-            continue;
-        const std::string bytes((std::istreambuf_iterator<char>(input)),
-                                std::istreambuf_iterator<char>());
-        return parse_control_manifest(bytes);
-    }
-    return std::nullopt;
-}
-
-class MainThreadQueue {
-  public:
-    bool post(std::function<void()> task) {
-        if (!task)
-            return false;
-        std::lock_guard lock(mutex_);
-        if (closed_ || tasks_.size() >= 64)
-            return false;
-        tasks_.push_back(std::move(task));
-        return true;
-    }
-
-    void pump() noexcept {
-        std::function<void()> task;
-        {
-            std::lock_guard lock(mutex_);
-            if (closed_ || tasks_.empty())
-                return;
-            task = std::move(tasks_.front());
-            tasks_.pop_front();
-        }
-        try {
-            task();
-        } catch (...) {
-        }
-    }
-
-    void close() noexcept {
-        std::lock_guard lock(mutex_);
-        closed_ = true;
-        tasks_.clear();
-    }
-
-  private:
-    std::mutex mutex_;
-    std::deque<std::function<void()>> tasks_;
-    bool closed_ = false;
-};
 
 class HeadlessViewWindow final : public view::WindowHost {
   public:
@@ -308,27 +187,6 @@ choc::value::Value without_geometry(choc::value::ValueView value) {
     return choc::value::Value(value);
 }
 
-TestInputApplyResult test_input_result(format::detail::StandaloneTestInputResult result) {
-    switch (result) {
-    case format::detail::StandaloneTestInputResult::Applied:
-        return TestInputApplyResult::success();
-    case format::detail::StandaloneTestInputResult::InvalidArgument:
-        return TestInputApplyResult::failure("invalid_argument", "test input was invalid");
-    case format::detail::StandaloneTestInputResult::QueueFull:
-        return TestInputApplyResult::failure("queue_full", "test input queue is full");
-    }
-    return TestInputApplyResult::failure("invalid_argument", "test input was rejected");
-}
-
-ControlExecutionOutcome unavailable_operation() {
-    return {
-        .terminal_state = ControlReceiptState::Failed,
-        .result = {.result_code = ControlResultCode::NotBuilt,
-                   .explanation =
-                       "this Standalone host does not compose the requested typed executor"},
-    };
-}
-
 class CanonicalStandaloneControlHost final : public format::StandaloneControlHost {
   public:
     bool start(format::Processor& processor, state::StateStore& store,
@@ -395,51 +253,6 @@ class CanonicalStandaloneControlHost final : public format::StandaloneControlHos
             [queue = queue_](std::function<void()> task) { return queue->post(std::move(task)); },
             [thread = main_thread_] { return std::this_thread::get_id() == thread; });
 
-        auto state_read = make_control_state_read_executor(
-            [this](const ControlAdmissionPlan& plan) -> std::optional<ControlStateReadSource> {
-                const auto generation = stable_generation();
-                if (!generation)
-                    return std::nullopt;
-                return ControlStateReadSource{.registration_id = plan.registration_id,
-                                              .host_tier = ControlHostTier::Standalone,
-                                              .store = store_,
-                                              .state_generation = *generation,
-                                              .catalog_generation =
-                                                  store_->parameter_display_revision() + 1,
-                                              .is_sensitive = [](state::ParamID) { return false; }};
-            });
-        auto sample_region_read =
-            make_control_sample_region_read_executor([this](const ControlAdmissionPlan& plan) {
-                if (std::this_thread::get_id() != main_thread_ || !store_ ||
-                    !sample_region_target_ || !sample_region_target_->uses_state_store(*store_))
-                    return std::shared_ptr<ControlSampleRegionTarget>{};
-                sample_region_target_->set_preparation_context(sample_rate_, 0);
-                return sample_region_target_;
-            });
-        auto sample_region_edit =
-            make_control_sample_region_edit_executor([this](const ControlAdmissionPlan& plan) {
-                if (std::this_thread::get_id() != main_thread_ || !store_ ||
-                    !sample_region_target_ || !sample_region_target_->uses_state_store(*store_))
-                    return std::shared_ptr<ControlSampleRegionTarget>{};
-                sample_region_target_->set_preparation_context(sample_rate_, 0);
-                return sample_region_target_;
-            });
-        ControlMainThreadExecutor main_sample_region_read(rpc_, std::move(sample_region_read));
-        auto fenced_sample_region_read = main_sample_region_read.executor();
-        ControlMainThreadExecutor main_sample_region_edit(rpc_, std::move(sample_region_edit));
-        auto fenced_sample_region_edit = main_sample_region_edit.executor();
-        auto state_write = make_control_state_write_executor(
-            [this](const ControlAdmissionPlan& plan) -> std::optional<ControlStateWriteTarget> {
-                const auto generation = stable_generation();
-                if (!generation)
-                    return std::nullopt;
-                return ControlStateWriteTarget{.registration_id = plan.registration_id,
-                                               .host_tier = ControlHostTier::Standalone,
-                                               .store = store_,
-                                               .state_generation = *generation};
-            });
-        ControlMainThreadExecutor main_state_write(rpc_, std::move(state_write));
-        auto fenced_state_write = main_state_write.executor();
         if (has_capability(*manifest, InspectorCapability::GpuHealthRead)) {
             gpu_health_evidence_id_ = random_evidence_id();
             if (const auto trace_id = random_evidence_id())
@@ -455,9 +268,27 @@ class CanonicalStandaloneControlHost final : public format::StandaloneControlHos
                                                          editor_open_requested_at))
                 return false;
         }
-        auto gpu_health_read = make_control_gpu_health_read_executor(
-            [provider = gpu_health_provider_](
-                const ControlAdmissionPlan& plan) -> std::optional<ControlGpuHealthReadSource> {
+        sequencer_channel_ = detail::create_standalone_sequencer_state_channel(processor);
+        ControlOperationExecutor state_executor = standalone_core::make_host_executor({
+            .processor = &processor,
+            .store = store_,
+            .rpc = rpc_,
+            .main_thread = main_thread_,
+            .manifest = &*manifest,
+            .stable_generation = [this] { return stable_generation(); },
+            .sample_region_target = [this]() -> std::shared_ptr<ControlSampleRegionTarget> {
+                if (!sample_region_target_ || !sample_region_target_->uses_state_store(*store_))
+                    return {};
+                sample_region_target_->set_preparation_context(sample_rate_, 0);
+                return sample_region_target_;
+            },
+            .sequencer_channel = sequencer_channel_,
+            .sequencer_transport = [this]() -> playback::MasterTransport* {
+                return author_hooks_.sequencer_transport ? author_hooks_.sequencer_transport()
+                                                         : nullptr;
+            },
+            .gpu_health = [provider = gpu_health_provider_](const ControlAdmissionPlan& plan)
+                -> std::optional<ControlGpuHealthReadSource> {
                 if (!provider)
                     return std::nullopt;
                 return ControlGpuHealthReadSource{
@@ -465,102 +296,8 @@ class CanonicalStandaloneControlHost final : public format::StandaloneControlHos
                     .instance_id = plan.instance_id,
                     .publication_id = plan.publication_id,
                     .read_result = [provider] { return provider->snapshot(); }};
-            });
-        sequencer_channel_ = detail::create_standalone_sequencer_state_channel(processor);
-        auto sequencer_target =
-            [this](const ControlAdmissionPlan& plan) -> std::optional<ControlSequencerStateTarget> {
-            if (!sequencer_channel_)
-                return std::nullopt;
-            return ControlSequencerStateTarget{.registration_id = plan.registration_id,
-                                               .host_tier = ControlHostTier::Standalone,
-                                               .channel = sequencer_channel_.get()};
-        };
-        // Both sequencer operations touch UI-side channel state, so both are
-        // fenced onto the host main thread rather than only the mutating one.
-        ControlMainThreadExecutor main_sequencer_read(
-            rpc_, make_control_sequencer_state_read_executor(sequencer_target));
-        auto fenced_sequencer_read = main_sequencer_read.executor();
-        ControlMainThreadExecutor main_sequencer_edit(
-            rpc_, make_control_sequencer_state_edit_executor(sequencer_target));
-        auto fenced_sequencer_edit = main_sequencer_edit.executor();
-        ControlSequencerTransportTargetResolver sequencer_transport_target =
-            [this](const ControlAdmissionPlan& plan)
-            -> std::optional<ControlSequencerTransportTarget> {
-            if (!author_hooks_.sequencer_transport)
-                return std::nullopt;
-            auto* transport = author_hooks_.sequencer_transport();
-            if (!transport)
-                return std::nullopt;
-            return ControlSequencerTransportTarget{.registration_id = plan.registration_id,
-                                                   .host_tier = ControlHostTier::Standalone,
-                                                   .transport = transport};
-        };
-        ControlMainThreadExecutor main_transport_read(
-            rpc_, make_control_sequencer_transport_read_executor(sequencer_transport_target));
-        auto fenced_transport_read = main_transport_read.executor();
-        ControlMainThreadExecutor main_transport_write(
-            rpc_, make_control_sequencer_transport_write_executor(sequencer_transport_target));
-        auto fenced_transport_write = main_transport_write.executor();
-        auto timeline_document_session = make_control_timeline_document_session_executor(
-            [](const ControlAdmissionPlan& plan)
-                -> std::optional<ControlTimelineDocumentSessionSource> {
-                return detail::create_standalone_timeline_document_session_source(plan);
-            });
-        auto signal_graph_route =
-            make_control_signal_graph_executor([&processor](const ControlAdmissionPlan&) {
-                return detail::create_standalone_signal_graph_authority(processor);
-            });
-        ControlMainThreadExecutor main_graph_file(rpc_, signal_graph_route);
-        auto graph_file_reload = main_graph_file.executor();
-        // Vendor handlers touch the Processor and its StateStore, so they are
-        // fenced onto the host main thread like every other state operation.
-        const auto vendor_handlers = declared_vendor_handlers(
-            *manifest, create_standalone_vendor_operations(processor, store));
-        ControlMainThreadExecutor main_vendor(
-            rpc_, make_control_vendor_operation_executor(vendor_handlers));
-        auto fenced_vendor = main_vendor.executor();
-        ControlOperationExecutor state_executor =
-            [state_read = std::move(state_read), state_write = std::move(fenced_state_write),
-             vendor = std::move(fenced_vendor), sequencer_read = std::move(fenced_sequencer_read),
-             sequencer_edit = std::move(fenced_sequencer_edit),
-             gpu_health_read = std::move(gpu_health_read),
-             transport_read = std::move(fenced_transport_read),
-             transport_write = std::move(fenced_transport_write),
-             timeline_document_session = std::move(timeline_document_session),
-             sample_region_read = std::move(fenced_sample_region_read),
-             sample_region_edit = std::move(fenced_sample_region_edit),
-             signal_graph_route = std::move(signal_graph_route),
-             graph_file_reload = std::move(graph_file_reload)](
-                const ControlAdmissionPlan& plan, const ControlRequestEnvelope& request,
-                const ControlExecutionContext& context) {
-                if (request.operation_id == "dev.pulp.state/read@1")
-                    return state_read(plan, request, context);
-                if (request.operation_id == "dev.pulp.state/parameter-gesture@1")
-                    return state_write(plan, request, context);
-                if (request.operation_id == "dev.pulp.sequencer/state.read@1")
-                    return sequencer_read(plan, request, context);
-                if (request.operation_id == "dev.pulp.sequencer/state.edit@1")
-                    return sequencer_edit(plan, request, context);
-                if (request.operation_id == "dev.pulp.gpu/health.read@1")
-                    return gpu_health_read(plan, request, context);
-                if (request.operation_id == "dev.pulp.sequencer/transport.loop.read@1")
-                    return transport_read(plan, request, context);
-                if (request.operation_id == "dev.pulp.sequencer/transport.loop.write@1")
-                    return transport_write(plan, request, context);
-                if (request.operation_id == "dev.pulp.graph/sample-region.read@1")
-                    return sample_region_read(plan, request, context);
-                if (request.operation_id == "dev.pulp.graph/sample-region.edit@1")
-                    return sample_region_edit(plan, request, context);
-                if (request.operation_id == "dev.pulp.graph/modulation-route.edit@1")
-                    return signal_graph_route(plan, request, context);
-                if (request.operation_id == "dev.pulp.graph/file.reload@1")
-                    return graph_file_reload(plan, request, context);
-                if (request.operation_id == "dev.pulp.timeline/document-session@1")
-                    return timeline_document_session(plan, request, context);
-                if (is_control_vendor_operation_id(request.operation_id))
-                    return vendor(plan, request, context);
-                return unavailable_operation();
-            };
+            },
+        });
 
         if (needs_ui && !view_bridge_) {
             owned_view_bridge_ = std::make_unique<format::ViewBridge>(processor, store);
@@ -765,6 +502,11 @@ class CanonicalStandaloneControlHost final : public format::StandaloneControlHos
                     return page;
                 };
             }
+            auto callbacks = standalone_core::make_development_callbacks({
+                .test_input = test_input_,
+                .sample_rate = sample_rate_,
+                .author_diagnostics = author_hooks_.diagnostics,
+            });
             development = ControlInstalledHostDevelopmentConfig{
                 .manifest = *manifest,
                 .observe_ui = [this](const ControlUiObservationRequest& request)
@@ -796,63 +538,11 @@ class CanonicalStandaloneControlHost final : public format::StandaloneControlHos
                                                 .generation = root_->root_structure_generation(),
                                                 .node_count = count};
                 },
-                .read_diagnostics =
-                    [this] {
-                        std::vector<ControlDiagnosticItem> items;
-                        if (test_input_) {
-                            const auto transport = test_input_->transport_snapshot();
-                            items.push_back(
-                                {.id = "standalone.test-input",
-                                 .severity = ControlDiagnosticSeverity::Info,
-                                 .message = "transport=" +
-                                            std::string(transport.playing ? "playing" : "stopped") +
-                                            ", midi_overflow_count=" +
-                                            std::to_string(test_input_->midi_overflow_count())});
-                        }
-                        if (author_hooks_.diagnostics) {
-                            auto author = author_hooks_.diagnostics();
-                            items.insert(items.end(), std::make_move_iterator(author.begin()),
-                                         std::make_move_iterator(author.end()));
-                        }
-                        return items;
-                    },
+                .read_diagnostics = std::move(callbacks.read_diagnostics),
                 .read_logs = std::move(read_logs),
-                .apply_test_note =
-                    [this](const ControlTestNoteInput& input) {
-                        if (!test_input_)
-                            return TestInputApplyResult::failure(
-                                "test_input_unavailable", "standalone test input is unavailable");
-                        return test_input_result(test_input_->inject_note(
-                            {.kind = input.note_on
-                                         ? format::detail::StandaloneTestMidiKind::NoteOn
-                                         : format::detail::StandaloneTestMidiKind::NoteOff,
-                             .channel = static_cast<std::uint8_t>(input.channel + 1),
-                             .note = input.note,
-                             .velocity = static_cast<std::uint8_t>(
-                                 std::lround(std::clamp(input.velocity, 0.0, 1.0) * 127.0))}));
-                    },
-                .apply_test_transport =
-                    [this](const ControlTestTransportInput& input) {
-                        if (!test_input_ || !std::isfinite(sample_rate_) || sample_rate_ <= 0.0)
-                            return TestInputApplyResult::failure(
-                                "test_input_unavailable",
-                                "standalone transport input is unavailable");
-                        const auto samples =
-                            input.position_beats * 60.0 / input.tempo_bpm * sample_rate_;
-                        if (!std::isfinite(samples) || samples < 0.0 ||
-                            samples > static_cast<double>(std::numeric_limits<std::int64_t>::max()))
-                            return TestInputApplyResult::failure(
-                                "invalid_argument", "transport position exceeds the host range");
-                        return test_input_result(test_input_->update_transport(
-                            {.playing = input.playing,
-                             .position_samples = static_cast<std::int64_t>(std::llround(samples)),
-                             .tempo_bpm = input.tempo_bpm}));
-                    },
-                .release_test_input =
-                    [this](TestInputReleaseReason) {
-                        if (test_input_)
-                            test_input_->release_test_input();
-                    },
+                .apply_test_note = std::move(callbacks.apply_test_note),
+                .apply_test_transport = std::move(callbacks.apply_test_transport),
+                .release_test_input = std::move(callbacks.release_test_input),
                 .apply_authoring = author_hooks_.apply_authoring,
             };
         }
@@ -1030,113 +720,6 @@ std::unique_ptr<format::StandaloneControlHost> make_control_standalone_host() {
     return std::make_unique<CanonicalStandaloneControlHost>();
 }
 
-namespace detail {
-
-bool install_standalone_control_author_hooks_factory(
-    StandaloneControlAuthorHooksFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneControlAuthorHooksFactory>(nullptr);
-    return author_hooks_factory().compare_exchange_strong(
-        expected, factory, std::memory_order_release, std::memory_order_relaxed);
-}
-
-StandaloneControlAuthorHooks create_standalone_control_author_hooks(format::Processor& processor) {
-    const auto factory = author_hooks_factory().load(std::memory_order_acquire);
-    return factory ? factory(processor) : StandaloneControlAuthorHooks{};
-}
-
-bool install_standalone_sequencer_state_channel_factory(
-    StandaloneSequencerStateChannelFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneSequencerStateChannelFactory>(nullptr);
-    return sequencer_channel_factory().compare_exchange_strong(
-        expected, factory, std::memory_order_release, std::memory_order_relaxed);
-}
-
-std::shared_ptr<state::SequencerStateChannel>
-create_standalone_sequencer_state_channel(format::Processor& processor) {
-    const auto factory = sequencer_channel_factory().load(std::memory_order_acquire);
-    return factory ? factory(processor) : nullptr;
-}
-
-bool install_standalone_runtime_evaluator_factory(
-    StandaloneRuntimeEvaluatorFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneRuntimeEvaluatorFactory>(nullptr);
-    return evaluator_factory().compare_exchange_strong(expected, factory, std::memory_order_release,
-                                                       std::memory_order_relaxed);
-}
-
-std::shared_ptr<RuntimeEvaluator> create_standalone_runtime_evaluator(format::Processor& processor,
-                                                                      format::ViewBridge& bridge) {
-    const auto factory = evaluator_factory().load(std::memory_order_acquire);
-    return factory ? factory(processor, bridge) : nullptr;
-}
-
-bool install_standalone_timeline_document_session_factory(
-    StandaloneTimelineDocumentSessionFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneTimelineDocumentSessionFactory>(nullptr);
-    return timeline_document_session_factory().compare_exchange_strong(
-        expected, factory, std::memory_order_release, std::memory_order_relaxed);
-}
-
-std::optional<ControlTimelineDocumentSessionSource>
-create_standalone_timeline_document_session_source(const ControlAdmissionPlan& plan) {
-    const auto factory = timeline_document_session_factory().load(std::memory_order_acquire);
-    return factory ? factory(plan) : std::nullopt;
-}
-
-bool install_standalone_signal_graph_authority_factory(
-    StandaloneSignalGraphAuthorityFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneSignalGraphAuthorityFactory>(nullptr);
-    return signal_graph_authority_factory().compare_exchange_strong(
-        expected, factory, std::memory_order_release, std::memory_order_relaxed);
-}
-
-pulp::host::SignalGraphControlAuthority*
-create_standalone_signal_graph_authority(format::Processor& processor) {
-    const auto factory = signal_graph_authority_factory().load(std::memory_order_acquire);
-    return factory ? factory(processor) : nullptr;
-}
-
-bool install_standalone_sample_region_target_factory(
-    StandaloneSampleRegionTargetFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneSampleRegionTargetFactory>(nullptr);
-    return sample_region_target_factory().compare_exchange_strong(
-        expected, factory, std::memory_order_release, std::memory_order_relaxed);
-}
-
-std::shared_ptr<ControlSampleRegionTarget>
-create_standalone_sample_region_target(format::Processor& processor, state::StateStore& store,
-                                       ControlSampleRegionGeneration& generation) {
-    const auto factory = sample_region_target_factory().load(std::memory_order_acquire);
-    return factory ? factory(processor, store, generation) : nullptr;
-}
-
-} // namespace detail
-
-bool install_standalone_vendor_operations_factory(
-    StandaloneVendorOperationsFactory factory) noexcept {
-    if (!factory)
-        return false;
-    auto expected = static_cast<StandaloneVendorOperationsFactory>(nullptr);
-    return vendor_operations_factory().compare_exchange_strong(
-        expected, factory, std::memory_order_release, std::memory_order_relaxed);
-}
-
-std::shared_ptr<const ControlVendorOperationHandlers>
-create_standalone_vendor_operations(format::Processor& processor, state::StateStore& store) {
-    const auto factory = vendor_operations_factory().load(std::memory_order_acquire);
-    return factory ? factory(processor, store) : nullptr;
-}
+#include "control_standalone_registry.inc"
 
 } // namespace pulp::inspect

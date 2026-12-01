@@ -230,6 +230,9 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
             attached_ || closing_)
             return false;
+        // The start of an editor open, for a trace that compares editor stacks;
+        // Vellum's host marks the other end with `editor_first_present`.
+        PULP_TRACE_INSTANT("render", "editor_attach_begin");
         if (!host_->try_attach_to_parent(parent.handle))
             return false;
         if (!env_.lifetime_) {
@@ -237,12 +240,6 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
-        // Opening the editor is its first frame. The slices match the ones
-        // ViewBridge::prepare_first_frame() opens, so an editor open reads the
-        // same in a trace whichever UI layer drew it. The settle slice covers
-        // the root's open callback and the presentation decision.
-        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
-        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
         if constexpr (requires(ViewType& view) { view.editor_opened(); })
             root_->editor_opened();
         if (defers_presentation_ && !presentation_resumed_) {

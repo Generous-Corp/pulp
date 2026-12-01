@@ -372,6 +372,10 @@ bool ViewBridge::rebuild_primary_view() {
 }
 
 bool ViewBridge::prepare_first_frame(view::PluginViewHost& host) {
+    // The start of an editor open, for a trace that compares editor stacks:
+    // every format calls this as it attaches the editor, content-first or not.
+    // The host marks the other end with `editor_first_present`.
+    PULP_TRACE_INSTANT("render", "editor_attach_begin");
     // View-first keeps the previous order exactly: the display link paints the
     // first frame once the host shows the view.
     if (!view_raw_ || !options_.content_first_open)
