@@ -1946,7 +1946,9 @@ TEST_CASE("A Vellum editor's attach emits the editor first-frame slices",
         REQUIRE(Tracing::start(/*categories=*/{}, out.string(), /*ring_kb=*/4096));
         {
             PresentationFixture<DeferredNativeView> f;
-            { PULP_TRACE_SCOPE_NAMED("render", "control_slice"); }
+            {
+                PULP_TRACE_SCOPE_NAMED("render", "control_slice");
+            }
         }
         REQUIRE(Tracing::stop().ok);
         const auto bytes = read_trace();
