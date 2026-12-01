@@ -174,12 +174,40 @@ function(_vellum_in_tree_control_build build_dir ninja)
     endif()
 endfunction()
 
+# `pulp design <verb>` forwards to `vellum design`, under Vellum's name for
+# the verb and with its arguments unchanged, and returns Vellum's status.
+function(_vellum_in_tree_design_forward cli scratch)
+    set(_stub "${scratch}/vellum-design-stub.sh")
+    file(WRITE "${_stub}" "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$VELLUM_STUB_ARGV\"\nexit 6\n")
+    file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    foreach(_case "lint|md-lint" "diff|md-diff" "compile|compile" "lint-adherence|lint-adherence"
+            "record|record" "gallery|gallery" "tweak|tweak" "handoff|handoff" "variants|variants")
+        string(REPLACE "|" ";" _f "${_case}")
+        list(GET _f 0 _pulp_verb)
+        list(GET _f 1 _vellum_verb)
+        file(REMOVE "${scratch}/design-argv")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+                VELLUM_STUB_ARGV=${scratch}/design-argv
+                "${cli}" design ${_pulp_verb} "a b.md" --json
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 6)
+            message(FATAL_ERROR "real: 'pulp design ${_pulp_verb}' exited ${_rc}, not Vellum's 6:\n${_out}${_err}")
+        endif()
+        file(READ "${scratch}/design-argv" _argv)
+        if(NOT _argv STREQUAL "design\n${_vellum_verb}\na b.md\n--json\n")
+            message(FATAL_ERROR "real: 'pulp design ${_pulp_verb}' forwarded:\n${_argv}")
+        endif()
+    endforeach()
+    message(STATUS "real: pulp design's offline verbs forward to vellum design")
+endfunction()
+
 # The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
-# no Vellum library is among its load commands; the renderer probe recipes,
-# `pulp doctor gpu` and `pulp design` exit 2 and say they are unavailable (the
-# renderer recipes naming the Vellum issue that tracks them); the compute and
-# STFT recipes, which need only the GPU device layer, run and report a typed
-# result; and the recipe catalog still lists the recipes. A probe that names an
+# no Vellum library is among its load commands; the renderer probe recipes and
+# `pulp doctor gpu` exit 2 and say they are unavailable (the renderer recipes
+# naming the Vellum issue that tracks them); `pulp design`'s offline verbs
+# forward to `vellum design` while the live tool exits 2 naming `vellum dev`;
+# the compute and STFT recipes, which need only the GPU device layer, run and
+# report a typed result; and the recipe catalog still lists the recipes. A probe that names an
 # unknown recipe is the control: it must still be refused as unknown, so the
 # unavailable message is not a blanket one.
 function(_vellum_in_tree_cli_build build_dir)
@@ -213,7 +241,7 @@ function(_vellum_in_tree_cli_build build_dir)
             "gpu probe --recipe renderer3d.hardcoded-cube.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
             "gpu probe --recipe threejs.multi-pass.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
             "doctor gpu|pulp doctor gpu: unavailable in this SDK"
-            "design lint|pulp design is unavailable in this SDK build")
+            "design|the live design tool is retired.*vellum dev")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _args)
         list(GET _fields 1 _needle)
@@ -240,6 +268,7 @@ function(_vellum_in_tree_cli_build build_dir)
         _reject("${_out}" "gpu_compute_not_compiled|gpu_stft_not_compiled"
             "the ${_recipe} recipe built without its kernel")
     endforeach()
+    _vellum_in_tree_design_forward("${_cli}" "${_scratch}")
     execute_process(COMMAND "${_cli}" gpu probe --recipe no-such-recipe --artifacts "${_scratch}/gpu"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     _expect("${_out}${_err}" "unknown recipe 'no-such-recipe'" "an unknown recipe still refused as unknown")

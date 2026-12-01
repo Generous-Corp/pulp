@@ -704,8 +704,9 @@ control) that with no bundle the install command is printed with exit 2.
 With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
 renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
 names would make it load Vellum's shared libraries for no command). Four
-command paths need what the mode leaves out, and each says so and exits 2
-rather than failing to compile or linking around it:
+command paths need what the mode leaves out. Each handles it rather than
+failing to compile or linking around it; all but `pulp design`'s forwarded
+verbs say so and exit 2:
 - `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
   `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
   `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
@@ -717,7 +718,9 @@ rather than failing to compile or linking around it:
   `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
   files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
   catalog either way.
-- `pulp design`, which treats design import as off in the mode.
+- `pulp design`, which builds no design import in the mode: its offline verbs
+  forward to `vellum design` (`PULP_CLI_DESIGN_FROM_VELLUM`; `lint`/`diff`
+  become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check.
 
