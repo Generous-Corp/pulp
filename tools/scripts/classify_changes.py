@@ -280,6 +280,7 @@ IOS_COMPILE_REQUIRED_PATTERNS = (
     "test/test_pulp_vellum_param_bridge.cpp",
     "test/test_pulp_vellum_audio.cpp",
     "test/test_pulp_vellum_editor.cpp",
+    "test/test_editor_open_first_frame_ab_macos.mm",
     "test/test_pulp_vellum_about_notices.cpp",
     "test/test_aax_editor.cpp",
     "test/test_au_v2_contract_view.mm",

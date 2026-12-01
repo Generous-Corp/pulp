@@ -92,12 +92,18 @@ enum class Doc {
 
 const char* doc_name(Doc d) {
     switch (d) {
-    case Doc::empty: return "empty";
-    case Doc::static_doc: return "static";
-    case Doc::settling_plain: return "settling-raf";
-    case Doc::settling_react: return "settling-react";
-    case Doc::settling_react_import: return "settling-react+import";
-    case Doc::partial_control: return "partial-control";
+    case Doc::empty:
+        return "empty";
+    case Doc::static_doc:
+        return "static";
+    case Doc::settling_plain:
+        return "settling-raf";
+    case Doc::settling_react:
+        return "settling-react";
+    case Doc::settling_react_import:
+        return "settling-react+import";
+    case Doc::partial_control:
+        return "partial-control";
     }
     return "?";
 }
@@ -115,14 +121,13 @@ enum ParamId : pulp::state::ParamID {
 // ignore the numeric position arguments, so appending one never moves an
 // earlier one; none animates, so a settled frame is stable.
 std::string document(Doc d) {
-    std::string s =
-        "var settleApi = typeof __pulpRuntimeSettle__ === 'function';\n"
-        "setParam('SettleApi', settleApi ? 1 : 0);\n"
-        "function L(id, text, y) {\n"
-        "  createLabel(id, text, 16, y, 360, 48);\n"
-        "  setFontSize(id, 32);\n"
-        "  setTextColor(id, '#ffffff');\n"
-        "}\n";
+    std::string s = "var settleApi = typeof __pulpRuntimeSettle__ === 'function';\n"
+                    "setParam('SettleApi', settleApi ? 1 : 0);\n"
+                    "function L(id, text, y) {\n"
+                    "  createLabel(id, text, 16, y, 360, 48);\n"
+                    "  setFontSize(id, 32);\n"
+                    "  setTextColor(id, '#ffffff');\n"
+                    "}\n";
     switch (d) {
     case Doc::empty:
         return "void 0;\n";
@@ -204,7 +209,9 @@ class FfabProcessor final : public pulp::format::Processor {
     /// create_view() editor must be.
     std::string runtime_import_script;
 
-    pulp::view::ScriptedUiSession* active_scripted_ui() override { return session_.get(); }
+    pulp::view::ScriptedUiSession* active_scripted_ui() override {
+        return session_.get();
+    }
     const pulp::view::ScriptedUiSession* active_scripted_ui() const override {
         return session_.get();
     }
@@ -219,8 +226,8 @@ class FfabProcessor final : public pulp::format::Processor {
         options.enable_runtime_import = true;
         options.script_source = runtime_import_script;
         options.script_name = "main.js";
-        session_ = std::make_unique<pulp::view::ScriptedUiSession>(*root, state(),
-                                                                   std::move(options));
+        session_ =
+            std::make_unique<pulp::view::ScriptedUiSession>(*root, state(), std::move(options));
         if (!session_->load_deferrable())
             return nullptr;
         return root;
@@ -272,7 +279,9 @@ struct Frame {
     std::size_t w = 0, h = 0;
     std::vector<std::uint8_t> rgba;
     std::vector<std::uint8_t> png; ///< the encoded capture, for PULP_FFAB_DUMP_DIR
-    bool ok() const { return w > 0 && h > 0 && rgba.size() == w * h * 4; }
+    bool ok() const {
+        return w > 0 && h > 0 && rgba.size() == w * h * 4;
+    }
 };
 
 Frame decode_png(const std::vector<std::uint8_t>& png) {
@@ -323,10 +332,14 @@ enum class FrameClass { background, partial, settled, invalid };
 
 const char* class_name(FrameClass c) {
     switch (c) {
-    case FrameClass::background: return "background";
-    case FrameClass::partial: return "partial";
-    case FrameClass::settled: return "settled";
-    case FrameClass::invalid: return "invalid";
+    case FrameClass::background:
+        return "background";
+    case FrameClass::partial:
+        return "partial";
+    case FrameClass::settled:
+        return "settled";
+    case FrameClass::invalid:
+        return "invalid";
     }
     return "?";
 }
@@ -340,7 +353,7 @@ struct Refs {
 };
 
 FrameClass classify(const Frame& f, const Refs& r, std::size_t* to_bg = nullptr,
-               std::size_t* to_settled = nullptr) {
+                    std::size_t* to_settled = nullptr) {
     const auto db = diff_pixels(f, r.background);
     const auto ds = diff_pixels(f, r.settled);
     if (to_bg)
@@ -361,15 +374,15 @@ FrameClass classify(const Frame& f, const Refs& r, std::size_t* to_bg = nullptr,
 struct OpenResult {
     bool skipped = false;
     std::string skip_reason;
-    std::string ordering;            ///< which frame is "first" (see each stack)
-    bool first_presented = false;    ///< Pulp: prepare_first_frame() presented synchronously
-    long presented_at_attach = -1;   ///< Vellum: frames the host presented inside attach
-    long presented_in_ticks = -1;    ///< Vellum: frames the host presented over the ticks
-    bool settle_api = false;         ///< the document saw __pulpRuntimeSettle__
-    std::string stages_at_first;     ///< deferred stages run when the first frame was taken
-    std::vector<Frame> frames;       ///< frames[0] is the first presented frame
-    Frame repeat;                    ///< a second capture of the final state
-    bool all_stages_done = false;    ///< every deferred callback ran by the last tick
+    std::string ordering;          ///< which frame is "first" (see each stack)
+    bool first_presented = false;  ///< Pulp: prepare_first_frame() presented synchronously
+    long presented_at_attach = -1; ///< Vellum: frames the host presented inside attach
+    long presented_in_ticks = -1;  ///< Vellum: frames the host presented over the ticks
+    bool settle_api = false;       ///< the document saw __pulpRuntimeSettle__
+    std::string stages_at_first;   ///< deferred stages run when the first frame was taken
+    std::vector<Frame> frames;     ///< frames[0] is the first presented frame
+    Frame repeat;                  ///< a second capture of the final state
+    bool all_stages_done = false;  ///< every deferred callback ran by the last tick
 };
 
 int ticks_to_settled(const OpenResult& o, const Refs& r) {
@@ -581,8 +594,7 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
 #endif
 
     std::printf("\n== editor first frame A/B: %s (%d ticks of %lld ms, channel tolerance %d) ==\n",
-                kStack, kTicks, static_cast<long long>(kTickPeriod.count()),
-                kChannelTolerance);
+                kStack, kTicks, static_cast<long long>(kTickPeriod.count()), kChannelTolerance);
     std::printf("columns: viewport | document | ordering | first-frame class | ticks to settled |\n"
                 "         deferred stages run at first frame | settle API | px off background/"
                 "settled at first frame |\n"
@@ -646,7 +658,8 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                             ticks_text(ticks).c_str(), o.stages_at_first.c_str(),
                             o.settle_api ? "yes" : "no", db, ds, vs_static, presented.c_str(),
                             trace.c_str(), separation, noise);
-                const std::string row = std::string(viewport) + "-" + doc_name(d) + "-" + o.ordering;
+                const std::string row =
+                    std::string(viewport) + "-" + doc_name(d) + "-" + o.ordering;
                 dump(o.frames.front(), row + "-first");
                 dump(refs.settled, row + "-settled");
 
