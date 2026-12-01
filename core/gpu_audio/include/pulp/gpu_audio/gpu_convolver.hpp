@@ -220,6 +220,9 @@ class GpuConvolver : public GpuAudioNode {
     /// lost device is `Unavailable` with `ProviderLost`.
     GpuAudioStatus status_snapshot() const noexcept override;
     bool bind_realtime_path(detail::RealtimeGpuNodeBinding& binding) noexcept override;
+    /// Why the last prepare() has no GPU provider (the node then runs its CPU
+    /// convolution), or None. NotPrepared before the first prepare().
+    GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept override;
     /// First latched recovery cause, or None. Same snapshot as status_snapshot().
     GpuAudioRecoveryReason recovery_reason() const noexcept;
     /// True before preparation, or once GPU delivery was fenced or its

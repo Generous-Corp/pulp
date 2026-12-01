@@ -6,8 +6,14 @@
 #pragma once
 
 #include <pulp/inspect/inspector_delivery.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/view/motion.hpp>
+#include <vellum/view/motion_cost.hpp>
+#else
 #include <pulp/view/motion.hpp>
 #include <pulp/view/motion_cost.hpp>
+#endif
 
 #include <cstdint>
 #include <deque>
@@ -18,22 +24,21 @@
 #include <unordered_map>
 #include <vector>
 
-namespace pulp::view { class View; }
 
 namespace pulp::inspect {
 
 struct MotionGeometryMetric {
     std::string name;
     std::string node_id;
-    std::vector<pulp::view::motion::GeometryProperty> properties;
-    pulp::view::motion::GeometrySpace space = pulp::view::motion::GeometrySpace::Window;
-    pulp::view::motion::GeometrySource source = pulp::view::motion::GeometrySource::Layout;
+    std::vector<view::motion::GeometryProperty> properties;
+    view::motion::GeometrySpace space = view::motion::GeometrySpace::Window;
+    view::motion::GeometrySource source = view::motion::GeometrySource::Layout;
 };
 
 struct MotionScrollMetric {
     std::string name;
     std::string node_id;
-    std::vector<pulp::view::motion::ScrollProperty> properties;
+    std::vector<view::motion::ScrollProperty> properties;
 };
 
 struct MotionTraceSpec {
@@ -52,12 +57,11 @@ struct MotionTraceAttachResult {
 };
 
 class MotionInspector {
-public:
+  public:
     /// Construct with a root view for node-id lookup and an optional event
     /// delivery callback. Without a callback, traces still register and tick;
     /// events fan out to sinks installed directly on the coordinator.
-    explicit MotionInspector(pulp::view::View& root,
-                             InspectorEventSink event_sink = {});
+    explicit MotionInspector(view::View& root, InspectorEventSink event_sink = {});
     ~MotionInspector();
 
     MotionInspector(const MotionInspector&) = delete;
@@ -78,26 +82,26 @@ public:
     bool detach_trace(std::int64_t trace_id, std::string_view owner);
     bool begin_cost_observation(std::string owner, std::function<bool()> authority_live);
     bool end_cost_observation(std::string_view owner);
-    std::vector<pulp::view::motion::CostSample>
-    recent_cost_samples(std::size_t maximum_samples, std::string_view owner) const;
+    std::vector<view::motion::CostSample> recent_cost_samples(std::size_t maximum_samples,
+                                                              std::string_view owner) const;
 
-private:
-    pulp::view::View* root_ = nullptr;
+  private:
+    view::View* root_ = nullptr;
     InspectorEventSink event_sink_;
     int sink_id_ = 0;
     int cost_sink_id_ = 0;
 
     mutable std::mutex mtx_;
-    std::unordered_map<std::int64_t, pulp::view::motion::TraceHandle> traces_;
+    std::unordered_map<std::int64_t, view::motion::TraceHandle> traces_;
     struct CanonicalTrace {
-        pulp::view::motion::TraceHandle handle;
+        view::motion::TraceHandle handle;
         std::string owner;
         std::function<bool()> authority_live;
         std::shared_ptr<void> authority_end_subscription;
     };
     std::unordered_map<std::int64_t, CanonicalTrace> canonical_traces_;
     std::unordered_map<std::int64_t, std::string> cost_trace_owners_;
-    std::deque<pulp::view::motion::CostSample> recent_cost_samples_;
+    std::deque<view::motion::CostSample> recent_cost_samples_;
     std::string cost_owner_;
     std::function<bool()> cost_authority_live_;
     bool tracing_was_enabled_ = false;
@@ -112,8 +116,8 @@ private:
     InspectorMessage enable_cost(const InspectorMessage& req);
     InspectorMessage disable_cost(const InspectorMessage& req);
 
-    void broadcast_event(const pulp::view::motion::SampleEvent& e);
-    void broadcast_cost(const pulp::view::motion::CostSample& s);
+    void broadcast_event(const view::motion::SampleEvent& e);
+    void broadcast_cost(const view::motion::CostSample& s);
     void prune_inactive_traces();
     void restore_tracing_if_unused_locked();
 };

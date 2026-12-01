@@ -111,7 +111,30 @@ function(pulp_add_vellum_editor_package package)
 endfunction()
 
 # Built-in package for UI_SCRIPT. Keep its script library out of other Vellum editors.
+# An SDK whose UI comes from Vellum serves its editors from the exact Vellum it
+# was built against. When PulpConfig did not find that package the editor
+# cannot be built, so say which Vellum is missing and how to go without it.
+function(_pulp_vellum_require_package context)
+    if(NOT TARGET Vellum::MirrorView_core)
+        set(_version "")
+        if(TARGET Pulp::vellum)
+            get_target_property(_version Pulp::vellum PULP_VELLUM_SDK_VERSION)
+        endif()
+        if(NOT _version)
+            set(_version "(version not recorded)")
+        endif()
+        message(FATAL_ERROR
+            "${context}: this Pulp SDK serves its editors from Vellum ${_version}, "
+            "but that Vellum package was not found. Reinstall the Pulp SDK (it carries "
+            "it under share/pulp/vellum-sdk) or put Vellum ${_version} on "
+            "CMAKE_PREFIX_PATH; NO_EDITOR or UI none builds the plug-in without an editor.")
+    endif()
+endfunction()
+
 function(_pulp_vellum_scripted_package context out_var)
+    if(PULP_SDK_UI_FROM_VELLUM)
+        _pulp_vellum_require_package("${context}")
+    endif()
     if(TARGET Pulp::vellum-scripted)
         set(_scripted Pulp::vellum-scripted)
     elseif(TARGET pulp::vellum-scripted)
@@ -137,6 +160,9 @@ endfunction()
 # Built-in package for UI_ENGINE vellum without UI_SCRIPT: the generated
 # parameter editor (pulp::vellum::AutoUi), which needs no script runtime.
 function(_pulp_vellum_auto_ui_package context out_var)
+    if(PULP_SDK_UI_FROM_VELLUM)
+        _pulp_vellum_require_package("${context}")
+    endif()
     if(TARGET Pulp::vellum)
         set(_vellum Pulp::vellum)
     elseif(TARGET pulp::vellum)

@@ -122,6 +122,12 @@
    "evidence": "links pulp::canvas, pulp::view; includes pulp/view",
    "gate": "PULP_ENABLE_DESIGN_IMPORT"
   },
+  "device-package-consumer": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) with no view, render or canvas reference",
+   "editor": "none"
+  },
   "eq-curve-demo": {
    "class": "moves-to-vellum",
    "platform": "cross",
@@ -335,6 +341,12 @@
    "evidence": "SDK consumer project (find_package(Pulp)) with no view, render or canvas reference",
    "editor": "none"
   },
+  "hardware-graph-virtual-pilot": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) with no view, render or canvas reference",
+   "editor": "none"
+  },
   "host-bench-plugin": {
    "class": "audio-only",
    "platform": "cross",
@@ -420,6 +432,12 @@
    "class": "moves-to-vellum",
    "platform": "cross",
    "evidence": "midi_learn_demo_ui.hpp includes pulp/view/{midi_learn_menu,parameter_binding,view,widgets}.hpp"
+  },
+  "midi-parameter-write": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) linking Pulp::midi",
+   "editor": "none"
   },
   "modal-specs": {
    "class": "audio-only",
@@ -612,6 +630,12 @@
    "class": "audio-only",
    "platform": "cross",
    "evidence": "no pulp::view, pulp::render or pulp::canvas link and no pulp/{view,render,canvas} include",
+   "editor": "none"
+  },
+  "sysex-dump-inspector": {
+   "class": "audio-only",
+   "platform": "cross",
+   "evidence": "SDK consumer project (find_package(Pulp)) linking Pulp::midi",
    "editor": "none"
   },
   "super-convolver": {

@@ -21,8 +21,14 @@
 #include <pulp/runtime/log.hpp>
 // The create_view() editor (ViewBridge on a PluginViewHost) exists only with
 // Pulp's view layer. Without it the controller opens a processor's
-// editor_factory() editor through the editor-host contract, or none.
-#if PULP_FORMAT_LEGACY_VIEW
+// editor_factory() editor through the editor-host contract, or none. A
+// framework whose plug-in takes its editor from a UI package, or has none,
+// links no view layer and builds with PULP_AUV3_VIEW_EDITOR=0, as AU v2 builds
+// without PULP_AU_GUI.
+#ifndef PULP_AUV3_VIEW_EDITOR
+#define PULP_AUV3_VIEW_EDITOR PULP_FORMAT_LEGACY_VIEW
+#endif
+#if PULP_AUV3_VIEW_EDITOR
 #include <pulp/format/gpu_host_select.hpp>
 #include <pulp/format/editor_idle_pump.hpp>
 #include <pulp/format/view_bridge.hpp>
@@ -86,7 +92,7 @@ void pulp_auv3_apply_preferred_size(NSViewController *controller,
 // until a manual resize. We poll the view's real bounds for a short window
 // after attach and re-fit each tick. 8 × 60ms ≈ 0.5s covers Logic's late
 // layout settle without lingering long enough to fight a deliberate resize.
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
 static constexpr unsigned long kInitialSizeSyncMaxAttempts = 8;
 static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
 #endif
@@ -149,7 +155,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     // the surface is never born at the design size inside a smaller restored
     // Logic window. _pendingRoot points into _bridge / _fallbackView and is
     // only dereferenced before they are reset.
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
     pulp::view::View *_pendingRoot;
     BOOL _viewHostPending;
     // Ivar order is load-bearing — see -dealloc in
@@ -302,7 +308,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
         _processor->set_editor_resize_handler((const void *)self, nullptr);
     }
     [self closeContractEditor];
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
     _gpuSurfaceBinding.reset();
     _viewHost.reset();
     _fallbackView.reset();
@@ -321,7 +327,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     // A processor with an editor factory is opened through the editor-host
     // contract, as VST3, CLAP and AU v2 do.
     if (processor && store && processor->editor_factory() != nullptr) {
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
         _pendingRoot = nullptr;
         _viewHostPending = NO;
 #endif
@@ -329,7 +335,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
         return;
     }
 
-#if !PULP_FORMAT_LEGACY_VIEW
+#if !PULP_AUV3_VIEW_EDITOR
     // No editor factory and no Pulp view layer: the host shows no editor.
     pulp::runtime::log_info("AU mac: the processor has no editor factory, so no editor");
 #else
@@ -467,7 +473,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
 #endif
 }
 
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
 // Build the GPU host lazily, at the view's REAL bounds, once the host has
 // settled them. While the bounds still equal the design size we wait (up to the
 // initial-size-sync window) for the host to deliver its possibly-smaller
@@ -634,7 +640,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
 
 - (void)viewDidLayout {
     [super viewDidLayout];
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
     // Also a creation trigger: on hosts where viewDidLayout *does* fire with a
     // real size, build the deferred GPU host here too (idempotent — no-op once
     // created or while still waiting for a settled size).
@@ -650,7 +656,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     [super viewDidDisappear];
     // AppKit sends appearance callbacks on the main thread, where the host
     // renders. A trim from any other thread would race a frame, so skip it.
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
     if (_viewHost && [NSThread isMainThread])
         _viewHost->release_gpu_caches();
 #endif
@@ -660,7 +666,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     // AUViewController on macOS may not always route through this selector —
     // viewDidLayout is the authority. This is a belt-and-suspenders for hosts
     // that pre-announce a size change before the layout pass.
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
     if (!_viewHost) return;
     const uint32_t w = std::max(1u, static_cast<uint32_t>(newSize.width));
     const uint32_t h = std::max(1u, static_cast<uint32_t>(newSize.height));
@@ -690,7 +696,7 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
       }
       // Before the host publishes its surface teardown, and before the
       // scripted session the observer writes into can go away.
-#if PULP_FORMAT_LEGACY_VIEW
+#if PULP_AUV3_VIEW_EDITOR
       self->_gpuSurfaceBinding.reset();
       self->_viewHost.reset();
 #endif

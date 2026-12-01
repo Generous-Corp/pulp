@@ -341,6 +341,12 @@ else()
     target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
         PULP_TEST_CONTROL_HEALTH_ENABLED=0)
 endif()
+# The in-tree Vellum UI mode builds pulp without its design commands, which then
+# refuse as unavailable; the design case checks that refusal there.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
+        PULP_TEST_CLI_DESIGN_UNAVAILABLE=1)
+endif()
 pulp_bind_cli_shellout_target(pulp-test-cli-shellout-lifecycle)
 # `pulp doctor --versions` reads the plugin manifest through the spawned pulp-cpp.
 pulp_test_data(pulp-test-cli-shellout-lifecycle NO_DEFINE PATHS .claude-plugin/plugin.json)

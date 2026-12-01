@@ -17,10 +17,13 @@
 /// otherwise on the first idle tick where it returns true, and never later than
 /// `editor_presentation_timeout()` (default 500 ms) after attach.
 
+#include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/trace.hpp>
+#include <pulp/vellum/detail/view_automation.hpp>
 #include <pulp/vellum/editor_env.hpp>
 #include <pulp/vellum/editor_keys.hpp>
 #include <pulp/vellum/param_port_model.hpp>
@@ -70,6 +73,33 @@ PULP_FORMAT_IMAGE_LOCAL inline bool register_editor_dawn_bootstrap(std::string_v
         *error = failure;
     return failure.empty();
 }
+
+namespace detail {
+/// Ask a `PluginViewHost` for an offscreen-only GPU surface. True when the
+/// installed Vellum host takes the request; an older host has no such option
+/// and keeps its presentable surface.
+template <typename Options> bool request_offscreen_host(Options& options) {
+    if constexpr (requires(Options& o) { o.offscreen = true; }) {
+        options.offscreen = true;
+        return true;
+    } else {
+        return false;
+    }
+}
+
+/// Give a standalone editor the whole keyboard. A plug-in host shares it with
+/// the DAW; a standalone app has no DAW to hand keys to, so every
+/// key, its global key hook included, stays with the editor. An older host has
+/// no such option and keeps its own key delivery.
+template <typename Options> bool request_owned_keyboard(Options& options) {
+    if constexpr (requires(Options& o) { o.keyboard = Options::Keyboard::owned; }) {
+        options.keyboard = Options::Keyboard::owned;
+        return true;
+    } else {
+        return false;
+    }
+}
+} // namespace detail
 
 template <typename ViewType>
 class Editor final : public format::Editor, public format::EditorAttachDiagnostics {
@@ -133,6 +163,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         ::vellum::view::PluginViewHost::Options options;
         options.size = {size_.width, size_.height};
         options.use_gpu = true;
+        // A host that never shows the window (a headless capture) needs no
+        // presentable surface; the editor renders for frame capture only.
+        if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
+            detail::request_offscreen_host(options);
+        if (context.host_kind() == format::EditorHostKind::standalone)
+            detail::request_owned_keyboard(options);
         if constexpr (
             requires(const ViewType& view) {
                 { view.editor_defers_presentation() } -> std::convertible_to<bool>;
@@ -194,6 +230,9 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
             attached_ || closing_)
             return false;
+        // The start of an editor open, for a trace that compares editor stacks;
+        // Vellum's host marks the other end with `editor_first_present`.
+        PULP_TRACE_INSTANT("render", "editor_attach_begin");
         if (!host_->try_attach_to_parent(parent.handle))
             return false;
         if (!env_.lifetime_) {
@@ -201,8 +240,21 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
-        if constexpr (requires(ViewType& view) { view.editor_opened(); })
+        // Opening the editor is its first frame. The slices match the ones
+        // ViewBridge::prepare_first_frame() opens, so an editor open reads the
+        // same in a trace whichever UI layer drew it. The settle slice covers
+        // the root's open callback and the presentation decision.
+        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
+        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
+        if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
+            // The host presented the tree it had when it parented the view;
+            // present the opened tree too, before attach returns. A Vellum
+            // macOS host that presents its open frames with the Core
+            // Animation transaction then shows the opened editor first.
+            if (!defers_presentation_)
+                host_->present_first_frame();
+        }
         if (defers_presentation_ && !presentation_resumed_) {
             presentation_pending_ = true;
             attached_at_ = std::chrono::steady_clock::now();
@@ -296,7 +348,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         return bootstrap_error_;
     }
 
-    class Automation final : public format::EditorAutomation {
+    class Automation final : public format::EditorAutomation,
+                             public format::EditorAutomationRequests {
       public:
         explicit Automation(Editor& editor) : editor_(editor) {}
 
@@ -305,6 +358,36 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 return false;
             png = editor_.host_->capture_back_buffer_png();
             return !png.empty();
+        }
+
+        bool observe(std::string_view query_json, std::string& reply_json) override {
+            auto result = observe_request(query_json);
+            if (result.status != format::AutomationStatus::ok)
+                return false;
+            reply_json = std::move(result.reply_json);
+            return true;
+        }
+
+        bool inject_input(std::string_view request_json, std::string& error) override {
+            auto result = input_request(request_json);
+            if (result.status == format::AutomationStatus::ok)
+                return true;
+            error = std::move(result.error);
+            return false;
+        }
+
+        format::AutomationResult observe_request(std::string_view query_json) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_)
+                return format::AutomationResult::failure(format::AutomationStatus::no_editor,
+                                                         "the editor is closed");
+            return detail::observe_view_tree(*editor_.root_, query_json);
+        }
+
+        format::AutomationResult input_request(std::string_view request_json) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_)
+                return format::AutomationResult::failure(format::AutomationStatus::no_editor,
+                                                         "the editor is closed");
+            return detail::inject_view_input(*editor_.root_, request_json);
         }
 
       private:

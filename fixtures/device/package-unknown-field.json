@@ -1,0 +1,1 @@
+{"schemaVersion":1,"revision":"r1","id":"x","packageVersion":"1","minSdk":"0","model":{"manufacturer":"m","name":"n"},"identity":{"mode":"manual","evidence":"synthetic"},"parameters":[],"operations":[],"source":{"kind":"fixture","origin":"local","license":"MIT","importerVersion":"1"},"network":{"url":"https://example.invalid"}}

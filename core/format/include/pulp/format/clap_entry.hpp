@@ -116,6 +116,17 @@ inline void init_record(ClapPluginRecord& rec) {
         auto proc = rec.factory();
         if (!proc)
             return;
+        // A throwaway processor built only to read its descriptor during a
+        // scan. It is never hosted, so it gets an offline-tool context without
+        // host detection.
+        RuntimeContext probe;
+#if defined(PULP_WCLAP) && PULP_WCLAP
+        probe.format = WrapperFormat::webclap;
+#else
+        probe.format = WrapperFormat::clap;
+#endif
+        probe.embedding = Embedding::offline_tool;
+        proc->set_runtime_context(std::move(probe));
         rec.desc = proc->descriptor();
     }
 
@@ -577,6 +588,8 @@ inline const void* get_static_extension(const clap_plugin_t* plugin, const char*
     // Test-automation seam, compiled in only when the plug-in opts in.
     if (strcmp(id, PULP_CLAP_EXT_EDITOR_AUTOMATION) == 0)
         return clap_adapter::editor_automation_extension();
+    if (strcmp(id, PULP_CLAP_EXT_EDITOR_AUTOMATION_2) == 0)
+        return clap_adapter::editor_automation_extension_2();
 #endif
 #if defined(PULP_CLAP_CONTRACT_GUI)
     if (strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0)

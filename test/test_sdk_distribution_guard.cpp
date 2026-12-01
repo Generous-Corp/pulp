@@ -166,6 +166,34 @@ TEST_CASE("dev-shared artifact scan fails closed on a symlink cycle",
     REQUIRE(pulp::cli::dev_shared_artifact_offender(bundle) == bundle);
 }
 
+TEST_CASE("editor-automation artifact scan finds a plug-in built with the test seam",
+          "[cli][sdk][ship][editor-automation]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "Probe.clap";
+    const auto module = bundle / "Contents" / "MacOS" / "Probe";
+    fs::create_directories(module.parent_path());
+    // A flagged plug-in's get_extension() compares against the ids, so the
+    // id bytes sit in its binary.
+    std::ofstream(module, std::ios::binary)
+        << "\xcf\xfa\xed\xfe" << '\0' << "pulp.editor-automation/2" << '\0';
+    std::ofstream(bundle / "Contents" / "Info.plist") << "<plist/>\n";
+
+    REQUIRE(pulp::cli::editor_automation_artifact_offender(bundle) == module);
+    REQUIRE(pulp::cli::editor_automation_artifact_offender(module) == module);
+}
+
+TEST_CASE("editor-automation artifact scan passes a plug-in built without the test seam",
+          "[cli][sdk][ship][editor-automation]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "Probe.clap";
+    fs::create_directories(bundle / "Contents" / "MacOS");
+    std::ofstream(bundle / "Contents" / "MacOS" / "Probe", std::ios::binary)
+        << "\xcf\xfa\xed\xfe" << "clap.gui" << '\0' << "pulp.editor" << '\0';
+
+    REQUIRE(pulp::cli::editor_automation_artifact_offender(bundle).empty());
+    REQUIRE(pulp::cli::editor_automation_artifact_offender(tmp.path / "missing.clap").empty());
+}
+
 TEST_CASE("only ad hoc and Apple Development identities sign a dev-shared build",
           "[cli][sdk][ship][dev-shared]") {
     REQUIRE(pulp::cli::is_local_signing_identity("-"));

@@ -40,6 +40,13 @@ function(_pulp_ui_provider out_var)
             break()
         endif()
     endforeach()
+    # An installed SDK whose UI comes from Vellum defines Pulp::view only when it
+    # finds that Vellum. Without it the SDK is still a Vellum one: a plug-in with
+    # no editor keyword then asks for the Vellum editor and is told what is
+    # missing, and NO_EDITOR still builds.
+    if(NOT _provider AND PULP_SDK_UI_FROM_VELLUM)
+        set(_provider "vellum")
+    endif()
     set(${out_var} "${_provider}" PARENT_SCOPE)
 endfunction()
 
@@ -146,6 +153,15 @@ else()
     # consumer's source tree. Override with -DPULP_FORMAT_SOURCE_DIR=... if
     # the SDK install is incomplete.
     set(_PULP_FORMAT_SOURCE_DIR "")
+endif()
+
+# The iOS AUv3 view controller lives with the iOS UI host in a source tree and
+# beside the other format sources in an installed SDK.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm")
+    set(_PULP_IOS_VIEW_CONTROLLER_SOURCE
+        "${CMAKE_CURRENT_LIST_DIR}/../../integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm")
+else()
+    set(_PULP_IOS_VIEW_CONTROLLER_SOURCE "${_PULP_FORMAT_SOURCE_DIR}/au_view_controller_ios.mm")
 endif()
 
 # Directory holding the macOS view/window/accessibility Objective-C cluster

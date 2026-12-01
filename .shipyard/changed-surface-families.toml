@@ -871,47 +871,6 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-604fdd2fde0e"
-paths = ["tools/scripts/format_header_view_boundary.py"]
-tests = [
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "format-header-view-boundary",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
 name = "script-readers-8634bfbb3b36"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
@@ -9103,6 +9062,88 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-61732aeb1b8e"
+paths = ["tools/scripts/test_vellum_resolve.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-resolve-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-b0270280f4d1"
+paths = ["tools/scripts/test_vellum_suite_lane.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-suite-lane-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-4bddd105c6c1"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
@@ -9174,6 +9215,47 @@ tests = [
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-ui-drift-report-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-a9b400fa0859"
+paths = ["tools/scripts/test_vellum_version_gate.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-version-gate",
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
 ]
@@ -10329,6 +10411,7 @@ tests = [
   "control-product-b-absence-selftest",
   "control-product-b-rust-cli-absence",
   "cutover-trial-selftest",
+  "daw-smoke-reaper-perf-capture-selftest",
   "decisions-contract-selftest",
   "decisions-contract-validate",
   "deferred-admission-selftest",
@@ -10380,6 +10463,7 @@ tests = [
   "prepush-queue-rebase-hint",
   "prepush-receipt",
   "prepush-refresh-push",
+  "pulp-lock-update-selftest",
   "pulp-ui-clean-output-lint-negative-contract",
   "queue-batch-attribute-selftest",
   "read-audit-selftest",
@@ -10406,6 +10490,8 @@ tests = [
   "tools-registry-check-selftest",
   "trace-span-category-lint",
   "vellum-inheritance-ledger-negative-contract",
+  "vellum-pin-bump-selftest",
+  "vellum-version-gate",
   "vellum-view-core-pulp-kept-negative-contract",
   "vellum-watch-preflight-selftest",
   "version-at-land-selftest",
@@ -10454,7 +10540,6 @@ paths = [
   "tools/scripts/design_unit_boundary_check.py",
   "tools/scripts/dsp_provenance_audit.py",
   "tools/scripts/examples_manifest_guard.py",
-  "tools/scripts/format_header_view_boundary.py",
   "tools/scripts/frontend_ir_codegen_artifact_gate.py",
   "tools/scripts/frontend_ir_codegen_artifacts.py",
   "tools/scripts/frontend_ir_common.py",
@@ -10888,8 +10973,11 @@ paths = [
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
   "tools/scripts/test_vellum_receipt_drift.py",
+  "tools/scripts/test_vellum_resolve.py",
+  "tools/scripts/test_vellum_suite_lane.py",
   "tools/scripts/test_vellum_trusted_merge.py",
   "tools/scripts/test_vellum_ui_drift_report.py",
+  "tools/scripts/test_vellum_version_gate.py",
   "tools/scripts/test_vellum_view_core_pulp_kept_check.py",
   "tools/scripts/test_vellum_watch_preflight.py",
   "tools/scripts/test_vellum_workflow_dispatch.py",
@@ -11107,7 +11195,6 @@ paths = [
   "tools/scripts/design_unit_boundary_check.py",
   "tools/scripts/dsp_provenance_audit.py",
   "tools/scripts/examples_manifest_guard.py",
-  "tools/scripts/format_header_view_boundary.py",
   "tools/scripts/frontend_ir_codegen_artifact_gate.py",
   "tools/scripts/frontend_ir_codegen_artifacts.py",
   "tools/scripts/frontend_ir_common.py",
@@ -11541,8 +11628,11 @@ paths = [
   "tools/scripts/test_vellum_freeze_check.py",
   "tools/scripts/test_vellum_inheritance_ledger_check.py",
   "tools/scripts/test_vellum_receipt_drift.py",
+  "tools/scripts/test_vellum_resolve.py",
+  "tools/scripts/test_vellum_suite_lane.py",
   "tools/scripts/test_vellum_trusted_merge.py",
   "tools/scripts/test_vellum_ui_drift_report.py",
+  "tools/scripts/test_vellum_version_gate.py",
   "tools/scripts/test_vellum_view_core_pulp_kept_check.py",
   "tools/scripts/test_vellum_watch_preflight.py",
   "tools/scripts/test_vellum_workflow_dispatch.py",

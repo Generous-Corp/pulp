@@ -15,7 +15,7 @@ from __future__ import annotations
 
 SKIA_BRANCH = "chrome/m158"
 SKIA_COMMIT = "be7d7c3e996e567eda7dc9774274f7a0103cdb8c"
-SKIA_BUILDER_REF = "312f05e24a5d5a45d4a3e70ca70ff3ccff1b4d97"
+SKIA_BUILDER_REF = "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2"
 SKIA_BUILDER_FORK = "https://github.com/danielraffel/skia-builder"
 SKIA_PYTHON_SMOKE_VERSION = "144.0.post2"
 
@@ -41,10 +41,10 @@ RELEASE_ASSET_SHA256 = {
     # The mac-arm64 key selects the verified universal archive: its arm64 Dawn
     # slice retains the verified 13.0 deployment target.
     "mac-arm64": (
-        "dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250"
+        "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
     ),
     "mac-universal": (
-        "dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250"
+        "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
     ),
 }
 

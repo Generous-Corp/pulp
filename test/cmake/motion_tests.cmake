@@ -110,8 +110,8 @@ endif()
 # deadlock regression, where the bridge and its UI headers are available.
 if(ANDROID)
     add_executable(pulp-test-motion-android-bridge
-        test_motion_android_bridge.cpp
-        ${CMAKE_SOURCE_DIR}/core/view/platform/android/jni_motion.cpp)
+        ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_motion_android_bridge.cpp
+        ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/android/src/jni_motion.cpp)
     target_include_directories(pulp-test-motion-android-bridge PRIVATE
         ${CMAKE_SOURCE_DIR}/core/platform/include)
     target_link_libraries(pulp-test-motion-android-bridge PRIVATE
@@ -218,7 +218,9 @@ if(Python3_Interpreter_FOUND)
 
     # The Python decoder reads PNG sequences the C++ painter rendered (a live
     # sequence and a frozen one), so a layout drift between them fails here.
-    if(PULP_HAS_SKIA)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-frame-stamp
+        pulp-motion-frame-stamp-emit pulp-motion-frame-stamp-decode-cpp-frames)
+    if(PULP_HAS_SKIA AND NOT _pulp_retired)
         set(_pulp_frame_stamp_out "${CMAKE_CURRENT_BINARY_DIR}/frame-stamp-frames")
         add_test(
             NAME pulp-motion-frame-stamp-emit

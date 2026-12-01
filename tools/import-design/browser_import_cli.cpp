@@ -910,9 +910,9 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
             transient_capture / "localized-output";
         const auto staged_output_file =
             localized_output_staging / request.output_file.filename();
-        if (!operations.localize_assets(
-                design_ir, staged_output_file.string(),
-                &localization_error)) {
+        // Every asset a capture publishes was written inside its workspace.
+        if (!operations.localize_assets(design_ir, staged_output_file.string(), {transient_capture},
+                                        &localization_error)) {
             std::cerr << "Error: " << localization_error << "\n";
             return BrowserImportFailure{1};
         }

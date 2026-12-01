@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Fail when the pinned Vellum version is written anywhere a reader copies from.
+
+pulp.lock is the one place the Vellum version lives. setup.sh, CMake and the
+project templates read it from there, and docs describe the mechanism rather
+than a number, so a release bump is a one-file change. This gate reads the tag
+pulp.lock pins and looks for it in those surfaces.
+
+    python3 tools/scripts/vellum_version_gate.py [--root <repo>]
+
+The places the strict dependency audit requires to agree with the lock
+(tools/deps/manifest.json, DEPENDENCIES.md, NOTICE.md) and historical records
+(CHANGELOG, reports, migrations, vendored code, tests) are outside its scope.
+Exit 0 clean, 1 with one line per finding, 2 when pulp.lock cannot be read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Surfaces that must derive the version from pulp.lock.
+SCANNED = (
+    "setup.sh",
+    "README.md",
+    "CMakeLists.txt",
+    "*/CMakeLists.txt",
+    "*.cmake",
+    "*.cmake.in",
+    "tools/templates/*",
+    "docs/*.md",
+    ".agents/skills/*",
+)
+# History and records of past states, which may name a version.
+EXCLUDED = (
+    "docs/reports/*",
+    "docs/migrations/*",
+    "docs/receipts/*",
+    "docs/evidence/*",
+    "docs/reviews/*",
+    "docs/validation/*",
+    "external/*",
+    "planning/*",
+    "test/*",
+)
+
+
+def pinned(root: Path) -> str:
+    tag = json.loads((root / "pulp.lock").read_text(encoding="utf-8"))["vellum"]["tag"]
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError(f"pulp.lock vellum.tag {tag!r} is not a release tag")
+    return tag
+
+
+def patterns(tag: str) -> list[re.Pattern[str]]:
+    """A line names the pin only when it also names Vellum.
+
+    Other dependencies share version numbers (Yoga v3.2.1, SheenBidi v3.0.0),
+    so the tag or bare version alone is not a finding. A Vellum release URL
+    contains "vellum", so it still counts.
+    """
+    version = re.escape(tag.removeprefix("v"))
+    token = rf"(?<![0-9A-Za-z.])v?{version}(?![0-9])"
+    near = r"[^\n]*"
+    return [
+        re.compile(rf"(?i)vellum{near}{token}"),
+        re.compile(rf"(?i){token}{near}vellum"),
+    ]
+
+
+def tracked(root: Path) -> list[str]:
+    result = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True,
+                            text=True, encoding="utf-8", check=True)
+    return result.stdout.splitlines()
+
+
+def in_scope(path: str) -> bool:
+    if any(fnmatch.fnmatch(path, pattern) for pattern in EXCLUDED):
+        return False
+    return any(fnmatch.fnmatch(path, pattern) for pattern in SCANNED)
+
+
+def scan(root: Path, files: list[str] | None = None) -> list[str]:
+    tag = pinned(root)
+    checks = patterns(tag)
+    findings: list[str] = []
+    for path in files if files is not None else tracked(root):
+        if not in_scope(path):
+            continue
+        try:
+            text = (root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if any(check.search(line) for check in checks):
+                findings.append(f"{path}:{number}: names Vellum {tag}; read it from pulp.lock instead")
+    return findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--root", type=Path, default=ROOT)
+    args = parser.parse_args(argv)
+    try:
+        findings = scan(args.root)
+    except (OSError, KeyError, ValueError, json.JSONDecodeError) as error:
+        print(f"vellum-version-gate: cannot read pulp.lock: {error}", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as error:
+        print(f"vellum-version-gate: git ls-files failed: {error}", file=sys.stderr)
+        return 2
+    for finding in findings:
+        print(finding)
+    if findings:
+        print(f"vellum-version-gate: {len(findings)} place(s) name the pinned Vellum version")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2099,6 +2099,16 @@ public:
     std::function<void(bool)> on_toggle;
 
     void paint(canvas::Canvas& canvas) override;
+    /// Height of the caption strip a labelled toggle reserves under its switch.
+    static constexpr float kCaptionStrip = 14.0f;
+    /// The switch's own size when layout gives it none. Without it an unsized
+    /// toggle in a flex row lays out at 0x0 and paints as a dot.
+    float intrinsic_width() const override {
+        return 36.0f;
+    }
+    float intrinsic_height() const override {
+        return label_.empty() ? 20.0f : 20.0f + kCaptionStrip;
+    }
     void on_mouse_down(Point pos) override;
     void on_mouse_enter() override;
     void on_mouse_leave() override;

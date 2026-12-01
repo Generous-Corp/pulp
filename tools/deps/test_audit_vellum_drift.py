@@ -304,7 +304,8 @@ class GpuRuntimePinTests(unittest.TestCase):
         run = audit.run_gpu_runtime_driver(self.root, self.GPU, "0.2.0")
         (_, declare), = run.named("FetchContent_Declare")
         self.assertEqual(declare, ["vellum_gpu_runtime", "GIT_REPOSITORY", self.URL, "GIT_TAG",
-                                   "2191e8a3ee823ba1946b83e466c2fd20c3494e4d", "SOURCE_SUBDIR",
+                                   json.loads(LOCK_FILE.read_text(encoding="utf-8"))["vellum"]["sha"],
+                                   "SOURCE_SUBDIR",
                                    "gpu-runtime"])
         self.assertTrue(run.stopped)
 
@@ -840,6 +841,81 @@ class RendererLockDigestTests(unittest.TestCase):
         lock["render_toolchain"]["lock_digest"] = "0" * 64
         problems = audit.renderer_lock_digest_problems(lock, real, lambda *_args: payload)
         self.assertTrue(any("hashes to" in problem for problem in problems), problems)
+
+
+class NetworkTlsFailureTests(unittest.TestCase):
+    """A TLS or network failure is its own result, never drift (m5, 2026-11-30)."""
+
+    def tls_error(self):
+        import ssl
+        import urllib.error
+        return urllib.error.URLError(ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate"))
+
+    def test_pin_read_reports_network_tls_with_interpreter(self) -> None:
+        with mock.patch.dict(os.environ, {audit.VELLUM_CHECKOUT_ENV: ""}), \
+                mock.patch.object(audit.urllib.request, "urlopen", side_effect=self.tls_error()):
+            status, problems = audit.vellum_renderer_drift(manifest())
+        self.assertEqual(status, "unavailable")
+        text = " ".join(problems)
+        self.assertIn("unreadable (network/TLS)", text)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", text)
+        self.assertIn(sys.executable, text)
+        self.assertIn("certifi", text)
+        self.assertNotIn("drift", text.lower())
+
+    def test_lock_digest_read_reports_network_tls(self) -> None:
+        import json
+        lock = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+        real = json.loads((ROOT / "tools/deps/manifest.json").read_text(encoding="utf-8"))["dependencies"]
+        with mock.patch.dict(os.environ, {audit.VELLUM_CHECKOUT_ENV: ""}), \
+                mock.patch.object(audit.urllib.request, "urlopen", side_effect=self.tls_error()):
+            problems = audit.renderer_lock_digest_problems(lock, real)
+        text = " ".join(problems)
+        self.assertIn("unreadable (network/TLS)", text)
+        self.assertIn(sys.executable, text)
+        self.assertNotIn("drift", text.lower())
+
+    def test_strict_cli_output_does_not_call_a_tls_failure_drift(self) -> None:
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {audit.VELLUM_CHECKOUT_ENV: ""}), \
+                mock.patch.object(audit.urllib.request, "urlopen", side_effect=self.tls_error()), \
+                mock.patch.object(sys, "argv", ["audit.py", "--strict"]), \
+                contextlib.redirect_stdout(out):
+            rc = audit.main()
+        text = out.getvalue()
+        self.assertIn("network/TLS", text)
+        self.assertNotIn("Vellum renderer pin drift", text)
+        self.assertNotIn("pulp.lock drift", text)
+        self.assertEqual(rc, 1)  # still fails closed
+
+    def test_ssl_context_uses_certifi_bundle_when_importable(self) -> None:
+        fake = mock.Mock()
+        fake.where.return_value = "/fake/cacert.pem"
+        sentinel = object()
+        with mock.patch.dict(sys.modules, {"certifi": fake}), \
+                mock.patch.object(audit.ssl, "create_default_context", return_value=sentinel) as create:
+            self.assertIs(audit.https_ssl_context(), sentinel)
+        create.assert_called_once_with(cafile="/fake/cacert.pem")
+
+    def test_ssl_context_falls_back_without_certifi(self) -> None:
+        with mock.patch.dict(sys.modules, {"certifi": None}):
+            self.assertIsNone(audit.https_ssl_context())
+
+    def test_pin_read_passes_the_certifi_context_to_urlopen(self) -> None:
+        sentinel = object()
+        seen = {}
+
+        def fake_urlopen(url, timeout=None, context=None):
+            seen["context"] = context
+            raise self.tls_error()
+
+        with mock.patch.dict(os.environ, {audit.VELLUM_CHECKOUT_ENV: ""}), \
+                mock.patch.object(audit, "https_ssl_context", return_value=sentinel), \
+                mock.patch.object(audit.urllib.request, "urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(audit.VellumPinNetworkError):
+                audit.read_vellum_pin_bytes("https://github.com/Generous-Corp/vellum", COMMIT, "a/b.json")
+        self.assertIs(seen["context"], sentinel)
 
 
 class LicenseAuditCheckoutTests(unittest.TestCase):

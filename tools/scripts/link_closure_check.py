@@ -241,16 +241,36 @@ class Graph:
         padding = cls.parse(padding_text) if padding_text else None
         if padding is not None:
             graph.malformed.extend(padding.malformed)
+        model_names = set(graph.edges)
+        # Same-named scoped imports get `name@hash` identities in the model; the
+        # bare native name is then already resolved by the consumer's own edge.
+        model_displays = {graph.display(n) for n in model_names}
+        resolved_bare: set[str] = set()
+        retained_bare: set[str] = set()
         for name in list(graph.edges):
             recorded = (padding is not None and name in padding.edges
                         and name not in padding.opaque)
             if recorded:
                 for edge in padding.edges[name]:
-                    # Only edges to targets: bare system libraries and flag
-                    # words stay as the codemodel left them.
-                    if (edge in graph.edges or edge in padding.edges) \
+                    # Native edges are kept when they name a target, a
+                    # writer-resolved reference or an archive, even when the
+                    # codemodel node already holds other edges (a source path).
+                    # Bare system libraries and flag words stay as the codemodel
+                    # left them.
+                    if (edge in model_displays and edge not in model_names
+                            and any(e != edge and graph.display(e) == edge
+                                    for e in graph.edges[name])):
+                        # This consumer's own model edge already resolved the
+                        # bare native name to a hashed identity.
+                        resolved_bare.add(edge)
+                        continue
+                    if (edge in graph.edges or edge in padding.edges
+                            or edge in padding.explicit
+                            or edge in padding.archive_derived
+                            or TARGET_SHAPED_RE.match(edge)) \
                             and edge not in graph.edges[name]:
                         graph.edges[name].append(edge)
+                        retained_bare.add(edge)
             else:
                 for dependency_name in flat_dependencies.get(name, []):
                     if dependency_name not in graph.edges[name]:
@@ -258,11 +278,27 @@ class Graph:
                     graph.explicit.add(dependency_name)
                     graph.link_edges.add((name, dependency_name))
         if padding is not None:
+            # Validation metadata of the native records travels with the edges.
+            graph.explicit.update(padding.explicit)
+            # Only evidence the writer backs with a resolved target: a bare
+            # system word on a native-only node stays a plain word.
+            graph.link_edges.update(
+                (src, dst) for src, dst in padding.link_edges
+                if dst in graph.edges or dst in padding.explicit)
+            graph.archive_derived.update(padding.archive_derived)
+            graph.path_derived.update(padding.path_derived)
             for name, edges in padding.edges.items():
                 if name not in graph.edges or not graph.edges[name]:
                     graph.edges[name] = edges
+                    retained_bare.update(edges)
                     graph.types[name] = padding.types.get(name, "")
                     graph.display_names[name] = padding.display_names.get(name, name)
+            for name in padding.opaque:
+                # The codemodel sees directory-scoped imports; a placeholder only
+                # stays opaque for a name the codemodel has no entry for.
+                if name not in model_names and (name not in resolved_bare
+                                                or name in retained_bare):
+                    graph.opaque.add(name)
         return graph
 
     def display(self, name: str) -> str:
@@ -311,6 +347,9 @@ def find_paths(graph: Graph, root: str, forbidden: list[str],
                 found.append(list(reversed(path)))
                 continue
             if target in graph.opaque:
+                # A placeholder hides a closure the writer could not read; a
+                # namespace spelling does not make it a leaf. Only an explicit
+                # --external-ok names it (see check()).
                 if external is not None and EXTERNAL_NS_RE.match(target):
                     external.append(target)
                 elif unresolved is not None:
@@ -337,7 +376,8 @@ def check(graph: Graph, roots: list[str], forbidden: list[str],
           external_ok: list[str] | None = None) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     notes: list[str] = []
-    ok_patterns = [canonical(p) for p in LEAF_EXTERNAL_DEFAULT + (external_ok or [])]
+    explicit_ok = [canonical(p) for p in (external_ok or [])]
+    ok_patterns = [canonical(p) for p in LEAF_EXTERNAL_DEFAULT] + explicit_ok
     for root in roots:
         root_candidates = graph.resolve_roots(root)
         if not root_candidates:
@@ -351,8 +391,10 @@ def check(graph: Graph, roots: list[str], forbidden: list[str],
         unresolved: list[str] = []
         external: list[str] = []
         paths = find_paths(graph, root_id, forbidden, allowed_edges, unresolved, external)
+        # The default leaf namespaces never excuse an opaque placeholder: its
+        # closure is hidden, whatever its spelling.
         leaf = [e for e in dict.fromkeys(external)
-                if matches(graph.display(e), ok_patterns)]
+                if matches(graph.display(e), explicit_ok if e in graph.opaque else ok_patterns)]
         for target in dict.fromkeys(external):
             if target not in leaf:
                 errors.append(f"INCONCLUSIVE root {root} reaches imported target "

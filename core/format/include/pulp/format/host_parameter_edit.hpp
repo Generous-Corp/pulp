@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <functional>
 #include <thread>
+#include <utility>
 
 namespace pulp::format {
 
@@ -93,6 +94,53 @@ inline bool in_non_editor_parameter_write() noexcept {
            ScopedProcessorParameterWrite::active();
 }
 
+/// Marks the gesture a one-shot editor write opens around itself
+/// (StateStoreParamPort::set outside any gesture), so an echo guard decides
+/// once, at its begin, whether that write is the plug-in mirroring a value the
+/// host just wrote. The verdict is latched in the scope: the end that closes
+/// the bracket reuses it, so the host gets both halves of the bracket or
+/// neither, whatever the audio thread or the clock does in between. On an echo
+/// the writer drops its bracket and makes the bare write the default editor
+/// makes, which the guard then hides like any other echo.
+///
+/// Only a write made while no gesture is open on @p id may be marked: inside a
+/// gesture someone else holds, the write is that gesture's value. Scopes nest
+/// per thread and each restores the one it replaced.
+class ScopedOneShotParameterEdit {
+  public:
+    explicit ScopedOneShotParameterEdit(state::ParamID id) noexcept
+        : id_(id), previous_(std::exchange(current(), this)) {}
+    ScopedOneShotParameterEdit(const ScopedOneShotParameterEdit&) = delete;
+    ScopedOneShotParameterEdit& operator=(const ScopedOneShotParameterEdit&) = delete;
+    ~ScopedOneShotParameterEdit() noexcept {
+        current() = previous_;
+    }
+
+    /// The innermost scope on this thread when it marks @p id, else null.
+    static ScopedOneShotParameterEdit* active_for(state::ParamID id) noexcept {
+        auto* scope = current();
+        return scope != nullptr && scope->id_ == id ? scope : nullptr;
+    }
+
+    /// Whether a guard decided, at this bracket's begin, that it is an echo.
+    bool echo() const noexcept {
+        return verdict_ == Verdict::echo;
+    }
+
+  private:
+    friend class HostWriteEchoGuard;
+    enum class Verdict { undecided, echo, edit };
+
+    static ScopedOneShotParameterEdit*& current() noexcept {
+        thread_local ScopedOneShotParameterEdit* scope = nullptr;
+        return scope;
+    }
+
+    state::ParamID id_;
+    ScopedOneShotParameterEdit* previous_;
+    Verdict verdict_ = Verdict::undecided;
+};
+
 /// Remembers which parameters the host wrote recently, so a plug-in that
 /// mirrors a host-written value back into the store is not reported as editing
 /// that parameter.
@@ -133,6 +181,18 @@ class HostWriteEchoGuard {
     /// gesture open on it. Call on the main thread, for a non-host write.
     bool is_echo(const state::StateStore& store, state::ParamID id) const noexcept;
 
+    /// At a gesture's begin: true when it is the bracket of a one-shot edit of
+    /// @p id (ScopedOneShotParameterEdit) to a parameter the host wrote within
+    /// the window. Decides once and latches the verdict in the scope; a later
+    /// call for the same bracket returns the latched verdict. Main thread.
+    bool one_shot_begin_is_echo(state::ParamID id) const noexcept;
+    /// Test seam: same as `one_shot_begin_is_echo` with an explicit clock.
+    bool one_shot_begin_is_echo_at(state::ParamID id, std::int64_t now_ns) const noexcept;
+
+    /// At a gesture's end: the verdict latched at its begin. Never reads the
+    /// clock or the host writes, so a bracket is reported whole or not at all.
+    bool is_one_shot_echo(state::ParamID id) const noexcept;
+
     /// Test seam: same as `is_echo` with an explicit clock reading.
     bool is_echo_at(const state::StateStore& store, state::ParamID id,
                     std::int64_t now_ns) const noexcept;
@@ -144,6 +204,8 @@ class HostWriteEchoGuard {
     }
 
   private:
+    bool written_within_window(state::ParamID id, std::int64_t now_ns) const noexcept;
+
     static constexpr std::size_t kSlots = 1024;
     static constexpr std::size_t kProbe = 16;
     struct Slot {

@@ -151,6 +151,9 @@ elseif(SCENARIO STREQUAL "editor")
     endforeach()
     _expect_refused(vellum native "pulp_add_plugin(Pnative BUNDLE_ID dev.pulp.native NATIVE_UI)"
         "pulp_add_plugin(Pnative): ${_vellum_refusal}")
+    # A Pulp scripted editor: UI_SCRIPT without UI_ENGINE vellum.
+    _expect_refused(vellum script "pulp_add_plugin(Pscript BUNDLE_ID dev.pulp.script UI_SCRIPT ui.js)"
+        "pulp_add_plugin(Pscript): ${_vellum_refusal}")
     # The format helper refuses on its own too, past its SDK check.
     _expect_refused(vellum vst3 "set(_PULP_VST3_SDK_DIR \"\${CMAKE_SOURCE_DIR}\")\nset(_PULP_VST3_SDK_TARGET stand-in)\n_pulp_add_vst3(Pfmt Pfmt dev.pulp.fmt 1.0.0 Pulp Effect)"
         "pulp_add_plugin(Pfmt) VST3: ${_vellum_refusal}")
@@ -264,6 +267,19 @@ elseif(SCENARIO STREQUAL "standalone")
             "add_library(Pulp::standalone INTERFACE IMPORTED)\ninclude(\"${PULP_SOURCE_DIR}/tools/cmake/PulpRuntimeStaging.cmake\")\n${_call}"
             "does not export the view-free Pulp::standalone-contract")
     endforeach()
+    # A plug-in with no editor keyword in vellum mode takes its editor from
+    # Processor::editor_factory(), so its Standalone is the view-free host too;
+    # in pulp mode the same call keeps Pulp's view standalone (the control).
+    set(_default
+        "pulp_add_plugin(Pdef BUNDLE_ID dev.pulp.def FORMATS Standalone)\n"
+        "get_target_property(_links Pdef_Standalone LINK_LIBRARIES)\n"
+        "message(STATUS \"default-links=[\${_links}]\")\n")
+    string(JOIN "" _default ${_default})
+    _expect_pass(vellum default "${_hosts}${_default}")
+    _expect_text("default-links=[Pdef_Core;Pulp::standalone-contract]"
+        "the view-free standalone host for an editor_factory() editor")
+    _expect_pass(pulp default "${_hosts}${_default}")
+    _expect_text("default-links=[Pdef_Core;Pulp::standalone]" "Pulp's view standalone in pulp mode")
 
 else()
     message(FATAL_ERROR "unknown SCENARIO '${SCENARIO}'")

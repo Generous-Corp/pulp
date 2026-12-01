@@ -8,10 +8,12 @@
 #   format-legacy-view-slot-layout   the vtable layout is the same in both
 #       modes. A probe prints slot positions built both ways, plus once against
 #       a processor.hpp with one legacy slot removed, which must move them.
-#   format-core-ui-free-compile      format.cpp and processor.hpp compile with
-#       the macro 0, a forced-include poison that rejects any use of the
-#       pulp::view namespace, and no pulp/view header on the include path. A
-#       compile failure fails the build of pulp-test-format-core-ui-free.
+#   format-core-ui-free-compile      every pulp-format-core source compiles
+#       with the macro 0, a forced-include poison that rejects any use of the
+#       pulp::view namespace, and no pulp/view header on the include path
+#       (pulp-test-format-core-ui-free for format.cpp alone, and
+#       pulp-test-format-core-ui-free-all for the whole library). A compile
+#       failure fails the build.
 #   format-core-poison-control       the same poison with the macro 1 must fail
 #       to compile, and must fail on the poison: the control's include path does
 #       have the view headers, so a missing include cannot pass it.
@@ -27,48 +29,27 @@ set(_legacy_view_dir "${CMAKE_SOURCE_DIR}/test/format_legacy_view")
 set(_legacy_view_poison "${_legacy_view_dir}/view_poison.hpp")
 
 # Headers and definitions only: these never link format-core, so the probes
-# see exactly what a consumer's compiler sees in each mode.
+# see exactly what a consumer's compiler sees in each mode. Each probe sets
+# PULP_FORMAT_LEGACY_VIEW itself, so format-core's own value (PUBLIC in a tree
+# built with PULP_UI_FROM_VELLUM_IN_TREE) is left out rather than defined twice.
 function(_pulp_legacy_view_usage target)
     target_include_directories(${target} PRIVATE
         $<TARGET_PROPERTY:pulp-format-core,INTERFACE_INCLUDE_DIRECTORIES>)
     target_compile_definitions(${target} PRIVATE
-        $<TARGET_PROPERTY:pulp-format-core,INTERFACE_COMPILE_DEFINITIONS>)
+        "$<FILTER:$<TARGET_PROPERTY:pulp-format-core,INTERFACE_COMPILE_DEFINITIONS>,EXCLUDE,^PULP_FORMAT_LEGACY_VIEW=>")
     target_compile_features(${target} PRIVATE cxx_std_20)
 endfunction()
 
+# Slot probes: their usage (test/format_legacy_view/slot_probes.cmake) is
+# shared with cmake-vellum-ui-in-tree-real, which builds them in the mode.
+include("${_legacy_view_dir}/slot_probes.cmake")
 add_executable(pulp-test-format-slot-probe-legacy "${_legacy_view_dir}/slot_probe.cpp")
-_pulp_legacy_view_usage(pulp-test-format-slot-probe-legacy)
-target_compile_definitions(pulp-test-format-slot-probe-legacy PRIVATE PULP_FORMAT_LEGACY_VIEW=1)
-
+pulp_legacy_view_slot_probe(pulp-test-format-slot-probe-legacy legacy)
 add_executable(pulp-test-format-slot-probe-ui-free "${_legacy_view_dir}/slot_probe.cpp")
-_pulp_legacy_view_usage(pulp-test-format-slot-probe-ui-free)
-target_compile_definitions(pulp-test-format-slot-probe-ui-free PRIVATE
-    PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
-target_compile_options(pulp-test-format-slot-probe-ui-free PRIVATE
-    -include "${_legacy_view_poison}")
-
-# The control header: processor.hpp without the on_view_opened slot. Configure
-# fails if that line is gone, so the control can never silently become a copy.
-set(_legacy_view_shadow "${CMAKE_CURRENT_BINARY_DIR}/format_legacy_view_shadow")
-file(READ "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/processor.hpp" _processor_hpp)
-string(REGEX MATCH "\n[^\n]*virtual void PULP_FORMAT_LEGACY_VIEW_NAME\\(on_view_opened\\)[^\n]*"
-    _legacy_view_slot "${_processor_hpp}")
-if(NOT _legacy_view_slot)
-    message(FATAL_ERROR "format_legacy_view_tests: the on_view_opened slot was not found in "
-        "processor.hpp; update the shifted-layout control")
-endif()
-string(REPLACE "${_legacy_view_slot}" "" _processor_hpp "${_processor_hpp}")
-file(WRITE "${_legacy_view_shadow}/processor.hpp.in" "${_processor_hpp}")
-configure_file("${_legacy_view_shadow}/processor.hpp.in"
-    "${_legacy_view_shadow}/pulp/format/processor.hpp" COPYONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/processor.hpp")
-
+pulp_legacy_view_slot_probe(pulp-test-format-slot-probe-ui-free ui-free)
 add_executable(pulp-test-format-slot-probe-shifted "${_legacy_view_dir}/slot_probe.cpp")
-target_include_directories(pulp-test-format-slot-probe-shifted BEFORE PRIVATE
-    "${_legacy_view_shadow}")
-_pulp_legacy_view_usage(pulp-test-format-slot-probe-shifted)
-target_compile_definitions(pulp-test-format-slot-probe-shifted PRIVATE PULP_FORMAT_LEGACY_VIEW=0)
+pulp_legacy_view_slot_probe(pulp-test-format-slot-probe-shifted shifted
+    SHADOW_DIR "${CMAKE_CURRENT_BINARY_DIR}/format_legacy_view_shadow")
 
 add_test(NAME format-legacy-view-slot-layout
     COMMAND ${CMAKE_COMMAND}
@@ -95,6 +76,7 @@ add_test(NAME format-core-ui-free-compile
     COMMAND ${CMAKE_COMMAND}
         "-DOBJECTS=$<TARGET_OBJECTS:pulp-test-format-core-ui-free>"
         "-DINPUTS=${CMAKE_SOURCE_DIR}/core/format/src/format.cpp;${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/processor.hpp"
+        "-DPRESENT=$<TARGET_OBJECTS:pulp-test-format-core-ui-free-all>"
         -P "${_legacy_view_dir}/check_objects_built.cmake")
 set_tests_properties(format-core-ui-free-compile PROPERTIES
     LABELS "format"
@@ -102,20 +84,27 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
 
 # A macro-0 consumer linked against this build's pulp-format-core (built with
 # Pulp's view layer) must fail to link on the marker that names the mismatch.
-# Built only by the test, since its link is meant to fail.
-add_executable(pulp-test-format-mode-mismatch-consumer EXCLUDE_FROM_ALL
-    "${_legacy_view_dir}/mode_mismatch_consumer.cpp")
-target_link_libraries(pulp-test-format-mode-mismatch-consumer PRIVATE pulp::format-core)
-target_compile_definitions(pulp-test-format-mode-mismatch-consumer PRIVATE PULP_FORMAT_LEGACY_VIEW=0)
-add_test(NAME format-core-mode-mismatch-link
-    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}"
-        --target pulp-test-format-mode-mismatch-consumer -j 1)
-set_tests_properties(format-core-mode-mismatch-link PROPERTIES
-    LABELS "format"
-    PASS_REGULAR_EXPRESSION "pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0"
-    PULP_SELECT_WITH_TARGETS "pulp-format-core")
+# Built only by the test, since its link is meant to fail. With the UI from
+# Vellum in tree, format-core is itself the macro-0 build, so there is no
+# mismatch to provoke and the test is not registered.
+pulp_test_retired_in_vellum_mode(format-core-mode-mismatch-link _pulp_retired)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-format-mode-mismatch-consumer EXCLUDE_FROM_ALL
+        "${_legacy_view_dir}/mode_mismatch_consumer.cpp")
+    target_link_libraries(pulp-test-format-mode-mismatch-consumer PRIVATE pulp::format-core)
+    target_compile_definitions(pulp-test-format-mode-mismatch-consumer PRIVATE
+        PULP_FORMAT_LEGACY_VIEW=0)
+    add_test(NAME format-core-mode-mismatch-link
+        COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}"
+            --target pulp-test-format-mode-mismatch-consumer -j 1)
+    set_tests_properties(format-core-mode-mismatch-link PROPERTIES
+        LABELS "format"
+        PASS_REGULAR_EXPRESSION "pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0"
+        PULP_SELECT_WITH_TARGETS "pulp-format-core")
+endif()
 
-if(TARGET pulp-view-core)
+pulp_test_retired_in_vellum_mode(format-core-poison-control _pulp_retired)
+if(TARGET pulp-view-core AND NOT _pulp_retired)
     add_library(pulp-test-format-core-poison-control OBJECT EXCLUDE_FROM_ALL
         "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
     _pulp_legacy_view_usage(pulp-test-format-core-poison-control)
@@ -222,11 +211,220 @@ if(APPLE AND NOT PULP_IOS AND PULP_HAS_AUSDK AND TARGET pulp-test-au-v3-view-con
     set_target_properties(pulp-test-au-v3-view-controller-ui-free PROPERTIES
         CXX_STANDARD 23 OBJCXX_STANDARD 23)
 endif()
-if(_ui_free_adapter_pairs AND CMAKE_NM)
-    add_test(NAME format-adapters-ui-free-symbols
-        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DPAIRS=${_ui_free_adapter_pairs}"
-            -P "${_legacy_view_dir}/check_ui_free_symbols.cmake")
-    set_tests_properties(format-adapters-ui-free-symbols PROPERTIES
-        LABELS "format"
-        PULP_SELECT_WITH_TARGETS "pulp-format-core")
+# The standalone app's view-free host (pulp-standalone-contract) with every one
+# of its sources at mode 0: the standalone a Vellum-UI SDK ships, hosting a
+# contract editor and the plug-in's settings editor.
+if(APPLE AND NOT PULP_IOS AND TARGET pulp-standalone-contract
+   AND TARGET pulp-test-standalone-contract-editor)
+    get_target_property(_standalone_contract_sources pulp-standalone-contract SOURCES)
+    set(_standalone_ui_free_sources "")
+    foreach(_source IN LISTS _standalone_contract_sources)
+        if(IS_ABSOLUTE "${_source}" OR _source MATCHES "^\\$<")
+            list(APPEND _standalone_ui_free_sources "${_source}")
+        else()
+            list(APPEND _standalone_ui_free_sources "${CMAKE_SOURCE_DIR}/${_source}")
+        endif()
+    endforeach()
+    _pulp_ui_free_adapter_test(pulp-test-standalone-contract-editor-ui-free
+        TEST test_standalone_contract_editor.mm
+        LEGACY pulp-test-standalone-contract-editor
+        SOURCES ${_standalone_ui_free_sources}
+        LIBRARIES pulp::format-core "-framework AppKit"
+        DEFINITIONS PULP_ENABLE_INSPECTOR=0)
 endif()
+if(_ui_free_adapter_pairs AND CMAKE_NM)
+    pulp_test_retired_in_vellum_mode(format-adapters-ui-free-symbols _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME format-adapters-ui-free-symbols
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DPAIRS=${_ui_free_adapter_pairs}"
+                -P "${_legacy_view_dir}/check_ui_free_symbols.cmake")
+        set_tests_properties(format-adapters-ui-free-symbols PROPERTIES
+            LABELS "format"
+            PULP_SELECT_WITH_TARGETS "pulp-format-core")
+    endif()
+endif()
+
+# Every pulp-format-core source at PULP_FORMAT_LEGACY_VIEW=0, under the view
+# poison and with no pulp/view header reachable: the format-core an SDK with
+# Vellum UI builds. Same sources, private definitions and dependencies as
+# pulp-format-core, minus the view include directories format.cpp used.
+get_target_property(_core_sources pulp-format-core SOURCES)
+get_target_property(_core_source_dir pulp-format-core SOURCE_DIR)
+set(_core_ui_free_sources "")
+foreach(_source IN LISTS _core_sources)
+    if(_source MATCHES "^\\$<")
+        string(REGEX REPLACE ":src/" ":${_core_source_dir}/src/" _source "${_source}")
+    elseif(NOT IS_ABSOLUTE "${_source}")
+        set(_source "${_core_source_dir}/${_source}")
+    endif()
+    list(APPEND _core_ui_free_sources "${_source}")
+endforeach()
+add_library(pulp-test-format-core-ui-free-all OBJECT ${_core_ui_free_sources})
+get_target_property(_core_includes pulp-format-core INCLUDE_DIRECTORIES)
+list(FILTER _core_includes EXCLUDE REGEX "pulp-view-core")
+target_include_directories(pulp-test-format-core-ui-free-all PRIVATE ${_core_includes})
+get_target_property(_core_definitions pulp-format-core COMPILE_DEFINITIONS)
+if(_core_definitions)
+    target_compile_definitions(pulp-test-format-core-ui-free-all PRIVATE ${_core_definitions})
+endif()
+get_target_property(_core_links pulp-format-core LINK_LIBRARIES)
+if(_core_links)
+    target_link_libraries(pulp-test-format-core-ui-free-all PRIVATE ${_core_links})
+endif()
+foreach(_property IN ITEMS CXX_STANDARD OBJCXX_STANDARD)
+    get_target_property(_value pulp-format-core ${_property})
+    if(_value)
+        set_target_properties(pulp-test-format-core-ui-free-all PROPERTIES ${_property} ${_value})
+    endif()
+endforeach()
+target_compile_definitions(pulp-test-format-core-ui-free-all PRIVATE
+    PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
+target_compile_options(pulp-test-format-core-ui-free-all PRIVATE -include "${_legacy_view_poison}")
+
+# Every public pulp-format-core header on its own at PULP_FORMAT_LEGACY_VIEW=0,
+# under the view poison: one generated translation unit per header, so a
+# header-only file no source includes is still compiled. The list is what the
+# SDK installs from core/format/include (PulpInstallRules.cmake installs every
+# *.hpp and *.h there) minus the headers format_header_view_boundary.py
+# declares view-coupled, which belong to pulp-format-view. A new header joins
+# at the next configure. The generated sources live in the build tree, which
+# the header fan-out guard does not count.
+file(GLOB_RECURSE _format_public_headers CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_SOURCE_DIR}/core/format/include"
+    "${CMAKE_SOURCE_DIR}/core/format/include/pulp/*.hpp"
+    "${CMAKE_SOURCE_DIR}/core/format/include/pulp/*.h")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/format_header_view_boundary.py"
+        --repo "${CMAKE_SOURCE_DIR}" --print-view-headers
+    OUTPUT_VARIABLE _format_view_headers
+    RESULT_VARIABLE _format_view_headers_rc)
+if(NOT _format_view_headers_rc EQUAL 0)
+    message(FATAL_ERROR "format_legacy_view_tests: could not read the view-coupled header list")
+endif()
+string(STRIP "${_format_view_headers}" _format_view_headers)
+string(REPLACE "\n" ";" _format_view_headers "${_format_view_headers}")
+set(_header_tu_dir "${CMAKE_CURRENT_BINARY_DIR}/format_core_ui_free_headers")
+set(_header_tus "")
+foreach(_header IN LISTS _format_public_headers)
+    if(_header IN_LIST _format_view_headers)
+        continue()
+    endif()
+    # The AAX headers need the developer-supplied Avid SDK, which is off by
+    # default; they compile here only when it is configured.
+    if(_header MATCHES "^pulp/format/aax_" AND NOT TARGET pulp-aax-sdk-interface)
+        list(APPEND _format_view_headers "${_header}")
+        continue()
+    endif()
+    string(MAKE_C_IDENTIFIER "${_header}" _id)
+    set(_tu "${_header_tu_dir}/${_id}.cpp")
+    file(CONFIGURE OUTPUT "${_tu}" CONTENT "#include <${_header}>\n")
+    list(APPEND _header_tus "${_tu}")
+endforeach()
+list(LENGTH _header_tus _header_tu_count)
+list(LENGTH _format_view_headers _format_view_header_count)
+list(LENGTH _format_public_headers _format_public_header_count)
+math(EXPR _expected "${_format_public_header_count} - ${_format_view_header_count}")
+if(NOT _header_tu_count EQUAL _expected OR _header_tu_count LESS 50)
+    message(FATAL_ERROR "format_legacy_view_tests: ${_header_tu_count} format-core header TUs from "
+        "${_format_public_header_count} headers less ${_format_view_header_count} view-coupled; "
+        "the header list is wrong")
+endif()
+add_library(pulp-test-format-core-ui-free-headers OBJECT ${_header_tus})
+target_include_directories(pulp-test-format-core-ui-free-headers PRIVATE ${_core_includes})
+if(_core_definitions)
+    target_compile_definitions(pulp-test-format-core-ui-free-headers PRIVATE ${_core_definitions})
+endif()
+if(_core_links)
+    target_link_libraries(pulp-test-format-core-ui-free-headers PRIVATE ${_core_links})
+endif()
+# Headers that format-core installs for its sibling targets name those
+# targets' third-party and Pulp dependencies: the CLAP adapter's clap headers,
+# the transport projection's pulp::playback, the AAX SDK.
+foreach(_header_dep IN ITEMS clap pulp::playback pulp-aax-sdk-interface)
+    if(TARGET ${_header_dep})
+        target_link_libraries(pulp-test-format-core-ui-free-headers PRIVATE ${_header_dep})
+    endif()
+endforeach()
+target_compile_features(pulp-test-format-core-ui-free-headers PRIVATE cxx_std_20)
+target_compile_definitions(pulp-test-format-core-ui-free-headers PRIVATE
+    PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
+target_compile_options(pulp-test-format-core-ui-free-headers PRIVATE
+    -include "${_legacy_view_poison}")
+if(APPLE)
+    # Some format headers declare Objective-C classes for the AU adapters.
+    set_source_files_properties(${_header_tus} PROPERTIES COMPILE_OPTIONS "-xobjective-c++")
+endif()
+
+# ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
+# two generations at mode 0 (a swap rebuilds the editor and never calls the
+# retired logic) and one at mode 1 (refused by the build fingerprint). With the
+# UI from Vellum in tree, format-core's interface sets mode 0 and its archive
+# has no mode-1 slots, so the mode-1 fixture cannot be built: the test gets
+# RELOAD_EDITOR_NO_LEGACY_FIXTURE in its place and compiles that case out.
+if(NOT WIN32 AND TARGET pulp-format-core)
+    function(_pulp_reload_editor_fixture target generation legacy_view)
+        add_library(${target} MODULE "${CMAKE_SOURCE_DIR}/test/fixtures/reload_logic_editor.cpp")
+        set_target_properties(${target} PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON)
+        target_link_libraries(${target} PRIVATE pulp::format-core)
+        target_compile_definitions(${target} PRIVATE
+            PULP_RELOAD_FIXTURE_GEN=${generation} PULP_FORMAT_LEGACY_VIEW=${legacy_view})
+        if(NOT legacy_view)
+            # Processor's mode-0 slots are defined by format.cpp built in that mode.
+            target_sources(${target} PRIVATE "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
+        endif()
+    endfunction()
+    _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen1 1 0)
+    _pulp_reload_editor_fixture(pulp-reload-logic-editor-gen2 2 0)
+    set(_reload_editor_fixtures pulp-reload-logic-editor-gen1 pulp-reload-logic-editor-gen2)
+    set(_reload_editor_legacy_definition RELOAD_EDITOR_NO_LEGACY_FIXTURE=1)
+    if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+        _pulp_reload_editor_fixture(pulp-reload-logic-editor-legacy 1 1)
+        list(APPEND _reload_editor_fixtures pulp-reload-logic-editor-legacy)
+        set(_reload_editor_legacy_definition
+            RELOAD_EDITOR_LEGACY_MODE="$<TARGET_FILE:pulp-reload-logic-editor-legacy>")
+    endif()
+
+    add_executable(pulp-test-reloadable-editor-shell
+        "${CMAKE_SOURCE_DIR}/test/test_reloadable_editor_shell.cpp"
+        # Built here at mode 0, like format.cpp, rather than taken from
+        # format-core's archive.
+        "${CMAKE_SOURCE_DIR}/core/format/src/reloadable_editor_shell.cpp"
+        "${CMAKE_SOURCE_DIR}/core/format/src/format.cpp")
+    target_link_libraries(pulp-test-reloadable-editor-shell PRIVATE
+        pulp::format-core Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    find_package(Threads REQUIRED)
+    target_link_libraries(pulp-test-reloadable-editor-shell PRIVATE Threads::Threads)
+    target_compile_definitions(pulp-test-reloadable-editor-shell PRIVATE
+        PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1
+        RELOAD_EDITOR_GEN1="$<TARGET_FILE:pulp-reload-logic-editor-gen1>"
+        RELOAD_EDITOR_GEN2="$<TARGET_FILE:pulp-reload-logic-editor-gen2>"
+        ${_reload_editor_legacy_definition}
+        # In the build tree: macOS dyld refuses an unsigned image from a
+        # world-writable temp directory.
+        RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_options(pulp-test-reloadable-editor-shell PRIVATE -include "${_legacy_view_poison}")
+    add_dependencies(pulp-test-reloadable-editor-shell ${_reload_editor_fixtures})
+    catch_discover_tests(pulp-test-reloadable-editor-shell PROPERTIES LABELS "format;reload")
+
+    # The shell's public header is an interface: the reload stack it is built
+    # on stays in its .cpp, out of every TU that names the shell.
+    include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
+    pulp_add_header_weight_test(format-header-weight-reloadable-editor-shell
+        HEADER pulp/format/reload/reloadable_editor_shell.hpp USAGE pulp-format-core
+        DEFINITIONS PULP_FORMAT_LEGACY_VIEW=0
+        FORBID "reload/(reloadable_shell_core|processor_hotswap_slot|reload_controller|reload_library|reload_transaction)\\.hpp"
+        MAX_LINES 85000 LABELS "format;reload;header-weight")
+endif()
+
+# A target that defines one PULP_FORMAT_LEGACY_VIEW value while linking a
+# format target whose interface sets the other compiles in whichever -D comes
+# last. Every target in this directory is checked once it is fully configured.
+include("${_legacy_view_dir}/legacy_view_define_check.cmake")
+cmake_language(DEFER DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    CALL pulp_legacy_view_check_definitions pulp-format-core "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME format-legacy-view-define-conflicts
+    COMMAND ${CMAKE_COMMAND}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/format-legacy-view-define-check
+        -P "${_legacy_view_dir}/check_define_conflicts.cmake")
+set_tests_properties(format-legacy-view-define-conflicts PROPERTIES
+    LABELS "format;cmake" TIMEOUT 120)

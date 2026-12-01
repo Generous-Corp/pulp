@@ -192,7 +192,9 @@ if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
         COMPILE_DEFINITIONS PULP_VIEW_LITE_HOST=1 PULP_VIEW_OBJC_SUFFIX=_LiteHostTest)
     unset(_pulp_mac_view_dir)
     # The same face-identity table against the full and the lite text stack.
-    if(TARGET pulp-canvas-lite-objects)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        pulp-test-face-identity-full pulp-test-face-identity-lite)
+    if(TARGET pulp-canvas-lite-objects AND NOT _pulp_retired)
         pulp_add_test_suite(pulp-test-face-identity-full
             SOURCES test_face_identity_stacks.cpp
             LIBRARIES pulp::canvas
@@ -211,6 +213,7 @@ pulp_add_test_suite(pulp-test-text-accessibility-windows GROUP pulp-test-group-v
 # Linux AccessKit backend — compile-gated on
 # __linux__ && !__ANDROID__; sentinel on other hosts.
 pulp_add_test_suite(pulp-test-text-accessibility-linux GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_text_accessibility_linux.cpp
     LIBRARIES pulp::view)
 # A/B compare
 pulp_add_test_suite(pulp-test-ab-compare GROUP pulp-test-group-view-host
@@ -287,6 +290,7 @@ pulp_add_test_suite(pulp-test-pending-resize GROUP pulp-test-group-view-host
 # own last XResizeWindow, so a stale echo cannot revert the size. Serial
 # arithmetic only, so it runs on every platform.
 pulp_add_test_suite(pulp-test-x11-resize-echo GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_x11_resize_echo.cpp
     LIBRARIES pulp::view)
 
 # PluginViewHost GPU-surface lifecycle notification: delayed creation (the
@@ -347,23 +351,26 @@ pulp_add_test_suite(pulp-test-tracing-badge GROUP pulp-test-group-view-host
 pulp_add_test_suite(pulp-test-plugin-key-routing GROUP pulp-test-group-view-host
     LIBRARIES pulp::view)
 
-if(APPLE AND NOT PULP_IOS)
-    add_executable(pulp-test-plugin-view-host-design-viewport
-        test_plugin_view_host_design_viewport.mm
-        test_plugin_view_host_key_focus.mm
-        test_plugin_view_host_script_keys.mm
-        test_plugin_view_host_text_input.mm)
-    target_link_libraries(pulp-test-plugin-view-host-design-viewport PRIVATE
-        pulp::view pulp::view-script pulp::canvas Catch2::Catch2WithMain "-framework AppKit")
-    if(PULP_HAS_SKIA)
-        target_link_libraries(pulp-test-plugin-view-host-design-viewport
-            PRIVATE pulp::render skia::skia)
-        target_compile_definitions(pulp-test-plugin-view-host-design-viewport
-            PRIVATE PULP_HAS_SKIA=1)
-        target_include_directories(pulp-test-plugin-view-host-design-viewport
-            PRIVATE ${SKIA_INCLUDE_DIRS})
+pulp_test_retired_in_vellum_mode(pulp-test-plugin-view-host-design-viewport _pulp_retired)
+if(NOT _pulp_retired)
+    if(APPLE AND NOT PULP_IOS)
+        add_executable(pulp-test-plugin-view-host-design-viewport
+            test_plugin_view_host_design_viewport.mm
+            test_plugin_view_host_key_focus.mm
+            test_plugin_view_host_script_keys.mm
+            test_plugin_view_host_text_input.mm)
+        target_link_libraries(pulp-test-plugin-view-host-design-viewport PRIVATE
+            pulp::view pulp::view-script pulp::canvas Catch2::Catch2WithMain "-framework AppKit")
+        if(PULP_HAS_SKIA)
+            target_link_libraries(pulp-test-plugin-view-host-design-viewport
+                PRIVATE pulp::render skia::skia)
+            target_compile_definitions(pulp-test-plugin-view-host-design-viewport
+                PRIVATE PULP_HAS_SKIA=1)
+            target_include_directories(pulp-test-plugin-view-host-design-viewport
+                PRIVATE ${SKIA_INCLUDE_DIRS})
+        endif()
+        catch_discover_tests(pulp-test-plugin-view-host-design-viewport)
     endif()
-    catch_discover_tests(pulp-test-plugin-view-host-design-viewport)
 endif()
 
 # Design-tool viewport resolver probe-layout pattern. Locks in the
@@ -551,12 +558,15 @@ pulp_add_test_suite(pulp-test-plugin-info-metadata GROUP pulp-test-group-view-ho
     LIBRARIES pulp::host)
 # A11y role mapping tables — UIA + AT-SPI
 pulp_add_test_suite(pulp-test-uia-mapping GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_uia_mapping.cpp
     LIBRARIES pulp::view)
 pulp_add_test_suite(pulp-test-atspi-mapping GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_atspi_mapping.cpp
     LIBRARIES pulp::view)
 # Keep the Linux backend fixtures on the platform that owns their headers.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pulp_add_test_suite(pulp-test-linux-pure-helpers
+        SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_linux_pure_helpers.cpp
         LIBRARIES pulp::view pulp::platform)
 endif()
 # The Avahi and libnotify backends against fake libraries. The test includes the
@@ -674,13 +684,15 @@ pulp_add_test_suite(pulp-test-stationary-hover GROUP pulp-test-group-view-host
 # win_plugin_input_router.hpp carries no <windows.h> dependency precisely so its
 # re-entrancy and capture rules run on the required macOS gate.
 pulp_add_test_suite(pulp-test-win-plugin-input-router GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_win_plugin_input_router.cpp
     LIBRARIES pulp::view)
 
 # Windows plug-in editor host: LPARAM coordinate unpacking, physical->logical
 # scaling, WPARAM modifier mapping, and the GPU surface attach/detach contract
-# (test/test_win_pointer_input.cpp). Deliberately NOT gated on WIN32 — the
+# (integrations/legacy-platform-hosts/tests/test_win_pointer_input.cpp). Deliberately NOT gated on WIN32; the
 # logic is HWND-free precisely so it runs on the required macOS gate.
 pulp_add_test_suite(pulp-test-win-pointer-input GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_win_pointer_input.cpp
     LIBRARIES pulp::view)
 
 # Headless characterization of the hosting/DAW input stack — mouse down/up/click
@@ -711,10 +723,11 @@ pulp_add_test_suite(pulp-test-multi-plugin-coexistence GROUP pulp-test-group-vie
 
 # Browser (Emscripten) window host: the CSS-pixel <-> root coordinate mapping,
 # the HiDPI backing-store rule, browser-event translation, and View-tree routing
-# from core/view/include/pulp/view/web/web_event_translate.hpp. Header-only and
+# from pulp/view/web/web_event_translate.hpp. Header-only and
 # Emscripten-free by design, so it runs on every native host; the live canvas
 # host is proven by the web-UI headless-Chrome pixel fixture.
 pulp_add_test_suite(pulp-test-window-host-web GROUP pulp-test-group-view-host
+    SOURCES ${CMAKE_SOURCE_DIR}/integrations/legacy-platform-hosts/tests/test_window_host_web.cpp
     LIBRARIES pulp::view)
 
 # The stage classifier behind tools/editor-open/editor_open_oop_probe.mm (what
@@ -727,7 +740,9 @@ pulp_add_test_suite(pulp-test-editor-open-stages
 # umbrellas carry the host-free audio widgets but never the host-linked graph
 # editor, and the audio widgets never reach pulp::host. The source lint excludes
 # core/view/audio, whose targets own the audio-dependent headers.
-if(TARGET pulp-view-core AND TARGET pulp-view AND TARGET pulp-view-audio AND TARGET pulp-view-platform)
+pulp_test_retired_in_vellum_mode(pulp-view-core-audio-free _pulp_retired)
+if(TARGET pulp-view-core AND TARGET pulp-view AND TARGET pulp-view-audio AND TARGET pulp-view-platform
+        AND NOT _pulp_retired)
     # Each target's LINK_LIBRARIES, read after the whole configure has run so a
     # link added by any later directory is seen. The file sets one variable per
     # target, with the list joined by "|".
@@ -814,7 +829,8 @@ set_tests_properties(pulp-view-core-include-boundary
 # which pulp::view-audio alone publishes. Compile probes with each extracted
 # unit's own include directories and definitions (as the build computes them)
 # and with a pulp::view-audio consumer's, in a separate configure.
-if(TARGET pulp-view-audio AND TARGET pulp-view-core)
+pulp_test_retired_in_vellum_mode(pulp-view-audio-widgets-gate _pulp_retired)
+if(TARGET pulp-view-audio AND TARGET pulp-view-core AND NOT _pulp_retired)
     set(_widgets_gate_targets pulp-view-core)
     foreach(_widgets_gate_target pulp-view-script pulp-design-import)
         if(TARGET ${_widgets_gate_target})
@@ -854,7 +870,8 @@ endif()
 # library links pulp::view-audio PRIVATE, which does not forward the shim's
 # INTERFACE_SOURCES to the executable, so the only registration is the explicit
 # call. The executable fails if anything registered before main().
-if(TARGET pulp-view-audio)
+pulp_test_retired_in_vellum_mode(pulp-test-audio-registration _pulp_retired)
+if(TARGET pulp-view-audio AND NOT _pulp_retired)
     add_library(pulp-test-audio-registration-support STATIC
         support/audio_registration_check.cpp)
     target_link_libraries(pulp-test-audio-registration-support PRIVATE pulp::view-audio)
@@ -888,7 +905,10 @@ set_tests_properties(pulp-view-audio-carve PROPERTIES LABELS "pr;view;gate" TIME
 # header but needs Meter's typeinfo from pulp-view-audio). This reads the
 # archives. view-script and design-import still bind audio widgets directly;
 # those edges are tracked debts, removed by the audio-widget seam (P19).
-if(NOT WIN32 AND TARGET pulp-view-audio AND TARGET pulp-view-script AND TARGET pulp-design-import)
+pulp_tests_retired_in_vellum_mode(_pulp_retired
+    pulp-view-audio-symbol-floor pulp-view-audio-symbol-floor-negative-contract)
+if(NOT WIN32 AND TARGET pulp-view-audio AND TARGET pulp-view-script AND TARGET pulp-design-import
+        AND NOT _pulp_retired)
     add_test(NAME pulp-view-audio-symbol-floor
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/archive_symbol_closure_check.py"
@@ -921,12 +941,16 @@ endif()
 # alone and drives a host through the View back-pointer; the symbol floor reads
 # the archives, because an edge-closed view-core can still hold an object (an
 # Objective-C category on a hosted editor view, say) that needs tooling's code.
-add_executable(pulp-test-view-core-plugin-host-seam test_view_core_plugin_host_seam.cpp)
-target_link_libraries(pulp-test-view-core-plugin-host-seam
-    PRIVATE pulp::view-core Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-view-core-plugin-host-seam
-    PROPERTIES LABELS "pr;view")
-if(NOT WIN32 AND TARGET pulp-view-tooling AND TARGET pulp-canvas)
+pulp_test_retired_in_vellum_mode(pulp-test-view-core-plugin-host-seam _pulp_retired)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-view-core-plugin-host-seam test_view_core_plugin_host_seam.cpp)
+    target_link_libraries(pulp-test-view-core-plugin-host-seam
+        PRIVATE pulp::view-core Catch2::Catch2WithMain)
+    catch_discover_tests(pulp-test-view-core-plugin-host-seam
+        PROPERTIES LABELS "pr;view")
+endif()
+pulp_test_retired_in_vellum_mode(pulp-view-tooling-symbol-floor _pulp_retired)
+if(NOT WIN32 AND TARGET pulp-view-tooling AND TARGET pulp-canvas AND NOT _pulp_retired)
     add_test(NAME pulp-view-tooling-symbol-floor
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/archive_symbol_closure_check.py"
@@ -976,8 +1000,11 @@ if(PULP_HAS_CLAP AND NOT IOS AND NOT ANDROID)
 endif()
 
 if(PULP_HAS_SDL3)
-    add_executable(pulp-test-sdl-native-input test_sdl_native_input.cpp)
-    target_link_libraries(pulp-test-sdl-native-input PRIVATE pulp::view-core SDL3::SDL3-static)
-    add_test(NAME sdl-native-input COMMAND pulp-test-sdl-native-input)
-    set_tests_properties(sdl-native-input PROPERTIES LABELS "view;host;gate" TIMEOUT 30)
+    pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-sdl-native-input sdl-native-input)
+    if(NOT _pulp_retired)
+        add_executable(pulp-test-sdl-native-input test_sdl_native_input.cpp)
+        target_link_libraries(pulp-test-sdl-native-input PRIVATE pulp::view-core SDL3::SDL3-static)
+        add_test(NAME sdl-native-input COMMAND pulp-test-sdl-native-input)
+        set_tests_properties(sdl-native-input PROPERTIES LABELS "view;host;gate" TIMEOUT 30)
+    endif()
 endif()
