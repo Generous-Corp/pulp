@@ -23,6 +23,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -519,4 +520,65 @@ TEST_CASE("a one-shot echo needs the one-shot scope and a recent host write",
                                                          1'000'000));
     }
     CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write)); // scope closed
+}
+
+TEST_CASE("a one-shot scope restores the outer one when nested and when unwound",
+          "[host-parameter-edit][echo][one-shot]") {
+    constexpr ParamID kOther = 2;
+    CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kGain));
+    {
+        const ScopedOneShotParameterEdit outer(kGain);
+        CHECK(ScopedOneShotParameterEdit::active_for(kGain));
+        {
+            const ScopedOneShotParameterEdit inner(kOther);
+            CHECK(ScopedOneShotParameterEdit::active_for(kOther));
+            CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kGain));
+        }
+        CHECK(ScopedOneShotParameterEdit::active_for(kGain));
+        CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kOther));
+        try {
+            const ScopedOneShotParameterEdit thrown(kOther);
+            throw std::runtime_error("listener failed");
+        } catch (const std::runtime_error&) {
+        }
+        CHECK(ScopedOneShotParameterEdit::active_for(kGain));
+    }
+    CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kGain));
+    CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kOther));
+}
+
+// A listener reacting to one one-shot with another (a script linking two
+// parameters) nests the scopes; each parameter is judged on its own.
+TEST_CASE("a one-shot made inside another one-shot's listener is judged on its own",
+          "[host-parameter-edit][echo][one-shot]") {
+    constexpr ParamID kLinked = 2;
+    for (const bool automate_gain : {true, false}) {
+        DYNAMIC_SECTION("host automates " << (automate_gain ? "gain" : "the linked parameter")) {
+            StateStore store;
+            add_unit_param(store, kGain, "Gain");
+            add_unit_param(store, kLinked, "Linked");
+            EditLog log;
+            HostParameterEditBridge bridge(store, log.callbacks());
+            StateStoreParamPort port(store);
+            bool linking = false;
+            auto token = store.add_listener(
+                [&](ParamID id, float value) {
+                    if (id != kGain || linking)
+                        return;
+                    linking = true;
+                    port.set(kLinked, 1.0f - value);
+                    linking = false;
+                },
+                pulp::state::ListenerThread::Audio);
+
+            host_writes_on_audio_thread(store, automate_gain ? kGain : kLinked, 0.25f);
+            port.set(kGain, 0.3f);
+            const ParamID reported = automate_gain ? kLinked : kGain;
+            CHECK(log.stream() == "B V V E");
+            for (const auto& entry : log.entries)
+                CHECK(entry.id == reported);
+            CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kGain));
+            CHECK_FALSE(ScopedOneShotParameterEdit::active_for(kLinked));
+        }
+    }
 }
