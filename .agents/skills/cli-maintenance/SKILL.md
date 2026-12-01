@@ -61,6 +61,10 @@ the Rust crate would ship a check nobody reaches. Verify the split rather than
 assuming it: run the built `./build/pulp doctor` and confirm the C++ check names
 appear in its output.
 
+The WidgetBridge doctor row keeps its own list of the generator's input files
+(`input_rels`). When the generator reads a capability table from a new header,
+mirror the path there too, or the row reports a stale surface as current.
+
 ### `--only` must filter BEFORE the work, not after
 
 `run_doctor_checks(root, standalone, only)` is also how `pulp status` gets its
@@ -102,6 +106,19 @@ Two consequences worth keeping:
   be reported, exercised against the real `lsof` probe — without it, a probe
   that always answered "nobody holds this" would pass every other assertion.
 
+### The WidgetBridge freshness row hashes the generator's own input list
+
+The `WidgetBridge generated API` row in `tools/cli/cli_doctor_helpers.cpp`
+recomputes the generator's input fingerprint without running Python, so its
+`input_rels` list must match `FINGERPRINT_INPUTS` in
+`tools/scripts/generate_widget_bridge_api.py` exactly, in order and by path:
+each relative path is hashed along with the file's bytes. Moving one of those
+inputs (the capability vocabulary moved to `pulp/runtime/reload_capabilities.hpp`)
+means changing the generator, the doctor list and the paths the doctor tests in
+`test/test_cli_project_command.cpp` write, then regenerating the outputs. A
+forwarding header left at the old path still exists, so a missed doctor path
+reports the checked-in outputs as stale rather than missing.
+
 ### `pulp doctor gpu` is a typed diagnostic subcommand
 
 `pulp doctor gpu [--no-render] [--json]` performs bounded render/readback and
@@ -134,6 +151,17 @@ stack into `pulp-mcp` or parse human output. Keep these surfaces synchronized:
   `.claude/commands/doctor.md`
 - the `skia-gpu-build` and Pulp–Vellum routing skills plus
   `tools/scripts/skill_path_map.json`
+
+A pulp-mcp tool must not take the server down. `choc::value` throws when code
+reads a member of a value that is not an object, and the GPU-health parser used
+to call `hasObjectMember` on whatever `choc::json::parse` returned. When `pulp-cpp doctor gpu` printed nothing (exit
+2, its reason on stderr), the throw escaped the tool handler and aborted
+`pulp-mcp`, so every later request failed on a dead pipe. The parser now
+refuses a non-object document, the GPU tools put the CLI's stderr in their
+`malformed-cli-output` error, and `handle_request_raw` in
+`tools/mcp/pulp_mcp.cpp` turns any exception a handler throws into a typed
+`internal-error` result. A new parser that walks `choc` values must check
+`isObject()` on the root before reading members.
 
 This subcommand fits the existing CLI-maintenance, Skia GPU build, and routing
 skills; adding a separate GPU-doctor skill would duplicate their ownership.
@@ -333,6 +361,36 @@ project root's `build/tools/cli`, so those tests stage `PULP_CLI_BINARY`
 there through `CliProjectRoot` (test/mcp_server_test_support.hpp) rather than
 running whatever sits in the checkout's `build/`.
 
+### `pulp-cli` force-loads Pulp's own UI archives
+
+On macOS `pulp-cli` force-loads `pulp-view-core`, `pulp-design-import`,
+`pulp-view-script` and `pulp-canvas` (with `pulp-runtime` and
+`pulp-inspect-protocol`), because Apple ld scans an archive once and the CLI's
+helper objects would otherwise be dropped. The list lives in
+`tools/cli/cmake/PulpCliForceLoad.cmake`. Under `PULP_UI_FROM_VELLUM_IN_TREE`
+the four UI names are Vellum's shared libraries, which a linker resolves whole,
+so only `pulp-runtime` and `pulp-inspect-protocol` are force-loaded; a Pulp UI
+archive that is still defined under the mode is refused rather than linked
+beside Vellum's. `cmake-vellum-ui-in-tree-cli-force-load` holds the three
+behaviours (mode off, mode on, mode on with a UI archive). The CLI itself still
+does not compile in that mode: its design and validate commands include
+`pulp/view` headers, and its `gpu` and `doctor` commands include the native GPU
+probe headers, whose libraries the mode does not define (the CLI links them
+only where they exist). The module lists it as `unbuilt`.
+
+### CLI tests in the in-tree Vellum UI mode
+
+`pulp-cli` builds in `PULP_UI_FROM_VELLUM_IN_TREE`, but without its design
+commands and the native GPU probes: `pulp design` and `pulp validate
+--screenshot` exit 2 as unavailable, and `pulp gpu probe` / `pulp doctor gpu`
+have nothing callable. A CLI test that drives one of those either expects the
+refusal there (the shellout lifecycle suite's design case does, under
+`PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
+`integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
+the target that brings it back (`cli-gpu-probe-contract` waits on
+`pulp-tool-gpu-probe-recipes`). Configure fails when that target builds and the
+entry is still listed, so the test comes back with its target.
+
 ### A shell-out test's data includes what the spawned CLI reads
 
 A test selector reuses a test's result when none of its inputs changed, and
@@ -413,6 +471,26 @@ rebuild. Keep the two sides in step:
   `test_run_changed_surface_tests.py` after touching it, and never change the
   `EXCLUDED_*` filter constants from the projection side: the bounded run's
   base comparison and the authoritative suite both read them.
+
+### Vellum resolution belongs to configure, not to the CLI
+
+`pulp build`, `pulp dev` and `pulp loop` pass no Vellum flags. Whether Vellum is
+needed, which release (`PULP_VELLUM`), and the opt-out (`PULP_UI=none`) are
+decided by `tools/cmake/PulpVellumResolve.cmake`, which reads `-D`, then the
+environment, then the project's `pulp.toml`. The CLIs reach it only through the
+inherited environment, so a CLI change that scrubs the configure environment, or
+adds a default `-DPULP_UI=`, silently changes which Vellum a build gets. Keep
+both CLIs out of it and let a raw `cmake` configure behave the same as
+`pulp build`; `tools/scripts/test_vellum_resolve.py` covers the configure side.
+
+### `pulp ship` artifact guards share one scanner
+
+`tools/cli/sdk_distribution_guard.cpp` walks an artifact once per guard through
+`first_offending_file()`: the dev-shared runtime and the editor-automation test
+seam are two predicates over the same walk, which fails closed (the artifact
+itself is the offender) on an unreadable path, a symlink cycle or a tree deeper
+than 64. Add a new "never distribute" check as another predicate there rather
+than a second walker, and refuse it in `cmd_ship.cpp` beside the existing ones.
 
 ### The dev-shared link mode is chosen per command, in both CLIs
 
@@ -520,6 +598,51 @@ runs the sibling CLI, so these messages reach MCP unchanged. The shell-out test
 is `pulp graph probe refusals name the cause and the fix` in
 `test/test_cli_shellout.cpp`.
 
+### MCP tools that shell to a binary return typed errors
+
+A tool that runs another program must not return an empty or plausible result
+when that program is missing or fails. `tools/mcp/mcp_command.hpp` is the one
+place that decides this: `run_text_tool` checks the binary exists, runs it with
+stderr merged, and turns exit 127 into `binary-missing`, any other non-zero exit
+into `command-failed`, and a run that never started into `command-not-run`.
+Each is `isError:true` with the command's output first in `content` and
+`{ok:false,error:{code,exit_code,binary,...}}` in `structuredContent`. Never
+call `exec()` from a tool handler: it drops the exit status whenever the command
+printed anything, and the old `pulp_screenshot` demo path paired it with
+`2>/dev/null`, so a missing `pulp-screenshot` came back as an image with empty
+data. That path now runs through `ChildProcess` with stdout and stderr kept
+apart, because stdout is the base64 image. `pulp-screenshot` is not built when
+Pulp's UI comes from Vellum, so its `binary-missing` hint names the `bundle`
+form. Coverage: `MCP CLI-backed tools return typed errors for a missing or
+failing CLI` and the two `pulp_screenshot without a bundle` cases in
+`test/test_mcp_server.cpp`.
+
+### MCP screenshot tools where the UI comes from Vellum
+
+`pulp-mcp-core` is compiled with `PULP_MCP_UI_FROM_VELLUM` set from
+`PULP_UI_FROM_VELLUM_IN_TREE`, read through `ui_from_vellum()`
+(`tools/mcp/mcp_tools_internal.hpp`; tests flip it with
+`configure_ui_from_vellum_for_testing`). In that build `pulp_screenshot` with no
+`bundle` renders the built-in demo bundle on `vellum-app-host` instead of
+running `pulp-screenshot`, and refuses `theme`, `width` and `height` rather than
+dropping them. Explicit `script` calls use the selected project's
+`pulp-screenshot` when present; otherwise they return `capability-unavailable`
+with `replacement` and optional `tracking` fields (`capability_unavailable_result`
+in `tools/mcp/mcp_command.hpp`). `pulp_validate screenshot=true` and
+`pulp_kit_verify execute_screenshots=true` delegate capability decisions to the
+selected project's CLI and retain its failures. Registered
+control operations still go through the broker so a separately built target
+can serve them even when this client uses Vellum. If the selected target
+reports `not_built`, the broker denies an absent capability with
+`capability-unavailable`, or a trace alias reports `tracing_unavailable`, the MCP
+result adds Vellum replacement guidance and the relevant tracking issue while
+preserving broker receipt data; unknown `pulp_control_` names retain the normal
+unknown-tool response. Opaque admission, permission and session failures keep
+their original errors: the broker/client boundary does not distinguish missing
+capabilities from consent, authentication and connection failures there, so the
+MCP client cannot safely infer a replacement. When Vellum ships a replacement,
+update that guidance.
+
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
 `handle_graph_diff` in `tools/mcp/mcp_tools.cpp` runs the matched sibling
@@ -570,6 +693,64 @@ need authoring templates are refused (`subgraph_records_unsupported`) rather
 than stripped. A new rewrite mode needs the same check, and its shell-out test
 must diff the CLI's own output, not a file the C++ API wrote: the diff tests
 once passed while no CLI command could produce a diff input.
+
+### UI commands that moved to Vellum forward or name the Vellum spelling
+
+`pulp ui` runs `tools/ui-build/ui_build.py` only when the checkout carries it;
+otherwise `forward_to_vellum()` (`cli_delegate.cpp`) passes the arguments and
+exit status to `vellum ui`. The Vellum CLI is `$PULP_VELLUM_CLI` when set, else
+`vellum` on PATH, else the Vellum an installed SDK carries:
+`<prefix>/share/pulp/vellum-sdk/<pin>/vellum_cli.py`, run by `python3` with
+`VELLUM_SDK_ROOT` set to that directory, the way Vellum's own launcher runs it.
+`<prefix>` comes from the real path of the running `pulp-cpp`, and `<pin>` is
+pulp.lock's version compiled in as `PULP_VELLUM_PINNED_VERSION`
+(`tools/cli/cmake/PulpCliVellumPin.cmake`, which any target compiling
+`cli_delegate.cpp` must call). Only that exact directory counts, never another
+staged version, and only when the directory is its own real path and
+`vellum_cli.py` resolves directly inside it, so a symlink cannot point the CLI
+at a script elsewhere. When nothing resolves the command exits 2 and prints the
+`gh release download` plus `install.sh --version <pin>` lines for the pinned
+Vellum. Never fall back to a silent success.
+
+`pulp import-design` is different: when `find_build_binary()` finds no
+`pulp-import-design`, it exits 2 and prints the `vellum import` spelling
+(`import_design_moved.cpp`) without running anything. Vellum imports into a
+Vellum project with its own grammar, so translating flags would hide that the
+output contract changed. Keep both forwarders free of view, canvas, render and
+design-import headers so the CLI can stop linking those targets.
+
+The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
+sibling importer is not found, and runs it against a stub `vellum` that records
+its argv. It then lays the copy out as an installed SDK with a stub
+`vellum_cli.py` and, with `PATH=/usr/bin:/bin`, checks that the bundle is
+reached, that `$PULP_VELLUM_CLI` and PATH still win, that a symlinked script,
+a symlinked pin directory or another version is refused, and (the negative
+control) that with no bundle the install command is printed with exit 2.
+
+With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
+renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
+names would make it load Vellum's shared libraries for no command). Four
+command paths need what the mode leaves out, and each says so and exits 2
+rather than failing to compile or linking around it:
+- `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
+  `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
+  `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
+  `pulp::tool-gpu-health-probes` is not defined). The renderer recipes' refusal
+  names the Vellum issue that tracks their coverage. The compute and STFT
+  recipes live in `pulp::tool-gpu-compute-recipes`
+  (`tools/cli/gpu_probe/src/compute_recipes.cpp`), which links only the GPU
+  device layer and GPU audio, so they still run in the mode;
+  `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
+  files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
+  catalog either way.
+- `pulp design`, which treats design import as off in the mode.
+- `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
+  failed check.
+
+The macros are only defined when 0, and each source defaults it to 1, so the
+default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
+builds `pulp-cli` in the mode, checks `otool -L` for no Vellum library, and runs
+those commands.
 
 ## Adding a CLI Command — Full Checklist
 
@@ -4460,3 +4641,25 @@ or a Program Change is latched and never applied.
 before building and refuses the install when the lock is missing or malformed.
 A snapshot without `tools/deps/pulp_lock.py` is treated as a failure, not
 skipped.
+
+## The GPU adapter probe's verdict rules have no GPU dependency
+
+`tools/cli/gpu_probe/src/adapter_probe.cpp` judges adapter evidence and sampled
+pixels with plain structs, so its unit test runs in the default build. The
+probe executable that fills the structs from Vellum's GPU runtime lives in
+`integrations/pulp-vellum` and compiles that source directly; it is not part of
+the `pulp doctor gpu` or `pulp gpu probe` recipe registry. `unavailable` (no
+device) and `fail` (device came up wrong) stay distinct exit codes (2 and 1).
+
+## `pulp audio` image PNGs are encoded without the render layer
+
+`tools/cli/audio_png_encoder.cpp` writes the scope, waveform and spectrogram
+PNGs from a raw RGBA buffer over the runtime's `zlib_compress`; `cmd_audio.cpp`
+includes no `pulp/render` header. Keep it that way: a new image verb hands its
+pixels to `encode_png_rgba` and never reaches for a surface. The unit test
+parses the bytes by hand (CRCs, IHDR, inflate, filter bytes), so an encoder
+change that a viewer would forgive still fails there.
+
+## `pulp design record` and `lint-adherence` never read a failure as empty
+
+Both verbs read their input through `read_text_file_checked` (`tools/cli/design_file_io.hpp`), which fails for a non-regular file, an unreadable file or a stream error. The older `read_text_file` returns an empty string on any failure, so using it there makes an unreadable file lint clean, or lets `record` rewrite a ledger it could not read. The ledger must also be one whole JSON object whose assets all carry a non-empty `name` (`ledger_json_is_intact`), because `parse_ledger` drops anything else and the next write would lose it. `--reconcile` aborts when an asset path cannot be inspected rather than treating the error as "missing". Files are written through `write_text_file_atomic`, which creates a uniquely named temp file exclusively, so do not reintroduce a fixed `<file>.tmp` sibling.

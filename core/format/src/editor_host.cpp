@@ -3,6 +3,8 @@
 
 #include <pulp/format/editor_host.hpp>
 
+#include <pulp/format/host_parameter_edit.hpp>
+
 #include <pulp/runtime/log.hpp>
 #include <pulp/state/listener_token.hpp>
 #include <pulp/state/store.hpp>
@@ -85,6 +87,7 @@ struct StateStoreParamPort::Link {
     // params() and info() hand out stay valid for the port's lifetime, store
     // or no store.
     std::vector<state::ParamInfo> infos;
+    std::vector<state::ParamGroup> groups;
 
     // Run `use` on the store, outside the lock. False when disconnected.
     template <typename Use> bool with_store(Use&& use) const {
@@ -116,6 +119,8 @@ StateStoreParamPort::StateStoreParamPort(state::StateStore& store)
     link_->store = &store;
     const auto all = store.all_params();
     link_->infos.assign(all.begin(), all.end());
+    const auto groups = store.all_groups();
+    link_->groups.assign(groups.begin(), groups.end());
 }
 
 StateStoreParamPort::~StateStoreParamPort() {
@@ -124,6 +129,14 @@ StateStoreParamPort::~StateStoreParamPort() {
 
 std::span<const state::ParamInfo> StateStoreParamPort::params() const {
     return link_->infos;
+}
+
+std::span<const state::ParamGroup> ParamPort::groups() const {
+    return {};
+}
+
+std::span<const state::ParamGroup> StateStoreParamPort::groups() const {
+    return link_->groups;
 }
 
 const state::ParamInfo* StateStoreParamPort::info(state::ParamID id) const {
@@ -164,9 +177,31 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
         // A write outside a gesture is a complete edit. Hosts expect every
         // editor value change inside a begin/end bracket (VST3 performEdit is
         // only valid between beginEdit and endEdit), so bracket it here.
-        store.acquire_gesture(id);
+        if (store.gesture_open(id)) {
+            // Another editor's gesture is open; the write is its value.
+            store.acquire_gesture(id);
+            store.set_value(id, plain_value);
+            store.release_gesture(id);
+            return;
+        }
+        // The format's echo guard decides at the bracket's begin whether this
+        // write mirrors a value the host just wrote (a script reacting to
+        // playback or a preset). If so, the bracket is closed unreported and
+        // the write is made bare, as the default editor makes it, so the
+        // guard hides it like any other echo. An earlier gesture's queued end,
+        // flushed by acquire_gesture before this begin, reaches the guard
+        // while nothing is decided and is reported as it always was.
+        bool echo = false;
+        {
+            ScopedOneShotParameterEdit one_shot(id);
+            store.acquire_gesture(id);
+            echo = one_shot.echo();
+            if (echo)
+                store.release_gesture(id);
+        }
         store.set_value(id, plain_value);
-        store.release_gesture(id);
+        if (!echo)
+            store.release_gesture(id);
     });
 }
 

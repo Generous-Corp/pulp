@@ -508,6 +508,39 @@ links the view-free `pulp::standalone-contract`, so the provider's is the only
 Dawn there. Anything that links Pulp's view or render stack into a UI-package
 artifact brings that second Dawn back.
 
+The in-tree Vellum UI mode (`PULP_UI_FROM_VELLUM_IN_TREE`) has the same hazard
+at configure time. Its owner walk (`_pulp_vellum_check_gpu_runtime_owners`)
+refuses a binary that reaches both Pulp's static device layer and a Vellum-backed
+name, so the native GPU tools that render are not defined in the mode: the
+health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,
+with scene3d, the scene layer; the renderer probe recipes and DPR measurement
+(`tools/cli/gpu_probe`) drive the 2D renderer and view widgets. The compute and
+STFT recipes (`pulp::tool-gpu-compute-recipes`) reach only `pulp::gpu-device`
+and `pulp::gpu-audio`, and `pulp-cpp` reaches no Vellum-backed name, so the walk
+passes and the mode runs them. Keep it that way: a Vellum-backed link on
+`pulp-cli` would make the walk refuse it. The probe model's callable flags come
+from the same predicate as the targets (`PulpGpuProbeCapabilities.cmake`), so
+the mode reports only the renderer recipes unavailable, without changing the
+recipe IDs. With the GPU on, the mode also refuses to
+configure while any consumer still links a skipped UI target; the refusal lifts
+once the scan finds none. Targets that stay defined but do not build in the
+mode (`PULP_VELLUM_IN_TREE_UNBUILT_TARGETS`) and everything that depends on one
+are set EXCLUDE_FROM_ALL; a target that starts building must leave that list, or
+`all` never builds it. `gpu-device-link-closure` writes `render.present 0` there
+and still runs every device rule. A target with no link interface
+reads back as `<name>-NOTFOUND`; the walk skips it rather than queueing it, or
+the queue reads false and the walk ends before a later owner.
+
+`PULP_GPU_RUNTIME_PREFIX` (an extracted gpu-runtime archive instead of the
+source build) finds the package from the root `CMakeLists.txt`, after
+`core/platform` and the other subsystems are added. Imported targets are local
+to the directory that creates them, and a subdirectory added earlier does not
+see them, so `pulp-platform`'s link to `VellumGpuRuntime::DeviceApi` failed at
+generate in every mode. `PulpGpuRuntime.cmake` now makes the targets that find
+added global (`pulp_promote_imported_targets_global`). The installed SDK's
+`PulpConfig` does not: a consumer may find Pulp in sibling directories, and a
+global target would collide with the next one's definition.
+
 ## GPU bundles MUST be relocatable (the libwgpu_native.dylib rpath footgun)
 
 ## Start debugging from the installed recipe catalog

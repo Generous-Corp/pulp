@@ -4,10 +4,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/ara.hpp>
 #include <pulp/format/clap_entry.hpp>
 #include <pulp/format/clap_adapter.hpp>
+#if PULP_FORMAT_LEGACY_VIEW
+#include "../core/format/src/clap_legacy_gui_state.hpp"
+#endif
 #include "../examples/pulp-gain/pulp_gain.hpp"
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/runtime/log_sink.hpp>
@@ -1028,6 +1032,9 @@ TEST_CASE("CLAP params extension formats fallbacks and flushes gestures",
     clap_entry.deinit();
 }
 
+// The create_view() GUI extension (PULP_CLAP_GUI) is built on Pulp's view; a
+// format layer built with PULP_FORMAT_LEGACY_VIEW=0 has none.
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("CLAP GUI extension is hidden under automation env",
           "[clap][entry][gui][issue-2515]") {
     ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
@@ -1107,6 +1114,7 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
     plugin->destroy(plugin);
     clap_entry.deinit();
 }
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("CLAP state extension round-trips plugin-owned payload", "[clap][entry][state]") {
     REQUIRE(clap_entry.init("test"));
@@ -1541,6 +1549,37 @@ TEST_CASE("CLAP does not echo host automation that the plug-in mirrors back",
     CHECK(fx.host.flush_requests == flushes_before);
 }
 
+TEST_CASE("CLAP does not echo host automation mirrored through an editor port one-shot",
+          "[clap][params][automation][echo][one-shot]") {
+    EchoFixture fx;
+    auto& store = fx.plugin->store;
+    (void)fx.process_with(std::nullopt);
+    pulp::format::StateStoreParamPort port(store);
+    auto count_events = [](const CapturedOutputEvents& out) {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < out.events.size(); ++i) {
+            const auto type = out.at(i)->type;
+            if (type == CLAP_EVENT_PARAM_VALUE || type == CLAP_EVENT_PARAM_GESTURE_BEGIN ||
+                type == CLAP_EVENT_PARAM_GESTURE_END)
+                ++n;
+        }
+        return n;
+    };
+
+    // Control: with no host write, a one-shot reaches the host bracketed.
+    port.set(1, 2.0f);
+    CHECK(count_events(fx.process_with(std::nullopt)) == 3);
+
+    std::size_t echoed = 0;
+    for (int block = 0; block < 50; ++block) {
+        const double v = 10.0 * std::sin(block * 0.07) + 3.3;
+        echoed += count_events(fx.process_with(v));
+        port.set(1, std::round(store.get_value(1)));
+    }
+    echoed += count_events(fx.process_with(std::nullopt));
+    CHECK(echoed == 0);
+}
+
 TEST_CASE("CLAP still reports plug-in edits next to host automation",
           "[clap][params][automation][echo]") {
     EchoFixture fx;
@@ -1628,6 +1667,9 @@ TEST_CASE("CLAP concurrent mirrors cannot leak through snapshot output",
         CHECK(reported == 9.0);
 }
 
+// The create_view() GUI extension (PULP_CLAP_GUI) is built on Pulp's view; a
+// format layer built with PULP_FORMAT_LEGACY_VIEW=0 has none.
+#if PULP_FORMAT_LEGACY_VIEW
 // ── G1: CLAP resize-contract honoring (WS-1b) ────────────────────────────────
 // gui_can_resize already keys off min>0 (the shipped convention). G1 makes
 // gui_get_resize_hints.preserve_aspect_ratio and gui_adjust_size honor
@@ -1674,8 +1716,8 @@ public:
 void make_clap_plugin_with_size(
     pulp::format::clap_adapter::PulpClapPlugin& data, ViewSize vs) {
     data.processor = std::make_unique<ClapResizeProcessor>(vs);
-    data.bridge = std::make_unique<pulp::format::ViewBridge>(*data.processor,
-                                                             data.store);
+    pulp::format::clap_adapter::legacy_gui(data).bridge =
+        std::make_unique<pulp::format::ViewBridge>(*data.processor, data.store);
     data.plugin.plugin_data = &data;
 }
 
@@ -1844,12 +1886,13 @@ TEST_CASE("CLAP native attachment refusal leaves the editor unopened and retryab
     auto& processor = static_cast<ClapResizeProcessor&>(*data.processor);
     auto options = pulp::format::ViewBridge::Options::hosted_editor();
     options.content_first_open = true;
-    data.bridge = std::make_unique<pulp::format::ViewBridge>(processor, data.store, options);
-    REQUIRE(data.bridge->open());
+    pulp::format::clap_adapter::legacy_gui(data).bridge =
+        std::make_unique<pulp::format::ViewBridge>(processor, data.store, options);
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->open());
     auto editor_host = std::make_unique<FakePluginViewHost>();
     auto& native_host = *editor_host;
     native_host.accept_attach = false;
-    data.editor_host = std::move(editor_host);
+    pulp::format::clap_adapter::legacy_gui(data).editor_host = std::move(editor_host);
 
     clap_window_t parent{};
 #ifdef __APPLE__
@@ -1868,7 +1911,7 @@ TEST_CASE("CLAP native attachment refusal leaves the editor unopened and retryab
     CHECK(processor.opened == 0);
     CHECK(processor.closed == 0);
     CHECK(native_host.first_frames == 0);
-    REQUIRE(data.bridge->is_open());
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->is_open());
 
     native_host.accept_attach = true;
     REQUIRE(gui_set_parent(&data.plugin, &parent));
@@ -1891,15 +1934,17 @@ TEST_CASE("CLAP editor resize negotiates through the host and rolls back refusal
     data.host = &host.host;
     auto editor_host = std::make_unique<FakePluginViewHost>();
     auto* editor_host_ptr = editor_host.get();
-    data.editor_host = std::move(editor_host);
+    pulp::format::clap_adapter::legacy_gui(data).editor_host = std::move(editor_host);
     install_editor_resize_handler(data);
 
     REQUIRE(data.processor->request_editor_resize(640, 480));
     REQUIRE(host.requests == 1);
     REQUIRE(host.requested_width == 640);
     REQUIRE(host.requested_height == 480);
-    REQUIRE(data.bridge->size_hints().preferred_width == 640);
-    REQUIRE(data.bridge->size_hints().preferred_height == 480);
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->size_hints().preferred_width ==
+            640);
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->size_hints().preferred_height ==
+            480);
     REQUIRE_THAT(editor_host_ptr->design_width, WithinAbs(640.0, 0.001));
     REQUIRE_THAT(editor_host_ptr->design_height, WithinAbs(480.0, 0.001));
     REQUIRE_THAT(editor_host_ptr->aspect_ratio, WithinAbs(4.0 / 3.0, 0.001));
@@ -1907,12 +1952,15 @@ TEST_CASE("CLAP editor resize negotiates through the host and rolls back refusal
     host.accept = false;
     REQUIRE_FALSE(data.processor->request_editor_resize(700, 500));
     REQUIRE(host.requests == 2);
-    REQUIRE(data.bridge->size_hints().preferred_width == 640);
-    REQUIRE(data.bridge->size_hints().preferred_height == 480);
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->size_hints().preferred_width ==
+            640);
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->size_hints().preferred_height ==
+            480);
 
     data.host = nullptr;
     REQUIRE_FALSE(data.processor->request_editor_resize(720, 540));
-    REQUIRE(data.bridge->size_hints().preferred_width == 640);
+    REQUIRE(pulp::format::clap_adapter::legacy_gui(data).bridge->size_hints().preferred_width ==
+            640);
 
     gui_destroy(&data.plugin);
     REQUIRE_FALSE(data.processor->request_editor_resize(720, 540));
@@ -1931,7 +1979,7 @@ TEST_CASE("CLAP responsive editor resize never re-pins the design viewport",
     data.host = &host.host;
     auto editor_host = std::make_unique<FakePluginViewHost>();
     auto* editor_host_ptr = editor_host.get();
-    data.editor_host = std::move(editor_host);
+    pulp::format::clap_adapter::legacy_gui(data).editor_host = std::move(editor_host);
     install_editor_resize_handler(data);
 
     REQUIRE(data.processor->request_editor_resize(640, 480));
@@ -1952,7 +2000,7 @@ TEST_CASE("CLAP editor resize handler fails closed after bridge teardown",
     FakeClapGuiHost host;
     data.host = &host.host;
     install_editor_resize_handler(data);
-    data.bridge.reset();
+    pulp::format::clap_adapter::legacy_gui(data).bridge.reset();
 
     REQUIRE_FALSE(data.processor->request_editor_resize(640, 480));
     REQUIRE(host.requests == 0);
@@ -1960,6 +2008,7 @@ TEST_CASE("CLAP editor resize handler fails closed after bridge teardown",
     pulp::format::clap_adapter::PulpClapPlugin empty;
     install_editor_resize_handler(empty);
 }
+#endif // PULP_FORMAT_LEGACY_VIEW
 
 TEST_CASE("CLAP publishes Processor note names to the host",
           "[clap][entry][note-name]") {

@@ -882,6 +882,8 @@ known_flaky_tests = []
 # 10:04Z, about 54 min before its actual re-enqueue).
 flake_requeue = "apply"
 flake_max_requeues = 1
+# shadow records the merge-queue stall recovery the steward would take, with no reads or writes added; it does not act.
+mq_stall_recover = "shadow"
 
 [base_health]
 # Red-main fix-first is on (Shipyard PR 1279; docs/automated-draining.md in
@@ -933,3 +935,20 @@ hot_files = [
     "tools/scripts/text_encoding_baseline.json",
 ]
 require_counted_approval = true
+
+# Derived files `shipyard apply-derived` may commit from a failed run's
+# artifact (read from the base branch's copy of this file, never the PR's).
+# A trailing `/` admits a directory; anything else is one exact file.
+[derived_files]
+paths = ["test/ctest_script_inputs/", ".shipyard/changed-surface-families.toml"]
+drift_tests = ["script-test-inputs-drift", "changed-surface-script-families-drift"]
+carry_trailers = ["Version-Bump", "Skill-Update", "Release"]
+commit_trailers = []
+
+[[derived_files.artifacts]]
+name = "script-inputs-expected"
+root = "test/ctest_script_inputs"
+
+[[derived_files.artifacts]]
+name = "changed-surface-families-expected"
+root = ".shipyard"

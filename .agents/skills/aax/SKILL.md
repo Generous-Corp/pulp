@@ -74,6 +74,25 @@ path to maintain. Its `ViewBridge` is built from
 hand-assembled `Options`, and a structural test enforces that. See the
 `view-bridge` skill.
 
+A processor with an editor factory (`Processor::editor_factory()`, a UI
+package such as a Vellum editor) does not take that path: the GUI forwards to
+`aax::ContractEditorShell` in `aax_editor.hpp`, which is free of AAX types and
+tested without the SDK (`test_aax_editor.cpp` `[aax-contract]`, and the same
+file built against Vellum as `pulp-test-aax-vellum-editor`). It builds the
+editor in `CreateViewContents()`, unattached, because Pro Tools asks
+`GetViewSize` before it makes the window and only a built editor knows its
+size; it attaches in `CreateViewContainer()`. AAX has no host resize callback,
+so a `SetViewSize` the host accepts is applied to the editor at once. During
+publication, stage the proposed sizing answer: Pro Tools may synchronously
+query `GetViewSize` inside `SetViewSize`. A rejection restores the old answer
+without resizing the editor. The host container is read from `TimerWakeup()` to follow host-driven frame changes.
+Contract creation, attachment and sizing are enabled only where that reader
+exists (currently macOS). Windows retains the legacy `create_view()` path;
+a factory-only editor is not created or used for contract sizing there.
+The SDK-free shell's creation gate is tested with the reader disabled and
+with it enabled against the same recording factory. Still to wire with the
+SDK present: `SetControlHighlightInfo` into `parameter_highlight()`.
+
 **The editor is opt-in, and defaulting it off is deliberate — do not "fix" it.**
 `PULP_AAX_PLUGIN` registers no editor, so a plugin gets Pro Tools'
 auto-generated parameter strip; `PULP_AAX_PLUGIN_WITH_GUI` registers the custom
@@ -905,3 +924,19 @@ and is accepted: the category already maps to the generator component, and
 the input is carried as a regular input stem (`AddAudioIn`), with the usual
 mono optional sidechain allowed behind it. `[aax][model]` "accepts an
 instrument with an optional main input" pins both halves.
+
+## Runtime context
+
+Every AAX path that creates a processor (the algorithm instance, the
+editor-side fallback processor, and `build_plugin_definition()`) publishes
+`make_runtime_context(WrapperFormat::aax, Embedding::plugin)` before
+`define_parameters()`. AAX has no host-name channel here, so the host comes
+from process detection.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

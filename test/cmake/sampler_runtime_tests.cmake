@@ -20,6 +20,18 @@ pulp_add_test_group(pulp-test-group-sampler-timebase LIBRARIES pulp::timebase)
 pulp_add_test_group(pulp-test-group-sampler-graph-runtime LIBRARIES pulp::graph)
 pulp_add_test_group(pulp-test-group-sampler-view LIBRARIES pulp::view)
 
+pulp_add_test_suite(pulp-test-triggered-take
+    SOURCES test_triggered_take.cpp harness/rt_allocation_probe.cpp
+    LIBRARIES pulp::audio)
+if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include("${PULP_ROOT_DIR}/test/support/PulpHeaderWeight.cmake")
+    pulp_add_header_weight_test(pulp-triggered-take-header-weight
+        HEADER pulp/audio/triggered_take.hpp
+        USAGE pulp::audio
+        FORBID "choc/|pulp/(view|render|canvas|host)/|CoreAudio/|filesystem"
+        MAX_LINES 50000)
+endif()
+
 # Sampler/looper transport quantization helper. Schedules block-relative
 # offsets for immediate, beat, bar, grid, and host-loop boundaries from
 # ProcessContext.
@@ -626,3 +638,14 @@ pulp_add_test_suite(pulp-test-voice-template
 pulp_add_test_suite(pulp-test-subgraph-voices
     SOURCES test_subgraph_voices.cpp
     LIBRARIES pulp::host pulp::format pulp::graph)
+
+# Consumer compiled with fast math. The guard implementation itself is compiled
+# with the library's strict finite-math options, so this proves the SDK boundary.
+pulp_add_test_suite(pulp-test-output-guard-fast-math
+    SOURCES test_output_guard_fast_math.cpp
+    LIBRARIES pulp::audio)
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    target_compile_options(pulp-test-output-guard-fast-math PRIVATE /fp:fast)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(pulp-test-output-guard-fast-math PRIVATE -ffast-math)
+endif()

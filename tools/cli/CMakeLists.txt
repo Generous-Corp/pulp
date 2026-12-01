@@ -123,6 +123,7 @@ add_executable(pulp-cli
     cmd_validate.cpp
     cmd_sdk.cpp
     cmd_audio.cpp
+    audio_png_encoder.cpp
     cmd_audio_plugin_common.cpp
     cmd_audio_render.cpp
     cmd_audio_render_parse.cpp
@@ -143,6 +144,7 @@ add_executable(pulp-cli
     au_info_plist.cpp
     cmd_import.cpp
     cmd_ui.cpp
+    import_design_moved.cpp
     import_run.cpp
     import_detect.cpp
     import_spi.cpp
@@ -193,7 +195,14 @@ add_executable(pulp-cli
 # feature is unavailable), but do not compile the offline handlers or binding
 # implementation that require the omitted library. Compiling those sources
 # unconditionally leaves unresolved design_tweaks symbols at link time.
-if(PULP_ENABLE_DESIGN_IMPORT)
+#
+# With the UI from Vellum in tree the design authoring library is Vellum's, so
+# the CLI treats design import as off and `pulp design` reports it unavailable.
+set(_pulp_cli_design_import "${PULP_ENABLE_DESIGN_IMPORT}")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(_pulp_cli_design_import OFF)
+endif()
+if(_pulp_cli_design_import)
     target_sources(pulp-cli PRIVATE
         cmd_design_subcommands.cpp
         design_binding.cpp)
@@ -220,39 +229,54 @@ endif()
 target_compile_features(pulp-cli PRIVATE cxx_std_20)
 # pulp::content: `pulp content` admits archives through the content-install
 # budget (pulp/state/content_install_limits.hpp), which pulp-content owns.
-target_link_libraries(pulp-cli PRIVATE
-    pulp::runtime pulp::tool-audio pulp::audio-analysis
-    pulp::ship pulp::view pulp::render pulp::format pulp::host
-    pulp::content pulp::tool-gpu-health-probes)
-
-# Apple ld scans a static archive once.  The CLI intentionally exposes the
-# complete design/import and inspector command surface, so a single archive
-# can contain both the public entry point and its implementation-only helper
-# TUs (for example WindowHost/design/inspector RPC).  Those helper objects can
-# become newly-needed while the archive is being scanned and are then skipped,
-# leaving the otherwise valid CLI with undefined symbols.  Force-load only the
-# CLI's implementation archives; this keeps plugin consumers unchanged while
-# making the installed SDK CLI link deterministic on arm64 macOS.
-if(APPLE)
-    foreach(_pulp_cli_force_archive IN ITEMS
-            pulp-view-core pulp-design-import pulp-view-script pulp-canvas
-            pulp-runtime pulp-inspect-protocol)
-        if(TARGET ${_pulp_cli_force_archive})
-            target_link_options(pulp-cli PRIVATE
-                "-Wl,-force_load,$<TARGET_FILE:${_pulp_cli_force_archive}>")
-        endif()
-    endforeach()
-    unset(_pulp_cli_force_archive)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    # The UI is Vellum's in this mode, and nothing the CLI compiles here
+    # reaches Pulp's view or 2D renderer: `pulp validate --screenshot` and
+    # `pulp design` report themselves unavailable. The CLI links the view-free
+    # pulp::format-core rather than the pulp::format umbrella, whose
+    # pulp::format-view half carries the Vellum editor adapter here; either
+    # that or the Vellum-backed UI names would make pulp-cpp load Vellum's
+    # shared libraries for no command.
+    target_link_libraries(pulp-cli PRIVATE
+        pulp::runtime pulp::tool-audio pulp::audio-analysis
+        pulp::ship pulp::format-core pulp::host pulp::content)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_VIEW_CAPTURE=0)
+else()
+    target_link_libraries(pulp-cli PRIVATE
+        pulp::runtime pulp::tool-audio pulp::audio-analysis
+        pulp::ship pulp::view pulp::render pulp::format pulp::host
+        pulp::content $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-probes>)
 endif()
+# The renderer GPU probes and health oracles render through Pulp's 2D renderer,
+# so a tree without them (the in-tree Vellum mode) keeps the result models and
+# reports those recipes and `pulp doctor gpu` unavailable. The compute and STFT
+# recipes need only the GPU device layer, so the mode still runs them.
+if(NOT TARGET pulp::tool-gpu-probe-recipes)
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-probe-model
+        $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-compute-recipes>)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_NATIVE_GPU_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-compute-recipes)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_COMPUTE_GPU_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-health-probes)
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_PROBES=0)
+endif()
+
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)
+pulp_cli_force_load_archives(pulp-cli)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliGpuProbeLink.cmake)
 pulp_link_cli_gpu_probe_recipes(pulp-cli)
 target_link_libraries(pulp-cli PRIVATE pulp::inspect-protocol)
 if(PULP_ENABLE_PROJECT_PACKAGE)
     target_link_libraries(pulp-cli PRIVATE pulp::tool-timeline)
 endif()
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliVellumPin.cmake)
+pulp_cli_vellum_pin(pulp-cli _pulp_cli_vellum_version)
 target_compile_definitions(pulp-cli PRIVATE
     PULP_ENABLE_PROJECT_PACKAGE=$<BOOL:${PULP_ENABLE_PROJECT_PACKAGE}>
-    PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${PULP_ENABLE_DESIGN_IMPORT}>
+    PULP_ENABLE_DESIGN_IMPORT=$<BOOL:${_pulp_cli_design_import}>
     PULP_CLI_GPU_PROBE_TEST_FAULTS=$<BOOL:${PULP_BUILD_TESTS}>)
 if(TARGET pulp::inspect-client)
     target_link_libraries(pulp-cli PRIVATE pulp::inspect-client)
@@ -451,6 +475,19 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(cli-help PROPERTIES
         PASS_REGULAR_EXPRESSION "pulp .* Pulp audio plugin framework CLI")
 
+    # `pulp ui` forwards to `vellum ui` and `pulp import-design` names the
+    # `vellum import` spelling when the tool is absent. The script runs a copy
+    # of the CLI against a stub `vellum` that records its arguments.
+    if(NOT WIN32)
+        add_test(NAME cli-vellum-forward
+            COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_forward_test.sh"
+                "$<TARGET_FILE:pulp-cli>" "${_pulp_cli_vellum_version}")
+        set_tests_properties(cli-vellum-forward PROPERTIES
+            LABELS "cli"
+            ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
+            PASS_REGULAR_EXPRESSION "PASS: pulp ui forwards to vellum")
+    endif()
+
     add_test(NAME cli-forge-catalog-json
         COMMAND pulp-cli forge catalog export --json
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
@@ -509,7 +546,11 @@ if(PULP_BUILD_TESTS)
         ENVIRONMENT "${_pulp_cli_doctor_ctest_env}"
         PASS_REGULAR_EXPRESSION "Pulp Doctor")
 
-    if(PULP_ENABLE_GPU)
+    # The in-tree Vellum UI mode does not define the native GPU probes these
+    # drive, so it reports them as pending on the probe recipes.
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        cli-gpu-probe-contract cli-gpu-clean-agent-preparer-contract)
+    if(PULP_ENABLE_GPU AND NOT _pulp_retired)
         add_test(NAME cli-gpu-probe-contract
             COMMAND ${CMAKE_COMMAND}
                 -DPULP_CLI=$<TARGET_FILE:pulp-cli>

@@ -1429,6 +1429,64 @@ TEST_CASE("DesignIR asset manifest keeps distinct external assets with identical
     REQUIRE(ir.root.children[1].attributes.at("srcAssetId") == b->asset_id);
 }
 
+TEST_CASE("DesignIR asset collection refuses a path outside the design before reading it",
+          "[view][import][assets][path-escape]") {
+    TempDir tmp("pulp-design-ir-asset-escape");
+    const auto design = tmp.path / "design";
+    fs::create_directories(design);
+    write_text(tmp.path / "outside.png", "\x89PNG\r\n\x1a\nsecret-bytes");
+    write_text(tmp.path / "design-evil" / "art.png", "\x89PNG\r\n\x1a\nevil-bytes");
+
+    DesignIrAssetOptions options;
+    options.base_directory = design;
+    // An existing outside file, a missing one, an absolute path, a file:// URI
+    // and a sibling sharing the design's name prefix all read the same way.
+    for (const std::string src :
+         {std::string("../outside.png"), std::string("../absent.png"),
+          (tmp.path / "outside.png").string(), "file://" + (tmp.path / "outside.png").string(),
+          (tmp.path / "design-evil" / "art.png").string()}) {
+        DesignIR ir;
+        ir.root.type = "image";
+        ir.root.attributes["src"] = src;
+        auto manifest = collect_design_ir_assets(ir, options);
+        INFO(src);
+        REQUIRE(manifest.assets.size() == 1);
+        const auto& asset = manifest.assets[0];
+        CHECK(has_diagnostic(asset, "asset-outside-design"));
+        CHECK_FALSE(has_diagnostic(asset, "asset-unresolved"));
+        CHECK(asset.content_hash.empty());
+        CHECK_FALSE(asset.local_path.has_value());
+    }
+}
+
+TEST_CASE("DesignIR asset collection reads an allowed extra root and nothing beside it",
+          "[view][import][assets][path-escape]") {
+    TempDir tmp("pulp-design-ir-asset-extra-root");
+    const auto design = tmp.path / "design";
+    fs::create_directories(design);
+    write_text(tmp.path / "shared" / "art.png", "\x89PNG\r\n\x1a\nshared-bytes");
+    write_text(tmp.path / "outside.png", "\x89PNG\r\n\x1a\nsecret-bytes");
+    fs::create_symlink(tmp.path / "outside.png", tmp.path / "shared" / "linked.png");
+
+    DesignIrAssetOptions options;
+    options.base_directory = design;
+    options.extra_asset_roots = {tmp.path / "shared"};
+    const auto collect = [&](const std::string& src) {
+        DesignIR ir;
+        ir.root.type = "image";
+        ir.root.attributes["src"] = src;
+        auto manifest = collect_design_ir_assets(ir, options);
+        REQUIRE(manifest.assets.size() == 1);
+        return manifest.assets[0];
+    };
+    const auto shared = collect("../shared/art.png");
+    CHECK_FALSE(has_diagnostic(shared, "asset-outside-design"));
+    CHECK_FALSE(shared.content_hash.empty());
+    CHECK(has_diagnostic(collect("../outside.png"), "asset-outside-design"));
+    // A symlink inside the allowed root that points out of it is still refused.
+    CHECK(has_diagnostic(collect("../shared/linked.png"), "asset-outside-design"));
+}
+
 TEST_CASE("DesignIR asset manifest records unresolved and network-gated diagnostics",
           "[view][import][assets]") {
     TempDir tmp("pulp-design-ir-asset-diagnostics");

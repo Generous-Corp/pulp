@@ -346,6 +346,26 @@ per plug-in, and the factory class is exported. Things to keep straight:
   emoji) as a UTF-16 pair: the helper combines a valid pair into one scalar and
   drops a lone surrogate, so a key's `character` is always a scalar value
   (`[auv2]` "carry an astral character whole" case).
+- Keys reach the container from AppKit only after its key-equivalent pass has
+  already shown them to the editor's own view, so the container's session sets
+  `HostHooks::keys_after_native_pass` and answers
+  `editor_keys_after_native_pass_extension_id`. An editor that consults a
+  global shortcut hook in `offer_key()` must skip it when that id answers, or
+  one press fires the hook twice (measured with a Vellum editor:
+  `pulp-test-au-v2-vellum-view` `[global-hook]`). Model the press with
+  `[window sendEvent:]`, not hand-called `performKeyEquivalent:` +
+  `keyDown:`: the container's `[super keyDown:]` re-enters the window's
+  key-equivalent pass, so the hand-called pair over-counts.
+- A Vellum editor in a plug-in host shares the keyboard with the DAW
+ : with no text field focused its view refuses first responder,
+  a bare key goes up to the host (Logic's Musical Typing, transport), and only
+  a Command chord reaches the root's global hook. `[global-hook]` asserts
+  exactly that; a test that makes the editor view first responder and expects a
+  bare Space at the hook is testing the old behaviour.
+- `pulp-test-au-v2-vellum-view` builds `test_au_v2_contract_view.mm` a second
+  time against Pulp's Vellum bridge (`PULP_TEST_AU_VELLUM`, `[vellum]` cases
+  only), so the AU v2 container is proven with a real Vellum editor without a
+  new test translation unit.
 - `au::contract_view_session(ns_view)` (declared in `au_v2_common.hpp`) reaches
   an open contract view's session, and through it the editor's
   `EditorAutomation`, from an in-process host. A harness that opens contract
@@ -989,8 +1009,11 @@ when the bridge owns that scripted session; custom and AutoUi trees have no such
 destructor and must notify their observers before normal bridge close. The
 native `PluginViewHost` still tears down; keeping a scripted bridge and view
 tree process-live prevents a freed-store access. The
-`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covers this
-owner-disposed ordering, while `test_au_v2_cocoa_ui.mm` covers custom-tree close.
+`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covered this
+owner-disposed ordering until the fixture moved to `UI_ENGINE vellum`: it now
+opens the AU v2 contract view, which never logs that line, so the legacy
+scripted retention path has no host-level test. `test_au_v2_cocoa_ui.mm`
+covers custom-tree close.
 
 ### Plugin-initiated resize is a Logic-only editor transaction
 
@@ -1239,7 +1262,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1758,7 +1782,36 @@ remembered per parameter and a non-host write inside `kWindowNs` is not
 reported unless a gesture is open on it. Do not report from a new listener
 without consulting the guard.
 
+An editor port's one-shot is the exception to "unless a gesture is open".
+`StateStoreParamPort::set` brackets a bare write in its own gesture, so a
+gesture IS open while the value lands. The port marks that bracket with
+`ScopedOneShotParameterEdit`, and `is_echo` ignores it, so a script mirroring
+automation through the port is silent like a direct store write. The gesture
+callbacks must also drop the bracket's begin and end: check
+`is_one_shot_echo(id)` there, or the host gets an empty touch with no value.
+
 `wire_host_parameter_bridge` has an injectable notification sink overload for
 listener regression coverage; the production overload still uses
 `AUEventListenerNotify`. `[echo-wiring]` checks suppression, gestures, untouched
 parameters, and expiration through this actual listener.
+
+## Runtime context
+
+All three AU v2 classes (effect, instrument, MIDI processor) publish
+`make_runtime_context(WrapperFormat::au_v2, Embedding::plugin)` before
+`define_parameters()`. The instrument publishes inside
+`create_au_v2_processor()`, used by its delegating constructor, because the
+`MusicDeviceBase` initializer already calls `descriptor()` for the element
+counts; publishing in the constructor body would be too late. `host_reported_name` is the in-process host's bundle
+identifier from the once-per-process detection (`detected_host_identifier()`),
+and the adapter's host quirks come from `processor_->runtime_context().host`,
+not a fresh `detect_host_info()`. The Cocoa view reads the same context for its
+Logic container-resize decision.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

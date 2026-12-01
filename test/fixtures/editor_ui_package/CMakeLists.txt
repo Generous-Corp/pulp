@@ -179,11 +179,19 @@ add_test(NAME editor-ui-package-none-links-nothing
 set_tests_properties(editor-ui-package-none-links-nothing PROPERTIES
     LABELS "format;editor-host;cmake" TIMEOUT 60)
 
-add_test(NAME editor-ui-package-links-no-view
-    COMMAND ${CMAKE_COMMAND} -DRECORD=${_record}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ui_package_links_no_view.cmake)
-set_tests_properties(editor-ui-package-links-no-view PROPERTIES
-    LABELS "format;editor-host;cmake" TIMEOUT 60)
+# Its positive control is the default-editor plug-in linking Pulp's view. The
+# in-tree Vellum UI mode builds that plug-in on Vellum, with no Pulp view
+# target and no static Dawn, so both controls go blind there and the mode
+# retires the checks they control.
+pulp_tests_retired_in_vellum_mode(_pulp_retired editor-ui-package-links-no-view
+    editor-ui-package-standalone-gpu-check-control)
+if(NOT _pulp_retired)
+    add_test(NAME editor-ui-package-links-no-view
+        COMMAND ${CMAKE_COMMAND} -DRECORD=${_record}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ui_package_links_no_view.cmake)
+    set_tests_properties(editor-ui-package-links-no-view PROPERTIES
+        LABELS "format;editor-host;cmake" TIMEOUT 60)
+endif()
 
 # What the UI package plug-in's standalone binary actually carries: no Dawn and
 # no GPU window host, read from its symbol table rather than from target names.
@@ -196,7 +204,7 @@ if(CMAKE_NM AND NOT WIN32 AND TARGET PulpEditorUiA_Standalone)
             -DBINARY=$<TARGET_FILE:PulpEditorUiA_Standalone> -DEXPECT=absent -P ${_gpu_check})
     set_tests_properties(editor-ui-package-standalone-carries-no-gpu PROPERTIES
         LABELS "format;editor-host;cmake" TIMEOUT 120)
-    if(PULP_HAS_SKIA AND TARGET PulpEditorUiViewControl_Standalone)
+    if(PULP_HAS_SKIA AND TARGET PulpEditorUiViewControl_Standalone AND NOT _pulp_retired)
         add_test(NAME editor-ui-package-standalone-gpu-check-control
             COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
                 -DBINARY=$<TARGET_FILE:PulpEditorUiViewControl_Standalone> -DEXPECT=present

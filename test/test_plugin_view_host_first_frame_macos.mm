@@ -18,6 +18,8 @@
 #include <dlfcn.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <pulp/runtime/trace.hpp>
+#include <pulp/runtime/trace_session.hpp>
 #include <pulp/view/plugin_view_host.hpp>
 #include <pulp/view/view.hpp>
 
@@ -26,6 +28,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <string>
+#include <optional>
+#include <iterator>
+#include <fstream>
+#include <filesystem>
 #include <thread>
 #include <vector>
 
@@ -203,6 +210,69 @@ TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view
     // only asks for one and never presents out of turn.
     CHECK_FALSE(host->present_first_frame());
     CHECK(root.paints == 1);
+}
+
+namespace {
+// The bytes of a trace recorded around @p open, or nullopt when tracing is
+// compiled out (the macros are then no-ops and no session starts).
+template <typename Open>
+std::optional<std::string> trace_bytes_around(const char* file_name, Open&& open) {
+    const auto out = std::filesystem::temp_directory_path() / file_name;
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    const bool started = pulp::runtime::Tracing::start({}, out.string());
+    open();
+    const auto stopped = pulp::runtime::Tracing::stop();
+    if (!pulp::runtime::kTracingEnabled) {
+        REQUIRE_FALSE(started);
+        return std::nullopt;
+    }
+    REQUIRE(started);
+    REQUIRE(stopped.ok);
+    std::ifstream in(stopped.path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
+
+// The end of an editor open for a trace comparing editor stacks: the host's
+// first presented frame, marked once, however it is presented.
+TEST_CASE("GPU plug-in host: the first presented frame marks editor_first_present once",
+          "[plugin-view-host][first-frame][macos][gpu][trace]") {
+    [NSApplication sharedApplication];
+    // A capture reads a frame back for a screenshot and never reaches the
+    // compositor: it is not a present, even as the host's first frame.
+    {
+        CountingRoot root;
+        auto host = PluginViewHost::create(root, options(true, kDeclared));
+        REQUIRE(host);
+        if (host->gpu_surface() == nullptr)
+            SKIP("no Dawn/Metal adapter in this process");
+        const auto captured = trace_bytes_around("pulp-editor-capture-only.pftrace", [&] {
+            CHECK_FALSE(host->capture_back_buffer_png().empty());
+        });
+        if (!captured) {
+            SUCCEED("tracing is compiled out: the mark is a no-op");
+            return;
+        }
+        CHECK(captured->find("plugin_editor_frame") != std::string::npos); // control: it rendered
+        CHECK(captured->find("editor_first_present") == std::string::npos);
+    }
+    // A real present marks it, once: a second real present (a resize before
+    // the display link paints) and a capture after it do not.
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    const auto first = trace_bytes_around("pulp-editor-first-present.pftrace",
+                                          [&] { CHECK(host->present_first_frame()); });
+    REQUIRE(first);
+    CHECK(first->find("editor_first_present") != std::string::npos);
+    const auto later = trace_bytes_around("pulp-editor-later-present.pftrace", [&] {
+        host->set_size(40, 25);
+        CHECK_FALSE(host->capture_back_buffer_png().empty());
+    });
+    REQUIRE(later);
+    CHECK(root.paints == 3); // control: the resize presented and the capture rendered
+    CHECK(later->find("editor_first_present") == std::string::npos);
 }
 
 TEST_CASE("GPU plug-in host: a resize before the display link paints re-presents at the new size",

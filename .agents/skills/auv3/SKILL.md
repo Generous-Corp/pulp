@@ -23,7 +23,7 @@ subclass surface.
 - Touching `core/format/src/au_audio_unit.h` — the Obj-C forward
   declaration used by `au_entry.mm` and the iOS view controller.
 - Editing the iOS extension view controller
-  (`core/format/src/au_view_controller_ios.mm`) — but first read the
+  (`integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm`); but first read the
   `ios` and `view-bridge` skills; that file is **also** mapped to
   them.
 - An AUv3 host reports a behaviour issue — sidechain pull missing,
@@ -45,7 +45,7 @@ not edit `au_v2_adapter.cpp` as part of AU v3 work.**
 | Core adapter (Obj-C++) | `core/format/src/au_adapter.mm` |
 | Forward declaration used by entry / view | `core/format/src/au_audio_unit.h` |
 | Component entry factory | `core/format/src/au_entry.mm` |
-| iOS AUv3 extension view controller | `core/format/src/au_view_controller_ios.mm` (also mapped to `ios` + `view-bridge` skills) |
+| iOS AUv3 extension view controller | `integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm` (also mapped to `ios` + `view-bridge` skills) |
 | Contract-editor view (both controllers) | `core/format/src/au_v3_contract_view.{h,mm}` |
 | iOS AU audio session helper | `core/format/src/ios_audio_session.cpp`, `core/format/include/pulp/format/ios_audio_session.{h,hpp}` |
 | Info.plist template (AU component bundle) | `tools/cmake/PulpInfoPlist.au.in` |
@@ -660,6 +660,28 @@ AudioComponentRegister factory C function) anywhere in the macOS AU v3
 lane.** The macOS path uses `_NSExtensionMain` + `NSExtensionPrincipalClass`
 to find the factory class.
 
+### The macOS controller without Pulp's view (`PULP_AUV3_VIEW_EDITOR=0`)
+
+`au_view_controller_mac.mm` keeps its ViewBridge editor, the deferred GPU host
+and the initial-size sync under `#if PULP_AUV3_VIEW_EDITOR`, which defaults to
+`PULP_FORMAT_LEGACY_VIEW`. With it 0 the controller only opens a contract
+editor for a processor with an `editor_factory()`, logs and shows nothing
+otherwise, and the framework links `pulp-format-core` alone. `PulpAuv3.cmake`
+builds that framework when the UI provider is Vellum (an SDK whose UI is
+Vellum, where `PULP_FORMAT_LEGACY_VIEW` is 0 everywhere) and also for a
+`NO_EDITOR` plug-in, which includes every `UI <package>` and `UI_ENGINE vellum`
+plug-in: it then sets `PULP_AUV3_VIEW_EDITOR=0` on the framework alone and
+skips the view ObjC suffix, as AU v2 builds without `PULP_AU_GUI`. Never set
+`PULP_FORMAT_LEGACY_VIEW` per target: it changes `Processor`'s declaration, and
+format-core and the plug-in's Core objects are built with the global value.
+Linking the view stack beside a Vellum package is not only waste: Pulp's view
+exports `PULP_VIEW_HAS_AUDIO_WIDGETS`, which makes Vellum's `widgets.hpp`
+include a header the Vellum SDK does not ship, so the generated AutoUi editor
+does not compile. Keep new view code inside the guard:
+`pulp-test-au-v3-view-controller-ui-free` builds the controller under a poison
+header with no view target, so a stray view include fails there. The iOS
+controller has no such split yet.
+
 ### rpath: 4 levels up, not 2
 
 The .appex's binary at
@@ -1046,6 +1068,17 @@ factory keeps the ViewBridge editor untouched.
   frame (`setFrameSize:` on macOS, `layoutSubviews` on iOS). Backing scale,
   window visibility and, on macOS, key events reach the editor from the same
   view; a declined key goes up the responder chain.
+  Those keys arrive after AppKit's key-equivalent pass has already shown
+  them to the editor's own view, so the macOS view sets
+  `HostHooks::keys_after_native_pass` and an editor must not offer the press
+  to its global shortcut hook a second time (measured with a Vellum editor:
+  `pulp-test-au-v3-vellum-view` `[global-hook]`, where the contract view
+  holding focus doubled it). The standalone contract window sets it too.
+  A Vellum editor in a plug-in host refuses first responder
+  unless a text field needs it, so a bare key goes to the host and only a
+  Command chord reaches the global hook. A standalone has no DAW: Pulp's
+  Vellum editor asks for `PluginViewHost::Options::Keyboard::owned` there
+  and keeps every key.
 - **Size is published, not negotiated.** AU v3 has no accept or refuse
   callback. The controller sets `preferredContentSize` to the editor's size at
   attach, and the editor's `request_resize` publishes the new size (resizing
@@ -1655,7 +1688,8 @@ owns the session is destroyed.
 ## Host-quirks consumption
 
 This adapter consumes the host-quirks ledger at init: it caches
-`resolved_quirks(detect_host_info().type, version)` once (the runtime
+`resolved_quirks(host.type, host.version)` once, from the host in the
+processor's runtime context (the runtime
 policy — `PULP_HOST_QUIRKS` env / `set_host_quirk_policy()` API / compile
 default — applies via `resolved_quirks()`), then gates DAW accommodations
 on those flags instead of hardcoding them.
@@ -1834,17 +1868,32 @@ Both view controllers consult `Processor::editor_factory()` in
 `rebuildEditorIfReady` and open a `ContractEditorSession` through
 `PulpAUv3ContractView` when it is non-null (see "Contract editors" above), so
 an AUv3 built with `pulp_add_plugin(... UI <package>)` has its package's editor
-(an RmlUi or native-surface editor included). The module still links the view
-stack for the ViewBridge path, and the iOS path is compile-checked only.
+(an RmlUi or native-surface editor included). The macOS framework links no view
+stack (see above), and the iOS path is compile-checked only.
+`UI_ENGINE vellum` accepts AUv3 on macOS and refuses it for iOS. The framework
+embeds the `UI_SCRIPT` (`_pulp_apply_ui_script_definition`), as VST3, CLAP and
+AU v2 do; the stub embeds nothing. `vellum-auv3-engine-editor-scripted` and
+`-auto` sign a copy of the host app ad hoc from the inside out, verify the
+app, appex and framework with `codesign --verify --deep --strict`, then load
+the framework into `pulp-test-auv3-vellum-engine-probe`, which creates the unit
+through `PulpAUMacViewController`'s `AUAudioUnitFactory` method (no pluginkit,
+no component registration), reads the editor's tree through its automation
+surface and captures it with no window. Each probe runs in its own process,
+because every framework exports `PulpAUMacViewController` by that name.
 On macOS, `PULP_EDITOR_RUNTIME_LIBRARIES` from the UI package are copied beside
 `${target}_AUv3Framework` and given an `@loader_path` rpath. The nested dylibs
 are ad-hoc signed before the containing framework is signed. iOS AUv3 keeps its
 flat-extension layout and rejects a UI package that declares runtime libraries
 until a dedicated iOS staging path exists. A package with no runtime libraries
 uses the ordinary AUv3 path unchanged.
-CMake also adds those shared libraries to the `.appex` stub's link line, so the
-stub gets an extra rpath into `<fw>.framework/Versions/A`; without it dyld cannot
-resolve the stub's own `@rpath/libvellum-*.dylib` references. The build leaves
+On macOS the generated editor-package source and the package link go to
+`${target}_AUv3Framework` only, never to the `.appex` stub (`_pulp_attach_ui_package`
+skips it when the framework target exists). The stub only `-force_load`s the
+framework, so the editor instantiation it would hold references the plug-in's
+editor code and fails to link (`undefined forge::...Editor::editor_idle()`), and
+the stub references no `@rpath/libvellum-*.dylib`, so it needs no rpath into the
+framework. `pulp_add_plugin` takes the AUv3 entry from `au_v3_entry.cpp` in the calling directory, or from `PULP_AUV3_ENTRY_SOURCE` when that is set. `vellum-auv3-appex-editor-package` (integrations/pulp-vellum/tests/
+auv3_editor_package) builds the pair and reads both symbol tables. The build leaves
 the dylibs ad-hoc signed, and `pulp ship sign` does not re-sign them with a real
 identity (it runs a single `codesign --force` on the path it is given, with no
 inner-out walk), so a distribution build must sign the nested dylibs, the
@@ -1861,3 +1910,21 @@ preset. The AUv3 adapter does not call it; its presets come from the parameter
 tree and `factoryPresets`. A change to the table's numbering or lifetime rules
 still reaches AUv3 if it starts reading the table, so keep the table's contract
 (entries rebuilt on every declaration, records owned by the table) in mind there.
+
+## Runtime context
+
+`initWithComponentDescription:` publishes
+`make_runtime_context(WrapperFormat::au_v3, Embedding::plugin)` right after the
+factory. For `au_v3` the wrapper identity (`current_auv3_wrapper_identifier()`)
+is read for THIS instance: never route it through the process-wide
+`detect_host_info()` cache, because the wrapper can be unknown when the first
+instance is created. The identifier lands in `host_reported_name`, and the
+adapter's host quirks are resolved from the context's host.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

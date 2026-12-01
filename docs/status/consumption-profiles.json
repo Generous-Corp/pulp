@@ -66,6 +66,7 @@
       "pulp/audio/offline_processor.hpp",
       "pulp/audio/onset_detector.hpp",
       "pulp/audio/output_device_session.hpp",
+      "pulp/audio/output_guard.hpp",
       "pulp/audio/pcm_capabilities.hpp",
       "pulp/audio/planar_audio_ring_buffer.hpp",
       "pulp/audio/published_sample_store.hpp",
@@ -128,6 +129,7 @@
       "pulp/audio/system_audio_codec.hpp",
       "pulp/audio/system_volume.hpp",
       "pulp/audio/transport_source.hpp",
+      "pulp/audio/triggered_take.hpp",
       "pulp/audio/unison_voice_stack.hpp",
       "pulp/audio/voice_modulation_buffer.hpp",
       "pulp/audio/voice_modulation_sources.hpp",
@@ -230,10 +232,16 @@
     "core/dawproject/include": [
       "pulp/dawproject/dawproject_export.hpp"
     ],
+    "core/device/include": [
+      "pulp/device/package.hpp"
+    ],
     "core/dsl/include": [
       "pulp/dsl/dsl_processor.hpp",
       "pulp/dsl/faust_base.hpp",
       "pulp/dsl/faust_processor.hpp"
+    ],
+    "core/editor_bridge/include": [
+      "pulp/view/editor_bridge.hpp"
     ],
     "core/events/include": [
       "pulp/events/child_process_manager.hpp",
@@ -280,11 +288,13 @@
       "pulp/format/bus_role.hpp",
       "pulp/format/clap_adapter.hpp",
       "pulp/format/clap_contract_gui.hpp",
+      "pulp/format/clap_editor_automation.h",
       "pulp/format/clap_editor_automation.hpp",
       "pulp/format/clap_entry.hpp",
       "pulp/format/contract_editor_session.hpp",
       "pulp/format/descriptor_agreement.hpp",
       "pulp/format/descriptor_validation.hpp",
+      "pulp/format/detail/app_update_messages.hpp",
       "pulp/format/detail/appkit_contract_key.hpp",
       "pulp/format/detail/au_resize_trace.hpp",
       "pulp/format/detail/au_v2_editor_resize.hpp",
@@ -316,8 +326,11 @@
       "pulp/format/detail/standalone_musical_typing.hpp",
       "pulp/format/detail/standalone_persistence.hpp",
       "pulp/format/detail/standalone_settings_window.hpp",
+      "pulp/format/detail/standalone_test_hooks.hpp",
       "pulp/format/detail/standalone_updater.hpp",
+      "pulp/format/detail/standalone_updater_menu.hpp",
       "pulp/format/detail/standalone_window_factory.hpp",
+      "pulp/format/detail/utf16_to_utf8.hpp",
       "pulp/format/detail/vst3_bus_layout.hpp",
       "pulp/format/detail/vst3_frame_rate.hpp",
       "pulp/format/detail/vst3_midi_mapping.hpp",
@@ -326,6 +339,9 @@
       "pulp/format/device_quotas.hpp",
       "pulp/format/diagnostic_reporter.hpp",
       "pulp/format/editor_assets.hpp",
+      "pulp/format/editor_automation.hpp",
+      "pulp/format/editor_automation_requests.hpp",
+      "pulp/format/editor_automation_result.hpp",
       "pulp/format/editor_host.hpp",
       "pulp/format/editor_host_kind.hpp",
       "pulp/format/editor_idle_pump.hpp",
@@ -359,6 +375,7 @@
       "pulp/format/host_version.hpp",
       "pulp/format/ios_audio_session.h",
       "pulp/format/ios_audio_session.hpp",
+      "pulp/format/legacy_view.hpp",
       "pulp/format/lv2_adapter.hpp",
       "pulp/format/lv2_entry.hpp",
       "pulp/format/max_block_contract.hpp",
@@ -371,6 +388,7 @@
       "pulp/format/offline_render_host.hpp",
       "pulp/format/offline_sample_bounce.hpp",
       "pulp/format/offline_sample_slot_bounce.hpp",
+      "pulp/format/output_guard_processor.hpp",
       "pulp/format/panic.hpp",
       "pulp/format/panic_target.hpp",
       "pulp/format/param_group_projection.hpp",
@@ -406,17 +424,21 @@
       "pulp/format/reload/reload_swap_units.hpp",
       "pulp/format/reload/reload_transaction.hpp",
       "pulp/format/reload/reload_trust_policy.hpp",
+      "pulp/format/reload/reloadable_editor_shell.hpp",
       "pulp/format/reload/reloadable_shell.hpp",
+      "pulp/format/reload/reloadable_shell_core.hpp",
       "pulp/format/reload/remote_update.hpp",
       "pulp/format/reload/remote_update_fetch.hpp",
       "pulp/format/reload/revocation.hpp",
       "pulp/format/reload/scripted_ui_swap_unit.hpp",
       "pulp/format/reload/swap_pack.hpp",
+      "pulp/format/runtime_context.hpp",
       "pulp/format/settings_panel.hpp",
       "pulp/format/spectral_frame_processor.hpp",
       "pulp/format/standalone.hpp",
       "pulp/format/standalone_config.hpp",
       "pulp/format/standalone_control_host.hpp",
+      "pulp/format/standalone_panel.hpp",
       "pulp/format/standalone_settings.hpp",
       "pulp/format/standalone_settings_model.hpp",
       "pulp/format/state_restore_gate.hpp",
@@ -440,12 +462,14 @@
     "core/gpu_audio/include": [
       "pulp/gpu_audio/detail/gpu_ola.hpp",
       "pulp/gpu_audio/flow_pans.hpp",
+      "pulp/gpu_audio/gpu_audio_availability.hpp",
       "pulp/gpu_audio/gpu_audio_capability.hpp",
       "pulp/gpu_audio/gpu_audio_node.hpp",
       "pulp/gpu_audio/gpu_audio_program.hpp",
       "pulp/gpu_audio/gpu_audio_provider_pool.hpp",
       "pulp/gpu_audio/gpu_audio_status.hpp",
       "pulp/gpu_audio/gpu_audio_transport.hpp",
+      "pulp/gpu_audio/gpu_audio_unavailable_reason.hpp",
       "pulp/gpu_audio/gpu_convolution_reverb.hpp",
       "pulp/gpu_audio/gpu_convolver.hpp",
       "pulp/gpu_audio/gpu_multi_convolver.hpp",
@@ -579,6 +603,7 @@
       "pulp/host/signal_graph_subgraph.hpp",
       "pulp/host/spectral_graph.hpp",
       "pulp/host/subgraph_persistence.hpp",
+      "pulp/host/tempo_param_binding.hpp",
       "pulp/host/timeline_device_resolver.hpp",
       "pulp/host/timeline_graph_binding.hpp",
       "pulp/host/timeline_offline_graph.hpp",
@@ -605,10 +630,13 @@
       "pulp/midi/block_ops.hpp",
       "pulp/midi/buffer.hpp",
       "pulp/midi/chord_memory.hpp",
+      "pulp/midi/clock_chaser.hpp",
       "pulp/midi/controller_utility_kernels.hpp",
       "pulp/midi/detail/arpeggiator_math.hpp",
       "pulp/midi/detail/note_schedule.hpp",
+      "pulp/midi/detail/sysex_bytes.hpp",
       "pulp/midi/device.hpp",
+      "pulp/midi/held_pitch_transpose.hpp",
       "pulp/midi/humanize.hpp",
       "pulp/midi/keyboard_state.hpp",
       "pulp/midi/latch.hpp",
@@ -632,6 +660,7 @@
       "pulp/midi/note_repeat.hpp",
       "pulp/midi/note_utility_kernels.hpp",
       "pulp/midi/panic.hpp",
+      "pulp/midi/parameter_write.hpp",
       "pulp/midi/port_change_watcher.hpp",
       "pulp/midi/raw_midi_parser.hpp",
       "pulp/midi/routing_utility_kernels.hpp",
@@ -643,6 +672,7 @@
       "pulp/midi/synthesiser.hpp",
       "pulp/midi/sysex_accumulator.hpp",
       "pulp/midi/sysex_chunk_assembler.hpp",
+      "pulp/midi/sysex_dump.hpp",
       "pulp/midi/sysex_send_gate.hpp",
       "pulp/midi/tuning.hpp",
       "pulp/midi/ump.hpp",
@@ -820,6 +850,8 @@
       "pulp/runtime/node_abi.hpp",
       "pulp/runtime/primes.hpp",
       "pulp/runtime/range.hpp",
+      "pulp/runtime/reload_autocaps.hpp",
+      "pulp/runtime/reload_capabilities.hpp",
       "pulp/runtime/result.hpp",
       "pulp/runtime/runtime.hpp",
       "pulp/runtime/safe_relative_path.hpp",
@@ -896,6 +928,7 @@
       "pulp/audio/offline_processor.hpp",
       "pulp/audio/onset_detector.hpp",
       "pulp/audio/output_device_session.hpp",
+      "pulp/audio/output_guard.hpp",
       "pulp/audio/pcm_capabilities.hpp",
       "pulp/audio/planar_audio_ring_buffer.hpp",
       "pulp/audio/published_sample_store.hpp",
@@ -958,6 +991,7 @@
       "pulp/audio/system_audio_codec.hpp",
       "pulp/audio/system_volume.hpp",
       "pulp/audio/transport_source.hpp",
+      "pulp/audio/triggered_take.hpp",
       "pulp/audio/unison_voice_stack.hpp",
       "pulp/audio/voice_modulation_buffer.hpp",
       "pulp/audio/voice_modulation_sources.hpp",
@@ -1271,7 +1305,8 @@
       "pulp/simd/simd.hpp"
     ],
     "core/smf/include": [
-      "pulp/smf/interchange.hpp"
+      "pulp/smf/interchange.hpp",
+      "pulp/smf/sysex.hpp"
     ],
     "core/state/include": [
       "pulp/state/binding.hpp",
@@ -1476,7 +1511,8 @@
       "pulp/view/design_update.hpp",
       "pulp/view/designed_control_painter.hpp",
       "pulp/view/drag_drop.hpp",
-      "pulp/view/editor_bridge.hpp",
+      "pulp/view/editor_bridge_attach.hpp",
+      "pulp/view/editor_bridge_scaffold.hpp",
       "pulp/view/file_browser.hpp",
       "pulp/view/file_chooser.hpp",
       "pulp/view/file_drop_zone.hpp",
@@ -1531,14 +1567,7 @@
       "pulp/view/param_subscription.hpp",
       "pulp/view/parameter_binding.hpp",
       "pulp/view/pending_damage.hpp",
-      "pulp/view/platform/atspi_geometry.hpp",
-      "pulp/view/platform/atspi_mapping.hpp",
       "pulp/view/platform/ns_role_mapping.hpp",
-      "pulp/view/platform/uia_mapping.hpp",
-      "pulp/view/platform/win_plugin_drop_target.hpp",
-      "pulp/view/platform/win_plugin_input_router.hpp",
-      "pulp/view/platform/win_pointer_input.hpp",
-      "pulp/view/platform/win_surface_lifecycle.hpp",
       "pulp/view/plugin_frame_renderer.hpp",
       "pulp/view/plugin_key_routing.hpp",
       "pulp/view/plugin_view_host.hpp",
@@ -1615,7 +1644,6 @@
       "pulp/view/w3c_tokens.hpp",
       "pulp/view/waveform_editor.hpp",
       "pulp/view/waveform_editor_primitives.hpp",
-      "pulp/view/web/web_event_translate.hpp",
       "pulp/view/web_view.hpp",
       "pulp/view/widget_bridge.hpp",
       "pulp/view/widget_gallery.hpp",
@@ -1714,7 +1742,22 @@
       "pulp/inspect/test_input.hpp",
       "pulp/inspect/trace_inspector.hpp",
       "pulp/inspect/tweak_store.hpp",
+      "pulp/inspect/ui_spelling.hpp",
       "pulp/inspect/value_channel_telemetry_broker.hpp"
+    ],
+    "integrations/legacy-platform-hosts/linux/include": [
+      "pulp/view/platform/atspi_geometry.hpp",
+      "pulp/view/platform/atspi_mapping.hpp"
+    ],
+    "integrations/legacy-platform-hosts/web/include": [
+      "pulp/view/web/web_event_translate.hpp"
+    ],
+    "integrations/legacy-platform-hosts/win/include": [
+      "pulp/view/platform/uia_mapping.hpp",
+      "pulp/view/platform/win_plugin_drop_target.hpp",
+      "pulp/view/platform/win_plugin_input_router.hpp",
+      "pulp/view/platform/win_pointer_input.hpp",
+      "pulp/view/platform/win_surface_lifecycle.hpp"
     ],
     "integrations/pulp-native/include": [
       "pulp/native/frame_pump.hpp",
@@ -1722,6 +1765,28 @@
       "pulp/native/input.hpp",
       "pulp/native/metal_surface.hpp",
       "pulp/native/surface.hpp"
+    ],
+    "integrations/pulp-vellum-components/include": [
+      "pulp/vellum_components/ab_compare.hpp",
+      "pulp/vellum_components/aliases.hpp",
+      "pulp/vellum_components/arranger_view.hpp",
+      "pulp/vellum_components/catalogue.hpp",
+      "pulp/vellum_components/gpu_health_content.hpp",
+      "pulp/vellum_components/inspector_overlay.hpp",
+      "pulp/vellum_components/inspector_window.hpp",
+      "pulp/vellum_components/lasso.hpp",
+      "pulp/vellum_components/midi_learn_menu.hpp",
+      "pulp/vellum_components/midi_learn_target.hpp",
+      "pulp/vellum_components/model_manager_view.hpp",
+      "pulp/vellum_components/overlay_geometry.hpp",
+      "pulp/vellum_components/overlay_palette.hpp",
+      "pulp/vellum_components/panic_button.hpp",
+      "pulp/vellum_components/panic_target.hpp",
+      "pulp/vellum_components/preferences_panel.hpp",
+      "pulp/vellum_components/preset_browser.hpp",
+      "pulp/vellum_components/preset_program_editor.hpp",
+      "pulp/vellum_components/property_panel.hpp",
+      "pulp/vellum_components/view_inspector.hpp"
     ],
     "tools/audio/analysis/include": [
       "pulp/audio/analysis/audio_artifacts.hpp",
@@ -1767,111 +1832,111 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 90,
+        "installed_target_count": 94,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
-            "closure_node_count": 115
-          },
-          {
-            "exported_as": "Pulp::inspect-graph-runtime",
-            "closure_node_count": 106
-          },
-          {
-            "exported_as": "Pulp::inspect-sample-region-runtime",
-            "closure_node_count": 106
+            "closure_node_count": 117
           },
           {
             "exported_as": "Pulp::inspect-agent-toolkit",
-            "closure_node_count": 103
-          },
-          {
-            "exported_as": "Pulp::view-graph-editor",
-            "closure_node_count": 101
-          },
-          {
-            "exported_as": "Pulp::host",
-            "closure_node_count": 100
+            "closure_node_count": 105
           },
           {
             "exported_as": "Pulp::inspect",
-            "closure_node_count": 99
+            "closure_node_count": 101
           },
           {
             "exported_as": "Pulp::standalone",
-            "closure_node_count": 99
+            "closure_node_count": 101
           },
           {
             "exported_as": "Pulp::standalone-native",
-            "closure_node_count": 99
+            "closure_node_count": 101
           },
           {
             "exported_as": "Pulp::inspect-offline-runtime",
-            "closure_node_count": 98
+            "closure_node_count": 100
           },
           {
             "exported_as": "Pulp::inspect-ui-runtime",
-            "closure_node_count": 97
+            "closure_node_count": 99
           },
           {
             "exported_as": "Pulp::format",
-            "closure_node_count": 95
+            "closure_node_count": 97
           },
           {
             "exported_as": "Pulp::format-view",
+            "closure_node_count": 96
+          },
+          {
+            "exported_as": "Pulp::view-graph-editor",
             "closure_node_count": 94
           },
           {
             "exported_as": "Pulp::inspect-runtime-eval",
-            "closure_node_count": 90
+            "closure_node_count": 92
           },
           {
             "exported_as": "Pulp::view",
-            "closure_node_count": 89
+            "closure_node_count": 91
           },
           {
             "exported_as": "Pulp::view-native",
-            "closure_node_count": 88
+            "closure_node_count": 89
           },
           {
             "exported_as": "Pulp::view-audio",
-            "closure_node_count": 84
-          },
-          {
-            "exported_as": "Pulp::view-platform",
-            "closure_node_count": 75
+            "closure_node_count": 85
           },
           {
             "exported_as": "Pulp::view-tooling",
-            "closure_node_count": 75
+            "closure_node_count": 77
+          },
+          {
+            "exported_as": "Pulp::view-platform",
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::design-import-audio-pack",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::view-script",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::design-import",
-            "closure_node_count": 73
-          },
-          {
-            "exported_as": "Pulp::inspect-telemetry",
-            "closure_node_count": 73
+            "closure_node_count": 74
           },
           {
             "exported_as": "Pulp::view-core",
-            "closure_node_count": 71
+            "closure_node_count": 72
           },
           {
             "exported_as": "Pulp::render",
-            "closure_node_count": 64
+            "closure_node_count": 65
           },
           {
             "exported_as": "Pulp::gpu-audio",
             "closure_node_count": 63
+          },
+          {
+            "exported_as": "Pulp::inspect-graph-runtime",
+            "closure_node_count": 55
+          },
+          {
+            "exported_as": "Pulp::inspect-sample-region-runtime",
+            "closure_node_count": 55
+          },
+          {
+            "exported_as": "Pulp::host",
+            "closure_node_count": 49
+          },
+          {
+            "exported_as": "Pulp::gpu-compute",
+            "closure_node_count": 47
           },
           {
             "exported_as": "Pulp::gpu-device",
@@ -1879,6 +1944,10 @@
           },
           {
             "exported_as": "Pulp::canvas",
+            "closure_node_count": 45
+          },
+          {
+            "exported_as": "Pulp::inspect-installed-host-runtime",
             "closure_node_count": 45
           },
           {
@@ -1928,6 +1997,10 @@
           {
             "exported_as": "Pulp::audio",
             "closure_node_count": 35
+          },
+          {
+            "exported_as": "Pulp::inspect-telemetry",
+            "closure_node_count": 27
           },
           {
             "exported_as": "Pulp::content",
@@ -2000,6 +2073,14 @@
           {
             "exported_as": "Pulp::timeline",
             "closure_node_count": 22
+          },
+          {
+            "exported_as": "Pulp::device",
+            "closure_node_count": 20
+          },
+          {
+            "exported_as": "Pulp::editor-bridge",
+            "closure_node_count": 20
           },
           {
             "exported_as": "Pulp::inspect-authoring",
@@ -2937,7 +3018,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 73,
+            "node_count": 74,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -2946,6 +3027,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -3063,7 +3145,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -3073,6 +3155,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -3210,6 +3293,68 @@
           },
           "direct_dependencies": []
         },
+        "device": {
+          "target": "pulp-device",
+          "exported_as": "Pulp::device",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/device",
+          "closure": {
+            "node_count": 20,
+            "pulp_targets": [
+              "pulp-device",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 15,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/device/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
+          ]
+        },
         "dsl": {
           "target": "pulp-dsl",
           "exported_as": "Pulp::dsl",
@@ -3296,6 +3441,68 @@
           },
           "direct_dependencies": [
             "pulp-format-core"
+          ]
+        },
+        "editor-bridge": {
+          "target": "pulp-editor-bridge",
+          "exported_as": "Pulp::editor-bridge",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/editor_bridge",
+          "closure": {
+            "node_count": 20,
+            "pulp_targets": [
+              "pulp-editor-bridge",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 15,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/editor_bridge/include"
+            ],
+            "generated_include_roots": 1
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
           ]
         },
         "events": {
@@ -3401,7 +3608,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 95,
+            "node_count": 97,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -3410,11 +3617,13 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -3745,7 +3954,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 94,
+            "node_count": 96,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -3754,10 +3963,12 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -4045,6 +4256,101 @@
             "system:objc"
           ]
         },
+        "gpu-compute": {
+          "target": "pulp-gpu-compute",
+          "exported_as": "Pulp::gpu-compute",
+          "type": "INTERFACE_LIBRARY",
+          "source_dir": "core/render",
+          "closure": {
+            "node_count": 47,
+            "pulp_targets": [
+              "pulp-foundation",
+              "pulp-gpu-compute",
+              "pulp-gpu-device",
+              "pulp-gpu-device-api",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "VellumGpuRuntime::Dawn",
+              "everest",
+              "gpu-runtime-bootstrap",
+              "gpu-runtime-device",
+              "gpu-runtime-device-api",
+              "gpu-runtime-skia-log-bridge",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing",
+              "skia::skia"
+            ]
+          },
+          "external_dependencies": {
+            "count": 40,
+            "third_party_targets": [
+              "VellumGpuRuntime::Dawn",
+              "everest",
+              "gpu-runtime-bootstrap",
+              "gpu-runtime-device",
+              "gpu-runtime-device-api",
+              "gpu-runtime-skia-log-bridge",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing",
+              "skia::skia"
+            ],
+            "prebuilt_archives": [
+              "libdawn_combined.a",
+              "libjsonreader.a",
+              "libskia.a",
+              "libskottie.a",
+              "libskparagraph.a",
+              "libskresources.a",
+              "libsksg.a",
+              "libskshaper.a",
+              "libskunicode_core.a",
+              "libskunicode_icu.a",
+              "libsvg.a"
+            ],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "CoreGraphics",
+              "CoreText",
+              "Foundation",
+              "IOKit",
+              "IOSurface",
+              "Metal",
+              "MetalKit",
+              "QuartzCore",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm",
+              "objc"
+            ]
+          },
+          "public_headers": {
+            "roots": [],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-gpu-device",
+            "pulp-runtime",
+            "skia::skia"
+          ]
+        },
         "gpu-device": {
           "target": "pulp-gpu-device",
           "exported_as": "Pulp::gpu-device",
@@ -4250,22 +4556,13 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/host",
           "closure": {
-            "node_count": 100,
+            "node_count": 49,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-graph",
               "pulp-host",
               "pulp-midi",
@@ -4273,31 +4570,19 @@
               "pulp-native-components",
               "pulp-platform",
               "pulp-playback",
-              "pulp-render",
               "pulp-runtime",
               "pulp-sample-bank-manifest",
               "pulp-signal",
               "pulp-simd",
               "pulp-state",
               "pulp-timebase",
-              "pulp-timeline",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-timeline"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "ausdk",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -4306,26 +4591,16 @@
               "p256m",
               "pulp-cpp-httplib",
               "pulp-tracing",
-              "skia::skia",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ]
           },
           "external_dependencies": {
-            "count": 67,
+            "count": 30,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "ausdk",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -4334,24 +4609,9 @@
               "p256m",
               "pulp-cpp-httplib",
               "pulp-tracing",
-              "skia::skia",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
               "AVFoundation",
@@ -4359,36 +4619,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -4409,7 +4653,7 @@
             "framework:CoreFoundation",
             "lv2-headers",
             "pulp-audio",
-            "pulp-format",
+            "pulp-format-core",
             "pulp-graph",
             "pulp-midi",
             "pulp-native-components",
@@ -4454,7 +4698,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 99,
+            "node_count": 101,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -4464,8 +4708,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -4604,6 +4850,7 @@
           },
           "direct_dependencies": [
             "pulp-audio",
+            "pulp-dataplane",
             "pulp-events",
             "pulp-inspect-authoring",
             "pulp-inspect-runtime",
@@ -4619,7 +4866,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 103,
+            "node_count": 105,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -4628,11 +4875,13 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -4992,22 +5241,13 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 106,
+            "node_count": 55,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-graph",
               "pulp-host",
               "pulp-midi",
@@ -5015,7 +5255,6 @@
               "pulp-native-components",
               "pulp-platform",
               "pulp-playback",
-              "pulp-render",
               "pulp-runtime",
               "pulp-sample-bank-manifest",
               "pulp-signal",
@@ -5024,24 +5263,13 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "ausdk",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -5054,26 +5282,16 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-tracing",
-              "skia::skia",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ]
           },
           "external_dependencies": {
-            "count": 71,
+            "count": 34,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "ausdk",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -5086,24 +5304,9 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-tracing",
-              "skia::skia",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
               "AVFoundation",
@@ -5111,36 +5314,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -5154,13 +5341,106 @@
             "pulp-inspect-runtime"
           ]
         },
+        "inspect-installed-host-runtime": {
+          "target": "pulp-inspect-installed-host-runtime",
+          "exported_as": "Pulp::inspect-installed-host-runtime",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "inspect",
+          "closure": {
+            "node_count": 45,
+            "pulp_targets": [
+              "pulp-audio",
+              "pulp-dataplane",
+              "pulp-events",
+              "pulp-foundation",
+              "pulp-midi",
+              "pulp-music",
+              "pulp-platform",
+              "pulp-playback",
+              "pulp-runtime",
+              "pulp-sample-bank-manifest",
+              "pulp-signal",
+              "pulp-simd",
+              "pulp-state",
+              "pulp-timebase",
+              "pulp-timeline",
+              "pulp-timeline-editor",
+              "pulp-tool-gpu-health-model"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 28,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "AppKit",
+              "AudioToolbox",
+              "Cocoa",
+              "CoreAudio",
+              "CoreBluetooth",
+              "CoreFoundation",
+              "CoreMIDI",
+              "CoreServices",
+              "Foundation",
+              "Security",
+              "UniformTypeIdentifiers",
+              "UserNotifications"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "inspect/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-inspect-runtime",
+            "pulp-inspect-telemetry"
+          ]
+        },
         "inspect-offline-runtime": {
           "target": "pulp-inspect-offline-runtime",
           "exported_as": "Pulp::inspect-offline-runtime",
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 98,
+            "node_count": 100,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -5169,11 +5449,13 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -5481,7 +5763,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 90,
+            "node_count": 92,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -5491,8 +5773,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -5625,22 +5909,13 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 106,
+            "node_count": 55,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-graph",
               "pulp-host",
               "pulp-midi",
@@ -5648,7 +5923,6 @@
               "pulp-native-components",
               "pulp-platform",
               "pulp-playback",
-              "pulp-render",
               "pulp-runtime",
               "pulp-sample-bank-manifest",
               "pulp-signal",
@@ -5657,24 +5931,13 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "ausdk",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -5687,26 +5950,16 @@
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
               "pulp-tracing",
-              "skia::skia",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ]
           },
           "external_dependencies": {
-            "count": 71,
+            "count": 34,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "ausdk",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -5719,24 +5972,9 @@
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
               "pulp-tracing",
-              "skia::skia",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
               "AVFoundation",
@@ -5744,36 +5982,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -5793,7 +6015,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 115,
+            "node_count": 117,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -5803,11 +6025,13 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -5980,33 +6204,19 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 73,
+            "node_count": 27,
             "pulp_targets": [
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-platform",
-              "pulp-render",
               "pulp-runtime",
               "pulp-simd",
-              "pulp-state",
-              "pulp-view-core"
+              "pulp-state"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "mbedcrypto",
               "mbedtls",
@@ -6015,23 +6225,14 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "skia::skia",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 59,
+            "count": 20,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "mbedcrypto",
               "mbedtls",
@@ -6040,55 +6241,22 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "skia::skia",
-              "yogacore"
+              "pulp-tracing"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
-              "AVFoundation",
               "Accelerate",
-              "AudioToolbox",
-              "Carbon",
               "Cocoa",
-              "CoreAudio",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -6098,8 +6266,8 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": [
-            "pulp-inspect-protocol",
-            "pulp-view-core"
+            "pulp-dataplane",
+            "pulp-inspect-protocol"
           ]
         },
         "inspect-ui-runtime": {
@@ -6108,7 +6276,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 97,
+            "node_count": 99,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -6118,8 +6286,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -6937,11 +7107,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/render",
           "closure": {
-            "node_count": 64,
+            "node_count": 65,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -7049,6 +7220,7 @@
             "framework:Metal",
             "framework:QuartzCore",
             "pulp-canvas",
+            "pulp-gpu-compute",
             "pulp-gpu-device",
             "pulp-gpu-device-api",
             "pulp-runtime",
@@ -7695,7 +7867,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -7709,7 +7883,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 99,
+            "node_count": 101,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -7719,11 +7893,13 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -7945,15 +8121,13 @@
           },
           "public_headers": {
             "roots": [
-              "core/canvas/include",
-              "core/format/include",
-              "core/view/audio/include",
-              "core/view/include"
+              "core/format/include"
             ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
             "framework:AppKit",
+            "framework:Security",
             "pulp-format-core"
           ]
         },
@@ -7963,7 +8137,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 99,
+            "node_count": 101,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -7973,11 +8147,13 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -8448,7 +8624,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 89,
+            "node_count": 91,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -8458,8 +8634,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -8577,7 +8755,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -8595,7 +8776,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 84,
+            "node_count": 85,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -8606,6 +8787,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -8737,7 +8919,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 71,
+            "node_count": 72,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -8745,6 +8927,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -8846,7 +9029,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -8876,20 +9062,17 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view/audio",
           "closure": {
-            "node_count": 101,
+            "node_count": 94,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
               "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -8907,11 +9090,8 @@
               "pulp-state",
               "pulp-timebase",
               "pulp-timeline",
-              "pulp-view-audio",
               "pulp-view-core",
-              "pulp-view-graph-editor",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-graph-editor"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -8935,12 +9115,11 @@
               "pulp-tracing",
               "skia::skia",
               "vst3-sdk",
-              "yaml-cpp",
               "yogacore"
             ]
           },
           "external_dependencies": {
-            "count": 67,
+            "count": 66,
             "third_party_targets": [
               "SDL3-static",
               "SDL3_Headers",
@@ -8963,7 +9142,6 @@
               "pulp-tracing",
               "skia::skia",
               "vst3-sdk",
-              "yaml-cpp",
               "yogacore"
             ],
             "prebuilt_archives": [
@@ -9035,7 +9213,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 88,
+            "node_count": 89,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -9047,6 +9225,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -9163,7 +9342,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -9179,7 +9361,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -9188,6 +9370,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -9293,7 +9476,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -9308,7 +9494,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -9317,6 +9503,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -9421,7 +9608,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -9439,15 +9629,17 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 77,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -9553,7 +9745,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -9562,6 +9757,7 @@
             "framework:CoreVideo",
             "framework:Metal",
             "framework:QuartzCore",
+            "pulp-editor-bridge",
             "pulp-render",
             "pulp-view-core",
             "pulp-view-script"
@@ -10210,59 +10406,47 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 85,
+        "installed_target_count": 88,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
-            "closure_node_count": 85
-          },
-          {
-            "exported_as": "Pulp::inspect-graph-runtime",
-            "closure_node_count": 83
-          },
-          {
-            "exported_as": "Pulp::inspect-sample-region-runtime",
-            "closure_node_count": 83
+            "closure_node_count": 86
           },
           {
             "exported_as": "Pulp::inspect-agent-toolkit",
-            "closure_node_count": 80
-          },
-          {
-            "exported_as": "Pulp::view-graph-editor",
-            "closure_node_count": 78
-          },
-          {
-            "exported_as": "Pulp::host",
-            "closure_node_count": 77
+            "closure_node_count": 81
           },
           {
             "exported_as": "Pulp::standalone",
-            "closure_node_count": 76
+            "closure_node_count": 77
           },
           {
             "exported_as": "Pulp::standalone-native",
-            "closure_node_count": 76
+            "closure_node_count": 77
           },
           {
             "exported_as": "Pulp::inspect-offline-runtime",
-            "closure_node_count": 75
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::inspect-ui-runtime",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::format",
-            "closure_node_count": 72
+            "closure_node_count": 73
           },
           {
             "exported_as": "Pulp::format-view",
-            "closure_node_count": 71
+            "closure_node_count": 72
+          },
+          {
+            "exported_as": "Pulp::view-graph-editor",
+            "closure_node_count": 70
           },
           {
             "exported_as": "Pulp::view",
-            "closure_node_count": 66
+            "closure_node_count": 67
           },
           {
             "exported_as": "Pulp::view-native",
@@ -10273,11 +10457,19 @@
             "closure_node_count": 61
           },
           {
-            "exported_as": "Pulp::view-platform",
-            "closure_node_count": 52
+            "exported_as": "Pulp::inspect-graph-runtime",
+            "closure_node_count": 54
+          },
+          {
+            "exported_as": "Pulp::inspect-sample-region-runtime",
+            "closure_node_count": 54
           },
           {
             "exported_as": "Pulp::view-tooling",
+            "closure_node_count": 53
+          },
+          {
+            "exported_as": "Pulp::view-platform",
             "closure_node_count": 52
           },
           {
@@ -10293,12 +10485,16 @@
             "closure_node_count": 50
           },
           {
-            "exported_as": "Pulp::inspect-telemetry",
-            "closure_node_count": 50
+            "exported_as": "Pulp::host",
+            "closure_node_count": 48
           },
           {
             "exported_as": "Pulp::view-core",
             "closure_node_count": 48
+          },
+          {
+            "exported_as": "Pulp::inspect-installed-host-runtime",
+            "closure_node_count": 44
           },
           {
             "exported_as": "Pulp::sequence",
@@ -10354,6 +10550,10 @@
           },
           {
             "exported_as": "Pulp::canvas",
+            "closure_node_count": 26
+          },
+          {
+            "exported_as": "Pulp::inspect-telemetry",
             "closure_node_count": 26
           },
           {
@@ -10427,6 +10627,14 @@
           {
             "exported_as": "Pulp::timeline",
             "closure_node_count": 21
+          },
+          {
+            "exported_as": "Pulp::device",
+            "closure_node_count": 19
+          },
+          {
+            "exported_as": "Pulp::editor-bridge",
+            "closure_node_count": 19
           },
           {
             "exported_as": "Pulp::inspect-authoring",
@@ -11534,6 +11742,66 @@
           },
           "direct_dependencies": []
         },
+        "device": {
+          "target": "pulp-device",
+          "exported_as": "Pulp::device",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/device",
+          "closure": {
+            "node_count": 19,
+            "pulp_targets": [
+              "pulp-device",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 14,
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/device/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
+          ]
+        },
         "dsl": {
           "target": "pulp-dsl",
           "exported_as": "Pulp::dsl",
@@ -11618,6 +11886,66 @@
           },
           "direct_dependencies": [
             "pulp-format-core"
+          ]
+        },
+        "editor-bridge": {
+          "target": "pulp-editor-bridge",
+          "exported_as": "Pulp::editor-bridge",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/editor_bridge",
+          "closure": {
+            "node_count": 19,
+            "pulp_targets": [
+              "pulp-editor-bridge",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 14,
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/editor_bridge/include"
+            ],
+            "generated_include_roots": 1
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
           ]
         },
         "events": {
@@ -11721,7 +12049,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 72,
+            "node_count": 73,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -11730,6 +12058,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -12031,7 +12360,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 71,
+            "node_count": 72,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -12040,6 +12369,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format-core",
               "pulp-format-view",
@@ -12333,19 +12663,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/host",
           "closure": {
-            "node_count": 77,
+            "node_count": 48,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -12360,16 +12683,9 @@
               "pulp-simd",
               "pulp-state",
               "pulp-timebase",
-              "pulp-timeline",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-timeline"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "ausdk",
               "clap",
               "everest",
@@ -12381,17 +12697,12 @@
               "p256m",
               "pulp-cpp-httplib",
               "pulp-tracing",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ]
           },
           "external_dependencies": {
-            "count": 47,
+            "count": 29,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "ausdk",
               "clap",
               "everest",
@@ -12403,9 +12714,7 @@
               "p256m",
               "pulp-cpp-httplib",
               "pulp-tracing",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
@@ -12415,33 +12724,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -12462,7 +12758,7 @@
             "framework:CoreFoundation",
             "lv2-headers",
             "pulp-audio",
-            "pulp-format",
+            "pulp-format-core",
             "pulp-graph",
             "pulp-midi",
             "pulp-native-components",
@@ -12507,7 +12803,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 80,
+            "node_count": 81,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -12516,6 +12812,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -12844,19 +13141,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 83,
+            "node_count": 54,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -12873,16 +13163,9 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "ausdk",
               "clap",
               "everest",
@@ -12898,17 +13181,12 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-tracing",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ]
           },
           "external_dependencies": {
-            "count": 51,
+            "count": 33,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "ausdk",
               "clap",
               "everest",
@@ -12924,9 +13202,7 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-tracing",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
@@ -12936,33 +13212,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -12976,13 +13239,104 @@
             "pulp-inspect-runtime"
           ]
         },
+        "inspect-installed-host-runtime": {
+          "target": "pulp-inspect-installed-host-runtime",
+          "exported_as": "Pulp::inspect-installed-host-runtime",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "inspect",
+          "closure": {
+            "node_count": 44,
+            "pulp_targets": [
+              "pulp-audio",
+              "pulp-dataplane",
+              "pulp-events",
+              "pulp-foundation",
+              "pulp-midi",
+              "pulp-music",
+              "pulp-platform",
+              "pulp-playback",
+              "pulp-runtime",
+              "pulp-sample-bank-manifest",
+              "pulp-signal",
+              "pulp-simd",
+              "pulp-state",
+              "pulp-timebase",
+              "pulp-timeline",
+              "pulp-timeline-editor",
+              "pulp-tool-gpu-health-model"
+            ],
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 27,
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "AppKit",
+              "AudioToolbox",
+              "Cocoa",
+              "CoreAudio",
+              "CoreBluetooth",
+              "CoreFoundation",
+              "CoreMIDI",
+              "CoreServices",
+              "Foundation",
+              "Security",
+              "UniformTypeIdentifiers",
+              "UserNotifications"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "inspect/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-inspect-runtime",
+            "pulp-inspect-telemetry"
+          ]
+        },
         "inspect-offline-runtime": {
           "target": "pulp-inspect-offline-runtime",
           "exported_as": "Pulp::inspect-offline-runtime",
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -12991,6 +13345,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -13269,19 +13624,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 83,
+            "node_count": 54,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -13298,16 +13646,9 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "ausdk",
               "clap",
               "everest",
@@ -13323,17 +13664,12 @@
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
               "pulp-tracing",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ]
           },
           "external_dependencies": {
-            "count": 51,
+            "count": 33,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "ausdk",
               "clap",
               "everest",
@@ -13349,9 +13685,7 @@
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
               "pulp-tracing",
-              "vst3-sdk",
-              "yaml-cpp",
-              "yogacore"
+              "vst3-sdk"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
@@ -13361,33 +13695,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -13407,7 +13728,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 85,
+            "node_count": 86,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -13416,6 +13737,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -13551,24 +13873,17 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 50,
+            "node_count": 26,
             "pulp_targets": [
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
               "pulp-platform",
               "pulp-runtime",
               "pulp-simd",
-              "pulp-state",
-              "pulp-view-core"
+              "pulp-state"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "everest",
               "hwy",
               "mbedcrypto",
@@ -13578,16 +13893,12 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 39,
+            "count": 19,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "everest",
               "hwy",
               "mbedcrypto",
@@ -13597,39 +13908,22 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "yogacore"
+              "pulp-tracing"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
-              "AVFoundation",
               "Accelerate",
-              "AudioToolbox",
-              "Carbon",
               "Cocoa",
-              "CoreAudio",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -13639,8 +13933,8 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": [
-            "pulp-inspect-protocol",
-            "pulp-view-core"
+            "pulp-dataplane",
+            "pulp-inspect-protocol"
           ]
         },
         "inspect-ui-runtime": {
@@ -13649,7 +13943,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -13659,6 +13953,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
               "pulp-midi",
@@ -15055,7 +15350,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -15069,7 +15366,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 76,
+            "node_count": 77,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -15079,6 +15376,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -15273,15 +15571,13 @@
           },
           "public_headers": {
             "roots": [
-              "core/canvas/include",
-              "core/format/include",
-              "core/view/audio/include",
-              "core/view/include"
+              "core/format/include"
             ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
             "framework:AppKit",
+            "framework:Security",
             "pulp-format-core"
           ]
         },
@@ -15291,7 +15587,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 76,
+            "node_count": 77,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -15301,6 +15597,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -15738,7 +16035,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 66,
+            "node_count": 67,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -15748,6 +16045,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
               "pulp-midi",
@@ -15837,7 +16135,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -16046,7 +16347,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -16073,19 +16377,15 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view/audio",
           "closure": {
-            "node_count": 78,
+            "node_count": 70,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
               "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -16101,11 +16401,8 @@
               "pulp-state",
               "pulp-timebase",
               "pulp-timeline",
-              "pulp-view-audio",
               "pulp-view-core",
-              "pulp-view-graph-editor",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-graph-editor"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -16123,12 +16420,11 @@
               "pulp-cpp-httplib",
               "pulp-tracing",
               "vst3-sdk",
-              "yaml-cpp",
               "yogacore"
             ]
           },
           "external_dependencies": {
-            "count": 47,
+            "count": 46,
             "third_party_targets": [
               "SDL3-static",
               "SDL3_Headers",
@@ -16145,7 +16441,6 @@
               "pulp-cpp-httplib",
               "pulp-tracing",
               "vst3-sdk",
-              "yaml-cpp",
               "yogacore"
             ],
             "prebuilt_archives": [],
@@ -16300,7 +16595,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -16400,7 +16698,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -16498,7 +16799,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -16515,13 +16819,14 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 52,
+            "node_count": 53,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
               "pulp-platform",
@@ -16599,13 +16904,17 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
           "direct_dependencies": [
             "framework:Cocoa",
             "framework:CoreVideo",
+            "pulp-editor-bridge",
             "pulp-view-core",
             "pulp-view-script"
           ]
@@ -16719,59 +17028,47 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 83,
+        "installed_target_count": 86,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
-            "closure_node_count": 83
-          },
-          {
-            "exported_as": "Pulp::inspect-graph-runtime",
-            "closure_node_count": 81
-          },
-          {
-            "exported_as": "Pulp::inspect-sample-region-runtime",
-            "closure_node_count": 81
+            "closure_node_count": 84
           },
           {
             "exported_as": "Pulp::inspect-agent-toolkit",
-            "closure_node_count": 78
-          },
-          {
-            "exported_as": "Pulp::view-graph-editor",
-            "closure_node_count": 76
-          },
-          {
-            "exported_as": "Pulp::host",
-            "closure_node_count": 75
+            "closure_node_count": 79
           },
           {
             "exported_as": "Pulp::inspect-ui-runtime",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::standalone",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::standalone-native",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::inspect-offline-runtime",
-            "closure_node_count": 73
+            "closure_node_count": 74
           },
           {
             "exported_as": "Pulp::format",
-            "closure_node_count": 70
+            "closure_node_count": 71
           },
           {
             "exported_as": "Pulp::format-view",
-            "closure_node_count": 69
+            "closure_node_count": 70
+          },
+          {
+            "exported_as": "Pulp::view-graph-editor",
+            "closure_node_count": 68
           },
           {
             "exported_as": "Pulp::view",
-            "closure_node_count": 66
+            "closure_node_count": 67
           },
           {
             "exported_as": "Pulp::view-native",
@@ -16782,11 +17079,19 @@
             "closure_node_count": 61
           },
           {
-            "exported_as": "Pulp::view-platform",
+            "exported_as": "Pulp::view-tooling",
+            "closure_node_count": 53
+          },
+          {
+            "exported_as": "Pulp::inspect-graph-runtime",
             "closure_node_count": 52
           },
           {
-            "exported_as": "Pulp::view-tooling",
+            "exported_as": "Pulp::inspect-sample-region-runtime",
+            "closure_node_count": 52
+          },
+          {
+            "exported_as": "Pulp::view-platform",
             "closure_node_count": 52
           },
           {
@@ -16802,12 +17107,16 @@
             "closure_node_count": 50
           },
           {
-            "exported_as": "Pulp::inspect-telemetry",
-            "closure_node_count": 50
-          },
-          {
             "exported_as": "Pulp::view-core",
             "closure_node_count": 48
+          },
+          {
+            "exported_as": "Pulp::host",
+            "closure_node_count": 46
+          },
+          {
+            "exported_as": "Pulp::inspect-installed-host-runtime",
+            "closure_node_count": 44
           },
           {
             "exported_as": "Pulp::sequence",
@@ -16863,6 +17172,10 @@
           },
           {
             "exported_as": "Pulp::canvas",
+            "closure_node_count": 26
+          },
+          {
+            "exported_as": "Pulp::inspect-telemetry",
             "closure_node_count": 26
           },
           {
@@ -16936,6 +17249,14 @@
           {
             "exported_as": "Pulp::timeline",
             "closure_node_count": 21
+          },
+          {
+            "exported_as": "Pulp::device",
+            "closure_node_count": 19
+          },
+          {
+            "exported_as": "Pulp::editor-bridge",
+            "closure_node_count": 19
           },
           {
             "exported_as": "Pulp::inspect-authoring",
@@ -17997,6 +18318,66 @@
           },
           "direct_dependencies": []
         },
+        "device": {
+          "target": "pulp-device",
+          "exported_as": "Pulp::device",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/device",
+          "closure": {
+            "node_count": 19,
+            "pulp_targets": [
+              "pulp-device",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 14,
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/device/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
+          ]
+        },
         "dsl": {
           "target": "pulp-dsl",
           "exported_as": "Pulp::dsl",
@@ -18077,6 +18458,66 @@
           },
           "direct_dependencies": [
             "pulp-format-core"
+          ]
+        },
+        "editor-bridge": {
+          "target": "pulp-editor-bridge",
+          "exported_as": "Pulp::editor-bridge",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/editor_bridge",
+          "closure": {
+            "node_count": 19,
+            "pulp_targets": [
+              "pulp-editor-bridge",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 14,
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/editor_bridge/include"
+            ],
+            "generated_include_roots": 1
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
           ]
         },
         "events": {
@@ -18180,7 +18621,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 70,
+            "node_count": 71,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -18189,6 +18630,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -18476,7 +18918,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 69,
+            "node_count": 70,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -18485,6 +18927,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format-core",
               "pulp-format-view",
@@ -18774,19 +19217,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/host",
           "closure": {
-            "node_count": 75,
+            "node_count": 46,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -18801,16 +19237,9 @@
               "pulp-simd",
               "pulp-state",
               "pulp-timebase",
-              "pulp-timeline",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-timeline"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "clap",
               "everest",
               "hwy",
@@ -18820,17 +19249,12 @@
               "mbedx509",
               "p256m",
               "pulp-cpp-httplib",
-              "pulp-tracing",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 45,
+            "count": 27,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "clap",
               "everest",
               "hwy",
@@ -18840,9 +19264,7 @@
               "mbedx509",
               "p256m",
               "pulp-cpp-httplib",
-              "pulp-tracing",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
@@ -18852,33 +19274,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -18899,7 +19308,7 @@
             "framework:CoreFoundation",
             "lv2-headers",
             "pulp-audio",
-            "pulp-format",
+            "pulp-format-core",
             "pulp-graph",
             "pulp-midi",
             "pulp-native-components",
@@ -18943,7 +19352,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 78,
+            "node_count": 79,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -18952,6 +19361,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -19276,19 +19686,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 81,
+            "node_count": 52,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -19305,16 +19708,9 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "clap",
               "everest",
               "hwy",
@@ -19328,17 +19724,12 @@
               "pulp-inspect-graph-runtime",
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
-              "pulp-tracing",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 49,
+            "count": 31,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "clap",
               "everest",
               "hwy",
@@ -19352,9 +19743,7 @@
               "pulp-inspect-graph-runtime",
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
-              "pulp-tracing",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
@@ -19364,33 +19753,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -19404,13 +19780,104 @@
             "pulp-inspect-runtime"
           ]
         },
+        "inspect-installed-host-runtime": {
+          "target": "pulp-inspect-installed-host-runtime",
+          "exported_as": "Pulp::inspect-installed-host-runtime",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "inspect",
+          "closure": {
+            "node_count": 44,
+            "pulp_targets": [
+              "pulp-audio",
+              "pulp-dataplane",
+              "pulp-events",
+              "pulp-foundation",
+              "pulp-midi",
+              "pulp-music",
+              "pulp-platform",
+              "pulp-playback",
+              "pulp-runtime",
+              "pulp-sample-bank-manifest",
+              "pulp-signal",
+              "pulp-simd",
+              "pulp-state",
+              "pulp-timebase",
+              "pulp-timeline",
+              "pulp-timeline-editor",
+              "pulp-tool-gpu-health-model"
+            ],
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 27,
+            "third_party_targets": [
+              "everest",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "AppKit",
+              "AudioToolbox",
+              "Cocoa",
+              "CoreAudio",
+              "CoreBluetooth",
+              "CoreFoundation",
+              "CoreMIDI",
+              "CoreServices",
+              "Foundation",
+              "Security",
+              "UniformTypeIdentifiers",
+              "UserNotifications"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "inspect/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-inspect-runtime",
+            "pulp-inspect-telemetry"
+          ]
+        },
         "inspect-offline-runtime": {
           "target": "pulp-inspect-offline-runtime",
           "exported_as": "Pulp::inspect-offline-runtime",
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 73,
+            "node_count": 74,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -19419,6 +19886,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -19693,19 +20161,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 81,
+            "node_count": 52,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -19722,16 +20183,9 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "clap",
               "everest",
               "hwy",
@@ -19745,17 +20199,12 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
-              "pulp-tracing",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 49,
+            "count": 31,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "clap",
               "everest",
               "hwy",
@@ -19769,9 +20218,7 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
-              "pulp-tracing",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
@@ -19781,33 +20228,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -19827,7 +20261,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 83,
+            "node_count": 84,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -19836,6 +20270,7 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -19967,24 +20402,17 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 50,
+            "node_count": 26,
             "pulp_targets": [
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
               "pulp-platform",
               "pulp-runtime",
               "pulp-simd",
-              "pulp-state",
-              "pulp-view-core"
+              "pulp-state"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "everest",
               "hwy",
               "mbedcrypto",
@@ -19994,16 +20422,12 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 39,
+            "count": 19,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
               "everest",
               "hwy",
               "mbedcrypto",
@@ -20013,39 +20437,22 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "yogacore"
+              "pulp-tracing"
             ],
             "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
-              "AVFoundation",
               "Accelerate",
-              "AudioToolbox",
-              "Carbon",
               "Cocoa",
-              "CoreAudio",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "ImageIO",
-              "Metal",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -20055,8 +20462,8 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": [
-            "pulp-inspect-protocol",
-            "pulp-view-core"
+            "pulp-dataplane",
+            "pulp-inspect-protocol"
           ]
         },
         "inspect-ui-runtime": {
@@ -20065,7 +20472,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -20075,6 +20482,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
               "pulp-midi",
@@ -21467,7 +21875,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -21481,7 +21891,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -21491,6 +21901,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -21677,15 +22088,13 @@
           },
           "public_headers": {
             "roots": [
-              "core/canvas/include",
-              "core/format/include",
-              "core/view/audio/include",
-              "core/view/include"
+              "core/format/include"
             ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
             "framework:AppKit",
+            "framework:Security",
             "pulp-format-core"
           ]
         },
@@ -21695,7 +22104,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -21705,6 +22114,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
@@ -22138,7 +22548,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 66,
+            "node_count": 67,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -22148,6 +22558,7 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
               "pulp-midi",
@@ -22237,7 +22648,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -22446,7 +22860,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -22473,19 +22890,15 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view/audio",
           "closure": {
-            "node_count": 76,
+            "node_count": 68,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
               "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
               "pulp-graph",
               "pulp-host",
@@ -22501,11 +22914,8 @@
               "pulp-state",
               "pulp-timebase",
               "pulp-timeline",
-              "pulp-view-audio",
               "pulp-view-core",
-              "pulp-view-graph-editor",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-graph-editor"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -22521,12 +22931,11 @@
               "p256m",
               "pulp-cpp-httplib",
               "pulp-tracing",
-              "yaml-cpp",
               "yogacore"
             ]
           },
           "external_dependencies": {
-            "count": 45,
+            "count": 44,
             "third_party_targets": [
               "SDL3-static",
               "SDL3_Headers",
@@ -22541,7 +22950,6 @@
               "p256m",
               "pulp-cpp-httplib",
               "pulp-tracing",
-              "yaml-cpp",
               "yogacore"
             ],
             "prebuilt_archives": [],
@@ -22696,7 +23104,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -22796,7 +23207,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -22894,7 +23308,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -22911,13 +23328,14 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 52,
+            "node_count": 53,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
               "pulp-platform",
@@ -22995,13 +23413,17 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
           "direct_dependencies": [
             "framework:Cocoa",
             "framework:CoreVideo",
+            "pulp-editor-bridge",
             "pulp-view-core",
             "pulp-view-script"
           ]
@@ -23085,111 +23507,111 @@
         "PULP_BUILD_EXAMPLES": "OFF"
       },
       "summary": {
-        "installed_target_count": 88,
+        "installed_target_count": 92,
         "ranked_by_closure": [
           {
             "exported_as": "Pulp::inspect-standalone-runtime",
-            "closure_node_count": 113
-          },
-          {
-            "exported_as": "Pulp::inspect-graph-runtime",
-            "closure_node_count": 104
-          },
-          {
-            "exported_as": "Pulp::inspect-sample-region-runtime",
-            "closure_node_count": 104
+            "closure_node_count": 115
           },
           {
             "exported_as": "Pulp::inspect-agent-toolkit",
-            "closure_node_count": 101
+            "closure_node_count": 103
           },
           {
             "exported_as": "Pulp::inspect",
-            "closure_node_count": 99
-          },
-          {
-            "exported_as": "Pulp::view-graph-editor",
-            "closure_node_count": 99
-          },
-          {
-            "exported_as": "Pulp::host",
-            "closure_node_count": 98
+            "closure_node_count": 101
           },
           {
             "exported_as": "Pulp::inspect-ui-runtime",
-            "closure_node_count": 97
+            "closure_node_count": 99
           },
           {
             "exported_as": "Pulp::standalone",
-            "closure_node_count": 97
+            "closure_node_count": 99
           },
           {
             "exported_as": "Pulp::standalone-native",
-            "closure_node_count": 97
+            "closure_node_count": 99
           },
           {
             "exported_as": "Pulp::inspect-offline-runtime",
-            "closure_node_count": 96
+            "closure_node_count": 98
           },
           {
             "exported_as": "Pulp::format",
-            "closure_node_count": 93
+            "closure_node_count": 95
           },
           {
             "exported_as": "Pulp::format-view",
-            "closure_node_count": 92
+            "closure_node_count": 94
           },
           {
             "exported_as": "Pulp::inspect-runtime-eval",
-            "closure_node_count": 90
+            "closure_node_count": 92
+          },
+          {
+            "exported_as": "Pulp::view-graph-editor",
+            "closure_node_count": 92
           },
           {
             "exported_as": "Pulp::view",
-            "closure_node_count": 89
+            "closure_node_count": 91
           },
           {
             "exported_as": "Pulp::view-native",
-            "closure_node_count": 88
+            "closure_node_count": 89
           },
           {
             "exported_as": "Pulp::view-audio",
-            "closure_node_count": 84
-          },
-          {
-            "exported_as": "Pulp::view-platform",
-            "closure_node_count": 75
+            "closure_node_count": 85
           },
           {
             "exported_as": "Pulp::view-tooling",
-            "closure_node_count": 75
+            "closure_node_count": 77
+          },
+          {
+            "exported_as": "Pulp::view-platform",
+            "closure_node_count": 76
           },
           {
             "exported_as": "Pulp::design-import-audio-pack",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::view-script",
-            "closure_node_count": 74
+            "closure_node_count": 75
           },
           {
             "exported_as": "Pulp::design-import",
-            "closure_node_count": 73
-          },
-          {
-            "exported_as": "Pulp::inspect-telemetry",
-            "closure_node_count": 73
+            "closure_node_count": 74
           },
           {
             "exported_as": "Pulp::view-core",
-            "closure_node_count": 71
+            "closure_node_count": 72
           },
           {
             "exported_as": "Pulp::render",
-            "closure_node_count": 64
+            "closure_node_count": 65
           },
           {
             "exported_as": "Pulp::gpu-audio",
             "closure_node_count": 63
+          },
+          {
+            "exported_as": "Pulp::inspect-graph-runtime",
+            "closure_node_count": 53
+          },
+          {
+            "exported_as": "Pulp::inspect-sample-region-runtime",
+            "closure_node_count": 53
+          },
+          {
+            "exported_as": "Pulp::gpu-compute",
+            "closure_node_count": 47
+          },
+          {
+            "exported_as": "Pulp::host",
+            "closure_node_count": 47
           },
           {
             "exported_as": "Pulp::gpu-device",
@@ -23197,6 +23619,10 @@
           },
           {
             "exported_as": "Pulp::canvas",
+            "closure_node_count": 45
+          },
+          {
+            "exported_as": "Pulp::inspect-installed-host-runtime",
             "closure_node_count": 45
           },
           {
@@ -23246,6 +23672,10 @@
           {
             "exported_as": "Pulp::audio",
             "closure_node_count": 35
+          },
+          {
+            "exported_as": "Pulp::inspect-telemetry",
+            "closure_node_count": 27
           },
           {
             "exported_as": "Pulp::content",
@@ -23318,6 +23748,14 @@
           {
             "exported_as": "Pulp::timeline",
             "closure_node_count": 22
+          },
+          {
+            "exported_as": "Pulp::device",
+            "closure_node_count": 20
+          },
+          {
+            "exported_as": "Pulp::editor-bridge",
+            "closure_node_count": 20
           },
           {
             "exported_as": "Pulp::inspect-authoring",
@@ -24209,7 +24647,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 73,
+            "node_count": 74,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -24218,6 +24656,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -24335,7 +24774,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -24345,6 +24784,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -24482,6 +24922,68 @@
           },
           "direct_dependencies": []
         },
+        "device": {
+          "target": "pulp-device",
+          "exported_as": "Pulp::device",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/device",
+          "closure": {
+            "node_count": 20,
+            "pulp_targets": [
+              "pulp-device",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 15,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/device/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
+          ]
+        },
         "dsl": {
           "target": "pulp-dsl",
           "exported_as": "Pulp::dsl",
@@ -24564,6 +25066,68 @@
           },
           "direct_dependencies": [
             "pulp-format-core"
+          ]
+        },
+        "editor-bridge": {
+          "target": "pulp-editor-bridge",
+          "exported_as": "Pulp::editor-bridge",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "core/editor_bridge",
+          "closure": {
+            "node_count": 20,
+            "pulp_targets": [
+              "pulp-editor-bridge",
+              "pulp-foundation",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 15,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "core/editor_bridge/include"
+            ],
+            "generated_include_roots": 1
+          },
+          "direct_dependencies": [
+            "pulp-runtime"
           ]
         },
         "events": {
@@ -24669,7 +25233,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 93,
+            "node_count": 95,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -24678,11 +25242,13 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -24999,7 +25565,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/format",
           "closure": {
-            "node_count": 92,
+            "node_count": 94,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -25008,10 +25574,12 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -25295,6 +25863,101 @@
             "system:objc"
           ]
         },
+        "gpu-compute": {
+          "target": "pulp-gpu-compute",
+          "exported_as": "Pulp::gpu-compute",
+          "type": "INTERFACE_LIBRARY",
+          "source_dir": "core/render",
+          "closure": {
+            "node_count": 47,
+            "pulp_targets": [
+              "pulp-foundation",
+              "pulp-gpu-compute",
+              "pulp-gpu-device",
+              "pulp-gpu-device-api",
+              "pulp-platform",
+              "pulp-runtime",
+              "pulp-simd"
+            ],
+            "third_party_targets": [
+              "VellumGpuRuntime::Dawn",
+              "everest",
+              "gpu-runtime-bootstrap",
+              "gpu-runtime-device",
+              "gpu-runtime-device-api",
+              "gpu-runtime-skia-log-bridge",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing",
+              "skia::skia"
+            ]
+          },
+          "external_dependencies": {
+            "count": 40,
+            "third_party_targets": [
+              "VellumGpuRuntime::Dawn",
+              "everest",
+              "gpu-runtime-bootstrap",
+              "gpu-runtime-device",
+              "gpu-runtime-device-api",
+              "gpu-runtime-skia-log-bridge",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-tracing",
+              "skia::skia"
+            ],
+            "prebuilt_archives": [
+              "libdawn_combined.a",
+              "libjsonreader.a",
+              "libskia.a",
+              "libskottie.a",
+              "libskparagraph.a",
+              "libskresources.a",
+              "libsksg.a",
+              "libskshaper.a",
+              "libskunicode_core.a",
+              "libskunicode_icu.a",
+              "libsvg.a"
+            ],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "Cocoa",
+              "CoreFoundation",
+              "CoreGraphics",
+              "CoreText",
+              "Foundation",
+              "IOKit",
+              "IOSurface",
+              "Metal",
+              "MetalKit",
+              "QuartzCore",
+              "Security",
+              "UniformTypeIdentifiers"
+            ],
+            "system_libraries": [
+              "bsm",
+              "objc"
+            ]
+          },
+          "public_headers": {
+            "roots": [],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-gpu-device",
+            "pulp-runtime",
+            "skia::skia"
+          ]
+        },
         "gpu-device": {
           "target": "pulp-gpu-device",
           "exported_as": "Pulp::gpu-device",
@@ -25500,22 +26163,13 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/host",
           "closure": {
-            "node_count": 98,
+            "node_count": 47,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-graph",
               "pulp-host",
               "pulp-midi",
@@ -25523,30 +26177,18 @@
               "pulp-native-components",
               "pulp-platform",
               "pulp-playback",
-              "pulp-render",
               "pulp-runtime",
               "pulp-sample-bank-manifest",
               "pulp-signal",
               "pulp-simd",
               "pulp-state",
               "pulp-timebase",
-              "pulp-timeline",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-timeline"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -25554,25 +26196,15 @@
               "mbedx509",
               "p256m",
               "pulp-cpp-httplib",
-              "pulp-tracing",
-              "skia::skia",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 65,
+            "count": 28,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -25580,24 +26212,9 @@
               "mbedx509",
               "p256m",
               "pulp-cpp-httplib",
-              "pulp-tracing",
-              "skia::skia",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
               "AVFoundation",
@@ -25605,36 +26222,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -25655,7 +26256,7 @@
             "framework:CoreFoundation",
             "lv2-headers",
             "pulp-audio",
-            "pulp-format",
+            "pulp-format-core",
             "pulp-graph",
             "pulp-midi",
             "pulp-native-components",
@@ -25699,7 +26300,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 99,
+            "node_count": 101,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -25709,8 +26310,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -25849,6 +26452,7 @@
           },
           "direct_dependencies": [
             "pulp-audio",
+            "pulp-dataplane",
             "pulp-events",
             "pulp-inspect-authoring",
             "pulp-inspect-runtime",
@@ -25864,7 +26468,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 101,
+            "node_count": 103,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -25873,11 +26477,13 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -26233,22 +26839,13 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 104,
+            "node_count": 53,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-graph",
               "pulp-host",
               "pulp-midi",
@@ -26256,7 +26853,6 @@
               "pulp-native-components",
               "pulp-platform",
               "pulp-playback",
-              "pulp-render",
               "pulp-runtime",
               "pulp-sample-bank-manifest",
               "pulp-signal",
@@ -26265,23 +26861,12 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -26293,25 +26878,15 @@
               "pulp-inspect-graph-runtime",
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
-              "pulp-tracing",
-              "skia::skia",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 69,
+            "count": 32,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -26323,24 +26898,9 @@
               "pulp-inspect-graph-runtime",
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
-              "pulp-tracing",
-              "skia::skia",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
               "AVFoundation",
@@ -26348,36 +26908,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -26391,13 +26935,106 @@
             "pulp-inspect-runtime"
           ]
         },
+        "inspect-installed-host-runtime": {
+          "target": "pulp-inspect-installed-host-runtime",
+          "exported_as": "Pulp::inspect-installed-host-runtime",
+          "type": "STATIC_LIBRARY",
+          "source_dir": "inspect",
+          "closure": {
+            "node_count": 45,
+            "pulp_targets": [
+              "pulp-audio",
+              "pulp-dataplane",
+              "pulp-events",
+              "pulp-foundation",
+              "pulp-midi",
+              "pulp-music",
+              "pulp-platform",
+              "pulp-playback",
+              "pulp-runtime",
+              "pulp-sample-bank-manifest",
+              "pulp-signal",
+              "pulp-simd",
+              "pulp-state",
+              "pulp-timebase",
+              "pulp-timeline",
+              "pulp-timeline-editor",
+              "pulp-tool-gpu-health-model"
+            ],
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ]
+          },
+          "external_dependencies": {
+            "count": 28,
+            "third_party_targets": [
+              "everest",
+              "gpu-runtime-device-api",
+              "hwy",
+              "mbedcrypto",
+              "mbedtls",
+              "mbedx509",
+              "p256m",
+              "pulp-cpp-httplib",
+              "pulp-inspect-control",
+              "pulp-inspect-installed-host-runtime",
+              "pulp-inspect-protocol",
+              "pulp-inspect-runtime",
+              "pulp-inspect-telemetry",
+              "pulp-tracing"
+            ],
+            "prebuilt_archives": [],
+            "imported_targets": [],
+            "frameworks": [
+              "Accelerate",
+              "AppKit",
+              "AudioToolbox",
+              "Cocoa",
+              "CoreAudio",
+              "CoreBluetooth",
+              "CoreFoundation",
+              "CoreMIDI",
+              "CoreServices",
+              "Foundation",
+              "Security",
+              "UniformTypeIdentifiers",
+              "UserNotifications"
+            ],
+            "system_libraries": [
+              "bsm"
+            ]
+          },
+          "public_headers": {
+            "roots": [
+              "inspect/include"
+            ],
+            "generated_include_roots": 0
+          },
+          "direct_dependencies": [
+            "pulp-inspect-runtime",
+            "pulp-inspect-telemetry"
+          ]
+        },
         "inspect-offline-runtime": {
           "target": "pulp-inspect-offline-runtime",
           "exported_as": "Pulp::inspect-offline-runtime",
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 96,
+            "node_count": 98,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -26406,11 +27043,13 @@
               "pulp-dataplane-audio",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -26714,7 +27353,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 90,
+            "node_count": 92,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -26724,8 +27363,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -26858,22 +27499,13 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 104,
+            "node_count": 53,
             "pulp_targets": [
               "pulp-audio",
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
-              "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-graph",
               "pulp-host",
               "pulp-midi",
@@ -26881,7 +27513,6 @@
               "pulp-native-components",
               "pulp-platform",
               "pulp-playback",
-              "pulp-render",
               "pulp-runtime",
               "pulp-sample-bank-manifest",
               "pulp-signal",
@@ -26890,23 +27521,12 @@
               "pulp-timebase",
               "pulp-timeline",
               "pulp-timeline-editor",
-              "pulp-tool-gpu-health-model",
-              "pulp-view-audio",
-              "pulp-view-core",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-tool-gpu-health-model"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -26918,25 +27538,15 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
-              "pulp-tracing",
-              "skia::skia",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 69,
+            "count": 32,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "clap",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "lv2-headers",
               "mbedcrypto",
@@ -26948,24 +27558,9 @@
               "pulp-inspect-protocol",
               "pulp-inspect-runtime",
               "pulp-inspect-sample-region-runtime",
-              "pulp-tracing",
-              "skia::skia",
-              "yaml-cpp",
-              "yogacore"
+              "pulp-tracing"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
               "AVFoundation",
@@ -26973,36 +27568,20 @@
               "AppKit",
               "AudioToolbox",
               "AudioUnit",
-              "Carbon",
               "Cocoa",
               "CoreAudio",
               "CoreAudioKit",
               "CoreBluetooth",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
               "CoreMIDI",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -27022,7 +27601,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 113,
+            "node_count": 115,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -27032,11 +27611,13 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -27205,33 +27786,19 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 73,
+            "node_count": 27,
             "pulp_targets": [
-              "pulp-bundled-fonts",
-              "pulp-canvas",
               "pulp-dataplane",
-              "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
-              "pulp-gpu-device",
-              "pulp-gpu-device-api",
               "pulp-platform",
-              "pulp-render",
               "pulp-runtime",
               "pulp-simd",
-              "pulp-state",
-              "pulp-view-core"
+              "pulp-state"
             ],
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "mbedcrypto",
               "mbedtls",
@@ -27240,23 +27807,14 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "skia::skia",
-              "yogacore"
+              "pulp-tracing"
             ]
           },
           "external_dependencies": {
-            "count": 59,
+            "count": 20,
             "third_party_targets": [
-              "SDL3-static",
-              "SDL3_Headers",
-              "SheenBidi",
-              "VellumGpuRuntime::Dawn",
               "everest",
-              "gpu-runtime-bootstrap",
-              "gpu-runtime-device",
               "gpu-runtime-device-api",
-              "gpu-runtime-skia-log-bridge",
               "hwy",
               "mbedcrypto",
               "mbedtls",
@@ -27265,55 +27823,22 @@
               "pulp-cpp-httplib",
               "pulp-inspect-protocol",
               "pulp-inspect-telemetry",
-              "pulp-tracing",
-              "skia::skia",
-              "yogacore"
+              "pulp-tracing"
             ],
-            "prebuilt_archives": [
-              "libdawn_combined.a",
-              "libjsonreader.a",
-              "libskia.a",
-              "libskottie.a",
-              "libskparagraph.a",
-              "libskresources.a",
-              "libsksg.a",
-              "libskshaper.a",
-              "libskunicode_core.a",
-              "libskunicode_icu.a",
-              "libsvg.a"
-            ],
+            "prebuilt_archives": [],
             "imported_targets": [],
             "frameworks": [
-              "AVFoundation",
               "Accelerate",
-              "AudioToolbox",
-              "Carbon",
               "Cocoa",
-              "CoreAudio",
               "CoreFoundation",
-              "CoreGraphics",
-              "CoreHaptics",
-              "CoreMedia",
               "CoreServices",
-              "CoreText",
-              "CoreVideo",
-              "ForceFeedback",
               "Foundation",
-              "GameController",
-              "IOKit",
-              "IOSurface",
-              "ImageIO",
-              "Metal",
-              "MetalKit",
-              "QuartzCore",
               "Security",
               "UniformTypeIdentifiers",
               "UserNotifications"
             ],
             "system_libraries": [
-              "bsm",
-              "m",
-              "objc"
+              "bsm"
             ]
           },
           "public_headers": {
@@ -27323,8 +27848,8 @@
             "generated_include_roots": 0
           },
           "direct_dependencies": [
-            "pulp-inspect-protocol",
-            "pulp-view-core"
+            "pulp-dataplane",
+            "pulp-inspect-protocol"
           ]
         },
         "inspect-ui-runtime": {
@@ -27333,7 +27858,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "inspect",
           "closure": {
-            "node_count": 97,
+            "node_count": 99,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -27343,8 +27868,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -28162,11 +28689,12 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/render",
           "closure": {
-            "node_count": 64,
+            "node_count": 65,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -28274,6 +28802,7 @@
             "framework:Metal",
             "framework:QuartzCore",
             "pulp-canvas",
+            "pulp-gpu-compute",
             "pulp-gpu-device",
             "pulp-gpu-device-api",
             "pulp-runtime",
@@ -28916,7 +29445,9 @@
             ]
           },
           "public_headers": {
-            "roots": [],
+            "roots": [
+              "core/smf/include"
+            ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
@@ -28930,7 +29461,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 97,
+            "node_count": 99,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -28940,11 +29471,13 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -29158,15 +29691,13 @@
           },
           "public_headers": {
             "roots": [
-              "core/canvas/include",
-              "core/format/include",
-              "core/view/audio/include",
-              "core/view/include"
+              "core/format/include"
             ],
             "generated_include_roots": 0
           },
           "direct_dependencies": [
             "framework:AppKit",
+            "framework:Security",
             "pulp-format-core"
           ]
         },
@@ -29176,7 +29707,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "",
           "closure": {
-            "node_count": 97,
+            "node_count": 99,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -29186,11 +29717,13 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-format",
               "pulp-format-core",
               "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -29657,7 +30190,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 89,
+            "node_count": 91,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -29667,8 +30200,10 @@
               "pulp-design-import",
               "pulp-design-import-audio-pack",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -29786,7 +30321,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -29804,7 +30342,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 84,
+            "node_count": 85,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -29815,6 +30353,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -29946,7 +30485,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 71,
+            "node_count": 72,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -29954,6 +30493,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -30055,7 +30595,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -30085,20 +30628,17 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view/audio",
           "closure": {
-            "node_count": 99,
+            "node_count": 92,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
-              "pulp-dataplane-audio",
-              "pulp-design-import",
               "pulp-design-ir",
               "pulp-events",
-              "pulp-format",
               "pulp-format-core",
-              "pulp-format-view",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-graph",
@@ -30116,11 +30656,8 @@
               "pulp-state",
               "pulp-timebase",
               "pulp-timeline",
-              "pulp-view-audio",
               "pulp-view-core",
-              "pulp-view-graph-editor",
-              "pulp-view-script",
-              "pulp-view-tooling"
+              "pulp-view-graph-editor"
             ],
             "third_party_targets": [
               "SDL3-static",
@@ -30142,12 +30679,11 @@
               "pulp-cpp-httplib",
               "pulp-tracing",
               "skia::skia",
-              "yaml-cpp",
               "yogacore"
             ]
           },
           "external_dependencies": {
-            "count": 65,
+            "count": 64,
             "third_party_targets": [
               "SDL3-static",
               "SDL3_Headers",
@@ -30168,7 +30704,6 @@
               "pulp-cpp-httplib",
               "pulp-tracing",
               "skia::skia",
-              "yaml-cpp",
               "yogacore"
             ],
             "prebuilt_archives": [
@@ -30240,7 +30775,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 88,
+            "node_count": 89,
             "pulp_targets": [
               "pulp-audio",
               "pulp-bundled-fonts",
@@ -30252,6 +30787,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-midi",
@@ -30368,7 +30904,10 @@
           "public_headers": {
             "roots": [
               "core/view/audio/include",
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -30384,7 +30923,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 76,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -30393,6 +30932,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -30498,7 +31038,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 0
           },
@@ -30513,7 +31056,7 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 74,
+            "node_count": 75,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
@@ -30522,6 +31065,7 @@
               "pulp-design-ir",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -30626,7 +31170,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -30644,15 +31191,17 @@
           "type": "STATIC_LIBRARY",
           "source_dir": "core/view",
           "closure": {
-            "node_count": 75,
+            "node_count": 77,
             "pulp_targets": [
               "pulp-bundled-fonts",
               "pulp-canvas",
               "pulp-dataplane",
               "pulp-design-import",
               "pulp-design-ir",
+              "pulp-editor-bridge",
               "pulp-events",
               "pulp-foundation",
+              "pulp-gpu-compute",
               "pulp-gpu-device",
               "pulp-gpu-device-api",
               "pulp-platform",
@@ -30758,7 +31307,10 @@
           },
           "public_headers": {
             "roots": [
-              "core/view/include"
+              "core/view/include",
+              "integrations/legacy-platform-hosts/linux/include",
+              "integrations/legacy-platform-hosts/web/include",
+              "integrations/legacy-platform-hosts/win/include"
             ],
             "generated_include_roots": 1
           },
@@ -30767,6 +31319,7 @@
             "framework:CoreVideo",
             "framework:Metal",
             "framework:QuartzCore",
+            "pulp-editor-bridge",
             "pulp-render",
             "pulp-view-core",
             "pulp-view-script"

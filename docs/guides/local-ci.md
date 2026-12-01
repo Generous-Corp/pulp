@@ -1185,6 +1185,15 @@ This is a deliberate trade: up to ~24 h of latency on a Windows regression, in
 exchange for merge-queue capacity and spend. Revisit if Windows parity becomes an
 active workstream rather than a background one.
 
+### Hosted Windows checkout keeps LF bytes
+
+Git for Windows defaults to `core.autocrlf=true`. The Windows job in
+`cross-platform-check.yml` therefore sets `core.autocrlf=false` and
+`core.eol=lf` before `actions/checkout`, the same pin `release-cli.yml` uses.
+Without it every text file arrives with CRLF line endings, and tests that diff a
+committed artifact against a regenerated one (the timeline schema drift checks)
+or compare a pinned digest fail on bytes nobody committed.
+
 ### Hosted Windows budget and compiler cache
 
 On a GitHub-hosted `windows-latest` runner (4 vCPUs, no remote ccache storage) a
@@ -1205,6 +1214,15 @@ label. Those registrations (`tools/ci/source_selftests.json`) only read the
 checkout, run on ubuntu-latest in the required `Enforce version & skill sync`
 job on every merge group, and many use POSIX-only fixtures. See
 `docs/guides/test-lanes.md`, "The source-selftest lane".
+
+### Windows skips the browser-capture and quarantined labels
+
+The same ctest also excludes `browser-capture` and `windows-pr-quarantine`.
+The `browser-capture` registrations launch a real Chrome, and on a loaded
+hosted runner its CDP capability probe times out; the macOS gate runs them on
+every merge group, so coverage is not lost. `windows-pr-quarantine` is the
+label `build.yml`'s Windows lane already excludes on pull requests, so the two
+Windows lanes now agree on which tests are known not to pass there.
 
 ## The FetchContent cache had to point at a real path
 
@@ -2263,6 +2281,26 @@ workflow or script consumes it, so a declaration here pages nobody on its own.
 Detecting a partially degraded gate pool needs capacity measured against demand —
 a busy pool and a pool at a third of capacity look alike from host presence — and
 nothing implements that today.
+
+## Running `gates.sh` in a fresh checkout or worktree
+
+`tools/scripts/gates.sh origin/main` checks its prerequisites once, before any
+gate, with `gates_preflight.py`, and prints one list with the exact command for
+each. `tools/scripts/gates.sh --bootstrap origin/main` performs the automatic
+ones and continues:
+
+- a shallow clone (`git fetch --unshallow`) and the `pulp-gpu-ledger` merge driver
+  plus hooks path (set for this worktree only) always apply;
+- the VST3/AU SDKs (`./setup.sh --deps-only`), the jsx-runtime packages (`npm ci`)
+  and the CMake file-API reply of an existing build dir block only when the diff
+  reaches a lane that configures a build, and are otherwise printed as notes;
+- a Vellum-enabled build dir is never chosen as the gate build dir and is never
+  moved.
+
+Knobs, each of which prints NOT CHECKED when it skips something:
+`PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
+lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
+default 600).
 
 ## Host resource governance
 
@@ -9168,13 +9206,24 @@ A build or artifact entry is reclaimable only when all of these hold:
 4. The tracked tree is clean.
 5. The entry holds no tracked file and has no `.reaper-keep` marker.
 
-A whole lane is reclaimable only when every checkout in it is merged, clean
-(including no untracked files outside artifact entries), has no unpushed
-commit and no stash, the whole lane has been idle for 7 days
-(`--lane-idle-days`), nothing is open under it, no git repository hides inside
-it that the scan did not assess, and no checkout is a linked worktree. A lane
-with no checkout is never reclaimed. Put an empty `.reaper-keep` file in a lane,
-checkout or entry to opt it out.
+A whole lane is reclaimable only when every checkout in it:
+
+- has a head in the default branch or in a merged PR (a closed, unmerged PR frees
+  builds, never the lane);
+- has a clean tracked tree and no untracked or git-ignored files outside build
+  and large artifact entries (a small `*sdk*` directory counts as ordinary data);
+- has no unpushed commit and no stash, owns no linked worktree under
+  `.git/worktrees`, and records no active worktree lineage.
+
+The lane itself must also hold no file or directory outside its checkouts, no
+`.reaper-keep` inside any build or artifact entry, and no unassessed git
+repository; it must have been idle for 7 days (`--lane-idle-days`) with nothing
+open under it. A lane with no checkout is never reclaimed. Put an empty
+`.reaper-keep` file in a lane, checkout or entry to opt it out.
+
+`--root` must be a directory named `lanes` or hold a `.lane-reaper-root` file; any
+other root is refused with exit 2, so a directory of primary checkouts is never
+treated as a lane root.
 
 `--yes` re-measures with a fresh process listing, acts only on entries that are
 still reclaimable, renames each path to a `.reaping-*` sibling and removes only
@@ -9196,3 +9245,14 @@ tracks main, because the job runs the script from that checkout.
 tools/ci/install-lane-reaper-launchagent.sh --root /Volumes/Atelier/Code/agent-worktrees/lanes --act
 tools/ci/install-lane-reaper-launchagent.sh --uninstall
 ```
+
+### Pre-push merge-tree time budget
+
+`PULP_PREPUSH_MERGE_TREE_BOUND` (default 30 seconds, 0 to disable) supplies the
+merge-tree helper's `--overall-bound`. This shared elapsed budget limits worktree
+checkout and checker execution. It does **not** enforce a whole-command deadline:
+Git metadata operations, including `merge-tree`, `commit-tree`, and pruning, and
+worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
+NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
+the push; when merge-tree does not pass cleanly, the hook retains its static
+changed-surface families check.

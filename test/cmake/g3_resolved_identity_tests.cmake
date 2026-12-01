@@ -5,6 +5,10 @@
 #   g3-d4-prepared-export-consumer: prepared serial I/O + Gain export.
 if(TARGET pulp-host AND UNIX AND NOT CMAKE_CROSSCOMPILING)
     foreach(_g3_consumer g3-resolved-identity-consumer g3-d4-prepared-export-consumer)
+        pulp_test_retired_in_vellum_mode(cmake-${_g3_consumer} _pulp_retired)
+        if(_pulp_retired)
+            continue()
+        endif()
         add_test(NAME cmake-${_g3_consumer}
             COMMAND ${CMAKE_COMMAND}
                 "-DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}"

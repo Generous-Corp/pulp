@@ -2,7 +2,7 @@
   "$schema": "agent-capabilities.schema.json",
   "schema": "pulp.agent-capabilities.v1",
   "schema_minor": 1,
-  "manifest_revision": 94,
+  "manifest_revision": 100,
   "required_features": [
     "capability-contract-version-v1",
     "coverage-state-v1",
@@ -17,11 +17,11 @@
     "domains": {
       "audio": {
         "state": "partial",
-        "capabilities": 9
+        "capabilities": 12
       },
       "midi": {
         "state": "partial",
-        "capabilities": 16
+        "capabilities": 23
       },
       "music": {
         "state": "partial",
@@ -41,7 +41,7 @@
       },
       "timebase": {
         "state": "partial",
-        "capabilities": 11
+        "capabilities": 12
       },
       "timeline": {
         "state": "not_inventoried",
@@ -304,6 +304,182 @@
         }
       },
       "contract_digest": "sha256:9cb9cc93d1fba2405fe1d30e1b8c8ea76f8f3e9b6775697bf2b34540a1e366c9"
+    },
+    {
+      "key": "audio.output-guard",
+      "domain": "audio",
+      "summary": "Scrub non-finite output, bound finite peaks, and fade linked channels on sustained overload.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "one instance per audio path",
+        "prepare": "configure sample rate and thresholds",
+        "process": "guard a mutable buffer in place",
+        "reset": "clear counters and restore unity",
+        "release": "none"
+      },
+      "state_model": "Frame counters, linked gain, and owner-thread statistics.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "invariant",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Planar float audio and a positive, finite linear ceiling.",
+      "output_domain": "Finite float audio bounded by the ceiling, with cumulative statistics.",
+      "units": [
+        "linear amplitude",
+        "seconds",
+        "sample frames"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "Frame-counted duck and recovery with an audio-owner ceiling update.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/audio/output_guard.hpp",
+          "qualified_name": "pulp::audio::OutputGuard",
+          "target": "Pulp::audio",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:4d28403e4f282240d635ff0934c60ce8414152121e9022952aeadd7b351ba7c6"
+    },
+    {
+      "key": "audio.routed-output-guard",
+      "domain": "audio",
+      "summary": "Place the stereo output guard in a Processor graph and expose its ceiling as a plain parameter.",
+      "rt_class": "mixed",
+      "lifecycle": {
+        "construction": "create as an opt-in Processor",
+        "prepare": "prepare the graph or processor",
+        "process": "guard stereo output and read the registered ceiling per block",
+        "reset": "respond to the Processor reset boundary",
+        "release": "control thread"
+      },
+      "state_model": "One guard per processor and one stable user-editable StateStore parameter for the linear ceiling.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "Planar float stereo audio with a plain linear Ceiling parameter.",
+      "output_domain": "Finite stereo audio bounded by Ceiling.",
+      "units": [
+        "linear amplitude"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "Ceiling edits take effect at processor block boundaries.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/format/output_guard_processor.hpp",
+          "qualified_name": "pulp::format::OutputGuardProcessor",
+          "target": "Pulp::format-core",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:6f7b71e9c5229f37dc3e95796b8eef6dc326b36cc5ebc67254db1b2edcd9e706"
+    },
+    {
+      "key": "audio.triggered-take",
+      "domain": "audio",
+      "summary": "Select a bounded audio take with pre-roll and completion after uninterrupted quiet.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "arm on the capture owner with a frame budget and available pre-roll",
+        "prepare": "caller prepares rolling audio storage and its onset detector",
+        "process": "observe each input frame and return a completed take extent",
+        "reset": "cancel on the capture owner",
+        "release": "caller owns all audio storage and publication"
+      },
+      "state_model": "Fixed counters for one armed take. No audio ownership or allocation.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "invariant",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Per-frame onset and quiet decisions and explicit pre-roll, quiet and take limits.",
+      "output_domain": "Optional completed extent ending at the current input frame with a reason.",
+      "units": [
+        "frames"
+      ],
+      "latency": "configured quiet run or take frame limit",
+      "tail": "none",
+      "scheduling": "Once per input frame on the capture owner.",
+      "bindings": [
+        {
+          "role": "process",
+          "kind": "cpp_function",
+          "include": "pulp/audio/triggered_take.hpp",
+          "qualified_name": "pulp::audio::TriggeredTake::process_frame",
+          "target": "Pulp::audio",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:d3e90465a9cc3a411698c531fc5c24eac8ef3eb79e22ae8364f923ea85653da8"
     },
     {
       "key": "audio.unison-voice-stack",
@@ -673,6 +849,65 @@
       "contract_digest": "sha256:440cdb81bf10f461ee7a15b4b1e03afab289dfde3e85a2a56f1b0c42858ed17e"
     },
     {
+      "key": "midi.cc-lfo",
+      "domain": "midi",
+      "summary": "Emit a MIDI CC LFO with block-start or fixed-interval updates and caller-supplied phase.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "reserve and limit the output buffer",
+        "process": "audio",
+        "reset": "none",
+        "release": "none"
+      },
+      "state_model": "Stateless emission on a sample grid; the caller owns transport and phase.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "CC configuration, sample-grid position, and block phase",
+      "output_domain": "Appended MIDI 1 CC events and a completion report",
+      "units": [
+        "MIDI velocity",
+        "samples"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "within the current block",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/controller_utility_kernels.hpp",
+          "qualified_name": "pulp::midi::append_cc_lfo",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:0e5cf0ae3e0c012866929125fb574f8ee430d0dcaa22949fd70549774352d2d9"
+    },
+    {
       "key": "midi.channel-routing",
       "domain": "midi",
       "contract_version": {
@@ -854,6 +1089,125 @@
       "contract_digest": "sha256:bb10c5a5d34f7f201defb44c5a9b87ff7b63a149dcd6a7728b57630e50f02cc0"
     },
     {
+      "key": "midi.held-pitch-map",
+      "domain": "midi",
+      "summary": "Map future attacks while retaining each sounding note's original release pitch.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "reserve and limit the output buffer",
+        "process": "audio; the caller supplies a bounded pitch rule",
+        "reset": "queue held releases on host reset",
+        "release": "the caller owns downstream note cleanup"
+      },
+      "state_model": "Bounded FIFO pitch ownership and pending releases.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "MIDI 1 events and a pitch rule for future attacks",
+      "output_domain": "Appended short MIDI messages and a completion result",
+      "units": [
+        "MIDI note",
+        "samples"
+      ],
+      "latency": "none for admitted events; blocked releases retry",
+      "tail": "pending releases",
+      "scheduling": "Input sample offsets; offset zero for retried releases.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/midi/held_pitch_transpose.hpp",
+          "qualified_name": "pulp::midi::HeldPitchTranspose<>",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:12b66cc816cc9730284f35ef70d2ca666883e21127ba734e828490d943d798a2"
+    },
+    {
+      "key": "midi.held-pitch-transpose",
+      "domain": "midi",
+      "summary": "Transpose MIDI 1 notes while preserving each held note's sounding pitch on release.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "choose the pitch-range and poly-pressure policies",
+        "prepare": "reserve and bound the caller's output MIDI buffer before realtime use",
+        "process": "append MIDI 1 output and retry blocked owned releases before new output",
+        "reset": "queue held releases on host reset; clear ownership after panic or output teardown",
+        "release": "the caller owns transport and downstream note cleanup"
+      },
+      "state_model": "Bounded FIFO pitch ownership, suppressed attacks and pending releases.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "MIDI 1 events in input order and a semitone shift for the current block.",
+      "output_domain": "Appended MIDI 1 events and an output-completeness result. Sidecars stay with the caller.",
+      "units": [
+        "MIDI note",
+        "semitones",
+        "samples"
+      ],
+      "latency": "none for admitted events; blocked releases retry in a later block",
+      "tail": "pending channel terminations and owned note releases",
+      "scheduling": "Input sample offsets for normal delivery and offset zero for retried releases.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/midi/held_pitch_transpose.hpp",
+          "qualified_name": "pulp::midi::HeldPitchTranspose<>",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:9f4edd11c7872c6096989f1f0e88f895d3f37cc6f834f3f5052ca4d68db97974"
+    },
+    {
       "key": "midi.humanize",
       "domain": "midi",
       "contract_version": {
@@ -926,6 +1280,65 @@
         }
       },
       "contract_digest": "sha256:08c9d8e0785df76ab6e6b7f04571921a6b493fb67789262855948d355c99efc9"
+    },
+    {
+      "key": "midi.humanize-within-block",
+      "domain": "midi",
+      "summary": "Signed timing and velocity jitter inside the current block with ordered releases.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "reserve and limit the output buffer",
+        "process": "audio",
+        "reset": "reset the caller-owned sequence",
+        "release": "none"
+      },
+      "state_model": "Caller-owned attack sequence; bounded timing analysis; separate prepared output.",
+      "seed_model": "explicit seed and attack sequence",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "MIDI 1 events, a signed jitter bound in samples, and block length",
+      "output_domain": "Appended short MIDI messages and a completion report; caller routes sidecars",
+      "units": [
+        "MIDI velocity",
+        "samples"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "within the current block",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/humanize.hpp",
+          "qualified_name": "pulp::midi::humanize_within_block",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:a464790b83d79e16f9db5fabfd16d094e203eaa597b67b7c6ae1eb1f2074e5cf"
     },
     {
       "key": "midi.keyboard-split",
@@ -1108,6 +1521,65 @@
         }
       },
       "contract_digest": "sha256:f644902c6194883b17263fc5a4c51548b7c917a9ecde8cbb880f6667e401174c"
+    },
+    {
+      "key": "midi.midi1-parameter-write",
+      "domain": "midi",
+      "summary": "Encode an exact MIDI 1.0 RPN or NRPN value as ordered Control Change bytes.",
+      "rt_class": "any",
+      "lifecycle": {
+        "construction": "validate channel, parameter number and exact-width integer value",
+        "prepare": "none",
+        "process": "return three or four ordered Control Change messages",
+        "reset": "none",
+        "release": "value owns fixed-capacity storage"
+      },
+      "state_model": "Stateless fixed-capacity encoding. Sequence leaves the parameter selected.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "MIDI 1.0 channel 0 to 15, RPN or NRPN address, and exact 7-bit or 14-bit value.",
+      "output_domain": "Three or four complete MIDI Control Change packets, or no sequence for invalid input.",
+      "units": [
+        "MIDI channel",
+        "MIDI data bytes"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "Synchronous bounded encoding. The caller owns transport timing.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/parameter_write.hpp",
+          "qualified_name": "pulp::midi::MidiParameterWrite::encode",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:a9abed66cfc4744aec92fb5ccdfec8bfae57ab7189c6f0fa2df22c18e7c1eac0"
     },
     {
       "key": "midi.monophonic-note-selection",
@@ -1476,6 +1948,64 @@
       "contract_digest": "sha256:832e6724ebcdf9d400df5cfe48dee95115a8fd1d1ce58373f791f4263efee211"
     },
     {
+      "key": "midi.note-velocity-map",
+      "domain": "midi",
+      "summary": "Scale, compress, fix, or curve a MIDI 1 strike velocity while preserving zero for releases.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "none",
+        "process": "audio",
+        "reset": "none",
+        "release": "none"
+      },
+      "state_model": "Stateless MIDI 1 velocity mapping.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "A MIDI velocity and mapping settings",
+      "output_domain": "A MIDI velocity in its original attack or release class",
+      "units": [
+        "MIDI velocity"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "per attack",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/note_utility_kernels.hpp",
+          "qualified_name": "pulp::midi::map_note_velocity",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:007119e5f7431a128071d7242924c5181f52dd9e5e3d9d86fac1c1c651823951"
+    },
+    {
       "key": "midi.scale-aware-mpe-pitch",
       "domain": "midi",
       "summary": "Scale-aware conversion of MPE member pitch into bounded cents with glide.",
@@ -1597,6 +2127,65 @@
         }
       },
       "contract_digest": "sha256:89f7d7a900d4309ade1f391c1c79d7c793dced2cf57239f077dfadaf15a1fb0c"
+    },
+    {
+      "key": "midi.sysex-dump-inspection",
+      "domain": "midi",
+      "summary": "Validate raw SysEx dump bytes and visit complete frames with source offsets.",
+      "rt_class": "offline",
+      "lifecycle": {
+        "construction": "parse caller-owned bytes under explicit file, frame and count limits",
+        "prepare": "none",
+        "process": "visit validated frames in file order",
+        "reset": "none",
+        "release": "caller retains source storage while the view or its frame spans are in use"
+      },
+      "state_model": "Borrowed immutable source bytes with validated frame count; no allocation.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Strict binary SysEx dump bytes and explicit resource limits.",
+      "output_domain": "Validated borrowed frame spans or a typed failure with an absolute offset.",
+      "units": [
+        "bytes",
+        "frames"
+      ],
+      "latency": "not applicable",
+      "tail": "none",
+      "scheduling": "Synchronous offline validation and traversal.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/sysex_dump.hpp",
+          "qualified_name": "pulp::midi::SysexDumpView::parse",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:f7ee0e64d55b02f29704e78421462b242e4fa96235df3415cd597b2566840d03"
     },
     {
       "key": "music.chord-recognition",
@@ -8103,6 +8692,87 @@
       "contract_digest": "sha256:0a468de7ae3072dd866d43617c2090348ccf8cf9bdff8000cd3bb9f0b4ac2c3f"
     },
     {
+      "key": "timebase.tempo-derived-graph-parameters",
+      "domain": "timebase",
+      "summary": "Derive plain parameter values from host tempo and publish them with ordinary baked-node edits.",
+      "rt_class": "mixed",
+      "lifecycle": {
+        "construction": "choose a stable node parameter ID and a beat division or bar count",
+        "prepare": "claim the baked node injector and reserve one fixed queue",
+        "process": "derive a value and publish a complete next-block batch",
+        "reset": "publish new values on tempo or configuration changes",
+        "release": "release the injector on the control owner"
+      },
+      "state_model": "The binding is stateless. The existing baked-node mailbox holds the latest batch.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "Declared baked parameter IDs, finite positive BPM, positive meter values for bars, a typed period and units.",
+      "output_domain": "Plain milliseconds or Hz and optional ramp events for the baked node.",
+      "units": [
+        "BPM",
+        "milliseconds",
+        "Hz",
+        "sample frames"
+      ],
+      "latency": "delivered at the next receiving block",
+      "tail": "none",
+      "scheduling": "One publisher per baked node. Publish a complete batch when a source changes.",
+      "bindings": [
+        {
+          "role": "derive",
+          "kind": "cpp_function",
+          "include": "pulp/host/tempo_param_binding.hpp",
+          "qualified_name": "pulp::host::derive_tempo_parameter",
+          "target": "Pulp::host",
+          "availability": {
+            "state": "conditional",
+            "platforms": [
+              "android",
+              "linux",
+              "macos",
+              "windows"
+            ],
+            "required_features": []
+          }
+        },
+        {
+          "role": "publish",
+          "kind": "cpp_function",
+          "include": "pulp/host/tempo_param_binding.hpp",
+          "qualified_name": "pulp::host::publish_tempo_parameters",
+          "target": "Pulp::host",
+          "availability": {
+            "state": "conditional",
+            "platforms": [
+              "android",
+              "linux",
+              "macos",
+              "windows"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:be8f2216fd1e5cbb3ba77b1891d5367c7304d2069471dbf274e28e6a5aa246f7"
+    },
+    {
       "key": "timebase.tempo-map",
       "domain": "timebase",
       "summary": "Validated sample-rate-specific tempo compilation with deterministic, allocation-free tick and sample lookup.",
@@ -8735,15 +9405,15 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 115,
+    "total": 126,
     "by_domain": {
-      "audio": 9,
-      "midi": 16,
+      "audio": 12,
+      "midi": 23,
       "music": 7,
       "offline": 0,
       "sequence": 2,
       "signal": 65,
-      "timebase": 11,
+      "timebase": 12,
       "timeline": 5
     }
   },

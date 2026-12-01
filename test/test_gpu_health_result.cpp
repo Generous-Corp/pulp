@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -66,6 +67,19 @@ TEST_CASE("GPU health v2 parser rejects missing and unknown fields",
     unknown.insert(unknown.find('{') + 1, "\"unexpected\":true,");
     REQUIRE_FALSE(gh::from_json(unknown, &error).has_value());
     REQUIRE(error.find("unknown member") != std::string::npos);
+}
+
+TEST_CASE("GPU health parser refuses a document that is not an object", "[gpu][doctor][contract]") {
+    // A CLI that printed nothing, or anything but an object, is malformed
+    // evidence: the parser reports it rather than throwing at its caller.
+    for (const std::string_view text : {"", "[]", "3", "\"pass\"", "null"}) {
+        INFO(text);
+        std::string error;
+        std::optional<gh::HealthResult> parsed;
+        REQUIRE_NOTHROW(parsed = gh::from_json(text, &error));
+        REQUIRE_FALSE(parsed.has_value());
+        REQUIRE_FALSE(error.empty());
+    }
 }
 
 TEST_CASE("GPU health v2 rejects unsupported identity and evidence claims",

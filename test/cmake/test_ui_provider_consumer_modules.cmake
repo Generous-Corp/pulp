@@ -11,8 +11,10 @@
 #
 #   provider   the resolved view picks: Pulp's targets in pulp mode, none in
 #              vellum mode (Pulp's editor adapters cannot compile against it).
-#   editor     pulp_add_plugin() with the default editor configures in pulp
-#              mode and is refused in vellum mode with the editors that apply.
+#   editor     pulp_add_plugin() with the default editor configures on Pulp's
+#              view in pulp mode and view-free in vellum mode, where its editor
+#              is Processor::editor_factory()'s; a keyword that selects Pulp's
+#              own view editor is refused in vellum mode.
 #   no-editor  an editor-less plug-in and a UI <package> plug-in configure in
 #              both modes.
 #   bundle     pulp_add_plugin_bundle() shares Pulp's view editor host, so it
@@ -21,10 +23,14 @@
 #              compatibility target has no include directories of its own, and
 #              PulpReload's $<TARGET_PROPERTY:...,INTERFACE_INCLUDE_DIRECTORIES>
 #              reaches the Vellum target it links transitively.
+#              pulp_reload_host_ui() configures in pulp mode and is refused in
+#              vellum mode, which has no Pulp editor surface to export.
 #   objc       the per-binary macOS view ObjC cluster is compiled into a target
 #              in pulp mode and skipped in vellum mode.
 #   bytecode   pulp_add_js_bytecode() builds its generator against Pulp::view in
 #              pulp mode and is refused in vellum mode.
+#   standalone a UI <package> plug-in's Standalone configures as an app on the
+#              view-free Pulp::standalone-contract in both modes.
 if(NOT DEFINED PULP_SOURCE_DIR OR NOT DEFINED FIXTURE_DIR OR NOT DEFINED SCENARIO)
     message(FATAL_ERROR "PULP_SOURCE_DIR, FIXTURE_DIR and SCENARIO are required")
 endif()
@@ -54,7 +60,7 @@ function(_stand_ins mode out)
             "include(\"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake\")\n"
             "pulp_define_vellum_ui_compat_targets()\n"
             "list(LENGTH PULP_SDK_VELLUM_UI_COMPAT_TARGETS n)\n"
-            "if(NOT n EQUAL 5)\n"
+            "if(NOT n EQUAL 4)\n"
             "  message(FATAL_ERROR \"compat module defined [\${PULP_SDK_VELLUM_UI_COMPAT_TARGETS}]\")\n"
             "endif()\n")
     else()
@@ -127,9 +133,27 @@ elseif(SCENARIO STREQUAL "editor")
     set(_call "pulp_add_plugin(Peditor BUNDLE_ID dev.pulp.editor)\nmessage(STATUS \"view-target=[\${PULP_Peditor_VIEW_TARGET}]\")")
     _expect_pass(pulp plugin "${_call}")
     _expect_text("view-target=[Pulp::view]" "the default editor on Pulp's view")
-    _expect_refused(vellum plugin "${_call}" "pulp_add_plugin(Peditor): ${_vellum_refusal}")
+    # In vellum mode the default editor builds view-free: its editor is the one
+    # Processor::editor_factory() returns, with no Pulp view target picked.
+    set(_default "pulp_add_plugin(Pdefault BUNDLE_ID dev.pulp.default)\nmessage(STATUS \"view-target=[\${PULP_Pdefault_VIEW_TARGET}] no-editor=[\${PULP_Pdefault_NO_EDITOR}] from-factory=[\${PULP_Pdefault_EDITOR_FROM_FACTORY}]\")")
+    _expect_pass(vellum default "${_default}")
+    _expect_text("view-target=[] no-editor=[TRUE] from-factory=[TRUE]" "the default editor building view-free in vellum mode")
+    # Control: the same call in pulp mode keeps Pulp's own editor.
+    _expect_pass(pulp default "${_default}")
+    _expect_text("view-target=[Pulp::view] no-editor=[FALSE] from-factory=[FALSE]" "the default editor on Pulp's view in pulp mode")
+    # An explicit NO_EDITOR is still no editor: the AU v2 contract factory is
+    # not built for it.
+    _expect_pass(vellum quiet "pulp_add_plugin(Pq BUNDLE_ID dev.pulp.q NO_EDITOR)\nmessage(STATUS \"from-factory=[\${PULP_Pq_EDITOR_FROM_FACTORY}]\")")
+    _expect_text("from-factory=[FALSE]" "an explicit NO_EDITOR without the contract factory")
+    foreach(_kw LITE_EDITOR FULL_EDITOR GPU_UI)
+        _expect_refused(vellum ${_kw} "pulp_add_plugin(P${_kw} BUNDLE_ID dev.pulp.kw ${_kw})"
+            "pulp_add_plugin(P${_kw}): ${_vellum_refusal}")
+    endforeach()
     _expect_refused(vellum native "pulp_add_plugin(Pnative BUNDLE_ID dev.pulp.native NATIVE_UI)"
         "pulp_add_plugin(Pnative): ${_vellum_refusal}")
+    # A Pulp scripted editor: UI_SCRIPT without UI_ENGINE vellum.
+    _expect_refused(vellum script "pulp_add_plugin(Pscript BUNDLE_ID dev.pulp.script UI_SCRIPT ui.js)"
+        "pulp_add_plugin(Pscript): ${_vellum_refusal}")
     # The format helper refuses on its own too, past its SDK check.
     _expect_refused(vellum vst3 "set(_PULP_VST3_SDK_DIR \"\${CMAKE_SOURCE_DIR}\")\nset(_PULP_VST3_SDK_TARGET stand-in)\n_pulp_add_vst3(Pfmt Pfmt dev.pulp.fmt 1.0.0 Pulp Effect)"
         "pulp_add_plugin(Pfmt) VST3: ${_vellum_refusal}")
@@ -174,6 +198,12 @@ elseif(SCENARIO STREQUAL "reload")
             message(FATAL_ERROR "reload (${_mode}): the thin logic's include directories lack ${_want}: ${_includes}")
         endif()
     endforeach()
+    # A host that exports the Pulp editor surface to a UI-building logic
+    # configures on Pulp's view and is refused, by name, in vellum mode.
+    set(_host "add_executable(Rhost logic.cpp)\npulp_reload_host_ui(Rhost)\n")
+    _expect_pass(pulp reload-host-ui "${_host}")
+    _expect_refused(vellum reload-host-ui "${_host}"
+        "pulp_reload_host_ui(Rhost): this Pulp SDK serves Pulp::view from Vellum")
 
 elseif(SCENARIO STREQUAL "objc")
     if(NOT APPLE)
@@ -201,6 +231,55 @@ elseif(SCENARIO STREQUAL "bytecode")
     _expect_text("generator=[present]" "the generator built against Pulp::view")
     _expect_refused(vellum bytecode "${_call}"
         "pulp_add_js_bytecode(Pscripts): this Pulp SDK serves Pulp::view from Vellum")
+    _expect_refused(vellum bytecode "${_call}"
+        "this Vellum package has no vellum_add_js_bytecode()")
+    # A Vellum package that ships the helper is named as the replacement.
+    set(_stub "function(vellum_add_js_bytecode)\nendfunction()\n")
+    _expect_refused(vellum bytecode "${_stub}${_call}"
+        "Call vellum_add_js_bytecode() from the Vellum package instead")
+
+elseif(SCENARIO STREQUAL "standalone")
+    # A UI <package> plug-in's Standalone is the launch target that remains
+    # once Pulp's view standalone is gone: in both modes it configures as an
+    # app bundle on the view-free Pulp::standalone-contract and links none of
+    # Pulp's view standalones. Without the contract host it is refused by
+    # name, rather than falling back to a view standalone.
+    set(_hosts
+        "foreach(t IN ITEMS standalone standalone-native standalone-contract)\n"
+        "  add_library(Pulp::\${t} INTERFACE IMPORTED)\n"
+        "endforeach()\n"
+        "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpRuntimeStaging.cmake\")\n")
+    string(JOIN "" _hosts ${_hosts})
+    set(_call
+        "pulp_add_plugin(Papp BUNDLE_ID dev.pulp.app UI ui-pkg FORMATS Standalone)\n"
+        "get_target_property(_bundle Papp_Standalone MACOSX_BUNDLE)\n"
+        "get_target_property(_links Papp_Standalone LINK_LIBRARIES)\n"
+        "message(STATUS \"standalone-bundle=[\${_bundle}] links=[\${_links}]\")\n")
+    string(JOIN "" _call ${_call})
+    foreach(_mode pulp vellum)
+        _expect_pass(${_mode} app "${_hosts}${_call}")
+        _expect_text("links=[Papp_Core;Pulp::standalone-contract;ui-pkg]"
+            "the view-free standalone host in ${_mode} mode")
+        if(APPLE)
+            _expect_text("standalone-bundle=[TRUE]" "an app bundle in ${_mode} mode")
+        endif()
+        _expect_refused(${_mode} nohost
+            "add_library(Pulp::standalone INTERFACE IMPORTED)\ninclude(\"${PULP_SOURCE_DIR}/tools/cmake/PulpRuntimeStaging.cmake\")\n${_call}"
+            "does not export the view-free Pulp::standalone-contract")
+    endforeach()
+    # A plug-in with no editor keyword in vellum mode takes its editor from
+    # Processor::editor_factory(), so its Standalone is the view-free host too;
+    # in pulp mode the same call keeps Pulp's view standalone (the control).
+    set(_default
+        "pulp_add_plugin(Pdef BUNDLE_ID dev.pulp.def FORMATS Standalone)\n"
+        "get_target_property(_links Pdef_Standalone LINK_LIBRARIES)\n"
+        "message(STATUS \"default-links=[\${_links}]\")\n")
+    string(JOIN "" _default ${_default})
+    _expect_pass(vellum default "${_hosts}${_default}")
+    _expect_text("default-links=[Pdef_Core;Pulp::standalone-contract]"
+        "the view-free standalone host for an editor_factory() editor")
+    _expect_pass(pulp default "${_hosts}${_default}")
+    _expect_text("default-links=[Pdef_Core;Pulp::standalone]" "Pulp's view standalone in pulp mode")
 
 else()
     message(FATAL_ERROR "unknown SCENARIO '${SCENARIO}'")

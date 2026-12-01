@@ -467,6 +467,104 @@ class LaneGuards(Base):
         self.assertEqual(len(r["lanes"]), 1)
 
 
+class LaneRetentionGuards(Base):
+    """Data a finished lane may still hold must hold the whole lane."""
+
+    def test_lane_level_notes_outside_a_checkout_hold_the_lane(self):
+        self.lane("a", age_days=9)
+        (self.root / "a" / "NOTES.md").write_text("keep me\n", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="outside any checkout")
+
+    def test_notes_in_a_wrapper_directory_hold_the_lane(self):
+        self.lane("a", age_days=9)
+        repo = self.root / "a" / "repo"
+        wrapper = self.root / "a" / "wrap"
+        wrapper.mkdir()
+        repo.rename(wrapper / "repo")
+        (wrapper / "todo.txt").write_text("keep me\n", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="outside any checkout")
+
+    def test_keep_marker_inside_a_build_entry_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        (repo / "build" / ".reaper-keep").write_text("", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="reaper-keep present in build")
+
+    def test_clone_that_owns_linked_worktrees_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        outside = self.tmp / "elsewhere"
+        sh(repo, "git", "worktree", "add", "-q", "-b", "other", str(outside))
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="other worktrees")
+
+    def test_ignored_file_outside_build_entries_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        (repo / ".gitignore").write_text("secret.env\n", encoding="utf-8")
+        sh(repo, "git", "add", ".gitignore")
+        sh(repo, "git", "commit", "-q", "-m", "ignore")
+        sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        (repo / "secret.env").write_text("TOKEN=1\n", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="git-ignored")
+
+    def test_small_untracked_sdk_named_directory_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        (repo / "my-sdk-notes").mkdir()
+        (repo / "my-sdk-notes" / "plan.md").write_text("plan\n", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="untracked files")
+
+    def test_closed_unmerged_pr_may_free_a_build_but_not_the_lane(self):
+        repo = self.lane("a", merged=False, age_days=9)
+        self.pr(repo, "closed")
+        r = self.run_reaper()
+        self.assertReclaim(r, "a", "build", "build")
+        self.assertHeld(r, "a", "lane", why="closed without a merge")
+
+    def test_merged_pr_still_frees_the_lane(self):
+        repo = self.lane("a", merged=False, age_days=9)
+        self.pr(repo, "merged")
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+    def test_active_worktree_lineage_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "config", "--local", "branch.main.pulpWorktreeStatus", "active")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="lineage")
+
+    def test_lineage_with_a_finished_status_does_not_hold_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "config", "--local", "branch.main.pulpWorktreeStatus", "merged")
+        age(self.root / "a", 9)
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+
+class RootGuard(Base):
+    def test_root_that_is_not_a_lanes_directory_is_refused(self):
+        other = self.tmp / "Code"
+        other.mkdir()
+        self.root = other
+        p = self.run_reaper(expect_rc=2)
+        self.assertIn("refusing root", p.stderr)
+
+    def test_marker_file_authorises_a_differently_named_root(self):
+        other = self.tmp / "Code"
+        other.mkdir()
+        (other / ".lane-reaper-root").write_text("", encoding="utf-8")
+        self.root = other
+        self.run_reaper()
+
+    def test_a_clone_directly_under_a_refused_root_is_never_reclaimed(self):
+        clone = self.tmp / "Code" / "pulp"
+        clone.mkdir(parents=True)
+        sh(clone, "git", "init", "-q", "-b", "main")
+        self.root = self.tmp / "Code"
+        self.run_reaper(expect_rc=2)
+        self.assertTrue((clone / ".git").exists())
+
+
 class Instruments(Base):
     def test_blind_lsof_refuses_to_run_even_with_yes(self):
         repo = self.lane("a", age_days=3)

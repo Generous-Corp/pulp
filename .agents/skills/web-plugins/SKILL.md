@@ -11,7 +11,7 @@ Pulp targets the browser through two audio ABIs and one UI host:
 |-------|-------|------------|
 | WAM v2 adapter | `core/format/src/wasm/wam_adapter.cpp`, `wam-runtime.mjs` | The whole module lives inside one `AudioWorklet` |
 | WebCLAP adapter | `core/format/src/wasm/` + `examples/web-demos/wclap-build/` | Real CLAP, wasm-hosted; needs COOP/COEP for threaded shared memory |
-| Browser window host | `core/view/platform/web/` | `core/view`'s widget tree painted by **Skia Ganesh on WebGL2** |
+| Browser window host | `integrations/legacy-platform-hosts/web/src/` | `core/view`'s widget tree painted by **Skia Ganesh on WebGL2** |
 
 The audio side and the UI side are **independent**. The browser UI module is
 DSP-free and talks to audio only through the web player's `HostAdapter` seam, so
@@ -604,7 +604,7 @@ specific test when a fixture needs semantics beyond those shared invariants.
   frames without it.
 - The render loop is `requestAnimationFrame`-driven
   (`core/render/src/render_loop_emscripten.cpp`); DOM pointer/key events are
-  translated in `core/view/include/pulp/view/web/web_event_translate.hpp`.
+  translated in `integrations/legacy-platform-hosts/web/include/pulp/view/web/web_event_translate.hpp`.
 - **`WebInputRouter` must not re-derive overlay dismissal.** The browser host is
   a platform host like the macOS and Windows ones, and the policy for a
   `<View overlay>` popover — route a press inside it into its own subtree,
@@ -1559,3 +1559,22 @@ The wasi-sdk and Skia wasm archives are downloaded with
 `python3 tools/scripts/download_retry.py URL DEST` (6 attempts, jittered
 backoff on 5xx/timeouts, immediate failure on 4xx), then sha256-verified as
 before. Do not reintroduce a bare `curl -fsSL` for these.
+
+## Runtime context in the browser
+
+The WAM bridge (and each chain stage) publishes a context with
+`WrapperFormat::wam` built inline: no host detection runs, because the WAM
+source list does not compile `host_version.cpp` and a browser worklet has no
+host process to classify. The WebCLAP module compiles `clap_adapter.cpp` with
+`PULP_WCLAP`, so it reports `WrapperFormat::webclap` and does run
+`make_runtime_context()` (from `host_version.cpp`, already in its source list).
+`Processor::~Processor()` frees the published context, so
+`headless_defaults.cpp` defines that destructor body too.
+
+Contract: published exactly once, right after the factory returns and before
+any other call into the processor (`define_parameters`, `prepare`, `process`,
+`create_view`). A second `set_runtime_context()` keeps the first, returns
+false and asserts in debug. It lives in a side table keyed by `this`, because
+`Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
+`test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
+data member for it. Reference: `docs/reference/runtime-environment.md`.

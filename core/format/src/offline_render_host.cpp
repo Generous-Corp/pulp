@@ -1,4 +1,5 @@
 #include <pulp/format/offline_render_host.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -179,6 +180,11 @@ OfflineRenderResult OfflineRenderHost::render(const OfflineRenderOptions& option
     }
 
     try {
+        // OfflineRenderHost is a direct Processor entry point and can host
+        // third-party DSP. Apply the same callback-wide numeric-mode contract
+        // as live format adapters, including for processors that do not use
+        // snap_to_zero() internally.
+        pulp::signal::ScopedFlushDenormals flush_denormals;
         result.audio.resize(config_.output_channels, static_cast<std::size_t>(options.frame_count));
         result.audio.clear();
 

@@ -104,6 +104,13 @@ functions:
       - target
     docs: guides/dsp-hot-reload.md
 
+  - name: pulp_reload_host_ui
+    status: usable
+    summary: Like pulp_reload_host, and also force-retains and exports Pulp's editor surface so a thin reload logic can build its own Pulp view. Refuses configure in an SDK that serves Pulp::view from Vellum, where the logic stays DSP-only and the editor comes from a UI package.
+    required:
+      - target
+    docs: guides/dsp-hot-reload.md
+
   - name: pulp_profile_validate
     status: usable
     summary: Final gate of the PULP_PROFILE contract (tools/cmake/PulpProfiles.cmake). Under PULP_PROFILE=release it refuses the configure when any enforced option is ON, or warns per option and publishes PULP_PROFILE_OVERRIDDEN=ON under PULP_PROFILE_ALLOW_OVERRIDE; it records the profile-neutral options in PULP_PROFILE_NEUTRAL_RECORD. Call once, after the last governed option().
@@ -117,6 +124,13 @@ functions:
       - BUNDLE_ID
       - VERSION
     docs: reference/cmake.md#pulp_add_app
+
+  - name: pulp_link_standalone_host
+    status: usable
+    summary: Link the standalone host a program running pulp::format::StandaloneApp needs, Pulp's standalone or the view-free one in an SDK that serves its UI from Vellum; pulp::format alone carries no StandaloneApp.
+    required:
+      - target
+    docs: reference/cmake.md#pulp_link_standalone_host
 
   - name: pulp_declare_standalone_document_type
     status: usable

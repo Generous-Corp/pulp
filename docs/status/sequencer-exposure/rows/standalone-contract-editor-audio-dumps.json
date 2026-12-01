@@ -1,0 +1,50 @@
+{
+  "id": "standalone-contract-editor-audio-dumps",
+  "title": "A headless standalone contract editor writes the audio probe, scope and capture readouts",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "standalone-contract-editor-audio-dumps-20261201",
+  "owned_paths": [
+    "core/format/include/pulp/format/detail/standalone_contract_editor.hpp",
+    "core/format/src/standalone_contract_editor_mac.mm",
+    "core/format/src/standalone.cpp",
+    "test/test_standalone_contract_editor.mm",
+    "docs/status/sequencer-exposure/rows/standalone-contract-editor-audio-dumps.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/format/include/pulp/format/detail/standalone_contract_editor.hpp",
+      "needles": [
+        "std::function<void()> on_headless_dump;"
+      ]
+    },
+    {
+      "path": "test/test_standalone_contract_editor.mm",
+      "needles": [
+        "a headless standalone contract editor writes the audio probe and scope dumps"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "A detail option of the standalone contract window, set only by StandaloneApp for a headless run that requests an audio readout. No public type, sequencer, transport or timing contract changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI command, flag, or output contract changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation, schema, or handler changes; pulp_audio_probe_json and pulp_audio_scope reach the readouts they already document."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No runtime operation, executor binding, grant, or profile policy changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No design-time capability or authoring contract changes."
+    }
+  }
+}

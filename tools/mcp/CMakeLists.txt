@@ -98,7 +98,8 @@ add_library(pulp-mcp-core STATIC
     mcp_trace_tools.cpp
     mcp_kit_content_tools.cpp
     mcp_audio_tools.cpp
-    mcp_inspect_tools.cpp)
+    mcp_inspect_tools.cpp
+    mcp_ui_tools.cpp)
 target_compile_features(pulp-mcp-core PRIVATE cxx_std_20)
 target_include_directories(pulp-mcp-core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -110,6 +111,11 @@ target_link_libraries(pulp-mcp-core
         pulp::platform
         pulp::tool-gpu-health-model
         pulp::tool-gpu-probe-model)
+# Where Pulp's UI comes from Vellum in tree, the source-built pulp-screenshot
+# and Pulp's view capture are not built; the UI tools forward to Vellum or say
+# what replaces them.
+target_compile_definitions(pulp-mcp-core PRIVATE
+    PULP_MCP_UI_FROM_VELLUM=$<BOOL:${PULP_UI_FROM_VELLUM_IN_TREE}>)
 
 if(PULP_ENABLE_PROJECT_PACKAGE)
     target_sources(pulp-mcp-core PRIVATE

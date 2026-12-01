@@ -24,11 +24,18 @@ A build or artifact entry is reclaimable only when ALL of these hold:
   4. the tracked tree is clean;
   5. the entry holds no tracked file and carries no `.reaper-keep` marker.
 
-A whole lane is reclaimable only when every checkout in it is merged (rule 1),
-clean (rule 4, with no stray untracked files), has no unpushed commits and no
-stash, the whole lane has been idle for `--lane-idle-days` (7), nothing is
-open under it, no unassessed git repository hides inside it, and no linked
-worktree is involved.
+A whole lane is reclaimable only when every checkout in it has a head that
+reached the default branch or a merged PR (a closed, unmerged PR frees builds
+but never the lane), is clean (rule 4, with no untracked or git-ignored files
+outside build and large artifact entries), has no unpushed commits and no
+stash, owns no linked worktree, and records no active worktree lineage; the
+lane holds no file or directory outside its checkouts and no `.reaper-keep`
+marker inside any build or artifact entry; it has been idle for
+`--lane-idle-days` (7), nothing is open under it, and no unassessed git
+repository hides inside it.
+
+`--root` must be a directory named `lanes`, or hold a `.lane-reaper-root`
+file, so a checkout directory is never mistaken for a lane root.
 
 Any measurement that cannot be made (no `lsof`, a failed API call, an
 unparseable remote) blocks reclamation instead of passing it. Removal renames
@@ -60,6 +67,8 @@ DEFAULT_LANE_IDLE_DAYS = 7.0
 DEFAULT_MIN_ARTIFACT_MB = 100.0
 DEFAULT_CACHE_TTL_HOURS = 6.0
 KEEP_MARKER = ".reaper-keep"
+ROOT_NAME = "lanes"
+ROOT_MARKER = ".lane-reaper-root"
 REAPING_PREFIX = ".reaping-"
 EXIT_INSTRUMENT_UNAVAILABLE = 3
 
@@ -341,7 +350,7 @@ def is_tracked(co: Path, name: str) -> bool:
     return rc != 0 or bool(out.strip())
 
 
-def merged_state(co: Path, ctx: Context) -> tuple[bool, str]:
+def merged_state(co: Path, ctx: Context, allow_closed: bool = True) -> tuple[bool, str]:
     rc, head = git(co, "rev-parse", "HEAD")
     head = head.strip()
     if rc != 0 or not head:
@@ -360,8 +369,10 @@ def merged_state(co: Path, ctx: Context) -> tuple[bool, str]:
     if parsed is None:
         return False, "origin is not a recognised GitHub remote"
     state, detail = ctx.prs.lookup(parsed[0], parsed[1], head)
-    if state in ("merged", "closed"):
+    if state == "merged" or (state == "closed" and allow_closed):
         return True, f"PR {state}"
+    if state == "closed":
+        return False, "PR closed without a merge; only a merged head may take its lane"
     if state == "none":
         return False, "HEAD is not in the default branch and has no PR"
     return False, f"PR state {state}: {detail}"
@@ -373,6 +384,71 @@ def unpushed(co: Path) -> bool:
         return True
     rc, stash = git(co, "stash", "list")
     return rc != 0 or bool(stash.strip())
+
+
+def owns_linked_worktrees(co: Path) -> bool:
+    """True when other worktrees were added from this clone.
+
+    Their administrative data lives in this clone's `.git/worktrees`, so
+    removing the clone breaks checkouts that sit outside the lane.
+    """
+    gitdir = co / ".git"
+    if not gitdir.is_dir():
+        return False
+    try:
+        return any(os.scandir(gitdir / "worktrees"))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def lineage_active(co: Path) -> bool:
+    """True when the worktree lineage registry records an active branch."""
+    rc, out = git(co, "config", "--local", "--get-regexp", r"^branch\..*\.pulpworktreestatus$")
+    if rc not in (0, 1):
+        return True
+    return any(line.split()[-1:] == ["active"] for line in out.splitlines())
+
+
+def ignored_strays(co: Path, ctx: Context) -> list[str]:
+    """Git-ignored top-level entries that are not a build or artifact entry."""
+    rc, out = git(co, "status", "--porcelain", "--ignored", "--untracked-files=normal")
+    if rc != 0:
+        return ["status failed"]
+    known = {p.name for k, p in candidates(co, ctx) if k != "artifact" or is_big(p, ctx)}
+    return [top for top in (line[3:].strip('"').split("/")[0]
+                            for line in out.splitlines() if line.startswith("!! "))
+            if top not in known]
+
+
+def is_big(p: Path, ctx: Context) -> bool:
+    return disk_bytes(p) >= ctx.min_artifact_bytes
+
+
+def lane_level_strays(lane_dir: Path, checkouts: list[Path]) -> list[str]:
+    """Paths under the lane that lie outside every checkout.
+
+    Wrapper directories that lead to a checkout are walked; anything else
+    (notes, scratch files, a directory with no checkout) is retained data.
+    """
+    ckset = {str(c) for c in checkouts}
+    ancestors = {str(a) for c in checkouts for a in c.parents}
+    strays: list[str] = []
+
+    def walk(d: Path) -> None:
+        for e in safe_scandir(d):
+            p = str(Path(e.path))
+            if e.name.startswith(REAPING_PREFIX) or p in ckset:
+                continue
+            if p in ancestors and e.is_dir(follow_symlinks=False):
+                walk(Path(e.path))
+            else:
+                strays.append(os.path.relpath(p, lane_dir))
+
+    if str(lane_dir) not in ckset:
+        walk(lane_dir)
+    return strays
 
 
 def checkout_gate(co: Path, ctx: Context) -> str | None:
@@ -442,7 +518,7 @@ def untracked_strays(co: Path, ctx: Context) -> list[str]:
     rc, out = git(co, "status", "--porcelain", "--untracked-files=normal")
     if rc != 0:
         return ["status failed"]
-    known = {p.name for _, p in candidates(co, ctx)}
+    known = {p.name for k, p in candidates(co, ctx) if k != "artifact" or is_big(p, ctx)}
     strays = []
     for line in out.splitlines():
         if line.startswith("?? "):
@@ -479,9 +555,23 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item | N
     if ctx.live.busy(lane_dir):
         item.reasons.append("live process under the lane")
         return item
+    lane_strays = lane_level_strays(lane_dir, checkouts)
+    if lane_strays:
+        item.reasons.append(f"untracked data outside any checkout ({lane_strays[0]})")
+        return item
     for co in checkouts:
         if keep_marked(co):
             item.reasons.append(f"{KEEP_MARKER} present in {co.name}")
+            return item
+        marked = [p.name for _, p in candidates(co, ctx) if p.is_dir() and keep_marked(p)]
+        if marked:
+            item.reasons.append(f"{co.name}: {KEEP_MARKER} present in {marked[0]}")
+            return item
+        if owns_linked_worktrees(co):
+            item.reasons.append(f"{co.name}: other worktrees were added from this clone")
+            return item
+        if lineage_active(co):
+            item.reasons.append(f"{co.name}: worktree lineage records an active branch")
             return item
         if not tracked_clean(co):
             item.reasons.append(f"{co.name}: tracked tree is dirty")
@@ -490,10 +580,14 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item | N
         if strays:
             item.reasons.append(f"{co.name}: untracked files outside artifact dirs ({strays[0]})")
             return item
+        ignored = ignored_strays(co, ctx)
+        if ignored:
+            item.reasons.append(f"{co.name}: git-ignored files outside artifact dirs ({ignored[0]})")
+            return item
         if unpushed(co):
             item.reasons.append(f"{co.name}: unpushed commits or a stash")
             return item
-        ok, why = merged_state(co, ctx)
+        ok, why = merged_state(co, ctx, allow_closed=False)
         if not ok:
             item.reasons.append(f"{co.name}: {why}")
             return item
@@ -639,6 +733,11 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     if not root.is_dir():
         print(f"clean_lane_builds: root {root} is not a directory", file=sys.stderr)
+        return 2
+    if root.resolve().name != ROOT_NAME and not (root / ROOT_MARKER).exists():
+        print(f"clean_lane_builds: refusing root {root}: it must be a directory named "
+              f"'{ROOT_NAME}' or hold a {ROOT_MARKER} file, so a checkout directory is "
+              "never mistaken for a lane root", file=sys.stderr)
         return 2
     try:
         live = LiveFiles()

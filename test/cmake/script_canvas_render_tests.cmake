@@ -25,7 +25,8 @@ pulp_add_test_suite(pulp-test-widget-animation GROUP pulp-test-group-script-view
 # Auto UI tests
 pulp_add_test_suite(pulp-test-auto-ui GROUP pulp-test-group-script-view
     LIBRARIES pulp::view)
-if(APPLE)
+pulp_test_retired_in_vellum_mode(pulp-test-group-script-view _pulp_retired)
+if(APPLE AND NOT _pulp_retired)
     # The CoreGraphics-vs-Skia face parity case decodes both PNGs with ImageIO.
     target_sources(pulp-test-group-script-view PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/png_rgba_decode_apple.cpp)
@@ -49,8 +50,8 @@ pulp_add_test_suite(pulp-test-view-bridge GROUP pulp-test-group-script-format
     TEST_PREFIX "lifecycle::"
     LABELS lifecycle)
 pulp_test_data(pulp-test-view-bridge NO_DEFINE
-    PATHS core/format/include/pulp/format/clap_entry.hpp core/format/src/vst3_plug_view.cpp
-        core/format/src/au_view_controller_mac.mm core/format/src/au_view_controller_ios.mm
+    PATHS core/format/src/clap_adapter.cpp core/format/src/vst3_plug_view.cpp
+        core/format/src/au_view_controller_mac.mm integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm
         core/format/src/au_v2_cocoa_view.mm core/format/src/aax_effect_gui.cpp
         core/format/src/standalone.cpp)
 
@@ -89,21 +90,26 @@ pulp_add_test_suite(pulp-test-js-engine GROUP pulp-test-group-script-view
 
 # Build-time script bytecode: pulp_add_js_bytecode() end to end (generator,
 # embedding, registration) plus the blob checks.
-include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpJsBytecode.cmake")
-set(_pulp_js_bytecode_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/js-bytecode/embedded_fixture.js")
-configure_file("${_pulp_js_bytecode_fixture}"
-    "${CMAKE_CURRENT_BINARY_DIR}/js-bytecode/embedded_bridge_fixture.js" COPYONLY)
-pulp_add_js_bytecode(js_bytecode_embed_fixture
-    SOURCES "${_pulp_js_bytecode_fixture}")
-pulp_add_js_bytecode(js_bytecode_embed_bridge_fixture
-    SOURCES "${CMAKE_CURRENT_BINARY_DIR}/js-bytecode/embedded_bridge_fixture.js"
-    NAMESPACE js_bytecode_embed_fixture
-    WIDGET_BRIDGE_SCRIPT)
-pulp_add_test_suite(pulp-test-js-bytecode-embed
-    LIBRARIES pulp::view js_bytecode_embed_fixture js_bytecode_embed_bridge_fixture
-    COMPILE_DEFINITIONS PULP_TEST_JS_BYTECODE_FIXTURE="${_pulp_js_bytecode_fixture}")
-pulp_test_data(pulp-test-js-bytecode-embed NO_DEFINE
-    PATHS test/fixtures/js-bytecode/embedded_fixture.js)
+# The in-tree Vellum UI mode retires this suite: the generator is Pulp's own
+# view, which that mode does not build.
+pulp_test_retired_in_vellum_mode(pulp-test-js-bytecode-embed _pulp_retired)
+if(NOT _pulp_retired)
+    include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpJsBytecode.cmake")
+    set(_pulp_js_bytecode_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/js-bytecode/embedded_fixture.js")
+    configure_file("${_pulp_js_bytecode_fixture}"
+        "${CMAKE_CURRENT_BINARY_DIR}/js-bytecode/embedded_bridge_fixture.js" COPYONLY)
+    pulp_add_js_bytecode(js_bytecode_embed_fixture
+        SOURCES "${_pulp_js_bytecode_fixture}")
+    pulp_add_js_bytecode(js_bytecode_embed_bridge_fixture
+        SOURCES "${CMAKE_CURRENT_BINARY_DIR}/js-bytecode/embedded_bridge_fixture.js"
+        NAMESPACE js_bytecode_embed_fixture
+        WIDGET_BRIDGE_SCRIPT)
+    pulp_add_test_suite(pulp-test-js-bytecode-embed
+        LIBRARIES pulp::view js_bytecode_embed_fixture js_bytecode_embed_bridge_fixture
+        COMPILE_DEFINITIONS PULP_TEST_JS_BYTECODE_FIXTURE="${_pulp_js_bytecode_fixture}")
+    pulp_test_data(pulp-test-js-bytecode-embed NO_DEFINE
+        PATHS test/fixtures/js-bytecode/embedded_fixture.js)
+endif()
 
 # Cooperative-interrupt (runaway-abort) tests for the QuickJS backend
 pulp_add_test_suite(pulp-test-js-engine-interrupt GROUP pulp-test-group-script-view
@@ -231,13 +237,16 @@ endif()
 # register whatever order the targets were configured in. The CoreGraphics /
 # ImageIO / CoreServices frameworks back the CoreGraphicsCanvas cases on Apple.
 pulp_add_test_group(pulp-test-group-canvas LIBRARIES pulp::canvas)
-if(PULP_HAS_SKIA)
-    target_compile_definitions(pulp-test-group-canvas PRIVATE PULP_HAS_SKIA=1)
-    target_include_directories(pulp-test-group-canvas PRIVATE ${SKIA_INCLUDE_DIRS})
-endif()
-if(APPLE)
-    target_link_libraries(pulp-test-group-canvas PRIVATE
-        "-framework CoreGraphics" "-framework ImageIO" "-framework CoreServices")
+pulp_test_retired_in_vellum_mode(pulp-test-group-canvas _pulp_retired)
+if(NOT _pulp_retired)
+    if(PULP_HAS_SKIA)
+        target_compile_definitions(pulp-test-group-canvas PRIVATE PULP_HAS_SKIA=1)
+        target_include_directories(pulp-test-group-canvas PRIVATE ${SKIA_INCLUDE_DIRS})
+    endif()
+    if(APPLE)
+        target_link_libraries(pulp-test-group-canvas PRIVATE
+            "-framework CoreGraphics" "-framework ImageIO" "-framework CoreServices")
+    endif()
 endif()
 
 # Canvas tests
@@ -593,6 +602,9 @@ pulp_add_test_suite(pulp-test-edit-history LIBRARIES pulp::state)
 pulp_add_test_suite(pulp-test-host-version GROUP pulp-test-group-script-format
     LIBRARIES pulp::format)
 pulp_add_test_suite(pulp-test-host-quirks GROUP pulp-test-group-script-format
+    LIBRARIES pulp::format)
+# Processor runtime context + once-per-process host detection
+pulp_add_test_suite(pulp-test-runtime-context GROUP pulp-test-group-script-format
     LIBRARIES pulp::format)
 
 # Host-quirks catalog parity: the
