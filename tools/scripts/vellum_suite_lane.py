@@ -161,6 +161,14 @@ def respell(text: str) -> str:
     text = RESPELL_NAMESPACE_DECL.sub(lambda m: f"namespace vellum::{m.group(1)}", text)
     text = RESPELL_NAMESPACE.sub(lambda m: f"vellum::{m.group(1)}", text)
     text = USING_PULP.sub(lambda m: f"{m.group(1)}using namespace pulp;\n{m.group(1)}using namespace vellum;", text)
+    # Code inside `namespace pulp {` that spells view:: or canvas:: relative to
+    # pulp now names Vellum's, through a namespace alias at the top of the block.
+    if re.search(r"^\s*namespace pulp\s*\{", text, re.M):
+        aliases = [f"namespace {ns} = ::vellum::{ns};" for ns in ("view", "canvas", "render")
+                   if re.search(rf"(?<![:\w]){ns}::", text)]
+        if aliases:
+            text = re.sub(r"^(\s*)namespace pulp\s*\{", lambda m: f"{m.group(0)}\n{m.group(1)}" + " ".join(aliases),
+                          text, count=1, flags=re.M)
     if audio:
         text = re.sub(r"^(\s*)using namespace vellum::view;\s*$",
                       lambda m: f"{m.group(1)}using namespace vellum::view;\n{m.group(1)}using namespace pulp::vellum_audio;",
@@ -230,6 +238,7 @@ def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_s
         texts: list[str] = []
         sources = []
         roots = [Path(suite["directory"]), test_root, source_root] + \
+            [Path(src).parent for src in suite["sources"] if "$<" not in src] + \
             [Path(d) for d in suite["include_dirs"] if "$<" not in d]
         pending = []
         for i, src in enumerate(suite["sources"]):
@@ -269,7 +278,17 @@ def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_s
         # resolved beside itself ("sibling.hpp", "../../tools/...") is found
         # through the original's directory instead.
         incs = [d for d in suite["include_dirs"] if "$<" not in d]
-        for original in {Path(src).parent for src in suite["sources"] if "$<" not in src}:
+        for original in sorted({Path(src).parent for src in suite["sources"] if "$<" not in src}):
+            # The respelt copies of headers beside the original come first.
+            try:
+                shadow = overlay / original.relative_to(test_root)
+            except ValueError:
+                try:
+                    shadow = overlay / original.relative_to(source_root)
+                except ValueError:
+                    shadow = None
+            if shadow is not None and str(shadow) not in incs:
+                incs.insert(0, str(shadow))
             if str(original) not in incs:
                 incs.append(str(original))
         targets.append({"name": name, "sources": [s.relative_to(out).as_posix() for s in sources],
