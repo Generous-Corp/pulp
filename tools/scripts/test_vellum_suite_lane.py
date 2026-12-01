@@ -121,7 +121,11 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(built, ["pulp-test-a"])
         suites = json.loads((out / "suites.json").read_text(encoding="utf-8"))
         self.assertEqual([s["name"] for s in suites], ["pulp-test-a"])
-        self.assertEqual(suites[0]["definitions"], ['FIX="/x"'])
+        src = self.root / "src"
+        self.assertEqual(suites[0]["definitions"], ['FIX="/x"', f'PULP_SOURCE_DIR="{src.as_posix()}"'])
+        # The originals' directories, so their quoted relative includes resolve.
+        self.assertIn(str(src / "test"), suites[0]["include_dirs"])
+        self.assertIn(str(src / "test/harness"), suites[0]["include_dirs"])
         self.assertEqual(len(suites[0]["sources"]), 2)
         respelt = (out / suites[0]["sources"][0]).read_text(encoding="utf-8")
         self.assertIn("#include <vellum/view/view.hpp>", respelt)

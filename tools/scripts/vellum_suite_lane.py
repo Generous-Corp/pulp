@@ -229,7 +229,16 @@ def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_s
         if found:
             problems.append(f"{name}: marked lane, but the scan finds {', '.join(found)}")
         defs = [d for d in suite["compile_definitions"] if "$<" not in d]
+        # Every Pulp test target sees the source root (test/CMakeLists.txt).
+        if not any(d.startswith("PULP_SOURCE_DIR=") for d in defs):
+            defs.append(f'PULP_SOURCE_DIR="{source_root.as_posix()}"')
+        # The copies live elsewhere, so a quoted include that the original
+        # resolved beside itself ("sibling.hpp", "../../tools/...") is found
+        # through the original's directory instead.
         incs = [d for d in suite["include_dirs"] if "$<" not in d]
+        for original in {Path(src).parent for src in suite["sources"] if "$<" not in src}:
+            if str(original) not in incs:
+                incs.append(str(original))
         targets.append({"name": name, "sources": [s.relative_to(out).as_posix() for s in sources],
                         "definitions": defs, "include_dirs": incs,
                         "libraries": suite["libraries"], "test_spec": suite["test_spec"]})
