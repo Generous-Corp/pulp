@@ -1069,10 +1069,33 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 11 tests retired from this mode \\(7 retired, 3 pending, 0 default-only, 1 containers\\)" "the retired count by class")
     # What CTest sees: the unlisted tests are registered, the retired suite and
     # the retired catch_discover_tests() target are not.
+    # Names come from `ctest -N`, not the generated file's text: how CMake
+    # quotes an add_test() name there ("x" or [=[x]=]) differs by version. An
+    # unbuilt discovery target is listed as <target>_NOT_BUILT-<hash>.
+    execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${FIXTURE_DIR}/retired-on/build" -N
+        RESULT_VARIABLE _nrc OUTPUT_VARIABLE _listing ERROR_VARIABLE _nerr)
+    if(NOT _nrc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: ctest -N failed in the mode fixture:\n${_nerr}")
+    endif()
+    string(REGEX MATCHALL "Test +#[0-9]+: [^\n]+" _lines "${_listing}")
+    set(_ctest_names "")
+    foreach(_line IN LISTS _lines)
+        string(REGEX REPLACE "^Test +#[0-9]+: " "" _name "${_line}")
+        string(REGEX REPLACE "_NOT_BUILT(-[0-9a-f]+)?$" "" _name "${_name}")
+        list(APPEND _ctest_names "${_name}")
+    endforeach()
+    foreach(_name kept-suite kept-group kept-plain)
+        if(NOT _name IN_LIST _ctest_names)
+            message(FATAL_ERROR "retired-tests: ctest -N does not list the unlisted test ${_name} (it lists: ${_ctest_names})")
+        endif()
+    endforeach()
+    foreach(_name gone-catch gone-suite)
+        if(_name IN_LIST _ctest_names)
+            message(FATAL_ERROR "retired-tests: ctest -N lists the retired test ${_name}")
+        endif()
+    endforeach()
+    # The generated file must not mention a retired name at all, in any quoting.
     file(READ "${FIXTURE_DIR}/retired-on/build/CTestTestfile.cmake" _ctest)
-    _expect("${_ctest}" "kept-suite" "the unlisted suite's discovery in CTestTestfile")
-    _expect("${_ctest}" "kept-group" "the unlisted group's discovery in CTestTestfile")
-    _expect("${_ctest}" "add_test\\(\"kept-plain\"" "the unlisted plain test registered")
     _reject("${_ctest}" "gone-catch" "the retired catch_discover_tests() target in CTestTestfile")
     _reject("${_ctest}" "gone-suite" "the retired suite in CTestTestfile")
     _reject("${_ctest}" "DISABLED" "a disabled registration")
