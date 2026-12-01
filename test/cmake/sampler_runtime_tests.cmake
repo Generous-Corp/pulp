@@ -644,8 +644,8 @@ pulp_add_test_suite(pulp-test-subgraph-voices
 pulp_add_test_suite(pulp-test-output-guard-fast-math
     SOURCES test_output_guard_fast_math.cpp
     LIBRARIES pulp::audio)
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(pulp-test-output-guard-fast-math PRIVATE -ffast-math)
-elseif(MSVC)
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     target_compile_options(pulp-test-output-guard-fast-math PRIVATE /fp:fast)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(pulp-test-output-guard-fast-math PRIVATE -ffast-math)
 endif()
