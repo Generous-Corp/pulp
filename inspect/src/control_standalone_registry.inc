@@ -5,7 +5,9 @@
 //
 // Included inside namespace pulp::inspect by exactly one linked composition
 // (control_standalone_host.cpp or control_standalone_host_contract.cpp), so
-// each definition has one home in any build.
+// each definition has one home in any build. A composition that defines
+// PULP_CONTROL_STANDALONE_REGISTRY_REFUSES_RUNTIME_EVALUATOR before the
+// include refuses the runtime evaluator factory.
 
 namespace {
 
@@ -14,10 +16,12 @@ std::atomic<detail::StandaloneSequencerStateChannelFactory>& sequencer_channel_f
     return factory;
 }
 
+#ifndef PULP_CONTROL_STANDALONE_REGISTRY_REFUSES_RUNTIME_EVALUATOR
 std::atomic<detail::StandaloneRuntimeEvaluatorFactory>& evaluator_factory() {
     static std::atomic<detail::StandaloneRuntimeEvaluatorFactory> factory{nullptr};
     return factory;
 }
+#endif
 
 std::atomic<detail::StandaloneControlAuthorHooksFactory>& author_hooks_factory() {
     static std::atomic<detail::StandaloneControlAuthorHooksFactory> factory{nullptr};
@@ -77,6 +81,18 @@ create_standalone_sequencer_state_channel(format::Processor& processor) {
     return factory ? factory(processor) : nullptr;
 }
 
+#ifdef PULP_CONTROL_STANDALONE_REGISTRY_REFUSES_RUNTIME_EVALUATOR
+// A composition without runtime evaluation refuses the factory, so a plug-in
+// that installs one learns it will never run rather than holding it unused.
+bool install_standalone_runtime_evaluator_factory(StandaloneRuntimeEvaluatorFactory) noexcept {
+    return false;
+}
+
+std::shared_ptr<RuntimeEvaluator> create_standalone_runtime_evaluator(format::Processor&,
+                                                                      format::ViewBridge&) {
+    return {};
+}
+#else
 bool install_standalone_runtime_evaluator_factory(
     StandaloneRuntimeEvaluatorFactory factory) noexcept {
     if (!factory)
@@ -91,6 +107,7 @@ std::shared_ptr<RuntimeEvaluator> create_standalone_runtime_evaluator(format::Pr
     const auto factory = evaluator_factory().load(std::memory_order_acquire);
     return factory ? factory(processor, bridge) : nullptr;
 }
+#endif
 
 bool install_standalone_timeline_document_session_factory(
     StandaloneTimelineDocumentSessionFactory factory) noexcept {

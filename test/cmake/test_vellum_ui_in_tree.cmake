@@ -198,13 +198,19 @@ endfunction()
 # broker daemon test (PULP_CONTROL_DAEMON_TEST) against it and against the mode's
 # Standalone control host: each write is refused without the lease, a parameter
 # gesture, a sequencer edit and a transport loop write are accepted with it,
-# and the edit is refused again after release. Skipped, and said so, when the
-# default tree did not build that test.
+# and the edit is refused again after release. With REQUIRE_VELLUM (the Vellum
+# SDK consumer lane) a missing daemon test fails the scenario; otherwise it is
+# skipped, and said so.
 function(_vellum_in_tree_control_lease build_dir)
     if(NOT APPLE)
         return()
     endif()
     if(NOT PULP_CONTROL_DAEMON_TEST OR NOT EXISTS "${PULP_CONTROL_DAEMON_TEST}")
+        if(REQUIRE_VELLUM)
+            message(FATAL_ERROR "real: REQUIRE_VELLUM is on but no broker daemon test was "
+                "passed in (PULP_CONTROL_DAEMON_TEST='${PULP_CONTROL_DAEMON_TEST}'), so the "
+                "controller lease would not be driven in the mode")
+        endif()
         message(STATUS "real: the controller lease is not driven in the mode; "
             "no broker daemon test was passed in (PULP_CONTROL_DAEMON_TEST)")
         return()

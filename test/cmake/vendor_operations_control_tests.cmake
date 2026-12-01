@@ -27,7 +27,15 @@ endif()
 # A real controlled Standalone product that declares vendor operations, driven
 # through the broker by the shipped CLI and pulp-mcp.
 function(_pulp_register_vendor_operations_control_e2e)
+# The product fixture links the full Standalone composition by its marker
+# symbol, so it is registered only where the runtime holds that composition.
+set(_composition "")
+if(TARGET pulp-inspect-standalone-runtime)
+    get_target_property(_composition pulp-inspect-standalone-runtime
+        PULP_CONTROL_STANDALONE_COMPOSITION)
+endif()
 if(PULP_ENABLE_INSPECTOR AND APPLE AND NOT IOS AND NOT PULP_IOS AND
+   _composition STREQUAL "full" AND
    TARGET pulp::inspect-standalone-runtime AND TARGET pulp-cli AND TARGET pulp-mcp)
     find_program(_pulp_vendor_codesign codesign REQUIRED)
     set(_fixture pulp-control-vendor-product-fixture)

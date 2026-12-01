@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <choc/text/choc_JSON.h>
@@ -1240,20 +1241,27 @@ TEST_CASE("a contract-composition Standalone host serves session control and a l
         return client.request(next, 5s);
     };
 
-    const auto read = invoke("dev.pulp.state/read@1", R"({"include_catalog":true})");
-    INFO(read.explanation);
-    REQUIRE(read.succeeded());
-    REQUIRE(read.response->state == ControlReceiptState::Completed);
-    const auto initial_generation = static_cast<std::uint64_t>(
-        choc::json::parse(read.response->detail_json)["state_generation"].getInt64());
+    const auto read_state = [&] {
+        const auto state = invoke("dev.pulp.state/read@1", R"({"include_catalog":true})");
+        INFO(state.explanation);
+        REQUIRE(state.succeeded());
+        REQUIRE(state.response->state == ControlReceiptState::Completed);
+        const auto detail = choc::json::parse(state.response->detail_json);
+        return std::pair{static_cast<std::uint64_t>(detail["state_generation"].getInt64()),
+                         detail["parameters"][0]["normalized"].getFloat64()};
+    };
+    const auto [initial_generation, initial_value] = read_state();
+    REQUIRE(initial_value != 0.75);
 
-    // Control: without the controller lease the gesture is refused.
+    // Control: without the controller lease the gesture is refused, and the
+    // parameter keeps its value.
     const auto denied = invoke(
         "dev.pulp.state/parameter-gesture@1",
         R"({"idempotency_key":"contract-missing-controller","normalized_value":0.75,"parameter_id":1})",
         initial_generation);
     REQUIRE(denied.response);
     CHECK(denied.response->result_code == ControlResultCode::LeaseConflict);
+    CHECK(read_state().second == initial_value);
 
     const auto acquired = invoke("dev.pulp.session/control@1", R"({"action":"acquire"})");
     INFO(acquired.explanation);
@@ -1269,14 +1277,22 @@ TEST_CASE("a contract-composition Standalone host serves session control and a l
     REQUIRE(gesture.succeeded());
     REQUIRE(gesture.response->state == ControlReceiptState::Completed);
     CHECK(choc::json::parse(gesture.response->detail_json)["applied"].getBool());
-    const auto after = invoke("dev.pulp.state/read@1", R"({"include_catalog":true})");
-    REQUIRE(after.succeeded());
-    CHECK(choc::json::parse(after.response->detail_json)["parameters"][0]["normalized"]
-              .getFloat64() == 0.75);
+    const auto [applied_generation, applied_value] = read_state();
+    CHECK(applied_value == 0.75);
 
     const auto released = invoke("dev.pulp.session/control@1", R"({"action":"release"})");
     REQUIRE(released.succeeded());
     REQUIRE(released.response->state == ControlReceiptState::Completed);
+
+    // After release the lease is gone again: a gesture is refused and the value
+    // the leased gesture applied stays.
+    const auto after_release = invoke(
+        "dev.pulp.state/parameter-gesture@1",
+        R"({"idempotency_key":"contract-after-release","normalized_value":0.25,"parameter_id":1})",
+        applied_generation);
+    REQUIRE(after_release.response);
+    CHECK(after_release.response->result_code == ControlResultCode::LeaseConflict);
+    CHECK(read_state().second == 0.75);
     daemon.stop();
 #else
     SKIP("the installed control host is macOS-only");
@@ -1393,8 +1409,8 @@ TEST_CASE("a contract-composition Standalone host serves a leased sequencer edit
         REQUIRE(diagnostics.succeeded());
         REQUIRE(diagnostics.response->state == ControlReceiptState::Completed);
         REQUIRE(diagnostics.response->artifacts.size() == 1);
-        const auto artifact = client.read_artifact(
-            diagnostics.response->artifacts[0].artifact_id, 0, 1024 * 1024, 5s);
+        const auto artifact = client.read_artifact(diagnostics.response->artifacts[0].artifact_id,
+                                                   0, 1024 * 1024, 5s);
         REQUIRE(artifact.status == ControlArtifactStatus::Read);
         REQUIRE(artifact.eof);
         return std::string(reinterpret_cast<const char*>(artifact.bytes.data()),
@@ -1409,9 +1425,9 @@ TEST_CASE("a contract-composition Standalone host serves a leased sequencer edit
     // 120 bpm and 48 kHz that is exactly 96000 samples, so the transport
     // accepts the range as given.
     constexpr std::int64_t kFourQuarters = 4 * 705'600;
-    const std::string loop_write =
-        R"({"action":"set-range","start_tick":0,"end_tick":)" + std::to_string(kFourQuarters) +
-        R"(,"idempotency_key":"contract-loop"})";
+    const std::string loop_write = R"({"action":"set-range","start_tick":0,"end_tick":)" +
+                                   std::to_string(kFourQuarters) +
+                                   R"(,"idempotency_key":"contract-loop"})";
 
     // Without the controller lease both writes are refused, and the refused
     // edit never reaches the engine.

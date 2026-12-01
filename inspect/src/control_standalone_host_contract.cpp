@@ -236,6 +236,9 @@ std::unique_ptr<format::StandaloneControlHost> make_control_standalone_host() {
     return std::make_unique<ContractStandaloneControlHost>();
 }
 
+// Runtime evaluation is the full composition's.
+#define PULP_CONTROL_STANDALONE_REGISTRY_REFUSES_RUNTIME_EVALUATOR 1
 #include "control_standalone_registry.inc"
+#undef PULP_CONTROL_STANDALONE_REGISTRY_REFUSES_RUNTIME_EVALUATOR
 
 } // namespace pulp::inspect

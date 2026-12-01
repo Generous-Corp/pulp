@@ -42,17 +42,15 @@ class ContractSequencerProcessor final : public pulp::format::Processor {
     }
 
     void define_parameters(pulp::state::StateStore& store) override {
-        store.add_parameter({.id = 1,
-                             .name = "Level",
-                             .range = {.min = 0.0f, .max = 1.0f, .default_value = 0.5f}});
+        store.add_parameter(
+            {.id = 1, .name = "Level", .range = {.min = 0.0f, .max = 1.0f, .default_value = 0.5f}});
     }
 
     void prepare(const pulp::format::PrepareContext&) override {}
 
     void process(pulp::audio::BufferView<float>& output,
-                 const pulp::audio::BufferView<const float>&,
-                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
-                 const pulp::format::ProcessContext&) override {
+                 const pulp::audio::BufferView<const float>&, pulp::midi::MidiBuffer&,
+                 pulp::midi::MidiBuffer&, const pulp::format::ProcessContext&) override {
         output.clear();
     }
 };
@@ -127,9 +125,19 @@ std::unique_ptr<pulp::format::Processor> create_processor() {
     return std::make_unique<ContractSequencerProcessor>();
 }
 
+std::shared_ptr<pulp::inspect::RuntimeEvaluator>
+unused_runtime_evaluator(pulp::format::Processor&, pulp::format::ViewBridge&) {
+    return {};
+}
+
 } // namespace
 
 int main() {
+    // The contract composition has no runtime evaluation, so it refuses the
+    // factory rather than holding one it will never call.
+    if (pulp::inspect::detail::install_standalone_runtime_evaluator_factory(
+            &unused_runtime_evaluator))
+        return 67;
     if (!fixture().transport_ready ||
         !pulp::inspect::detail::install_standalone_control_author_hooks_factory(
             &contract_sequencer_hooks) ||

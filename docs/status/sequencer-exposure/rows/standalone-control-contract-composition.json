@@ -9,7 +9,8 @@
     "inspect/src/control_standalone_host_contract.cpp",
     "inspect/src/control_standalone_host_core.hpp",
     "inspect/src/control_standalone_registry.inc",
-    "docs/status/sequencer-exposure/rows/standalone-control-contract-composition.json"
+    "docs/status/sequencer-exposure/rows/standalone-control-contract-composition.json",
+    "test/fixtures/control_contract_sequencer_host.cpp"
   ],
   "evidence": [
     {
@@ -42,7 +43,7 @@
     },
     "live_product_control": {
       "disposition": "not_applicable",
-      "rationale": "No runtime operation, executor binding, grant, or profile policy changes: the same executors serve the same operations behind the same installed host, moved into a core the full and contract compositions share."
+      "rationale": "No operation, executor, grant or profile policy is added or redefined: the contract composition serves existing operations through the executors the full composition uses, moved into a core both share. What changes is reach: a Standalone built from an SDK whose UI comes from Vellum now serves those operations (session control and the controller lease, sequencer, transport loop, timeline, sample-region, graph and vendor operations) instead of instance and state reads only."
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",

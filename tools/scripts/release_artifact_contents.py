@@ -126,6 +126,39 @@ CONTROL_STANDALONE_HOST_CAPABILITY_SETS = (
         )
     ),
 )
+SDK_PULP_CONFIG_MEMBER = "pulp-sdk/lib/cmake/Pulp/PulpConfig.cmake"
+
+
+def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple[str, ...], ...]:
+    """The capability sets a host may declare, given where the SDK's UI comes from.
+
+    The contract composition exists only where the UI comes from Vellum, and the
+    full composition (with GPU health) only where it does not; either SDK may
+    hold the minimal composition when GPU is off.
+    """
+    excluded = set(
+        CONTROL_STANDALONE_HOST_GPU_CAPABILITIES
+        if ui_from_vellum
+        else CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES
+    )
+    return tuple(
+        entry
+        for entry in CONTROL_STANDALONE_HOST_CAPABILITY_SETS
+        if not excluded.intersection(entry)
+    )
+
+
+def sdk_ui_from_vellum(archive: "Archive") -> bool:
+    """Whether the archive's PulpConfig.cmake records an SDK whose UI comes from Vellum."""
+    if SDK_PULP_CONFIG_MEMBER not in set(archive.members):
+        return False
+    config = archive.read(SDK_PULP_CONFIG_MEMBER, limit=4 * 1024 * 1024).decode(
+        "utf-8", errors="replace"
+    )
+    match = re.search(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)', config, re.M)
+    return bool(match) and match.group(1).upper() in {"ON", "TRUE", "1", "YES"}
+
+
 CONTROL_STANDALONE_HOST_MANIFEST_FIELDS = frozenset(
     {
         "schema",
@@ -968,6 +1001,8 @@ def verify_control_standalone_host(
     host_member: str,
     manifest_member: str,
     expected_registry_digest: str | None = None,
+    *,
+    ui_from_vellum: bool = False,
 ) -> None:
     manifest_bytes = archive.read(manifest_member, limit=64 * 1024)
     try:
@@ -1006,16 +1041,16 @@ def verify_control_standalone_host(
     }
     # capabilities are validated apart from the uniform comparison above because
     # more than one set is legitimate: a GPU-disabled build declares the base
-    # operations, a GPU-enabled build declares those plus the GPU health probe.
+    # operations; a GPU-enabled build declares those plus the GPU health probe,
+    # or, where the UI comes from Vellum, plus session control and a parameter
+    # gesture. Which of the last two is accepted follows the SDK, so a contract
+    # host cannot ship in an SDK with Pulp's own UI or the reverse.
+    accepted = control_standalone_host_capability_sets(ui_from_vellum)
     capabilities = document.get("capabilities")
-    if (
-        not isinstance(capabilities, list)
-        or tuple(capabilities) not in CONTROL_STANDALONE_HOST_CAPABILITY_SETS
-    ):
+    if not isinstance(capabilities, list) or tuple(capabilities) not in accepted:
         mismatches["capabilities"] = (
             capabilities,
-            "one of "
-            + repr([list(entry) for entry in CONTROL_STANDALONE_HOST_CAPABILITY_SETS]),
+            "one of " + repr([list(entry) for entry in accepted]),
         )
     build_id = document.get("build_id")
     if not isinstance(build_id, str) or not re.fullmatch(r"build:[0-9a-f]{32}", build_id):
@@ -1054,6 +1089,8 @@ def verify_cli_archive(
     matrix: ProductMatrix = DEFAULT_MATRIX,
     expected_registry_digest: str | None = None,
     source_root: Path | None = None,
+    *,
+    ui_from_vellum: bool = False,
 ) -> None:
     with Archive(path) as archive:
         expected = cli_members(platform, matrix, version)
@@ -1079,6 +1116,7 @@ def verify_cli_archive(
                 CONTROL_STANDALONE_HOST_CLI_MEMBER,
                 CONTROL_STANDALONE_HOST_CLI_MANIFEST,
                 expected_registry_digest,
+                ui_from_vellum=ui_from_vellum,
             )
 
 
@@ -1292,6 +1330,7 @@ def verify_sdk_archive(
                 CONTROL_STANDALONE_HOST_SDK_MEMBER,
                 CONTROL_STANDALONE_HOST_SDK_MANIFEST,
                 expected_registry_digest,
+                ui_from_vellum=sdk_ui_from_vellum(archive),
             )
 
         if not platform.startswith("darwin-"):
@@ -1363,6 +1402,10 @@ def verify_platform(
     for path in (cli, sdk):
         if not path.is_file():
             raise ContentError(f"missing release archive: {path.name}")
+    # The CLI archive carries no PulpConfig; its Standalone host comes from the
+    # same build as the SDK, so the SDK says where the UI comes from.
+    with Archive(sdk) as sdk_archive:
+        ui_from_vellum = sdk_ui_from_vellum(sdk_archive)
     verify_cli_archive(
         cli,
         platform,
@@ -1370,6 +1413,7 @@ def verify_platform(
         matrix,
         expected_registry_digest,
         source_root,
+        ui_from_vellum=ui_from_vellum,
     )
     verify_sdk_archive(
         sdk, platform, version, source_sha, matrix, expected_registry_digest
