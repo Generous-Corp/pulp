@@ -281,6 +281,7 @@ struct LifecycleProbe {
     int ticks = 0;
     bool host_attached_at_open = false;
     bool host_attached_at_close = false;
+    int presents_at_open = -1;
 };
 
 class HookView : public ::vellum::view::View {
@@ -296,6 +297,8 @@ class HookView : public ::vellum::view::View {
     void editor_opened() {
         ++lifecycle->opens;
         lifecycle->host_attached_at_open = plugin_view_host()->is_attached();
+        if (auto* stub = dynamic_cast<StubHost*>(plugin_view_host()))
+            lifecycle->presents_at_open = stub->present_first_frame_calls;
     }
     void editor_closing() {
         ++lifecycle->closes;
@@ -782,6 +785,18 @@ TEST_CASE("A Vellum root receives lifecycle callbacks at native attachment edges
     CHECK_FALSE(f.editor->set_size({640, 480, 1.0}));
     f.editor.reset();
     CHECK(f.lifecycle.closes == 2);
+}
+
+// The host painted the tree it had when it parented the view; a root's open
+// callback can change that tree, so the editor presents again before attach
+// returns, and the host shows the opened tree first.
+TEST_CASE("A Vellum editor presents the opened tree before attach returns",
+          "[pulp-vellum][editor][lifecycle-hook][first-frame]") {
+    HookFixture f;
+    REQUIRE(f.editor->attach(f.parent()));
+    CHECK(f.lifecycle.opens == 1);
+    CHECK(f.lifecycle.presents_at_open == 0);
+    CHECK(f.host->present_first_frame_calls == 1);
 }
 
 #if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
