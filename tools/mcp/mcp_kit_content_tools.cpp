@@ -136,7 +136,6 @@ std::string handle_kit_verify(const std::string& params_json) {
                       shell_quote(path) + " --project " + shell_quote(root.string()) +
                       " --json 2>&1";
     if (extract_bool(params_json, "execute_screenshots", false)) {
-
         cmd = shell_quote(resolve_cli_binary(root).string()) + " kit verify " + shell_quote(path) +
               " --project " + shell_quote(root.string()) + " --json --execute-screenshots";
         auto backend = extract_string(params_json, "screenshot_backend");
