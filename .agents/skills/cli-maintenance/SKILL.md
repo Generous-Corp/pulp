@@ -470,6 +470,15 @@ adds a default `-DPULP_UI=`, silently changes which Vellum a build gets. Keep
 both CLIs out of it and let a raw `cmake` configure behave the same as
 `pulp build`; `tools/scripts/test_vellum_resolve.py` covers the configure side.
 
+### `pulp ship` artifact guards share one scanner
+
+`tools/cli/sdk_distribution_guard.cpp` walks an artifact once per guard through
+`first_offending_file()`: the dev-shared runtime and the editor-automation test
+seam are two predicates over the same walk, which fails closed (the artifact
+itself is the offender) on an unreadable path, a symlink cycle or a tree deeper
+than 64. Add a new "never distribute" check as another predicate there rather
+than a second walker, and refuse it in `cmd_ship.cpp` beside the existing ones.
+
 ### The dev-shared link mode is chosen per command, in both CLIs
 
 `PULP_DEV_SHARED_UI` (see `docs/guides/build.md`) is a property of the build

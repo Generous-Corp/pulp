@@ -6,7 +6,7 @@
 /// and drive it the way a pointer would. The payloads are provisional (see
 /// clap_editor_automation.h): every reply names its `schema`.
 
-#include <pulp/format/editor_automation_requests.hpp>
+#include <pulp/format/editor_automation_result.hpp>
 
 #include <string_view>
 
@@ -34,8 +34,7 @@ inline constexpr double max_coordinate = 100000.0;
 /// author's `View::id()`, which may be empty or repeated. A query with another
 /// `what` is `unknown_request`; one that is not a JSON object, or has a member
 /// other than `what`, is `bad_request`.
-format::AutomationResult observe_view_tree(::vellum::view::View& root,
-                                           std::string_view query_json);
+format::AutomationResult observe_view_tree(::vellum::view::View& root, std::string_view query_json);
 
 /// Applies one synthetic pointer request to `root`, in the root's
 /// coordinates: `{"type":"click","at":[x,y]}` or

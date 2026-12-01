@@ -16,44 +16,12 @@
 /// to it, and its status values are that extension's status codes. Every
 /// member runs on the host's main thread.
 
+#include <pulp/format/editor_automation_result.hpp>
 #include <pulp/format/editor_host.hpp>
 
-#include <cstdint>
-#include <string>
 #include <string_view>
-#include <utility>
 
 namespace pulp::format {
-
-/// Outcome of one automation request. The values are the
-/// `PULP_EDITOR_AUTOMATION_*` status codes of clap_editor_automation.h, which
-/// clap_editor_automation.hpp checks.
-enum class AutomationStatus : std::int32_t {
-    ok = 0,
-    invalid_argument = 1,
-    wrong_thread = 2,
-    no_editor = 3,
-    unsupported = 4,
-    bad_request = 5,
-    unknown_request = 6,
-    missed = 7,
-    refused = 8,
-    internal_error = 9,
-};
-
-/// A request's status, its JSON reply when `ok`, and the reason otherwise.
-struct AutomationResult {
-    AutomationStatus status = AutomationStatus::unsupported;
-    std::string reply_json;
-    std::string error;
-
-    static AutomationResult success(std::string reply) {
-        return {AutomationStatus::ok, std::move(reply), {}};
-    }
-    static AutomationResult failure(AutomationStatus status, std::string why) {
-        return {status, {}, std::move(why)};
-    }
-};
 
 class EditorAutomationRequests {
   public:

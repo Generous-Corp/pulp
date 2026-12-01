@@ -142,8 +142,7 @@ inline int32_t editor_automation_call(EditorAutomationCall call, const clap_plug
                 reply_json, error);
         if (call == EditorAutomationCall::observe && reply_json == nullptr)
             return editor_automation_deliver(
-                AutomationResult::failure(AutomationStatus::invalid_argument,
-                                          "reply_json is null"),
+                AutomationResult::failure(AutomationStatus::invalid_argument, "reply_json is null"),
                 reply_json, error);
         if (!contract_gui_on_main_thread(plugin))
             return editor_automation_deliver(
@@ -169,8 +168,8 @@ inline int32_t editor_automation_call(EditorAutomationCall call, const clap_plug
                     AutomationResult::failure(AutomationStatus::unsupported,
                                               "the editor did not answer the query"),
                     reply_json, error);
-            return editor_automation_deliver(AutomationResult::success(std::move(text)),
-                                             reply_json, error);
+            return editor_automation_deliver(AutomationResult::success(std::move(text)), reply_json,
+                                             error);
         }
         if (!automation->inject_input(request, text))
             return editor_automation_deliver(
@@ -196,9 +195,8 @@ inline int32_t editor_automation_observe(const clap_plugin_t* plugin, const char
                                   error);
 }
 
-inline int32_t editor_automation_inject_input(const clap_plugin_t* plugin,
-                                              const char* request_json, char** reply_json,
-                                              char** error) {
+inline int32_t editor_automation_inject_input(const clap_plugin_t* plugin, const char* request_json,
+                                              char** reply_json, char** error) {
     return editor_automation_call(EditorAutomationCall::input, plugin, request_json, reply_json,
                                   error);
 }

@@ -94,8 +94,7 @@ static bool is_dev_shared_offender(const std::filesystem::path& file) {
 // when it cannot be inspected, and an empty path when it is clean or absent.
 template <class Offends>
 static std::filesystem::path first_offending_file(const std::filesystem::path& artifact,
-                                                  bool follow_directory_symlinks,
-                                                  Offends offends) {
+                                                  bool follow_directory_symlinks, Offends offends) {
     std::error_code ec;
     if (artifact.empty())
         return {};

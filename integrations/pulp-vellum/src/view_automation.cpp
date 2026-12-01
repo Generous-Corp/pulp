@@ -75,11 +75,10 @@ Point apply_own_transform(const View& view, Point p) {
     if (view.has_transform_matrix()) {
         float a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
         view.get_transform_matrix(a, b, c, d, e, f);
-        const float ox = view.transform_origin_explicit() ? bounds.width * view.transform_origin_x()
-                                                          : 0.0f;
-        const float oy = view.transform_origin_explicit()
-                             ? bounds.height * view.transform_origin_y()
-                             : 0.0f;
+        const float ox =
+            view.transform_origin_explicit() ? bounds.width * view.transform_origin_x() : 0.0f;
+        const float oy =
+            view.transform_origin_explicit() ? bounds.height * view.transform_origin_y() : 0.0f;
         const float x = p.x - ox;
         const float y = p.y - oy;
         p = {ox + a * x + c * y + e, oy + b * x + d * y + f};
@@ -179,8 +178,8 @@ struct TreeWalk {
 };
 
 // Refuses any member of `object` not named in `allowed`.
-bool only_members(const choc::value::ValueView& object, std::initializer_list<std::string_view> allowed,
-                  std::string& unknown) {
+bool only_members(const choc::value::ValueView& object,
+                  std::initializer_list<std::string_view> allowed, std::string& unknown) {
     for (uint32_t i = 0; i < object.size(); ++i) {
         const std::string_view name = object.getObjectMemberAt(i).name;
         if (std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
@@ -263,9 +262,9 @@ AutomationResult apply_input(View& root, std::string_view request_json) {
 
     View* target = root.hit_test(start);
     if (target == nullptr)
-        return AutomationResult::failure(
-            AutomationStatus::missed, "nothing that takes input at [" + std::to_string(start.x) +
-                                          ", " + std::to_string(start.y) + "]");
+        return AutomationResult::failure(AutomationStatus::missed,
+                                         "nothing that takes input at [" + std::to_string(start.x) +
+                                             ", " + std::to_string(start.y) + "]");
     auto hit = choc::value::createObject("Hit");
     hit.setMember("id", target->id());
     hit.setMember("kind", kind_of(*target));

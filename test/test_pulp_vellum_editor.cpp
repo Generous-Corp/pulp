@@ -1417,8 +1417,8 @@ class ClapRootView final : public ::vellum::view::View {
             knob->set_top(110);
             knob->flex().preferred_width = 80;
             knob->flex().preferred_height = 80;
-            bindings_.push_back(::vellum::view::bind_parameter(*knob, env.params,
-                                                               env.params.resolve("1")));
+            bindings_.push_back(
+                ::vellum::view::bind_parameter(*knob, env.params, env.params.resolve("1")));
             add_child(std::move(knob));
         }
     }
@@ -1764,10 +1764,10 @@ TEST_CASE("Automation drags a CLAP Vellum editor's knob through one parameter ge
     REQUIRE(gain.has_value());
     CHECK((*gain)["kind"].getWithDefault<std::string>("") == "knob");
     CHECK((*gain)["hittable"].getWithDefault<bool>(false));
-    const double cx = (*gain)["x"].getWithDefault<double>(0) +
-                      (*gain)["width"].getWithDefault<double>(0) / 2;
-    const double cy = (*gain)["y"].getWithDefault<double>(0) +
-                      (*gain)["height"].getWithDefault<double>(0) / 2;
+    const double cx =
+        (*gain)["x"].getWithDefault<double>(0) + (*gain)["width"].getWithDefault<double>(0) / 2;
+    const double cy =
+        (*gain)["y"].getWithDefault<double>(0) + (*gain)["height"].getWithDefault<double>(0) / 2;
 
     // A drag up from its centre turns the parameter, inside one host gesture.
     const double before = clap_param_value(fx.plugin, 1);

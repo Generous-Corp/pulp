@@ -60,10 +60,10 @@ typedef struct pulp_clap_plugin_editor_automation {
      * returns true and sets *data and *size to a buffer the host releases with
      * free_png(). Returns false, leaving the outputs untouched, when no editor
      * is open or it cannot capture. */
-    bool(CLAP_ABI *capture_png)(const clap_plugin_t *plugin, uint8_t **data, size_t *size);
+    bool(CLAP_ABI* capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
 
     /* [main-thread] Releases a buffer returned by capture_png(). */
-    void(CLAP_ABI *free_png)(const clap_plugin_t *plugin, uint8_t *data);
+    void(CLAP_ABI* free_png)(const clap_plugin_t* plugin, uint8_t* data);
 } pulp_clap_plugin_editor_automation_t;
 
 /* Status codes of observe() and inject_input(). */
@@ -96,26 +96,26 @@ enum {
 
 typedef struct pulp_clap_plugin_editor_automation_2 {
     /* [main-thread] As /1. */
-    bool(CLAP_ABI *capture_png)(const clap_plugin_t *plugin, uint8_t **data, size_t *size);
+    bool(CLAP_ABI* capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
 
     /* [main-thread] As /1. */
-    void(CLAP_ABI *free_png)(const clap_plugin_t *plugin, uint8_t *data);
+    void(CLAP_ABI* free_png)(const clap_plugin_t* plugin, uint8_t* data);
 
     /* [main-thread] Answers a JSON query about the open editor. On OK sets
      * *reply_json to the JSON reply. reply_json must not be null; error may
      * be. */
-    int32_t(CLAP_ABI *observe)(const clap_plugin_t *plugin, const char *query_json,
-                               char **reply_json, char **error);
+    int32_t(CLAP_ABI* observe)(const clap_plugin_t* plugin, const char* query_json,
+                               char** reply_json, char** error);
 
     /* [main-thread] Applies one synthetic input request to the open editor,
      * the way a pointer would. On OK the input was delivered, and
      * *reply_json (when reply_json is not null) names the element it hit. */
-    int32_t(CLAP_ABI *inject_input)(const clap_plugin_t *plugin, const char *request_json,
-                                    char **reply_json, char **error);
+    int32_t(CLAP_ABI* inject_input)(const clap_plugin_t* plugin, const char* request_json,
+                                    char** reply_json, char** error);
 
     /* [main-thread] Releases a string returned by observe() or
      * inject_input(). Null does nothing. */
-    void(CLAP_ABI *free_text)(const clap_plugin_t *plugin, char *text);
+    void(CLAP_ABI* free_text)(const clap_plugin_t* plugin, char* text);
 } pulp_clap_plugin_editor_automation_2_t;
 
 #ifdef __cplusplus
