@@ -1,4 +1,10 @@
 function(_pulp_register_graph_file_reload_control_e2e)
+# Runs after the upstream Catch.cmake has replaced Pulp's catch_discover_tests,
+# so the in-tree Vellum UI mode's retirement is checked here.
+pulp_test_retired_in_vellum_mode(pulp-test-control-graph_file_reload-graph-product-e2e _pulp_retired)
+if(_pulp_retired)
+    return()
+endif()
 # The product fixture links the full Standalone composition by its marker
 # symbol, so it is registered only where the runtime holds that composition.
 set(_composition "")

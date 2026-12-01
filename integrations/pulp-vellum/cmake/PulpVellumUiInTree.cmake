@@ -25,7 +25,8 @@
 #   integrations/pulp-native/examples/metal-probe and
 #   integrations/pulp-vellum-components/tests  test-only checks of Pulp's own
 #       view archive; nothing to check when it is not built.
-# Guards in test/ and examples/ belong to the plan rows that port those trees.
+# Tests of the code this mode leaves out are retired from it by name, each with
+# its reason, in PulpVellumUiInTreeTests.cmake.
 #
 # The directories it leaves out are listed once, in
 # PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS, each with the reason, so the list can
@@ -34,6 +35,7 @@
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumUiCompat.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumUiInTreeTests.cmake")
 
 # <dir>|<reason>. Vellum provides what each directory provides.
 set(PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS
@@ -236,8 +238,17 @@ function(pulp_vellum_in_tree_define_ui_targets)
         endif()
         message(STATUS "Pulp UI from Vellum (in tree): pulp::gpu-device stays Pulp's (${_device})")
     endif()
+    # Deferred twice: test/ defers its own registrations (the control e2e
+    # suites) to the end of the top-level directory, after this call, so the
+    # scan queues itself again behind them and sees every target.
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL cmake_language DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
         CALL _pulp_vellum_in_tree_report_unported "${CMAKE_SOURCE_DIR}")
+    if(PULP_BUILD_TESTS)
+        cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+            CALL cmake_language DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+            CALL _pulp_vellum_in_tree_check_retired_tests)
+    endif()
     set(PULP_SDK_VELLUM_UI_COMPAT_TARGETS "${PULP_SDK_VELLUM_UI_COMPAT_TARGETS}" PARENT_SCOPE)
 endfunction()
 

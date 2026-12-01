@@ -59,8 +59,13 @@
     # typed pass API) or the view layer, which the in-tree Vellum UI mode serves
     # from Vellum under its own API, so the mode leaves them out. The device and
     # compute suites in this file link only pulp::gpu-compute or pulp::gpu-audio
-    # and stay.
-    if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    # and stay. The mode reports each one it retires.
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        pulp-test-skia-surface-readback-macos pulp-test-gpu-surface-swapchain-macos
+        pulp-test-plugin-view-resize-macos pulp-test-skia-surface
+        pulp-test-text-raster-policy pulp-test-headless-surface pulp-test-gpu-pass
+        pulp-test-gpu-capabilities)
+    if(NOT _pulp_retired)
         # SkiaSurface readback size on a real CAMetalLayer swapchain.
         if(APPLE AND NOT PULP_IOS AND PULP_HAS_SKIA)
             add_executable(pulp-test-skia-surface-readback-macos
@@ -206,7 +211,8 @@
     endif()
 
     # Drives the 2D renderer, which the in-tree Vellum UI mode serves from Vellum.
-    if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_test_retired_in_vellum_mode(pulp-test-runtime-effect-names-gpu _pulp_retired)
+    if(NOT _pulp_retired)
         # Caller SkSL whose locals share Graphite's runtime-effect parameter names
         # (pos, inColor, destColor), drawn and read back on offscreen Graphite
         # against a control shader.

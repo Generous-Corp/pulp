@@ -62,25 +62,29 @@ if(Python3_Interpreter_FOUND AND TARGET pulp-inspect-runtime AND TARGET pulp-ins
                     --allow "pulp-format>pulp-format-view")
     endif()
 
-    add_library(pulp-inspect-closure-control-leaf STATIC EXCLUDE_FROM_ALL
-        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/link_closure_control/empty.cpp)
-    target_link_libraries(pulp-inspect-closure-control-leaf PRIVATE pulp::view-core)
-    add_library(pulp-inspect-closure-control INTERFACE)
-    target_link_libraries(pulp-inspect-closure-control INTERFACE
-        pulp::inspect-runtime pulp-inspect-closure-control-leaf)
-    add_test(NAME inspect-control-link-closure-control
-        COMMAND ${Python3_EXECUTABLE} "${_pulp_inspect_closure_checker}"
-                --graph "${_pulp_inspect_closure_graph}"
-                --root pulp-inspect-closure-control ${_pulp_inspect_forbidden})
-    add_test(NAME inspect-view-side-link-closure-control
-        COMMAND ${Python3_EXECUTABLE} "${_pulp_inspect_closure_checker}"
-                --graph "${_pulp_inspect_closure_graph}"
-                --root pulp-inspect-ui-runtime ${_pulp_inspect_forbidden})
-    set_tests_properties(inspect-control-link-closure-control PROPERTIES
-        PASS_REGULAR_EXPRESSION
-            "FAIL pulp-inspect-closure-control reaches pulp-view-core: .*pulp-inspect-closure-control-leaf -> pulp-view-core")
-    set_tests_properties(inspect-view-side-link-closure-control PROPERTIES
-        PASS_REGULAR_EXPRESSION "FAIL pulp-inspect-ui-runtime reaches pulp-view")
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        inspect-control-link-closure-control inspect-view-side-link-closure-control)
+    if(NOT _pulp_retired)
+        add_library(pulp-inspect-closure-control-leaf STATIC EXCLUDE_FROM_ALL
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/link_closure_control/empty.cpp)
+        target_link_libraries(pulp-inspect-closure-control-leaf PRIVATE pulp::view-core)
+        add_library(pulp-inspect-closure-control INTERFACE)
+        target_link_libraries(pulp-inspect-closure-control INTERFACE
+            pulp::inspect-runtime pulp-inspect-closure-control-leaf)
+        add_test(NAME inspect-control-link-closure-control
+            COMMAND ${Python3_EXECUTABLE} "${_pulp_inspect_closure_checker}"
+                    --graph "${_pulp_inspect_closure_graph}"
+                    --root pulp-inspect-closure-control ${_pulp_inspect_forbidden})
+        add_test(NAME inspect-view-side-link-closure-control
+            COMMAND ${Python3_EXECUTABLE} "${_pulp_inspect_closure_checker}"
+                    --graph "${_pulp_inspect_closure_graph}"
+                    --root pulp-inspect-ui-runtime ${_pulp_inspect_forbidden})
+        set_tests_properties(inspect-control-link-closure-control PROPERTIES
+            PASS_REGULAR_EXPRESSION
+                "FAIL pulp-inspect-closure-control reaches pulp-view-core: .*pulp-inspect-closure-control-leaf -> pulp-view-core")
+        set_tests_properties(inspect-view-side-link-closure-control PROPERTIES
+            PASS_REGULAR_EXPRESSION "FAIL pulp-inspect-ui-runtime reaches pulp-view")
+    endif()
 
     add_test(NAME inspect-control-includes
         COMMAND ${Python3_EXECUTABLE}
@@ -89,10 +93,13 @@ if(Python3_Interpreter_FOUND AND TARGET pulp-inspect-runtime AND TARGET pulp-ins
     add_test(NAME inspect-control-includes-rules
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_SOURCE_DIR}/tools/scripts/test_inspect_control_include_check.py")
-    set_tests_properties(
-        inspect-control-link-closure inspect-control-link-closure-control
-        inspect-view-side-link-closure-control inspect-control-includes
-        inspect-control-includes-rules
+    set(_pulp_inspect_closure_tests inspect-control-link-closure
+        inspect-control-includes inspect-control-includes-rules)
+    if(NOT _pulp_retired)
+        list(APPEND _pulp_inspect_closure_tests inspect-control-link-closure-control
+            inspect-view-side-link-closure-control)
+    endif()
+    set_tests_properties(${_pulp_inspect_closure_tests}
         PROPERTIES LABELS "inspect;control;link-closure" TIMEOUT 60)
     if(TEST inspect-control-link-closure-format)
         set_tests_properties(inspect-control-link-closure-format

@@ -2,7 +2,7 @@
   "$schema": "agent-capabilities.schema.json",
   "schema": "pulp.agent-capabilities.v1",
   "schema_minor": 1,
-  "manifest_revision": 99,
+  "manifest_revision": 100,
   "required_features": [
     "capability-contract-version-v1",
     "coverage-state-v1",
@@ -17,7 +17,7 @@
     "domains": {
       "audio": {
         "state": "partial",
-        "capabilities": 10
+        "capabilities": 12
       },
       "midi": {
         "state": "partial",
@@ -41,7 +41,7 @@
       },
       "timebase": {
         "state": "partial",
-        "capabilities": 11
+        "capabilities": 12
       },
       "timeline": {
         "state": "not_inventoried",
@@ -304,6 +304,124 @@
         }
       },
       "contract_digest": "sha256:9cb9cc93d1fba2405fe1d30e1b8c8ea76f8f3e9b6775697bf2b34540a1e366c9"
+    },
+    {
+      "key": "audio.output-guard",
+      "domain": "audio",
+      "summary": "Scrub non-finite output, bound finite peaks, and fade linked channels on sustained overload.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "one instance per audio path",
+        "prepare": "configure sample rate and thresholds",
+        "process": "guard a mutable buffer in place",
+        "reset": "clear counters and restore unity",
+        "release": "none"
+      },
+      "state_model": "Frame counters, linked gain, and owner-thread statistics.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "invariant",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "Planar float audio and a positive, finite linear ceiling.",
+      "output_domain": "Finite float audio bounded by the ceiling, with cumulative statistics.",
+      "units": [
+        "linear amplitude",
+        "seconds",
+        "sample frames"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "Frame-counted duck and recovery with an audio-owner ceiling update.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/audio/output_guard.hpp",
+          "qualified_name": "pulp::audio::OutputGuard",
+          "target": "Pulp::audio",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:4d28403e4f282240d635ff0934c60ce8414152121e9022952aeadd7b351ba7c6"
+    },
+    {
+      "key": "audio.routed-output-guard",
+      "domain": "audio",
+      "summary": "Place the stereo output guard in a Processor graph and expose its ceiling as a plain parameter.",
+      "rt_class": "mixed",
+      "lifecycle": {
+        "construction": "create as an opt-in Processor",
+        "prepare": "prepare the graph or processor",
+        "process": "guard stereo output and read the registered ceiling per block",
+        "reset": "respond to the Processor reset boundary",
+        "release": "control thread"
+      },
+      "state_model": "One guard per processor and one stable user-editable StateStore parameter for the linear ceiling.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "Planar float stereo audio with a plain linear Ceiling parameter.",
+      "output_domain": "Finite stereo audio bounded by Ceiling.",
+      "units": [
+        "linear amplitude"
+      ],
+      "latency": "zero",
+      "tail": "none",
+      "scheduling": "Ceiling edits take effect at processor block boundaries.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/format/output_guard_processor.hpp",
+          "qualified_name": "pulp::format::OutputGuardProcessor",
+          "target": "Pulp::format-core",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:6f7b71e9c5229f37dc3e95796b8eef6dc326b36cc5ebc67254db1b2edcd9e706"
     },
     {
       "key": "audio.triggered-take",
@@ -8574,6 +8692,87 @@
       "contract_digest": "sha256:0a468de7ae3072dd866d43617c2090348ccf8cf9bdff8000cd3bb9f0b4ac2c3f"
     },
     {
+      "key": "timebase.tempo-derived-graph-parameters",
+      "domain": "timebase",
+      "summary": "Derive plain parameter values from host tempo and publish them with ordinary baked-node edits.",
+      "rt_class": "mixed",
+      "lifecycle": {
+        "construction": "choose a stable node parameter ID and a beat division or bar count",
+        "prepare": "claim the baked node injector and reserve one fixed queue",
+        "process": "derive a value and publish a complete next-block batch",
+        "reset": "publish new values on tempo or configuration changes",
+        "release": "release the injector on the control owner"
+      },
+      "state_model": "The binding is stateless. The existing baked-node mailbox holds the latest batch.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "Declared baked parameter IDs, finite positive BPM, positive meter values for bars, a typed period and units.",
+      "output_domain": "Plain milliseconds or Hz and optional ramp events for the baked node.",
+      "units": [
+        "BPM",
+        "milliseconds",
+        "Hz",
+        "sample frames"
+      ],
+      "latency": "delivered at the next receiving block",
+      "tail": "none",
+      "scheduling": "One publisher per baked node. Publish a complete batch when a source changes.",
+      "bindings": [
+        {
+          "role": "derive",
+          "kind": "cpp_function",
+          "include": "pulp/host/tempo_param_binding.hpp",
+          "qualified_name": "pulp::host::derive_tempo_parameter",
+          "target": "Pulp::host",
+          "availability": {
+            "state": "conditional",
+            "platforms": [
+              "android",
+              "linux",
+              "macos",
+              "windows"
+            ],
+            "required_features": []
+          }
+        },
+        {
+          "role": "publish",
+          "kind": "cpp_function",
+          "include": "pulp/host/tempo_param_binding.hpp",
+          "qualified_name": "pulp::host::publish_tempo_parameters",
+          "target": "Pulp::host",
+          "availability": {
+            "state": "conditional",
+            "platforms": [
+              "android",
+              "linux",
+              "macos",
+              "windows"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:be8f2216fd1e5cbb3ba77b1891d5367c7304d2069471dbf274e28e6a5aa246f7"
+    },
+    {
       "key": "timebase.tempo-map",
       "domain": "timebase",
       "summary": "Validated sample-rate-specific tempo compilation with deterministic, allocation-free tick and sample lookup.",
@@ -9206,15 +9405,15 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 123,
+    "total": 126,
     "by_domain": {
-      "audio": 10,
+      "audio": 12,
       "midi": 23,
       "music": 7,
       "offline": 0,
       "sequence": 2,
       "signal": 65,
-      "timebase": 11,
+      "timebase": 12,
       "timeline": 5
     }
   },

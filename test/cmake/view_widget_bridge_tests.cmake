@@ -76,20 +76,32 @@ if(PULP_ENABLE_INSPECTOR)
 # Non-GPU inspector helpers. The full inspector-domain suite is GPU-gated
 # because it exercises View/Render integration, but these domain helpers are
 # plain data/StateStore contracts and should stay covered in CPU-only builds.
-add_executable(pulp-test-inspector-domain-helpers
-    test_inspector_domain_helpers.cpp
-    ${CMAKE_SOURCE_DIR}/inspect/src/audio_inspector.cpp
-    ${CMAKE_SOURCE_DIR}/inspect/src/capabilities.cpp
-    ${CMAKE_SOURCE_DIR}/inspect/src/console_capture.cpp
-    ${CMAKE_SOURCE_DIR}/inspect/src/editor_url.cpp
-    ${CMAKE_SOURCE_DIR}/inspect/src/protocol.cpp
-    ${CMAKE_SOURCE_DIR}/inspect/src/state_inspector.cpp)
-target_include_directories(pulp-test-inspector-domain-helpers PRIVATE
-    ${CMAKE_SOURCE_DIR}/inspect/include)
-target_link_libraries(pulp-test-inspector-domain-helpers PRIVATE
-    pulp::audio pulp::canvas pulp::state pulp::runtime pulp::view-core
-    Catch2::Catch2WithMain)
-catch_discover_tests(pulp-test-inspector-domain-helpers)
+pulp_test_retired_in_vellum_mode(pulp-test-inspector-domain-helpers _pulp_retired)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-inspector-domain-helpers
+        test_inspector_domain_helpers.cpp
+        ${CMAKE_SOURCE_DIR}/inspect/src/audio_inspector.cpp
+        ${CMAKE_SOURCE_DIR}/inspect/src/capabilities.cpp
+        ${CMAKE_SOURCE_DIR}/inspect/src/console_capture.cpp
+        ${CMAKE_SOURCE_DIR}/inspect/src/editor_url.cpp
+        ${CMAKE_SOURCE_DIR}/inspect/src/protocol.cpp
+        ${CMAKE_SOURCE_DIR}/inspect/src/state_inspector.cpp)
+    target_include_directories(pulp-test-inspector-domain-helpers PRIVATE
+        ${CMAKE_SOURCE_DIR}/inspect/include)
+    # In the in-tree Vellum UI mode the inspector builds on Vellum's view mirror,
+    # spelled through PULP_INSPECT_VELLUM_SPELLING (inspect/CMakeLists.txt).
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        target_link_libraries(pulp-test-inspector-domain-helpers PRIVATE
+            pulp::audio pulp::state pulp::runtime pulp::view Catch2::Catch2WithMain)
+        target_compile_definitions(pulp-test-inspector-domain-helpers PRIVATE
+            PULP_INSPECT_VELLUM_SPELLING=1)
+    else()
+        target_link_libraries(pulp-test-inspector-domain-helpers PRIVATE
+            pulp::audio pulp::canvas pulp::state pulp::runtime pulp::view-core
+            Catch2::Catch2WithMain)
+    endif()
+    catch_discover_tests(pulp-test-inspector-domain-helpers)
+endif()
 
 # CPU-only inspector session policy, capability enforcement, and lease tests.
 add_executable(pulp-test-inspector-session
@@ -351,7 +363,10 @@ endif()
 catch_discover_tests(pulp-test-control-trusted-host-e2e
     PROPERTIES LABELS "inspect;control;e2e;t1;security")
 
-if(TARGET pulp::inspect)
+# The fixture opens a Pulp view under the motion inspector, which needs the full
+# control composition; the in-tree Vellum UI mode reports the suite as pending.
+pulp_test_retired_in_vellum_mode(pulp-test-control-installed-host-lifecycle _pulp_retired)
+if(TARGET pulp::inspect AND NOT _pulp_retired)
     add_executable(pulp-control-installed-host-e2e-fixture
         fixtures/control_installed_host_e2e_fixture.cpp)
     target_link_libraries(pulp-control-installed-host-e2e-fixture PRIVATE pulp::inspect)
@@ -646,7 +661,7 @@ pulp_add_test_suite(pulp-test-control-inspector-client GROUP pulp-test-group-con
     LABELS "inspect;control;client;trace")
 
 pulp_add_test_suite(pulp-test-control-agent-toolkit
-    LIBRARIES pulp::inspect-agent-toolkit pulp::inspect-control
+    LIBRARIES pulp::inspect-agent-toolkit pulp::inspect-control pulp::host
     LABELS "inspect;control;vendor;toolkit")
 pulp_test_data(pulp-test-control-agent-toolkit
     PATHS tools/cmake/control_agent_toolkit_operations.json.in)
@@ -771,19 +786,30 @@ if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS)
         SOURCES test_runtime_eval_component.cpp
         LIBRARIES pulp::inspect-runtime-eval pulp::view)
 
-    add_test(NAME pulp-inspect-runtime-eval-archive-boundary
-        COMMAND ${CMAKE_COMMAND}
-            -DEVAL_ARCHIVE=$<TARGET_FILE:pulp-inspect-runtime-eval>
-            -DBASE_INSPECT=$<TARGET_FILE:pulp-inspect>
-            -DBASE_RUNTIME=$<TARGET_FILE:pulp-inspect-runtime>
-            -DBASE_PROTOCOL=$<TARGET_FILE:pulp-inspect-protocol>
-            -DBASE_CLIENT=$<TARGET_FILE:pulp-inspect-client>
-            # The two halves, not the pulp-format umbrella: the umbrella's
-            # archive is a placeholder object with no code in it, so scanning
-            # it would pass while inspecting nothing.
-            -DBASE_FORMAT_CORE=$<TARGET_FILE:pulp-format-core>
-            -DBASE_FORMAT_VIEW=$<TARGET_FILE:pulp-format-view>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/inspect_runtime_eval_archive_check.cmake)
+    # In the in-tree Vellum UI mode pulp-format-view holds no code of its own
+    # (its view half is the Vellum editor adapter) and the CLAP adapter it links
+    # lives in pulp-format-clap-core, so that archive is the view half scanned.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_eval_boundary_format_view pulp-format-clap-core)
+    else()
+        set(_pulp_eval_boundary_format_view pulp-format-view)
+    endif()
+    pulp_test_retired_in_vellum_mode(pulp-inspect-runtime-eval-archive-boundary _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME pulp-inspect-runtime-eval-archive-boundary
+            COMMAND ${CMAKE_COMMAND}
+                -DEVAL_ARCHIVE=$<TARGET_FILE:pulp-inspect-runtime-eval>
+                -DBASE_INSPECT=$<TARGET_FILE:pulp-inspect>
+                -DBASE_RUNTIME=$<TARGET_FILE:pulp-inspect-runtime>
+                -DBASE_PROTOCOL=$<TARGET_FILE:pulp-inspect-protocol>
+                -DBASE_CLIENT=$<TARGET_FILE:pulp-inspect-client>
+                # The two halves, not the pulp-format umbrella: the umbrella's
+                # archive is a placeholder object with no code in it, so scanning
+                # it would pass while inspecting nothing.
+                -DBASE_FORMAT_CORE=$<TARGET_FILE:pulp-format-core>
+                -DBASE_FORMAT_VIEW=$<TARGET_FILE:${_pulp_eval_boundary_format_view}>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/inspect_runtime_eval_archive_check.cmake)
+    endif()
 
     pulp_add_test_suite(pulp-test-inspector-hook-lifecycle GROUP pulp-test-group-inspector
         LIBRARIES pulp::view pulp::inspect pulp::state
@@ -847,7 +873,7 @@ endif()
 add_executable(pulp-test-inspector-stripped-artifact
     fixtures/inspector_stripped_artifact.cpp)
 target_link_libraries(pulp-test-inspector-stripped-artifact PRIVATE
-    pulp::standalone)
+    ${PULP_TEST_STANDALONE})
 set(PULP_pulp-test-inspector-stripped-artifact_INSPECTOR_MANIFEST_DIRECTORY
     "${CMAKE_BINARY_DIR}/pulp-inspector-test-manifests")
 _pulp_configure_inspector_shipping(
@@ -908,13 +934,16 @@ pulp_add_test_suite(pulp-test-chart-shader-presets GROUP pulp-test-group-view-wi
     LIBRARIES ${_pulp_widget_bridge_test_libs})
 # The JS preludes ship zlib-compressed: each must inflate to its source file
 # byte for byte, and a damaged stream must throw rather than evaluate.
-if(PULP_ENABLE_JS)
-    pulp_add_test_suite(pulp-test-js-preludes
-        LIBRARIES pulp::view-script pulp::runtime
-        INCLUDE_DIRS $<TARGET_PROPERTY:pulp-view-script,BINARY_DIR>)
-    pulp_test_data(pulp-test-js-preludes PATHS core/view/js/*.js)
-    target_compile_definitions(pulp-test-js-preludes PRIVATE
-        "PULP_VIEW_JS_DIR=\"${PULP_VIEW_JS_DIR}\"")
+pulp_test_retired_in_vellum_mode(pulp-test-js-preludes _pulp_retired)
+if(NOT _pulp_retired)
+    if(PULP_ENABLE_JS)
+        pulp_add_test_suite(pulp-test-js-preludes
+            LIBRARIES pulp::view-script pulp::runtime
+            INCLUDE_DIRS $<TARGET_PROPERTY:pulp-view-script,BINARY_DIR>)
+        pulp_test_data(pulp-test-js-preludes PATHS core/view/js/*.js)
+        target_compile_definitions(pulp-test-js-preludes PRIVATE
+            "PULP_VIEW_JS_DIR=\"${PULP_VIEW_JS_DIR}\"")
+    endif()
 endif()
 # The late GPU/lifetime and stderr-diagnostic cases use the same private support
 # but compile as a second translation unit, keeping the original bridge suite
@@ -946,22 +975,25 @@ pulp_test_data(pulp-test-widget-bridge-capabilities
 # that one translation unit twice — once per gate value — and inspect the
 # objects' symbol tables: the dev object must carry the registrar symbol
 # (positive control), the ship object must not.
-if(UNIX AND PULP_ENABLE_JS)
-    set(_pulp_bridge_exec_fixture_src
-        "${CMAKE_SOURCE_DIR}/core/view/src/widget_bridge/platform_services_api.cpp")
-    add_library(pulp-bridge-exec-fixture-dev OBJECT ${_pulp_bridge_exec_fixture_src})
-    target_compile_definitions(pulp-bridge-exec-fixture-dev PRIVATE PULP_BRIDGE_EXEC_ENABLED=1)
-    target_link_libraries(pulp-bridge-exec-fixture-dev PRIVATE pulp::view-script pulp::platform)
+pulp_test_retired_in_vellum_mode(pulp-bridge-exec-ship-symbol-absence _pulp_retired)
+if(NOT _pulp_retired)
+    if(UNIX AND PULP_ENABLE_JS)
+        set(_pulp_bridge_exec_fixture_src
+            "${CMAKE_SOURCE_DIR}/core/view/src/widget_bridge/platform_services_api.cpp")
+        add_library(pulp-bridge-exec-fixture-dev OBJECT ${_pulp_bridge_exec_fixture_src})
+        target_compile_definitions(pulp-bridge-exec-fixture-dev PRIVATE PULP_BRIDGE_EXEC_ENABLED=1)
+        target_link_libraries(pulp-bridge-exec-fixture-dev PRIVATE pulp::view-script pulp::platform)
 
-    add_library(pulp-bridge-exec-fixture-ship OBJECT ${_pulp_bridge_exec_fixture_src})
-    target_compile_definitions(pulp-bridge-exec-fixture-ship PRIVATE PULP_BRIDGE_EXEC_ENABLED=0)
-    target_link_libraries(pulp-bridge-exec-fixture-ship PRIVATE pulp::view-script pulp::platform)
+        add_library(pulp-bridge-exec-fixture-ship OBJECT ${_pulp_bridge_exec_fixture_src})
+        target_compile_definitions(pulp-bridge-exec-fixture-ship PRIVATE PULP_BRIDGE_EXEC_ENABLED=0)
+        target_link_libraries(pulp-bridge-exec-fixture-ship PRIVATE pulp::view-script pulp::platform)
 
-    add_test(NAME pulp-bridge-exec-ship-symbol-absence
-        COMMAND ${CMAKE_COMMAND}
-            -DDEV_OBJ=$<TARGET_OBJECTS:pulp-bridge-exec-fixture-dev>
-            -DSHIP_OBJ=$<TARGET_OBJECTS:pulp-bridge-exec-fixture-ship>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/bridge_exec_ship_symbol_check.cmake)
+        add_test(NAME pulp-bridge-exec-ship-symbol-absence
+            COMMAND ${CMAKE_COMMAND}
+                -DDEV_OBJ=$<TARGET_OBJECTS:pulp-bridge-exec-fixture-dev>
+                -DSHIP_OBJ=$<TARGET_OBJECTS:pulp-bridge-exec-fixture-ship>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/bridge_exec_ship_symbol_check.cmake)
+    endif()
 endif()
 pulp_add_test_suite(pulp-test-widget-bridge-removal-lifetime GROUP pulp-test-group-view-widgets
     LIBRARIES ${_pulp_widget_bridge_test_libs})
@@ -1244,12 +1276,15 @@ pulp_add_test_suite(pulp-test-lottie-view GROUP pulp-test-group-view-widgets LIB
 # Visual semantic snapshot harness. This is a custom-main Catch2 binary:
 # --self-test runs its focused tests, while --fixture emits a stable JSON
 # snapshot for tools/harness/visual/runner.py.
-add_executable(pulp-test-visual visual/pulp-test-visual.cpp)
-target_link_libraries(pulp-test-visual PRIVATE pulp::view Catch2::Catch2)
-add_test(NAME visual-harness-self-test COMMAND pulp-test-visual --self-test)
-set_tests_properties(visual-harness-self-test PROPERTIES
-    LABELS "visual;harness;yoga"
-    TIMEOUT 30)
+pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-visual visual-harness-self-test)
+if(NOT _pulp_retired)
+    add_executable(pulp-test-visual visual/pulp-test-visual.cpp)
+    target_link_libraries(pulp-test-visual PRIVATE pulp::view Catch2::Catch2)
+    add_test(NAME visual-harness-self-test COMMAND pulp-test-visual --self-test)
+    set_tests_properties(visual-harness-self-test PROPERTIES
+        LABELS "visual;harness;yoga"
+        TIMEOUT 30)
+endif()
 
 # Off-UI-thread query service (R7): worker + marshal-back, and the JS bridge API.
 pulp_add_test_suite(pulp-test-query-service GROUP pulp-test-group-view-widgets LIBRARIES pulp::view)

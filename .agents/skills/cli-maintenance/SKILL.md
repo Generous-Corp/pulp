@@ -378,6 +378,19 @@ does not compile in that mode: its design and validate commands include
 probe headers, whose libraries the mode does not define (the CLI links them
 only where they exist). The module lists it as `unbuilt`.
 
+### CLI tests in the in-tree Vellum UI mode
+
+`pulp-cli` builds in `PULP_UI_FROM_VELLUM_IN_TREE`, but without its design
+commands and the native GPU probes: `pulp design` and `pulp validate
+--screenshot` exit 2 as unavailable, and `pulp gpu probe` / `pulp doctor gpu`
+have nothing callable. A CLI test that drives one of those either expects the
+refusal there (the shellout lifecycle suite's design case does, under
+`PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
+`integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
+the target that brings it back (`cli-gpu-probe-contract` waits on
+`pulp-tool-gpu-probe-recipes`). Configure fails when that target builds and the
+entry is still listed, so the test comes back with its target.
+
 ### A shell-out test's data includes what the spawned CLI reads
 
 A test selector reuses a test's result when none of its inputs changed, and
@@ -651,8 +664,18 @@ once passed while no CLI command could produce a diff input.
 `pulp ui` runs `tools/ui-build/ui_build.py` only when the checkout carries it;
 otherwise `forward_to_vellum()` (`cli_delegate.cpp`) passes the arguments and
 exit status to `vellum ui`. The Vellum CLI is `$PULP_VELLUM_CLI` when set, else
-`vellum` on PATH; when neither exists the command exits 2 and names the install
-step. Never fall back to a silent success.
+`vellum` on PATH, else the Vellum an installed SDK carries:
+`<prefix>/share/pulp/vellum-sdk/<pin>/vellum_cli.py`, run by `python3` with
+`VELLUM_SDK_ROOT` set to that directory, the way Vellum's own launcher runs it.
+`<prefix>` comes from the real path of the running `pulp-cpp`, and `<pin>` is
+pulp.lock's version compiled in as `PULP_VELLUM_PINNED_VERSION`
+(`tools/cli/cmake/PulpCliVellumPin.cmake`, which any target compiling
+`cli_delegate.cpp` must call). Only that exact directory counts, never another
+staged version, and only when the directory is its own real path and
+`vellum_cli.py` resolves directly inside it, so a symlink cannot point the CLI
+at a script elsewhere. When nothing resolves the command exits 2 and prints the
+`gh release download` plus `install.sh --version <pin>` lines for the pinned
+Vellum. Never fall back to a silent success.
 
 `pulp import-design` is different: when `find_build_binary()` finds no
 `pulp-import-design`, it exits 2 and prints the `vellum import` spelling
@@ -663,7 +686,11 @@ design-import headers so the CLI can stop linking those targets.
 
 The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
 sibling importer is not found, and runs it against a stub `vellum` that records
-its argv.
+its argv. It then lays the copy out as an installed SDK with a stub
+`vellum_cli.py` and, with `PATH=/usr/bin:/bin`, checks that the bundle is
+reached, that `$PULP_VELLUM_CLI` and PATH still win, that a symlinked script,
+a symlinked pin directory or another version is refused, and (the negative
+control) that with no bundle the install command is printed with exit 2.
 
 With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
 renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed

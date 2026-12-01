@@ -1,7 +1,9 @@
 # The agent tool kit example is built here too, so its declaration helper,
 # CONTROL_VENDOR_SOURCES, and controlled host are validated without examples.
+pulp_test_retired_in_vellum_mode(AgentToolkitSynth _pulp_retired)
 if(PULP_ENABLE_INSPECTOR AND APPLE AND PULP_ENABLE_GPU AND NOT IOS AND NOT PULP_IOS AND
-   TARGET pulp::inspect-agent-toolkit AND NOT TARGET AgentToolkitSynth_Core)
+   TARGET pulp::inspect-agent-toolkit AND NOT TARGET AgentToolkitSynth_Core
+   AND NOT _pulp_retired)
     # This fixture is built as part of the test tree, but its controlled host
     # must not add a product install script to the producer SDK install. SDK
     # consumer tests stage that install under an unprivileged prefix; leaving
@@ -27,6 +29,12 @@ endif()
 # A real controlled Standalone product that declares vendor operations, driven
 # through the broker by the shipped CLI and pulp-mcp.
 function(_pulp_register_vendor_operations_control_e2e)
+# Runs after the upstream Catch.cmake has replaced Pulp's catch_discover_tests,
+# so the in-tree Vellum UI mode's retirement is checked here.
+pulp_test_retired_in_vellum_mode(pulp-test-control-vendor-operations-e2e _pulp_retired)
+if(_pulp_retired)
+    return()
+endif()
 # The product fixture links the full Standalone composition by its marker
 # symbol, so it is registered only where the runtime holds that composition.
 set(_composition "")

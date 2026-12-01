@@ -81,9 +81,22 @@ on:
       # ports or adds a consumer runs the test that judges it.
       - 'integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake'
       - 'test/cmake/test_vellum_ui_in_tree.cmake'
+      # The in-tree mode's full-set check compares every test registration
+      # with the default build's, so a change to how tests register reruns it.
+      - 'test/CMakeLists.txt'
+      - 'test/cmake/*_tests.cmake'
+      - 'test/web-compat/CMakeLists.txt'
+      - 'test/fixtures/**'
+      - 'tools/cmake/PulpTestSuite.cmake'
+      - 'tools/cmake/PulpCatch.cmake'
+      - 'tools/cmake/PulpTestData.cmake'
       - 'core/**/CMakeLists.txt'
       - 'inspect/CMakeLists.txt'
       - 'tools/cli/cmake/PulpCliForceLoad.cmake'
+      - 'tools/cli/CMakeLists.txt'
+      - 'tools/cli/gpu_probe/CMakeLists.txt'
+      - 'tools/clap-worker/CMakeLists.txt'
+      - 'integrations/pulp-native/examples/metal-probe/CMakeLists.txt'
       # The `pulp create` templates whose --ui vellum editors run against the
       # SDK: their driver and the CLAP host probe it builds.
       - 'test/cmake/test_create_templates_default.cmake'
