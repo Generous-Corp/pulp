@@ -428,6 +428,14 @@ prepush_claim_check_final
         self.assertEqual(result.returncode, 1)
         self.assertIn("live repair-claim lane-a", result.stderr)
 
+    def test_refusal_names_the_own_claim_fix_with_the_claim_id(self):
+        result = self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("If this is your own claim, set PULP_REPAIR_CLAIM_ID=lane-a and push again.", result.stderr)
+        # The advertised fix works: the same claim id passes once named.
+        self.assertEqual(self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"],
+                                        extra_env={"PULP_REPAIR_CLAIM_ID": "lane-a"}).returncode, 0)
+
     def test_own_claim_passes(self):
         self.assertEqual(self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"], own="lane-a").returncode, 0)
 
