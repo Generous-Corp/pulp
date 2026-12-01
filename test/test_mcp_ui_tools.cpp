@@ -407,7 +407,7 @@ TEST_CASE("Vellum mode leaves registered and unknown control names to dispatch",
     // A typo must retain the existing unknown-tool response; the Vellum
     // guidance applies only to registered operations after broker dispatch.
     const auto unknown = choc::json::parse(call("pulp_control_not_registered", "{}"));
-    CHECK(unknown["error"]["code"].getInt32() == -32601);
+    CHECK(unknown["error"]["code"].getWithDefault<int>(0) == -32601);
     CHECK(unknown["error"]["message"].getString() == "Unknown tool: pulp_control_not_registered");
 }
 
