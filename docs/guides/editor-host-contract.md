@@ -76,7 +76,7 @@ and applies nothing. A press on the editor's own background is a hit on the
 root view, which the reply names. The synthetic pointer is mouse 0, so a
 person dragging at the same moment has that gesture ended. The tree is a
 snapshot; a host that injects later sees the result in the input reply's
-`hit`. `inject_input` is synchronous: the plug-in may call the host back (a
+`hit`. An editor that implements only `EditorAutomation`, not `EditorAutomationRequests`, applies the input but cannot name what it reached, so its reply carries `"hit": null`. `inject_input` is synchronous: the plug-in may call the host back (a
 parameter flush, a resize request) before it returns, and the host must not
 call into the extension from those callbacks.
 

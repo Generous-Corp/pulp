@@ -63,6 +63,12 @@ inline ::pulp::format::EditorAutomation* editor_automation_of(const clap_plugin_
 
 inline bool editor_automation_capture_png(const clap_plugin_t* plugin, uint8_t** data,
                                           size_t* size) {
+    // Every out-parameter is nulled on entry, so a host may free unconditionally
+    // after a failed capture.
+    if (data != nullptr)
+        *data = nullptr;
+    if (size != nullptr)
+        *size = 0;
     if (plugin == nullptr || data == nullptr || size == nullptr)
         return false;
     try {
@@ -171,12 +177,16 @@ inline int32_t editor_automation_call(EditorAutomationCall call, const clap_plug
             return editor_automation_deliver(AutomationResult::success(std::move(text)), reply_json,
                                              error);
         }
+        // An editor without EditorAutomationRequests delivers the input but
+        // cannot say what it reached, so its reply names no element: `hit` is
+        // null, as documented in clap_editor_automation.h.
         if (!automation->inject_input(request, text))
             return editor_automation_deliver(
                 AutomationResult::failure(AutomationStatus::refused, std::move(text)), reply_json,
                 error);
         return editor_automation_deliver(
-            AutomationResult::success("{\"schema\": \"pulp.editor-automation.input/1\"}"),
+            AutomationResult::success(
+                "{\"schema\": \"pulp.editor-automation.input/1\", \"hit\": null}"),
             reply_json, error);
     } catch (const std::exception& e) {
         return editor_automation_deliver(

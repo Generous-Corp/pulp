@@ -58,8 +58,8 @@ extern "C" {
 typedef struct pulp_clap_plugin_editor_automation {
     /* [main-thread] Encodes the open editor's current frame as PNG. On success
      * returns true and sets *data and *size to a buffer the host releases with
-     * free_png(). Returns false, leaving the outputs untouched, when no editor
-     * is open or it cannot capture. */
+     * free_png(). Sets *data to null and *size to 0 on entry, so on false
+     * (no editor is open, or it cannot capture) both read as empty. */
     bool(CLAP_ABI* capture_png)(const clap_plugin_t* plugin, uint8_t** data, size_t* size);
 
     /* [main-thread] Releases a buffer returned by capture_png(). */
@@ -109,7 +109,10 @@ typedef struct pulp_clap_plugin_editor_automation_2 {
 
     /* [main-thread] Applies one synthetic input request to the open editor,
      * the way a pointer would. On OK the input was delivered, and
-     * *reply_json (when reply_json is not null) names the element it hit. */
+     * *reply_json (when reply_json is not null) is
+     * {"schema":"pulp.editor-automation.input/1","hit":...}: `hit` names the
+     * element the input reached ({"id":...,"kind":...}), or is null when the
+     * editor delivered the input but cannot say which element it reached. */
     int32_t(CLAP_ABI* inject_input)(const clap_plugin_t* plugin, const char* request_json,
                                     char** reply_json, char** error);
 

@@ -974,9 +974,10 @@ TEST_CASE("the editor-automation extension captures the open editor as PNG",
     REQUIRE(ext->capture_png != nullptr);
     REQUIRE(ext->free_png != nullptr);
 
-    // No editor yet: nothing to capture, outputs untouched.
-    std::uint8_t* data = nullptr;
-    std::size_t size = 0;
+    // No editor yet: nothing to capture. The outputs start as stale sentinels
+    // and come back nulled, so a host may free them unconditionally.
+    std::uint8_t* data = reinterpret_cast<std::uint8_t*>(0x1);
+    std::size_t size = 42;
     REQUIRE_FALSE(ext->capture_png(p.plugin, &data, &size));
     REQUIRE(data == nullptr);
     REQUIRE(size == 0);
@@ -995,9 +996,11 @@ TEST_CASE("the editor-automation extension captures the open editor as PNG",
     ext->free_png(p.plugin, data);
 
     p.gui->destroy(p.plugin);
-    data = nullptr;
+    data = reinterpret_cast<std::uint8_t*>(0x1);
+    size = 42;
     REQUIRE_FALSE(ext->capture_png(p.plugin, &data, &size));
     REQUIRE(data == nullptr);
+    REQUIRE(size == 0);
 }
 
 namespace {
@@ -1151,7 +1154,9 @@ TEST_CASE("editor-automation/2 reaches an editor without the status form through
         return ext->inject_input(p.plugin, "{\"type\":\"click\"}", reply, error);
     });
     CHECK(r.status == PULP_EDITOR_AUTOMATION_OK);
-    CHECK(r.reply == "{\"schema\": \"pulp.editor-automation.input/1\"}");
+    // The legacy interface cannot name what the input reached: the reply says
+    // so with a null `hit` rather than leaving the member out.
+    CHECK(r.reply == "{\"schema\": \"pulp.editor-automation.input/1\", \"hit\": null}");
     CHECK(contract_log().saw("observe"));
     CHECK(contract_log().saw("inject"));
     p.gui->destroy(p.plugin);
@@ -1169,10 +1174,11 @@ TEST_CASE("the editor-automation extension reports false for an editor that cann
         p.plugin->get_extension(p.plugin, PULP_CLAP_EXT_EDITOR_AUTOMATION));
     REQUIRE(ext != nullptr);
     REQUIRE(p.gui->create(p.plugin, platform_api(), false));
-    std::uint8_t* data = nullptr;
-    std::size_t size = 0;
+    std::uint8_t* data = reinterpret_cast<std::uint8_t*>(0x1);
+    std::size_t size = 42;
     REQUIRE_FALSE(ext->capture_png(p.plugin, &data, &size));
     REQUIRE(data == nullptr);
+    REQUIRE(size == 0);
 }
 
 #else
