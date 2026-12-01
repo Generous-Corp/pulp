@@ -880,14 +880,22 @@ class DeletionTests(FixtureTestCase):
         wt = self.fx.add_worktree("wt-build-locked")
         self.fx.merge_and_mark(wt)
         ready = self.root / "build-lock-held"
+        release = self.root / "build-lock-release"
         build_alias = self.root / "locked-build"
         build_alias.symlink_to(wt / "build", target_is_directory=True)
         lock_root = self.fx.tmp / "build-dir-locks"
+        # The holder keeps the lock until the test releases it, not for a fixed
+        # time: at background QoS the reaper takes over 30 s to reach this
+        # worktree, and a timed hold had already expired by then.
         holder = subprocess.Popen(
             ["python3", str(self.fx.main / "tools" / "ci" / "build_dir_lock.py"),
              "--build-dir", str(build_alias), "--", "python3", "-c",
-             "import pathlib,time,sys; pathlib.Path(sys.argv[1]).write_text('held'); time.sleep(30)",
-             str(ready)],
+             "import pathlib,time,sys\n"
+             "pathlib.Path(sys.argv[1]).write_text('held')\n"
+             "end = time.monotonic() + 600\n"
+             "while not pathlib.Path(sys.argv[2]).exists() and time.monotonic() < end:\n"
+             "    time.sleep(0.05)\n",
+             str(ready), str(release)],
             env={**os.environ, "PULP_BUILD_DIR_LOCK_ROOT": str(lock_root)},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -909,8 +917,12 @@ class DeletionTests(FixtureTestCase):
             self.assertIn("kept 1 of 1", r.stdout)
             self.assertTrue((wt / "build").is_dir())
         finally:
-            holder.terminate()
-            holder.wait()
+            release.write_text("done", encoding="utf-8")
+            try:
+                holder.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                holder.terminate()
+                holder.wait()
 
     def test_process_entering_after_quarantine_forces_restore(self) -> None:
         wt = self.fx.add_worktree("wt-post-rename-busy")
