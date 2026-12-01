@@ -55,6 +55,12 @@ def renderer_lock(digest: str | None = None) -> bytes:
                        "platforms": {"macos-arm64": {"sha256": pinned, "archives": {}}}}).encode()
 
 
+def listing(tag: str, *, prerelease: bool = False, draft: bool = False) -> dict:
+    """A releases-listing entry that carries the darwin-arm64 SDK asset."""
+    return {"tag_name": tag, "prerelease": prerelease, "draft": draft,
+            "assets": [{"name": f"vellum-sdk-{tag.removeprefix('v')}-darwin-arm64.tar.gz"}]}
+
+
 class FakeFetcher(plu.Fetcher):
     """A release listing and one release, held in memory."""
 
@@ -70,6 +76,8 @@ class FakeFetcher(plu.Fetcher):
         self.side_digest: str | None = None  # vellum-gpu-runtime.sha256 content override
         self.sums_text: str | None = None
         self.prerelease = False
+        self.immutable = True
+        self.digest_override: dict[str, str] = {}
         self.tag_object: dict = {"type": "commit", "sha": NEW_SHA}
         self.tag_objects: dict[str, dict] = {}
         self.releases: list[dict] = []
@@ -105,8 +113,10 @@ class FakeFetcher(plu.Fetcher):
                 if name in self.drop_assets:
                     continue
                 assets.append({"name": name, "size": len(data) + self.size_delta,
+                               "digest": "sha256:" + self.digest_override.get(name, sha(data)),
                                "browser_download_url": self.url_override.get(name, f"{BASE.replace(NEW_TAG, self.tag)}{name}")})
-            return {"tag_name": self.tag, "draft": False, "prerelease": self.prerelease, "assets": assets}
+            return {"tag_name": self.tag, "draft": False, "prerelease": self.prerelease,
+                    "immutable": self.immutable, "assets": assets}
         if path == f"repos/Generous-Corp/vellum/git/ref/tags/{self.tag}":
             return {"ref": f"refs/tags/{self.tag}", "object": self.tag_object}
         if path.startswith("repos/Generous-Corp/vellum/git/tags/"):
@@ -204,12 +214,34 @@ class UpdaterTests(unittest.TestCase):
 
     def test_digest_mismatch_refuses(self) -> None:
         fetcher = FakeFetcher()
-        fetcher.sums_extra = {f"vellum-sdk-{fetcher.version}-darwin-arm64.tar.gz": sha(b"other bytes")}
+        name = f"vellum-sdk-{fetcher.version}-darwin-arm64.tar.gz"
+        fetcher.sums_extra = {name: sha(b"other bytes")}
+        # GitHub agrees with SHA256SUMS; only the downloaded bytes differ.
+        fetcher.digest_override = {name: sha(b"other bytes")}
         self.assertRefused(fetcher, "digest mismatch")
+
+    def test_mutable_release_refuses(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.immutable = False
+        self.assertRefused(fetcher, "not immutable")
+        self.assertEqual(fetcher.downloads, [])
+
+    def test_github_digest_disagreeing_with_sha256sums_refuses(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.digest_override = {f"vellum-sdk-{fetcher.version}-darwin-arm64.tar.gz": sha(b"other bytes")}
+        self.assertRefused(fetcher, "GitHub records")
+
+    def test_sha256sums_not_matching_its_github_digest_refuses(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.digest_override = {"SHA256SUMS": sha(b"another list")}
+        self.assertRefused(fetcher, "SHA256SUMS does not match the digest GitHub records")
 
     def test_gpu_runtime_digest_mismatch_refuses(self) -> None:
         fetcher = FakeFetcher()
         fetcher.side_digest = sha(b"not the archive")
+        fetcher.digest_override = {
+            f"vellum-gpu-runtime-{fetcher.version}-darwin-arm64.tar.gz": sha(b"not the archive"),
+            "vellum-gpu-runtime.sha256": sha(f"{sha(b'not the archive')}  vellum-gpu-runtime-{fetcher.version}-darwin-arm64.tar.gz\n".encode())}
         self.assertRefused(fetcher, "digest mismatch")
 
     def test_missing_sha256sums_refuses(self) -> None:
@@ -333,11 +365,12 @@ class UpdaterTests(unittest.TestCase):
     def test_latest_takes_the_highest_semver_not_the_newest_listed(self) -> None:
         fetcher = FakeFetcher()
         fetcher.releases = [
-            {"tag_name": "v9.9.9", "prerelease": True, "draft": False},
-            {"tag_name": "v8.0.0", "prerelease": False, "draft": True},
-            {"tag_name": "not-a-tag", "prerelease": False, "draft": False},
-            {"tag_name": NEW_TAG, "prerelease": False, "draft": False},
-            {"tag_name": OLD_TAG, "prerelease": False, "draft": False},
+            listing("v9.9.9", prerelease=True),
+            listing("v8.0.0", draft=True),
+            listing("not-a-tag"),
+            {"tag_name": "v10.0.0", "prerelease": False, "draft": False, "assets": []},  # no SDK asset
+            listing(NEW_TAG),
+            listing(OLD_TAG),
         ]
         self.assertEqual(plu.latest_tag(fetcher), NEW_TAG)
         self.assertEqual(run(self.tree, fetcher, tag=None, latest=True), NEW_TAG)
@@ -345,7 +378,7 @@ class UpdaterTests(unittest.TestCase):
 
     def test_latest_equal_to_the_pin_downloads_and_writes_nothing(self) -> None:
         fetcher = FakeFetcher(tag=OLD_TAG)
-        fetcher.releases = [{"tag_name": OLD_TAG, "prerelease": False, "draft": False}]
+        fetcher.releases = [listing(OLD_TAG)]
         self.assertEqual(run(self.tree, fetcher, tag=None, latest=True), OLD_TAG)
         self.assertEqual(fetcher.downloads, [])
         self.assertEqual(self.tree.snapshot(), self.before)

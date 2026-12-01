@@ -1,7 +1,8 @@
-# The GPU probe model's callable flags follow the native recipe implementation:
-# a configuration that leaves the native recipes out (GPU off, or the in-tree
-# Vellum UI mode with the GPU on) publishes every recipe as unavailable, and
-# one that builds them publishes what they can run.
+# The GPU probe model's callable flags follow the recipe implementations that
+# are built: GPU off publishes every recipe as unavailable; the in-tree Vellum
+# UI mode with the GPU on builds the compute and STFT recipes but not the
+# renderer ones (renderer3d, Three.js); a default GPU build publishes what its
+# options allow.
 #   cmake -DMODULE=<PulpGpuProbeCapabilities.cmake> -P check_gpu_probe_capabilities.cmake
 # With -DDEFINITIONS=<the model target's definitions, comma-separated> and the
 # build's settings it checks the configured target instead.
@@ -43,7 +44,7 @@ set(_cases
     "default-gpu-on-quickjs|ON|OFF|ON|ON|ON|quickjs|1 1 1 0"
     "default-gpu-on-no-scene3d|ON|OFF|OFF|ON|ON|v8|1 1 0 1"
     "gpu-off|OFF|OFF|ON|ON|ON|v8|0 0 0 0"
-    "vellum-mode-gpu-on|ON|ON|ON|ON|ON|v8|0 0 0 0"
+    "vellum-mode-gpu-on|ON|ON|ON|ON|ON|v8|0 1 0 0"
     "vellum-mode-gpu-off|OFF|ON|ON|ON|ON|v8|0 0 0 0")
 foreach(_case IN LISTS _cases)
     string(REPLACE "|" ";" _f "${_case}")

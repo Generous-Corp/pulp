@@ -629,9 +629,10 @@ if [ -f "$DEPS_AUDIT" ]; then
         echo "  forge-descriptor-coverage: ok" >&2
     fi
 
-    echo "▸ deps-audit (attribution drift + license truthfulness)" >&2
-    if ! "$PYTHON" "$DEPS_AUDIT" --strict --verify-licenses >/dev/null 2>&1; then
-        echo "  deps-audit: attribution drift detected — run \`python3 tools/deps/audit.py --strict --verify-licenses\` for details." >&2
+    echo "▸ deps-audit (attribution + license truthfulness + pin reads)" >&2
+    if ! _deps_audit_out="$("$PYTHON" "$DEPS_AUDIT" --strict --verify-licenses 2>&1)"; then
+        echo "  deps-audit: failed; last lines of its output:" >&2
+        printf '%s\n' "$_deps_audit_out" | tail -n 40 | sed 's/^/    /' >&2
         gate_fail "deps-audit"
     else
         echo "  deps-audit: ok" >&2

@@ -117,6 +117,7 @@ cmake -S examples/<dir> -B build/<dir> -DPulp_DIR=<sdk>/lib/cmake/Pulp
 | `g11-tuning-cookbook` | Asking the public tuning provider for a note's frequency (**SDK project**) | Configure as an SDK project, then run `pulp-graph-tuning-cookbook` |
 | `g11-recording-publication` | Capturing graph input and atomically publishing an immutable sample (**SDK project**) | Configure as an SDK project, then run `pulp-g11-recording-publication` |
 | `g11-live-retune-consumer` | Retuning a sounding graph instrument at pinned callback boundaries (**SDK project**) | Configure as an SDK project, then run `pulp-g11-live-retune` |
+| `hardware-graph-virtual-pilot` | Routes MIDI through a virtual hardware endpoint, captures a stereo return, publishes a sample slot, and replays it (**SDK project**) | Configure as an SDK project, then run `pulp-hardware-graph-virtual-pilot` |
 | `timeline-phase1` | Three arrangements: decoded audio, a step pattern, multitrack with automation | `pulp build --examples --target pulp-timeline-audio-player` |
 | `timeline-session` | Launch session, DAW-style project and project session, all headless | `pulp build --examples --target pulp-timeline-daw-project` |
 | `timeline-plugin-proof` | Loadable plugin that owns a timeline document and a piano roll editor | `pulp build --examples --target TimelinePluginProof_CLAP` |
@@ -172,6 +173,7 @@ These directories prove a contract and are exercised by CI. Do not copy them as 
 | `spectral-frame-codec-consumer` | Spectral frame codec from an installed SDK (**SDK project**) | `ctest -R cmake-spectral-frame-codec-consumer` | `test/consumers/spectral-frame-codec-consumer` |
 | `spectral-resynthesis-consumer` | Routed analysis, stage and resynthesis with geometry, latency, tail, partition and planted-mutation checks from an installed SDK (**SDK project**) | `ctest -R cmake-spectral-resynthesis-consumer` | `test/consumers/spectral-resynthesis-consumer` |
 | `timeline-sdk-consumer` | Timeline SDK closure, cookbook and chord renderer from an installed SDK (**SDK project**) | `ctest -R cmake-timeline-sdk-consumer` | `test/consumers/timeline-sdk-consumer` |
+| `device-package-consumer` | Parses a bounded versioned hardware device package from an installed SDK (**SDK project**) | Configure as an SDK project | `test/consumers/device-package-consumer` |
 | `graph-agent-loop` | Bounded agent loop over the public graph API (**SDK project**) | Configure as an SDK project | `test/consumers/graph-agent-loop` |
 | `graph-agent-loop-replay` | Save, edit, and replay a prepared stereo graph with planted refusal controls (**SDK project**) | Configure as an SDK project | `test/consumers/graph-agent-loop-replay` |
 | `graph-edge-probe` | Graph edge kinds from an installed SDK (**SDK project**) | Configure as an SDK project | `test/consumers/graph-edge-probe` |

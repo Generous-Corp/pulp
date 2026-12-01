@@ -24,10 +24,15 @@
 #include <vector>
 
 // RELOAD_EDITOR_LEGACY_MODE is the logic built with PULP_FORMAT_LEGACY_VIEW=1.
-// A build whose format-core has no mode-1 slots cannot produce it and leaves
-// it undefined; the case that loads it is then compiled out.
+// A build whose format-core has no mode-1 slots cannot produce it, and says so
+// with RELOAD_EDITOR_NO_LEGACY_FIXTURE instead; the case that loads it is then
+// compiled out. Exactly one of the two must be defined, so a build that forgets
+// the fixture fails here rather than silently dropping the case.
 #if !defined(RELOAD_EDITOR_GEN1) || !defined(RELOAD_EDITOR_GEN2) || !defined(RELOAD_WATCH_DIR)
 #error "RELOAD_EDITOR_GEN1, RELOAD_EDITOR_GEN2 and RELOAD_WATCH_DIR must be defined"
+#endif
+#if defined(RELOAD_EDITOR_LEGACY_MODE) == defined(RELOAD_EDITOR_NO_LEGACY_FIXTURE)
+#error "define exactly one of RELOAD_EDITOR_LEGACY_MODE and RELOAD_EDITOR_NO_LEGACY_FIXTURE"
 #endif
 
 static_assert(!PULP_FORMAT_LEGACY_VIEW, "this test covers the UI-free SDK");

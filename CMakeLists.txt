@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.254.0
+    VERSION 1.262.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -148,10 +148,15 @@ if(PULP_RT_WORK_COUNTERS)
     add_compile_definitions(PULP_RT_WORK_COUNTERS=1)
 endif()
 option(PULP_BUILD_EXAMPLES "Build example projects" ON)
+option(PULP_ENABLE_DEVICE_PACKAGE "Build the offline hardware device-package SDK leaf" ON)
 option(PULP_CHANGED_SURFACE_INVENTORY_TARGET
        "Validate the exact filtered CTest inventory for Shipyard's declared shadow-selection target"
        OFF)
 option(PULP_ENABLE_GPU "Enable GPU rendering (Dawn/Skia)" ON)
+# PULP_UI / PULP_VELLUM: find or fetch the Vellum SDK when a Vellum option asks
+# for it, before any of those options is read.
+include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpVellumResolve.cmake)
+pulp_resolve_vellum()
 # Serve pulp::view, canvas, render, design-import, view-audio and view-tooling
 # from an installed Vellum SDK instead of building Pulp's own UI directories
 # (integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake). Off by default;
@@ -173,6 +178,19 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
             "PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON: "
             "the node editor comes from the Vellum graph package, Pulp's own "
             "pulp::view-graph-editor is left out with core/view")
+    endif()
+    # The inspector overlay (pulp-inspect, GPU builds) links the package that holds its
+    # component tree walker. The option defaults ON in this mode, but a cache
+    # left by an earlier configure, or an explicit OFF, would otherwise surface
+    # as a missing-target error at generate time.
+    if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS
+            AND DEFINED PULP_ENABLE_PULP_VELLUM_COMPONENTS
+            AND NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs "
+            "PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON: pulp-inspect links "
+            "the retained-components package for its view tree walker. Remove the OFF "
+            "from the configure or from the build directory's cache.")
     endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake")
 endif()
@@ -560,6 +578,9 @@ add_subdirectory(core/playback)
 add_subdirectory(core/events)
 add_subdirectory(core/sample_bank_manifest)
 add_subdirectory(core/content)
+if(PULP_ENABLE_DEVICE_PACKAGE)
+    add_subdirectory(core/device)
+endif()
 add_subdirectory(core/state)
 add_subdirectory(core/audio)
 if(PULP_ENABLE_AUTHORING_CAPSULE)

@@ -33,6 +33,60 @@ cmake --build build
 
 Every format bundle carries the Vellum runtime libraries it needs.
 
+## Vellum in a Pulp source build
+
+Configuring the Pulp checkout itself (`pulp build` or plain CMake) resolves
+Vellum on its own when the build asks for it: `-DPULP_UI=vellum`, or one of the
+integration options (`PULP_ENABLE_PULP_VELLUM`, `_AUDIO`, `_COMPONENTS`,
+`_SCENE`, `_RENDERER3D`, `_GRAPH`, or `PULP_UI_FROM_VELLUM_IN_TREE`). It looks
+in this order:
+
+1. An SDK you point at with `Vellum_DIR` or `CMAKE_PREFIX_PATH`. If its version
+   differs from `pulp.lock`, configure prints one warning naming both; a
+   different major version stops configure. Removing it from
+   `CMAKE_PREFIX_PATH` goes back to the pinned release.
+2. The selected release, already staged in `~/.local/share/pulp/vellum/<tag>`
+   (by `setup.sh` or an earlier configure).
+3. The selected release, downloaded into `~/.cache/pulp/vellum-sdk`, checked,
+   and staged. `setup.sh` and configure take the same lock on the staging
+   root, so concurrent runs stage it once.
+
+`PULP_VELLUM` selects the release. Set it with `-DPULP_VELLUM=`, in the
+environment, or as a top-level `vellum = "..."` key (before any `[table]`) in
+the `pulp.toml` at the top of the source tree being configured; the first one set wins, in that order. This
+resolution runs when Pulp's own CMakeLists.txt is configured: the checkout
+itself, or a project that adds Pulp with `add_subdirectory`. A project built
+against an installed Pulp SDK uses the Vellum SDK bundled with it, and does not
+read these settings.
+
+| `PULP_VELLUM` | Release |
+|---------------|---------|
+| `pinned` (default) | The one `pulp.lock` names, which this Pulp was tested with |
+| `latest` | The newest published, non-prerelease release with a darwin-arm64 SDK, looked up at most once a day per build directory (`-DPULP_VELLUM_REFRESH=ON` looks again on that configure) |
+| `vX.Y.Z` | That release |
+
+`latest` and an explicit tag print one warning when they select a release other
+than the pinned one, since that pairing has not been tested. `latest` never
+falls back to the pinned release: offline, configure stops and names the
+releases already staged.
+
+A pinned release must match the `sdk_digest` in `pulp.lock`. For `latest` and
+an explicit tag the checks are for integrity, not authorship: the release must
+be immutable, and the archive must match both its own `SHA256SUMS` and the
+digest GitHub records for it.
+
+`PULP_UI=none` (on the command line or in the environment) turns every Vellum
+option off, so nothing is found or downloaded and editor-less plug-ins build.
+Setting `PULP_UI=vellum` again turns back on what it turned off.
+In CMake it affects Vellum only; `PULP_UI=none ./setup.sh` also skips the Skia
+and Dawn downloads.
+The prebuilt SDK is darwin-arm64 only; on Linux, Windows, iOS and Intel or
+universal macOS, `PULP_UI=vellum` builds without Vellum and says so in one
+line, while a `PULP_ENABLE_PULP_VELLUM*` option needs your own `Vellum_DIR`.
+When the release cannot be downloaded, configure stops with one line naming the
+release and the fix. `PULP_VELLUM_SDK_CACHE` and `PULP_VELLUM_SDK_ROOT` move the
+archive cache and the staging root.
+
 ## DSP only
 
 To avoid the Vellum, Skia, Dawn and RmlUi dependency path:

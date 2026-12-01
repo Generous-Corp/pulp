@@ -51,6 +51,9 @@ list(APPEND PULP_SDK_TARGETS
     pulp-osc pulp-canvas pulp-design-ir pulp-view-core pulp-editor-bridge pulp-view-tooling pulp-view-platform pulp-view-native pulp-view
     pulp-standalone pulp-standalone-native pulp-standalone-contract pulp-dsl pulp-native-components
 )
+if(TARGET pulp-device)
+    list(APPEND PULP_SDK_TARGETS pulp-device)
+endif()
 if(TARGET pulp-audio-analysis)
     list(APPEND PULP_SDK_TARGETS pulp-audio-analysis)
 endif()
@@ -211,14 +214,66 @@ endif()
 get_property(PULP_SDK_VELLUM_VERSION GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
 # Whether the installed Pulp::view, Pulp::canvas, Pulp::render,
 # Pulp::view-native and Pulp::design-import come from Vellum
-# (PulpVellumUiCompat.cmake). Off while Pulp builds its own UI libraries; the
-# change that removes them turns it on. It needs the bridge and must not
-# coexist with Pulp's own view core.
+# (PulpVellumUiCompat.cmake). On in a tree configured with
+# PULP_UI_FROM_VELLUM_IN_TREE, which builds none of Pulp's own UI libraries, so
+# `cmake --install` of such a tree is a Vellum-mode SDK. It needs the bridge
+# and must not coexist with Pulp's own view core.
 set(PULP_SDK_UI_FROM_VELLUM OFF)
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    set(PULP_SDK_UI_FROM_VELLUM ON)
+endif()
 if(PULP_SDK_UI_FROM_VELLUM AND (NOT TARGET pulp-vellum OR TARGET pulp-view-core))
     message(FATAL_ERROR
         "PULP_SDK_UI_FROM_VELLUM needs the Vellum bridge (pulp-vellum) and no "
         "Pulp view core (pulp-view-core) in the same SDK")
+endif()
+# Such an SDK carries the Vellum it was compiled against, at the path PulpConfig
+# hints (share/pulp/vellum-sdk/<version>/sdk), so a consumer given only the Pulp
+# prefix resolves the exact Vellum its archives need. The Vellum SDK's own
+# notices travel inside it (share/doc/Vellum).
+# Checked when installing, not when configuring, so a tree built against a
+# Vellum build directory still configures and builds; only its install refuses.
+# The install copies only a root that holds a Vellum SDK and nothing else, then
+# records the copy's provenance (PulpVellumSdkProvenance.cmake): the pinned or
+# another release only when every copied file matches the manifest
+# bundle_vellum_sdk.py staged with it, and otherwise a local, unverified Vellum.
+if(PULP_SDK_UI_FROM_VELLUM)
+    get_property(_pulp_vellum_sdk_dir GLOBAL PROPERTY PULP_VELLUM_SDK_DIR)
+    get_filename_component(_pulp_vellum_sdk_root "${_pulp_vellum_sdk_dir}/../../.." ABSOLUTE)
+    set(_pulp_vellum_installed
+        "${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${PULP_SDK_VELLUM_VERSION}")
+    set(_pulp_vellum_scripts "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/cmake")
+    install(CODE "
+        set(PULP_VELLUM_SDK_DIR \"${_pulp_vellum_sdk_dir}\")
+        set(PULP_VELLUM_SDK_ROOT \"${_pulp_vellum_sdk_root}\")
+        set(PULP_VELLUM_SDK_VERSION \"${PULP_SDK_VELLUM_VERSION}\")
+        set(PULP_VELLUM_SDK_DEST \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_pulp_vellum_installed}\")
+        set(PULP_VELLUM_LOCK_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock\")")
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallCheck.cmake")
+    install(DIRECTORY "${_pulp_vellum_sdk_root}/"
+        DESTINATION "${_pulp_vellum_installed}/sdk"
+        USE_SOURCE_PERMISSIONS)
+    install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallRecord.cmake")
+    # The headers of the parts that are not ported, which could only fail to
+    # compile in this SDK (PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS).
+    pulp_vellum_in_tree_drop_installed_headers()
+    # pulp-inspect-runtime-eval compiles core/view's script inspector bridge in
+    # this mode from inspect's rewritten copy, which includes Vellum's headers;
+    # its consumers need that header, at its usual include path.
+    if(TARGET pulp-inspect-runtime-eval)
+        get_property(_pulp_inspect_kept_bridge GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER)
+        if(NOT _pulp_inspect_kept_bridge)
+            message(FATAL_ERROR "PULP_UI_FROM_VELLUM_IN_TREE: pulp-inspect-runtime-eval is "
+                "exported, but inspect/CMakeLists.txt published no PULP_INSPECT_KEPT_BRIDGE_HEADER")
+        endif()
+        install(FILES "${_pulp_inspect_kept_bridge}"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp/view")
+        unset(_pulp_inspect_kept_bridge)
+    endif()
+    unset(_pulp_vellum_installed)
+    unset(_pulp_vellum_scripts)
+    unset(_pulp_vellum_sdk_dir)
+    unset(_pulp_vellum_sdk_root)
 endif()
 if(TARGET pulp-vellum-scripted)
     list(APPEND PULP_SDK_TARGETS pulp-vellum-scripted)
@@ -265,6 +320,7 @@ endif()
 # are not in this tree to export (PulpVellumUiInTree.cmake).
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     pulp_vellum_in_tree_drop_ui_targets(PULP_SDK_TARGETS)
+    pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS)
 endif()
 
 foreach(_sdk_target IN LISTS PULP_SDK_TARGETS)
@@ -414,7 +470,7 @@ if(TARGET pulp-authoring-capsule)
     list(APPEND _pulp_sdk_header_subsystems authoring_capsule)
 endif()
 list(APPEND _pulp_sdk_header_subsystems
-    simd timeline_agent_view timeline_editor playback interchange dawproject smf events content state audio midi signal dataplane graph format sequence osc canvas
+    simd timeline_agent_view timeline_editor playback interchange dawproject smf events content state device audio midi signal dataplane graph format sequence osc canvas
     render view editor_bridge gpu_audio native-components dsl
 )
 if(TARGET pulp-host)
@@ -434,6 +490,12 @@ foreach(subsystem IN LISTS _pulp_sdk_header_subsystems)
     endif()
 endforeach()
 unset(_pulp_sdk_header_subsystems)
+
+if(TARGET pulp-device)
+    install(FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/device/schema/pulp-device-package.schema.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pulp/device")
+endif()
 
 if(TARGET pulp-vellum)
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/integrations/pulp-vellum/include/pulp/"
@@ -952,6 +1014,14 @@ write_basic_package_version_file(
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
+
+# Whether PulpConfig verifies the installed Three.js runtime and its AUv3 build
+# assets. A Vellum-mode SDK ships no web-compat shim (a core/view script), and
+# nothing it builds consumes the runtime, so it does not advertise one.
+set(PULP_SDK_HAS_THREEJS_RUNTIME "${PULP_HAS_THREEJS}")
+if(PULP_SDK_UI_FROM_VELLUM)
+    set(PULP_SDK_HAS_THREEJS_RUNTIME FALSE)
+endif()
 
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpConfig.cmake.in"

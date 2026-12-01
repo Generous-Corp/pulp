@@ -449,6 +449,13 @@ Release archives take the helper from the build directory, not from `install()`:
 product matrix's `illustrator_import_floor` lacks it. A new file listed under
 `import-design/` in `release_product_matrix.json` needs the same staging.
 
+A tree configured with `PULP_UI_FROM_VELLUM_IN_TREE` skips every `install()` in
+`tools/import-design/CMakeLists.txt`: the importer is on that mode's unbuilt
+list, so its binary, Node runtime and capture scripts are never produced, and an
+install rule for them would stop `cmake --install`. An SDK installed from such a
+tree ships no importer, and `pulp import-design` points at `vellum import`. A new
+install rule in that file belongs inside the same guard.
+
 Every path the helper writes (the SVG and the receipt, explicit or default) goes
 through `_writable_destination`, which refuses a symlink on the path as given.
 Check before `resolve()`, never after: a resolved path is never a symlink, so a
@@ -2322,7 +2329,9 @@ base64 payload as placeholder text instead of decoding the captured pixels.
 **Self-contained JS export (relative asset paths).** The emitted `ui.js`
 never references decode-time locations: after `resolve_sprite_skins` stamps
 absolute paths, `localize_ir_assets` (`sprite_skins.cpp`) copies every
-referenced image/font into `assets/` NEXT TO the `--output` file and rewrites
+referenced image/font (from inside the design, the asset cache, or the capture
+workspace only; see "A document-loaded asset stays inside its document")
+into `assets/` NEXT TO the `--output` file and rewrites
 `attributes["asset_path"]` / `font.resolved_path` to output-relative
 `assets/<file>` before codegen. This is load-bearing for the `.fig` lane,
 whose scratch dir (`$TMPDIR/pulp-fig-*`) is deleted when the run exits — an
@@ -3778,13 +3787,22 @@ Lessons from the di-1..di-5 closeout review — keep these invariants:
   loads only if its resolved file is in the cache and matches the hash. A refusal logs `asset '…' refused — … resolves
   outside the document directory` and reads as unresolved. It is decided
   before any lookup on purpose: refusing only files that exist would tell a
-  crafted manifest which outside files are present. `collect_design_ir_assets`
-  records an external local file by absolute path, so a document that keeps
-  that path will not load the asset. Every `pulp import-design` lane that
-  writes a document (js, ir-json, cpp, browser import) runs
-  `localize_ir_assets`, which copies it to `assets/<sha256><ext>` first; a
-  library caller that serializes DesignIR itself must do the same.
-  `import-design-external-asset-localized` pins the CLI behaviour end to end.
+  crafted manifest which outside files are present. Recovery by content hash
+  uses the hash as a file name only when it is a bare SHA-256 digest, and
+  admits the file only when its bytes match and it stays inside the search
+  root it was found under. `collect_design_ir_assets` records an external
+  local file by absolute path, and `localize_ir_assets` refuses to copy it:
+  an export copies an absolute source only from inside the design's
+  directory, the host asset cache or the capture workspace (judged after
+  symlinks), and checks a declared SHA-256 in both `<hex>` and
+  `sha256:<hex>` forms. So a design keeps its local assets beside itself, or
+  the user names another folder with `--asset-root <dir>` (repeatable,
+  relative to the working directory, still judged after symlinks so a link
+  inside it cannot point out). The refusal names the asset and both fixes;
+  `import-design-external-asset-localized` pins the refusal, the opt-in and
+  the symlink case end to end.
+  `resolve_sprite_skins` likewise leaves a manifest `local_path` outside the
+  design unresolved, with a warning.
 - **Pencil stroke lives in an attribute.** Shape stroke can arrive as
   `attributes["stroke_color"]` (+ `stroke_width`/`stroke-width`), NOT
   `style.border_color`. `synthesize_primitive_paths` consumes both, else a
@@ -6217,10 +6235,22 @@ pulp import-design --from figma --file design.json --format css-variables --toke
 pulp export-tokens --format css-variables                 # built-in dark theme → theme.css
 ```
 
+Script fingerprints (`html-script-src`, `html-script-type`, `tailwind-config-token`) come from
+walking the page's tags with HTML quoting rules, not from a substring search. Text inside another
+attribute's value, a comment, a JS string or a `<style>`/`<textarea>`/`<title>` body is never a
+script, and Tailwind tokens are read only from an inline script that assigns `tailwind.config` or
+`window.tailwind`. A fixture that needs a script type or token must put it on a real element.
+
 Detect-only directory inputs (`pulp import-design --detect-only --directory <dir>`) prefer
 `code.html`, then `index.html`, then the first sorted `.html` / `.htm` payload. Keep fixture
 tests on that deterministic order; raw `std::filesystem::directory_iterator` order differs
 between macOS and Linux.
+
+Detection matches each fingerprint clause against one snapshot of the input. `directory-files` only
+matches a directory input and counts regular files only, a manifest or `json-key-equals` input must
+be one whole JSON document (a valid prefix followed by other text is rejected), and formats are ranked
+by confidence ratio before raw match count. A directory holding only `DESIGN.md` is detected as that
+file.
 
 ## Bridge Handler Scaffold (Claude Design only)
 

@@ -69,15 +69,7 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     # The Standalone application chrome (musical typing, updater). The control
     # host links the view-free pulp-standalone-contract in this mode instead.
     "pulp-standalone|the Standalone chrome includes pulp/view/command_registry.hpp and window_host.hpp"
-    # The GPU-only inspector overlay, screenshot and script inspector port. The
-    # Standalone control runtime holds its minimal composition in this mode, so
-    # it does not link them.
-    "pulp-inspect|the overlay, window and domain handlers include pulp/view and pulp/canvas"
-    "pulp-inspect-runtime-eval|includes pulp/view/script_inspector_port.hpp"
-    "pulp-appearance-audit|links the inspector overlay"
-    "pulp-inspect-ui-runtime|control_standalone_ui_adapter.cpp includes pulp/view/pointer_dispatch.hpp, and builds once the adapter takes Vellum's view mirror in this mode"
-    # The CLI and the design-import, design and screenshot tools.
-    "pulp-cli|its design and validate commands include pulp/view headers, and its gpu and doctor commands the native GPU probes, which this mode does not define"
+    # The design-import, design and screenshot tools.
     "pulp-import-design|includes pulp/view/design_ir.hpp"
     "pulp-import-design-cli-policy|part of pulp-import-design"
     "pulp-design-import-bench|includes pulp/view/design_ir.hpp"
@@ -90,6 +82,73 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     "pulp-design-debug|tools/design includes pulp/view headers"
     "pulp-screenshot|tools/screenshot includes pulp/view headers"
 )
+
+# <header>|<reason>. Headers the install rules would ship in an SDK installed
+# from this mode, although a Pulp header they include is not installed there
+# (the view, canvas and design headers this mode leaves out) or is itself on
+# this list, so including one could only fail to compile. They belong to the
+# parts of the format, inspect and render layers that are not ported to Vellum,
+# and the install removes them (pulp_vellum_in_tree_drop_installed_headers).
+# The installed-SDK smoke requires every one to be absent from the install and
+# still present in the source tree, so a ported or deleted header must leave the
+# list.
+set(PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS
+    "pulp/format/app_updates_settings_view.hpp|the native Updates settings group, on Pulp views"
+    "pulp/format/detail/au_v2_editor_resize.hpp|AU v2 resize over a ViewBridge editor"
+    "pulp/format/detail/standalone_editor_chrome.hpp|the Standalone window chrome"
+    "pulp/format/detail/standalone_musical_typing.hpp|the Standalone musical typing keyboard"
+    "pulp/format/detail/standalone_updater_menu.hpp|the Standalone updater menu"
+    "pulp/format/detail/standalone_window_factory.hpp|the Standalone window factory"
+    "pulp/format/editor_idle_pump.hpp|ViewBridge's scripted editor idle pump"
+    "pulp/format/editor_ui.hpp|ViewBridge's editor builder"
+    "pulp/format/gpu_host_select.hpp|ViewBridge's GPU host selection"
+    "pulp/format/panic_target.hpp|the Pulp-view panic button"
+    "pulp/format/reload/reloadable_shell.hpp|the reload shell over a Pulp view editor"
+    "pulp/format/reload/scripted_ui_swap_unit.hpp|the Pulp scripted UI swap unit"
+    "pulp/format/settings_panel.hpp|the Pulp-view settings panel"
+    "pulp/format/standalone_settings.hpp|the Pulp-view Standalone settings"
+    "pulp/format/view_bridge.hpp|ViewBridge, which format-view does not build in this mode"
+    "pulp/format/vst3_plug_view.hpp|the VST3 ViewBridge plug view"
+    "pulp/render/headless_surface.hpp|the 2D renderer's headless surface, which Vellum serves"
+    "pulp/render/renderer3d.hpp|the 3D renderer over the 2D renderer's headless surface"
+    "pulp/render/skia_surface.hpp|the 2D renderer, which Vellum serves"
+    "pulp/render/skp_capture.hpp|the 2D renderer, which Vellum serves"
+)
+
+# Entries in the lists below are `|`-separated and must not contain a semicolon,
+# which would split one entry into two.
+#
+# <header>|<row>|<reason>. Headers an SDK installed from this mode keeps although
+# one of their Pulp includes is not installed, because a library it ships needs
+# them. Each names the cutover row that removes it. The installed-SDK smoke
+# requires the headers it finds with unresolved Pulp includes to equal this
+# list, so the list only shrinks.
+set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
+    "pulp/inspect/inspector_overlay.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/inspect/inspector_window.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view and render headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/inspect/motion_inspector.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/inspect/motion_scrubber.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
+    "pulp/view/editor_bridge.hpp|row 11 (b)|libpulp-editor-bridge.a's header, which includes editor_bridge_attach.hpp only under PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS, which only Pulp's own pulp::view-tooling sets"
+)
+
+# Removes PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS from an install of this tree.
+# Deferred to the end of the top-level directory, so it runs after every
+# directory's header installs.
+function(pulp_vellum_in_tree_drop_installed_headers)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL _pulp_vellum_in_tree_drop_installed_headers_now)
+endfunction()
+
+function(_pulp_vellum_in_tree_drop_installed_headers_now)
+    include(GNUInstallDirs)
+    set(_code "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS)
+        string(REGEX REPLACE "\\|.*" "" _header "${_entry}")
+        string(APPEND _code "file(REMOVE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_INCLUDEDIR}/${_header}\")\n")
+    endforeach()
+    install(CODE "${_code}")
+endfunction()
+
 
 # Sets `out` to TRUE when the in-tree Vellum mode leaves `dir` out.
 function(pulp_vellum_in_tree_skips dir out)
@@ -351,6 +410,76 @@ function(pulp_vellum_in_tree_drop_ui_targets list_var)
         list(REMOVE_ITEM _targets "${_target}")
     endforeach()
     set(${list_var} "${_targets}" PARENT_SCOPE)
+endfunction()
+
+# Sets `out` to TRUE when this tree uses the mode and `target` is defined but
+# does not build in it (PULP_VELLUM_IN_TREE_UNBUILT_TARGETS). An install rule
+# for such a target would fail, since its artifact is never produced.
+function(pulp_vellum_in_tree_unbuilt target out)
+    set(_unbuilt FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND TARGET "${target}")
+        foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+            string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+            if(_name STREQUAL target)
+                set(_unbuilt TRUE)
+            endif()
+        endforeach()
+    endif()
+    set(${out} ${_unbuilt} PARENT_SCOPE)
+endfunction()
+
+# Removes from the SDK export list `list_var` every target the mode does not
+# build: the listed unbuilt targets and every target that depends on one. They
+# are not part of an SDK installed from this tree. Each one dropped is named
+# once. Once the tree is configured, an exported target that the mode left out
+# of `all` is refused, so a target that only becomes unbuilt later in the
+# configure cannot reach the install either.
+function(pulp_vellum_in_tree_drop_unbuilt_targets list_var)
+    set(_targets ${${list_var}})
+    set(_unbuilt "")
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS)
+        string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+        if(TARGET "${_name}")
+            list(APPEND _unbuilt "${_name}")
+        endif()
+    endforeach()
+    _pulp_vellum_in_tree_dependents("${CMAKE_SOURCE_DIR}" "${_unbuilt}" _followers)
+    set(_dropped "")
+    foreach(_target IN LISTS _unbuilt _followers)
+        if(_target IN_LIST _targets)
+            list(REMOVE_ITEM _targets "${_target}")
+            list(APPEND _dropped "${_target}")
+        endif()
+    endforeach()
+    if(_dropped)
+        list(JOIN _dropped ", " _names)
+        message(STATUS "Pulp UI from Vellum (in tree): not exported, as they do not build in this mode: ${_names}")
+    endif()
+    set_property(GLOBAL PROPERTY PULP_VELLUM_IN_TREE_EXPORTED "${_targets}")
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL _pulp_vellum_in_tree_check_exported)
+    set(${list_var} "${_targets}" PARENT_SCOPE)
+endfunction()
+
+# Deferred after the unbuilt marking: an exported target the mode took out of
+# `all` would make `cmake --install` stop on a missing archive.
+function(_pulp_vellum_in_tree_check_exported)
+    get_property(_targets GLOBAL PROPERTY PULP_VELLUM_IN_TREE_EXPORTED)
+    set(_bad "")
+    foreach(_target IN LISTS _targets)
+        if(TARGET "${_target}")
+            get_target_property(_excluded "${_target}" EXCLUDE_FROM_ALL)
+            if(_excluded)
+                list(APPEND _bad "${_target}")
+            endif()
+        endif()
+    endforeach()
+    if(_bad)
+        list(JOIN _bad ", " _names)
+        message(FATAL_ERROR
+            "PULP_UI_FROM_VELLUM_IN_TREE: the SDK exports ${_names}, which this mode does not "
+            "build; add each to PULP_VELLUM_IN_TREE_UNBUILT_TARGETS or port it")
+    endif()
 endfunction()
 
 # Removes the header subsystems of the skipped directories from `list_var`.

@@ -2,9 +2,11 @@
 import hashlib
 import io
 import json
+import os
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 import sys
 
@@ -42,6 +44,33 @@ class BundleVellumSdkTests(unittest.TestCase):
         self.assertTrue((prefix / "share/pulp/integrations/pulp-vellum/bridge.hpp").is_file())
         self.assertIn("## Vellum SDK", (prefix / "NOTICE.md").read_text(encoding="utf-8"))
 
+    def test_staging_records_a_manifest_of_the_sdk_tree(self):
+        prefix = self.root / "prefix"
+        staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                               archive=self.archive, archive_dir=None, integrations=self.integration)
+        digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
+        lines = (staged / bundle.MANIFEST_NAME).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[0], f"{bundle.MANIFEST_SCHEMA}\t{digest}")
+        entries = {line.split("\t")[2]: line.split("\t")[:2] for line in lines[1:]}
+        self.assertEqual(entries["lib/libvellum-gpu.dylib"],
+                         ["file", hashlib.sha256(b"gpu").hexdigest()])
+        self.assertIn("share/doc/Vellum/NOTICE.md", entries)
+        # Only sdk/ is recorded, every file of it, and nothing else.
+        on_disk = sorted(p.relative_to(staged / "sdk").as_posix()
+                         for p in (staged / "sdk").rglob("*") if p.is_file())
+        self.assertEqual(sorted(entries), on_disk)
+        # The manifest is published before the digest marker that means "staged".
+        self.assertTrue((staged / "pulp-sdk-digest.txt").is_file())
+
+    def test_manifest_records_a_symlink_as_a_link(self):
+        sdk = self.root / "linked" / "sdk"
+        (sdk / "lib").mkdir(parents=True)
+        (sdk / "lib" / "libvellum-a.1.dylib").write_bytes(b"a")
+        os.symlink("libvellum-a.1.dylib", sdk / "lib" / "libvellum-a.dylib")
+        manifest = bundle.write_sdk_manifest(sdk.parent, "0" * 64)
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+        self.assertIn("link\tlibvellum-a.1.dylib\tlib/libvellum-a.dylib", lines)
+
     def test_changed_archive_fails_closed(self):
         self.archive.write_bytes(self.archive.read_bytes() + b"changed")
         with self.assertRaisesRegex(ValueError, "vellum.sdk_digest"):
@@ -76,8 +105,40 @@ class BundleVellumSdkTests(unittest.TestCase):
             info.type = tarfile.SYMTYPE
             info.linkname = "../../outside"
             tar.addfile(info)
-        with self.assertRaisesRegex(ValueError, "link escapes destination"):
+        with self.assertRaisesRegex(ValueError, "link escapes destination|not canonical"):
             bundle._safe_extract(archive, self.root / "destination")
+
+    def test_symlink_target_with_parent_segment_is_refused_even_inside(self):
+        archive = self.root / "inside-link.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("sdk/a/link")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "../b"
+            tar.addfile(info)
+        with self.assertRaisesRegex(ValueError, "symlink target is not canonical"):
+            bundle._safe_extract(archive, self.root / "destination")
+
+    def test_staging_extracts_the_bytes_it_hashed(self):
+        seen = []
+        real = bundle._safe_extract
+
+        def record(archive, destination):
+            seen.append((archive, archive.read_bytes()))
+            return real(archive, destination)
+
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        with unittest.mock.patch.object(bundle, "_safe_extract", record):
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+        self.assertEqual(len(seen), 1)
+        self.assertNotEqual(seen[0][0], self.archive)
+        self.assertEqual(seen[0][1], self.archive.read_bytes())
+
+    def test_archive_changed_after_its_check_is_refused(self):
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.archive.write_bytes(self.archive.read_bytes() + b"swapped")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            bundle._publish(self.archive, digest, "v0.2.0", self.root / "prefix", self.integration)
+        self.assertFalse((self.root / "prefix" / "share" / "pulp" / "vellum-sdk").exists())
 
     def test_hardlink_name_is_resolved_from_extraction_root(self):
         archive = self.root / "hardlink.tar.gz"

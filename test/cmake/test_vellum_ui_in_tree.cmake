@@ -19,6 +19,16 @@
 #   install-rules  A static read of PulpInstallRules.cmake: every install of a
 #           path under a skipped directory is gated on the mode, and the target
 #           and header drops are wired in.
+#   sdk-provenance  PulpVellumSdkProvenance.cmake against a stand-in Vellum
+#           release staged by the real bundle_vellum_sdk.py: a whole copy is the
+#           pinned release (or another release under another lock), and a copy
+#           with a modified dylib or header, an added file or a retargeted
+#           symlink is local and unverified. So are forged stagings (a lock
+#           digest marker without a manifest; an empty, garbage or short
+#           marker; a manifest for another archive) and an unstaged Vellum_DIR.
+#           A Vellum root that also holds another package is refused.
+#           Also checks that every entry of the module's `|`-separated lists
+#           is whole.
 #   cli-force-load  pulp-cli's force-load of Pulp's UI archives (macOS): applied
 #           with the mode off. With it on, only the archives that stay Pulp's own
 #           are force-loaded and the UI names (Vellum's shared libraries) are not;
@@ -38,8 +48,15 @@
 #           pulp-format-core, pulp-format-view and pulp-vellum; nm confirms
 #           format-core is the PULP_FORMAT_LEGACY_VIEW=0 build. A probe
 #           plug-in added to the same profile builds its CLAP module without
-#           PULP_CLAP_GUI, each Pulp view editor keyword is refused, and a
-#           program linking pulp::format-view alone reaches both adapters.
+#           PULP_CLAP_GUI, the tree's UI provider is Vellum (so each Pulp view
+#           editor keyword is refused), a program linking pulp::format-view
+#           alone reaches both adapters, and Processor's slot probes built
+#           against the mode's format-core interface match the mode-1 build.
+#           The inspector overlay (pulp-inspect), its UI adapter and the
+#           appearance audit build in the same tree on Vellum's view mirror.
+#   guards also reads the inspector sources: each must name Pulp's own view,
+#           canvas and design layer only in the else branch of
+#           #if PULP_INSPECT_VELLUM_UI (with a fixture that is refused).
 #
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, SCENARIO, and for `real` VELLUM_DIR.
 
@@ -70,6 +87,22 @@ endfunction()
 # languages; `_fixture_consumer` is written to consumer/CMakeLists.txt.
 set(_fixture_languages NONE)
 set(_fixture_consumer "")
+# Sets `out` to the load commands `otool -L` printed, without its first line,
+# which is the binary's own path followed by a colon. That path is the build
+# directory, which can contain "vellum" (the default fixture directory is
+# build/test/vellum-ui-in-tree), so a check of the whole output would match it.
+function(_vellum_in_tree_load_commands otool_output out)
+    # string(FIND), not a ^-anchored REGEX REPLACE: CMake re-anchors ^ after
+    # each replacement, which would strip every line.
+    string(FIND "${otool_output}" "\n" _end)
+    set(_loads "")
+    if(_end GREATER -1)
+        math(EXPR _start "${_end} + 1")
+        string(SUBSTRING "${otool_output}" ${_start} -1 _loads)
+    endif()
+    set(${out} "${_loads}" PARENT_SCOPE)
+endfunction()
+
 function(_fixture name body out_rc out_text)
     set(_dir "${FIXTURE_DIR}/${name}")
     file(REMOVE_RECURSE "${_dir}")
@@ -139,6 +172,85 @@ function(_vellum_in_tree_control_build build_dir ninja)
         message(STATUS "real: the control broker and its Standalone control host build in the mode; "
             "the host's link line is not read (it needs Ninja's build graph)")
     endif()
+endfunction()
+
+# The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
+# no Vellum library is among its load commands; the renderer probe recipes,
+# `pulp doctor gpu` and `pulp design` exit 2 and say they are unavailable (the
+# renderer recipes naming the Vellum issue that tracks them); the compute and
+# STFT recipes, which need only the GPU device layer, run and report a typed
+# result; and the recipe catalog still lists the recipes. A probe that names an
+# unknown recipe is the control: it must still be refused as unknown, so the
+# unavailable message is not a blanket one.
+function(_vellum_in_tree_cli_build build_dir)
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: pulp-cli did not build in the mode:\n${_out}${_err}")
+    endif()
+    set(_cli "${build_dir}/tools/cli/pulp-cpp")
+    if(NOT EXISTS "${_cli}")
+        message(FATAL_ERROR "real: pulp-cli built but ${_cli} is missing")
+    endif()
+    if(APPLE)
+        execute_process(COMMAND otool -L "${_cli}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _loads ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "real: otool could not read ${_cli}:\n${_err}")
+        endif()
+        _vellum_in_tree_load_commands("${_loads}" _loads)
+        _expect("${_loads}" "libSystem" "the CLI's load commands (control: libSystem)")
+        # otool -L opens with the binary's own path, which names the build tree
+        # (CI's is build-vellum-bridge); only the load commands below it count.
+        string(REGEX REPLACE "^[^\n]*\n" "" _loads "${_loads}")
+        _reject("${_loads}" "[Vv]ellum" "a Vellum library among pulp-cpp's load commands")
+    endif()
+    set(_scratch "${FIXTURE_DIR}/real-cli")
+    file(REMOVE_RECURSE "${_scratch}")
+    file(MAKE_DIRECTORY "${_scratch}")
+    foreach(_case
+            "gpu probe --recipe renderer3d.hardcoded-cube.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
+            "gpu probe --recipe threejs.multi-pass.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
+            "doctor gpu|pulp doctor gpu: unavailable in this SDK"
+            "design lint|pulp design is unavailable in this SDK build")
+        string(REPLACE "|" ";" _fields "${_case}")
+        list(GET _fields 0 _args)
+        list(GET _fields 1 _needle)
+        separate_arguments(_args UNIX_COMMAND "${_args}")
+        execute_process(COMMAND "${_cli}" ${_args} WORKING_DIRECTORY "${_scratch}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 2)
+            message(FATAL_ERROR "real: 'pulp-cpp ${_args}' exited ${_rc}, expected 2:\n${_out}${_err}")
+        endif()
+        _expect("${_out}${_err}" "${_needle}" "'pulp-cpp ${_args}' saying it is unavailable")
+    endforeach()
+    # The compute and STFT recipes run in the mode. Whether this host's adapter
+    # passes is not the question (a hosted runner may have none); the result
+    # must be the recipe's own typed run, never the unavailable refusal.
+    foreach(_recipe gpu-compute.magnitude.v1 gpu-audio.stft.v1)
+        execute_process(COMMAND "${_cli}" gpu probe --recipe ${_recipe}
+                --artifacts "${_scratch}/gpu-${_recipe}" --json
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        _reject("${_out}${_err}" "unavailable in this SDK|native_probes_unavailable"
+            "the ${_recipe} recipe refused in the mode")
+        _expect("${_out}" "\"schema\": *\"pulp\.gpu-probe-result\.v1\""
+            "a typed ${_recipe} result")
+        _expect("${_out}" "\"recipe_id\": *\"${_recipe}\"" "the ${_recipe} result naming its recipe")
+        _reject("${_out}" "gpu_compute_not_compiled|gpu_stft_not_compiled"
+            "the ${_recipe} recipe built without its kernel")
+    endforeach()
+    execute_process(COMMAND "${_cli}" gpu probe --recipe no-such-recipe --artifacts "${_scratch}/gpu"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    _expect("${_out}${_err}" "unknown recipe 'no-such-recipe'" "an unknown recipe still refused as unknown")
+    _reject("${_out}${_err}" "unavailable in this SDK" "the unavailable message for an unknown recipe")
+    execute_process(COMMAND "${_cli}" gpu recipes list --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: 'pulp-cpp gpu recipes list' did not run in the mode:\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "gpu-compute.magnitude.v1" "the recipe catalog listing its recipes")
+    message(STATUS "real: pulp-cpp builds in the mode with no Vellum library, runs the compute and STFT probe recipes, and its UI and renderer-probe commands say they are unavailable")
 endfunction()
 
 # A plug-in shaped like a `pulp create` one, with control capabilities, added to
@@ -233,8 +345,11 @@ if(SCENARIO STREQUAL "guards")
     endforeach()
     set(_define "pulp_vellum_in_tree_define_ui_targets()\n")
 
+    # The UI provider pulp_add_plugin reads (_pulp_ui_provider) is the
+    # PULP_UI_PROVIDER mark on pulp::view: "vellum" is what refuses every Pulp
+    # view editor keyword, which cmake-ui-provider-editor proves per keyword.
     _fixture(complete
-        "${_vellum}${_in_tree}${_define}get_target_property(_owner pulp-gpu-device PULP_GPU_RUNTIME_OWNER)\nmessage(STATUS \"gpu-device owner=\${_owner}\")\n"
+        "${_vellum}${_in_tree}${_define}get_target_property(_owner pulp-gpu-device PULP_GPU_RUNTIME_OWNER)\nmessage(STATUS \"gpu-device owner=\${_owner}\")\nget_target_property(_provider pulp::view PULP_UI_PROVIDER)\nmessage(STATUS \"view provider=\${_provider}\")\n"
         _rc _text)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "guards: a complete stand-in set did not configure:\n${_text}")
@@ -246,6 +361,7 @@ if(SCENARIO STREQUAL "guards")
     _expect("${_text}" "pulp::view-audio -> Pulp::vellum-audio" "view-audio on the audio package")
     _expect("${_text}" "pulp::view-tooling -> Vellum::MirrorView_core;Pulp::vellum;Pulp::editor-bridge;Vellum::MirrorView_script" "view-tooling on the editor bridge")
     _expect("${_text}" "gpu-device owner=static" "the GPU owner mark on the alias's real target")
+    _expect("${_text}" "view provider=vellum" "the Vellum UI provider mark on pulp::view")
 
     _fixture(view-core "${_vellum}${_in_tree}add_library(pulp-view-core INTERFACE)\n${_define}" _rc _text)
     if(_rc EQUAL 0)
@@ -342,6 +458,113 @@ if(SCENARIO STREQUAL "guards")
         message(FATAL_ERROR "guards: a consumer added before the names were defined did not resolve them:\n${_text}")
     endif()
 
+    # The inspector builds against Vellum's view layer in this mode, so a source
+    # that names Pulp's own view, canvas or design layer outside the `#else` of
+    # `#if PULP_INSPECT_VELLUM_UI` would not compile there, and nothing in the
+    # default build would say so. This reads the sources (the build proof is the
+    # `real` scenario) and runs on a fixture that must be refused first.
+    # Pulp-kept names that stay in namespace pulp::view or pulp::render are not
+    # the layer: the script inspector bridge, and the render layer's atlas
+    # inventory. control_standalone_host.* is the full Standalone composition,
+    # which this mode does not build.
+    function(_inspect_spelling_violations text out)
+        string(REPLACE ";" "<semicolon>" _text "${text}")
+        string(REPLACE "\n" ";" _lines "${_text}")
+        set(_in_vellum_branch FALSE)
+        set(_in_pulp_branch FALSE)
+        set(_bad "")
+        foreach(_line IN LISTS _lines)
+            if(_line MATCHES "^#[ \t]*if[ \t]+PULP_INSPECT_VELLUM_UI")
+                set(_in_vellum_branch TRUE)
+                set(_in_pulp_branch FALSE)
+                continue()
+            elseif(_line MATCHES "^#[ \t]*else" AND _in_vellum_branch)
+                set(_in_vellum_branch FALSE)
+                set(_in_pulp_branch TRUE)
+                continue()
+            elseif(_line MATCHES "^#[ \t]*endif" AND (_in_vellum_branch OR _in_pulp_branch))
+                set(_in_vellum_branch FALSE)
+                set(_in_pulp_branch FALSE)
+                continue()
+            endif()
+            if(_in_pulp_branch)
+                continue()
+            endif()
+            string(REGEX REPLACE "//.*$" "" _code "${_line}")
+            if(_code MATCHES "#[ \t]*include[ \t]*[<\"]pulp/(view|canvas|design)/"
+                    OR _code MATCHES "#[ \t]*include[ \t]*[<\"]pulp/render/(render_pass|dirty_tracker|gpu_surface)"
+                    OR _code MATCHES "pulp::(view|canvas|design)::"
+                    OR _code MATCHES "pulp::render::(RenderPassManager|DirtyTracker)"
+                    OR _code MATCHES "using[ \t]+namespace[ \t]+pulp::(view|canvas|render|design)")
+                set(_kept FALSE)
+                foreach(_name IN ITEMS ScriptInspectorBridge script_inspector
+                        install_script_inspector_bridge)
+                    if(_code MATCHES "${_name}")
+                        set(_kept TRUE)
+                    endif()
+                endforeach()
+                if(NOT _kept)
+                    list(APPEND _bad "${_line}")
+                endif()
+            endif()
+        endforeach()
+        set(${out} "${_bad}" PARENT_SCOPE)
+    endfunction()
+
+    set(_good_spelling
+        "#include <pulp/inspect/ui_spelling.hpp>\n#if PULP_INSPECT_VELLUM_UI\n#include <vellum/view/view.hpp>\n#else\n#include <pulp/view/view.hpp>\n#endif\nview::View* v();\n")
+    set(_bad_spelling
+        "#include <pulp/inspect/ui_spelling.hpp>\n#if PULP_INSPECT_VELLUM_UI\n#include <vellum/view/view.hpp>\n#else\n#include <pulp/view/view.hpp>\n#endif\n#include <pulp/view/widgets.hpp>\npulp::view::View* v();\n")
+    _inspect_spelling_violations("${_good_spelling}" _control_ok)
+    if(_control_ok)
+        message(FATAL_ERROR "guards: the spelling check refused a source spelled through both layers: ${_control_ok}")
+    endif()
+    _inspect_spelling_violations("${_bad_spelling}" _control_bad)
+    list(LENGTH _control_bad _control_bad_count)
+    if(NOT _control_bad_count EQUAL 2)
+        message(FATAL_ERROR "guards: the spelling check missed a Pulp-layer include or name outside the else branch (found ${_control_bad_count} of 2): ${_control_bad}")
+    endif()
+    file(GLOB_RECURSE _inspect_ui_sources
+        "${PULP_SOURCE_DIR}/inspect/src/*.cpp" "${PULP_SOURCE_DIR}/inspect/src/*.hpp"
+        "${PULP_SOURCE_DIR}/inspect/include/*.hpp")
+    set(_inspect_checked 0)
+    foreach(_source IN LISTS _inspect_ui_sources)
+        if(_source MATCHES "/control_standalone_host\\.[ch]pp$")
+            continue()
+        endif()
+        file(READ "${_source}" _source_text)
+        if(NOT _source_text MATCHES "pulp/(view|canvas|render|design)/|pulp::(view|canvas|render|design)")
+            continue()
+        endif()
+        math(EXPR _inspect_checked "${_inspect_checked} + 1")
+        _inspect_spelling_violations("${_source_text}" _violations)
+        if(_violations)
+            list(JOIN _violations "\n  " _violations_text)
+            message(FATAL_ERROR "guards: ${_source} names Pulp's own view, canvas or design layer outside the else branch of #if PULP_INSPECT_VELLUM_UI, so it does not build in the in-tree Vellum mode:\n  ${_violations_text}")
+        endif()
+    endforeach()
+    # A check that scanned nothing is not a pass.
+    if(_inspect_checked LESS 10)
+        message(FATAL_ERROR "guards: the inspector spelling check read only ${_inspect_checked} sources")
+    endif()
+    message(STATUS "guards: inspector sources spelled through both layers (${_inspect_checked} read)")
+
+    # The load-command reader the real scenario's pulp-cpp check uses: a binary
+    # under a path that names Vellum has no Vellum load command, and one that
+    # loads a Vellum dylib does.
+    _vellum_in_tree_load_commands(
+        "/tmp/vellum-ui-in-tree/real-on/tools/cli/pulp-cpp:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
+        _loads)
+    if(_loads MATCHES "[Vv]ellum" OR NOT _loads MATCHES "libSystem")
+        message(FATAL_ERROR "guards: the load-command reader kept the binary's path or lost a load command:\n${_loads}")
+    endif()
+    _vellum_in_tree_load_commands(
+        "/tmp/vellum-ui-in-tree/real-on/tools/cli/pulp-cpp:\n\t@rpath/libvellum-mirror-view-core.dylib (compatibility version 0.0.0)\n"
+        _loads)
+    if(NOT _loads MATCHES "[Vv]ellum")
+        message(FATAL_ERROR "guards: the load-command reader dropped a Vellum load command:\n${_loads}")
+    endif()
+
     message(STATUS "guards: ok")
 
 elseif(SCENARIO STREQUAL "graph-editor")
@@ -411,7 +634,163 @@ elseif(SCENARIO STREQUAL "graph-editor")
     # The mode needs the package: the refusal sits in the top-level option block.
     file(READ "${PULP_SOURCE_DIR}/CMakeLists.txt" _root)
     _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_GRAPH\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE needs PULP_ENABLE_PULP_VELLUM_GRAPH=ON" "the graph package requirement")
+    # The inspector overlay needs the components package; an OFF is refused by name.
+    _expect("${_root}" "NOT PULP_ENABLE_PULP_VELLUM_COMPONENTS\\)[ \n]+message\\(FATAL_ERROR[ \n]+\"PULP_UI_FROM_VELLUM_IN_TREE with the GPU on needs \"[ \n]+\"PULP_ENABLE_PULP_VELLUM_COMPONENTS=ON" "the components package requirement")
     message(STATUS "graph-editor: ok")
+
+elseif(SCENARIO STREQUAL "sdk-provenance")
+    include("${_module}")
+    include("${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkProvenance.cmake")
+    find_program(_python NAMES python3 python REQUIRED)
+    set(_root "${FIXTURE_DIR}/sdk-provenance")
+    file(REMOVE_RECURSE "${_root}")
+
+    # A small Vellum release archive: an sdk/ tree (a dylib, a symlink to it, a
+    # header, the CMake package and the notice) plus payload outside sdk/.
+    set(_src "${_root}/archive-src")
+    file(WRITE "${_src}/sdk/lib/cmake/Vellum/VellumConfig.cmake" "set(Vellum_FOUND TRUE)\n")
+    file(WRITE "${_src}/sdk/lib/libvellum-core.1.dylib" "vellum core\n")
+    file(CREATE_LINK "libvellum-core.1.dylib" "${_src}/sdk/lib/libvellum-core.dylib" SYMBOLIC)
+    file(WRITE "${_src}/sdk/include/vellum/core.hpp" "#pragma once\n")
+    file(WRITE "${_src}/sdk/share/doc/Vellum/NOTICE.md" "Vellum notice\n")
+    file(WRITE "${_src}/node/LICENSE" "not bundled\n")
+    set(_archive "${_root}/vellum-sdk-0.9.1-darwin-arm64.tar.gz")
+    # Python's tarfile, because `cmake -E tar` on macOS adds AppleDouble ._
+    # entries for extended attributes, which no Vellum release carries.
+    execute_process(COMMAND "${_python}" -I -c
+            "import sys, tarfile\nwith tarfile.open(sys.argv[1], 'w:gz') as t:\n    t.add('sdk')\n    t.add('node')"
+            "${_archive}"
+        WORKING_DIRECTORY "${_src}" RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: could not build the stand-in archive")
+    endif()
+    file(SHA256 "${_archive}" _archive_digest)
+    function(_provenance_lock path digest)
+        file(WRITE "${path}" "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", "
+            "\"sdk_digest\": \"${digest}\", \"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
+    endfunction()
+    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}")
+    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111")
+    file(MAKE_DIRECTORY "${_root}/integrations")
+
+    # Staged by the real stager, as a release would be.
+    execute_process(COMMAND "${_python}" -I "${PULP_SOURCE_DIR}/tools/scripts/bundle_vellum_sdk.py"
+            --lock "${_root}/pulp.lock" --prefix "${_root}/staged" --platform darwin-arm64
+            --archive "${_archive}" --integrations "${_root}/integrations"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: bundle_vellum_sdk.py did not stage the archive:\n${_out}${_err}")
+    endif()
+    set(_staged "${_root}/staged/share/pulp/vellum-sdk/0.9.1/sdk")
+
+    # Copies an SDK root the way the install does, and returns the copy.
+    function(_provenance_copy from name out)
+        file(REMOVE_RECURSE "${_root}/installs/${name}")
+        file(MAKE_DIRECTORY "${_root}/installs/${name}")
+        file(COPY "${from}" DESTINATION "${_root}/installs/${name}")
+        get_filename_component(_leaf "${from}" NAME)
+        set(${out} "${_root}/installs/${name}/${_leaf}" PARENT_SCOPE)
+    endfunction()
+    # <case> <source root> <copy> <lock> <source> <verified> [reason pattern]
+    function(_provenance_expect case source copy lock want_source want_verified)
+        pulp_vellum_sdk_provenance("${source}" "${copy}" "0.9.1" "${lock}" _json)
+        string(JSON _got GET "${_json}" source)
+        string(JSON _verified GET "${_json}" verified)
+        if(NOT _got STREQUAL want_source OR NOT _verified STREQUAL want_verified)
+            message(FATAL_ERROR "sdk-provenance: ${case}: expected ${want_source}/${want_verified}, got:\n${_json}")
+        endif()
+        if(want_source STREQUAL "local")
+            string(JSON _reason GET "${_json}" reason)
+            if(ARGN AND NOT _reason MATCHES "${ARGN}")
+                message(FATAL_ERROR "sdk-provenance: ${case}: reason '${_reason}' does not match '${ARGN}'")
+            endif()
+        else()
+            string(JSON _digest GET "${_json}" archive_sha256)
+            if(NOT _digest STREQUAL _archive_digest)
+                message(FATAL_ERROR "sdk-provenance: ${case}: records ${_digest}, not the staged ${_archive_digest}")
+            endif()
+        endif()
+        message(STATUS "sdk-provenance: ${case} -> ${_got} (verified ${_verified})")
+    endfunction()
+
+    _provenance_copy("${_staged}" pinned _copy)
+    _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
+    _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
+
+    _provenance_copy("${_staged}" dylib _copy)
+    file(APPEND "${_copy}/lib/libvellum-core.1.dylib" "patched\n")
+    _provenance_expect("a modified dylib" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "libvellum-core.1.dylib differs")
+    _provenance_copy("${_staged}" header _copy)
+    file(APPEND "${_copy}/include/vellum/core.hpp" "#error tampered\n")
+    _provenance_expect("a modified header" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "core.hpp differs")
+    _provenance_copy("${_staged}" added _copy)
+    file(WRITE "${_copy}/lib/libvellum-extra.dylib" "added\n")
+    _provenance_expect("an added file" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "not part of the staged release")
+    _provenance_copy("${_staged}" relinked _copy)
+    file(REMOVE "${_copy}/lib/libvellum-core.dylib")
+    file(CREATE_LINK "../include/vellum/core.hpp" "${_copy}/lib/libvellum-core.dylib" SYMBOLIC)
+    _provenance_expect("a retargeted symlink" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "links to")
+
+    # Forged stagings: a marker with the lock's digest but no manifest, and
+    # markers that are not digests.
+    foreach(_forged "forged|${_archive_digest}|no pulp-sdk-manifest|ON"
+            "empty||not a sha256 digest|OFF" "garbage|not a digest at all|not a sha256 digest|OFF"
+            "short|abc123|not a sha256 digest|OFF"
+            "uppercase|16CCADC10CB464A573E518DE7406571DA9B46E5CEA731DC1C8F3899DD0D47B0A|not a sha256 digest|OFF")
+        string(REPLACE "|" ";" _f "${_forged}")
+        list(GET _f 0 _name)
+        list(GET _f 1 _marker)
+        list(GET _f 2 _why)
+        set(_fake "${_root}/${_name}/0.9.1")
+        file(COPY "${_src}/sdk" DESTINATION "${_fake}")
+        file(WRITE "${_fake}/pulp-sdk-digest.txt" "${_marker}\n")
+        _provenance_copy("${_fake}/sdk" "${_name}" _copy)
+        _provenance_expect("marker ${_name}" "${_fake}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "${_why}")
+    endforeach()
+    # A manifest that describes another archive than the marker names.
+    set(_mixed "${_root}/mixed/0.9.1")
+    file(COPY "${_staged}" DESTINATION "${_mixed}")
+    file(WRITE "${_mixed}/pulp-sdk-digest.txt" "1111111111111111111111111111111111111111111111111111111111111111\n")
+    file(COPY "${_root}/staged/share/pulp/vellum-sdk/0.9.1/pulp-sdk-manifest.txt" DESTINATION "${_mixed}")
+    _provenance_copy("${_mixed}/sdk" mixed _copy)
+    _provenance_expect("a marker the manifest does not describe" "${_mixed}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "does not describe")
+    _provenance_copy("${_src}/sdk" unstaged _copy)
+    _provenance_expect("an unstaged Vellum_DIR" "${_src}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "not staged")
+
+    # The install copies only a root that is a Vellum SDK and nothing else.
+    pulp_vellum_sdk_dedicated_root("${_staged}" _why)
+    if(_why)
+        message(FATAL_ERROR "sdk-provenance: the staged Vellum SDK was refused as a shared root: ${_why}")
+    endif()
+    set(_shared "${_root}/shared-prefix")
+    file(COPY "${_src}/sdk/" DESTINATION "${_shared}")
+    file(WRITE "${_shared}/lib/cmake/Foo/FooConfig.cmake" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(NOT _why MATCHES "lib/cmake/Foo")
+        message(FATAL_ERROR "sdk-provenance: a prefix that also holds Foo was not refused (${_why})")
+    endif()
+    file(REMOVE_RECURSE "${_shared}/lib/cmake/Foo")
+    file(WRITE "${_shared}/lib/libfoo.dylib" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(NOT _why MATCHES "lib/libfoo.dylib")
+        message(FATAL_ERROR "sdk-provenance: a prefix that also holds libfoo was not refused (${_why})")
+    endif()
+    message(STATUS "sdk-provenance: a shared prefix is refused, the staged SDK is not")
+
+    # The `|`-separated lists the install and the smoke read: a semicolon in a
+    # reason splits an entry, and the fragment after it has no `|`.
+    foreach(_list PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
+            PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS)
+        if(NOT ${_list})
+            message(FATAL_ERROR "sdk-provenance: ${_list} is empty or was not read")
+        endif()
+        foreach(_entry IN LISTS ${_list})
+            if(NOT _entry MATCHES "^[^|]+\\|.+")
+                message(FATAL_ERROR "sdk-provenance: ${_list} has a malformed entry '${_entry}' (a semicolon in a reason?)")
+            endif()
+        endforeach()
+    endforeach()
+    message(STATUS "sdk-provenance: ok")
 
 elseif(SCENARIO STREQUAL "install-rules")
     # A static read of the install rules: every install of a path under a
@@ -882,6 +1261,7 @@ elseif(SCENARIO STREQUAL "real")
         endif()
         _vellum_in_tree_control_build("${FIXTURE_DIR}/real-on" "${_ninja}")
         _vellum_in_tree_control_plugin("${FIXTURE_DIR}/real-on")
+        _vellum_in_tree_cli_build("${FIXTURE_DIR}/real-on")
     endif()
 
     _expect("${_text}" "pulp::gpu-device stays Pulp's \\(pulp-gpu-device\\)" "Pulp's own device layer with the GPU on")
@@ -952,6 +1332,48 @@ elseif(SCENARIO STREQUAL "real")
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "real: format-core, format-view or pulp-vellum did not build in the mode:\n${_out}${_err}")
     endif()
+    # The inspector overlay, its UI adapter and the appearance audit build on
+    # Vellum's view mirror in this mode. They are in `all`, but a target named
+    # outright also proves the list above does not hide one that stopped building.
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-on"
+            --target pulp-inspect pulp-inspect-ui-runtime pulp-inspect-runtime-eval pulp-appearance-audit
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: pulp-inspect, pulp-inspect-ui-runtime, pulp-inspect-runtime-eval or pulp-appearance-audit did not build in the mode:\n${_out}${_err}")
+    endif()
+    # What the in-mode archive holds. ViewInspector must be the Vellum-view
+    # walker in pulp-vellum-components (not a Pulp pulp::view one), and the
+    # archive must define none of Pulp's texture atlas classes: the atlas
+    # inventory header only reads atlas-shaped types, and a second definition
+    # beside Vellum's would be an ODR mix. Each check runs against a control
+    # that must report the opposite.
+    find_program(_nm_inspect NAMES nm llvm-nm)
+    if(NOT _nm_inspect)
+        message(FATAL_ERROR "real: nm is required to read pulp-inspect's archive")
+    endif()
+    file(GLOB_RECURSE _inspect_archive "${FIXTURE_DIR}/real-on/inspect/libpulp-inspect.a")
+    list(LENGTH _inspect_archive _inspect_archive_count)
+    if(NOT _inspect_archive_count EQUAL 1)
+        message(FATAL_ERROR "real: expected one pulp-inspect archive, found [${_inspect_archive}]")
+    endif()
+    execute_process(COMMAND "${_nm_inspect}" "${_inspect_archive}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _inspect_symbols ERROR_QUIET)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: nm could not read ${_inspect_archive}")
+    endif()
+    _expect("${_inspect_symbols}" "pulp17vellum_components13ViewInspector"
+        "the overlay's ViewInspector calls in pulp-vellum-components")
+    _reject("${_inspect_symbols}" "pulp4view13ViewInspector" "a Pulp pulp::view::ViewInspector reference")
+    _reject("${_inspect_symbols}" "\n[0-9a-f]+ [TtDdBbSs] [^\n]*(GlyphAtlas|ImageAtlas|GradientAtlas|PathAtlas)"
+        "a Pulp texture atlas definition")
+    # The checks can only fail if the patterns can match: a synthetic nm line.
+    set(_atlas_pattern "\n[0-9a-f]+ [TtDdBbSs] [^\n]*(GlyphAtlas|ImageAtlas|GradientAtlas|PathAtlas)")
+    if(NOT "\n0000000000001000 T __ZN5pulp6render10GlyphAtlas3fooEv" MATCHES "${_atlas_pattern}")
+        message(FATAL_ERROR "real: the texture atlas pattern does not match a defined atlas symbol")
+    endif()
+    message(STATUS "real: the in-mode inspector archive uses the components ViewInspector and defines no Pulp texture atlas")
+    message(STATUS "real: the inspector overlay, its UI adapter, the script inspector bridge and the appearance audit build in the mode")
     find_program(_nm NAMES nm llvm-nm)
     if(NOT _nm)
         message(FATAL_ERROR "real: nm is required to read pulp-format-core's archive")
@@ -985,13 +1407,21 @@ elseif(SCENARIO STREQUAL "real")
     #     The same configure builds a program that links pulp::format-view
     #     alone and calls the CLAP adapter and the Vellum editor adapter, so
     #     each of those links of pulp-format-view is proved.
-    #   - Every keyword that selects Pulp's own view editor, the only routes
-    #     that compile a CLAP entry with PULP_CLAP_GUI, is refused at
-    #     configure time.
+    #   - The tree's UI provider is Vellum, so every keyword that selects
+    #     Pulp's own view editor (the only routes that compile a CLAP entry
+    #     with PULP_CLAP_GUI) reaches _pulp_refuse_view_editor_from_vellum and
+    #     is refused. Each keyword's refusal is proved against stand-in targets
+    #     in cmake-ui-provider-editor, which needs no reconfigure of this tree.
+    #   - Processor's slot probes build from the same configure: legacy and
+    #     shifted set the macro themselves, and the ui-free probe takes
+    #     pulp-format-core's interface definitions unchanged, so it compiles in
+    #     the mode this tree's format-core publishes. compare_slots.cmake then
+    #     requires the two layouts to agree, the shifted control to move, and
+    #     the ui-free fingerprint to read legacyview=0. The full
+    #     format_legacy_view_tests suite needs a tests-on configure in the mode.
     set(_probe_src "${FIXTURE_DIR}/real-probe-src")
     set(_probe_fixture "${PULP_SOURCE_DIR}/test/fixtures/no_editor_link_floor")
     file(REMOVE_RECURSE "${_probe_src}" "${FIXTURE_DIR}/real-probe")
-    file(WRITE "${_probe_src}/ui.js" "// stand-in scripted UI\n")
     file(WRITE "${_probe_src}/format_view_links.cpp"
         "#include <pulp/format/clap_contract_gui.hpp>\n"
         "#include <pulp/state/parameter.hpp>\n"
@@ -1003,16 +1433,26 @@ elseif(SCENARIO STREQUAL "real")
         "        && pulp::vellum::to_normalized(info, 0.0f) > 0.0;\n"
         "}\n")
     file(WRITE "${_probe_src}/probe.cmake"
-        "string(REPLACE \"=\" \";\" _keyword \"\${PULP_IN_TREE_PROBE_KEYWORD}\")\n"
         "set(PULP_PLUGIN_ENTRY_DIR \"${_probe_fixture}\")\n"
         "pulp_add_plugin(InTreeProbe BUNDLE_ID dev.pulp.in-tree-probe FORMATS CLAP\n"
         "    PLUGIN_NAME InTreeProbe\n"
         "    SOURCES \"${_probe_fixture}/no_editor_gain.hpp\"\n"
-        "    PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain \${_keyword})\n"
+        "    PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain)\n"
         "get_target_property(_definitions InTreeProbe_CLAP COMPILE_DEFINITIONS)\n"
         "message(STATUS \"in-tree probe: CLAP definitions=[\${_definitions}]\")\n"
         "add_executable(pulp-in-tree-format-view-links \"${_probe_src}/format_view_links.cpp\")\n"
-        "target_link_libraries(pulp-in-tree-format-view-links PRIVATE pulp::format-view)\n")
+        "target_link_libraries(pulp-in-tree-format-view-links PRIVATE pulp::format-view)\n"
+        "_pulp_ui_provider(_provider)\n"
+        "message(STATUS \"in-tree probe: UI provider=[\${_provider}]\")\n"
+        "include(\"${PULP_SOURCE_DIR}/test/format_legacy_view/slot_probes.cmake\")\n"
+        "foreach(_kind legacy ui-free shifted)\n"
+        "    add_executable(pulp-in-tree-slot-probe-\${_kind}\n"
+        "        \"${PULP_SOURCE_DIR}/test/format_legacy_view/slot_probe.cpp\")\n"
+        "    pulp_legacy_view_slot_probe(pulp-in-tree-slot-probe-\${_kind} \${_kind}\n"
+        "        SHADOW_DIR \"\${CMAKE_BINARY_DIR}/in-tree-slot-probe-shadow\" UI_FREE_FROM_INTERFACE)\n"
+        "endforeach()\n"
+        "file(GENERATE OUTPUT \"\${CMAKE_BINARY_DIR}/in-tree-slot-probes.cmake\" CONTENT\n"
+        "    \"set(LEGACY [[$<TARGET_FILE:pulp-in-tree-slot-probe-legacy>]])\nset(UI_FREE [[$<TARGET_FILE:pulp-in-tree-slot-probe-ui-free>]])\nset(SHIFTED [[$<TARGET_FILE:pulp-in-tree-slot-probe-shifted>]])\n\")\n")
     set(_probe_include "${FIXTURE_DIR}/real-probe-include.cmake")
     file(WRITE "${_probe_include}"
         "if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)\n"
@@ -1023,7 +1463,7 @@ elseif(SCENARIO STREQUAL "real")
         -DCMAKE_PROJECT_Pulp_INCLUDE=${_probe_include})
 
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-            -B "${FIXTURE_DIR}/real-probe" ${_probe_common} "-DPULP_IN_TREE_PROBE_KEYWORD="
+            -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "real: a CLAP plug-in with no editor keyword did not configure in the mode:\n${_out}${_err}")
@@ -1034,6 +1474,8 @@ elseif(SCENARIO STREQUAL "real")
     if(CMAKE_MATCH_1 MATCHES "PULP_CLAP_GUI")
         message(FATAL_ERROR "real: the default CLAP module compiles PULP_CLAP_GUI in the mode: ${CMAKE_MATCH_1}")
     endif()
+    _expect("${_out}" "in-tree probe: UI provider=\\[vellum\\]"
+        "the Vellum UI provider, which refuses every Pulp view editor keyword")
     execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
             "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-probe"
             --target pulp-in-tree-format-view-links
@@ -1063,19 +1505,25 @@ elseif(SCENARIO STREQUAL "real")
         message(FATAL_ERROR "real: nm failed on ${_clap_binary}:\n${_err}")
     endif()
     _expect("${_clap_symbols}" " [DST] _?clap_entry\n" "clap_entry exported by the CLAP probe")
-    foreach(_keyword IN ITEMS NATIVE_UI GPU_UI FULL_EDITOR LITE_EDITOR "UI_SCRIPT=${_probe_src}/ui.js")
-        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
-                -B "${FIXTURE_DIR}/real-probe" ${_probe_common}
-                "-DPULP_IN_TREE_PROBE_KEYWORD=${_keyword}"
-            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-        string(REGEX REPLACE "[ \t\r\n]+" " " _text "${_out}${_err}")
-        if(_rc EQUAL 0)
-            message(FATAL_ERROR "real: a CLAP plug-in with ${_keyword} configured in the mode:\n${_text}")
-        endif()
-        _expect("${_text}" "pulp_add_plugin\\(InTreeProbe\\): this Pulp SDK serves Pulp::view from Vellum"
-            "${_keyword} refused as Pulp's own view editor")
-    endforeach()
-    message(STATUS "real: CLAP plug-ins build view-free in the mode, every Pulp view editor keyword is refused, and pulp::format-view reaches both adapters")
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/real-probe"
+            --target pulp-in-tree-slot-probe-legacy pulp-in-tree-slot-probe-ui-free
+                pulp-in-tree-slot-probe-shifted
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: Processor's slot probes did not build in the mode:\n${_out}${_err}")
+    endif()
+    include("${FIXTURE_DIR}/real-probe/in-tree-slot-probes.cmake")
+    execute_process(COMMAND "${CMAKE_COMMAND}"
+            "-DLEGACY=${LEGACY}" "-DUI_FREE=${UI_FREE}" "-DSHIFTED=${SHIFTED}"
+            -P "${PULP_SOURCE_DIR}/test/format_legacy_view/compare_slots.cmake"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: Processor's slots disagree between the mode's interface and the "
+            "mode-1 build:\n${_out}${_err}")
+    endif()
+    message(STATUS "real: Processor's slots built against the mode's format-core interface match the mode-1 build")
+    message(STATUS "real: CLAP plug-ins build view-free in the mode, the UI provider refuses Pulp view editors, and pulp::format-view reaches both adapters")
     message(STATUS "real: ok")
 
 else()

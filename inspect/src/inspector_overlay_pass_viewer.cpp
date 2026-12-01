@@ -9,7 +9,12 @@
 #include "inspector_overlay_internal.hpp"
 
 #include <pulp/inspect/inspector_overlay.hpp>
+#include <pulp/inspect/ui_spelling.hpp>
+#if PULP_INSPECT_VELLUM_UI
+#include <vellum/render/render_pass.hpp> // full RenderPassManager definition
+#else
 #include <pulp/render/render_pass.hpp>  // full RenderPassManager definition
+#endif
 
 #include <algorithm>
 #include <array>

@@ -38,11 +38,35 @@ separate from the Product A registry. Do not add an entry there merely to make a
 live-control gap appear closed. Conversely, an offline CLI/MCP pairing remains
 useful even when a live Product A adapter is not yet appropriate.
 
-For offline processor debugging, the audio test harness can capture emitted
-short MIDI messages and their sample positions. An application can observe a
-routed graph edge with the graph probe API. Use the broker for operations on a
-registered live instance. [Measurement harnesses](../guides/measurement-harnesses.md) ·
-[Graph edge probes](../guides/graph-edge-probes.md)
+## MIDI and capture workflows
+
+| When you need to | Start here |
+| --- | --- |
+| Check exact MIDI output from a processor | Use `RenderScenario::capture_short_midi_output()` to assert on short-message bytes and absolute sample frames across block sizes. [Measurement harnesses](../guides/measurement-harnesses.md) |
+| Diagnose a routed graph | Use the control or event edge probe to read bounded per-block summaries and drop counts. Use the offline CLI or MCP probe for a persisted graph. [Graph edge probes](../guides/graph-edge-probes.md) |
+| Write a hardware MIDI parameter | Use `pulp::midi::MidiParameterWrite::encode` to build the ordered RPN or NRPN message sequence. Route the result through the application's MIDI output. [Installed SDK example](https://github.com/Generous-Corp/pulp/blob/main/examples/midi-parameter-write/README.md) |
+| Keep notes paired when transpose changes | Use `pulp::midi::HeldPitchTranspose` to retain each attack's output pitch through release. Reserve separate input and output buffers before processing. [PulpTranspose example](https://github.com/Generous-Corp/pulp/blob/main/examples/pulp-transpose/transpose_processor.hpp) |
+| Read hardware parameter mappings | Load a data-only device package with `Pulp::device` to validate CC, RPN and NRPN mappings from an importer. The application decides when to open a port and transmit. [Device-package SDK](../guides/device-package-sdk.md) |
+| Inspect a backup or receive one SysEx message | Use the SDK inspector example to check, compare, or extract frames from a dump, or capture one frame from a selected input on macOS or Linux. Use `pulp::smf::extract_sysex` when the source is a Standard MIDI File and you need track and tick provenance. [SysEx inspector](https://github.com/Generous-Corp/pulp/blob/main/examples/sysex-dump-inspector/README.md) · [Timeline SDK](../guides/timeline-sdk.md) |
+| Capture an armed take and replay it | Use `TriggeredTake` to select the range and publish the finished recording to a sample slot. The virtual hardware example exercises graph routing and stereo capture and replay without a device. [Recording and publication](../guides/g11-recording-publication.md) · [Virtual graph example](../guides/hardware-graph-virtual-pilot.md) |
+
+The Pulp SDK also publishes discoverable authoring bindings for within-block
+Humanize, note velocity curves, held-pitch mapping, and periodic MIDI CC.
+Use the SDK kernel inside a processor or graph node and expose its live
+parameters through the owning processor's schema. The audio harness can
+assert output bytes and timing. [MIDI SDK kernels](../guides/midi-fx.md#reusable-midi-kernels)
+
+For external MIDI clock, link `Pulp::midi` and keep one
+`pulp::midi::MidiClockChaser` per observed stream. Feed timestamped MIDI 1
+events or UMP System messages using the same time base in seconds. After
+the block's events, call `advance_time()` at the observed block end so
+lock can expire during silence. Read `snapshot()` on the same owner thread
+and publish a copy through the application's status channel.
+[Clock chaser header](https://github.com/Generous-Corp/pulp/blob/main/core/midi/include/pulp/midi/clock_chaser.hpp)
+
+Use the broker when a product registers a live operation. The SDK and offline
+examples above require no registered instance. For example, the inspector
+opens its selected MIDI input directly.
 
 ## Sequencer exposure ledger
 

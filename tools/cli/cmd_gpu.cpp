@@ -6,6 +6,17 @@
 
 #include <pulp/runtime/crypto.hpp>
 #include <pulp_tooling/gpu_probe/recipes.hpp>
+
+// PULP_CLI_NATIVE_GPU_PROBES is 0 in a tree without the renderer recipes
+// (renderer3d, Three.js), which render through Pulp's 2D and 3D renderers: the
+// in-tree Vellum UI mode. PULP_CLI_COMPUTE_GPU_PROBES is 0 in a tree without
+// the compute and STFT recipes (the GPU off). The catalog and result model stay.
+#ifndef PULP_CLI_NATIVE_GPU_PROBES
+#define PULP_CLI_NATIVE_GPU_PROBES 1
+#endif
+#ifndef PULP_CLI_COMPUTE_GPU_PROBES
+#define PULP_CLI_COMPUTE_GPU_PROBES 1
+#endif
 #if PULP_ENABLE_PROJECT_PACKAGE
 #include <pulp/project_package/atomic_publisher.hpp>
 #endif
@@ -443,6 +454,21 @@ bool path_chain_contains_symlink(const fs::path& path) {
     return false;
 }
 
+// Why this build cannot run <recipe_id>, or empty when it can.
+std::string_view recipe_unavailable_reason(std::string_view recipe_id) {
+    const bool renderer =
+        recipe_id == "renderer3d.hardcoded-cube.v1" || recipe_id == "threejs.multi-pass.v1";
+    if (renderer && !PULP_CLI_NATIVE_GPU_PROBES) {
+        return "this SDK serves its UI from Vellum and builds no renderer GPU probe "
+               "recipes; Vellum has no equivalent probe yet "
+               "(https://github.com/Generous-Corp/vellum/issues/892)";
+    }
+    if (!renderer && !PULP_CLI_COMPUTE_GPU_PROBES)
+        return "this SDK was built without the GPU and builds no GPU probe recipes";
+    return {};
+}
+
+#if PULP_CLI_NATIVE_GPU_PROBES || PULP_CLI_COMPUTE_GPU_PROBES
 void write_artifacts(const fs::path& directory, const RecipeRun& run) {
     auto pinned = pulp::cli::gpu_artifacts::PinnedArtifactDirectory::open_or_create(directory);
     for (const auto& payload : run.payloads)
@@ -451,21 +477,28 @@ void write_artifacts(const fs::path& directory, const RecipeRun& run) {
 
 RecipeRun run_recipe(const std::string& recipe_id, const RunOptions& options,
                      const std::optional<std::string>& threejs_runtime_root) {
+#if PULP_CLI_NATIVE_GPU_PROBES
     if (recipe_id == "renderer3d.hardcoded-cube.v1") {
         return pulp::tooling::gpu_probe::run_renderer3d_recipe(options);
     }
+    if (recipe_id == "threejs.multi-pass.v1") {
+        return pulp::tooling::gpu_probe::run_threejs_multi_pass_recipe(options,
+                                                                       threejs_runtime_root);
+    }
+#else
+    (void)threejs_runtime_root;
+#endif
+#if PULP_CLI_COMPUTE_GPU_PROBES
     if (recipe_id == "gpu-compute.magnitude.v1") {
         return pulp::tooling::gpu_probe::run_gpu_compute_magnitude_recipe(options);
     }
     if (recipe_id == "gpu-audio.stft.v1") {
         return pulp::tooling::gpu_probe::run_gpu_audio_stft_recipe(options);
     }
-    if (recipe_id == "threejs.multi-pass.v1") {
-        return pulp::tooling::gpu_probe::run_threejs_multi_pass_recipe(options,
-                                                                       threejs_runtime_root);
-    }
+#endif
     throw std::runtime_error("recipe is registered but not available in this build: " + recipe_id);
 }
+#endif
 
 int cmd_gpu_probe(const std::vector<std::string>& args) {
     bool json = false;
@@ -509,6 +542,11 @@ int cmd_gpu_probe(const std::vector<std::string>& args) {
         std::cerr << "pulp gpu probe: unknown recipe '" << recipe_id << "'\n";
         return 2;
     }
+    if (const auto reason = recipe_unavailable_reason(recipe_id); !reason.empty()) {
+        return report_probe_command_failure(json, *recipe, options, "unavailable in this SDK",
+                                            "native_probes_unavailable", reason);
+    }
+#if PULP_CLI_NATIVE_GPU_PROBES || PULP_CLI_COMPUTE_GPU_PROBES
 
     try {
         const auto evidence_id = secure_gpu_evidence_id();
@@ -574,6 +612,9 @@ int cmd_gpu_probe(const std::vector<std::string>& args) {
         return report_probe_command_failure(json, *recipe, options, "runtime failure",
                                             "probe_runtime_failed", error.what());
     }
+#else
+    return 2; // recipe_unavailable_reason() refused every recipe above
+#endif
 }
 
 } // namespace

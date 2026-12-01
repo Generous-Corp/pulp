@@ -2,7 +2,7 @@
   "$schema": "agent-capabilities.schema.json",
   "schema": "pulp.agent-capabilities.v1",
   "schema_minor": 1,
-  "manifest_revision": 98,
+  "manifest_revision": 99,
   "required_features": [
     "capability-contract-version-v1",
     "coverage-state-v1",
@@ -21,7 +21,7 @@
       },
       "midi": {
         "state": "partial",
-        "capabilities": 19
+        "capabilities": 23
       },
       "music": {
         "state": "partial",
@@ -731,6 +731,65 @@
       "contract_digest": "sha256:440cdb81bf10f461ee7a15b4b1e03afab289dfde3e85a2a56f1b0c42858ed17e"
     },
     {
+      "key": "midi.cc-lfo",
+      "domain": "midi",
+      "summary": "Emit a MIDI CC LFO with block-start or fixed-interval updates and caller-supplied phase.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "reserve and limit the output buffer",
+        "process": "audio",
+        "reset": "none",
+        "release": "none"
+      },
+      "state_model": "Stateless emission on a sample grid; the caller owns transport and phase.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "CC configuration, sample-grid position, and block phase",
+      "output_domain": "Appended MIDI 1 CC events and a completion report",
+      "units": [
+        "MIDI velocity",
+        "samples"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "within the current block",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/controller_utility_kernels.hpp",
+          "qualified_name": "pulp::midi::append_cc_lfo",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:0e5cf0ae3e0c012866929125fb574f8ee430d0dcaa22949fd70549774352d2d9"
+    },
+    {
       "key": "midi.channel-routing",
       "domain": "midi",
       "contract_version": {
@@ -912,6 +971,65 @@
       "contract_digest": "sha256:bb10c5a5d34f7f201defb44c5a9b87ff7b63a149dcd6a7728b57630e50f02cc0"
     },
     {
+      "key": "midi.held-pitch-map",
+      "domain": "midi",
+      "summary": "Map future attacks while retaining each sounding note's original release pitch.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "reserve and limit the output buffer",
+        "process": "audio; the caller supplies a bounded pitch rule",
+        "reset": "queue held releases on host reset",
+        "release": "the caller owns downstream note cleanup"
+      },
+      "state_model": "Bounded FIFO pitch ownership and pending releases.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "MIDI 1 events and a pitch rule for future attacks",
+      "output_domain": "Appended short MIDI messages and a completion result",
+      "units": [
+        "MIDI note",
+        "samples"
+      ],
+      "latency": "none for admitted events; blocked releases retry",
+      "tail": "pending releases",
+      "scheduling": "Input sample offsets; offset zero for retried releases.",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_type",
+          "include": "pulp/midi/held_pitch_transpose.hpp",
+          "qualified_name": "pulp::midi::HeldPitchTranspose<>",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:12b66cc816cc9730284f35ef70d2ca666883e21127ba734e828490d943d798a2"
+    },
+    {
       "key": "midi.held-pitch-transpose",
       "domain": "midi",
       "summary": "Transpose MIDI 1 notes while preserving each held note's sounding pitch on release.",
@@ -1044,6 +1162,65 @@
         }
       },
       "contract_digest": "sha256:08c9d8e0785df76ab6e6b7f04571921a6b493fb67789262855948d355c99efc9"
+    },
+    {
+      "key": "midi.humanize-within-block",
+      "domain": "midi",
+      "summary": "Signed timing and velocity jitter inside the current block with ordered releases.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "reserve and limit the output buffer",
+        "process": "audio",
+        "reset": "reset the caller-owned sequence",
+        "release": "none"
+      },
+      "state_model": "Caller-owned attack sequence; bounded timing analysis; separate prepared output.",
+      "seed_model": "explicit seed and attack sequence",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "fixed_partition_only",
+        "platform_scope": "same_build",
+        "transport_history": "input"
+      },
+      "input_domain": "MIDI 1 events, a signed jitter bound in samples, and block length",
+      "output_domain": "Appended short MIDI messages and a completion report; caller routes sidecars",
+      "units": [
+        "MIDI velocity",
+        "samples"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "within the current block",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/humanize.hpp",
+          "qualified_name": "pulp::midi::humanize_within_block",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:a464790b83d79e16f9db5fabfd16d094e203eaa597b67b7c6ae1eb1f2074e5cf"
     },
     {
       "key": "midi.keyboard-split",
@@ -1651,6 +1828,64 @@
         }
       },
       "contract_digest": "sha256:832e6724ebcdf9d400df5cfe48dee95115a8fd1d1ce58373f791f4263efee211"
+    },
+    {
+      "key": "midi.note-velocity-map",
+      "domain": "midi",
+      "summary": "Scale, compress, fix, or curve a MIDI 1 strike velocity while preserving zero for releases.",
+      "rt_class": "audio",
+      "lifecycle": {
+        "construction": "control",
+        "prepare": "none",
+        "process": "audio",
+        "reset": "none",
+        "release": "none"
+      },
+      "state_model": "Stateless MIDI 1 velocity mapping.",
+      "seed_model": "none",
+      "determinism": {
+        "repeatability": "bit_exact",
+        "block_partition": "not_applicable",
+        "platform_scope": "same_build",
+        "transport_history": "irrelevant"
+      },
+      "input_domain": "A MIDI velocity and mapping settings",
+      "output_domain": "A MIDI velocity in its original attack or release class",
+      "units": [
+        "MIDI velocity"
+      ],
+      "latency": "none",
+      "tail": "none",
+      "scheduling": "per attack",
+      "bindings": [
+        {
+          "role": "entrypoint",
+          "kind": "cpp_function",
+          "include": "pulp/midi/note_utility_kernels.hpp",
+          "qualified_name": "pulp::midi::map_note_velocity",
+          "target": "Pulp::midi",
+          "availability": {
+            "state": "available",
+            "platforms": [
+              "all"
+            ],
+            "required_features": []
+          }
+        }
+      ],
+      "contract_version": {
+        "major": 1,
+        "minor": 0
+      },
+      "status": "usable",
+      "evolution": {
+        "state": "active",
+        "introduced_in": {
+          "major": 1,
+          "minor": 0
+        }
+      },
+      "contract_digest": "sha256:007119e5f7431a128071d7242924c5181f52dd9e5e3d9d86fac1c1c651823951"
     },
     {
       "key": "midi.scale-aware-mpe-pitch",
@@ -8971,10 +9206,10 @@
   ],
   "tombstones": [],
   "counts": {
-    "total": 119,
+    "total": 123,
     "by_domain": {
       "audio": 10,
-      "midi": 19,
+      "midi": 23,
       "music": 7,
       "offline": 0,
       "sequence": 2,

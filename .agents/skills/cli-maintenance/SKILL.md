@@ -152,6 +152,17 @@ stack into `pulp-mcp` or parse human output. Keep these surfaces synchronized:
 - the `skia-gpu-build` and Pulp–Vellum routing skills plus
   `tools/scripts/skill_path_map.json`
 
+A pulp-mcp tool must not take the server down. `choc::value` throws when code
+reads a member of a value that is not an object, and the GPU-health parser used
+to call `hasObjectMember` on whatever `choc::json::parse` returned. When `pulp-cpp doctor gpu` printed nothing (exit
+2, its reason on stderr), the throw escaped the tool handler and aborted
+`pulp-mcp`, so every later request failed on a dead pipe. The parser now
+refuses a non-object document, the GPU tools put the CLI's stderr in their
+`malformed-cli-output` error, and `handle_request_raw` in
+`tools/mcp/pulp_mcp.cpp` turns any exception a handler throws into a typed
+`internal-error` result. A new parser that walks `choc` values must check
+`isObject()` on the root before reading members.
+
 This subcommand fits the existing CLI-maintenance, Skia GPU build, and routing
 skills; adding a separate GPU-doctor skill would duplicate their ownership.
 
@@ -448,6 +459,17 @@ rebuild. Keep the two sides in step:
   `EXCLUDED_*` filter constants from the projection side: the bounded run's
   base comparison and the authoritative suite both read them.
 
+### Vellum resolution belongs to configure, not to the CLI
+
+`pulp build`, `pulp dev` and `pulp loop` pass no Vellum flags. Whether Vellum is
+needed, which release (`PULP_VELLUM`), and the opt-out (`PULP_UI=none`) are
+decided by `tools/cmake/PulpVellumResolve.cmake`, which reads `-D`, then the
+environment, then the project's `pulp.toml`. The CLIs reach it only through the
+inherited environment, so a CLI change that scrubs the configure environment, or
+adds a default `-DPULP_UI=`, silently changes which Vellum a build gets. Keep
+both CLIs out of it and let a raw `cmake` configure behave the same as
+`pulp build`; `tools/scripts/test_vellum_resolve.py` covers the configure side.
+
 ### The dev-shared link mode is chosen per command, in both CLIs
 
 `PULP_DEV_SHARED_UI` (see `docs/guides/build.md`) is a property of the build
@@ -554,6 +576,25 @@ runs the sibling CLI, so these messages reach MCP unchanged. The shell-out test
 is `pulp graph probe refusals name the cause and the fix` in
 `test/test_cli_shellout.cpp`.
 
+### MCP tools that shell to a binary return typed errors
+
+A tool that runs another program must not return an empty or plausible result
+when that program is missing or fails. `tools/mcp/mcp_command.hpp` is the one
+place that decides this: `run_text_tool` checks the binary exists, runs it with
+stderr merged, and turns exit 127 into `binary-missing`, any other non-zero exit
+into `command-failed`, and a run that never started into `command-not-run`.
+Each is `isError:true` with the command's output first in `content` and
+`{ok:false,error:{code,exit_code,binary,...}}` in `structuredContent`. Never
+call `exec()` from a tool handler: it drops the exit status whenever the command
+printed anything, and the old `pulp_screenshot` demo path paired it with
+`2>/dev/null`, so a missing `pulp-screenshot` came back as an image with empty
+data. That path now runs through `ChildProcess` with stdout and stderr kept
+apart, because stdout is the base64 image. `pulp-screenshot` is not built when
+Pulp's UI comes from Vellum, so its `binary-missing` hint names the `bundle`
+form. Coverage: `MCP CLI-backed tools return typed errors for a missing or
+failing CLI` and the two `pulp_screenshot without a bundle` cases in
+`test/test_mcp_server.cpp`.
+
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
 `handle_graph_diff` in `tools/mcp/mcp_tools.cpp` runs the matched sibling
@@ -623,6 +664,31 @@ design-import headers so the CLI can stop linking those targets.
 The `cli-vellum-forward` ctest copies `pulp-cpp` outside the build tree, so the
 sibling importer is not found, and runs it against a stub `vellum` that records
 its argv.
+
+With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
+renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
+names would make it load Vellum's shared libraries for no command). Four
+command paths need what the mode leaves out, and each says so and exits 2
+rather than failing to compile or linking around it:
+- `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
+  `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
+  `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
+  `pulp::tool-gpu-health-probes` is not defined). The renderer recipes' refusal
+  names the Vellum issue that tracks their coverage. The compute and STFT
+  recipes live in `pulp::tool-gpu-compute-recipes`
+  (`tools/cli/gpu_probe/src/compute_recipes.cpp`), which links only the GPU
+  device layer and GPU audio, so they still run in the mode;
+  `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
+  files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
+  catalog either way.
+- `pulp design`, which treats design import as off in the mode.
+- `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
+  failed check.
+
+The macros are only defined when 0, and each source defaults it to 1, so the
+default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
+builds `pulp-cli` in the mode, checks `otool -L` for no Vellum library, and runs
+those commands.
 
 ## Adding a CLI Command — Full Checklist
 
@@ -4531,3 +4597,7 @@ includes no `pulp/render` header. Keep it that way: a new image verb hands its
 pixels to `encode_png_rgba` and never reaches for a surface. The unit test
 parses the bytes by hand (CRCs, IHDR, inflate, filter bytes), so an encoder
 change that a viewer would forgive still fails there.
+
+## `pulp design record` and `lint-adherence` never read a failure as empty
+
+Both verbs read their input through `read_text_file_checked` (`tools/cli/design_file_io.hpp`), which fails for a non-regular file, an unreadable file or a stream error. The older `read_text_file` returns an empty string on any failure, so using it there makes an unreadable file lint clean, or lets `record` rewrite a ledger it could not read. The ledger must also be one whole JSON object whose assets all carry a non-empty `name` (`ledger_json_is_intact`), because `parse_ledger` drops anything else and the next write would lose it. `--reconcile` aborts when an asset path cannot be inspected rather than treating the error as "missing". Files are written through `write_text_file_atomic`, which creates a uniquely named temp file exclusively, so do not reintroduce a fixed `<file>.tmp` sibling.

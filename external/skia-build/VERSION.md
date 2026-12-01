@@ -6,7 +6,7 @@
 - **Release URL:** https://github.com/danielraffel/skia-builder/releases/tag/chrome%2Fm158
 - **Downloaded:** 2026-11-01
 - **Skia branch:** chrome/m158 (Skia Graphite + Dawn)
-- **skia-builder ref:** `312f05e24a5d5a45d4a3e70ca70ff3ccff1b4d97`
+- **skia-builder ref:** `a9c9f37255121d4b3d0fe8931fdd81c9eca97da2`
 
 The fork tracks `olilarkin/skia-builder`'s tag pattern and additionally
 publishes iOS device, iOS simulator, visionOS device, visionOS simulator,
@@ -40,7 +40,19 @@ published archives, and therefore Pulp, use `be7d7c3e`; the matched V8 release
 records both and binds its provider pair to `be7d7c3e`.
 
 The **macOS** slices (`mac-arm64`, `mac-x86_64`, `mac-universal`) are pinned to the
-`chrome/m158` release, which stamps `LC_BUILD_VERSION minos 13.0`
+universal archive of the `chrome/m158-attested.2` release, built by skia-builder
+`a9c9f372` from the same Skia `be7d7c3e`, Dawn `1716e88c`, Xcode 16.4 and macOS
+15.5 SDK as the `chrome/m158` assets, with one added Dawn patch
+(`patches/apply_dawn_macos_msl_version.py`). Metal's default shader language
+version follows the SDK the host executable linked, so a plug-in loaded by a host
+built against an old SDK (REAPER records macOS 10.12) gets MSL 1.2 and cannot
+compile Tint's `metal::array`. The patch sets `MTLCompileOptions.languageVersion`
+from the running macOS instead. The archive's headers are identical to the
+`chrome/m158` universal archive's; its libraries are a separate build. gpu-runtime's
+renderer lock pins the same archive, so Pulp and Vellum link one Dawn build.
+The skia-builder ref above is the builder that produced these macOS archives
+and is the ref a source build uses; it contains every patch the earlier
+`chrome/m158` assets were built with. The archive stamps `LC_BUILD_VERSION minos 13.0`
 (macOS 13 Ventura) on both Skia and Dawn. This preserves the corrected floor
 from the m151 re-cut, whose original zips accidentally leaked the CI runner's
 macOS 15 SDK through Dawn's separate CMake sub-build. These 13.0 stamps are
@@ -192,9 +204,9 @@ Or run: `./tools/build-skia.sh <platform>` to build from source.
 | `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip` | `e446cbfa3302026ce055dd9eae980f466cac89f8f9ad50b07e5b2aa4989d1488` |
 | `skia-build-linux-arm64-gpu-release.zip` | `053833562a4ec4eeb97d71515fdf437cad7b6e8d668ca7e7d8b486f65528aaf9` |
 | `skia-build-linux-x64-gpu-release.zip` | `74c31d020cd18f1f9e544b1d8440bcc293e82982e50a9777a3940d84e2ccd666` |
-| `manifest-key-mac-arm64--skia-build-mac-universal-gpu-release.zip` | `dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250` |
-| `skia-build-mac-universal-gpu-release.zip` | `dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250` |
-| `manifest-key-mac-x86_64--skia-build-mac-universal-gpu-release.zip` | `dca73c0eee5b0f6d129fe357d0754f7165c6b436051e0de947aeedd3e1bde250` |
+| `manifest-key-mac-arm64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
+| `skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
+| `manifest-key-mac-x86_64--skia-build-mac-universal-gpu-release.zip` | `598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba` |
 | `skia-build-wasm-wasm32-gpu-release.zip` | `a3382b3a53d13780667f7db9d9969c42d531451e55de35faaadf4e62f64ce357` |
 | `skia-build-win-arm64-gpu-release.zip` | `d2586d3ae1d3a1103aa87dda5afecfed2ced7be82d0276f6b9a15fd034d9a5c7` |
 | `skia-build-win-x64-gpu-release.zip` | `a23b3fc4f75eda3420ec7de70cbc68307be6f4fed37d004f43e9bb1ea81e5854` |
@@ -205,7 +217,7 @@ digest. gpu-runtime's renderer lock pins that one macOS asset, and Pulp's macOS
 device layer forwards to gpu-runtime for every architecture, so an Intel build
 must resolve the same archive; the linker takes its x86_64 slice. That slice's
 object files are byte-identical to the thin x86_64 archive's (the two `.a`
-files differ only in `ar` member timestamps). The release also
+files differ only in `ar` member timestamps). The `chrome/m158` release also
 publishes these non-fetcher assets, whose GitHub asset digests were audited:
 
 | Published asset | SHA-256 |

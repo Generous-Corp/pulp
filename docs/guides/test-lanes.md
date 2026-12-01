@@ -270,7 +270,10 @@ stopped compiling and no Pulp check noticed.
   `PULP_UI_FROM_VELLUM_IN_TREE` module and its test also trigger it, because
   `cmake-vellum-ui-in-tree-real` (label `pulp-vellum`) pins the in-tree
   consumers that still name a UI target the mode leaves out, and a change that
-  ports or adds one must be judged by it before it lands. A nightly run stops after the
+  ports or adds one must be judged by it before it lands. So do pull requests
+  that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
+  probe, because with a Vellum SDK `cmake-create-templates-default` opens the
+  `--ui vellum` effect and instrument editors and joins this lane. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
@@ -308,6 +311,27 @@ stopped compiling and no Pulp check noticed.
   `PULP_TEST_VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`. The live
   case drives the real host (view tree, a press, a frame), and a skipped live
   case fails the step so the lane cannot pass without running it.
+- **Vellum-mode installed SDK.** A separate job, `installed-in-tree`, configures
+  the tree with `PULP_UI_FROM_VELLUM_IN_TREE` against the same SDK (tests and
+  examples off), builds all of it, and runs
+  `test/cmake/test_vellum_installed_sdk_smoke.cmake` on the result. In that mode
+  the smoke requires a Vellum-mode SDK (`PULP_SDK_UI_FROM_VELLUM` ON) that
+  carries the Vellum it was built against under `share/pulp/vellum-sdk`, ships
+  `libpulp-editor-bridge.a` and no archive of a Pulp UI target or of a target
+  the mode does not build, installs none of `PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS`,
+  lists every remaining header whose Pulp includes do not resolve in
+  `PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS`, and records the carried Vellum's
+  provenance. A consumer and a CLAP
+  plug-in that names no editor build from the Pulp prefix alone, and without
+  Vellum a `NO_EDITOR` plug-in still configures while the default one is refused
+  with the Vellum version it needs. The same job then runs every
+  `cmake-*-sdk-consumer` test against the mode tree through
+  `test/cmake/test_vellum_installed_sdk_consumers.cmake`: those tests register
+  only with tests on, which the mode does not configure yet, so the driver reads
+  their commands from a default-mode tests-on configure and swaps in the mode
+  tree. The consumers that cannot run in the mode yet are listed in the driver,
+  each with its reason. It is its own job so the full build does not share the
+  consumer job's time.
 - **Parameter bridge.** The same SDK also builds `integrations/pulp-vellum` in a
   separate configure (`PULP_ENABLE_PULP_VELLUM=ON`) and runs its `pulp-vellum`
   ctest label, so a Vellum change that breaks the bridge shows up here. Pull

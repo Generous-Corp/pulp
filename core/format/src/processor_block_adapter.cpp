@@ -1,4 +1,5 @@
 #include <pulp/format/processor_block_adapter.hpp>
+#include <pulp/signal/scoped_flush_denormals.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
 #include <array>
@@ -103,6 +104,7 @@ bool process_processor_block(Processor& processor, ProcessBlock& block,
         processor.set_ump_input(ump);
         processor.set_param_events(params);
         runtime::ScopedNoAlloc no_alloc_guard;
+        pulp::signal::ScopedFlushDenormals flush_denormals;
         auto& input_views = scratch.input_views;
         auto& output_views = scratch.output_views;
         std::size_t input_count = 0;

@@ -1,0 +1,9 @@
+{
+  "domain": "midi",
+  "source": "core/midi/include/pulp/midi/clock_chaser.hpp",
+  "fingerprint": "sha256:dc0260f2c986ed8fe920a41d34cbf49d5568531a71d172eb0b2468ae79c5a523",
+  "include": "pulp/midi/clock_chaser.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Allocation-free MIDI 1 realtime clock and UMP-System phase/tempo follower. It is a provider adapter over caller-owned transport state and telemetry, not an independent scheduler or generator-facing capability until graph integration is qualified."
+}
