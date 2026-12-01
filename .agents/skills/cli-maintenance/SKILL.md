@@ -2200,6 +2200,8 @@ array straight to the process (no `cmd`, no quote parsing). `pulp kit verify
 --execute-screenshots` (`maybe_execute_screenshot_profile` in
 `tools/cli/kit_commands.cpp`) hit this — it now uses `exec()` for both the
 direct-`.exe` path and the `.cmd`/`.bat` path (`exec("cmd", {"/C", shell_command})`).
+Where the UI comes from Vellum (`PULP_CLI_VIEW_CAPTURE=0`) that function is
+compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that
