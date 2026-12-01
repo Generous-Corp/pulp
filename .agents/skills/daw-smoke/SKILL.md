@@ -232,34 +232,46 @@ What to know before trusting a number:
   `*_wall_ms` (REAPER's own timing of the insert and show calls) is reported,
   labelled noisy, and never decides.
 - **The gate recipe is pinned; use it.** For the row-10 Pulp-UI vs Vellum-UI
-  editor A/B run `--recipe row10-editor-ab --runs 10` (alpha 0.01, the editor
-  on, a pre-registered `--decide` list: editor-open and idle CPU, RSS after the
-  editor and at idle, bundle size, frame p95; per-slice presence changes are
-  allowed because the two stacks emit different slices). The recipe and
-  whether this run met it (`recipe.met`) are recorded in the JSON. A run with
-  fewer than 10 rounds is not a gate result.
-- **The floor comes from the baseline only, and ties cannot collapse it.**
-  sigma = max(1.4826*MAD, range/d2(n), the metric's resolution: 1 for counts,
-  0.001 ms for times, a 16 KiB page for memory); SE of a median difference =
-  1.2533 * sigma * sqrt(1/nB + 1/nC). MAD alone is 0 when most runs tie, which
-  turned a 60/61 frame count and 2-of-3-tied RSS into false regressions.
-  Shift, spread and tail statistics get p-values from seeded null tables in
-  `perf_metrics.py`, and Holm-Bonferroni across the deciding metrics keeps
-  the family-wise rate at `--alpha` per test family (raw and adjusted
-  p-values are both in the JSON). Seeded rates: one metric, N=10, a +2 sigma
-  shift flags ~90% at alpha 0.05 and ~70% at 0.01; 38 unchanged metrics give
-  a false `regression` ~2% (0.05) / ~0.5% (0.01) of the time, where the
-  uncorrected rule gave 66%. Counts use exact rules: an event-driven count
-  flags when it leaves the baseline's min..max at all, a timer-driven one
-  (frames, paints) only beyond one step.
-- **Enough runs or no answer.** A timing, memory or size metric needs 5 runs a
-  side (counts need 3), else `insufficient_runs` (INCONCLUSIVE); the gate needs
-  10. At N=3 a timing could not see +5 sigma reliably, so a 3-run capture is
-  counts-only: run it with `--decide 'trace.*.count'`.
-- **Tail and spread.** Candidate runs above max(baseline) + 3 sigma (the
-  "+80% on 3 of 10 runs" case, where the median holds) are `tail_growth`; a
-  noisier candidate is `spread_growth`. Either makes the verdict at least
-  INCONCLUSIVE.
+  editor A/B run `--recipe row10-editor-ab --runs 10`: alpha 0.01, the editor
+  on, the plan's editor-frame manifest expected (`editor_first_frame`,
+  `editor_first_frame_settle`, `plugin_editor_frame`, `gpu_present`,
+  `gpu_submit`), and a pre-registered `--decide` list (editor-open and idle
+  CPU, RSS after the editor and at idle, bundle size, frame p95, and the
+  cold/warm `editor_first_frame` and `editor_first_frame_settle` totals, the
+  user-visible open-to-first-frame latency). Other per-slice presence changes
+  are allowed, because the two stacks emit different slices. The recipe and
+  `recipe.met` are recorded in the JSON; fewer than 10 rounds is not a gate
+  result.
+- **Permutation tests, no noise model.** The shift test is a permutation test
+  of the Hodges-Lehmann median difference (the median of all C-minus-B
+  differences; the difference of two medians had half the power), exact when
+  C(nB+nC, nB) <= 5000 and otherwise seeded Monte Carlo with sequential
+  stopping. Holm-Bonferroni runs across the deciding metrics. The relabelling
+  count is sized so alpha/m is resolvable; when it cannot be (5 + 5 runs gives
+  252 relabellings, too coarse for alpha 0.01 over 7 metrics) the verdict is
+  INCONCLUSIVE and says why. Seeded rates under the recipe at N=10 (1,000
+  trials each): false regression 0.1-0.8% and inconclusive 1.1-1.9% for
+  Gaussian, t(3), lognormal and 10%-outlier noise; power for +3 sigma (sigma =
+  1.4826*MAD of the noise) 95%, 73%, 47%, 36%. The Gaussian-table version it
+  replaced went inconclusive 15-71% of the time on the heavy-tailed shapes.
+- **Only the shift family exits 1.** Spread (sigma(C)/sigma(B) of
+  median-centred runs) and tail (candidate runs above max(B) + 3 sigma) are
+  permutation tests too, but they only make the verdict INCONCLUSIVE. A
+  distribution-free tail test cannot see 3 tail runs out of 10 + 10:
+  C(10,3)/C(20,3) = 0.105 under any exchangeable test, so `tail_runs` reports
+  it and 5 or more are needed to flag. sigma is 1.4826*MAD, with range/d2(n)
+  standing in only when MAD is 0 (ties), floored by the metric's resolution.
+- **Counts use exact rules.** An event-driven count flags when it leaves the
+  baseline's min..max, a timer-driven one (frames, paints) only beyond one
+  step. Timing, memory and size need 5 runs a side (`--min-runs` is clamped
+  up to 5 with a warning), counts need 3; a 3-run capture is counts-only:
+  run it with `--decide 'trace.*.count'`.
+- **Quality and expected slices are never waived.** `--allow-presence-change`
+  and `--decide` scope ordinary slices only. A quality slice (`gpu_present`,
+  `view_repaint_request`, the frame span) or an expected slice that vanished
+  is a FAIL when expected and INCONCLUSIVE ("not measured on one side")
+  otherwise; with the editor up a repaint or frame count of zero is not
+  measured, never a zero-cost pass.
 - **Requested but not measured never exits 0.** A slice that vanished from a
   majority of the baseline's rounds is a FAIL (`presence_changed`; a vanished
   slice is not an improvement); one present in only a minority of rounds, or

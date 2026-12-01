@@ -9,6 +9,7 @@ otherwise; every other test is pure Python.
 from __future__ import annotations
 
 import json
+import math
 import os
 import plistlib
 import random
@@ -174,15 +175,22 @@ class AggregateTests(unittest.TestCase):
 
 
 class CompareTests(unittest.TestCase):
-    BASE = {"ship.idle.cpu_ms": [100.0, 104.0, 98.0, 101.0, 99.0],
-            "trace.cold.slice.clap_init.count": [1.0] * 5,
-            "trace.cold.slice.clap_init.total_ms": [3.0, 3.2, 2.9, 3.1, 3.0],
-            "ship.cold.instantiate_wall_ms": [5.0, 9.0, 4.0, 6.0, 5.5]}
+    BASE = {"ship.idle.cpu_ms": [100.0, 104.0, 98.0, 101.0, 99.0,
+                                 102.0, 100.5, 97.5, 103.0, 99.5],
+            "trace.cold.slice.clap_init.count": [1.0] * 10,
+            "trace.cold.slice.clap_init.total_ms": [3.0, 3.2, 2.9, 3.1, 3.0,
+                                                    3.05, 2.95, 3.15, 2.85, 3.0],
+            "ship.cold.instantiate_wall_ms": [5.0, 9.0, 4.0, 6.0, 5.5, 5.2, 6.1, 4.8, 7.0, 5.0]}
+
+    @staticmethod
+    def plus(values, delta):
+        return [v + delta for v in values]
 
     def test_aa_pair_is_not_flagged(self):
         # Negative control, half one: the same build against itself.
         a = rounds(self.BASE)
-        a2 = rounds({k: [v + 0.5 * (i % 2) for i, v in enumerate(vals)]
+        a2 = rounds({k: vals if k.endswith(".count") else
+                     [v * (1 + 0.005 * (i % 2)) for i, v in enumerate(vals)]
                      for k, vals in self.BASE.items()})
         result = pm.compare(a, a2, mode="aa")
         self.assertEqual(result["flagged"], [])
@@ -190,13 +198,14 @@ class CompareTests(unittest.TestCase):
         m = result["metrics"]["ship.idle.cpu_ms"]
         # The floor is read from the baseline only.
         sigma = pm.robust_sigma(self.BASE["ship.idle.cpu_ms"], 0.001)
-        self.assertAlmostEqual(m["standard_error"], 1.2533 * sigma * (2 / 5) ** 0.5)
+        self.assertAlmostEqual(m["standard_error"], 1.2533 * sigma * (2 / 10) ** 0.5)
         self.assertIn("p_adjusted", m)
+        self.assertEqual(m["rule"], "permutation test of the Hodges-Lehmann median difference")
 
     def test_injected_regression_above_floor_is_flagged(self):
         # Negative control, half two: +30 ms idle CPU against a baseline sigma of ~3 ms.
         base = rounds(self.BASE)
-        cand = rounds({**self.BASE, "ship.idle.cpu_ms": [130.0, 133.0, 129.0, 131.0, 130.0]})
+        cand = rounds({**self.BASE, "ship.idle.cpu_ms": self.plus(self.BASE["ship.idle.cpu_ms"], 30.0)})
         result = pm.compare(base, cand)
         self.assertIn("ship.idle.cpu_ms", result["regressions"])
         self.assertEqual(result["verdict"], "regression")
@@ -205,18 +214,18 @@ class CompareTests(unittest.TestCase):
 
     def test_noisy_candidate_cannot_widen_the_floor(self):
         base = rounds(self.BASE)
-        cand = rounds({**self.BASE, "ship.idle.cpu_ms": [180.0, 120.0, 135.0, 300.0, 125.0]})
+        cand = rounds({**self.BASE, "ship.idle.cpu_ms": [180.0, 120.0, 135.0, 300.0, 125.0, 150.0, 140.0, 210.0, 128.0, 160.0]})
         result = pm.compare(base, cand)
         self.assertIn("ship.idle.cpu_ms", result["regressions"])
 
     def test_event_driven_count_change_flags(self):
         base = rounds(self.BASE)
-        cand = rounds({**self.BASE, "trace.cold.slice.clap_init.count": [2.0] * 5})
+        cand = rounds({**self.BASE, "trace.cold.slice.clap_init.count": [2.0] * 10})
         self.assertIn("trace.cold.slice.clap_init.count", pm.compare(base, cand)["flagged"])
 
     def test_wall_time_never_decides(self):
         base = rounds(self.BASE)
-        cand = rounds({**self.BASE, "ship.cold.instantiate_wall_ms": [500.0] * 5})
+        cand = rounds({**self.BASE, "ship.cold.instantiate_wall_ms": [500.0] * 10})
         result = pm.compare(base, cand)
         m = result["metrics"]["ship.cold.instantiate_wall_ms"]
         self.assertFalse(m["decides"])
@@ -251,7 +260,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "inconclusive")
 
     def test_counts_absent_on_both_sides_do_not_decide(self):
-        base = rounds({**self.BASE, "trace.session.slice.vst3_initialize.count": [0.0] * 5})
+        base = rounds({**self.BASE, "trace.session.slice.vst3_initialize.count": [0.0] * 10})
         result = pm.compare(base, base)
         entry = result["metrics"]["trace.session.slice.vst3_initialize.count"]
         self.assertEqual(entry["status"], "absent_both")
@@ -259,14 +268,14 @@ class CompareTests(unittest.TestCase):
 
     def test_decide_globs_narrow_the_deciding_set(self):
         base = rounds(self.BASE)
-        cand = rounds({**self.BASE, "ship.idle.cpu_ms": [130.0, 133.0, 129.0, 131.0, 130.0]})
+        cand = rounds({**self.BASE, "ship.idle.cpu_ms": self.plus(self.BASE["ship.idle.cpu_ms"], 30.0)})
         result = pm.compare(base, cand, decide=["trace.*"])
         self.assertFalse(result["metrics"]["ship.idle.cpu_ms"]["decides"])
         self.assertEqual(result["regressions"], [])
 
     def test_improvement_is_reported_not_a_regression(self):
         base = rounds(self.BASE)
-        cand = rounds({**self.BASE, "ship.idle.cpu_ms": [60.0, 61.0, 59.0, 60.5, 60.0]})
+        cand = rounds({**self.BASE, "ship.idle.cpu_ms": self.plus(self.BASE["ship.idle.cpu_ms"], -40.0)})
         result = pm.compare(base, cand)
         self.assertEqual(result["metrics"]["ship.idle.cpu_ms"]["direction"], "improvement")
         self.assertEqual(result["verdict"], "changed")
@@ -280,6 +289,9 @@ class TiesTests(unittest.TestCase):
         self.assertEqual(pm.mad_sigma(tied), 0.0)
         self.assertGreater(pm.robust_sigma(tied, 0.0), 0.4)  # range / d2(5)
         self.assertEqual(pm.robust_sigma([5.0] * 5, 0.001), 0.001)
+        # range / d2 stands in only when MAD is 0: one outlier does not widen sigma.
+        spread = [10.0, 11.0, 10.5, 9.5, 10.2, 9.8, 10.1, 10.4, 9.9, 60.0]
+        self.assertAlmostEqual(pm.robust_sigma(spread, 0.0), pm.mad_sigma(spread))
 
     def test_tied_rss_at_three_runs_is_not_a_regression(self):
         # The reviewed case: 2 of 3 baseline RSS values tie, +0.64 MiB read as a
@@ -364,16 +376,28 @@ class StatisticalTests(unittest.TestCase):
         self.assertAlmostEqual(adj["b"], 0.04)
         self.assertAlmostEqual(adj["c"], 0.04)
 
-    def test_tail_growth_three_of_ten_runs_plus_80_percent(self):
-        # N4: the median holds, three candidate runs are 80% worse.
+    def tail_case(self, worse):
         rng = random.Random(14)
         b = [{"ship.idle.cpu_ms": 5000.0 + rng.gauss(0, 100)} for _ in range(10)]
         c = [{"ship.idle.cpu_ms": 5000.0 + rng.gauss(0, 100)} for _ in range(10)]
-        for i in (2, 5, 8):
+        for i in worse:
             c[i]["ship.idle.cpu_ms"] *= 1.8
-        result = pm.compare(b, c)
+        return pm.compare(b, c)
+
+    def test_tail_growth_six_of_ten_runs_plus_80_percent(self):
+        # N4: six candidate runs are 80% worse; the tail family flags it.
+        result = self.tail_case((0, 2, 4, 5, 7, 8))
         self.assertIn("ship.idle.cpu_ms", result["tail_growth"])
         self.assertNotEqual(result["verdict"], "within_noise")
+
+    def test_three_of_ten_tail_is_reported_at_its_distribution_free_limit(self):
+        # Three tail runs out of 10 + 10: under relabelling all three land in
+        # the candidate with probability C(10,3)/C(20,3) = 0.105, so no
+        # exchangeable test can flag it. It is reported, not hidden.
+        result = self.tail_case((2, 5, 8))
+        m = result["metrics"]["ship.idle.cpu_ms"]
+        self.assertEqual(m["tail_runs"], 3)
+        self.assertGreaterEqual(m["tail_p_value"], 0.09)
 
     def test_spread_growth_raises_the_verdict(self):
         rng = random.Random(15)
@@ -402,7 +426,7 @@ class StatisticalTests(unittest.TestCase):
 
 class PresenceTests(unittest.TestCase):
     """N5: presence changes need a stable present side and respect scoping."""
-    KEY = "trace.session.slice.gpu_present.count"
+    KEY = "trace.session.slice.yoga_build.count"
 
     def run_(self, b_counts, c_counts, **kw):
         b = [{self.KEY: v, "x.total_ms": 1.0 + i * 0.01} for i, v in enumerate(b_counts)]
@@ -423,7 +447,7 @@ class PresenceTests(unittest.TestCase):
     def test_appeared_is_inconclusive_unless_expected(self):
         r = self.run_([0.0] * 10, [60.0] * 10)
         self.assertEqual(r["verdict"], "inconclusive")
-        r = self.run_([0.0] * 10, [60.0] * 10, expected_slices=["gpu_present"])
+        r = self.run_([0.0] * 10, [60.0] * 10, expected_slices=["yoga_build"])
         self.assertEqual(r["verdict"], "fail")
 
     def test_allow_list_and_decide_scope_presence(self):
@@ -434,6 +458,133 @@ class PresenceTests(unittest.TestCase):
         self.assertNotEqual(r["verdict"], "fail")
 
 
+class QualitySliceProtectionTests(unittest.TestCase):
+    """X1: the allow-list never waives quality or expected slices."""
+
+    def rounds_(self, present: bool):
+        out = []
+        for i in range(10):
+            r = {"ship.idle.cpu_ms": 100.0 + i * 0.1, "trace.frames.count": 60.0}
+            for name in ("editor_first_frame", "view_repaint_request", "gpu_present"):
+                r[f"trace.session.slice.{name}.count"] = 60.0 if present else 0.0
+            out.append(r)
+        return out
+
+    def test_dropping_first_frame_repaint_and_present_is_never_within_noise(self):
+        recipe = pm.GATE_RECIPES["row10-editor-ab"]
+        base, cand = self.rounds_(True), self.rounds_(False)
+        result = pm.compare(base, cand, alpha=recipe["alpha"], decide=recipe["decide"],
+                            allow_presence_change=recipe["allow_presence_change"],
+                            expected_slices=recipe["expect"],
+                            protected_slices=["plugin_editor_frame"])
+        self.assertEqual(result["verdict"], "fail")
+        self.assertIn("trace.session.slice.editor_first_frame.count", result["presence_changed"])
+        self.assertIn("trace.session.slice.gpu_present.count", result["presence_changed"])
+        # Not expected but a quality slice: not measured on one side.
+        self.assertIn("trace.session.slice.view_repaint_request.count",
+                      result["presence_inconclusive"])
+        quality = pm.quality_report(GROUPS, {"baseline": base, "candidate": cand}, result,
+                                    editor_requested=True)
+        self.assertNotEqual(quality["ok"], True)
+
+    def test_zero_repaints_with_the_editor_up_is_not_measured(self):
+        rounds_ = [{"trace.frames.count": 60.0,
+                    "trace.session.slice.view_repaint_request.count": 0.0}] * 3
+        report = pm.quality_report(GROUPS, {"A": rounds_}, None, editor_requested=True)
+        self.assertIsNone(report["ok"])
+
+
+class ResolutionTests(unittest.TestCase):
+    """X2: alpha/m below what the permutation test can resolve is inconclusive."""
+
+    def build(self, m, shift):
+        rng = random.Random(31)
+        b = [{f"m{j:03d}.total_ms": rng.gauss(0, 1) for j in range(m)} for _ in range(10)]
+        c = [{f"m{j:03d}.total_ms": rng.gauss(0, 1) for j in range(m)} for _ in range(10)]
+        for r in c:
+            r["m000.total_ms"] += shift
+        return b, c
+
+    def test_120_metrics_with_a_starved_permutation_budget_is_inconclusive(self):
+        b, c = self.build(120, 50.0)
+        result = pm.compare(b, c, alpha=0.01, permutation_max=1000)
+        self.assertEqual(len(result["unresolvable"]), 120)
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertTrue(result["reasons"])
+
+    def test_120_metrics_sized_budget_resolves_and_detects(self):
+        b, c = self.build(120, 50.0)
+        result = pm.compare(b, c, alpha=0.01)
+        self.assertEqual(result["unresolvable"], [])
+        self.assertGreaterEqual(result["relabellings"], 2 * 120 / 0.01)
+        self.assertIn("m000.total_ms", result["regressions"])
+
+    def test_five_runs_cannot_resolve_the_gate_alpha(self):
+        # 5 + 5 runs: exact enumeration of 252 relabellings, resolution 1/252,
+        # cannot resolve alpha/m = 0.01/7. The gate needs 10 runs.
+        rng = random.Random(32)
+        b = [{f"m{j}.total_ms": rng.gauss(0, 1) for j in range(7)} for _ in range(5)]
+        c = [{f"m{j}.total_ms": rng.gauss(0, 1) for j in range(7)} for _ in range(5)]
+        result = pm.compare(b, c, alpha=0.01)
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertEqual(len(result["unresolvable"]), 7)
+
+
+class HeavyTailTests(unittest.TestCase):
+    """X3: the gate recipe on non-Gaussian noise, N=10, seeded. Rates measured
+    over 1,000 trials are in docs/guides/daw-smoke.md; these 100-trial runs
+    assert them with tolerance."""
+    TRIALS = 100
+    RECIPE = pm.GATE_RECIPES["row10-editor-ab"]
+    NAMES = [d for d in RECIPE["decide"] if not d.endswith(".count")]
+
+    @staticmethod
+    def noise(kind, rng):
+        if kind == "t3":
+            z = rng.gauss(0, 1)
+            return z / math.sqrt(sum(rng.gauss(0, 1) ** 2 for _ in range(3)) / 3)
+        if kind == "lognormal":
+            return math.exp(rng.gauss(0, 1))
+        if kind == "outlier10":
+            return rng.gauss(0, 1) + (10.0 if rng.random() < 0.1 else 0.0)
+        return rng.gauss(0, 1)
+
+    def rates(self, kind, shift_sigma, seed):
+        rng = random.Random(seed)
+        scale = pm.mad_sigma([self.noise(kind, random.Random(99)) for _ in range(1)] +
+                             [self.noise(kind, rng) for _ in range(20000)])
+        verdicts, detected = [], 0
+        for _ in range(self.TRIALS):
+            b = [{n: 100 + self.noise(kind, rng) for n in self.NAMES} for _ in range(10)]
+            c = [{n: 100 + self.noise(kind, rng) for n in self.NAMES} for _ in range(10)]
+            for r in c:
+                r[self.NAMES[0]] += shift_sigma * scale
+            result = pm.compare(b, c, alpha=self.RECIPE["alpha"], decide=self.RECIPE["decide"])
+            verdicts.append(result["verdict"])
+            detected += self.NAMES[0] in result["regressions"]
+        n = len(verdicts)
+        return verdicts.count("regression") / n, verdicts.count("inconclusive") / n, detected / n
+
+    def check(self, kind, min_power):
+        false_regression, inconclusive, _ = self.rates(kind, 0.0, seed=41)
+        self.assertLessEqual(false_regression, self.RECIPE["alpha"] + 0.03)
+        self.assertLessEqual(inconclusive, 0.10)
+        _, _, power = self.rates(kind, 3.0, seed=42)
+        self.assertGreaterEqual(power, min_power)
+
+    def test_gaussian(self):
+        self.check("gaussian", 0.80)   # measured 0.95
+
+    def test_t3(self):
+        self.check("t3", 0.55)         # measured 0.73
+
+    def test_lognormal(self):
+        self.check("lognormal", 0.30)  # measured 0.47
+
+    def test_ten_percent_outlier_runs(self):
+        self.check("outlier10", 0.20)  # measured 0.36
+
+
 class RecipeTests(unittest.TestCase):
     def test_row10_recipe_is_pinned(self):
         recipe = pm.GATE_RECIPES["row10-editor-ab"]
@@ -441,6 +592,9 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(recipe["runs"], 10)
         self.assertTrue(recipe["editor"])
         self.assertIn("ship.idle.cpu_ms", recipe["decide"])
+        self.assertIn("trace.cold.slice.editor_first_frame.total_ms", recipe["decide"])
+        self.assertEqual(recipe["expect"], ["editor_first_frame", "editor_first_frame_settle",
+                                            "plugin_editor_frame", "gpu_present", "gpu_submit"])
 
 
 class QualityTests(unittest.TestCase):

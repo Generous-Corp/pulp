@@ -952,6 +952,7 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                             min_runs=args.min_runs, decide=args.decide,
                             allow_presence_change=args.allow_presence_change,
                             expected_slices=expected_slices,
+                            protected_slices=[args.frame_span],
                             timer_driven=lambda name: pm.is_timer_driven(groups, name))
     recipe = pm.GATE_RECIPES.get(getattr(args, "recipe", None) or "")
     doc["recipe"] = ({"name": args.recipe, **recipe,
@@ -1007,12 +1008,17 @@ def emit(doc: dict[str, Any], args) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+    if args.min_runs < pm.MIN_RUNS:
+        log(f"warning: --min-runs {args.min_runs} is below {pm.MIN_RUNS}; timing, memory and "
+            f"size metrics need {pm.MIN_RUNS} runs a side, so it is raised to {pm.MIN_RUNS}")
+        args.min_runs = pm.MIN_RUNS
     if args.recipe:
         recipe = pm.GATE_RECIPES[args.recipe]
         args.alpha = recipe["alpha"]
         args.decide = list(recipe["decide"])
         args.editor = recipe["editor"]
         args.allow_presence_change = list(recipe["allow_presence_change"])
+        args.expect = list(dict.fromkeys(list(args.expect) + list(recipe["expect"])))
         if args.runs < recipe["runs"]:
             log(f"note: the {args.recipe} recipe needs --runs {recipe['runs']}; with "
                 f"--runs {args.runs} the result is recorded as not meeting it")

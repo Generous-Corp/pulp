@@ -144,22 +144,29 @@ Output is JSON with schema `pulp.reaper-perf-capture.v1`:
 | `quality` | frame and repaint counts, event-driven count determinism, `ok` (true, false, or null when not checkable), `visual_parity` and `audio_parity: not_checked` |
 | `verdict` | `within_noise`, `changed`, `regression`, `quality_changed`, `fail`, `inconclusive`, `aa_noisy` |
 
-The noise floor is read from the baseline only: sigma is the largest of
-1.4826 * MAD, range / d2(n) and the metric's resolution (so tied runs cannot
-collapse it), and the shift, spread and tail statistics get p-values from
-seeded null tables with a Holm-Bonferroni correction across the deciding
-metrics. Counts use exact range rules. Seeded simulation: with 10 runs a +2
-sigma shift on one metric flags about 90% of the time at alpha 0.05, and 38
-unchanged metrics give a false regression about 2% of the time (0.5% at alpha
-0.01). Timing, memory and size metrics need 5 runs a side or they are
-INCONCLUSIVE; a gate uses `--recipe row10-editor-ab --runs 10`, which pins
-alpha 0.01 and a pre-registered deciding list and records itself in the JSON.
-Rules it enforces: anything requested but not measured, or measured on one
-side only, is never exit 0 (a slice that vanishes from most rounds is a FAIL;
-a one-sided or under-sampled metric, spread or tail growth, an editor on a
-locked display, or a leftover REAPER is INCONCLUSIVE); wall timings never
-decide; an expected slice that is missing fails the run; a usage error exits
-1, not 2 (SKIP). Every launch is muted with the transport stopped, capped at
+Comparisons are permutation tests, so no noise distribution is assumed: the
+shift test relabels the pooled runs and asks how often the Hodges-Lehmann
+median difference is at least as large as observed (exact for small N, seeded
+Monte Carlo sized to resolve alpha/m otherwise), with a Holm-Bonferroni
+correction across the deciding metrics. Only the shift test can exit 1;
+spread and tail growth make the verdict INCONCLUSIVE. Counts use exact range
+rules. Seeded rates under `--recipe row10-editor-ab` at 10 runs (1,000 trials
+each):
+
+| Noise | false regression | inconclusive (no change) | power, +3 sigma |
+|---|---|---|---|
+| Gaussian | 0.1% | 1.9% | 95% |
+| t, 3 d.f. | 0.8% | 1.4% | 73% |
+| lognormal | 0.6% | 1.7% | 47% |
+| 10% outlier runs (+10 sigma) | 0.6% | 1.1% | 36% |
+
+Timing, memory and size need 5 runs a side; the gate needs 10. Rules it
+enforces: anything requested but not measured, or measured on one side only,
+is never exit 0 (an expected or quality slice that vanished is a FAIL or not
+measured, and the allow-list never waives it; a one-sided or under-sampled
+metric, an unresolvable alpha/m, spread or tail growth, an editor on a locked
+display, or a leftover REAPER is INCONCLUSIVE); wall timings never decide; a
+usage error exits 1, not 2 (SKIP). Every launch is muted with the transport stopped, capped at
 60 s plus the idle window (at most 90 s), and torn down in a `finally`.
 `--bench-sections-dir` also writes `pulp-bench-sections/1` files that
 `tools/scripts/bench_diff.py` renders as a before/after table. The full rules
