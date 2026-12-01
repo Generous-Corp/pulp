@@ -354,6 +354,26 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
     endif()
     _expect("${_err}" "vellum screenshot --bundle B --output P\\.png" "the retire message naming vellum screenshot")
     _expect("${_err}" "vellum/issues/894" "the retire message naming the tracking issue")
+    # Under --json the report must agree with the exit: the retired flag is a
+    # failed, unavailable entry, and the bundle set is not install-ready.
+    execute_process(COMMAND "${cli}" validate --screenshot --json WORKING_DIRECTORY "${_project}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: validate --screenshot --json succeeded in the mode:\n${_out}${_err}")
+    endif()
+    string(FIND "${_out}" "{\n  \"version\"" _at)
+    if(_at LESS 0)
+        message(FATAL_ERROR "real: validate --screenshot --json printed no report:\n${_out}${_err}")
+    endif()
+    string(SUBSTRING "${_out}" ${_at} -1 _report)
+    string(JSON _failed GET "${_report}" summary failed)
+    string(JSON _ready GET "${_report}" install_ready)
+    if(_failed LESS 1 OR _ready)
+        message(FATAL_ERROR "real: validate --screenshot --json exited ${_rc} but reported "
+            "failed=${_failed} install_ready=${_ready}:\n${_report}")
+    endif()
+    _expect("${_report}" "\"status\": \"unavailable\"" "the retired flag's report entry")
+    _expect("${_report}" "vellum/issues/894" "the report entry naming the tracking issue")
 endfunction()
 
 # The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:

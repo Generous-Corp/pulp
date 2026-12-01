@@ -622,6 +622,26 @@ int cmd_validate(const std::vector<std::string>& args) {
         std::cerr << "Inspector capability evidence incomplete: "
                   << inspector_report.error << "\n";
 
+#if !PULP_CLI_VIEW_CAPTURE
+    // Retired before the report is written, so the report's failed count and
+    // install_ready agree with the exit status.
+    if (screenshot) {
+        std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
+                     "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
+                     "--output P.png\n"
+                     "  Capturing a built plug-in's editor is tracked in "
+                     "https://github.com/Generous-Corp/vellum/issues/894\n";
+        ++total;
+        ++failed;
+        if (json_output || !report_path.empty())
+            report_entries.push_back(
+                "    {\"type\": \"screenshot\", \"status\": \"unavailable\", "
+                "\"code\": \"capability-unavailable\", "
+                "\"replacement\": \"vellum screenshot --bundle B --output P.png\", "
+                "\"tracking\": \"https://github.com/Generous-Corp/vellum/issues/894\"}");
+    }
+#endif
+
     // JSON report output
 
     if (json_output || !report_path.empty()) {
@@ -676,16 +696,7 @@ int cmd_validate(const std::vector<std::string>& args) {
     }
 
     // ── Screenshot capture (--screenshot) ───────────────────────────────────
-#if !PULP_CLI_VIEW_CAPTURE
-    if (screenshot) {
-        std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
-                     "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
-                     "--output P.png\n"
-                     "  Capturing a built plug-in's editor is tracked in "
-                     "https://github.com/Generous-Corp/vellum/issues/894\n";
-        failed++;
-    }
-#else
+#if PULP_CLI_VIEW_CAPTURE
     if (screenshot) {
         auto screenshots_dir = root / "artifacts" / "screenshots";
         fs::create_directories(screenshots_dir);
