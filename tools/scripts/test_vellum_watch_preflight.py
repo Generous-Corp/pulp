@@ -1044,6 +1044,32 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         code, output = self._run()
         self.assertEqual(code, 0, msg=output)
 
+    def test_the_cli_refuses_a_needs_none_reason_that_is_a_vellum_ref_claim(self) -> None:
+        original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
+        self._commit({self.EXPORTED_PATH: original + "// claim probe\n"}, "edit an exported path")
+        code, output = self._run()
+        if code == 0:
+            self.skipTest("the pinned receipt no longer exports " + self.EXPORTED_PATH)
+
+        def write(reason: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["python3", str(PREFLIGHT), "--repo", str(self.clone), "--base", self.base,
+                 "--head", "HEAD", "--fix-export-event", "--inherits", "false",
+                 "--rationale", "A probe edit to prove the preflight round trip; not carried.",
+                 "--vellum-needs-none", reason, "--event-id", "20261106-claim-probe"],
+                cwd=self.clone, check=False, capture_output=True, text=True, encoding="utf-8")
+
+        event = self.clone / ".github/vellum-export-events/20261106-claim-probe.json"
+        refused = write("Vellum already has this guard in its pointer dispatch code.")
+        self.assertEqual(refused.returncode, self.pf.WRITE_REFUSED,
+                         msg=refused.stdout + refused.stderr)
+        self.assertIn("vellum_ref claim", refused.stdout + refused.stderr)
+        self.assertFalse(event.exists())
+        # Control: an honest reason through the same command is written.
+        written = write(NEEDS_REASON)
+        self.assertEqual(written.returncode, 0, msg=written.stdout + written.stderr)
+        self.assertTrue(event.exists())
+
     def test_inheritance_after_transfer_is_refused_and_pulp_only_restores_success(self) -> None:
         import json
         self.assertTrue((self.clone / ".github/vellum-export-receipt/framework-transfer.json").is_file())

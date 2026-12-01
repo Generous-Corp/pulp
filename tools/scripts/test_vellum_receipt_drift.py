@@ -1071,6 +1071,20 @@ class ClaimRefProblemsTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         return found
 
+    def test_a_pull_request_is_not_an_issue_ref(self):
+        # GitHub's issues endpoint also answers for a pull request, with a
+        # pull_request member; that is not the issue tracking the port.
+        pr = {"number": 905, "pull_request": {"url": "https://api.github.com/repos/x/pulls/905"}}
+        found = self.problems("Generous-Corp/vellum#905",
+                              {"repos/Generous-Corp/vellum/issues/905": pr})
+        self.assertEqual(len(found), 1)
+        self.assertIn("is a pull request", found[0])
+
+    def test_an_issue_ref_passes(self):
+        # Control for the pull-request case: the same response, an issue.
+        self.assertEqual(self.problems("Generous-Corp/vellum#905",
+                                       {"repos/Generous-Corp/vellum/issues/905": {"number": 905}}), [])
+
     def test_commit_on_vellum_main_passes(self):
         sha = "a" * 40
         key = f"repos/Generous-Corp/vellum/compare/{sha}...main"

@@ -143,6 +143,24 @@ DEFERS_TO_VELLUM_RE = re.compile(
     re.IGNORECASE,
 )
 MAX_EVENT_BYTES = 32 * 1024
+
+
+def vellum_needs_reason_problem(reason: object) -> str | None:
+    """Why a vellum_needs_reason cannot stand, or None when it can.
+
+    The receipt gate and the preflight that writes export events both ask
+    this, so an event the preflight writes is one the gate accepts.
+    """
+    if not isinstance(reason, str) or len(reason.strip()) < MIN_REASON_CHARS:
+        return ("vellum_needs_reason must say why Vellum needs nothing "
+                f"(at least {MIN_REASON_CHARS} characters)")
+    if DEFERS_TO_VELLUM_RE.search(reason):
+        return ("vellum_needs_reason says Vellum has the change or will make it; "
+                "that is a vellum_ref claim. Name the Vellum commit "
+                "(Generous-Corp/vellum@<sha>) or the issue tracking the port "
+                "(Generous-Corp/vellum#<n>) instead.")
+    return None
+
 # The one command that repairs an added export event after main re-pins the
 # receipt or merges an event that decides the same paths.
 REPIN_COMMAND = (
@@ -754,19 +772,9 @@ def validate_export_event(value: Any, path: str, pin: Pin) -> ExportEvent:
     if needs_none:
         if event.get("vellum_needs") != "none":
             raise ReceiptDriftError(f'{path}: vellum_needs must be "none" and needs a vellum_needs_reason')
-        reason = event.get("vellum_needs_reason")
-        if not isinstance(reason, str) or len(reason.strip()) < MIN_REASON_CHARS:
-            raise ReceiptDriftError(
-                f"{path}: vellum_needs_reason must say why Vellum needs nothing "
-                f"(at least {MIN_REASON_CHARS} characters)"
-            )
-        if DEFERS_TO_VELLUM_RE.search(reason):
-            raise ReceiptDriftError(
-                f"{path}: vellum_needs_reason says Vellum has the change or will make it; "
-                "that is a vellum_ref claim. Name the Vellum commit "
-                "(Generous-Corp/vellum@<sha>) or the issue tracking the port "
-                "(Generous-Corp/vellum#<n>) instead."
-            )
+        problem = vellum_needs_reason_problem(event.get("vellum_needs_reason"))
+        if problem:
+            raise ReceiptDriftError(f"{path}: {problem}")
     if vellum_ref is not None and needs_none:
         raise ReceiptDriftError(
             f"{path}: state either vellum_ref or vellum_needs, not both"
@@ -1072,6 +1080,11 @@ def claim_ref_problems(
             found = fetch(f"repos/{FRAMEWORK_REPOSITORY}/issues/{issue}")
             if not isinstance(found, dict) or found.get("number") != int(issue):
                 problems.append(f"{path}: vellum_ref {event.vellum_ref} is not a Vellum issue")
+            elif "pull_request" in found:
+                # The issues endpoint also answers for a pull request; a PR is
+                # not the issue tracking the port.
+                problems.append(f"{path}: vellum_ref {event.vellum_ref} is a pull request, "
+                                "not a Vellum issue")
     return problems
 
 

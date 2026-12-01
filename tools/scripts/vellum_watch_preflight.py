@@ -565,6 +565,30 @@ def check_inventories(root: pathlib.Path, stream, *,
 # ── the change-event (freeze) check ─────────────────────────────────────────
 
 
+def _load_receipt_checker() -> types.ModuleType | None:
+    """Import the receipt checker shipped beside this script, or return None.
+
+    Its rules travel with this preflight, so an event written here is judged
+    by the same version of them, whatever repository it is written into.
+    """
+    path = pathlib.Path(__file__).resolve().with_name("vellum_receipt_drift.py")
+    if not path.is_file():
+        return None
+    name = "_pulp_vellum_receipt_drift"
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        # dataclasses resolves string annotations through sys.modules.
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(name, None)
+        return None
+    return module if hasattr(module, "vellum_needs_reason_problem") else None
+
+
 def _load_freeze_checker(root: pathlib.Path) -> types.ModuleType | None:
     """Import the repo's freeze checker, or return None (never raise)."""
     path = root / FREEZE_CHECKER_REL
@@ -1067,6 +1091,16 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
                 if len(needs_reason.strip()) < 24 or needs_reason.lstrip().startswith("<"):
                     print("vellum-export: --vellum-needs-none needs a real reason (24+ "
                           "characters).", file=stream)
+                    return WRITE_REFUSED
+                # The receipt gate's own rule, so a written event is one it accepts.
+                drift = _load_receipt_checker()
+                if drift is None:
+                    print("vellum-export: cannot load vellum_receipt_drift.py beside this script "
+                          "to check --vellum-needs-none; nothing written.", file=stream)
+                    return WRITE_REFUSED
+                problem = drift.vellum_needs_reason_problem(needs_reason)
+                if problem:
+                    print(f"vellum-export: --vellum-needs-none: {problem}", file=stream)
                     return WRITE_REFUSED
                 claim = {"vellum_needs": "none", "vellum_needs_reason": needs_reason.strip()}
         eid = event_id or _default_export_event_id(root, now.date())
