@@ -451,6 +451,19 @@ Unit-tested in both directions in `test/test_sdk_distribution_guard.cpp`, plus
 the CMake-level provenance contract in
 `test/cmake/test_sdk_provenance_contract.cmake`.
 
+### Editor-automation builds never ship
+
+A plug-in configured with `PULP_EDITOR_AUTOMATION_EXTENSION=ON` exposes
+`pulp.editor-automation/1` and `/2`, a test seam any host process can drive.
+`cmd_ship()` refuses to sign for distribution, package, notarize or share such
+a binary; an ad hoc or Apple Development signature for local loading is still
+allowed. The check is `pulp::cli::editor_automation_artifact_offender()`,
+which looks for the `pulp.editor-automation/` id bytes in the artifact (the ids
+`get_extension()` compares), not the CMake cache: the option is sticky in
+`CMakeCache.txt`, so a cache that now reads OFF can still sit beside a module
+built with it ON. Tests: the `[editor-automation]` cases in
+`test/test_sdk_distribution_guard.cpp` and `test/test_cli_ship_shellout.cpp`.
+
 ### Dev-shared builds (`PULP_DEV_SHARED_UI`) never ship, and shipping still works
 
 `pulp dev` / `pulp loop` in SDK projects on macOS (and `pulp build

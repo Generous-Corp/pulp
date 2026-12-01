@@ -90,8 +90,11 @@ static bool is_dev_shared_offender(const std::filesystem::path& file) {
     return file_contains_bytes(file, kDevSharedRuntimePrefix);
 }
 
-std::filesystem::path dev_shared_artifact_offender(const std::filesystem::path& artifact,
-                                                   bool follow_directory_symlinks) {
+// The first regular file under `artifact` that `offends`, the artifact itself
+// when it cannot be inspected, and an empty path when it is clean or absent.
+template <class Offends>
+static std::filesystem::path first_offending_file(const std::filesystem::path& artifact,
+                                                  bool follow_directory_symlinks, Offends offends) {
     std::error_code ec;
     if (artifact.empty())
         return {};
@@ -103,7 +106,7 @@ std::filesystem::path dev_shared_artifact_offender(const std::filesystem::path& 
     if (!std::filesystem::is_directory(artifact, ec)) {
         if (ec)
             return artifact;
-        return is_dev_shared_offender(artifact) ? artifact : std::filesystem::path{};
+        return offends(artifact) ? artifact : std::filesystem::path{};
     }
 
     const auto options = follow_directory_symlinks
@@ -115,7 +118,7 @@ std::filesystem::path dev_shared_artifact_offender(const std::filesystem::path& 
     while (!ec && it != end) {
         if (it.depth() > 64)
             return artifact;
-        if (it->is_regular_file(ec) && !ec && is_dev_shared_offender(it->path()))
+        if (it->is_regular_file(ec) && !ec && offends(it->path()))
             return it->path();
         if (ec)
             return artifact;
@@ -124,6 +127,19 @@ std::filesystem::path dev_shared_artifact_offender(const std::filesystem::path& 
     if (ec)
         return artifact;
     return {};
+}
+
+std::filesystem::path dev_shared_artifact_offender(const std::filesystem::path& artifact,
+                                                   bool follow_directory_symlinks) {
+    return first_offending_file(artifact, follow_directory_symlinks, is_dev_shared_offender);
+}
+
+std::filesystem::path editor_automation_artifact_offender(const std::filesystem::path& artifact,
+                                                          bool follow_directory_symlinks) {
+    return first_offending_file(artifact, follow_directory_symlinks,
+                                [](const std::filesystem::path& file) {
+                                    return file_contains_bytes(file, kEditorAutomationIdPrefix);
+                                });
 }
 
 bool is_local_signing_identity(std::string_view identity) {
