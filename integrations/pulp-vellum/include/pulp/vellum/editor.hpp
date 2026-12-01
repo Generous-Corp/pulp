@@ -86,6 +86,19 @@ template <typename Options> bool request_offscreen_host(Options& options) {
         return false;
     }
 }
+
+/// Give a standalone editor the whole keyboard. A plug-in host shares it with
+/// the DAW; a standalone app has no DAW to hand keys to, so every
+/// key, its global key hook included, stays with the editor. An older host has
+/// no such option and keeps its own key delivery.
+template <typename Options> bool request_owned_keyboard(Options& options) {
+    if constexpr (requires(Options& o) { o.keyboard = Options::Keyboard::owned; }) {
+        options.keyboard = Options::Keyboard::owned;
+        return true;
+    } else {
+        return false;
+    }
+}
 } // namespace detail
 
 template <typename ViewType>
@@ -154,6 +167,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         // presentable surface; the editor renders for frame capture only.
         if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
             detail::request_offscreen_host(options);
+        if (context.host_kind() == format::EditorHostKind::standalone)
+            detail::request_owned_keyboard(options);
         if constexpr (
             requires(const ViewType& view) {
                 { view.editor_defers_presentation() } -> std::convertible_to<bool>;

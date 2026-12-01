@@ -88,7 +88,7 @@ endif()
 # wav-memory-decoder POST_BUILD symbol check, and the suites whose line no
 # sibling shares (simd, crossfade, live-kernel-crossfade-null).
 pulp_add_test_group(pulp-test-group-core-signal
-    LIBRARIES pulp::signal pulp::signal-fft-backend)
+    LIBRARIES pulp::signal pulp::signal-fft-backend pulp::dataplane-audio)
 pulp_add_test_group(pulp-test-group-core-runtime LIBRARIES pulp::runtime)
 pulp_add_test_group(pulp-test-group-core-view
     LIBRARIES pulp::view pulp::audio pulp::canvas pulp::runtime)
@@ -420,6 +420,8 @@ pulp_add_test_suite(pulp-test-canvas-image-fit GROUP pulp-test-group-core-canvas
 # Signal/DSP tests
 pulp_add_test_suite(pulp-test-signal GROUP pulp-test-group-core-signal
     LIBRARIES pulp::signal)
+# The editor data plane's meter bridge (UI-free, in pulp::dataplane-audio).
+pulp_add_test_suite(pulp-test-audio-bridge GROUP pulp-test-group-core-signal)
 pulp_add_test_suite(pulp-test-parametric-eq
     SOURCES test_parametric_eq.cpp
     LIBRARIES pulp::signal)
