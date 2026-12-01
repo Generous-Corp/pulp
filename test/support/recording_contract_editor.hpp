@@ -11,6 +11,7 @@
 #endif
 
 #include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include "manual_snap_timer.hpp"
 
@@ -19,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <string_view>
@@ -81,6 +83,8 @@ struct ContractEditorConfig {
     std::function<void(format::EditorRole, format::EditorContext&)> on_idle;
     /// Whether the editor offers EditorAutomation::capture_png().
     bool captures_frames = true;
+    /// Whether its automation also implements EditorAutomationRequests.
+    bool automation_requests = false;
     /// Ask the host for a larger size from inside set_size(), the way an
     /// editor reacting to a resize might.
     bool resize_inside_set_size = false;
@@ -142,6 +146,37 @@ class RecordingAutomation final : public format::EditorAutomation {
             return true;
         error = "recording editor refuses " + std::string(request_json);
         return false;
+    }
+};
+
+/// The same automation with the status-reporting form as well. A query of
+/// {"what":"tree"} and a {"type":"click"} input succeed; the request "throw"
+/// throws, to stand for a failure inside the editor; any other query is an
+/// unknown request and any other input misses.
+class RecordingAutomationRequests final : public format::EditorAutomation,
+                                          public format::EditorAutomationRequests {
+  public:
+    bool capture_png(std::vector<std::uint8_t>& png) override {
+        png = recorded_frame_png();
+        return true;
+    }
+    format::AutomationResult observe_request(std::string_view query_json) override {
+        contract_log().calls.push_back("observe-request");
+        if (query_json == "throw")
+            throw std::runtime_error("recording editor threw");
+        if (query_json == "{\"what\":\"tree\"}")
+            return format::AutomationResult::success("{\"schema\":\"recording\"}");
+        return format::AutomationResult::failure(format::AutomationStatus::unknown_request,
+                                                 "recording editor knows only the tree");
+    }
+    format::AutomationResult input_request(std::string_view request_json) override {
+        contract_log().calls.push_back("input-request");
+        if (request_json == "throw")
+            throw std::runtime_error("recording editor threw");
+        if (request_json == "{\"type\":\"click\"}")
+            return format::AutomationResult::success("{\"hit\":{\"id\":\"recorded\"}}");
+        return format::AutomationResult::failure(format::AutomationStatus::missed,
+                                                 "recording editor: nothing there");
     }
 };
 
@@ -253,7 +288,11 @@ class RecordingContractEditor final : public format::Editor {
         contract_log().calls.push_back(focused ? "focus:on" : "focus:off");
     }
     format::EditorAutomation* automation() override {
-        return contract_config().captures_frames ? &automation_ : nullptr;
+        if (!contract_config().captures_frames)
+            return nullptr;
+        if (contract_config().automation_requests)
+            return &automation_requests_;
+        return &automation_;
     }
     format::KeyDisposition offer_key(const format::EditorKeyEvent& event) override {
         if (event.key == format::EditorKey::space) {
@@ -269,6 +308,7 @@ class RecordingContractEditor final : public format::Editor {
     format::EditorContext& context_;
     format::EditorSize size_{400, 300, 1.0};
     RecordingAutomation automation_;
+    RecordingAutomationRequests automation_requests_;
 };
 
 class RecordingContractFactory final : public format::EditorFactory {

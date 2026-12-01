@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.264.0
+    VERSION 1.265.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -125,12 +125,17 @@ if(PULP_ENABLE_TEST_SEAMS)
 else()
     add_compile_definitions(PULP_ENABLE_TEST_SEAMS=0)
 endif()
-# Opt-in CLAP extension "pulp.editor-automation/1": lets a test host capture a
-# shipped plug-in's open editor as PNG. Off by default; with it off the code is
-# not compiled into the plug-in. A consumer of an installed SDK sets the same
+# Opt-in CLAP extensions "pulp.editor-automation/1" and "/2": let a test host
+# capture a built plug-in's open editor as PNG (/1) and observe and drive it
+# (/2). Off by default; with it off the CLAP forwarders are not compiled into
+# the plug-in and get_extension() answers null for both ids. A Vellum editor's
+# own observation and input code links either way and is unreachable from a
+# host without the forwarders. The option is sticky in CMakeCache.txt, so
+# `pulp ship` refuses to sign for distribution, package, notarize or share a
+# binary that carries either id. A consumer of an installed SDK sets the same
 # variable in its own configure.
 option(PULP_EDITOR_AUTOMATION_EXTENSION
-       "Expose the test-automation CLAP extension pulp.editor-automation/1 from CLAP plug-ins"
+       "Expose the test-automation CLAP extensions pulp.editor-automation/1 and /2 from CLAP plug-ins (never ship)"
        OFF)
 # Deterministic RT operation counters (pulp/signal/rt_work_counter.hpp) back
 # the per-callback transition-cost gate. The definition is directory-wide so

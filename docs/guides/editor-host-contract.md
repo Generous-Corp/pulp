@@ -26,9 +26,64 @@ choose at run time.
 | `StateStoreParamPort` | The default `ParamPort`, over the processor's `StateStore`. |
 | `VisualPort` | Read access to the lock-free values and meters the audio thread publishes. |
 | `EditorAutomation` | Optional `capture_png` / `inject_input` / `observe` provider, so tooling can see and drive any editor. |
+| `EditorAutomationRequests` | Optional status-reporting form of `observe` and `inject_input` on the same object (`editor_automation_requests.hpp`): each returns an `AutomationResult` with a status, a JSON reply, and a reason. Found with `automation_requests_of()`. |
 
 Roles are `editor`, `inspector` and `settings`; several editors, of one role or
 several, can be alive at once over one processor.
+
+## Driving an editor from a host process: `pulp.editor-automation`
+
+A built plug-in exports only `clap_entry`, so a test host that dlopens the
+bundle reaches the open editor's `EditorAutomation` through the opt-in CLAP
+extensions declared in `pulp/format/clap_editor_automation.h`, a C header with
+nothing but the CLAP headers behind it. They exist only in a plug-in configured
+with `PULP_EDITOR_AUTOMATION_EXTENSION=ON` (default OFF). `pulp ship` refuses to
+sign for distribution, package, notarize or share any binary that carries a
+`pulp.editor-automation/` id; a local ad hoc signature for loading on the same
+machine is still allowed.
+
+- `pulp.editor-automation/1`: `capture_png` and `free_png`.
+- `pulp.editor-automation/2`: the same two at the same offsets, then
+  `observe(plugin, query, &reply, &error)`, `inject_input(plugin, request,
+  &reply, &error)` and `free_text`. Both return a status code
+  (`PULP_EDITOR_AUTOMATION_OK`, `NO_EDITOR`, `UNSUPPORTED`, `BAD_REQUEST`,
+  `UNKNOWN_REQUEST`, `MISSED`, `REFUSED`, `WRONG_THREAD`, `INVALID_ARGUMENT`,
+  `INTERNAL_ERROR`), null every out-parameter on entry, and never let an
+  exception reach the host. Every call is main-thread; when the host offers
+  `clap.thread-check`, a call from another thread is `WRONG_THREAD`.
+
+The JSON payloads are **provisional**: each reply names its `schema`, and until
+a release states one stable it may change under the same extension id. The
+Vellum editors answer:
+
+| Request | Reply |
+|---|---|
+| `""` or `{"what":"tree"}` | `{"schema":"pulp.editor-automation.tree/1","nodes":[...]}`. Each node: `kind` (knob, fader, toggle, checkbox, label, view), `id`, `x`, `y`, `width`, `height`, `visible`, `enabled`, `hittable`, and a widget's `value`, `label` or `text`. |
+| `{"type":"click","at":[x,y]}` | `{"schema":"pulp.editor-automation.input/1","hit":{"id":...,"kind":...}}` |
+| `{"type":"drag","from":[x,y],"to":[x,y],"steps":n}` | as for a click; `steps` is an integer from 1 to 1000, default 10 |
+
+Coordinates are logical points in the editor root's space, the same space
+input takes. A node's box goes through every ancestor's offset, scale,
+transform and scroll, so the centre of a reported box is where a pointer
+reaches the view; under a rotation the box is its bounding box. `hittable`
+says a pointer at that centre reaches the view or one inside it. Nodes are
+listed depth-first in child order, not z order. Ids are the author's
+`View::id()`, which may be empty or repeated. A request with an unknown member
+is `BAD_REQUEST`, so a newer request is never half-applied by an older plug-in;
+a coordinate must be a finite number within 100000. An input whose start point
+reaches nothing (outside the editor, a hidden or disabled control) is `MISSED`
+and applies nothing. A press on the editor's own background is a hit on the
+root view, which the reply names. The synthetic pointer is mouse 0, so a
+person dragging at the same moment has that gesture ended. The tree is a
+snapshot; a host that injects later sees the result in the input reply's
+`hit`. An editor that implements only `EditorAutomation`, not `EditorAutomationRequests`, applies the input but cannot name what it reached, so its reply carries `"hit": null`. `inject_input` is synchronous: the plug-in may call the host back (a
+parameter flush, a resize request) before it returns, and the host must not
+call into the extension from those callbacks.
+
+With the option off, the CLAP forwarders are not compiled and both ids answer
+null. A Vellum editor's own observation and input code links into every plug-in
+with a Vellum editor either way; nothing outside the forwarders and the
+standalone's capture path reaches it.
 
 ## Audio/MIDI settings in the standalone
 

@@ -17,6 +17,7 @@
 /// otherwise on the first idle tick where it returns true, and never later than
 /// `editor_presentation_timeout()` (default 500 ms) after attach.
 
+#include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/processor.hpp>
@@ -322,7 +323,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         return bootstrap_error_;
     }
 
-    class Automation final : public format::EditorAutomation {
+    class Automation final : public format::EditorAutomation,
+                             public format::EditorAutomationRequests {
       public:
         explicit Automation(Editor& editor) : editor_(editor) {}
 
@@ -334,17 +336,33 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         }
 
         bool observe(std::string_view query_json, std::string& reply_json) override {
-            if (editor_.root_ == nullptr)
+            auto result = observe_request(query_json);
+            if (result.status != format::AutomationStatus::ok)
                 return false;
-            return detail::observe_view_tree(*editor_.root_, query_json, reply_json);
+            reply_json = std::move(result.reply_json);
+            return true;
         }
 
         bool inject_input(std::string_view request_json, std::string& error) override {
-            if (editor_.root_ == nullptr || editor_.invalidated_) {
-                error = "the editor is closed";
-                return false;
-            }
-            return detail::inject_view_input(*editor_.root_, request_json, error);
+            auto result = input_request(request_json);
+            if (result.status == format::AutomationStatus::ok)
+                return true;
+            error = std::move(result.error);
+            return false;
+        }
+
+        format::AutomationResult observe_request(std::string_view query_json) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_)
+                return format::AutomationResult::failure(format::AutomationStatus::no_editor,
+                                                         "the editor is closed");
+            return detail::observe_view_tree(*editor_.root_, query_json);
+        }
+
+        format::AutomationResult input_request(std::string_view request_json) override {
+            if (editor_.root_ == nullptr || editor_.invalidated_)
+                return format::AutomationResult::failure(format::AutomationStatus::no_editor,
+                                                         "the editor is closed");
+            return detail::inject_view_input(*editor_.root_, request_json);
         }
 
       private:

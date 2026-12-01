@@ -4399,7 +4399,14 @@ seam and absent from release plug-ins. See the `clap` skill.
 `pulp.editor-automation/2`, a separate id under the same opt-in, also
 forwards `observe` and `inject_input`, which the Vellum editors answer with
 their element tree and synthetic clicks and drags, so a host can check which
-controls an editor shows and that moving one reaches the parameter.
+controls an editor shows and that moving one reaches the parameter. The Vellum
+side (`integrations/pulp-vellum/src/view_automation.cpp`) maps each box to root
+space the way `View::hit_test()` inverts it (offset, the parent's
+`child_paint_offset()` when it scrolls, the explicit matrix, then the scalar
+scale about the transform origin); summing `bounds()` alone reports a scaled
+or scrolled control where it is not drawn. A root with
+`PointerEvents::box_none` lets background presses miss; `set_hit_testable(false)`
+on the root would hide every child from hit testing as well.
 
 `inspect::ControlGpuHealthViewAdapter` takes its captured-PNG analysis as `Config::analyze_png` rather than calling the view layer, so a host on Vellum views supplies `pulp::vellum_components::analyze_png_content`. The field order matters for designated initializers: `analyze_png` follows `provider`.
 
