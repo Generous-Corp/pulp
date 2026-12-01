@@ -239,24 +239,39 @@ std::optional<std::string> trace_bytes_around(const char* file_name, Open&& open
 TEST_CASE("GPU plug-in host: the first presented frame marks editor_first_present once",
           "[plugin-view-host][first-frame][macos][gpu][trace]") {
     [NSApplication sharedApplication];
+    // A capture reads a frame back for a screenshot and never reaches the
+    // compositor: it is not a present, even as the host's first frame.
+    {
+        CountingRoot root;
+        auto host = PluginViewHost::create(root, options(true, kDeclared));
+        REQUIRE(host);
+        if (host->gpu_surface() == nullptr)
+            SKIP("no Dawn/Metal adapter in this process");
+        const auto captured = trace_bytes_around("pulp-editor-capture-only.pftrace", [&] {
+            CHECK_FALSE(host->capture_back_buffer_png().empty());
+        });
+        if (!captured) {
+            SUCCEED("tracing is compiled out: the mark is a no-op");
+            return;
+        }
+        CHECK(captured->find("plugin_editor_frame") != std::string::npos); // control: it rendered
+        CHECK(captured->find("editor_first_present") == std::string::npos);
+    }
+    // A real present marks it, once: a second real present (a resize before
+    // the display link paints) and a capture after it do not.
     CountingRoot root;
     auto host = PluginViewHost::create(root, options(true, kDeclared));
     REQUIRE(host);
-    if (host->gpu_surface() == nullptr)
-        SKIP("no Dawn/Metal adapter in this process");
     const auto first = trace_bytes_around("pulp-editor-first-present.pftrace",
                                           [&] { CHECK(host->present_first_frame()); });
-    if (!first) {
-        SUCCEED("tracing is compiled out: the mark is a no-op");
-        return;
-    }
+    REQUIRE(first);
     CHECK(first->find("editor_first_present") != std::string::npos);
-    // A later frame from the same host is not a first present.
     const auto later = trace_bytes_around("pulp-editor-later-present.pftrace", [&] {
+        host->set_size(40, 25);
         CHECK_FALSE(host->capture_back_buffer_png().empty());
     });
     REQUIRE(later);
-    CHECK(later->find("plugin_editor_frame") != std::string::npos); // control: a frame rendered
+    CHECK(root.paints == 3); // control: the resize presented and the capture rendered
     CHECK(later->find("editor_first_present") == std::string::npos);
 }
 

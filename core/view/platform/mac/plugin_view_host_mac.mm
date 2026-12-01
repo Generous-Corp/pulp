@@ -3070,8 +3070,9 @@ private:
         gpu_surface_->end_frame();
         // The end of an editor open, for a trace that compares editor stacks:
         // the first frame this host presents, whether content-first or from
-        // the display link. Pairs with `editor_attach_begin`.
-        if (!first_present_traced_) {
+        // the display link. Pairs with `editor_attach_begin`. A capture reads
+        // the frame back for a screenshot and is not shown, so it is not one.
+        if (!capture_pixels && !first_present_traced_) {
             first_present_traced_ = true;
             PULP_TRACE_INSTANT("render", "editor_first_present");
         }

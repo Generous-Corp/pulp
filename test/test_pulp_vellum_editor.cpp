@@ -44,11 +44,15 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <iterator>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -1944,6 +1948,9 @@ TEST_CASE("A Vellum editor's attach marks editor_attach_begin in a trace",
         return;
     }
     CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    // editor_first_frame times Pulp-UI's synchronous content-first open, which
+    // the Vellum editor does not do, so its attach must not claim it.
+    CHECK(bytes->find("editor_first_frame") == std::string::npos);
     // Control: a session with the editor already open carries no new mark.
     const auto idle = trace_bytes_around("pulp-vellum-attach-idle.pftrace",
                                          [] { PULP_TRACE_INSTANT("render", "control_instant"); });
