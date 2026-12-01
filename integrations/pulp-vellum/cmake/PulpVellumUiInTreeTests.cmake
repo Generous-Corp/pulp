@@ -34,7 +34,10 @@
 #                 running there.
 #
 # Each entry is "<test>|<reason key>" or, for a pending reason,
-# "<test>|<reason key>:<lift>". A test is a pulp_add_test_suite() suite,
+# "<test>|<reason key>:<lift>". An entry whose test is registered only when a
+# feature option is on ends in "|<option>" (PULP_ENABLE_GPU, say). With that
+# option off the entry is not in force: it may not be asked about (which would
+# mean the condition is wrong) and is not stale for going unasked. A test is a pulp_add_test_suite() suite,
 # a pulp_add_test_group() group, a target passed to catch_discover_tests() (it
 # stays defined, out of `all`), or a test or block a manifest registers behind
 # pulp_test_retired_in_vellum_mode() or pulp_tests_retired_in_vellum_mode().
@@ -86,11 +89,11 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "script-test-inputs-drift|gate-inventory"
     "changed-surface-script-families-drift|gate-inventory"
     "cmake-rt-allocation-probe-sdk-consumer|sdk-install:pulp-import-design"
-    "cmake-control-sdk-consumer|sdk-install:pulp-import-design"
+    "cmake-control-sdk-consumer|sdk-install:pulp-import-design|PULP_ENABLE_GPU"
     "cmake-g6-voice-bank-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g6-voice-contract-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g2-processor-restore-sdk-consumer|sdk-install:pulp-import-design"
-    "cmake-graph-edge-probe-sdk-consumer|sdk-install:pulp-import-design"
+    "cmake-graph-edge-probe-sdk-consumer|sdk-install:pulp-import-design|PULP_ENABLE_GPU"
     "cmake-graph-control-event-probe-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-pulp-utils-compat|sdk-install:pulp-import-design"
     "cmake-a3-spectral-replay-sdk-consumer|sdk-install:pulp-import-design"
@@ -102,8 +105,8 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "cmake-graph-file-reload-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g9-isolated-clap-sdk-consumer|sdk-install:pulp-import-design"
     "release-artifact-scan-sdk-libraries|sdk-install:pulp-standalone"
-    "cli-gpu-probe-contract|native-probe:pulp-tool-gpu-probe-recipes"
-    "cli-gpu-clean-agent-preparer-contract|native-probe:pulp-tool-gpu-probe-recipes"
+    "cli-gpu-probe-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
+    "cli-gpu-clean-agent-preparer-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "pulp-test-control-sample-region-e2e|unbuilt-tool:pulp-standalone"
     "pulp-test-control-dspx04-graph-product-e2e|unbuilt-tool:pulp-standalone"
     "pulp-test-control-vendor-operations-e2e|unbuilt-tool:pulp-standalone"
@@ -145,15 +148,15 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "format-core-mode-mismatch-link|mode-mismatch"
     "format-core-poison-control|view-core-control"
     "gpu-dpr-calibration-failure-proof|native-probe:pulp-gpu-dpr-native-measurement"
-    "import-design-external-asset-localized|unbuilt-tool:pulp-import-design"
-    "import-design-ir-observe-asset-escape|unbuilt-tool:pulp-design-ir-observe"
-    "import-design-ir-observe-font-smoothing-label|unbuilt-tool:pulp-design-ir-observe"
-    "import-design-ir-observe-gpu|unbuilt-tool:pulp-design-ir-observe"
-    "import-design-ir-observe-half-pixel-label|unbuilt-tool:pulp-design-ir-observe"
-    "import-design-ir-observe-interactions|unbuilt-tool:pulp-design-ir-observe"
-    "import-design-ir-observe-malformed|unbuilt-tool:pulp-design-ir-observe"
-    "import-ui-frames-observe|unbuilt-tool:pulp-ui-frames-observe"
-    "importer-lab-capture-scale|unbuilt-tool:pulp-import-design"
+    "import-design-external-asset-localized|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
+    "import-design-ir-observe-asset-escape|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-font-smoothing-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-gpu|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-half-pixel-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-interactions|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-malformed|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-ui-frames-observe|unbuilt-tool:pulp-ui-frames-observe|PULP_ENABLE_GPU"
+    "importer-lab-capture-scale|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
     "inspect-control-link-closure-control|view-core-control"
     "pulp-bridge-exec-ship-symbol-absence|pulp-ui"
     "pulp-canvas-native-no-ganesh|pulp-ui"
@@ -203,7 +206,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-canvas-svg|pulp-ui"
     "pulp-test-canvas-widget|design-import"
     "pulp-test-canvas-widget-backdrop|design-import"
-    "pulp-test-canvas-widget-layer-gpu|pulp-ui"
+    "pulp-test-canvas-widget-layer-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-canvas-widget-sanitize|design-import"
     "pulp-test-canvas-widget-shadow|design-import"
     "pulp-test-canvas2d-cached-group|design-import"
@@ -225,15 +228,15 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-continuous-frames|pulp-ui"
     "pulp-test-control-gpu-health-provider|respell:source:test/test_control_gpu_health_provider.cpp"
     "pulp-test-control-host-ui-executor|respell:source:test/test_control_host_ui_executor.cpp"
-    "pulp-test-control-motion-executor|respell:source:test/test_control_motion_executor.cpp"
+    "pulp-test-control-motion-executor|respell:source:test/test_control_motion_executor.cpp|PULP_ENABLE_GPU"
     "pulp-test-coretext-text|pulp-ui"
-    "pulp-test-css-backdrop-opacity|pulp-ui"
-    "pulp-test-css-gradient-dither|pulp-ui"
-    "pulp-test-css-gradient-dither-gpu|pulp-ui"
-    "pulp-test-css-gradient-geometry|pulp-ui"
-    "pulp-test-css-gradient-interpolation|pulp-ui"
-    "pulp-test-css-gradient-interpolation-gpu|pulp-ui"
-    "pulp-test-css-gradient-render|pulp-ui"
+    "pulp-test-css-backdrop-opacity|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-css-gradient-dither|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-css-gradient-dither-gpu|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-css-gradient-geometry|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-css-gradient-interpolation|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-css-gradient-interpolation-gpu|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-css-gradient-render|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-css-translator-gaps-1434|pulp-ui"
     "pulp-test-data-display-link-floor|pulp-ui"
     "pulp-test-design-debug-contracts|design-import"
@@ -272,9 +275,9 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-dnd|pulp-ui"
     "pulp-test-document-window|pulp-ui"
     "pulp-test-editor-bridge|respell:source:test/test_editor_bridge.cpp"
-    "pulp-test-editor-url|respell:source:test/test_editor_url.cpp"
-    "pulp-test-face-identity-full|pulp-ui"
-    "pulp-test-face-identity-lite|pulp-ui"
+    "pulp-test-editor-url|respell:source:test/test_editor_url.cpp|PULP_ENABLE_GPU"
+    "pulp-test-face-identity-full|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-face-identity-lite|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-faithful-port-toolkit|pulp-ui"
     "pulp-test-faithful-specimens|design-import"
     "pulp-test-file-browser|pulp-ui"
@@ -284,15 +287,15 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-font-aa-hinting|pulp-ui"
     "pulp-test-font-async-lifecycle|pulp-ui"
     "pulp-test-font-axis-animation|pulp-ui"
-    "pulp-test-font-color-mode|pulp-ui"
+    "pulp-test-font-color-mode|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-font-flight-recorder|pulp-ui"
     "pulp-test-font-locale-shaping|pulp-ui"
     "pulp-test-font-options|pulp-ui"
-    "pulp-test-font-rendering-goldens|pulp-ui"
-    "pulp-test-font-rendering-goldens-gpu|pulp-ui"
+    "pulp-test-font-rendering-goldens|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-font-rendering-goldens-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-font-scope-budget|pulp-ui"
-    "pulp-test-font-security|pulp-ui"
-    "pulp-test-font-variable-axes|pulp-ui"
+    "pulp-test-font-security|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-font-variable-axes|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-font-weight-match|pulp-ui"
     "pulp-test-font-woff2|pulp-ui"
     "pulp-test-foreign-framework-coexistence|pulp-ui"
@@ -301,17 +304,17 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-gap-widgets|pulp-ui"
     "pulp-test-gesture-recognizer|pulp-ui"
     "pulp-test-gpu-acquire-diagnostics|pulp-ui"
-    "pulp-test-gpu-capabilities|pulp-ui"
-    "pulp-test-gpu-pass|pulp-ui"
+    "pulp-test-gpu-capabilities|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-gpu-pass|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-gpu-surface-binding|view-seam"
     "pulp-test-gpu-surface-lifecycle|pulp-ui"
-    "pulp-test-gpu-surface-swapchain-macos|pulp-ui"
+    "pulp-test-gpu-surface-swapchain-macos|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-graph-editor-open|pulp-ui"
     "pulp-test-graph-editor-view|pulp-ui"
     "pulp-test-group-app-view|group"
     "pulp-test-group-canvas|group"
-    "pulp-test-group-canvas-text-gpu|group"
-    "pulp-test-group-canvas-text-view-gpu|group"
+    "pulp-test-group-canvas-text-gpu|group|PULP_ENABLE_GPU"
+    "pulp-test-group-canvas-text-view-gpu|group|PULP_ENABLE_GPU"
     "pulp-test-group-core-canvas|group"
     "pulp-test-group-core-view|group"
     "pulp-test-group-design-import-bridge|group"
@@ -322,7 +325,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-group-graph-editor|group"
     "pulp-test-group-mac-view|group"
     "pulp-test-group-motion|group"
-    "pulp-test-group-motion-inspect|group"
+    "pulp-test-group-motion-inspect|group|PULP_ENABLE_GPU"
     "pulp-test-group-sampler-view|group"
     "pulp-test-group-script-view|group"
     "pulp-test-group-timeline-view|group"
@@ -331,7 +334,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-group-view-widgets|group"
     "pulp-test-gui-components|pulp-ui"
     "pulp-test-headless-frame-pump|pulp-ui"
-    "pulp-test-headless-surface|pulp-ui"
+    "pulp-test-headless-surface|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-hit-slop|design-import"
     "pulp-test-host-drag-coalescer|pulp-ui"
     "pulp-test-host-frame-pump|pulp-ui"
@@ -345,28 +348,28 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-image-codecs-extended|pulp-ui"
     "pulp-test-image-convolution|pulp-ui"
     "pulp-test-image-decode|pulp-ui"
-    "pulp-test-image-file-cache|pulp-ui"
+    "pulp-test-image-file-cache|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-image-view-cache|pulp-ui"
     "pulp-test-image-view-fill|design-import"
     "pulp-test-image-view-fill-gpu|pulp-ui"
     "pulp-test-import-design-tool|unbuilt-tool:pulp-import-design"
     "pulp-test-import-object-coverage|design-import"
-    "pulp-test-inline-image-cache-gpu|pulp-ui"
+    "pulp-test-inline-image-cache-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-input-events|pulp-ui"
-    "pulp-test-inspect-runtime-eval-component|respell:source:test/test_runtime_eval_component.cpp"
-    "pulp-test-inspector|respell:source:test/test_inspector.cpp"
-    "pulp-test-inspector-atlas-viewer|respell:source:test/test_inspector_atlas_viewer.cpp"
-    "pulp-test-inspector-domains|respell:source:test/test_inspector_domains.cpp"
-    "pulp-test-inspector-drift-reconcile|respell:source:test/test_inspector_drift_reconcile.cpp"
-    "pulp-test-inspector-eyedropper|respell:source:test/test_inspector_eyedropper.cpp"
-    "pulp-test-inspector-field-edit|respell:source:test/test_inspector_field_edit.cpp"
-    "pulp-test-inspector-gpu-passes|respell:source:test/test_inspector_gpu_passes.cpp"
-    "pulp-test-inspector-hook-lifecycle|respell:source:test/test_inspector_hook_lifecycle.cpp"
-    "pulp-test-inspector-knob-panel-screenshot|respell:source:test/test_inspector_knob_panel_screenshot.cpp"
-    "pulp-test-inspector-knobs-host-integration|respell:source:test/test_inspector_knobs_host_integration.cpp"
-    "pulp-test-inspector-overlay-knobs|respell:source:test/test_inspector_overlay_knobs.cpp"
-    "pulp-test-inspector-source-jump|respell:source:test/test_inspector_source_jump.cpp"
-    "pulp-test-inspector-wiring|respell:source:test/test_inspector_wiring.cpp"
+    "pulp-test-inspect-runtime-eval-component|respell:source:test/test_runtime_eval_component.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector|respell:source:test/test_inspector.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-atlas-viewer|respell:source:test/test_inspector_atlas_viewer.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-domains|respell:source:test/test_inspector_domains.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-drift-reconcile|respell:source:test/test_inspector_drift_reconcile.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-eyedropper|respell:source:test/test_inspector_eyedropper.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-field-edit|respell:source:test/test_inspector_field_edit.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-gpu-passes|respell:source:test/test_inspector_gpu_passes.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-hook-lifecycle|respell:source:test/test_inspector_hook_lifecycle.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-knob-panel-screenshot|respell:source:test/test_inspector_knob_panel_screenshot.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-knobs-host-integration|respell:source:test/test_inspector_knobs_host_integration.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-overlay-knobs|respell:source:test/test_inspector_overlay_knobs.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-source-jump|respell:source:test/test_inspector_source_jump.cpp|PULP_ENABLE_GPU"
+    "pulp-test-inspector-wiring|respell:source:test/test_inspector_wiring.cpp|PULP_ENABLE_GPU"
     "pulp-test-interaction-multiinstance|pulp-ui"
     "pulp-test-ios-foundation|pulp-ui"
     "pulp-test-js-bytecode-embed|pulp-ui"
@@ -377,7 +380,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-lasso|pulp-ui"
     "pulp-test-layout-snapshot|design-import"
     "pulp-test-layout-w3c|pulp-ui"
-    "pulp-test-lite-editor-host-mac|pulp-ui"
+    "pulp-test-lite-editor-host-mac|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-lock-to-source|design-import"
     "pulp-test-lottie-view|pulp-ui"
     "pulp-test-mac-frame-timing|pulp-ui"
@@ -405,10 +408,10 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-motion-animation-smoke|pulp-ui"
     "pulp-test-motion-cost|pulp-ui"
     "pulp-test-motion-input-replay|pulp-ui"
-    "pulp-test-motion-inspector|respell:source:test/test_motion_inspector.cpp"
+    "pulp-test-motion-inspector|respell:source:test/test_motion_inspector.cpp|PULP_ENABLE_GPU"
     "pulp-test-motion-preferences|pulp-ui"
     "pulp-test-motion-provenance|pulp-ui"
-    "pulp-test-motion-scrubber|respell:source:test/test_motion_scrubber.cpp"
+    "pulp-test-motion-scrubber|respell:source:test/test_motion_scrubber.cpp|PULP_ENABLE_GPU"
     "pulp-test-msdf-atlas|pulp-ui"
     "pulp-test-multi-plugin-coexistence|respell:source:test/test_multi_plugin_coexistence.cpp"
     "pulp-test-multi-window|pulp-ui"
@@ -424,23 +427,23 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-paint-layer-balance|pulp-ui"
     "pulp-test-panel|design-import"
     "pulp-test-panic-button|respell:source:test/test_panic_button.cpp"
-    "pulp-test-paragraph-cache|pulp-ui"
-    "pulp-test-paragraph-cache-bridge|pulp-ui"
-    "pulp-test-paragraph-cache-gpu|pulp-ui"
+    "pulp-test-paragraph-cache|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-paragraph-cache-bridge|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-paragraph-cache-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-param-attachment|pulp-ui"
     "pulp-test-parameter-edit|respell:source:test/test_parameter_edit.cpp"
-    "pulp-test-parity|pulp-ui"
+    "pulp-test-parity|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-partial-invalidation|pulp-ui"
     "pulp-test-partial-repaint-equivalence|pulp-ui"
-    "pulp-test-partial-repaint-gpu|pulp-ui"
+    "pulp-test-partial-repaint-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-path-to-sdf|pulp-ui"
     "pulp-test-pending-damage|pulp-ui"
     "pulp-test-pending-resize|pulp-ui"
     "pulp-test-phase9-widgets|pulp-ui"
     "pulp-test-platform-key-wireup|design-import"
     "pulp-test-platform-maturity|pulp-ui"
-    "pulp-test-plugin-editor-headless-gpu|view-seam"
-    "pulp-test-plugin-editor-host-smoke-mac|view-seam"
+    "pulp-test-plugin-editor-headless-gpu|view-seam|PULP_ENABLE_GPU"
+    "pulp-test-plugin-editor-host-smoke-mac|view-seam|PULP_ENABLE_GPU"
     "pulp-test-plugin-frame-clip|pulp-ui"
     "pulp-test-plugin-frame-renderer|pulp-ui"
     "pulp-test-plugin-key-routing|pulp-ui"
@@ -450,7 +453,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-plugin-view-first-mouse-macos|pulp-ui"
     "pulp-test-plugin-view-host-design-viewport|design-import"
     "pulp-test-plugin-view-hover-macos|pulp-ui"
-    "pulp-test-plugin-view-resize-macos|pulp-ui"
+    "pulp-test-plugin-view-resize-macos|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-plugin-view-wheel-macos|pulp-ui"
     "pulp-test-pointer-coalescer|pulp-ui"
     "pulp-test-pointer-coordinate-mapping|pulp-ui"
@@ -472,13 +475,13 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-reload-autocaps|view-seam"
     "pulp-test-reload-capabilities|view-seam"
     "pulp-test-reloadable-shell|view-seam"
-    "pulp-test-renderer3d|renderer3d"
-    "pulp-test-rendering-integration|pulp-ui"
+    "pulp-test-renderer3d|renderer3d|PULP_ENABLE_GPU"
+    "pulp-test-rendering-integration|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-resizable-shell|pulp-ui"
-    "pulp-test-retained-layer-store|pulp-ui"
+    "pulp-test-retained-layer-store|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-rmlui-host-bridge|pulp-ui"
     "pulp-test-rmlui-importer-adapter|pulp-ui"
-    "pulp-test-runtime-effect-names-gpu|pulp-ui"
+    "pulp-test-runtime-effect-names-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-sample-asset-drop-target|pulp-ui"
     "pulp-test-sampler-starter|pulp-ui"
     "pulp-test-screenshot|pulp-ui"
@@ -501,10 +504,10 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-selectable-text|pulp-ui"
     "pulp-test-settings-sections|view-seam"
     "pulp-test-side-panel|design-import"
-    "pulp-test-skia-frame-outcome-gpu|pulp-ui"
-    "pulp-test-skia-surface|pulp-ui"
-    "pulp-test-skia-surface-frames-in-flight|pulp-ui"
-    "pulp-test-skia-surface-readback-macos|pulp-ui"
+    "pulp-test-skia-frame-outcome-gpu|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-skia-surface|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-skia-surface-frames-in-flight|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-skia-surface-readback-macos|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-slider-core|pulp-ui"
     "pulp-test-spectr-regression|pulp-ui"
     "pulp-test-splash-screen|pulp-ui"
@@ -520,7 +523,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-step-sequencer-roundtrip|pulp-ui"
     "pulp-test-style-pack|pulp-ui"
     "pulp-test-subtree-cache|pulp-ui"
-    "pulp-test-subtree-cache-gpu|pulp-ui"
+    "pulp-test-subtree-cache-gpu|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-svg|pulp-ui"
     "pulp-test-svg-path-range-orientation-1899|pulp-ui"
     "pulp-test-svg-path-widget|design-import"
@@ -540,14 +543,14 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-text-editor-policy|pulp-ui"
     "pulp-test-text-input|pulp-ui"
     "pulp-test-text-overflow|pulp-ui"
-    "pulp-test-text-raster-policy|pulp-ui"
+    "pulp-test-text-raster-policy|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-text-run-planner-icu|pulp-ui"
     "pulp-test-text-run-planner-parallel|pulp-ui"
     "pulp-test-text-shaper|pulp-ui"
     "pulp-test-theme|pulp-ui"
     "pulp-test-theme-contrast|pulp-ui"
     "pulp-test-theme-presets|pulp-ui"
-    "pulp-test-threejs-bridge|pulp-ui"
+    "pulp-test-threejs-bridge|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-threejs-resources|pulp-ui"
     "pulp-test-timeline-arranger-view|pulp-ui"
     "pulp-test-timeline-edit-intents|respell:source:test/test_timeline_edit_intents.cpp"
@@ -604,7 +607,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-web-compat-react-shims|design-import"
     "pulp-test-web-compat-reftest|pulp-ui"
     "pulp-test-webgpu-mock-buffer|pulp-ui"
-    "pulp-test-webgpu-native-draw|pulp-ui"
+    "pulp-test-webgpu-native-draw|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-webview-backend-detect|pulp-ui"
     "pulp-test-webview-backend-platform|pulp-ui"
     "pulp-test-widget-animation|pulp-ui"
@@ -654,7 +657,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-win-plugin-input-router|pulp-ui"
     "pulp-test-win-pointer-input|pulp-ui"
     "pulp-test-window-host-first-frame-macos|pulp-ui"
-    "pulp-test-window-host-repaint|pulp-ui"
+    "pulp-test-window-host-repaint|pulp-ui|PULP_ENABLE_GPU"
     "pulp-test-window-host-web|pulp-ui"
     "pulp-test-window-manager|pulp-ui"
     "pulp-test-yoga-layout-bench|pulp-ui"
@@ -662,7 +665,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-view-tooling-symbol-floor|pulp-ui"
     "pulp.vellum-closure-gate|extraction-graph"
     "pulp.vellum-view-core-pulp-kept|extraction-graph"
-    "renderer3d-probe-tests|renderer3d"
+    "renderer3d-probe-tests|renderer3d|PULP_ENABLE_GPU"
     "test/fixtures/data_display_editor|pulp-ui"
     "view-webview-detector-owner|pulp-ui"
 )
@@ -680,15 +683,17 @@ function(_pulp_vellum_in_tree_reason name key out_class out_text)
         "PULP_UI_FROM_VELLUM_IN_TREE: retired test ${name} names the unknown reason '${key}'")
 endfunction()
 
-# Splits an entry into its name, key and lift target ("" unless pending), and
-# refuses a pending entry without a lift target or another with one.
-function(_pulp_vellum_in_tree_entry entry out_name out_key out_lift out_class out_text)
-    if(NOT entry MATCHES "^([^|]+)\\|([a-z0-9-]+)(:([A-Za-z0-9_./:+-]+))?$")
+# Splits an entry into its name, key, lift target ("" unless pending) and
+# feature option ("" when it always applies), and refuses a pending entry
+# without a lift target or another with one.
+function(_pulp_vellum_in_tree_entry entry out_name out_key out_lift out_option out_class out_text)
+    if(NOT entry MATCHES "^([^|]+)\\|([a-z0-9-]+)(:([A-Za-z0-9_./:+-]+))?(\\|([A-Z][A-Z0-9_]*))?$")
         message(FATAL_ERROR "PULP_UI_FROM_VELLUM_IN_TREE: malformed retired-test entry '${entry}'")
     endif()
     set(_name "${CMAKE_MATCH_1}")
     set(_key "${CMAKE_MATCH_2}")
     set(_lift "${CMAKE_MATCH_4}")
+    set(_option "${CMAKE_MATCH_6}")
     _pulp_vellum_in_tree_reason("${_name}" "${_key}" _class _text)
     if(_class STREQUAL "pending" AND _lift STREQUAL "")
         message(FATAL_ERROR
@@ -703,6 +708,7 @@ function(_pulp_vellum_in_tree_entry entry out_name out_key out_lift out_class ou
     set(${out_name} "${_name}" PARENT_SCOPE)
     set(${out_key} "${_key}" PARENT_SCOPE)
     set(${out_lift} "${_lift}" PARENT_SCOPE)
+    set(${out_option} "${_option}" PARENT_SCOPE)
     set(${out_class} "${_class}" PARENT_SCOPE)
     set(${out_text} "${_text}" PARENT_SCOPE)
 endfunction()
@@ -715,7 +721,7 @@ function(pulp_vellum_in_tree_test_retired name out)
         if(NOT _entry_name STREQUAL name)
             continue()
         endif()
-        _pulp_vellum_in_tree_entry("${_entry}" _n _key _lift _class _text)
+        _pulp_vellum_in_tree_entry("${_entry}" _n _key _lift _option _class _text)
         get_property(_seen GLOBAL PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN)
         if(NOT name IN_LIST _seen)
             set_property(GLOBAL APPEND PROPERTY PULP_VELLUM_IN_TREE_RETIRED_SEEN "${name}")
@@ -791,8 +797,19 @@ function(_pulp_vellum_in_tree_check_retired_tests)
     set(_counts_pending 0)
     set(_counts_default 0)
     set(_counts_container 0)
+    set(_counts_off 0)
     foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
-        _pulp_vellum_in_tree_entry("${_entry}" _name _key _lift _class _text)
+        _pulp_vellum_in_tree_entry("${_entry}" _name _key _lift _option _class _text)
+        if(_option AND NOT ${_option})
+            # Its registration is compiled out with the option, so it is not
+            # in force; being asked about anyway means the condition is wrong.
+            if(_name IN_LIST _seen)
+                list(APPEND _failures
+                    "${_name} is listed for ${_option} builds only, but was asked about with ${_option} off; drop the condition")
+            endif()
+            math(EXPR _counts_off "${_counts_off} + 1")
+            continue()
+        endif()
         if(NOT _name IN_LIST _seen)
             list(APPEND _failures
                 "${_name} is listed but never asked about, so its entry is stale")
@@ -856,7 +873,11 @@ function(_pulp_vellum_in_tree_check_retired_tests)
     list(JOIN _seen "\n" _seen_lines)
     file(WRITE "${CMAKE_BINARY_DIR}/pulp-vellum-in-tree-retired-tests.txt" "${_seen_lines}\n")
     list(LENGTH _seen _count)
+    set(_off_text "")
+    if(_counts_off GREATER 0)
+        set(_off_text "; ${_counts_off} more listed for a feature option this build has off")
+    endif()
     message(STATUS "Pulp UI from Vellum (in tree): ${_count} tests retired from this mode "
         "(${_counts_retired} retired, ${_counts_pending} pending, ${_counts_default} default-only, "
-        "${_counts_container} containers)")
+        "${_counts_container} containers)${_off_text}")
 endfunction()

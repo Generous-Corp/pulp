@@ -1122,7 +1122,10 @@ elseif(SCENARIO STREQUAL "retired-tests")
         "retired-with-lift|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone|pulp-ui:some-target\")\npulp_test_retired_in_vellum_mode(gone _r)\n|retired test gone \\(pulp-ui\\) names a lift target"
         "respelled|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|respell:source:respelled.cpp\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: respelled.cpp no longer includes a Pulp view or canvas header"
         "unknown-lift|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:no-such-target\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|waits on no-such-target, which is no target in this mode"
-        "lift-builds|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:lift-here\")\nadd_custom_target(lift-here)\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: lift-here now builds in this mode")
+        "lift-builds|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:lift-here\")\nadd_custom_target(lift-here)\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: lift-here now builds in this mode"
+        "option-on-stale|set(FIXTURE_FEATURE ON)\nset(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|FIXTURE_FEATURE\")\n|needs-feature is listed but never asked about"
+        "option-off-asked|set(FIXTURE_FEATURE OFF)\nset(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|FIXTURE_FEATURE\")\npulp_test_retired_in_vellum_mode(needs-feature _r)\n|needs-feature is listed for FIXTURE_FEATURE builds only, but was asked about with FIXTURE_FEATURE off"
+        "option-malformed|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|lower_case\")\npulp_test_retired_in_vellum_mode(needs-feature _r)\n|malformed retired-test entry")
     foreach(_case IN LISTS _refusals)
         string(REGEX MATCH "^([^|]+)\\|(.*)\\|([^|]+)$" _m "${_case}")
         set(_name "${CMAKE_MATCH_1}")
@@ -1134,7 +1137,24 @@ elseif(SCENARIO STREQUAL "retired-tests")
         endif()
         _expect("${_text}" "${_pattern}" "the ${_name} refusal")
     endforeach()
-    message(STATUS "retired-tests: listed tests retired and reported by class, unlisted kept, mode off inert, 10 refusals")
+
+    # An entry conditioned on a feature option: in force with the option on,
+    # and neither stale nor retiring with it off (the mode configured with
+    # PULP_ENABLE_GPU=OFF, whose GPU-only registrations are compiled out).
+    set(_option_list "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|FIXTURE_FEATURE\" \"always|pulp-ui\")\npulp_test_retired_in_vellum_mode(always _r)\n")
+    _retired_fixture(option-off ON "set(FIXTURE_FEATURE OFF)\n${_option_list}" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: an entry for an option that is off was held stale:\n${_text}")
+    endif()
+    _expect("${_text}" "1 tests retired from this mode \\(1 retired, 0 pending, 0 default-only, 0 containers\\); 1 more listed for a feature option this build has off" "the count with the option off")
+    _reject("${_text}" "retired test needs-feature" "a report for an entry whose option is off")
+    _retired_fixture(option-on ON "set(FIXTURE_FEATURE ON)\n${_option_list}pulp_test_retired_in_vellum_mode(needs-feature _r)\nmessage(STATUS \"fixture: needs-feature retired=\${_r}\")\n" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: an entry for an option that is on did not configure:\n${_text}")
+    endif()
+    _expect("${_text}" "fixture: needs-feature retired=TRUE" "an entry for an option that is on retiring its test")
+    _expect("${_text}" "2 tests retired from this mode \\(2 retired, 0 pending, 0 default-only, 0 containers\\)\n" "the count with the option on")
+    message(STATUS "retired-tests: listed tests retired and reported by class, unlisted kept, mode off inert, option-conditioned entries held only with the option on, 13 refusals")
 
 elseif(SCENARIO STREQUAL "cli-force-load")
     # pulp-cli force-loads Pulp's own UI archives on macOS. With the mode off it
@@ -1560,6 +1580,45 @@ elseif(SCENARIO STREQUAL "real")
         message(FATAL_ERROR "real: retired tests are registered in the mode: ${_present_retired}")
     endif()
     message(STATUS "real: the mode registers ${_mode_count} of the default ${_default_count} tests; every other one is on the retired list")
+
+    # The mode with the tests on and the GPU off: the GPU-only registrations
+    # are compiled out, so their entries (those ending in |PULP_ENABLE_GPU) are
+    # not in force and must neither be held stale nor be asked about, while
+    # every other entry still is.
+    file(REMOVE_RECURSE "${FIXTURE_DIR}/real-on-tests-nogpu")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
+            -B "${FIXTURE_DIR}/real-on-tests-nogpu" ${_tests_common} -DPULP_BUILD_TESTS=ON
+            -DPULP_ENABLE_GPU=OFF -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+        RESULT_VARIABLE _nogpu_rc OUTPUT_VARIABLE _nogpu_out ERROR_VARIABLE _nogpu_err)
+    set(_nogpu_text "${_nogpu_out}${_nogpu_err}")
+    if(NOT _nogpu_rc EQUAL 0)
+        message(FATAL_ERROR "real: the mode with the tests on and the GPU off did not generate:\n${_nogpu_text}")
+    endif()
+    string(REGEX MATCHALL "retired test [^:]+:" _nogpu_lines "${_nogpu_text}")
+    string(REGEX REPLACE "retired test ([^:]+):" "\\1" _nogpu_found "${_nogpu_lines}")
+    set(_nogpu_listed "")
+    set(_gpu_only 0)
+    foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
+        if(_entry MATCHES "\\|PULP_ENABLE_GPU$")
+            math(EXPR _gpu_only "${_gpu_only} + 1")
+            continue()
+        endif()
+        string(REGEX REPLACE "\\|.*" "" _name "${_entry}")
+        list(APPEND _nogpu_listed "${_name}")
+    endforeach()
+    # Control: some entries are GPU-only, so this configure differs from the
+    # one above.
+    if(_gpu_only EQUAL 0)
+        message(FATAL_ERROR "real: no retired-test entry is GPU-only; the GPU-off configure checks nothing new")
+    endif()
+    list(SORT _nogpu_found)
+    list(SORT _nogpu_listed)
+    if(NOT "${_nogpu_found}" STREQUAL "${_nogpu_listed}")
+        message(FATAL_ERROR "real: with the GPU off, the retired tests reported differ from the list less its GPU-only entries")
+    endif()
+    _expect("${_nogpu_text}" "; ${_gpu_only} more listed for a feature option this build has off" "the GPU-only entries counted as off")
+    list(LENGTH _nogpu_listed _nogpu_count)
+    message(STATUS "real: with the GPU off the mode retires ${_nogpu_count} tests and leaves the ${_gpu_only} GPU-only entries out of force")
 
     # A plain build of that tree must not reach an unbuilt target either: the
     # tests add consumers (the control e2e suites) that test/ registers late.
