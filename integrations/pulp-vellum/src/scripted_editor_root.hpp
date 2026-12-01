@@ -59,7 +59,12 @@ template <typename Session> class ScriptedEditorRoot final : public ::vellum::vi
     }
 
     void editor_opened() {
-        if (auto* host = plugin_view_host()) {
+        auto* host = plugin_view_host();
+        // The line a host test reads to tell this editor from a generated one;
+        // the format adapters log the same `mode=..., gpu=...` pair for theirs.
+        runtime::log_info("Vellum editor: opened '{}' (mode=scripted, gpu={})",
+                          session_.script_label(), host != nullptr);
+        if (host) {
             gpu_subscription_ = host->observe_gpu_surface(
                 [this](const auto& status) { session_.attach_gpu_surface(status.surface); });
         }
