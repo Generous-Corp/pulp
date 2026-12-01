@@ -259,10 +259,16 @@ each plug-in in a multi-plug-in bundle carry its own editor; a single-plug-in
 binary has no keyed entry and uses its own record.
 
 The registered paths are absolute paths on the build machine. `UI_SCRIPT`
-therefore applies to VST3, CLAP, AU, AAX, Standalone and ControlHost targets
-and deliberately not to AUv3: an iOS app extension cannot open a path from the
-machine that built it, so an AUv3 editor ships its script inside the extension
-and loads it from there. `pulp_use_kit_ui()` applies to every format target
+therefore applies to VST3, CLAP, AU, AAX, the macOS AUv3 framework, Standalone
+and ControlHost targets, and deliberately not to the iOS AUv3: an iOS app
+extension cannot open a path from the machine that built it, so its editor
+ships its script inside the extension and loads it from there. The macOS AUv3
+framework embeds the script like the other modules, and
+`select_editor_ui_source_as()` takes the embedded copy unless a hot-reloading
+editor can read the recorded file, which a sandboxed out-of-process extension
+cannot, so the dev path never strands it. A UI-package or `NO_EDITOR` macOS
+AUv3 framework builds its controller with `PULP_AUV3_VIEW_EDITOR=0`, so the
+contract view is its only editor path (see the `auv3` skill). `pulp_use_kit_ui()` applies to every format target
 that already exists, AUv3 included, which only resolves when the editor runs on
 the machine that built it.
 

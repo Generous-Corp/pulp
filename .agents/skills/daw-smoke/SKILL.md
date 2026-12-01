@@ -190,6 +190,123 @@ REAPER session untouched.
   and how they VERIFY the captured log. Add a mode by writing seed/trigger/verify
   around `ReaperSession`, not by duplicating the launch plumbing.
 
+## Performance capture (`reaper_perf_capture.py`)
+
+A separate CLI over the same `ReaperSession`: before/after numbers for plug-in
+startup and editor cost in REAPER, with a built-in A/A noise floor. It is the
+shared harness for any "did this change make the plug-in cheaper or dearer?"
+question (the runtime-environment guard, the Pulp-UI vs Vellum-UI editor A/B).
+Extend it with `--slice-groups`/`--add-slice`/`--expect`; do not fork it.
+
+```bash
+# A/A control: one build run as both sides, interleaved. Prints the noise floor.
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --build trace=build-trace/CLAP/PulpGain.clap,ship=build/CLAP/PulpGain.clap \
+  --runs 10 --out aa.json
+# Compare: a delta flags only above the A/A floor.
+python3 tools/testing/daw-smoke/reaper_perf_capture.py \
+  --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap \
+  --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --runs 10 --out cmp.json
+```
+
+What to know before trusting a number:
+- **Two bundles per build.** Tracing is compiled out of a shipping build, so the
+  `PULP_TRACING=ON` bundle (`pulp build --trace`, or the `trace` SDK profile)
+  gives slice counts and totals, and the shipping OFF bundle of the SAME SDK ref
+  gives idle CPU, RSS and size. The pair is refused when the two
+  `pulp-build-info.json` SDK refs differ or a tree was dirty; a bare path is
+  classified by its Perfetto symbol count. The ON-vs-OFF difference is reported
+  as `observer_effect`.
+- **The scenario.** cold = first instance in a fresh REAPER process and
+  profile; warm = a second instance inserted while the first stays alive (so the
+  trace session is not restarted: removing the last instance detaches tracing
+  and writes the file early). Then an idle window (default 30 s) measured from
+  the OS with `proc_pid_rusage`, then the trace auto-flushes
+  (`PULP_TRACE_SECONDS`, set only on the scripted launch, never the pre-warm).
+  Each round also launches REAPER with no plug-in; `net_of_empty_reaper`
+  subtracts it. REAPER alone costs on the order of 150 ms of CPU per second
+  with its audio device open, which swamps a plug-in's own idle cost in the raw
+  number.
+- **Wall vs CPU.** Slice times are wall clock: a macOS in-process trace carries
+  no thread CPU time, so there is no per-slice CPU. Process CPU is from the OS.
+  `*_wall_ms` (REAPER's own timing of the insert and show calls) is reported,
+  labelled noisy, and never decides.
+- **The gate recipe is pinned; use it.** For the row-10 Pulp-UI vs Vellum-UI
+  editor A/B run `--recipe row10-editor-ab --runs 10`: alpha 0.01, the editor
+  on, the plan's editor-frame manifest expected (`editor_first_frame`,
+  `editor_first_frame_settle`, `plugin_editor_frame`, `gpu_present`,
+  `gpu_submit`), and a pre-registered `--decide` list (editor-open and idle
+  CPU, RSS after the editor and at idle, bundle size, frame p95, and the
+  cold/warm `editor_first_frame` and `editor_first_frame_settle` totals, the
+  user-visible open-to-first-frame latency). Other per-slice presence changes
+  are allowed, because the two stacks emit different slices. The recipe and
+  `recipe.met` are recorded in the JSON; fewer than 10 rounds is not a gate
+  result.
+- **Permutation tests, no noise model.** The shift test is a permutation test
+  of the Hodges-Lehmann median difference (the median of all C-minus-B
+  differences; the difference of two medians had half the power), exact when
+  C(nB+nC, nB) <= 5000 and otherwise seeded Monte Carlo with sequential
+  stopping. Holm-Bonferroni runs across the deciding metrics. The relabelling
+  count is sized so alpha/m is resolvable; when it cannot be (5 + 5 runs gives
+  252 relabellings, too coarse for alpha 0.01 over 7 metrics) the verdict is
+  INCONCLUSIVE and says why. Seeded rates under the recipe at N=10 (1,000
+  trials each): false regression 0.1-0.8% and inconclusive 1.1-1.9% for
+  Gaussian, t(3), lognormal and 10%-outlier noise; power for +3 sigma (sigma =
+  1.4826*MAD of the noise) 95%, 73%, 47%, 36%. The Gaussian-table version it
+  replaced went inconclusive 15-71% of the time on the heavy-tailed shapes.
+- **Only the shift family exits 1.** Spread (sigma(C)/sigma(B) of
+  median-centred runs) and tail (candidate runs above max(B) + 3 sigma) are
+  permutation tests too, but they only make the verdict INCONCLUSIVE. A
+  distribution-free tail test cannot see 3 tail runs out of 10 + 10:
+  C(10,3)/C(20,3) = 0.105 under any exchangeable test, so `tail_runs` reports
+  it and 5 or more are needed to flag. sigma is 1.4826*MAD, with range/d2(n)
+  standing in only when MAD is 0 (ties), floored by the metric's resolution.
+- **Counts use exact rules.** An event-driven count flags when it leaves the
+  baseline's min..max, a timer-driven one (frames, paints) only beyond one
+  step. Timing, memory and size need 5 runs a side (`--min-runs` is clamped
+  up to 5 with a warning), counts need 3; a 3-run capture is counts-only:
+  run it with `--decide 'trace.*.count'`.
+- **Quality and expected slices are never waived.** `--allow-presence-change`
+  and `--decide` scope ordinary slices only. A quality slice (`gpu_present`,
+  `view_repaint_request`, the frame span) or an expected slice that vanished
+  is a FAIL when expected and INCONCLUSIVE ("not measured on one side")
+  otherwise; with the editor up a repaint or frame count of zero is not
+  measured, never a zero-cost pass.
+- **Requested but not measured never exits 0.** A slice that vanished from a
+  majority of the baseline's rounds is a FAIL (`presence_changed`; a vanished
+  slice is not an improvement); one present in only a minority of rounds, or
+  one that appeared without being expected, is INCONCLUSIVE.
+  `--allow-presence-change GLOB` and `--decide` scope presence too. A deciding
+  metric with one side missing or too few runs, an editor requested on a
+  locked display, an unverifiable expectation, an idle window the cap cut
+  short, spread or tail growth, or a leftover REAPER, is INCONCLUSIVE (exit 3).
+  A truncated trace's round is inconclusive, never a determinism failure.
+  Usage errors exit 1, never 2 (2 is SKIP).
+- **Quality before speed.** An expected slice that is absent is a FAIL (an
+  instrumentation gap, not a speedup); defaults expect the format's lifecycle
+  spans in the session and in both scenarios, `--no-default-expect` drops them (Vellum-UI editors
+  emit a different set). Event-driven slice counts must repeat exactly across
+  rounds; timer-driven counts (frames, paints, GPU submits) only need to stay
+  inside the floor. `timer_driven` is per slice (group default plus
+  `{"name": ..., "timer_driven": false}` overrides), and slice names may be
+  globs (`--add-slice js:script_*`). A frame, repaint or present count that
+  moved fails `quality.ok`; with `--editor`, missing frame or repaint counts
+  make it null (INCONCLUSIVE), and `visual_parity`/`audio_parity` say
+  `not_checked` because nothing here compares pixels or audio.
+- **Step CPU is narrow and net.** `load_cpu_ms` spans only the insert call (to
+  the first sample after it), and `*_cpu_net_ms` subtracts the empty REAPER's
+  rate over the window. Without that, cold and warm both read ~348 ms because
+  the window was REAPER idling through the settle.
+- **Editor needs an unlocked display.** With the console locked, editor-group
+  slices, frame metrics and the idle window (when `--editor`) are INCONCLUSIVE,
+  never zero.
+- **A shared host proves counts, not timings.** When the 1-minute load is above
+  a quarter of the cores, `host.timing_trust` is `low` and a note says so. Take
+  timing floors from a quiet host.
+- AU is refused: it cannot be scanned from a temp path and this tool never
+  installs. Exit codes: 0 within noise, 1 fail/regression/quality change,
+  2 SKIP, 3 INCONCLUSIVE.
+
 ## When to reach for it
 - A headless / standalone / `render_to_png` capture PASSES but you're not sure it
   works in a host. It usually doesn't tell the whole story — see the gotcha below.

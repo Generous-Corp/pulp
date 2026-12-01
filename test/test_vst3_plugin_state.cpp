@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <pulp/format/editor_host.hpp>
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -1218,6 +1219,48 @@ TEST_CASE("VST3 does not echo host automation that the plug-in mirrors back",
         std::chrono::milliseconds(pulp::format::HostWriteEchoGuard::kWindowNs / 1'000'000 + 50));
     store.set_value(kGainParamId, -30.0f);
     CHECK(recorder.edits.size() == 1);
+
+    REQUIRE(processor.setActive(false) == Steinberg::kResultOk);
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 does not echo host automation mirrored through an editor port one-shot",
+          "[vst3][automation][echo][one-shot]") {
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+    GestureEditRecorder recorder;
+    REQUIRE(processor.setComponentHandler(&recorder) == Steinberg::kResultOk);
+    auto& store = TestVst3Processor::g_last_processor->state();
+    const pulp::state::ParamRange range{-60.0f, 24.0f, 0.0f, 0.1f};
+    pulp::format::StateStoreParamPort port(store);
+
+    Steinberg::Vst::ProcessSetup setup{};
+    setup.processMode = Steinberg::Vst::kRealtime;
+    setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+    setup.maxSamplesPerBlock = 64;
+    setup.sampleRate = 48000.0;
+    REQUIRE(processor.setupProcessing(setup) == Steinberg::kResultOk);
+    REQUIRE(processor.setActive(true) == Steinberg::kResultOk);
+
+    // Control: with no host write, a one-shot is a bracketed edit.
+    port.set(kGainParamId, -12.0f);
+    CHECK(recorder.begins.size() == 1);
+    CHECK(recorder.ends.size() == 1);
+    CHECK_FALSE(recorder.edits.empty());
+    recorder.begins.clear();
+    recorder.ends.clear();
+    recorder.edits.clear();
+
+    for (int block = 0; block < 100; ++block) {
+        process_automation_block(processor, kGainParamId, range,
+                                 static_cast<float>(10.0 * std::sin(block * 0.07) + 3.3));
+        port.set(kGainParamId, std::round(store.get_value(kGainParamId)));
+    }
+    CHECK(recorder.begins.empty());
+    CHECK(recorder.edits.empty());
+    CHECK(recorder.ends.empty());
 
     REQUIRE(processor.setActive(false) == Steinberg::kResultOk);
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
