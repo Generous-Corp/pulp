@@ -446,7 +446,7 @@ void wire_host_parameter_bridge(state::StateStore& store, AudioUnit unit,
     auto guard = std::make_shared<HostWriteEchoGuard>();
     store.set_gesture_callbacks(
         [unit, notify, guard](state::ParamID id) {
-            if (pthread_main_np() != 0 && guard->is_one_shot_echo(id))
+            if (pthread_main_np() != 0 && guard->one_shot_begin_is_echo(id))
                 return;
             notify(unit, kAudioUnitEvent_BeginParameterChangeGesture, id);
         },

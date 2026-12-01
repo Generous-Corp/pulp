@@ -508,18 +508,106 @@ TEST_CASE("a port gesture on a host-written parameter is still the user's edit",
 
 TEST_CASE("a one-shot echo needs the one-shot scope and a recent host write",
           "[host-parameter-edit][echo][one-shot]") {
+    constexpr ParamID kOther = 2;
     HostWriteEchoGuard guard;
     guard.note_host_write(kGain);
     const auto after_write = HostWriteEchoGuard::now_ns();
-    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write)); // no scope
+    CHECK_FALSE(guard.one_shot_begin_is_echo_at(kGain, after_write)); // no scope
+    CHECK_FALSE(guard.is_one_shot_echo(kGain));
+    {
+        const ScopedOneShotParameterEdit one_shot(kOther);
+        CHECK_FALSE(guard.one_shot_begin_is_echo_at(kOther, after_write)); // not host-written
+    }
     {
         const ScopedOneShotParameterEdit one_shot(kGain);
-        CHECK(guard.is_one_shot_echo_at(kGain, after_write));
-        CHECK_FALSE(guard.is_one_shot_echo_at(kGain + 1, after_write)); // other parameter
-        CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write + HostWriteEchoGuard::kWindowNs +
-                                                         1'000'000));
+        CHECK_FALSE(guard.one_shot_begin_is_echo_at(
+            kGain, after_write + HostWriteEchoGuard::kWindowNs + 1'000'000)); // window passed
     }
-    CHECK_FALSE(guard.is_one_shot_echo_at(kGain, after_write)); // scope closed
+}
+
+// The verdict is taken once, at the bracket's begin. Whatever the audio thread
+// writes or the clock does before the end, the end reuses it, so the host gets
+// both halves of the bracket or neither.
+TEST_CASE("a one-shot verdict is latched at begin", "[host-parameter-edit][echo][one-shot]") {
+    constexpr ParamID kOther = 2;
+    HostWriteEchoGuard guard;
+    guard.note_host_write(kGain);
+    const auto t0 = HostWriteEchoGuard::now_ns();
+    {
+        const ScopedOneShotParameterEdit one_shot(kGain);
+        CHECK(guard.one_shot_begin_is_echo_at(kGain, t0));
+        // The window expires before the end: still an echo, end dropped too.
+        CHECK(guard.one_shot_begin_is_echo_at(kGain, t0 + HostWriteEchoGuard::kWindowNs + 1));
+        CHECK(guard.is_one_shot_echo(kGain));
+    }
+    {
+        const ScopedOneShotParameterEdit one_shot(kOther);
+        CHECK_FALSE(guard.one_shot_begin_is_echo_at(kOther, t0));
+        // The host writes the parameter mid-bracket: still an edit, end reported.
+        guard.note_host_write(kOther);
+        CHECK_FALSE(guard.one_shot_begin_is_echo(kOther));
+        CHECK_FALSE(guard.is_one_shot_echo(kOther));
+    }
+}
+
+TEST_CASE("a host write landing mid one-shot leaves the bracket whole",
+          "[host-parameter-edit][echo][one-shot]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+    StateStoreParamPort port(store);
+    const auto editor_thread = std::this_thread::get_id();
+    bool armed = false;
+    auto token = store.add_listener(
+        [&](ParamID id, float) {
+            if (id != kGain || armed || std::this_thread::get_id() != editor_thread)
+                return;
+            armed = true; // the host automates the parameter between begin and end
+            host_writes_on_audio_thread(store, kGain, 0.9f);
+        },
+        pulp::state::ListenerThread::Audio);
+    port.set(kGain, 0.3f);
+    CHECK(log.count(EditLog::Entry::Kind::begin) == 1);
+    CHECK(log.count(EditLog::Entry::Kind::end) == 1);
+}
+
+TEST_CASE("an earlier gesture's queued end is reported before a one-shot echo",
+          "[host-parameter-edit][echo][one-shot]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+    StateStoreParamPort port(store);
+    store.acquire_gesture(kGain);
+    store.defer_gesture_release(kGain); // a realm replacement deferred this end
+    host_writes_on_audio_thread(store, kGain, 0.4f);
+    port.set(kGain, 0.4f); // mirrors the host: an echo, silent itself
+    CHECK(log.stream() == "B E");
+}
+
+TEST_CASE("a real gesture opened while a one-shot echo lands is reported whole",
+          "[host-parameter-edit][echo][one-shot]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    EditLog log;
+    HostParameterEditBridge bridge(store, log.callbacks());
+    StateStoreParamPort port(store);
+    const auto editor_thread = std::this_thread::get_id();
+    bool taken = false;
+    auto token = store.add_listener(
+        [&](ParamID id, float) {
+            if (id != kGain || taken || std::this_thread::get_id() != editor_thread)
+                return;
+            taken = true; // the user grabs the control as the mirror lands
+            store.begin_gesture(kGain);
+            store.set_value(kGain, 0.8f);
+            store.end_gesture(kGain);
+        },
+        pulp::state::ListenerThread::Audio);
+    host_writes_on_audio_thread(store, kGain, 0.4f);
+    port.set(kGain, 0.4f);
+    CHECK(log.stream() == "B V V E");
 }
 
 TEST_CASE("a one-shot scope restores the outer one when nested and when unwound",

@@ -28,18 +28,28 @@ bool HostWriteEchoGuard::is_echo(const state::StateStore& store, state::ParamID 
 
 bool HostWriteEchoGuard::is_echo_at(const state::StateStore& store, state::ParamID id,
                                     std::int64_t now) const noexcept {
-    if (!written_within_window(id, now))
+    return written_within_window(id, now) && !store.gesture_open(id);
+}
+
+bool HostWriteEchoGuard::one_shot_begin_is_echo(state::ParamID id) const noexcept {
+    return one_shot_begin_is_echo_at(id, now_ns());
+}
+
+bool HostWriteEchoGuard::one_shot_begin_is_echo_at(state::ParamID id,
+                                                   std::int64_t now) const noexcept {
+    auto* scope = ScopedOneShotParameterEdit::active_for(id);
+    if (scope == nullptr)
         return false;
-    // A one-shot's own bracket is not the user holding the control.
-    return !store.gesture_open(id) || ScopedOneShotParameterEdit::active_for(id);
+    if (scope->verdict_ == ScopedOneShotParameterEdit::Verdict::undecided)
+        scope->verdict_ = written_within_window(id, now)
+                              ? ScopedOneShotParameterEdit::Verdict::echo
+                              : ScopedOneShotParameterEdit::Verdict::edit;
+    return scope->echo();
 }
 
 bool HostWriteEchoGuard::is_one_shot_echo(state::ParamID id) const noexcept {
-    return is_one_shot_echo_at(id, now_ns());
-}
-
-bool HostWriteEchoGuard::is_one_shot_echo_at(state::ParamID id, std::int64_t now) const noexcept {
-    return ScopedOneShotParameterEdit::active_for(id) && written_within_window(id, now);
+    const auto* scope = ScopedOneShotParameterEdit::active_for(id);
+    return scope != nullptr && scope->echo();
 }
 
 bool HostWriteEchoGuard::written_within_window(state::ParamID id, std::int64_t now) const noexcept {
@@ -96,7 +106,7 @@ bool HostParameterEditBridge::would_report() const noexcept {
 
 void HostParameterEditBridge::on_begin(state::ParamID id) {
     if (!would_report()) return;
-    if (echo_guard_.is_one_shot_echo(id))
+    if (echo_guard_.one_shot_begin_is_echo(id))
         return;
     if (callbacks_.begin) callbacks_.begin(id);
 }
