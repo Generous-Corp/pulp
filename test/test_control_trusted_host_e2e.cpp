@@ -341,8 +341,8 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
         CHECK(wait_for_registration(outcome) == "refused");
     }
 
-    auto launched = launch(
-        {(directory.root / "registration").string(), (directory.root / "stop").string()});
+    auto launched =
+        launch({(directory.root / "registration").string(), (directory.root / "stop").string()});
     INFO(launched.explanation);
     REQUIRE(launched.launched());
     // The host refused every unpaired Motion composition before touching its
@@ -369,9 +369,8 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
         const auto redeemed = broker.redeem_bootstrap(bootstrap.ticket->ticket_id,
                                                       bootstrap.ticket->secret.bytes(), peer);
         REQUIRE(redeemed.client);
-        const auto admission =
-            admissions.issue({.evidence = evidence},
-                             ControlClientConnectionPrincipal{redeemed.client->client_id});
+        const auto admission = admissions.issue(
+            {.evidence = evidence}, ControlClientConnectionPrincipal{redeemed.client->client_id});
         REQUIRE(admission.ticket);
         Controller controller;
         controller.connection = std::make_unique<ControlClientConnection>(
@@ -381,16 +380,15 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
         REQUIRE(controller.connection->open_session(admission.ticket->admission_id).accepted);
         controller.client = std::make_unique<ControlClient>(*controller.connection);
         REQUIRE(controller.client->negotiate({.mandatory_features = {"receipts"}}).succeeded());
-        const auto grant = broker.issue_grant(
-            peer,
-            {.client_id = redeemed.client->client_id,
-             .registration_id = registration_id,
-             .capabilities = {InspectorCapability::SessionControl,
-                              InspectorCapability::TraceControl},
-             .ttl = 1min},
-            {.approved = true,
-             .authority = ControlConsentAuthority::TrustedPulpCli,
-             .decision_id = "motionless-" + std::string(name)});
+        const auto grant = broker.issue_grant(peer,
+                                              {.client_id = redeemed.client->client_id,
+                                               .registration_id = registration_id,
+                                               .capabilities = {InspectorCapability::SessionControl,
+                                                                InspectorCapability::TraceControl},
+                                               .ttl = 1min},
+                                              {.approved = true,
+                                               .authority = ControlConsentAuthority::TrustedPulpCli,
+                                               .decision_id = "motionless-" + std::string(name)});
         REQUIRE(grant.grant);
         controller.grant_id = grant.grant->grant_id;
         controller.client_id = grant.grant->client_id;
@@ -398,8 +396,7 @@ TEST_CASE("an installed host composed without Motion keeps the lease and answers
     };
     auto owner = connect_controller("owner");
     unsigned sequence = 0;
-    const auto invoke_as = [&](Controller& controller, std::string operation,
-                               std::string params) {
+    const auto invoke_as = [&](Controller& controller, std::string operation, std::string params) {
         ++sequence;
         ControlRequestEnvelope request{
             .request_id = "motionless-" + std::to_string(sequence),

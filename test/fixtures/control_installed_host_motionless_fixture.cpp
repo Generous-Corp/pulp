@@ -75,9 +75,9 @@ ControlHostBootstrapRecord copy_of(const ControlHostBootstrapRecord& source) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if ((argc != 3 && argc != 4) || kStandalone[0] != 'P' || kShipping[0] != 'P' || kProfile[0] != 'P' ||
-        kManifest.bytes[0] != 'P' || kTraceControl[0] != 'P' || kTraceSession[0] != 'P' ||
-        kUiInput[0] != 'P')
+    if ((argc != 3 && argc != 4) || kStandalone[0] != 'P' || kShipping[0] != 'P' ||
+        kProfile[0] != 'P' || kManifest.bytes[0] != 'P' || kTraceControl[0] != 'P' ||
+        kTraceSession[0] != 'P' || kUiInput[0] != 'P')
         return 64;
     ControlHostPreflightDiagnostics diagnostics;
     auto bootstrap = receive_control_host_preflight(inherited_control_host_bootstrap_handle(), 10s,

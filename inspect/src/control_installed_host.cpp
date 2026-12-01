@@ -414,8 +414,7 @@ struct ControlInstalledHost::State : std::enable_shared_from_this<State> {
                     return ControlExecutionOutcome{
                         .terminal_state = ControlReceiptState::Failed,
                         .result = {.result_code = ControlResultCode::LeaseConflict,
-                                   .explanation =
-                                       "controller lease is held by another authority"}};
+                                   .explanation = "controller lease is held by another authority"}};
                 if (!state->controller_lease.owns(plan.client_principal) ||
                     !controller_live || !controller_live->is_live()) {
                     if (controller_live)

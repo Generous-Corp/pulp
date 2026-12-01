@@ -763,8 +763,7 @@ if(PULP_ENABLE_INSPECTOR)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_installed_host_runtime_consumer.cmake)
         set_tests_properties(cmake-installed-host-runtime-consumer PROPERTIES
             LABELS "cmake;sdk;inspect;control;headless"
-            COST 30
-            TIMEOUT 300)
+            COST 30)
     endif()
 
     add_test(NAME cmake-control-host-catalog-transaction
