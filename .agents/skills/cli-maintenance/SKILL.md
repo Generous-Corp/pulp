@@ -378,6 +378,19 @@ does not compile in that mode: its design and validate commands include
 probe headers, whose libraries the mode does not define (the CLI links them
 only where they exist). The module lists it as `unbuilt`.
 
+### CLI tests in the in-tree Vellum UI mode
+
+`pulp-cli` builds in `PULP_UI_FROM_VELLUM_IN_TREE`, but without its design
+commands and the native GPU probes: `pulp design` and `pulp validate
+--screenshot` exit 2 as unavailable, and `pulp gpu probe` / `pulp doctor gpu`
+have nothing callable. A CLI test that drives one of those either expects the
+refusal there (the shellout lifecycle suite's design case does, under
+`PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
+`integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
+the target that brings it back (`cli-gpu-probe-contract` waits on
+`pulp-tool-gpu-probe-recipes`). Configure fails when that target builds and the
+entry is still listed, so the test comes back with its target.
+
 ### A shell-out test's data includes what the spawned CLI reads
 
 A test selector reuses a test's result when none of its inputs changed, and

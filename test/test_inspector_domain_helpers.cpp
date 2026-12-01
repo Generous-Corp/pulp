@@ -214,10 +214,15 @@ TEST_CASE("Editor URL formatter replaces repeated tokens deterministically",
 
 TEST_CASE("Inspector overlay color formatter emits CSS hex with alpha only when needed",
           "[inspect][overlay]") {
-    REQUIRE(color_to_hex(pulp::canvas::Color::rgba8(0x0a, 0x1b, 0x2c)) ==
-            "#0a1b2c");
-    REQUIRE(color_to_hex(pulp::canvas::Color::rgba8(0x0a, 0x1b, 0x2c, 0x7f)) ==
-            "#0a1b2c7f");
+    // The overlay's Color is Vellum's where the inspector builds on Vellum's
+    // view mirror (PULP_INSPECT_VELLUM_SPELLING), Pulp's canvas otherwise.
+#if PULP_INSPECT_VELLUM_UI
+    using OverlayColor = ::vellum::canvas::Color;
+#else
+    using OverlayColor = ::pulp::canvas::Color;
+#endif
+    REQUIRE(color_to_hex(OverlayColor::rgba8(0x0a, 0x1b, 0x2c)) == "#0a1b2c");
+    REQUIRE(color_to_hex(OverlayColor::rgba8(0x0a, 0x1b, 0x2c, 0x7f)) == "#0a1b2c7f");
 }
 
 TEST_CASE("AudioInspector MIDI and underrun histories keep newest entries",

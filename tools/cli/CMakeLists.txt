@@ -546,7 +546,11 @@ if(PULP_BUILD_TESTS)
         ENVIRONMENT "${_pulp_cli_doctor_ctest_env}"
         PASS_REGULAR_EXPRESSION "Pulp Doctor")
 
-    if(PULP_ENABLE_GPU)
+    # The in-tree Vellum UI mode does not define the native GPU probes these
+    # drive, so it reports them as pending on the probe recipes.
+    pulp_tests_retired_in_vellum_mode(_pulp_retired
+        cli-gpu-probe-contract cli-gpu-clean-agent-preparer-contract)
+    if(PULP_ENABLE_GPU AND NOT _pulp_retired)
         add_test(NAME cli-gpu-probe-contract
             COMMAND ${CMAKE_COMMAND}
                 -DPULP_CLI=$<TARGET_FILE:pulp-cli>
