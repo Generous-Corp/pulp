@@ -446,8 +446,8 @@ std::string handle_ui_simulate_click(const std::string& params_json) {
 
 namespace {
 
-// Where Pulp's UI comes from Vellum, the built-in demo renders on the Vellum
-// app host (the same demo bundle a bundle-less UI call uses). A Pulp JS UI
+// Where Pulp's UI comes from Vellum, the built-in demo or the caller's bundle
+// renders on the Vellum app host (the demo is what a bundle-less UI call uses). A Pulp JS UI
 // script needs Pulp's view layer, so it is refused with what replaces it.
 std::string vellum_mode_fixture_screenshot(const std::string& params_json) {
     choc::value::Value params;
@@ -471,11 +471,18 @@ std::string vellum_mode_fixture_screenshot(const std::string& params_json) {
                                      "; omit it, or pass bundle for your own content",
                                  {}});
     }
-    std::string forwarded = "{";
+    // A bundle names the caller's own content and goes to the host with it;
+    // without one the host renders the built-in demo.
+    auto forwarded = choc::value::createObject("");
+    if (params.hasObjectMember("bundle")) {
+        if (!params["bundle"].isString() || params["bundle"].getString().empty())
+            return error_result(
+                {"invalid-arguments", "bundle must be a non-empty path string", {}});
+        forwarded.addMember("bundle", params["bundle"]);
+    }
     if (params.hasObjectMember("scale"))
-        forwarded += "\"scale\":" + choc::json::toString(params["scale"], false);
-    forwarded += "}";
-    return handle_ui_screenshot(forwarded);
+        forwarded.addMember("scale", params["scale"]);
+    return handle_ui_screenshot(choc::json::toString(forwarded, false));
 }
 
 } // namespace

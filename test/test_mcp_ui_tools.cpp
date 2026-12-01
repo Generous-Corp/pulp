@@ -367,6 +367,33 @@ TEST_CASE("pulp_screenshot demo renders on the Vellum host where the UI comes fr
     CHECK(host.log() == before);
 }
 
+TEST_CASE("pulp_screenshot forwards a bundle to the Vellum host where the UI comes from Vellum",
+          "[mcp][tools][ui]") {
+    FakeHost host;
+    ScopedUiEnv env(host.script.string());
+    TempDir elsewhere;
+    ScopedCurrentPath cwd(elsewhere.path);
+    ScopedVellumMode mode(true);
+
+    // The fixture handler is reached directly as well as through dispatch, so
+    // it must carry the bundle rather than fall back to the demo.
+    const auto direct =
+        pulp_mcp::handle_fixture_screenshot("{\"bundle\":" + quoted(host.bundle) + ",\"scale\":2}");
+    const auto parsed = choc::json::parse(direct);
+    REQUIRE_FALSE(parsed.hasObjectMember("isError"));
+    CHECK(parsed["content"][0]["data"].getString() == kPixelPngBase64);
+    const auto log = host.log();
+    CHECK(log.find("--bundle " + fs::canonical(host.bundle).string()) != std::string::npos);
+    CHECK(log.find("demo.js") == std::string::npos);
+    CHECK(log.find("--capture-scale 2") != std::string::npos);
+
+    const auto dispatched = call("pulp_screenshot", "{\"bundle\":" + quoted(host.bundle) + "}");
+    REQUIRE_FALSE(is_error(dispatched));
+
+    const auto malformed = pulp_mcp::handle_fixture_screenshot("{\"bundle\":7}");
+    require_contains(malformed, "bundle must be a non-empty path string");
+}
+
 TEST_CASE("Vellum clients use the selected project screenshot tools", "[mcp][tools][ui]") {
     TempDir scratch;
     const auto project = scratch.path / "Project";
