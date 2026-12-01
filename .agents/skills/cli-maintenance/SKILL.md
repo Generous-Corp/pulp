@@ -599,7 +599,11 @@ dropping them. `script`, `pulp_validate screenshot=true` and
 `pulp_control_ui_capture`, `pulp_control_ui_input`, `pulp_control_ui_observe`
 and `pulp_control_gpu_health_read` with `capability-unavailable` before the
 broker is asked, because no Standalone built from that SDK composes them; the
-result's `tracking` field names the issue for each. When Vellum ships these,
+result's `tracking` field names the issue for each. Its minimal Standalone
+composition serves instance and state reads only, so every other
+`pulp_control_*` operation tool and `pulp_trace_start`/`pulp_trace_stop` are
+refused the same way; broker-side tools (instances, status, grants, revoke,
+cancel, artifacts, profiles) still run. When Vellum ships these,
 forward to them here and drop the refusal.
 
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison

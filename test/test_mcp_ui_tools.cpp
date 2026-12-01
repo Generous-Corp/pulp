@@ -407,10 +407,29 @@ TEST_CASE("editor control tools name their replacement where the UI comes from V
             require_contains(response, R"JSON("replacement":)JSON");
             require_contains(response, tracking);
         }
-        // A control operation that does not need Pulp's view layer is left
+        // Every operation the minimal Standalone composition cannot serve,
+        // Control-risk writes and session control included, is refused with a
+        // pointer rather than left to a NotBuilt or a hang.
+        for (const char* tool :
+             {"pulp_control_state_parameter_gesture", "pulp_control_sequencer_state_edit",
+              "pulp_control_sequencer_transport_loop_write",
+              "pulp_control_graph_sample_region_edit", "pulp_control_graph_modulation_route_edit",
+              "pulp_control_graph_file_reload", "pulp_control_test_input",
+              "pulp_control_authoring_tweaks", "pulp_control_vendor_call",
+              "pulp_control_session_control", "pulp_control_trace_session_control",
+              "pulp_control_logs_read", "pulp_control_telemetry_subscribe",
+              "pulp_control_diagnostics_read", "pulp_trace_start", "pulp_trace_stop"}) {
+            INFO(tool);
+            const auto response = call(tool, "{}");
+            CHECK(is_error(response));
+            require_contains(response, R"JSON("code":"capability-unavailable")JSON");
+            require_contains(response, "pulp/issues/13180");
+        }
+        // What the minimal composition serves, and broker-side tools, are left
         // to the broker.
-        CHECK(call("pulp_control_state_read", "{}").find("capability-unavailable") ==
-              std::string::npos);
+        for (const char* tool :
+             {"pulp_control_state_read", "pulp_control_instance_read", "pulp_control_revoke"})
+            CHECK(call(tool, "{}").find("capability-unavailable") == std::string::npos);
     }
     // Control: outside the mode the same call reaches the control adapter.
     ScopedVellumMode mode(false);
