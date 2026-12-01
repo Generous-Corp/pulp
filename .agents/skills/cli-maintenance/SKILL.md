@@ -614,8 +614,12 @@ running `pulp-screenshot`, and refuses `theme`, `width` and `height` rather than
 dropping them. `script`, `pulp_validate screenshot=true` and
 `pulp_kit_verify execute_screenshots=true` return `capability-unavailable` with
 `replacement` and `tracking` fields (`capability_unavailable_result` in
-`tools/mcp/mcp_command.hpp`); built plug-in editor capture is vellum#894. When
-Vellum ships that capture, forward to it here and drop the refusal.
+`tools/mcp/mcp_command.hpp`). The same build answers
+`pulp_control_ui_capture`, `pulp_control_ui_input`, `pulp_control_ui_observe`
+and `pulp_control_gpu_health_read` with `capability-unavailable` before the
+broker is asked, because no Standalone built from that SDK composes them; the
+result's `tracking` field names the issue for each. When Vellum ships these,
+forward to them here and drop the refusal.
 
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
