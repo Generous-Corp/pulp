@@ -565,6 +565,17 @@ if(PULP_HAS_CLAP)
     catch_discover_tests(pulp-test-clap-contract-editor-automation
         TEST_SPEC "[editor-automation]")
 
+    # The editor-automation ABI header compiles and runs as C, with only the
+    # CLAP headers on the include path.
+    add_executable(pulp-test-clap-editor-automation-c-abi clap_editor_automation_c_abi.c)
+    target_include_directories(pulp-test-clap-editor-automation-c-abi PRIVATE
+        ${PULP_ROOT_DIR}/core/format/include)
+    target_link_libraries(pulp-test-clap-editor-automation-c-abi PRIVATE clap)
+    set_target_properties(pulp-test-clap-editor-automation-c-abi PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    add_test(NAME clap-editor-automation-c-abi COMMAND pulp-test-clap-editor-automation-c-abi)
+    set_tests_properties(clap-editor-automation-c-abi PROPERTIES LABELS "format;clap")
+
     add_executable(pulp-test-clap-entry test_clap_entry.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_adapter.cpp
         ${CMAKE_SOURCE_DIR}/core/format/src/clap_remote_controls.cpp

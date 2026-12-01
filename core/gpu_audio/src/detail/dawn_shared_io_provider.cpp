@@ -4,6 +4,7 @@
 #include "wavenet_layer_wgsl.hpp"
 
 #include "dawn_submission_tracker.hpp"
+#include "gpu_compute_acquisition.hpp"
 #include "shared_spectral_kernels.hpp"
 #include <cmath>
 #include <pulp/signal/windowing.hpp>
@@ -29,10 +30,12 @@
 #include <cstring>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -767,6 +770,7 @@ struct DawnSharedIoProvider::Impl {
                 self->device_lost_reason.store(static_cast<std::uint32_t>(lost_reason),
                                                std::memory_order_relaxed);
                 self->device_lost.store(true, std::memory_order_release);
+                note_device_lost();
             },
             this);
         auto device_request = std::make_shared<RequestDevice>();
@@ -1113,6 +1117,13 @@ DawnSharedIoProvider::CreateResult DawnSharedIoProvider::create(const Options& o
     if (options.enable_timestamps && options.storage_kind == StorageKind::ImportedHostPointer) {
         result.availability = Availability::Unsupported;
         result.reason = "timestamps_require_staged_storage";
+        return result;
+    }
+    // A forced process creates no device, as on a machine without one.
+    if (const auto forced = acquisition_blocked(); forced != GpuAudioUnavailableReason::None) {
+        result.availability = Availability::Unsupported;
+        result.reason = forced == GpuAudioUnavailableReason::ForcedSoftware ? "forced_software"
+                                                                            : "forced_unavailable";
         return result;
     }
     try {
@@ -2768,6 +2779,85 @@ bool DawnSharedIoProvider::gpu_elapsed_ns(SlotToken token, std::uint64_t& elapse
 namespace pulp::gpu_audio::detail {
 
 void ensure_dawn_shared_io_provider_linked() noexcept {}
+
+GpuAdapterFacts probe_adapter_facts() {
+    GpuAdapterFacts facts;
+    std::string reason;
+    if (!install_exact_proc_table({}, nullptr, reason))
+        return facts;
+    try {
+        wgpu::InstanceDescriptor instance_descriptor{};
+        dawn::native::Instance native_instance(
+            reinterpret_cast<const WGPUInstanceDescriptor*>(&instance_descriptor));
+        wgpu::Instance instance(native_instance.Get());
+        if (!instance)
+            return facts;
+        facts.queried = true;
+        // The same request GpuCompute's standalone device makes, including the
+        // hosted software-adapter opt-in, so the facts describe that adapter.
+        wgpu::RequestAdapterOptions options{};
+        options.powerPreference = wgpu::PowerPreference::HighPerformance;
+        if (const auto* value = std::getenv("PULP_GPU_SOFTWARE_ADAPTER")) {
+            const std::string_view text(value);
+            options.forceFallbackAdapter =
+                text == "1" || text == "true" || text == "TRUE" || text == "on" || text == "ON";
+        }
+        struct Request {
+            std::atomic<bool> done{false};
+            wgpu::Adapter adapter;
+        };
+        auto request = std::make_shared<Request>();
+        instance.RequestAdapter(
+            &options, wgpu::CallbackMode::AllowProcessEvents,
+            [request](wgpu::RequestAdapterStatus status, wgpu::Adapter result, wgpu::StringView) {
+                if (status == wgpu::RequestAdapterStatus::Success)
+                    request->adapter = std::move(result);
+                request->done.store(true, std::memory_order_release);
+            });
+        // A bounded wait: an adapter request that has not resolved in this
+        // time is reported as no adapter rather than stalling the caller.
+        constexpr auto kAdapterProbeLimit = std::chrono::seconds(2);
+        const auto deadline = std::chrono::steady_clock::now() + kAdapterProbeLimit;
+        while (!request->done.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline) {
+            instance.ProcessEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!request->adapter)
+            return facts;
+        wgpu::AdapterInfo info{};
+        if (request->adapter.GetInfo(&info) != wgpu::Status::Success ||
+            info.backendType == wgpu::BackendType::Null ||
+            info.backendType == wgpu::BackendType::Undefined)
+            return facts;
+        facts.adapter_found = true;
+        facts.backend = backend_name(info.backendType);
+        switch (info.adapterType) {
+        case wgpu::AdapterType::DiscreteGPU:
+            facts.adapter_type = "discrete-gpu";
+            break;
+        case wgpu::AdapterType::IntegratedGPU:
+            facts.adapter_type = "integrated-gpu";
+            break;
+        case wgpu::AdapterType::CPU:
+            facts.adapter_type = "cpu";
+            break;
+        default:
+            facts.adapter_type = "unknown";
+            break;
+        }
+        facts.is_fallback_adapter = info.adapterType == wgpu::AdapterType::CPU;
+        wgpu::Limits limits{};
+        if (request->adapter.GetLimits(&limits) == wgpu::Status::Success) {
+            facts.max_storage_buffer_binding_size = limits.maxStorageBufferBindingSize;
+            facts.max_compute_workgroup_size_x = limits.maxComputeWorkgroupSizeX;
+            facts.max_compute_invocations_per_workgroup = limits.maxComputeInvocationsPerWorkgroup;
+        }
+    } catch (...) {
+        facts.adapter_found = false;
+    }
+    return facts;
+}
 
 std::string DawnSharedIoProvider::dawn_revision() const {
     return revision(dawn::kDawnVersion.data());

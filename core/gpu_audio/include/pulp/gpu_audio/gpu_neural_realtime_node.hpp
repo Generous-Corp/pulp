@@ -248,6 +248,9 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
     /// Allocation-free lifecycle projection.
     GpuAudioStatus status_snapshot() const noexcept override;
     bool bind_realtime_path(detail::RealtimeGpuNodeBinding& binding) noexcept override;
+    /// Why a GPU family's backend is not delivering after prepare() (the CPU
+    /// model then serves the stream), or None.
+    GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept override;
     /// Allocation-free capability projection.
     GpuAudioCapabilityReport capability_report() const noexcept;
     /// Allocation-free shadow diagnostics beyond the public `shadow_*` fields
