@@ -70,8 +70,11 @@ struct ControlInstalledHostConfig {
 
 /// Builds the `dev.pulp.trace/control@1` (Motion) executor for an installed
 /// host, or returns an empty executor when it cannot. The installed host hands
-/// it the target resolver that enforces its exact plan and projected
-/// authority.
+/// it the target resolver that re-checks the exact plan and projected authority
+/// and subscribes to authority end; a factory must route every request through
+/// that resolver, as make_control_installed_host_motion does. The outer checks
+/// (exact plan, authority liveness, controller lease) gate the request before
+/// it reaches the factory's executor either way.
 using ControlInstalledHostMotionFactory =
     std::function<ControlOperationExecutor(ControlMotionExecutorConfig)>;
 
@@ -86,19 +89,26 @@ make_control_installed_host_motion(ControlMotionExecutorConfig config) {
 /// Production ownership seam for one broker-launched installed T1 host.
 ///
 /// It consumes only inherited enrollment authority, installs the integrated
-/// observability+Motion executor before acknowledging readiness, and then owns
+/// observability executor (and Motion, when composed) before acknowledging
+/// readiness, and then owns
 /// the authenticated carrier, heartbeat lease, opaque authority lifecycle, and
 /// restart/disconnect cleanup. It creates no listener or discovery surface.
 class ControlInstalledHost {
   public:
     /// Starts with Motion over `config.motion_inspector`, which is required.
+    /// Inline: an object compiled against a header from before start_composed
+    /// existed must be rebuilt, since start is no longer an exported symbol.
     static std::unique_ptr<ControlInstalledHost> start(ControlInstalledHostConfig config) {
         return start_composed(std::move(config), &make_control_installed_host_motion);
     }
-    /// Starts with the given Motion factory. With none, `config` must name no
-    /// motion inspector and `dev.pulp.trace/control@1` is not implemented: a
-    /// host that runs no view layer links no Motion code at all. Every other
-    /// check (exact plan, projected authority, controller lease) is unchanged.
+    /// Starts with the given Motion factory. With none, `config` must name
+    /// neither a motion inspector nor a scrubber, and `dev.pulp.trace/control@1`
+    /// is not implemented; such a host should not declare that capability. A
+    /// host started this way needs no Motion code, so it links against
+    /// pulp::inspect-installed-host-runtime alone, with no view layer. Every
+    /// other check (exact plan, projected authority, controller lease) is
+    /// unchanged. A factory that throws or returns an empty executor fails the
+    /// start.
     static std::unique_ptr<ControlInstalledHost>
     start_composed(ControlInstalledHostConfig config,
                    ControlInstalledHostMotionFactory make_motion);

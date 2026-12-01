@@ -193,6 +193,9 @@ endif()
 if(TARGET pulp-inspect-authoring)
     list(APPEND PULP_SDK_TARGETS pulp-inspect-authoring)
 endif()
+if(TARGET pulp-inspect-installed-host-runtime)
+    list(APPEND PULP_SDK_TARGETS pulp-inspect-installed-host-runtime)
+endif()
 
 # The native surface (integrations/pulp-native) for an editor that brings its
 # own renderer: MetalSurface, FramePump and input translation on macOS, GlSurface

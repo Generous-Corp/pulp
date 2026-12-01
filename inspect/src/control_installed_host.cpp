@@ -25,9 +25,9 @@ namespace {
 
 // Motion runs over an inspector exactly when a factory builds it: an inspector
 // with no factory would silently lose trace control, and a factory with no
-// inspector would build Motion over nothing.
-bool motion_pairing_valid(bool has_factory, bool has_inspector) noexcept {
-    return has_factory == has_inspector;
+// inspector would build Motion over nothing. A scrubber belongs to Motion too.
+bool motion_pairing_valid(bool has_factory, bool has_inspector, bool has_scrubber) noexcept {
+    return has_factory == has_inspector && (has_inspector || !has_scrubber);
 }
 
 ControlExecutionOutcome not_implemented() {
@@ -510,7 +510,8 @@ ControlInstalledHost::start_composed(ControlInstalledHostConfig config,
                                      ControlInstalledHostMotionFactory make_motion) {
     if (config.bootstrap.enrollment_id.empty() || !config.main_thread_rpc ||
         !config.trace_inspector ||
-        !motion_pairing_valid(make_motion != nullptr, config.motion_inspector != nullptr) ||
+        !motion_pairing_valid(make_motion != nullptr, config.motion_inspector != nullptr,
+                              config.motion_scrubber != nullptr) ||
         config.heartbeat_interval.count() <= 0 || config.heartbeat_ttl.count() <= 0 ||
         config.heartbeat_interval >= config.heartbeat_ttl || config.handshake_timeout.count() <= 0)
         return nullptr;
@@ -566,34 +567,39 @@ ControlInstalledHost::start_composed(ControlInstalledHostConfig config,
         .telemetry = std::move(config.telemetry),
         .heartbeat_ttl = config.heartbeat_ttl,
     });
-    if (make_motion)
-        state->motion = make_motion({
-            .main_thread_rpc = config.main_thread_rpc,
-            .resolve_target =
-                [weak](const ControlAdmissionPlan& plan) -> std::optional<ControlMotionTarget> {
-                const auto state = weak.lock();
-                if (!state || !state->exact_plan(plan))
-                    return std::nullopt;
-                const auto authority = state->authority(plan.client_id.value, false);
-                if (!authority)
-                    return std::nullopt;
-                return ControlMotionTarget{
-                    .registration_id = plan.registration_id,
-                    .host_tier = ControlHostTier::Standalone,
-                    .session_id = plan.session_id,
-                    .instance_id = plan.instance_id,
-                    .publication_id = plan.publication_id,
-                    .instance_generation = plan.instance_generation,
-                    .authority_live = [authority] { return authority->is_live(); },
-                    .subscribe_authority_end =
-                        [authority](std::function<void()> callback) {
-                            return authority->subscribe(std::move(callback));
-                        },
-                    .inspector = state->motion_inspector,
-                    .scrubber = state->motion_scrubber,
-                };
-            },
-        });
+    if (make_motion) {
+        try {
+            state->motion = make_motion({
+                .main_thread_rpc = config.main_thread_rpc,
+                .resolve_target =
+                    [weak](const ControlAdmissionPlan& plan) -> std::optional<ControlMotionTarget> {
+                    const auto state = weak.lock();
+                    if (!state || !state->exact_plan(plan))
+                        return std::nullopt;
+                    const auto authority = state->authority(plan.client_id.value, false);
+                    if (!authority)
+                        return std::nullopt;
+                    return ControlMotionTarget{
+                        .registration_id = plan.registration_id,
+                        .host_tier = ControlHostTier::Standalone,
+                        .session_id = plan.session_id,
+                        .instance_id = plan.instance_id,
+                        .publication_id = plan.publication_id,
+                        .instance_generation = plan.instance_generation,
+                        .authority_live = [authority] { return authority->is_live(); },
+                        .subscribe_authority_end =
+                            [authority](std::function<void()> callback) {
+                                return authority->subscribe(std::move(callback));
+                            },
+                        .inspector = state->motion_inspector,
+                        .scrubber = state->motion_scrubber,
+                    };
+                },
+            });
+        } catch (...) {
+            return nullptr;
+        }
+    }
     if (config.ui) {
         std::optional<ControlInstalledHostUiTargets> ui_targets;
         if (config.ui->make_targets) {
@@ -751,11 +757,6 @@ bool detail::ControlInstalledHostTestAccess::state_destruction_waits_for_heartbe
     lock.unlock();
     destroyer.join();
     return waited;
-}
-
-bool detail::ControlInstalledHostTestAccess::motion_pairing_valid(bool has_factory,
-                                                                  bool has_inspector) noexcept {
-    return pulp::inspect::motion_pairing_valid(has_factory, has_inspector);
 }
 
 } // namespace pulp::inspect
