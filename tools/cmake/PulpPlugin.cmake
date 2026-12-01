@@ -21,7 +21,7 @@ if(COMMAND pulp_add_plugin)
     return()
 endif()
 
-# Sets `out` to the composition (full or minimal) that the canonical Standalone
+# Sets `out` to the composition (full, contract or minimal) that the canonical Standalone
 # control runtime holds, from its exported PULP_CONTROL_STANDALONE_COMPOSITION
 # (inspect/CMakeLists.txt). An SDK installed before the property existed held
 # the full one exactly on macOS with the GPU on.
@@ -195,8 +195,21 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): UI_ENGINE vellum cannot be combined with UI or NO_EDITOR")
         endif()
+        # A macOS AUv3 carries the Vellum editor in its framework. An iOS AUv3
+        # needs a Vellum SDK with an iOS slice and a flat extension bundle that
+        # can carry its runtime libraries, so it stays refused.
+        if(IOS OR PULP_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            if("AUv3" IN_LIST PLUGIN_FORMATS)
+                message(FATAL_ERROR
+                    "pulp_add_plugin(${target} UI_ENGINE vellum): an iOS AUv3 cannot "
+                    "carry a Vellum editor yet; AUv3 with UI_ENGINE vellum is macOS only.")
+            endif()
+            set(_pulp_vellum_engine_formats VST3 CLAP AU Standalone)
+        else()
+            set(_pulp_vellum_engine_formats VST3 CLAP AU AUv3 Standalone)
+        endif()
         _pulp_reject_unknown_formats("pulp_add_plugin(${target} UI_ENGINE vellum)"
-            "${PLUGIN_FORMATS}" VST3 CLAP AU Standalone)
+            "${PLUGIN_FORMATS}" ${_pulp_vellum_engine_formats})
         if(NOT COMMAND _pulp_vellum_scripted_package)
             include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
         endif()
@@ -277,12 +290,13 @@ function(pulp_add_plugin target)
     endif()
 
     # NO_EDITOR: an editor-less plug-in. Its VST3, CLAP, AU v2 and LV2 modules
-    # link pulp::format-core (and the view-free CLAP adapter) instead of the
+    # and its macOS AUv3 framework link pulp::format-core (and the view-free CLAP adapter) instead of the
     # format + view umbrella, so the image carries no view, canvas, render,
     # Skia, Dawn or wgpu code and stages no GPU runtime. The processor must not
     # override create_view(); if it does, the link fails on the view symbols.
-    # Standalone, AUv3 and AAX still link the view stack: a standalone app and
-    # an app-extension host need a window, and the AAX GUI glue is not split.
+    # Standalone, the iOS AUv3 and AAX still link the view stack: a standalone
+    # app and the iOS extension host need a window, and the AAX GUI glue is not
+    # split.
     #
     # UI <package> implies NO_EDITOR: the plug-in's editor is the package's,
     # reached through Processor::editor_factory(), so its modules link no Pulp
@@ -439,8 +453,9 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): CONTROL_CAPABILITIES require the installed canonical Standalone host adapter")
         endif()
-        # The minimal composition (the GPU off, or the UI served from Vellum in
-        # tree) serves instance and state read only.
+        # The contract composition (the UI served from Vellum in tree) serves
+        # everything but Pulp's own editor view; the minimal one (the GPU off)
+        # serves instance and state read only.
         _pulp_control_standalone_composition(_pulp_control_composition)
         if(_pulp_control_composition STREQUAL "full")
             set(_pulp_standalone_control_capabilities
@@ -459,6 +474,25 @@ function(pulp_add_plugin target)
                 dev.pulp.authoring/tweaks@1
                 dev.pulp.telemetry/subscribe@1
                 dev.pulp.runtime/evaluate@1
+                dev.pulp.sequencer/transport.loop.read@1
+                dev.pulp.sequencer/transport.loop.write@1
+                dev.pulp.vendor/read@1
+                dev.pulp.vendor/gesture@1
+                dev.pulp.vendor/render@1
+                dev.pulp.vendor/destructive@1)
+        elseif(_pulp_control_composition STREQUAL "contract")
+            # An editor from the editor-host contract: everything above that
+            # needs no view layer (no editor view, and no Motion trace control).
+            set(_pulp_standalone_control_capabilities
+                dev.pulp.instance/read@1
+                dev.pulp.session/control@1
+                dev.pulp.state/read@1
+                dev.pulp.diagnostics/read@1
+                dev.pulp.trace/session-control@1
+                dev.pulp.state/parameter-gesture@1
+                dev.pulp.test/input@1
+                dev.pulp.authoring/tweaks@1
+                dev.pulp.telemetry/subscribe@1
                 dev.pulp.sequencer/transport.loop.read@1
                 dev.pulp.sequencer/transport.loop.write@1
                 dev.pulp.vendor/read@1

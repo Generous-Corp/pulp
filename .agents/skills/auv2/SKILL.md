@@ -1009,8 +1009,11 @@ when the bridge owns that scripted session; custom and AutoUi trees have no such
 destructor and must notify their observers before normal bridge close. The
 native `PluginViewHost` still tears down; keeping a scripted bridge and view
 tree process-live prevents a freed-store access. The
-`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covers this
-owner-disposed ordering, while `test_au_v2_cocoa_ui.mm` covers custom-tree close.
+`ui-script-plugin-editor-au` fixture with `MallocScribble=1` covered this
+owner-disposed ordering until the fixture moved to `UI_ENGINE vellum`: it now
+opens the AU v2 contract view, which never logs that line, so the legacy
+scripted retention path has no host-level test. `test_au_v2_cocoa_ui.mm`
+covers custom-tree close.
 
 ### Plugin-initiated resize is a Logic-only editor transaction
 
@@ -1778,6 +1781,14 @@ treat the parameter as touched and stop applying its envelope. the listener in `
 remembered per parameter and a non-host write inside `kWindowNs` is not
 reported unless a gesture is open on it. Do not report from a new listener
 without consulting the guard.
+
+An editor port's one-shot is the exception to "unless a gesture is open".
+`StateStoreParamPort::set` brackets a bare write in its own gesture, so a
+gesture IS open while the value lands. The port marks that bracket with
+`ScopedOneShotParameterEdit`, and `is_echo` ignores it, so a script mirroring
+automation through the port is silent like a direct store write. The gesture
+callbacks must also drop the bracket's begin and end: check
+`is_one_shot_echo(id)` there, or the host gets an empty touch with no value.
 
 `wire_host_parameter_bridge` has an injectable notification sink overload for
 listener regression coverage; the production overload still uses

@@ -1045,12 +1045,17 @@ class BudgetTests(unittest.TestCase):
             calls += 1
             junit = Path(command[command.index("--output-junit") + 1])
             if calls == 1:
-                time.sleep(0.01)
                 junit.write_text("<testsuite><testcase name=\"early\" time=\"120\" status=\"fail\"><failure message=\"Timeout\"/></testcase></testsuite>", encoding="utf-8")
             else:
-                time.sleep(0.16)
                 junit.write_text("<testsuite><testcase name=\"late\" time=\"0.16\" status=\"run\"/></testsuite>", encoding="utf-8")
-        with mock.patch.object(step.subprocess, "run", side_effect=fake_ctest):
+        # The clock is scripted, so the outcome does not depend on how fast a
+        # loaded or background-QoS host schedules the test: the first batch
+        # ends at 0.01 s, well inside the 0.15 s budget, and the second at
+        # 0.17 s, past it. Reads: start, batch 1 (budget check, start, end),
+        # batch 2 (budget check, start, end), total.
+        clock = [0.0, 0.0, 0.0, 0.01, 0.01, 0.01, 0.17, 0.17]
+        with mock.patch.object(step.subprocess, "run", side_effect=fake_ctest), \
+                mock.patch.object(step.time, "monotonic", side_effect=clock):
             results = step.run_budgeted(self.tmp, ["early", "late"], 0.15, 1, "", self.tmp, 1,
                                         priority_count=1)
         self.assertEqual(results["failed"], ["early"])

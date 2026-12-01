@@ -49,6 +49,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <iterator>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -281,6 +284,7 @@ struct LifecycleProbe {
     int ticks = 0;
     bool host_attached_at_open = false;
     bool host_attached_at_close = false;
+    int presents_at_open = -1;
 };
 
 class HookView : public ::vellum::view::View {
@@ -296,6 +300,8 @@ class HookView : public ::vellum::view::View {
     void editor_opened() {
         ++lifecycle->opens;
         lifecycle->host_attached_at_open = plugin_view_host()->is_attached();
+        if (auto* stub = dynamic_cast<StubHost*>(plugin_view_host()))
+            lifecycle->presents_at_open = stub->present_first_frame_calls;
     }
     void editor_closing() {
         ++lifecycle->closes;
@@ -782,6 +788,18 @@ TEST_CASE("A Vellum root receives lifecycle callbacks at native attachment edges
     CHECK_FALSE(f.editor->set_size({640, 480, 1.0}));
     f.editor.reset();
     CHECK(f.lifecycle.closes == 2);
+}
+
+// The host painted the tree it had when it parented the view; a root's open
+// callback can change that tree, so the editor presents again before attach
+// returns, and the host shows the opened tree first.
+TEST_CASE("A Vellum editor presents the opened tree before attach returns",
+          "[pulp-vellum][editor][lifecycle-hook][first-frame]") {
+    HookFixture f;
+    REQUIRE(f.editor->attach(f.parent()));
+    CHECK(f.lifecycle.opens == 1);
+    CHECK(f.lifecycle.presents_at_open == 0);
+    CHECK(f.host->present_first_frame_calls == 1);
 }
 
 #if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
@@ -2032,50 +2050,49 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     CHECK(f.host->presentation_allowed());
 }
 
-TEST_CASE("A Vellum editor's attach emits the editor first-frame slices",
-          "[pulp-vellum][editor][trace]") {
-    using pulp::runtime::Tracing;
-    if (!pulp::runtime::kTracingEnabled)
-        SKIP("tracing is compiled out of this build");
-
-    const auto out = std::filesystem::temp_directory_path() / "pulp-vellum-first-frame.pftrace";
+namespace {
+// The bytes of a trace recorded around @p open, or nullopt when tracing is
+// compiled out (the macros are then no-ops and no session starts).
+template <typename Open>
+std::optional<std::string> trace_bytes_around(const char* file_name, Open&& open) {
+    const auto out = std::filesystem::temp_directory_path() / file_name;
     std::error_code ec;
     std::filesystem::remove(out, ec);
-    const auto read_trace = [&out] {
-        std::ifstream in(out, std::ios::binary);
-        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    };
-
-    SECTION("attach opens the first-frame slice, then its settle slice") {
-        REQUIRE(Tracing::start(/*categories=*/{}, out.string(), /*ring_kb=*/4096));
-        {
-            PresentationFixture<DeferredNativeView> f;
-            REQUIRE(f.attach());
-        }
-        REQUIRE(Tracing::stop().ok);
-        const auto bytes = read_trace();
-        // Names are interned at first use, so the outer slice's name precedes
-        // the nested settle slice's; the shorter name is a prefix of the longer.
-        const auto first = bytes.find("editor_first_frame");
-        const auto settle = bytes.find("editor_first_frame_settle");
-        REQUIRE(first != std::string::npos);
-        REQUIRE(settle != std::string::npos);
-        CHECK(first < settle);
+    const bool started = pulp::runtime::Tracing::start({}, out.string());
+    open();
+    const auto stopped = pulp::runtime::Tracing::stop();
+    if (!pulp::runtime::kTracingEnabled) {
+        REQUIRE_FALSE(started);
+        return std::nullopt;
     }
+    REQUIRE(started);
+    REQUIRE(stopped.ok);
+    std::ifstream in(stopped.path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+} // namespace
 
-    SECTION("a trace that never attaches an editor carries neither slice") {
-        REQUIRE(Tracing::start(/*categories=*/{}, out.string(), /*ring_kb=*/4096));
-        {
-            PresentationFixture<DeferredNativeView> f;
-            {
-                PULP_TRACE_SCOPE_NAMED("render", "control_slice");
-            }
-        }
-        REQUIRE(Tracing::stop().ok);
-        const auto bytes = read_trace();
-        CHECK(bytes.find("control_slice") != std::string::npos);
-        CHECK(bytes.find("editor_first_frame") == std::string::npos);
+// A trace comparing editor stacks measures an open from `editor_attach_begin`
+// to the host's `editor_first_present`; the Vellum editor marks the start.
+TEST_CASE("A Vellum editor's attach marks editor_attach_begin in a trace",
+          "[pulp-vellum][editor][trace]") {
+    PresentationFixture<DeferredNativeView> f;
+    const auto bytes =
+        trace_bytes_around("pulp-vellum-attach-begin.pftrace", [&] { REQUIRE(f.attach()); });
+    if (!bytes) {
+        SUCCEED("tracing is compiled out: the mark is a no-op");
+        return;
     }
+    CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    // editor_first_frame times Pulp-UI's synchronous content-first open, which
+    // the Vellum editor does not do, so its attach must not claim it.
+    CHECK(bytes->find("editor_first_frame") == std::string::npos);
+    // Control: a session with the editor already open carries no new mark.
+    const auto idle = trace_bytes_around("pulp-vellum-attach-idle.pftrace",
+                                         [] { PULP_TRACE_INSTANT("render", "control_instant"); });
+    REQUIRE(idle);
+    CHECK(idle->find("control_instant") != std::string::npos);
+    CHECK(idle->find("editor_attach_begin") == std::string::npos);
 }
 
 // ── A VST3 host opening a Vellum editor ─────────────────────────────────────

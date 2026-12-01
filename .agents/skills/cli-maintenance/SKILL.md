@@ -617,6 +617,32 @@ form. Coverage: `MCP CLI-backed tools return typed errors for a missing or
 failing CLI` and the two `pulp_screenshot without a bundle` cases in
 `test/test_mcp_server.cpp`.
 
+### MCP screenshot tools where the UI comes from Vellum
+
+`pulp-mcp-core` is compiled with `PULP_MCP_UI_FROM_VELLUM` set from
+`PULP_UI_FROM_VELLUM_IN_TREE`, read through `ui_from_vellum()`
+(`tools/mcp/mcp_tools_internal.hpp`; tests flip it with
+`configure_ui_from_vellum_for_testing`). In that build `pulp_screenshot` with no
+`bundle` renders the built-in demo bundle on `vellum-app-host` instead of
+running `pulp-screenshot`, and refuses `theme`, `width` and `height` rather than
+dropping them. Explicit `script` calls use the selected project's
+`pulp-screenshot` when present; otherwise they return `capability-unavailable`
+with `replacement` and optional `tracking` fields (`capability_unavailable_result`
+in `tools/mcp/mcp_command.hpp`). `pulp_validate screenshot=true` and
+`pulp_kit_verify execute_screenshots=true` delegate capability decisions to the
+selected project's CLI and retain its failures. Registered
+control operations still go through the broker so a separately built target
+can serve them even when this client uses Vellum. If the selected target
+reports `not_built`, the broker denies an absent capability with
+`capability-unavailable`, or a trace alias reports `tracing_unavailable`, the MCP
+result adds Vellum replacement guidance and the relevant tracking issue while
+preserving broker receipt data; unknown `pulp_control_` names retain the normal
+unknown-tool response. Opaque admission, permission and session failures keep
+their original errors: the broker/client boundary does not distinguish missing
+capabilities from consent, authentication and connection failures there, so the
+MCP client cannot safely infer a replacement. When Vellum ships a replacement,
+update that guidance.
+
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
 `handle_graph_diff` in `tools/mcp/mcp_tools.cpp` runs the matched sibling

@@ -259,10 +259,16 @@ each plug-in in a multi-plug-in bundle carry its own editor; a single-plug-in
 binary has no keyed entry and uses its own record.
 
 The registered paths are absolute paths on the build machine. `UI_SCRIPT`
-therefore applies to VST3, CLAP, AU, AAX, Standalone and ControlHost targets
-and deliberately not to AUv3: an iOS app extension cannot open a path from the
-machine that built it, so an AUv3 editor ships its script inside the extension
-and loads it from there. `pulp_use_kit_ui()` applies to every format target
+therefore applies to VST3, CLAP, AU, AAX, the macOS AUv3 framework, Standalone
+and ControlHost targets, and deliberately not to the iOS AUv3: an iOS app
+extension cannot open a path from the machine that built it, so its editor
+ships its script inside the extension and loads it from there. The macOS AUv3
+framework embeds the script like the other modules, and
+`select_editor_ui_source_as()` takes the embedded copy unless a hot-reloading
+editor can read the recorded file, which a sandboxed out-of-process extension
+cannot, so the dev path never strands it. A UI-package or `NO_EDITOR` macOS
+AUv3 framework builds its controller with `PULP_AUV3_VIEW_EDITOR=0`, so the
+contract view is its only editor path (see the `auv3` skill). `pulp_use_kit_ui()` applies to every format target
 that already exists, AUv3 included, which only resolves when the editor runs on
 the machine that built it.
 
@@ -274,7 +280,20 @@ function whose body depends on a per-TU define is also an ODR hazard: the
 linker keeps whichever copy it sees first. The proof is
 `ui-script-plugin-editor-{vst3,clap,au}` (built bundles opened through
 `PluginSlot`, asserting `mode=scripted`, `gpu=true`, and the script's own
-console line) plus `ui-script-plugin-editor-installed-sdk`.
+console line) plus `ui-script-plugin-editor-installed-sdk`. The fixture is a
+`UI_ENGINE vellum` plug-in, so those tests run on the Vellum route in the
+default build and in the in-tree mode alike; Pulp's own `UI_SCRIPT` plug-in
+was removed with the cutover. The Vellum scripted editor root
+(`integrations/pulp-vellum/src/scripted_editor_root.hpp`) logs
+`Vellum editor: opened '<script>' (mode=scripted, gpu=...)` when it attaches
+and Vellum's scripted session logs the script's console as
+`script-ui[<level>] <message>`, the form Pulp's scripted editor used, so do
+not forward the console again (each line would print twice). A generated
+editor logs neither, so a fallback to AutoUi fails those tests. The CLAP probe scans through the
+isolated scan worker and is handed `PULP_SCAN_WORKER`; without it the scanner
+finds no CLAP bundle at all. The fixture's tests carry the `pulp-vellum` label
+and require the `ui-script-vellum-route` build fixture, which builds the
+bundles, the probe and the worker.
 
 ### Pick the UI stack before writing the editor
 
@@ -482,6 +501,12 @@ What Pulp does for you (every hosted format, nothing to opt into):
   evaluates the deferred document now, serves its settle rounds
   (`ScriptedUiSession::settling()`, at most 8 rounds / 120 ms), and asks the
   host to present that frame (`PluginViewHost::present_first_frame()`).
+- Comparing editor stacks in a trace? Measure from `editor_attach_begin` to
+  `editor_first_present`, not `editor_first_frame`. The attach instant fires at
+  the top of `prepare_first_frame` (view-first opens too) and in the Vellum
+  editor's `attach`; the host emits `editor_first_present` once, on its first
+  presented frame. `editor_first_frame` and its settle slice time Pulp-UI's
+  synchronous content-first work, which the Vellum editor does not do.
 - The macOS GPU host paints into its CAMetalLayer with no window, presenting
   this one frame **with its Core Animation transaction** after the GPU has
   finished it (`SkiaSurface::wait_for_submitted_work()`), then one flush
