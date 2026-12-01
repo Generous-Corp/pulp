@@ -319,7 +319,10 @@ target_link_libraries(pulp-inspect-observability-runtime
 # The installed T1 host builds without a view layer: a host composed without
 # Motion links this archive and nothing that names a view, so a
 # library-validated host loads no UI runtime library. pulp-inspect carries the
-# same objects for hosts that compose Motion.
+# same objects for hosts that compose Motion. The observability objects are
+# therefore in three archives (this one, pulp-inspect-observability-runtime and
+# pulp-inspect); a host links exactly one of them, or the linker keeps whichever
+# copy it meets first.
 add_library(pulp-inspect-installed-host-objects OBJECT
     src/control_installed_host.cpp)
 target_include_directories(pulp-inspect-installed-host-objects PRIVATE

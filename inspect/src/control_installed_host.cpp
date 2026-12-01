@@ -403,6 +403,18 @@ struct ControlInstalledHost::State : std::enable_shared_from_this<State> {
                 std::lock_guard controller_lock(state->controller_mutex);
                 controller_live = state->controller_live;
                 ended_controller_principal = state->controller_principal;
+                // Another principal's live lease is refused and left intact.
+                // Only a lease that has expired or lost its token is torn down.
+                const bool held_by_other =
+                    controller_live && controller_live->is_live() &&
+                    !state->controller_principal.empty() &&
+                    state->controller_principal != plan.client_principal &&
+                    state->controller_lease.owns(state->controller_principal);
+                if (held_by_other)
+                    return ControlExecutionOutcome{
+                        .terminal_state = ControlReceiptState::Failed,
+                        .result = {.result_code = ControlResultCode::LeaseConflict,
+                                   .explanation = "controller lease is held by another authority"}};
                 if (!state->controller_lease.owns(plan.client_principal) ||
                     !controller_live || !controller_live->is_live()) {
                     if (controller_live)
