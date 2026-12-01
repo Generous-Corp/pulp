@@ -1392,7 +1392,13 @@ TEST_CASE("a contract-composition Standalone host serves a leased sequencer edit
         INFO(diagnostics.explanation);
         REQUIRE(diagnostics.succeeded());
         REQUIRE(diagnostics.response->state == ControlReceiptState::Completed);
-        return diagnostics.response->detail_json;
+        REQUIRE(diagnostics.response->artifacts.size() == 1);
+        const auto artifact = client.read_artifact(
+            diagnostics.response->artifacts[0].artifact_id, 0, 1024 * 1024, 5s);
+        REQUIRE(artifact.status == ControlArtifactStatus::Read);
+        REQUIRE(artifact.eof);
+        return std::string(reinterpret_cast<const char*>(artifact.bytes.data()),
+                           artifact.bytes.size());
     };
 
     constexpr std::string_view kEdit =
