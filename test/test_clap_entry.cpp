@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/ara.hpp>
 #include <pulp/format/clap_entry.hpp>
@@ -1546,6 +1547,37 @@ TEST_CASE("CLAP does not echo host automation that the plug-in mirrors back",
     CHECK(flushed.events.empty());
     CHECK(after.events.empty());
     CHECK(fx.host.flush_requests == flushes_before);
+}
+
+TEST_CASE("CLAP does not echo host automation mirrored through an editor port one-shot",
+          "[clap][params][automation][echo][one-shot]") {
+    EchoFixture fx;
+    auto& store = fx.plugin->store;
+    (void)fx.process_with(std::nullopt);
+    pulp::format::StateStoreParamPort port(store);
+    auto count_events = [](const CapturedOutputEvents& out) {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < out.events.size(); ++i) {
+            const auto type = out.at(i)->type;
+            if (type == CLAP_EVENT_PARAM_VALUE || type == CLAP_EVENT_PARAM_GESTURE_BEGIN ||
+                type == CLAP_EVENT_PARAM_GESTURE_END)
+                ++n;
+        }
+        return n;
+    };
+
+    // Control: with no host write, a one-shot reaches the host bracketed.
+    port.set(1, 2.0f);
+    CHECK(count_events(fx.process_with(std::nullopt)) == 3);
+
+    std::size_t echoed = 0;
+    for (int block = 0; block < 50; ++block) {
+        const double v = 10.0 * std::sin(block * 0.07) + 3.3;
+        echoed += count_events(fx.process_with(v));
+        port.set(1, std::round(store.get_value(1)));
+    }
+    echoed += count_events(fx.process_with(std::nullopt));
+    CHECK(echoed == 0);
 }
 
 TEST_CASE("CLAP still reports plug-in edits next to host automation",

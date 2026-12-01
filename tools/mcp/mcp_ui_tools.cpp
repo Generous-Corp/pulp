@@ -444,12 +444,62 @@ std::string handle_ui_simulate_click(const std::string& params_json) {
     return error_result(*last);
 }
 
+namespace {
+
+// Where Pulp's UI comes from Vellum, the built-in demo or the caller's bundle
+// renders on the Vellum app host (the demo is what a bundle-less UI call uses). A Pulp JS UI
+// script needs Pulp's view layer, so it is refused with what replaces it.
+std::string vellum_mode_fixture_screenshot(const std::string& params_json) {
+    choc::value::Value params;
+    try {
+        params = choc::json::parse(params_json);
+    } catch (...) {
+        return error_result({"invalid-arguments", "arguments must be valid JSON", {}});
+    }
+    if (!params.isObject())
+        return error_result({"invalid-arguments", "arguments must be an object", {}});
+    if (params.hasObjectMember("script"))
+        return capability_unavailable_result(
+            "pulp_screenshot script renders a Pulp JS UI script through Pulp's view layer, "
+            "which is unavailable in the selected project",
+            "pulp_screenshot with bundle (a Vellum authoring bundle on vellum-app-host), or "
+            "`vellum screenshot --bundle B --output shot.png`");
+    for (const char* key : {"theme", "width", "height"}) {
+        if (params.hasObjectMember(key))
+            return error_result({"invalid-arguments",
+                                 std::string("the Vellum app host takes no ") + key +
+                                     "; omit it, or pass bundle for your own content",
+                                 {}});
+    }
+    // A bundle names the caller's own content and goes to the host with it;
+    // without one the host renders the built-in demo.
+    auto forwarded = choc::value::createObject("");
+    if (params.hasObjectMember("bundle")) {
+        if (!params["bundle"].isString() || params["bundle"].getString().empty())
+            return error_result(
+                {"invalid-arguments", "bundle must be a non-empty path string", {}});
+        forwarded.addMember("bundle", params["bundle"]);
+    }
+    if (params.hasObjectMember("scale"))
+        forwarded.addMember("scale", params["scale"]);
+    return handle_ui_screenshot(choc::json::toString(forwarded, false));
+}
+
+} // namespace
+
 std::string handle_fixture_screenshot(const std::string& params_json) {
     const auto root = find_project_root();
-    if (root.empty())
-        return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}]}";
-
     const auto binary = resolve_build_dir(root) / "tools" / "screenshot" / "pulp-screenshot";
+    // Explicit scripts belong to the selected project, which may use Pulp's UI
+    // even when this client uses Vellum. Demo rendering stays on the Vellum host.
+    std::error_code probe_error;
+    if (ui_from_vellum() && (extract_string(params_json, "script").empty() || root.empty() ||
+                             !fs::is_regular_file(binary, probe_error)))
+        return vellum_mode_fixture_screenshot(params_json);
+    if (root.empty())
+        return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}],"
+               "\"isError\":true}";
+
     constexpr std::string_view kLabel = "pulp-screenshot";
     constexpr std::string_view kHint =
         "pulp-screenshot is not built when Pulp's UI comes from Vellum. Pass `bundle` to "

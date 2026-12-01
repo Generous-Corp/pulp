@@ -102,15 +102,24 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
 
     # In an SDK whose UI is Vellum the controller is built without its
     # create_view() editor (PULP_FORMAT_LEGACY_VIEW=0), so it needs no view.
-    # This module can be loaded on its own, without PulpUtils.cmake, so the
-    # provider is read only when that helper is defined; Pulp's own view is
-    # the answer otherwise.
+    # A plug-in whose editor comes from a UI package (or that has none) needs
+    # none either, as for VST3, CLAP and AU v2: the controller opens the
+    # package's editor through the editor-host contract and is built without
+    # the create_view() path (PULP_AUV3_VIEW_EDITOR=0). This module can be
+    # loaded on its own, without PulpUtils.cmake, so the provider is read only
+    # when that helper is defined; Pulp's own view is the answer otherwise.
     set(_pulp_auv3_ui_provider "")
     if(COMMAND _pulp_ui_provider)
         _pulp_ui_provider(_pulp_auv3_ui_provider)
     endif()
+    set(_pulp_auv3_view_free FALSE)
     if(_pulp_auv3_ui_provider STREQUAL "vellum")
+        set(_pulp_auv3_view_free TRUE)
         set(_pulp_auv3_format_link ${_PULP_FORMAT_CORE_TARGET})
+    elseif(PULP_${target}_NO_EDITOR AND _PULP_FORMAT_CORE_TARGET)
+        set(_pulp_auv3_view_free TRUE)
+        set(_pulp_auv3_format_link ${_PULP_FORMAT_CORE_TARGET})
+        target_compile_definitions(${fw_target} PRIVATE PULP_AUV3_VIEW_EDITOR=0)
     else()
         set(_pulp_auv3_format_link ${_PULP_FORMAT_TARGET} ${PULP_${target}_VIEW_TARGET})
     endif()
@@ -132,7 +141,9 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
     # framework is the binary that links Pulp::view and registers those classes,
     # so the suffix applies here. The helper is a no-op on iOS, so the
     # extension-isolated iOS AU v3 shape stays untouched.
-    _pulp_apply_view_mac_objc_suffix(${fw_target})
+    if(NOT _pulp_auv3_view_free)
+        _pulp_apply_view_mac_objc_suffix(${fw_target})
+    endif()
 
     _pulp_apply_macho_exports(${fw_target} "${fw_target}"
         "_OBJC_CLASS_$_PulpAUMacViewController"
@@ -171,6 +182,11 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
     # a missing definition silently skip staging entirely.
     pulp_stage_runtime_dependencies(${fw_target})
     _pulp_stage_ui_package_runtime(${target} ${fw_target})
+    # The framework holds the editor, so it embeds the UI_SCRIPT (and its
+    # theme and sibling assets) the editor reads; the appex stub carries none.
+    if(COMMAND _pulp_apply_ui_script_definition)
+        _pulp_apply_ui_script_definition(${fw_target} "${PULP_${target}_UI_SCRIPT}")
+    endif()
     pulp_assert_runtime_dependencies_staged(${fw_target})
 
     # Sign package dylibs before the framework is signed by the outer bundle
