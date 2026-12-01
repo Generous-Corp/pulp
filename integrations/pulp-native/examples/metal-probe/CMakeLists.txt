@@ -64,7 +64,11 @@ if(CMAKE_NM AND TARGET PulpNativeMetalProbe_CLAP)
         set_tests_properties(native-metal-probe-au-symbol-census PROPERTIES
             LABELS "native-surface;editor-host;cmake" TIMEOUT 120)
     endif()
-    if(TARGET pulp-view-core)
+    set(_pulp_retired FALSE)
+    if(COMMAND pulp_test_retired_in_vellum_mode)
+        pulp_test_retired_in_vellum_mode(native-metal-probe-symbol-census-control _pulp_retired)
+    endif()
+    if(TARGET pulp-view-core AND NOT _pulp_retired)
         add_test(NAME native-metal-probe-symbol-census-control
             COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
                 -DBINARY=$<TARGET_FILE:pulp-view-core> -DEXPECT=present -DREQUIRED=
@@ -199,12 +203,19 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 PULP_AU_CONTRACT_HOST_VIEW_CLASS=PulpAUContractHostView_NativeSurface
             LABEL auv2)
         if(NOT PULP_IOS AND TARGET pulp::view)
+            # The AU v3 adapter uses AVFoundation. Pulp's own view links it and
+            # so supplies it here; the Vellum-backed pulp::view of the in-tree
+            # mode does not, so the test names it itself there.
+            set(_pulp_au_v3_av_foundation "")
+            if(PULP_UI_FROM_VELLUM_IN_TREE)
+                set(_pulp_au_v3_av_foundation "-framework AVFoundation")
+            endif()
             _pulp_native_format_host_test(pulp-test-native-surface-au-v3
                 SOURCES ${PROJECT_SOURCE_DIR}/test/test_native_surface_au_v3.mm
                         ${_fmt_src}/au_adapter.mm
                         ${_fmt_src}/au_view_controller_mac.mm
                         ${_fmt_src}/au_v3_contract_view.mm
-                LIBRARIES pulp::format pulp::view ausdk
+                LIBRARIES pulp::format pulp::view ausdk ${_pulp_au_v3_av_foundation}
                 LABEL auv3)
         endif()
     endif()

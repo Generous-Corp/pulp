@@ -2,8 +2,11 @@
 # That target is defined by core/view, which PULP_UI_FROM_VELLUM_IN_TREE leaves
 # out; the node editor in that mode is pulp::vellum-graph
 # (integrations/pulp-vellum-graph), whose suite and link-edge checks register
-# from its own tests directory. So these suites exist only where the target does.
-if(TARGET pulp::view-graph-editor)
+# from its own tests directory. So these suites exist only where the target does,
+# and the in-tree mode reports them as retired.
+pulp_tests_retired_in_vellum_mode(_pulp_retired pulp-test-group-graph-editor
+    pulp-test-graph-editor-view pulp-test-graph-editor-open)
+if(TARGET pulp::view-graph-editor AND NOT _pulp_retired)
     # GraphEditorView is deliberately absent from the view umbrellas, so its suites
     # share an executable that links pulp::view-graph-editor explicitly. Keep that link
     # direct so dropping the umbrella's audio-UI edge cannot be masked by another

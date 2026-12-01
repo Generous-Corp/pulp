@@ -8,15 +8,19 @@
 #       so copying it cannot carry a shared prefix (/opt/homebrew, /usr/local)
 #       into the SDK; otherwise to the first entry that is not Vellum's.
 #
-#   pulp_vellum_sdk_provenance(<source-root> <installed-root> <version> <lock-file> <out-json>)
-#       Sets <out-json> to a pulp.vellum-sdk-provenance.v1 record. The SDK is
-#       recorded as a release only when <source-root> was staged by
+#   pulp_vellum_sdk_provenance(<source-sdk> <installed-root> <version> <lock-file> <out-json>)
+#       Sets <out-json> to a pulp.vellum-sdk-provenance.v1 record. <source-sdk>
+#       is the Vellum SDK the tree was built against and <installed-root> is
+#       share/pulp/vellum-sdk/<version> in the install. The Vellum is recorded
+#       as a release only when <source-sdk> sits in a staging written by
 #       bundle_vellum_sdk.py (a 64-hex pulp-sdk-digest.txt and a
-#       pulp-sdk-manifest.txt beside it, under a directory named <version>)
-#       and every file and symlink of <installed-root> matches that manifest,
-#       with nothing added. It is the pinned release when that digest is
-#       <lock-file>'s vellum.sdk_digest and its tag is v<version>. Anything
-#       else is recorded as local, unverified, with the reason.
+#       pulp.vellum-sdk-manifest.v2 pulp-sdk-manifest.txt beside it, under a
+#       directory named <version>) and every file and symlink of
+#       <installed-root> matches that manifest, which covers the whole release
+#       archive (sdk/ and the CLI and tooling beside it), with nothing added
+#       but the provenance record itself. It is the pinned release when that
+#       digest is <lock-file>'s vellum.sdk_digest and its tag is v<version>.
+#       Anything else is recorded as local, unverified, with the reason.
 include_guard(GLOBAL)
 
 function(pulp_vellum_sdk_dedicated_root root out)
@@ -97,6 +101,7 @@ function(_pulp_vellum_sdk_manifest_mismatch manifest installed out)
         endif()
     endforeach()
     file(GLOB_RECURSE _present RELATIVE "${installed}" LIST_DIRECTORIES false "${installed}/*")
+    list(REMOVE_ITEM _present "pulp-vellum-provenance.json")
     foreach(_rel IN LISTS _present)
         if(NOT _rel IN_LIST _expected)
             set(${out} "${_rel} is not part of the staged release" PARENT_SCOPE)
@@ -138,7 +143,9 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
                 set(_reason "no pulp-sdk-manifest.txt beside it, so the copy cannot be checked")
             else()
                 file(STRINGS "${_manifest}" _head LIMIT_COUNT 1)
-                if(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v1\t${_digest}")
+                if(_head MATCHES "^pulp\\.vellum-sdk-manifest\\.v1\t")
+                    set(_reason "its manifest predates the whole-archive manifest; stage it again")
+                elseif(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v2\t${_digest}")
                     set(_reason "its manifest does not describe archive ${_digest}")
                 else()
                     _pulp_vellum_sdk_manifest_mismatch("${_manifest}" "${installed}" _reason)
@@ -158,10 +165,10 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
         endif()
         string(JSON _json SET "${_json}" source "\"${_kind}\"")
         string(JSON _json SET "${_json}" tag "\"v${version}\"")
-        # The digest of the whole release archive; the SDK carries its sdk/
-        # tree, every file of which matched the manifest staged from it.
+        # The digest of the release archive; the SDK carries all of it, every
+        # file of which matched the manifest staged from it.
         string(JSON _json SET "${_json}" archive_sha256 "\"${_digest}\"")
-        string(JSON _json SET "${_json}" bundled "\"sdk/\"")
+        string(JSON _json SET "${_json}" bundled "\".\"")
         string(JSON _json SET "${_json}" verified "true")
     else()
         string(REPLACE "\"" "'" _reason "${_reason}")

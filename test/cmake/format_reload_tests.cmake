@@ -213,19 +213,22 @@ pulp_add_test_suite(pulp-test-hot-reload-synth GROUP pulp-test-group-fmt-format
 pulp_add_test_suite(pulp-test-hot-reload-morph GROUP pulp-test-group-fmt-format-view
     LIBRARIES pulp::format pulp::view
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/examples/hot-reload-morph)
-pulp_add_test_suite(pulp-test-reloadable-shell LIBRARIES pulp::format)
-add_dependencies(pulp-test-reloadable-shell
-    pulp-reload-logic-unity pulp-reload-logic-compat pulp-reload-logic-incompat)
-target_compile_definitions(pulp-test-reloadable-shell PRIVATE
-    RELOAD_LOGIC_UNITY="$<TARGET_FILE:pulp-reload-logic-unity>"
-    RELOAD_LOGIC_COMPATIBLE="$<TARGET_FILE:pulp-reload-logic-compat>"
-    RELOAD_LOGIC_INCOMPATIBLE="$<TARGET_FILE:pulp-reload-logic-incompat>"
-    RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
-if(NOT WIN32)
-    target_link_libraries(pulp-test-reloadable-shell PRIVATE ${CMAKE_DL_LIBS})
-endif()
 find_package(Threads REQUIRED)
-target_link_libraries(pulp-test-reloadable-shell PRIVATE Threads::Threads)
+pulp_test_retired_in_vellum_mode(pulp-test-reloadable-shell _pulp_retired)
+if(NOT _pulp_retired)
+    pulp_add_test_suite(pulp-test-reloadable-shell LIBRARIES pulp::format)
+    add_dependencies(pulp-test-reloadable-shell
+        pulp-reload-logic-unity pulp-reload-logic-compat pulp-reload-logic-incompat)
+    target_compile_definitions(pulp-test-reloadable-shell PRIVATE
+        RELOAD_LOGIC_UNITY="$<TARGET_FILE:pulp-reload-logic-unity>"
+        RELOAD_LOGIC_COMPATIBLE="$<TARGET_FILE:pulp-reload-logic-compat>"
+        RELOAD_LOGIC_INCOMPATIBLE="$<TARGET_FILE:pulp-reload-logic-incompat>"
+        RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    if(NOT WIN32)
+        target_link_libraries(pulp-test-reloadable-shell PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    target_link_libraries(pulp-test-reloadable-shell PRIVATE Threads::Threads)
+endif()
 
 # Shipping builds must exclude the development reload watcher symbol.
 if(UNIX)

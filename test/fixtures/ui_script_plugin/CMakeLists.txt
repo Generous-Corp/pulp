@@ -22,27 +22,36 @@ if(NOT _ui_script_formats)
 endif()
 list(APPEND _ui_script_formats Standalone)
 
-pulp_add_plugin(PulpUiScriptFixture
-    FORMATS           ${_ui_script_formats}
-    PLUGIN_NAME       "Pulp UI Script Fixture"
-    BUNDLE_ID         "dev.pulp.test.ui-script-fixture"
-    MANUFACTURER      "Pulp"
-    VERSION           "1.0.0"
-    CATEGORY          Effect
-    PLUGIN_CODE       "PUiS"
-    MANUFACTURER_CODE "PlUs"
-    SOURCES           ui_script_gain.hpp
-    PROCESSOR_FACTORY pulp::test_fixtures::create_ui_script_gain
-    UI_SCRIPT         ui/main.js
-)
+# The plug-in on Pulp's own scripted editor, and the tests that open it. The
+# in-tree Vellum UI mode refuses Pulp's editor, so it retires them by name; the
+# UI_ENGINE vellum plug-in below is its route there and runs in both builds.
+pulp_tests_retired_in_vellum_mode(_pulp_legacy_route_retired
+    PulpUiScriptFixture ui-script-plugin-editor-vst3 ui-script-plugin-editor-clap
+    ui-script-plugin-editor-au ui-script-plugin-standalone-registers-script
+    ui-script-plugin-editor-installed-sdk)
+if(NOT _pulp_legacy_route_retired)
+    pulp_add_plugin(PulpUiScriptFixture
+        FORMATS           ${_ui_script_formats}
+        PLUGIN_NAME       "Pulp UI Script Fixture"
+        BUNDLE_ID         "dev.pulp.test.ui-script-fixture"
+        MANUFACTURER      "Pulp"
+        VERSION           "1.0.0"
+        CATEGORY          Effect
+        PLUGIN_CODE       "PUiS"
+        MANUFACTURER_CODE "PlUs"
+        SOURCES           ui_script_gain.hpp
+        PROCESSOR_FACTORY pulp::test_fixtures::create_ui_script_gain
+        UI_SCRIPT         ui/main.js
+    )
 
-# A dev build (PULP_DEV_BUILD, on whenever tests are) compiles the on-disk
-# ui/main.js path into the Standalone image's generated source, which is a
-# runtime read of the checkout; declare it so selectors account for it.
-if(TARGET PulpUiScriptFixture_Standalone AND PULP_DEV_BUILD)
-    pulp_test_data(PulpUiScriptFixture_Standalone
-        PATHS test/fixtures/ui_script_plugin/ui/main.js
-        NO_DEFINE)
+    # A dev build (PULP_DEV_BUILD, on whenever tests are) compiles the on-disk
+    # ui/main.js path into the Standalone image's generated source, which is a
+    # runtime read of the checkout; declare it so selectors account for it.
+    if(TARGET PulpUiScriptFixture_Standalone AND PULP_DEV_BUILD)
+        pulp_test_data(PulpUiScriptFixture_Standalone
+            PATHS test/fixtures/ui_script_plugin/ui/main.js
+            NO_DEFINE)
+    endif()
 endif()
 
 # The same plug-in declared with UI_ENGINE vellum: the script and its embedded
@@ -165,7 +174,7 @@ if(TARGET PulpUiScriptFixture_Standalone AND PULP_DEV_BUILD)
 endif()
 
 # The same plug-in built outside the tree against the installed SDK.
-if(PULP_HAS_CLAP)
+if(PULP_HAS_CLAP AND NOT _pulp_legacy_route_retired)
     # An instrumented producer (sanitizer or coverage) installs static
     # libraries that reference its runtime, so the consumer must compile and
     # link with the same instrumentation, as the other installed-SDK consumer
