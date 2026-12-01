@@ -128,11 +128,44 @@ def counts(manifest: dict[str, dict]) -> dict[str, int]:
     return out
 
 
+# Pulp's audio views (core/view/audio) ship on Vellum as pulp::vellum_audio
+# (integrations/pulp-vellum-audio, Pulp::vellum-audio in the SDK). A header with
+# a pulp-vellum-audio counterpart is respelt to it, and the suite also sees
+# that namespace.
+VELLUM_AUDIO_HEADERS = {
+    "audio_inspector_panel.hpp": "audio_inspector_panel.hpp",
+    "audio_widgets.hpp": "audio_widgets.hpp",
+    "eq_curve_view.hpp": "eq_curve_view.hpp",
+    "midi_keyboard.hpp": "audio_widgets.hpp",
+    "musical_typing.hpp": "musical_typing.hpp",
+    "musical_typing_keyboard.hpp": "musical_typing_keyboard.hpp",
+    "step_grid_view.hpp": "step_grid_view.hpp",
+    "visualizers.hpp": "audio_widgets.hpp",
+    "waveform_gpu_primitives.hpp": "waveform_gpu_primitives.hpp",
+    "waveform_gpu_render_controller.hpp": "waveform_gpu_render_controller.hpp",
+    "waveform_headless_render_backend.hpp": "waveform_headless_render_backend.hpp",
+    "waveform_overview_view.hpp": "waveform_view.hpp",
+    "waveform_recorder_view.hpp": "waveform_recorder_view.hpp",
+}
+AUDIO_INCLUDE = re.compile(r"([<\"])pulp/view/(" + "|".join(re.escape(h) for h in VELLUM_AUDIO_HEADERS) + r")([>\"])")
+
+
+def uses_vellum_audio(text: str) -> bool:
+    return bool(AUDIO_INCLUDE.search(text))
+
+
 def respell(text: str) -> str:
+    audio = uses_vellum_audio(text)
+    text = AUDIO_INCLUDE.sub(lambda m: f"{m.group(1)}pulp/vellum_audio/{VELLUM_AUDIO_HEADERS[m.group(2)]}{m.group(3)}", text)
     text = RESPELL_INCLUDE.sub(lambda m: f"{m.group(1)}vellum/{m.group(2)}/", text)
     text = RESPELL_NAMESPACE_DECL.sub(lambda m: f"namespace vellum::{m.group(1)}", text)
     text = RESPELL_NAMESPACE.sub(lambda m: f"vellum::{m.group(1)}", text)
-    return USING_PULP.sub(lambda m: f"{m.group(1)}using namespace pulp;\n{m.group(1)}using namespace vellum;", text)
+    text = USING_PULP.sub(lambda m: f"{m.group(1)}using namespace pulp;\n{m.group(1)}using namespace vellum;", text)
+    if audio:
+        text = re.sub(r"^(\s*)using namespace vellum::view;\s*$",
+                      lambda m: f"{m.group(1)}using namespace vellum::view;\n{m.group(1)}using namespace pulp::vellum_audio;",
+                      text, flags=re.M)
+    return text
 
 
 def blockers(texts: list[str]) -> list[str]:
@@ -309,7 +342,7 @@ foreach(_i RANGE ${{_last}})
             target_link_libraries(${{_name}} PRIVATE "${{_sdk}}")
         endif()
     endforeach()
-    foreach(_ui Pulp::view Pulp::canvas Pulp::render)
+    foreach(_ui Pulp::view Pulp::canvas Pulp::render Pulp::vellum-audio)
         if(TARGET ${{_ui}})
             target_link_libraries(${{_name}} PRIVATE ${{_ui}})
         endif()
