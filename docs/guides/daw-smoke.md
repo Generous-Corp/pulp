@@ -140,14 +140,21 @@ Output is JSON with schema `pulp.reaper-perf-capture.v1`:
 | `builds.<label>.runs[]` | one per launch: `scenarios.cold/warm` (wall timings, OS CPU, RSS after load and after editor open), `process.idle`, and for the traced bundle `trace.scenarios.{session,cold,warm}.slices`, `trace.frames`, `trace.expectations` |
 | `builds.<label>.observer_effect` | the same metric, shipping vs traced bundle |
 | `builds.<label>.net_of_empty_reaper` | idle CPU and RSS minus a REAPER with no plug-in |
-| `comparison.metrics.<name>` | medians, delta, `noise_floor`, `aa_pairs`, `decides`, `flagged`, direction |
-| `quality` | frame and repaint counts, event-driven count determinism, `ok` |
-| `verdict` | `within_noise`, `changed`, `regression`, `quality_changed`, `fail`, `inconclusive` |
+| `comparison.metrics.<name>` | medians, delta, baseline and candidate sigma, `standard_error`, `k`, `noise_floor`, `decides`, `flagged`, `spread_growth`, direction, or `presence_changed` / `one_sided` / `insufficient_runs` / `absent_both` |
+| `quality` | frame and repaint counts, event-driven count determinism, `ok` (true, false, or null when not checkable), `visual_parity` and `audio_parity: not_checked` |
+| `verdict` | `within_noise`, `changed`, `regression`, `quality_changed`, `fail`, `inconclusive`, `aa_noisy` |
 
-Rules it enforces: wall timings are labelled noisy and never decide; a metric
-with fewer than three A/A pairs is not compared; an expected slice that is
-missing fails the run; editor metrics are INCONCLUSIVE, never zero, when the
-display is locked. Every launch is muted with the transport stopped, capped at
+The noise floor is read from the baseline only, in the same statistic as the
+delta: k(n, alpha) times the standard error of a median difference, with sigma
+from the baseline's median absolute deviation. Seeded simulation puts the
+per-metric false-flag rate at alpha (0.05 by default) and the chance of
+catching a +2 sigma shift at about 80% with 10 runs; with 3 runs k is 16, so a
+3-run capture proves counts, not timings. Rules it enforces: anything
+requested but not measured, or measured on one side only, is never exit 0 (a
+slice that vanishes is a FAIL; a one-sided or under-sampled metric, an editor
+on a locked display, or a leftover REAPER is INCONCLUSIVE); wall timings never
+decide; an expected slice that is missing fails the run; a usage error exits 1,
+not 2 (SKIP). Every launch is muted with the transport stopped, capped at
 60 s plus the idle window (at most 90 s), and torn down in a `finally`.
 `--bench-sections-dir` also writes `pulp-bench-sections/1` files that
 `tools/scripts/bench_diff.py` renders as a before/after table. The full rules

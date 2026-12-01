@@ -24,7 +24,7 @@ is reported as the observer effect.
     reaper_perf_capture.py --build trace=build-trace/CLAP/PulpGain.clap,ship=build/CLAP/PulpGain.clap \\
         --runs 10 --out aa.json
 
-    # Compare: flag only deltas above the A/A floor.
+    # Compare: flag only deltas above the baseline's noise floor.
     reaper_perf_capture.py --baseline trace=OLD_ON.clap,ship=OLD_OFF.clap \\
         --candidate trace=NEW_ON.clap,ship=NEW_OFF.clap --editor --runs 10 --out cmp.json
 
@@ -33,8 +33,9 @@ is reported as the observer effect.
 
 A bare bundle path (no `trace=`/`ship=`) is classified by its Perfetto symbol
 count. Exit codes: 0 within noise (or improvement), 1 FAIL / regression /
-quality change, 2 SKIP (no REAPER, not macOS, another REAPER running),
-3 INCONCLUSIVE.
+quality change / usage error, 2 SKIP (no REAPER, not macOS, another REAPER
+running), 3 INCONCLUSIVE. Anything requested but not measured, or measured on
+one side only, is never 0. The comparison rule is in perf_metrics.compare.
 
 Limits that are part of the contract, not bugs:
   * It measures only what the named slices cover; an uninstrumented cost is
@@ -56,6 +57,7 @@ import argparse
 import ctypes
 import datetime as _dt
 import json
+import math
 import os
 import platform
 import plistlib
@@ -185,9 +187,12 @@ def _segment(samples, phase: str) -> list[dict[str, Any]]:
     return [s for s in samples if s["phase"] == phase]
 
 
-def _cpu_span(samples, first: str, last: str) -> float | None:
-    """CPU from the last sample before step `first` began to the last sample
-    of step `last`: the API call plus its settle, from the OS."""
+def _cpu_window(samples, first: str, last: str, *, narrow: bool) -> dict[str, Any]:
+    """CPU REAPER used from the last sample before step `first` began to the
+    first (`narrow`) or last sample of step `last`, and how long that window
+    was. Narrow is the API call itself plus at most one sample period, so
+    REAPER's own idling (about 160 ms of CPU per second) barely enters it; the
+    harness also reports it net of an empty REAPER's rate over the window."""
     before = None
     for s in samples:
         if s["phase"] in (first, last):
@@ -195,8 +200,10 @@ def _cpu_span(samples, first: str, last: str) -> float | None:
         before = s
     seg = _segment(samples, last)
     if before is None or not seg:
-        return None
-    return round(seg[-1]["cpu_ms"] - before["cpu_ms"], 3)
+        return {"cpu_ms": None, "span_s": None}
+    end = seg[0] if narrow else seg[-1]
+    return {"cpu_ms": round(end["cpu_ms"] - before["cpu_ms"], 3),
+            "span_s": round(end["t"] - before["t"], 3) if "t" in end and "t" in before else None}
 
 
 def scenario_metrics(samples, events, editor: bool) -> dict[str, Any]:
@@ -209,21 +216,75 @@ def scenario_metrics(samples, events, editor: bool) -> dict[str, Any]:
         if loaded is None:
             out[scen] = {"status": "missing", "reason": f"{scen} instance never loaded"}
             continue
+        load = _cpu_window(samples, f"{scen}_loading", f"{scen}_loaded", narrow=True)
         block: dict[str, Any] = {
             "status": "ok",
             "instantiate_wall_ms": float(loaded["wall_ms"]),
-            "load_cpu_ms": _cpu_span(samples, f"{scen}_loading", f"{scen}_loaded"),
+            "load_cpu_ms": load["cpu_ms"], "load_span_s": load["span_s"],
             "after_load": _mem(_segment(samples, f"{scen}_loaded")),
         }
         shown = fields.get(f"{scen}_editor_shown")
         if editor and shown is not None:
+            ed = _cpu_window(samples, f"{scen}_editor_opening", f"{scen}_editor_shown",
+                             narrow=False)
             block["editor_open_wall_ms"] = float(shown["wall_ms"])
             block["editor_reported_open"] = shown.get("open") == "1"
-            block["editor_cpu_ms"] = _cpu_span(samples, f"{scen}_editor_opening",
-                                               f"{scen}_editor_shown")
+            block["editor_cpu_ms"], block["editor_span_s"] = ed["cpu_ms"], ed["span_s"]
             block["after_editor"] = _mem(_segment(samples, f"{scen}_editor_shown"))
         out[scen] = block
     return out
+
+
+def editor_state(requested: bool, locked: bool, opened: bool) -> tuple[bool, str]:
+    """(measured, reason). A requested editor that could not be measured is
+    INCONCLUSIVE, never zero and never a pass."""
+    if not requested:
+        return False, "editor not requested"
+    if locked:
+        return False, "display locked: the editor cannot draw, so its metrics are INCONCLUSIVE"
+    if not opened:
+        return False, "REAPER reports the editor did not open"
+    return True, ""
+
+
+def classify_run(run: dict[str, Any], *, editor_requested: bool) -> dict[str, Any]:
+    """Set a launch's status from what it measured: `fail` beats
+    `inconclusive` beats `ok`. Anything requested but not measured is
+    inconclusive; an expected slice that is absent is a fail."""
+    fail: list[str] = []
+    inconclusive: list[str] = []
+    editor = run.get("editor") or {}
+    if editor_requested and editor.get("status") != "ok":
+        inconclusive.append(f"editor requested but not measured: {editor.get('reason', '')}")
+    idle = (run.get("process") or {}).get("idle") or {}
+    if idle and idle.get("status") not in ("ok", None) and idle.get("window_s"):
+        inconclusive.append(f"idle window {idle.get('status')}: {idle.get('reason', '')}")
+    trace = run.get("trace")
+    if run.get("kind") == "trace":
+        if not trace or trace.get("status") != "ok":
+            inconclusive.append(f"trace {(trace or {}).get('status', 'missing')}: "
+                                f"{(trace or {}).get('reason', '')}")
+        elif trace["integrity"]["truncated"]:
+            inconclusive.append("trace ring wrapped; slice totals undercount")
+        else:
+            exp = trace["expectations"]
+            if exp["status"] == "fail":
+                fail.append("expected slices absent (an instrumentation gap, not a speedup): "
+                            + ", ".join(exp["missing"]))
+            elif exp["status"] == "inconclusive":
+                inconclusive.append("expected slices could not be checked: "
+                                    + ", ".join(exp["unverifiable"]))
+    missing = [s for s, b in (run.get("scenarios") or {}).items() if b.get("status") != "ok"]
+    if missing:
+        inconclusive.append("scenario steps missing: " + ", ".join(missing))
+    run["reasons"] = list(dict.fromkeys(run.get("reasons", []) + fail + inconclusive))
+    if fail or run.get("status") == "fail":
+        run["status"] = "fail"
+    elif inconclusive or run.get("status") == "inconclusive":
+        run["status"] = "inconclusive"
+    else:
+        run["status"] = "ok"
+    return run
 
 
 # ── bundles ──────────────────────────────────────────────────────────────────
@@ -233,28 +294,62 @@ def bundle_format(path: Path) -> str | None:
 
 
 def bundle_executable(bundle: Path) -> Path | None:
+    """The binary Info.plist's CFBundleExecutable names, else the only file in
+    Contents/MacOS (None when that is ambiguous)."""
     macos = bundle / "Contents" / "MacOS"
+    plist = bundle / "Contents" / "Info.plist"
+    if plist.is_file():
+        try:
+            name = plistlib.loads(plist.read_bytes()).get("CFBundleExecutable")
+        except Exception:  # noqa: BLE001 - an unreadable plist falls back to the directory
+            name = None
+        if name and (macos / name).is_file():
+            return macos / name
     found = sorted(p for p in macos.iterdir() if p.is_file()) if macos.is_dir() else []
-    return found[0] if found else None
+    return found[0] if len(found) == 1 else None
 
 
 MACHO_MAGIC = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
                b"\xfe\xed\xfa\xcf", b"\xbe\xba\xfe\xca"}
 
 
+def _is_macho(path: Path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) in MACHO_MAGIC
+    except OSError:
+        return False
+
+
+def _perfetto_count(binary: Path) -> int:
+    """Perfetto symbols from `nm`; for a stripped binary, fall back to the
+    `perfetto::` strings Perfetto's code always carries."""
+    r = subprocess.run(["nm", "-U", str(binary)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", check=False)
+    count = sum(1 for line in r.stdout.splitlines() if "perfetto" in line) if r.returncode == 0 else 0
+    if count:
+        return count
+    return binary.read_bytes().count(b"perfetto::")
+
+
 def tracing_symbols(bundle: Path) -> int | None:
-    """Perfetto symbol count of the bundle binary (thousands in a
-    PULP_TRACING=ON build, 0 in a shipping one), or None when unknowable."""
+    """Perfetto symbol count across the bundle's main binary and every Mach-O
+    under Contents/Frameworks (thousands in a PULP_TRACING=ON build, 0 in a
+    shipping one), or None when no Mach-O binary can be found."""
+    binaries = []
     exe = bundle_executable(bundle)
-    if exe is None:
+    if exe is not None and _is_macho(exe):
+        binaries.append(exe)
+    frameworks = bundle / "Contents" / "Frameworks"
+    if frameworks.is_dir():
+        for root, _dirs, names in os.walk(frameworks, followlinks=False):
+            for name in names:
+                p = Path(root) / name
+                if not p.is_symlink() and _is_macho(p):
+                    binaries.append(p)
+    if not binaries:
         return None
-    with open(exe, "rb") as f:
-        if f.read(4) not in MACHO_MAGIC:
-            return None
-    r = subprocess.run(["nm", "-U", str(exe)], capture_output=True, text=True, encoding="utf-8", check=False)
-    if r.returncode != 0:
-        return None
-    return sum(1 for line in r.stdout.splitlines() if "perfetto" in line)
+    return sum(_perfetto_count(b) for b in binaries)
 
 
 def bundle_facts(bundle: Path) -> dict[str, Any]:
@@ -443,10 +538,12 @@ def _wait_status(session, status: Path, deadline: float) -> int | None:
     return EXIT_INCONCLUSIVE
 
 
-def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: int,
-               bundle: Path | None, facts: dict[str, Any] | None,
-               expectations: dict[str, list[str]] | None) -> dict[str, Any]:
-    """One REAPER launch of one bundle (or none, for `empty`), bounded by the cap."""
+def _drive_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: int,
+                  bundle: Path | None, facts: dict[str, Any] | None,
+                  keep_dir: Path) -> dict[str, Any]:
+    """One REAPER launch of one bundle (or none, for `empty`), bounded by the
+    cap and torn down in `finally`. A traced launch's capture is copied into
+    `keep_dir` before teardown."""
     import reaper_smoke as rs  # noqa: E402 - pulls in REAPER plumbing only when launching
 
     fmt = facts["format"] if facts else "vst3"
@@ -506,19 +603,13 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
             events = dict(parse_journal(journal.read_text(encoding="utf-8", errors="replace")))
             opened = all(events.get(f"{s}_editor_shown", {}).get("open") == "1"
                          for s in pm.SCENARIOS)
-            if console_locked():
-                editor_reason = "display locked: the editor cannot draw, so its metrics are INCONCLUSIVE"
-            elif not opened:
-                editor_reason = "REAPER reports the editor did not open"
-            else:
-                editor_measured, editor_reason = True, ""
+            editor_measured, editor_reason = editor_state(True, console_locked(), opened)
         # Idle window: editor up (when requested), no playback.
         time.sleep(cfg.settle)
         sampler.phase_override = "idle"
         start = probe.read(session.proc.pid)
         idle_end = time.time() + cfg.idle
-        if idle_end > deadline:
-            run["reasons"].append("idle window would pass the launch cap")
+        cut_short = idle_end > deadline
         time.sleep(max(0.0, min(idle_end, deadline) - time.time()))
         end = probe.read(session.proc.pid)
         overlap = trace_path.exists()
@@ -533,6 +624,9 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
                                              if s["phase"] == "idle"]).get("rss_steady_mib"))
             if overlap:
                 idle["reason"] = "the trace flushed inside the idle window"
+            if cut_short:
+                idle.update(status="inconclusive",
+                            reason="the launch cap cut the idle window short")
         else:
             idle.update(status="unavailable", reason="no idle window or no OS reading")
         if cfg.editor and kind != "empty" and not editor_measured:
@@ -564,33 +658,9 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
                          "reason": editor_reason}
         run["wall_ms_noisy"] = {f"{s}.instantiate": run["scenarios"].get(s, {}).get(
             "instantiate_wall_ms") for s in pm.SCENARIOS} if kind != "empty" else {}
-        if kind == "trace":
-            run["trace"] = analyze_trace(
-                trace_path, cfg.groups, expectations,
-                processor=cfg.processor or [], editor_measured=editor_measured,
-                editor_reason=editor_reason, frame_span=cfg.args.frame_span,
-                processor_path=cfg.args.processor or "")
-            if cfg.args.keep_traces:
-                dst = Path(cfg.args.keep_traces) / f"{label}-r{rnd}.pftrace"
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                if trace_path.exists():
-                    shutil.copy2(trace_path, dst)
-                    run["trace"]["kept_as"] = str(dst)
-            if run["trace"]["status"] != "ok":
-                run.update(status="inconclusive")
-                run["reasons"].append(f"trace {run['trace']['status']}: "
-                                      f"{run['trace'].get('reason', '')}")
-            elif run["trace"]["integrity"]["truncated"]:
-                run.update(status="inconclusive")
-                run["reasons"].append("trace ring wrapped; slice totals undercount")
-            elif run["trace"]["expectations"]["status"] == "fail":
-                run.update(status="fail")
-                run["reasons"].append("expected slices absent (an instrumentation gap, not a "
-                                      "speedup): " + ", ".join(run["trace"]["expectations"]["missing"]))
-        missing = [s for s, b in run.get("scenarios", {}).items() if b.get("status") != "ok"]
-        if missing:
-            run.update(status="inconclusive" if run["status"] == "ok" else run["status"])
-            run["reasons"].append("scenario steps missing: " + ", ".join(missing))
+        if kind == "trace" and trace_path.exists():
+            # Copy out before teardown; it is analyzed after REAPER is gone.
+            shutil.copy2(trace_path, keep_dir / "capture.pftrace")
         return run
     finally:
         sampler.stop()
@@ -598,10 +668,37 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
         run["host_load"]["after"] = host_load()
 
 
+def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: int,
+               bundle: Path | None, facts: dict[str, Any] | None,
+               expectations: dict[str, list[str]] | None) -> dict[str, Any]:
+    """One REAPER launch, torn down, then its trace analyzed and its status set."""
+    keep_dir = Path(tempfile.mkdtemp(prefix="pulp-perf-capture-trace-"))
+    try:
+        run = _drive_launch(reaper, cfg, kind=kind, label=label, rnd=rnd, bundle=bundle,
+                            facts=facts, keep_dir=keep_dir)
+        if kind == "trace" and "editor" in run:
+            copied = keep_dir / "capture.pftrace"
+            editor = run["editor"]
+            run["trace"] = analyze_trace(
+                copied, cfg.groups, expectations, processor=cfg.processor or [],
+                editor_measured=editor["status"] == "ok", editor_reason=editor["reason"],
+                frame_span=cfg.args.frame_span, processor_path=cfg.args.processor or "")
+            if cfg.args.keep_traces and copied.exists():
+                dst = Path(cfg.args.keep_traces) / f"{label}-r{rnd}.pftrace"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(copied, dst)
+                run["trace"]["kept_as"] = str(dst)
+        if "editor" in run:
+            classify_run(run, editor_requested=cfg.editor and kind != "empty")
+        return run
+    finally:
+        shutil.rmtree(keep_dir, ignore_errors=True)
+
+
 # ── orchestration ────────────────────────────────────────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = _Parser(
         prog="reaper_perf_capture.py",
         description="Measure Pulp plug-in startup and editor cost in REAPER, with an A/A "
                     "noise floor. See the module docstring for the full contract.")
@@ -619,8 +716,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="FX name as REAPER lists it (default: from pulp-build-info.json).")
     run = ap.add_argument_group("how")
     run.add_argument("--runs", type=int, default=10,
-                     help="Rounds per build (default 10; at least 3 gives the 3 A/A pairs a "
-                          "floor needs).")
+                     help="Rounds per build (default 10; fewer than 3 cannot compare, and "
+                          "at 3 only count changes can flag).")
     run.add_argument("--editor", action="store_true",
                      help="Open the editor in both scenarios (INCONCLUSIVE if the display is locked).")
     run.add_argument("--idle-seconds", type=int, default=MAX_IDLE_SECONDS,
@@ -649,7 +746,13 @@ def build_parser() -> argparse.ArgumentParser:
     met.add_argument("--frame-span", default="plugin_editor_frame",
                      help="Frame span for trace_frame_cost.py (default plugin_editor_frame).")
     met.add_argument("--floor-multiplier", type=float, default=1.0)
-    met.add_argument("--min-pairs", type=int, default=pm.MIN_PAIRS)
+    met.add_argument("--min-runs", type=int, default=pm.MIN_RUNS,
+                     help="Runs each side needs before a metric is compared (default 3).")
+    met.add_argument("--alpha", type=float, default=0.05, choices=sorted(pm.K_TABLE),
+                     help="Per-metric false-flag rate the floor is calibrated for (default 0.05).")
+    met.add_argument("--decide", action="append", default=[], metavar="GLOB",
+                     help="Only metrics matching these globs decide the verdict (others are "
+                          "reported). Repeatable; default every non-wall metric.")
     met.add_argument("--processor", default="", help="trace_processor_shell path.")
     met.add_argument("--allow-unverified-sdk-ref", action="store_true",
                      help="Accept an ON/OFF pair whose bundles carry no SDK ref at all "
@@ -694,9 +797,70 @@ def plan(mode: str, labels: list[str], kinds: dict[str, list[str]], runs: int,
     return order
 
 
+def aa_flag_limit(trials: int, alpha: float) -> int:
+    """The 99th percentile of Binomial(trials, alpha): more false flags than
+    this in an A/A means the instrument is noisier than its floor claims."""
+    total, k = 0.0, 0
+    while k <= trials:
+        total += math.comb(trials, k) * alpha ** k * (1 - alpha) ** (trials - k)
+        if total >= 0.99:
+            return k
+        k += 1
+    return trials
+
+
+def decide_verdict(mode: str, runs: list[dict[str, Any]], comparison: dict[str, Any],
+                   quality: dict[str, Any], reaper_left: list[int]) -> str:
+    """One verdict. Order: fail, quality_changed, regression, inconclusive,
+    changed, within_noise. Anything requested but not measured, measured on
+    one side only, or measured too few times is inconclusive, never a pass.
+    In A/A mode flags are false positives by definition: more than the
+    binomial 99th percentile for alpha is `aa_noisy` (inconclusive)."""
+    if any(r["status"] == "fail" for r in runs) or comparison["verdict"] == "fail":
+        return "fail"
+    if quality.get("ok") is False:
+        return "quality_changed"
+    inconclusive = (any(r["status"] == "inconclusive" for r in runs) or reaper_left
+                    or quality.get("ok") is None or comparison["one_sided"]
+                    or comparison["insufficient_runs"]
+                    or comparison["verdict"] == "inconclusive")
+    if mode == "aa":
+        compared = sum(1 for m in comparison["metrics"].values()
+                       if m["status"] == "compared" and m["decides"])
+        if len(comparison["flagged"]) > aa_flag_limit(compared, comparison["alpha"]):
+            return "aa_noisy"
+        return "inconclusive" if inconclusive else "within_noise"
+    if comparison["regressions"]:
+        return "regression"
+    if inconclusive:
+        return "inconclusive"
+    return comparison["verdict"]
+
+
+def apply_empty_rate(runs: list[dict[str, Any]]) -> float | None:
+    """Subtract an empty REAPER's CPU rate from each step's CPU window, so a
+    load or editor-open number is what the plug-in added. Returns the rate
+    (ms of CPU per second) or None without an empty baseline."""
+    rates = [r["process"]["idle"]["cpu_ms"] / r["process"]["idle"]["window_s"]
+             for r in runs if r["kind"] == "empty"
+             and (r.get("process") or {}).get("idle", {}).get("status") == "ok"
+             and r["process"]["idle"].get("window_s")]
+    if not rates:
+        return None
+    rate = statistics.median(rates)
+    for r in runs:
+        for block in (r.get("scenarios") or {}).values():
+            for key in ("load", "editor"):
+                cpu, span = block.get(f"{key}_cpu_ms"), block.get(f"{key}_span_s")
+                if cpu is not None and span is not None:
+                    block[f"{key}_cpu_net_ms"] = round(cpu - rate * span, 3)
+    return rate
+
+
 def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
-             labels: list[str]) -> dict[str, Any]:
+             labels: list[str], running_pids=None) -> dict[str, Any]:
     by_label: dict[str, list[dict[str, Any]]] = {}
+    empty_rate = apply_empty_rate(runs)
     for r in runs:
         by_label.setdefault(r["label"], []).append(r)
     rounds: dict[str, list[dict[str, float]]] = {}
@@ -739,7 +903,8 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                    "idle_seconds": args.idle_seconds, "settle_seconds": args.settle_seconds,
                    "launch_cap_s": BASE_LAUNCH_CAP + args.idle_seconds,
                    "empty_baseline": not args.no_empty_baseline, "frame_span": args.frame_span,
-                   "floor_multiplier": args.floor_multiplier, "min_pairs": args.min_pairs,
+                   "floor_multiplier": args.floor_multiplier, "min_runs": args.min_runs,
+                   "alpha": args.alpha, "decide": args.decide,
                    "slice_groups": groups,
                    "scenarios": {"cold": "first instance in a fresh REAPER process with a fresh "
                                          "profile (in-process JS bytecode and document caches "
@@ -747,7 +912,7 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                                  "warm": "second instance in the same process while the first "
                                          "stays alive"}},
         "builds": builds,
-        "empty_reaper": {"runs": empty_runs},
+        "empty_reaper": {"runs": empty_runs, "cpu_ms_per_s": empty_rate},
     }
     loads = [r["host_load"] for r in runs]
     doc["host"] = {"platform": f"{sys.platform}-{platform.machine()}",
@@ -767,35 +932,38 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
         notes.append("host was busy (1-min load above a quarter of its cores): treat this run "
                       "as proving counts only; take timing floors from a quiet host")
     comparison = pm.compare(rounds[labels[0]], rounds[labels[1]], mode=mode,
-                            floor_multiplier=args.floor_multiplier, min_pairs=args.min_pairs)
+                            alpha=args.alpha, floor_multiplier=args.floor_multiplier,
+                            min_runs=args.min_runs, decide=args.decide)
     doc["comparison"] = comparison
-    doc["quality"] = pm.quality_report(groups, rounds, comparison)
-    failed = [r for r in runs if r["status"] == "fail"]
+    doc["quality"] = pm.quality_report(groups, rounds, comparison,
+                                       editor_requested=bool(args.editor),
+                                       frame_span=args.frame_span)
     inconclusive = [r for r in runs if r["status"] == "inconclusive"]
-    if failed:
-        verdict = "fail"
-    elif inconclusive and comparison["verdict"] == "inconclusive":
-        verdict = "inconclusive"
-    elif not doc["quality"]["ok"]:
-        verdict = "quality_changed"
-    else:
-        verdict = comparison["verdict"]
     if inconclusive:
         notes.append(f"{len(inconclusive)} launch(es) were INCONCLUSIVE; their metrics are absent "
                      "rather than zero")
-    left = guard.running_reaper_pids()
+    left = (running_pids or guard.running_reaper_pids)()
     doc["teardown"] = {"reaper_left_running": left}
     if left:
         notes.append("a REAPER process was still running after teardown")
-        verdict = "inconclusive" if verdict in ("within_noise", "changed") else verdict
+    verdict = decide_verdict(mode, runs, comparison, doc["quality"], left)
     doc["verdict"] = verdict
     doc["notes"] = notes
     return pm.redact(doc)
 
 
 def exit_code(verdict: str) -> int:
+    """0 only for a verdict that measured everything it was asked to."""
     return {"within_noise": EXIT_OK, "changed": EXIT_OK, "regression": EXIT_FAIL,
             "fail": EXIT_FAIL, "quality_changed": EXIT_FAIL}.get(verdict, EXIT_INCONCLUSIVE)
+
+
+class _Parser(argparse.ArgumentParser):
+    """Usage errors exit 1 (FAIL), never 2, which means SKIP here."""
+
+    def error(self, message: str):  # noqa: D401 - argparse override
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_FAIL, f"{self.prog}: error: {message}\n")
 
 
 def emit(doc: dict[str, Any], args) -> None:
@@ -833,7 +1001,8 @@ def main(argv: list[str] | None = None) -> int:
                                     "trace": result}), indent=2))
         if result["status"] != "ok":
             return EXIT_INCONCLUSIVE
-        return EXIT_FAIL if result["expectations"]["status"] == "fail" else EXIT_OK
+        return {"fail": EXIT_FAIL, "inconclusive": EXIT_INCONCLUSIVE}.get(
+            result["expectations"]["status"], EXIT_OK)
 
     if not 0 <= args.idle_seconds <= MAX_IDLE_SECONDS:
         ap.error(f"--idle-seconds must be 0..{MAX_IDLE_SECONDS} (the launch cap is "
@@ -897,7 +1066,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = LaunchConfig(args, groups, processor)
     log(f"heads up — launching REAPER {len(schedule)} times, muted with the transport "
         f"stopped, each launch capped at {cap} s (plus a pre-warm scan launch per plug-in run)")
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(EXIT_INCONCLUSIVE))
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(EXIT_INCONCLUSIVE))
     runs: list[dict[str, Any]] = []
     with guard.scoped_persistence_opt_out():
         for i, (rnd, label, kind) in enumerate(schedule, 1):

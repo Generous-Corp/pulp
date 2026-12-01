@@ -28,13 +28,27 @@ Extending it (the point of keeping it separate):
 * Trace counters (`PULP_TRACE_COUNTER`) go under a group's `"counters"` key.
 * Expected slices (`--expect`, `--expect-file`) turn an absent slice into a
   FAIL: a missing slice is an instrumentation gap, not a speedup.
+* Slice names may be glob patterns (`script_*`), matched with SQLite GLOB in
+  the query and `fnmatch` here; each concrete name is reported on its own.
+  `timer_driven` is set per slice (a group default plus per-slice overrides).
 * Every decision metric is flattened to one `name -> number` map per round
   (`flatten_round`), so a new metric only has to appear there to join the
-  noise-floor comparison.
+  noise-floor comparison. `--decide GLOB` narrows which metrics decide.
+
+The comparison rule (see `compare`): the noise floor comes from the BASELINE
+only, in the same statistic as the delta. sigma = 1.4826 * MAD(baseline);
+the standard error of the median difference is 1.2533 * sigma *
+sqrt(1/nB + 1/nC); a metric flags when |median(C) - median(B)| > k * SE, with
+k calibrated for the run count so the per-metric false-flag rate under
+Gaussian noise is alpha (default 0.05). Seeded simulation (see the selftest):
+at N=10 a +2 sigma shift is flagged about 80% of the time, an A/A pair about
+5% of the time per metric; at N=3, k is 16 and almost nothing short of a
+count change can flag. Requested-but-unmeasured, or one-sided, never exits 0.
 """
 from __future__ import annotations
 
 import copy
+import fnmatch
 import json
 import math
 import os
@@ -48,6 +62,7 @@ from typing import Any, Iterable
 SCHEMA = "pulp.reaper-perf-capture.v1"
 MARKER = "PULP_PERF_CAPTURE"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.:\-]+$")
+PATTERN_RE = re.compile(r"^[A-Za-z0-9_.:\-*?]+$")
 SCENARIOS = ("cold", "warm")
 
 # Default slice groups. Names come from PULP_TRACE_SCOPE_NAMED sites in
@@ -68,8 +83,8 @@ DEFAULT_SLICE_GROUPS: dict[str, dict[str, Any]] = {
     "layout": {"editor": True, "timer_driven": True, "slices": [
         "yoga_build", "yoga_apply", "yoga_calculate", "layout_children"]},
     "js": {"editor": True, "timer_driven": True, "slices": [
-        "frame_callback_pump", "dom_event_dispatch", "scripted_ui_document_load",
-        "script_execute"]},
+        "frame_callback_pump", "dom_event_dispatch",
+        {"name": "scripted_ui_document_load", "timer_driven": False}, "script_execute"]},
     "state": {"editor": True, "timer_driven": True,
               "slices": ["editor_bridge_dispatch_json", "editor_pump_listeners"]},
 }
@@ -81,7 +96,7 @@ DEFAULT_EXPECT = {"clap": ["clap_init", "clap_activate"], "vst3": ["vst3_initial
 
 # Slices whose counts are quality invariants (how much work was drawn), not
 # costs. A speedup that draws fewer frames is not a speedup.
-QUALITY_SLICES = ("view_repaint_request", "repaint_request")
+QUALITY_SLICES = ("view_repaint_request", "repaint_request", "gpu_present")
 
 INTEGRITY_STATS = ("traced_buf_write_wrap_count",
                    "packet_skipped_seq_needs_incremental_state_invalid",
@@ -90,7 +105,31 @@ INTEGRITY_STATS = ("traced_buf_write_wrap_count",
 # Smallest delta worth flagging per unit, so a floor of exactly 0 (identical
 # A/A runs) does not turn float jitter into a finding. Counts are exact.
 MIN_ABS_DELTA = {"count": 0.5, "ms": 0.05, "mib": 0.5, "bytes": 1.0, "instructions": 1.0}
-MIN_PAIRS = 3
+MIN_RUNS = 3
+
+# k(n) for the median-difference test, per-metric false-flag rate alpha, and
+# the 99th percentile of MAD(C)/MAD(B) for the spread-growth flag. Calibrated
+# by seeded simulation of Gaussian noise (40,000 A/A trials per n, equal n on
+# both sides). Between table rows the smaller n is used, which is conservative.
+K_TABLE = {
+    0.05: {3: 16.1, 4: 5.04, 5: 5.13, 6: 3.46, 7: 3.58, 8: 2.94, 9: 3.02, 10: 2.66,
+           12: 2.54, 15: 2.48, 20: 2.26, 30: 2.14},
+    0.01: {3: 85.71, 4: 12.12, 5: 12.41, 6: 6.73, 7: 6.89, 8: 5.09, 9: 5.15, 10: 4.35,
+           12: 3.9, 15: 3.76, 20: 3.26, 30: 3.01},
+}
+SPREAD_RATIO = {3: 79.36, 4: 11.46, 5: 12.03, 6: 6.48, 7: 6.48, 8: 4.57, 9: 4.84,
+                10: 3.87, 12: 3.38, 15: 3.01, 20: 2.49, 30: 2.06}
+
+
+def _table(table: dict[int, float], n: int) -> float:
+    keys = [k for k in sorted(table) if k <= n]
+    return table[keys[-1]] if keys else float("inf")
+
+
+def mad_sigma(values: list[float]) -> float:
+    """Robust sigma: 1.4826 * median absolute deviation."""
+    med = statistics.median(values)
+    return 1.4826 * statistics.median([abs(v - med) for v in values])
 
 
 class ConfigError(ValueError):
@@ -105,6 +144,12 @@ def is_wall(metric: str) -> bool:
 # ── configuration ────────────────────────────────────────────────────────────
 
 def validate_groups(groups: Any) -> dict[str, dict[str, Any]]:
+    """Normalize slice groups.
+
+    A slice entry is a name, a glob pattern (`script_*`), or
+    `{"name": ..., "timer_driven": bool}`. A group's `timer_driven` is the
+    default for its slices; a per-slice value overrides it.
+    """
     if not isinstance(groups, dict) or not groups:
         raise ConfigError("slice groups must be a non-empty JSON object")
     out: dict[str, dict[str, Any]] = {}
@@ -116,20 +161,54 @@ def validate_groups(groups: Any) -> dict[str, dict[str, Any]]:
             spec = {"slices": spec}
         if not isinstance(spec, dict):
             raise ConfigError(f"group {gname!r} must be an object or a list of slice names")
-        slices = list(spec.get("slices", []))
-        counters = list(spec.get("counters", []))
-        for name in slices + counters:
-            if not isinstance(name, str) or not NAME_RE.match(name):
-                raise ConfigError(f"bad slice/counter name in group {gname!r}: {name!r}")
-        for name in slices:
+        default_timer = bool(spec.get("timer_driven", False))
+        slices: list[str] = []
+        timer: list[str] = []
+        for item in spec.get("slices", []):
+            if isinstance(item, dict):
+                name, is_timer = item.get("name"), bool(item.get("timer_driven", default_timer))
+            else:
+                name, is_timer = item, default_timer
+            if not isinstance(name, str) or not PATTERN_RE.match(name):
+                raise ConfigError(f"bad slice name in group {gname!r}: {name!r}")
             if name in seen and seen[name] != gname:
                 raise ConfigError(f"slice {name!r} is in both {seen[name]!r} and {gname!r}")
             seen[name] = gname
+            if name not in slices:
+                slices.append(name)
+                if is_timer:
+                    timer.append(name)
+        counters = list(spec.get("counters", []))
+        for name in counters:
+            if not isinstance(name, str) or not NAME_RE.match(name):
+                raise ConfigError(f"bad counter name in group {gname!r}: {name!r}")
         out[gname] = {"editor": bool(spec.get("editor", False)),
-                      "timer_driven": bool(spec.get("timer_driven", False)),
-                      "slices": list(dict.fromkeys(slices)),
+                      "timer_driven": default_timer, "slices": slices,
+                      "timer_driven_slices": timer,
                       "counters": list(dict.fromkeys(counters))}
     return out
+
+
+def is_pattern(name: str) -> bool:
+    return any(ch in name for ch in "*?")
+
+
+def owner_of(groups: dict[str, dict[str, Any]], name: str) -> tuple[str, str] | None:
+    """(group, configured entry) a concrete slice name belongs to: an exact
+    entry wins over a pattern; None when nothing names it."""
+    for gname, spec in groups.items():
+        if name in spec["slices"]:
+            return gname, name
+    for gname, spec in groups.items():
+        for entry in spec["slices"]:
+            if is_pattern(entry) and fnmatch.fnmatchcase(name, entry):
+                return gname, entry
+    return None
+
+
+def is_timer_driven(groups: dict[str, dict[str, Any]], name: str) -> bool:
+    owner = owner_of(groups, name)
+    return bool(owner) and owner[1] in groups[owner[0]]["timer_driven_slices"]
 
 
 def load_groups(path: str | None, additions: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
@@ -140,6 +219,9 @@ def load_groups(path: str | None, additions: Iterable[str] = ()) -> dict[str, di
         except (OSError, json.JSONDecodeError) as exc:
             raise ConfigError(f"cannot read --slice-groups {path}: {exc}") from exc
     groups = validate_groups(groups)
+    for spec in groups.values():  # back to the input shape so a re-validate keeps overrides
+        spec["slices"] = [{"name": n, "timer_driven": n in spec["timer_driven_slices"]}
+                          for n in spec["slices"]]
     for item in additions:
         gname, sep, name = item.partition(":")
         if not sep or not name:
@@ -150,6 +232,7 @@ def load_groups(path: str | None, additions: Iterable[str] = ()) -> dict[str, di
         groups.setdefault(gname, {"editor": False, "timer_driven": False,
                                   "slices": [], "counters": []})
         groups[gname][kind].append(name)
+        groups[gname].pop("timer_driven_slices", None)
     return validate_groups(groups)
 
 
@@ -164,8 +247,8 @@ def load_expectations(fmt: str, names: Iterable[str], path: str | None,
     """
     exp: dict[str, list[str]] = {"cold": [], "warm": [], "session": []}
     if use_default:
-        exp["cold"].extend(DEFAULT_EXPECT.get(fmt, []))
-        exp["warm"].extend(DEFAULT_EXPECT.get(fmt, []))
+        for scen in ("session", "cold", "warm"):
+            exp[scen].extend(DEFAULT_EXPECT.get(fmt, []))
     if path:
         try:
             doc = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -178,10 +261,10 @@ def load_expectations(fmt: str, names: Iterable[str], path: str | None,
         for key, value in doc.items():
             exp[key].extend(value)
     exp["session"].extend(names)
-    known = {s for g in groups.values() for s in g["slices"]}
     for key, value in exp.items():
         for name in value:
-            if name not in known:
+            if owner_of(groups, name) is None and not any(
+                    name in g["slices"] for g in groups.values()):
                 raise ConfigError(f"expected slice {name!r} is in no slice group; "
                                   "add it with --add-slice GROUP:NAME")
         exp[key] = list(dict.fromkeys(value))
@@ -204,7 +287,9 @@ def build_query(groups: dict[str, dict[str, Any]]) -> str:
     capture flushed inside it); it is reported as incomplete, never folded
     into a total.
     """
-    slices = [s for g in groups.values() for s in g["slices"]]
+    exact = [s for g in groups.values() for s in g["slices"] if not is_pattern(s)]
+    globs = [s for g in groups.values() for s in g["slices"] if is_pattern(s)]
+    glob_sql = "".join(" OR s.name GLOB '" + p.replace("'", "''") + "'" for p in globs)
     counters = [c for g in groups.values() for c in g["counters"]]
     counter_names = counters + [c + " value" for c in counters]
     return f"""
@@ -214,7 +299,7 @@ FROM slice s
 LEFT JOIN (SELECT parent_id, SUM(dur) AS d FROM slice
            WHERE dur >= 0 AND parent_id IS NOT NULL GROUP BY parent_id) cs
   ON cs.parent_id = s.id
-WHERE s.name IN {_sql_list(slices)}
+WHERE s.name IN {_sql_list(exact)}{glob_sql}
 UNION ALL
 SELECT '{MARKER}|counter|' || ct.name || '|' || c.ts || '|' || c.value
 FROM counter c JOIN counter_track ct ON c.track_id = ct.id
@@ -316,6 +401,20 @@ def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
             key = "cold" if ts < boundary else "warm"
             buckets[key].setdefault(name, []).append((dur, self_dur))
 
+    # Concrete names: every exact entry, plus each observed name a pattern
+    # matched; a pattern that matched nothing is reported under its own text.
+    observed = sorted({name for name, *_ in slices})
+    concrete: list[tuple[str, str, str]] = []
+    for gname, spec in groups.items():
+        for entry_name in spec["slices"]:
+            if not is_pattern(entry_name):
+                concrete.append((gname, entry_name, entry_name))
+                continue
+            hits = [n for n in observed if fnmatch.fnmatchcase(n, entry_name)
+                    and owner_of(groups, n) == (gname, entry_name)]
+            concrete.extend((gname, n, entry_name) for n in hits)
+            if not hits:
+                concrete.append((gname, entry_name, entry_name))
     scenarios: dict[str, Any] = {}
     for scen in ("session", "cold", "warm"):
         if scen != "session" and boundary is None:
@@ -324,20 +423,23 @@ def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
                                          "warm cannot be told apart"}
             continue
         out: dict[str, Any] = {}
-        for gname, spec in groups.items():
-            for name in spec["slices"]:
-                rows = buckets[scen].get(name, [])
-                entry: dict[str, Any] = {"group": gname}
-                if spec["editor"] and not editor_measured:
-                    entry.update(status="inconclusive", reason=editor_reason or "editor not measured",
-                                 **EMPTY_STATS)
-                elif not rows:
-                    entry.update(status="not_observed", **{**EMPTY_STATS, "count": 0})
-                else:
-                    entry.update(_slice_stats(rows))
-                if scen == "session":
-                    entry["incomplete"] = incomplete.get(name, 0)
-                out[name] = entry
+        for gname, name, pattern in concrete:
+            spec = groups[gname]
+            rows = buckets[scen].get(name, [])
+            entry: dict[str, Any] = {"group": gname,
+                                     "timer_driven": is_timer_driven(groups, name)}
+            if pattern != name:
+                entry["pattern"] = pattern
+            if spec["editor"] and not editor_measured:
+                entry.update(status="inconclusive", reason=editor_reason or "editor not measured",
+                             **EMPTY_STATS)
+            elif not rows:
+                entry.update(status="not_observed", **{**EMPTY_STATS, "count": 0})
+            else:
+                entry.update(_slice_stats(rows))
+            if scen == "session":
+                entry["incomplete"] = incomplete.get(name, 0)
+            out[name] = entry
         scenarios[scen] = {"status": "ok", "slices": out}
 
     out_counters: dict[str, Any] = {}
@@ -359,18 +461,24 @@ def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
 def check_expectations(trace: dict[str, Any], groups, expectations: dict[str, list[str]], *,
                        editor_measured: bool) -> dict[str, Any]:
     editor_slices = {s for g in groups.values() if g["editor"] for s in g["slices"]}
+
+    def in_editor_group(name: str) -> bool:
+        owner = owner_of(groups, name)
+        return name in editor_slices or (owner is not None and groups[owner[0]]["editor"])
     missing: list[str] = []
     unverifiable: list[str] = []
     for scen, names in expectations.items():
         for name in names:
-            if name in editor_slices and not editor_measured:
+            if in_editor_group(name) and not editor_measured:
                 unverifiable.append(f"{scen}:{name}")
                 continue
             block = trace["scenarios"].get(scen, {})
             if block.get("status") != "ok":
                 unverifiable.append(f"{scen}:{name}")
                 continue
-            if block["slices"].get(name, {}).get("status") != "ok":
+            hits = [e for n, e in block["slices"].items()
+                    if n == name or (is_pattern(name) and fnmatch.fnmatchcase(n, name))]
+            if not any(e.get("status") == "ok" for e in hits):
                 missing.append(f"{scen}:{name}")
     return {"required": expectations, "missing": missing, "unverifiable": unverifiable,
             "status": "fail" if missing else ("inconclusive" if unverifiable else "ok")}
@@ -388,7 +496,9 @@ def _flatten_process(prefix: str, run: dict[str, Any], flat: dict[str, float]) -
         for phase in ("after_load", "after_editor"):
             mem = block.get(phase) or {}
             if mem.get("status") == "ok":
-                for key in ("rss_peak_mib", "rss_steady_mib", "footprint_peak_mib"):
+                # footprint_peak is reported, never decided: it carries REAPER's
+                # own start-up transient (a 392 MiB A/A floor on a 745 MiB median).
+                for key in ("rss_peak_mib", "rss_steady_mib"):
                     if mem.get(key) is not None:
                         flat[f"{prefix}.{scen}.{phase}.{key}"] = float(mem[key])
     idle = (run.get("process") or {}).get("idle") or {}
@@ -461,77 +571,115 @@ def summarize(values: list[float]) -> dict[str, float]:
             "min": min(values), "max": max(values)}
 
 
-def aa_pairs(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
-             mode: str) -> list[tuple[dict[str, float], dict[str, float]]]:
-    """The A/A pairs the noise floor is read from.
-
-    `aa`: the same bundle ran as both sides, so round i pairs (A_i, A'_i).
-    `compare`: consecutive rounds of the SAME build, (B_i, B_i+1) and
-    (C_i, C_i+1) -- the movement between runs that cannot differ.
-    """
-    if mode == "aa":
-        return list(zip(baseline, candidate))
-    return list(zip(baseline, baseline[1:])) + list(zip(candidate, candidate[1:]))
+def _is_slice_count(name: str) -> bool:
+    return name.startswith("trace.") and ".slice." in name and name.endswith(".count")
 
 
 def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]], *,
-            mode: str = "compare", floor_multiplier: float = 1.0,
-            min_pairs: int = MIN_PAIRS) -> dict[str, Any]:
-    """Flag a metric only when the candidate median moved past the A/A floor.
+            mode: str = "compare", alpha: float = 0.05, floor_multiplier: float = 1.0,
+            min_runs: int = MIN_RUNS, decide: Iterable[str] = ()) -> dict[str, Any]:
+    """Flag a metric only when the candidate median moved past a baseline-only floor.
 
-    noise floor = the largest absolute A/A delta over at least `min_pairs`
-    pairs (see `aa_pairs`). A metric flags when |median(C) - median(B)| is
-    above floor * multiplier AND the unit's minimum. Fewer pairs than
-    `min_pairs` is `insufficient_pairs`: reported, never flagged. Wall-time
-    metrics are reported with `decides: false` and never flag.
+    Per metric: sigma = 1.4826 * MAD(baseline); SE = 1.2533 * sigma *
+    sqrt(1/nB + 1/nC) (the standard error of a median difference); floor =
+    k(n, alpha) * SE * floor_multiplier, never below the unit's minimum. The
+    floor never looks at the candidate, so a noisier candidate cannot widen
+    it; candidate spread growth (MAD ratio above its calibrated 99th
+    percentile) is its own flag, `spread_growth`.
+
+    Requested but not measured never passes:
+      * a slice present on one side and absent on the other is
+        `presence_changed`, and the verdict is `fail`;
+      * a deciding metric measured on one side only, or on fewer than
+        `min_runs` runs of either side, makes the verdict `inconclusive`.
+    A count that is zero in every run of both sides is `absent_both` and
+    does not decide. Wall-time metrics never decide; `decide` (globs)
+    narrows the deciding set further. A/A mode runs this same path.
     """
-    pairs = aa_pairs(baseline, candidate, mode)
+    if alpha not in K_TABLE:
+        raise ConfigError(f"alpha must be one of {sorted(K_TABLE)}")
+    decide = list(decide)
     names = sorted(set().union(*baseline, *candidate)) if (baseline or candidate) else []
     metrics: dict[str, Any] = {}
     flagged: list[str] = []
+    one_sided: list[str] = []
     insufficient: list[str] = []
+    presence: list[str] = []
+    spread: list[str] = []
     for name in names:
         b = [r[name] for r in baseline if name in r]
         c = [r[name] for r in candidate if name in r]
-        deltas = [abs(x[name] - y[name]) for x, y in pairs if name in x and name in y]
-        decides = not is_wall(name)
-        entry: dict[str, Any] = {"unit": unit_of(name), "decides": decides,
-                                 "wall_noisy": not decides, "aa_pairs": len(deltas)}
-        if not b or not c or len(deltas) < min_pairs:
-            entry.update(status="insufficient_pairs" if b and c else "one_sided",
-                         baseline=summarize(b) if b else None,
-                         candidate=summarize(c) if c else None)
-            if decides and b and c:
+        decides = not is_wall(name) and (not decide or any(
+            fnmatch.fnmatchcase(name, g) for g in decide))
+        unit = unit_of(name)
+        entry: dict[str, Any] = {"unit": unit, "decides": decides, "wall_noisy": is_wall(name),
+                                 "baseline": summarize(b) if b else None,
+                                 "candidate": summarize(c) if c else None}
+        if _is_slice_count(name) and b and c and (any(b) != any(c)):
+            entry.update(status="presence_changed", flagged=True,
+                         direction="vanished" if any(b) else "appeared")
+            presence.append(name)
+            metrics[name] = entry
+            continue
+        if unit == "count" and b and c and not any(b) and not any(c):
+            entry.update(status="absent_both", decides=False)
+            metrics[name] = entry
+            continue
+        if not b or not c:
+            entry.update(status="one_sided")
+            if decides:
+                one_sided.append(name)
+            metrics[name] = entry
+            continue
+        if len(b) < min_runs or len(c) < min_runs:
+            entry.update(status="insufficient_runs")
+            if decides:
                 insufficient.append(name)
             metrics[name] = entry
             continue
-        sb, sc = summarize(b), summarize(c)
-        floor = max(deltas)
-        delta = sc["median"] - sb["median"]
-        threshold = max(floor * floor_multiplier, MIN_ABS_DELTA.get(entry["unit"], 0.0))
+        n = min(len(b), len(c))
+        sigma_b, sigma_c = mad_sigma(b), mad_sigma(c)
+        se = 1.2533 * sigma_b * math.sqrt(1 / len(b) + 1 / len(c))
+        k = _table(K_TABLE[alpha], n) * floor_multiplier
+        floor = k * se
+        threshold = max(floor, MIN_ABS_DELTA.get(unit, 0.0))
+        delta = entry["candidate"]["median"] - entry["baseline"]["median"]
         moved = abs(delta) > threshold
-        entry.update(status="compared", baseline=sb, candidate=sc, delta=delta,
-                     delta_pct=(100.0 * delta / sb["median"]) if sb["median"] else None,
+        grew = (sigma_c - sigma_b > MIN_ABS_DELTA.get(unit, 0.0)
+                and (sigma_b == 0 or sigma_c / sigma_b > _table(SPREAD_RATIO, n)))
+        entry.update(status="compared", delta=delta,
+                     delta_pct=(100.0 * delta / entry["baseline"]["median"])
+                     if entry["baseline"]["median"] else None,
+                     sigma_baseline=sigma_b, sigma_candidate=sigma_c, standard_error=se, k=k,
                      noise_floor=floor, threshold=threshold, flagged=bool(moved and decides),
+                     spread_growth=bool(grew and decides),
                      direction=("regression" if delta > 0 else "improvement") if moved
                      else "within_noise")
         if entry["flagged"]:
             flagged.append(name)
+        if entry["spread_growth"]:
+            spread.append(name)
         metrics[name] = entry
     regressions = [m for m in flagged if metrics[m]["direction"] == "regression"]
     compared = [m for m, e in metrics.items() if e["status"] == "compared" and e["decides"]]
-    if regressions:
+    if presence:
+        verdict = "fail"
+    elif regressions:
         verdict = "regression"
+    elif one_sided or insufficient or not compared:
+        verdict = "inconclusive"
     elif flagged:
         verdict = "changed"
-    elif not compared:
-        verdict = "inconclusive"
     else:
         verdict = "within_noise"
-    return {"mode": mode, "floor_multiplier": floor_multiplier, "min_pairs": min_pairs,
-            "noise_floor_rule": "max absolute A/A delta over the A/A pairs",
+    return {"mode": mode, "alpha": alpha, "floor_multiplier": floor_multiplier,
+            "min_runs": min_runs, "decide": decide or ["all non-wall metrics"],
+            "noise_floor_rule": "k(n, alpha) * 1.2533 * 1.4826*MAD(baseline) * "
+                                "sqrt(1/nB + 1/nC); baseline only",
+            "expected_false_flags": round(alpha * len(compared), 2),
             "metrics": metrics, "flagged": flagged, "regressions": regressions,
-            "insufficient_pairs": insufficient, "verdict": verdict}
+            "presence_changed": presence, "one_sided": one_sided,
+            "insufficient_runs": insufficient, "spread_growth": spread, "verdict": verdict}
 
 
 def observer_effect(ship: list[dict[str, Any]], traced: list[dict[str, Any]]) -> dict[str, Any]:
@@ -557,94 +705,120 @@ def observer_effect(ship: list[dict[str, Any]], traced: list[dict[str, Any]]) ->
 
 def quality_report(groups: dict[str, dict[str, Any]],
                    label_rounds: dict[str, list[dict[str, float]]],
-                   comparison: dict[str, Any] | None) -> dict[str, Any]:
+                   comparison: dict[str, Any] | None, *, editor_requested: bool = False,
+                   frame_span: str = "plugin_editor_frame") -> dict[str, Any]:
     """Quality invariants, checked rather than merely reported.
 
-    * Event-driven slice counts (groups without `timer_driven`: lifecycle,
-      editor open, first frame) must be IDENTICAL across every round of a
-      build. A varying count means the scenario itself was not repeatable.
-    * Timer-driven counts (frames, paints, GPU submits, pumps) depend on how
-      long the editor stayed up, so they only have to stay within the A/A
-      floor between builds.
-    * Frame and repaint counts are quality, not cost: if one moved past the
-      floor, `ok` is false, because a "speedup" that draws less is not one.
+    * Event-driven slice counts (slices not marked `timer_driven`) must be
+      IDENTICAL across every round of a build.
+    * Timer-driven counts only have to stay within the floor between builds.
+    * Frame, repaint and present counts are quality, not cost: one that moved
+      past the floor, or vanished, makes `ok` false.
+    * With the editor requested, frame and repaint counts must be measured in
+      every round of every build; otherwise `ok` is null (not checked), which
+      the harness turns into an INCONCLUSIVE verdict.
     """
-    timer = {s for g in groups.values() if g.get("timer_driven") for s in g["slices"]}
+    quality_names = set(QUALITY_SLICES) | {frame_span}
     builds: dict[str, Any] = {}
-    ok = True
+    ok: bool | None = True
+    reasons: list[str] = []
     for label, rounds in label_rounds.items():
-        count_keys = sorted({k for r in rounds for k in r
-                             if k.startswith("trace.") and ".slice." in k and k.endswith(".count")})
+        count_keys = sorted({k for r in rounds for k in r if _is_slice_count(k)})
         event_nd, timer_nd = [], []
         for key in count_keys:
             if len({r.get(key) for r in rounds}) <= 1:
                 continue
             name = key.split(".slice.", 1)[1][:-len(".count")]
-            (timer_nd if name in timer else event_nd).append(key)
+            (timer_nd if is_timer_driven(groups, name) else event_nd).append(key)
         if event_nd:
             ok = False
-        builds[label] = {
-            "frame_counts": [r.get("trace.frames.count") for r in rounds],
-            "repaint_counts": [r.get(f"trace.session.slice.{QUALITY_SLICES[0]}.count")
-                               for r in rounds],
-            "event_driven_counts_deterministic": not event_nd,
-            "event_driven_nondeterministic": event_nd,
-            "timer_driven_varying": timer_nd,
-        }
+            reasons.append(f"{label}: event-driven counts varied across rounds")
+        frames = [r.get("trace.frames.count") for r in rounds]
+        repaints = [r.get(f"trace.session.slice.{QUALITY_SLICES[0]}.count") for r in rounds]
+        builds[label] = {"frame_counts": frames, "repaint_counts": repaints,
+                         "event_driven_counts_deterministic": not event_nd,
+                         "event_driven_nondeterministic": event_nd,
+                         "timer_driven_varying": timer_nd}
+        if editor_requested and (not rounds or any(f is None for f in frames)
+                                 or any(r is None for r in repaints)):
+            reasons.append(f"{label}: editor requested but frame or repaint counts were not "
+                           "measured in every round")
+            if ok is not False:
+                ok = None
     moved: list[str] = []
     if comparison:
         for name, m in comparison["metrics"].items():
-            quality_metric = (name.startswith("trace.frames.") and name.endswith("count")) or any(
-                name == f"trace.session.slice.{q}.count" for q in QUALITY_SLICES)
-            if quality_metric and m.get("flagged"):
+            quality_metric = (name.startswith("trace.frames.") and name.endswith("count")) or (
+                _is_slice_count(name) and name.split(".slice.", 1)[1][:-len(".count")]
+                in quality_names)
+            if quality_metric and (m.get("flagged") or m.get("status") == "presence_changed"):
                 moved.append(name)
     if moved:
         ok = False
-    return {"ok": ok, "builds": builds, "quality_counts_moved": moved,
+        reasons.append("quality counts moved: " + ", ".join(moved))
+    return {"ok": ok, "reasons": reasons, "builds": builds, "quality_counts_moved": moved,
+            "visual_parity": "not_checked", "audio_parity": "not_checked",
             "rules": {"event_driven": "identical counts across rounds",
-                      "timer_driven": "within the A/A floor between builds"},
-            "note": "Frame and repaint counts are quality, not cost: fewer frames is not a "
-                    "speedup. No param-to-pixel latency is claimed."}
+                      "timer_driven": "within the noise floor between builds",
+                      "editor": "frame and repaint counts required in every round"},
+            "note": "Frame, repaint and present counts are quality, not cost: fewer frames "
+                    "is not a speedup. No param-to-pixel latency is claimed."}
 
 
 def bundle_sdk_ref(build_info: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The Pulp SDK a bundle was built against, from its pulp-build-info.json."""
+    """The Pulp SDK and product source a bundle was built from
+    (pulp-build-info.json): SDK version, SDK source sha and dirty bit, and the
+    product's own source sha and dirty bit."""
     if not isinstance(build_info, dict):
         return None
     sdk = build_info.get("pulp_sdk") or {}
     pins = ((build_info.get("runtime_pins") or {}).get("pulp")) or {}
+    product = build_info.get("product") or {}
     version = sdk.get("version") or pins.get("sdk_version")
     sha = sdk.get("source_git_sha") or pins.get("source_git_sha")
     if not version and not sha:
         return None
     return {"version": version, "source_git_sha": sha,
             "dirty": bool(pins.get("source_git_dirty")),
+            "product_source_git_sha": product.get("source_git_sha"),
+            "product_dirty": bool(product.get("source_git_dirty")),
             "provenance_kind": sdk.get("provenance_kind")}
 
 
 def sdk_refs_match(a: dict[str, Any] | None, b: dict[str, Any] | None) -> tuple[bool, str]:
-    """An ON/OFF pair is comparable only when both bundles name the same SDK."""
+    """An ON/OFF pair is comparable only when both bundles pin the same code:
+    same SDK version and source sha (a version alone does not pin code), same
+    product source sha, and neither tree dirty."""
     if a is None or b is None:
         return False, "a bundle carries no pulp-build-info.json SDK ref, so the pair is unverifiable"
-    if a.get("dirty") or b.get("dirty"):
-        return False, "a bundle was built from a dirty tree; its SDK ref does not pin the code"
-    for key in ("version", "source_git_sha"):
+    if not a.get("source_git_sha") or not b.get("source_git_sha"):
+        return False, ("a bundle names no SDK source sha; a version alone does not pin the code, "
+                       "so the pair is unverifiable")
+    if a.get("dirty") or b.get("dirty") or a.get("product_dirty") or b.get("product_dirty"):
+        return False, "a bundle was built from a dirty tree; its ref does not pin the code"
+    for key in ("version", "source_git_sha", "product_source_git_sha"):
         if a.get(key) != b.get(key):
-            return False, f"SDK {key} differs: traced={a.get(key)} ship={b.get(key)}"
+            return False, f"{key} differs: traced={a.get(key)} ship={b.get(key)}"
     return True, "same SDK ref"
 
 
 # ── privacy and host facts ───────────────────────────────────────────────────
 
+VOLUME_RE = re.compile(r"/Volumes/[^/\s\"']+")
+
+
 def redact(value: Any, home: str | None = None) -> Any:
-    """Replace $HOME with `~` in every string, recursively."""
+    """Replace $HOME with `~` and a `/Volumes/<name>` prefix with
+    `/Volumes/<volume>` in every string, recursively."""
     home = home if home is not None else os.path.expanduser("~")
     if isinstance(value, dict):
         return {k: redact(v, home) for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v, home) for v in value]
-    if isinstance(value, str) and home and home != "/":
-        return value.replace(home, "~")
+    if isinstance(value, str):
+        if home and home != "/":
+            value = value.replace(home, "~")
+        return VOLUME_RE.sub("/Volumes/<volume>", value)
     return value
 
 
@@ -706,12 +880,15 @@ def human_summary(doc: dict[str, Any], limit: int = 40) -> str:
                          f"{_fmt(m['noise_floor']):>9}  {'FLAG ' if m['flagged'] else ''}{tag}")
         if len(rows) > limit:
             lines.append(f"... {len(rows) - limit} more metrics in the JSON")
-        if comp.get("insufficient_pairs"):
-            lines.append(f"insufficient A/A pairs (< {comp['min_pairs']}), not compared: "
-                         f"{len(comp['insufficient_pairs'])} metrics")
+        for key in ("presence_changed", "one_sided", "insufficient_runs", "spread_growth"):
+            if comp.get(key):
+                lines.append(f"{key}: {', '.join(comp[key][:8])}"
+                             + (" ..." if len(comp[key]) > 8 else ""))
+        lines.append(f"alpha={comp['alpha']}  expected false flags in an A/A: "
+                     f"{comp['expected_false_flags']}")
     quality = doc.get("quality")
     if quality:
-        lines.append(f"quality ok={quality['ok']} moved={quality['quality_counts_moved']}")
+        lines.append(f"quality ok={quality['ok']} reasons={quality.get('reasons')}")
     for note in doc.get("notes", []):
         lines.append(f"note: {note}")
     return "\n".join(lines)

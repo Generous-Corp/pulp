@@ -231,16 +231,39 @@ What to know before trusting a number:
   no thread CPU time, so there is no per-slice CPU. Process CPU is from the OS.
   `*_wall_ms` (REAPER's own timing of the insert and show calls) is reported,
   labelled noisy, and never decides.
-- **The floor.** Noise floor per metric = the largest absolute A/A delta over at
-  least 3 pairs (A/A mode pairs round i of A with A'; compare mode pairs
-  consecutive rounds of the same build). Fewer pairs means not compared, never
-  flagged. Rounds alternate which build goes first.
+- **The floor comes from the baseline only, in the statistic the delta uses.**
+  sigma = 1.4826 * MAD(baseline runs), SE of a median difference = 1.2533 *
+  sigma * sqrt(1/nB + 1/nC), and a metric flags when |median(C) - median(B)| >
+  k * SE, with k calibrated per run count for a per-metric false-flag rate
+  `--alpha` (0.05 default; seeded simulation: at N=10 a +2 sigma shift flags
+  ~80% of the time, an A/A ~5% per metric; at N=3 k is 16, so N=3 proves counts
+  only). An earlier floor took the largest delta of any pair, candidate pairs
+  included: a noisy candidate widened its own floor and detection FELL as runs
+  grew. Candidate spread growth is its own flag (`spread_growth`). A/A mode runs
+  the same path; flags beyond the binomial 99th percentile are `aa_noisy`.
+  Many metrics means some false flags (`expected_false_flags`); a gate should
+  name its few deciding metrics with `--decide GLOB`.
+- **Requested but not measured never exits 0.** A slice present on one side and
+  absent on the other is a FAIL (`presence_changed`; a vanished slice is not an
+  improvement). A deciding metric with one side missing, or fewer than
+  `--min-runs` runs, an editor requested on a locked display, an unverifiable
+  expectation, an idle window the cap cut short, or a leftover REAPER, is
+  INCONCLUSIVE (exit 3). Usage errors exit 1, never 2 (2 is SKIP).
 - **Quality before speed.** An expected slice that is absent is a FAIL (an
   instrumentation gap, not a speedup); defaults expect the format's lifecycle
-  spans in both scenarios, `--no-default-expect` drops them (Vellum-UI editors
+  spans in the session and in both scenarios, `--no-default-expect` drops them (Vellum-UI editors
   emit a different set). Event-driven slice counts must repeat exactly across
   rounds; timer-driven counts (frames, paints, GPU submits) only need to stay
-  inside the floor, and a frame or repaint count that moved fails `quality.ok`.
+  inside the floor. `timer_driven` is per slice (group default plus
+  `{"name": ..., "timer_driven": false}` overrides), and slice names may be
+  globs (`--add-slice js:script_*`). A frame, repaint or present count that
+  moved fails `quality.ok`; with `--editor`, missing frame or repaint counts
+  make it null (INCONCLUSIVE), and `visual_parity`/`audio_parity` say
+  `not_checked` because nothing here compares pixels or audio.
+- **Step CPU is narrow and net.** `load_cpu_ms` spans only the insert call (to
+  the first sample after it), and `*_cpu_net_ms` subtracts the empty REAPER's
+  rate over the window. Without that, cold and warm both read ~348 ms because
+  the window was REAPER idling through the settle.
 - **Editor needs an unlocked display.** With the console locked, editor-group
   slices, frame metrics and the idle window (when `--editor`) are INCONCLUSIVE,
   never zero.
