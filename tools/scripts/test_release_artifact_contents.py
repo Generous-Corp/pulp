@@ -2538,8 +2538,8 @@ class SdkUiSourceDetection(unittest.TestCase):
             'set(PULP_SDK_UI_FROM_VELLUM "ON")\nunset(PULP_SDK_UI_FROM_VELLUM)\n',
             'set(PULP_SDK_UI_FROM_VELLUM ON)\n',
             'set(PULP_SDK_UI_FROM_VELLUM "ON" CACHE BOOL "")\n',
-            '# set(PULP_SDK_UI_FROM_VELLUM "ON")\nset(PULP_SDK_UI_FROM_VELLUM "OFF")\n',
             'set(PULP_SDK_UI_FROM_VELLUM "maybe")\n',
+            'set(PULP_SDK_UI_FROM_VELLUM "")\n',
         ]
         for config in refused:
             with self.subTest(config=config), tempfile.TemporaryDirectory() as td:
@@ -2559,10 +2559,11 @@ class SdkUiSourceDetection(unittest.TestCase):
         cases = {
             'set(PULP_SDK_UI_FROM_VELLUM "ON")\n': True,
             'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n': False,
-            'set(PULP_SDK_UI_FROM_VELLUM "")\n': False,
             # An SDK from before the flag: it only reads it, or names it nowhere.
             'if(PULP_SDK_UI_FROM_VELLUM)\nendif()\n': False,
             "include(Other)\n": False,
+            # A commented-out assignment is not code; CMake ignores it too.
+            '# set(PULP_SDK_UI_FROM_VELLUM "ON")\nset(PULP_SDK_UI_FROM_VELLUM "OFF")\n': False,
             None: False,
         }
         for config, expected in cases.items():
@@ -2629,6 +2630,60 @@ class SdkUiSourceDetection(unittest.TestCase):
         # line in the form it looks for.
         template = (ROOT / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
         self.assertIn('set(PULP_SDK_UI_FROM_VELLUM "@PULP_SDK_UI_FROM_VELLUM@")', template)
+
+
+class UiModeParity(unittest.TestCase):
+    """The release verifier and the staged-SDK gate read the UI mode alike."""
+
+    CONFIGS = [
+        'set(PULP_SDK_UI_FROM_VELLUM "ON")\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "OFF")\nif(PULP_SDK_UI_FROM_VELLUM)\nendif()\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "ON")\nset(PULP_SDK_UI_FROM_VELLUM "OFF")\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "ON")\nunset(PULP_SDK_UI_FROM_VELLUM)\n',
+        'set(PULP_SDK_UI_FROM_VELLUM ON)\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "ON" CACHE BOOL "")\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "ON") set(PULP_SDK_UI_FROM_VELLUM "OFF")\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "maybe")\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "ON")\nmessage(STATUS "${PULP_SDK_UI_FROM_VELLUM}")\n',
+        '# set(PULP_SDK_UI_FROM_VELLUM "OFF")\nset(PULP_SDK_UI_FROM_VELLUM "ON")\n',
+        'set(PULP_SDK_UI_FROM_VELLUM "ON")\nset(_x\n  PULP_SDK_UI_FROM_VELLUM)\n',
+    ]
+
+    def test_both_readers_agree(self) -> None:
+        import check_vellum_sdk_staging as staging
+
+        for config in self.CONFIGS:
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as td:
+                prefix = Path(td) / "prefix"
+                (prefix / "lib/cmake/Pulp").mkdir(parents=True)
+                (prefix / "lib/cmake/Pulp/PulpConfig.cmake").write_text(config, encoding="utf-8")
+                staged, staged_error = staging.recorded_ui_mode(prefix)
+                with rac.Archive(SdkUiSourceDetection._archive(None, Path(td), config)) as archive:
+                    try:
+                        released = rac.sdk_ui_from_vellum(archive)
+                        released_error = None
+                    except rac.ContentError as error:
+                        released, released_error = None, error
+                self.assertEqual(staged_error is None, released_error is None,
+                                 f"staged: {staged_error}; release: {released_error}")
+                if staged_error is None:
+                    self.assertEqual(staged, released)
+
+    def test_another_installed_cmake_file_may_not_assign_the_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sdk.tar.gz"
+            members = {
+                rac.SDK_PULP_CONFIG_MEMBER: b'set(PULP_SDK_UI_FROM_VELLUM "OFF")\n',
+                "pulp-sdk/lib/cmake/Pulp/PulpTargets.cmake": b'set(PULP_SDK_UI_FROM_VELLUM "ON")\n',
+            }
+            with tarfile.open(path, "w:gz") as tar:
+                for name, data in members.items():
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            with rac.Archive(path) as archive:
+                with self.assertRaisesRegex(rac.ContentError, "only PulpConfig.cmake may record it"):
+                    rac.sdk_ui_from_vellum(archive)
 
 
 class StandaloneHostCapabilityHistoricalFailures(unittest.TestCase):

@@ -148,48 +148,98 @@ def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple
     )
 
 
+# The UI-mode rule is check_vellum_sdk_staging.py's (the staged-SDK gate),
+# kept in step by test_release_artifact_contents.UiModeParity. It is mirrored
+# rather than imported because a backfill run copies this verifier alone.
+_UI_MODE_RE = re.compile(r'^set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)$')
+_UI_MODE_TOKEN = "UI_FROM_VELLUM"
+_UI_MODE_READ_RE = re.compile(r"^\s*(?:else)?if\s*\(|^\s*endif\s*\(", re.IGNORECASE)
+_UI_MODE_DEREF_RE = re.compile(r"\$\{PULP_SDK_UI_FROM_VELLUM\}")
+_UI_MODE_ASSIGN_RE = re.compile(
+    r"\b(?:set|unset|option)\s*\(\s*\"?[\w${}]*UI_FROM_VELLUM|^\s*\"?[\w${}]*UI_FROM_VELLUM\b",
+    re.IGNORECASE,
+)
+
+
+def _ui_mode_code_lines(text: str) -> list[tuple[int, str]]:
+    lines = []
+    for number, line in enumerate(text.splitlines(), 1):
+        code = line.split("#", 1)[0]
+        if _UI_MODE_TOKEN in code:
+            lines.append((number, code.rstrip()))
+    return lines
+
+
+def pulp_config_ui_mode(text: str) -> tuple[list[str], str | None]:
+    """The PULP_SDK_UI_FROM_VELLUM values PulpConfig.cmake text assigns.
+
+    Only the one form the install writes, a quoted
+    ``set(PULP_SDK_UI_FROM_VELLUM "...")`` line, is read. Any other line that
+    names the mode, other than a condition or a ``${...}`` read, could change
+    what CMake evaluates, so it is returned as the error.
+    """
+    found = []
+    for number, code in _ui_mode_code_lines(text):
+        match = _UI_MODE_RE.match(code)
+        if match:
+            found.append(match.group(1))
+        elif not _UI_MODE_ASSIGN_RE.search(code) and (
+            _UI_MODE_READ_RE.match(code)
+            or _UI_MODE_TOKEN not in _UI_MODE_DEREF_RE.sub("", code)
+        ):
+            continue
+        else:
+            return found, (
+                f"PulpConfig.cmake:{number} names PULP_SDK_UI_FROM_VELLUM in a form "
+                f"the verifier cannot evaluate ({code.strip()!r})"
+            )
+    return found, None
+
+
 def sdk_ui_from_vellum(archive: "Archive") -> bool:
     """Whether the archive's PulpConfig.cmake records an SDK whose UI comes from Vellum.
 
-    The installed template writes exactly one quoted assignment; an SDK from
-    before the flag existed writes none and is not one. Any other form (a
-    second assignment, an unset, an unquoted, cached or commented-out one) is
-    refused rather than read, so the verifier never takes a value CMake would
-    not end up with.
+    It must assign PULP_SDK_UI_FROM_VELLUM exactly once, as the install
+    writes it, to ON or OFF, and no other installed CMake file may assign it.
+    An SDK from before the flag existed assigns it nowhere and reads as one
+    with Pulp's own UI.
     """
-    if SDK_PULP_CONFIG_MEMBER not in set(archive.members):
+    names = set(archive.members)
+    if SDK_PULP_CONFIG_MEMBER not in names:
         return False
     config = archive.read(SDK_PULP_CONFIG_MEMBER, limit=4 * 1024 * 1024).decode(
         "utf-8", errors="replace"
     )
-    mentions = re.findall(r"^.*\bPULP_SDK_UI_FROM_VELLUM\b.*$", config, re.M)
-    writes = [
-        line
-        for line in mentions
-        if re.match(r"\s*(?:set|unset|option)\s*\(\s*PULP_SDK_UI_FROM_VELLUM\b", line, re.I)
-        or re.match(r"\s*#.*\bset\s*\(\s*PULP_SDK_UI_FROM_VELLUM\b", line, re.I)
-    ]
-    if not writes:
-        return False
-    match = (
-        re.fullmatch(r'set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)', writes[0].strip())
-        if len(writes) == 1
-        else None
-    )
-    if match is None:
-        raise ContentError(
-            f"{archive.path.name}: {SDK_PULP_CONFIG_MEMBER} must assign "
-            f"PULP_SDK_UI_FROM_VELLUM exactly once as set(PULP_SDK_UI_FROM_VELLUM \"...\"); "
-            f"found {len(writes)} assignment(s)"
+    found, error = pulp_config_ui_mode(config)
+    if error is None and len(found) > 1:
+        error = (
+            f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {len(found)} times; "
+            "exactly one set(PULP_SDK_UI_FROM_VELLUM \"ON\"|\"OFF\") is allowed"
         )
-    value = match.group(1).upper()
-    if value in {"ON", "TRUE", "1", "YES"}:
-        return True
-    if value in {"", "OFF", "FALSE", "0", "NO"}:
-        return False
-    raise ContentError(
-        f"{archive.path.name}: PULP_SDK_UI_FROM_VELLUM has an unrecognised value {match.group(1)!r}"
-    )
+    if error is None and found and found[0] not in ("ON", "OFF"):
+        error = f"PulpConfig.cmake records PULP_SDK_UI_FROM_VELLUM {found[0]!r}, not ON or OFF"
+    if error is None:
+        cmake_dir = SDK_PULP_CONFIG_MEMBER.rsplit("/", 2)[0] + "/"
+        for member in sorted(names):
+            if (
+                member == SDK_PULP_CONFIG_MEMBER
+                or not member.startswith(cmake_dir)
+                or not member.endswith(".cmake")
+            ):
+                continue
+            text = archive.read(member, limit=4 * 1024 * 1024).decode("utf-8", errors="replace")
+            for number, code in _ui_mode_code_lines(text):
+                if _UI_MODE_ASSIGN_RE.search(code):
+                    error = (
+                        f"{member}:{number} assigns the UI mode ({code.strip()!r}); "
+                        "only PulpConfig.cmake may record it"
+                    )
+                    break
+            if error:
+                break
+    if error:
+        raise ContentError(f"{archive.path.name}: {error}")
+    return bool(found) and found[0] == "ON"
 
 
 CONTROL_STANDALONE_HOST_MANIFEST_FIELDS = frozenset(
