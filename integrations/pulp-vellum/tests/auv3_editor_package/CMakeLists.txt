@@ -43,3 +43,71 @@ if(CMAKE_NM AND TARGET PulpAuv3VellumEditor_AUv3 AND TARGET PulpAuv3VellumEditor
     set_tests_properties(vellum-auv3-appex-editor-package PROPERTIES
         LABELS pulp-vellum TIMEOUT 60)
 endif()
+
+# The same AUv3 shape declared through UI_ENGINE vellum, once with a UI_SCRIPT
+# and once with the generated parameter editor. Each test signs a copy of the
+# host app ad hoc, verifies the app, appex and framework, loads the signed
+# framework into a probe process, creates the audio unit through the
+# framework's own factory (no pluginkit) and opens and captures the editor with
+# no window.
+add_executable(pulp-test-auv3-vellum-engine-probe engine_editor_probe.mm)
+target_link_libraries(pulp-test-auv3-vellum-engine-probe PRIVATE
+    pulp::format-core "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudioKit")
+
+find_program(_pulp_auv3_codesign codesign)
+set(_pulp_auv3_engine_plugins "")
+if(TARGET pulp-vellum-scripted)
+    list(APPEND _pulp_auv3_engine_plugins "PulpAuv3VellumScripted;PAvS;scripted")
+endif()
+list(APPEND _pulp_auv3_engine_plugins "PulpAuv3VellumAuto;PAvA;auto")
+while(_pulp_auv3_engine_plugins)
+    list(POP_FRONT _pulp_auv3_engine_plugins _plugin _code _expect)
+    set(_script_args "")
+    if(_expect STREQUAL "scripted")
+        set(_script_args UI_SCRIPT ui/main.js)
+    endif()
+    set(PULP_AUV3_ENTRY_SOURCE ${PULP_ROOT_DIR}/examples/pulp-gain/au_v3_entry.cpp)
+    pulp_add_plugin(${_plugin}
+        UI_ENGINE         vellum
+        ${_script_args}
+        FORMATS           AUv3
+        PLUGIN_NAME       "${_plugin}"
+        BUNDLE_ID         "dev.pulp.test.${_expect}-auv3-vellum-engine"
+        MANUFACTURER      "Pulp"
+        VERSION           "1.0.0"
+        CATEGORY          Effect
+        PLUGIN_CODE       "${_code}"
+        MANUFACTURER_CODE "PlEu")
+    unset(PULP_AUV3_ENTRY_SOURCE)
+    target_include_directories(${_plugin}_Core INTERFACE ${PULP_ROOT_DIR}/examples/pulp-gain)
+    if(NOT _pulp_auv3_codesign OR NOT TARGET ${_plugin}_AUv3Host)
+        continue()
+    endif()
+    add_test(NAME vellum-auv3-engine-editor-${_expect}
+        COMMAND ${CMAKE_COMMAND}
+            -DCODESIGN=${_pulp_auv3_codesign}
+            -DPROBE=$<TARGET_FILE:pulp-test-auv3-vellum-engine-probe>
+            -DAPP=$<TARGET_BUNDLE_DIR:${_plugin}_AUv3Host>
+            -DNAME=${_plugin}
+            -DTYPE=aufx -DSUBTYPE=${_code} -DMANUFACTURER=PlEu
+            -DEXPECT=${_expect}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/engine-editor-${_expect}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_engine_editor.cmake)
+    # The AU v3 controller opens no editor under CI, PULP_HEADLESS,
+    # PULP_TEST_MODE or PULP_DISABLE_PLUGIN_EDITOR; the probe opens it in a
+    # view no window ever holds.
+    set_tests_properties(vellum-auv3-engine-editor-${_expect} PROPERTIES
+        LABELS pulp-vellum TIMEOUT 120
+        ENVIRONMENT_MODIFICATION
+            "CI=unset:;PULP_HEADLESS=unset:;PULP_TEST_MODE=unset:;PULP_DISABLE_PLUGIN_EDITOR=unset:")
+    if(_expect STREQUAL "scripted" AND CMAKE_NM)
+        # The framework holds the Vellum scripted editor and none of Pulp's
+        # own view stack.
+        add_test(NAME vellum-auv3-engine-route-scripted
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
+                "-DBINARY=$<TARGET_FILE:${_plugin}_AUv3Framework>" -DROUTE=vellum
+                -P ${PULP_ROOT_DIR}/test/fixtures/ui_script_plugin/check_vellum_route.cmake)
+        set_tests_properties(vellum-auv3-engine-route-scripted PROPERTIES
+            LABELS pulp-vellum TIMEOUT 60)
+    endif()
+endwhile()
