@@ -12,25 +12,37 @@
 #include <pulp_tooling/gpu_probe/probe_result.hpp>
 #include <pulp_tooling/gpu_probe/recipes.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace pulp_mcp {
 namespace {
 
+// The probe id of the GPU compute probe in GPU-health evidence.
+constexpr std::string_view kComputeProbeId = "gpu-compute-magnitude";
+
 std::mutex g_executable_mutex;
 std::filesystem::path g_mcp_executable;
 
-std::string tool_result(int exit_code, const std::string& evidence_json, bool is_error) {
-    const auto structured =
-        "{\"exit_code\":" + std::to_string(exit_code) + ",\"evidence\":" + evidence_json + "}";
-    auto payload = "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(evidence_json) + "}]";
+std::string tool_result(int exit_code, const std::string& evidence_json, bool is_error,
+                        const std::string& rendering_json = {}) {
+    auto structured =
+        "{\"exit_code\":" + std::to_string(exit_code) + ",\"evidence\":" + evidence_json;
+    if (!rendering_json.empty())
+        structured += ",\"rendering\":" + rendering_json;
+    structured += "}";
+    auto payload = "{\"content\":[{\"type\":\"text\",\"text\":" + json_string(evidence_json) + "}";
+    if (!rendering_json.empty())
+        payload += ",{\"type\":\"text\",\"text\":" + json_string(rendering_json) + "}";
+    payload += "]";
     if (is_error)
         payload += ",\"isError\":true";
     return payload + ",\"structuredContent\":" + structured + "}";
@@ -213,6 +225,38 @@ std::string handle_gpu_doctor(const std::string& params_json) {
         return local_error(run.status, "incoherent-cli-output",
                            "pulp-cpp doctor gpu evidence does not match the requested render mode",
                            run.output);
+
+    // Where Pulp's UI comes from Vellum, `pulp-cpp doctor gpu` checks only the
+    // GPU compute probe itself and hands rendering health to `vellum
+    // diagnose-gpu`, whose report goes to stderr. The evidence verdict is then
+    // at best `unavailable`, and the exit combines the compute probe with
+    // Vellum's answer: a failing compute probe is always 1, and only a passing
+    // one can reach 0.
+    if (ui_from_vellum() && expected_render_requested) {
+        const auto compute =
+            std::find_if(evidence->probes.begin(), evidence->probes.end(),
+                         [](const auto& probe) { return probe.probe_id == kComputeProbeId; });
+        if (compute == evidence->probes.end())
+            return local_error(run.status, "incoherent-cli-output",
+                               "pulp-cpp doctor gpu evidence has no GPU compute probe", run.output,
+                               process.stderr_output);
+        using pulp::tooling::gpu_health::Verdict;
+        const bool coherent = compute->verdict == Verdict::fail ? run.status == 1
+                              : compute->verdict == Verdict::pass
+                                  ? run.status >= 0 && run.status <= 2
+                                  : run.status == 1 || run.status == 2;
+        if (!coherent)
+            return local_error(run.status, "incoherent-cli-output",
+                               "pulp-cpp doctor gpu exit status does not match its compute "
+                               "probe and the Vellum rendering check",
+                               run.output, process.stderr_output);
+        const auto rendering =
+            "{\"forwarded_to\":\"vellum diagnose-gpu\",\"compute_verdict\":" +
+            json_string(std::string(pulp::tooling::gpu_health::to_string(compute->verdict))) +
+            ",\"report\":" + json_string(process.stderr_output) + "}";
+        return tool_result(run.status, pulp::tooling::gpu_health::to_json(*evidence),
+                           run.status != 0, rendering);
+    }
 
     int expected_status = 1;
     switch (evidence->verdict) {

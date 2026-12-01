@@ -152,6 +152,14 @@ stack into `pulp-mcp` or parse human output. Keep these surfaces synchronized:
 - the `skia-gpu-build` and Pulp–Vellum routing skills plus
   `tools/scripts/skill_path_map.json`
 
+Where Pulp's UI comes from Vellum (`ui_from_vellum()`), `doctor gpu` runs only
+the GPU compute probe and forwards rendering health to `vellum diagnose-gpu`
+on stderr, so its verdict is at best `unavailable` and its exit combines the
+two. `pulp_gpu_doctor` then requires the `gpu-compute-magnitude` probe, holds
+the exit to the compute floor (a failing compute probe exits 1; only a passing
+one may exit 0), and returns Vellum's report as `structuredContent.rendering`.
+Outside that build the exit must equal the verdict's, as before.
+
 A pulp-mcp tool must not take the server down. `choc::value` throws when code
 reads a member of a value that is not an object, and the GPU-health parser used
 to call `hasObjectMember` on whatever `choc::json::parse` returned. When `pulp-cpp doctor gpu` printed nothing (exit
