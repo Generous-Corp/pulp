@@ -623,6 +623,9 @@ std::optional<HealthResult> from_json(std::string_view json, std::string* error)
         return fail(std::string("JSON parse error: ") + exception.what());
     }
 
+    if (!root.isObject())
+        return fail("$ must be a JSON object");
+
     std::string parse_error;
     static constexpr std::array v1_root_fields{
         "schema", "version", "run_id", "render_requested", "verdict",

@@ -29,7 +29,21 @@ target_compile_definitions(pulp-tool-gpu-probe-model PUBLIC
     PULP_GPU_PROBE_RENDERER3D_CALLABLE=${_pulp_gpu_probe_renderer3d_callable}
     PULP_GPU_PROBE_THREEJS_CALLABLE=${_pulp_gpu_probe_threejs_callable})
 
-# The native recipes, built under the same predicate the callable flags above
+# The compute and STFT recipes need only the GPU device layer and GPU audio,
+# so they build wherever the GPU is on, the in-tree Vellum UI mode included.
+if(_pulp_gpu_probe_gpu_callable)
+    add_library(pulp-tool-gpu-compute-recipes STATIC
+        src/compute_recipes.cpp)
+    add_library(pulp::tool-gpu-compute-recipes ALIAS pulp-tool-gpu-compute-recipes)
+    target_compile_features(pulp-tool-gpu-compute-recipes PUBLIC cxx_std_20)
+    target_compile_definitions(pulp-tool-gpu-compute-recipes PRIVATE
+        PULP_GPU_PROBE_NATIVE_TEST_FAULTS=$<BOOL:${PULP_BUILD_TESTS}>)
+    target_link_libraries(pulp-tool-gpu-compute-recipes
+        PUBLIC pulp::tool-gpu-probe-model
+        PRIVATE pulp::gpu-audio pulp::gpu-device pulp::signal pulp::runtime)
+endif()
+
+# The renderer recipes, built under the same predicate the callable flags above
 # come from (see PulpGpuProbeCapabilities.cmake).
 if(_pulp_gpu_probe_native)
     if(UNIX AND NOT EMSCRIPTEN)
@@ -82,8 +96,8 @@ if(_pulp_gpu_probe_native)
         PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_link_libraries(pulp-tool-gpu-probe-recipes
-        PUBLIC pulp::tool-gpu-probe-model
-        PRIVATE pulp::gpu-audio pulp::render pulp::runtime)
+        PUBLIC pulp::tool-gpu-compute-recipes
+        PRIVATE pulp::render pulp::runtime)
     if(PULP_HAS_THREEJS)
         file(SHA256 "${threejs_SOURCE_DIR}/build/three.webgpu.js"
             PULP_GPU_PROBE_THREEJS_WEBGPU_SHA256)

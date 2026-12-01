@@ -152,6 +152,17 @@ stack into `pulp-mcp` or parse human output. Keep these surfaces synchronized:
 - the `skia-gpu-build` and Pulp–Vellum routing skills plus
   `tools/scripts/skill_path_map.json`
 
+A pulp-mcp tool must not take the server down. `choc::value` throws when code
+reads a member of a value that is not an object, and the GPU-health parser used
+to call `hasObjectMember` on whatever `choc::json::parse` returned. When `pulp-cpp doctor gpu` printed nothing (exit
+2, its reason on stderr), the throw escaped the tool handler and aborted
+`pulp-mcp`, so every later request failed on a dead pipe. The parser now
+refuses a non-object document, the GPU tools put the CLI's stderr in their
+`malformed-cli-output` error, and `handle_request_raw` in
+`tools/mcp/pulp_mcp.cpp` turns any exception a handler throws into a typed
+`internal-error` result. A new parser that walks `choc` values must check
+`isObject()` on the root before reading members.
+
 This subcommand fits the existing CLI-maintenance, Skia GPU build, and routing
 skills; adding a separate GPU-doctor skill would duplicate their ownership.
 
@@ -659,10 +670,17 @@ renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
 names would make it load Vellum's shared libraries for no command). Four
 command paths need what the mode leaves out, and each says so and exits 2
 rather than failing to compile or linking around it:
-- `pulp gpu probe` and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
+- `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
+  `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
   `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
-  `pulp::tool-gpu-health-probes` is not defined). The CLI then links the result
-  models alone, so `pulp gpu recipes` still lists the catalog.
+  `pulp::tool-gpu-health-probes` is not defined). The renderer recipes' refusal
+  names the Vellum issue that tracks their coverage. The compute and STFT
+  recipes live in `pulp::tool-gpu-compute-recipes`
+  (`tools/cli/gpu_probe/src/compute_recipes.cpp`), which links only the GPU
+  device layer and GPU audio, so they still run in the mode;
+  `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
+  files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
+  catalog either way.
 - `pulp design`, which treats design import as off in the mode.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check.
