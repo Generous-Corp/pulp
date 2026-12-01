@@ -635,6 +635,8 @@ std::vector<HostParamInfo> SignalGraph::cached_or_live_params_locked_(const Grap
             param.max_value = source.range.max;
             param.default_value = source.range.default_value;
             param.rate = source.rate;
+            param.flags.automatable = state::is_automatable_param(source);
+            param.flags.read_only = state::is_read_only_param(source);
             param.flags.stepped = state::is_discrete_param(source);
             param.flags.rampable = !param.flags.stepped;
             param.flags.modulatable = !param.flags.stepped;

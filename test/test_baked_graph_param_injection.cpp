@@ -787,8 +787,10 @@ TEST_CASE("tempo-derived batch reaches the baked graph and refuses partial updat
                                            const BakedParamView& params) {
         auto* samples = out.channel_ptr(0);
         samples[0] = params.value_at(kProbeId, 0);
-        for (int frame = 1; frame < count; ++frame)
+        for (int frame = 1; frame + 1 < count; ++frame)
             samples[frame] = params.value_at(kCompanion, frame);
+        if (count > 1)
+            samples[count - 1] = params.value_at(kProbeId, count - 1);
     };
     BakedFixture fx(type);
     auto injector = fx.baked().claim_param_injection(fx.custom_node);
@@ -797,22 +799,54 @@ TEST_CASE("tempo-derived batch reaches the baked graph and refuses partial updat
     pulp::format::ProcessContext context;
     context.num_samples = kFrames;
     context.tempo_bpm = 120;
-    const std::array plain{pulp::state::ParameterEvent{kCompanion, 4, 0.75f}};
+    const std::array plain{pulp::state::ParameterEvent{kCompanion, 4, 0.75f, 2 * kFrames}};
 
-    REQUIRE(publish_tempo_parameters(injector, scratch, plain, bindings, context) ==
+    REQUIRE(publish_tempo_parameters(injector, scratch, plain, bindings, context, 3 * kFrames) ==
             TempoParamPublishStatus::Published);
     context.tempo_bpm = 0;
     REQUIRE(publish_tempo_parameters(injector, scratch, {}, bindings, context) ==
             TempoParamPublishStatus::InvalidInput);
+    context.tempo_bpm = 60;
+    const std::array stale_binding{TempoParamBinding{.parameter = 99}};
+    CHECK(publish_tempo_parameters(injector, scratch, plain, stale_binding, context) ==
+          TempoParamPublishStatus::InvalidInput);
+    const std::array stale_edit{pulp::state::ParameterEvent{99, 4, 0.5f}};
+    CHECK(publish_tempo_parameters(injector, scratch, stale_edit, bindings, context) ==
+          TempoParamPublishStatus::InvalidInput);
+    std::array<pulp::state::ParameterEvent, pulp::state::ParameterEventQueue::kCapacity - 2>
+        impossible;
+    impossible.fill({kCompanion, 4, 0.25f});
+    CHECK(publish_tempo_parameters(injector, scratch, impossible, bindings, context) ==
+          TempoParamPublishStatus::OverCapacity);
+    std::array<pulp::state::ParameterEvent, pulp::state::ParameterEventQueue::kCapacity - 3>
+        crowded;
+    crowded.fill({kCompanion, 8, 0.25f});
+    crowded.back() = {kCompanion, 9, 0.9f};
+
+    context.tempo_bpm = 120;
     const auto first = run_block(*fx.result.processor, impulse(kFrames));
-    CHECK(first.front() == 500.0f);
+    CHECK(first.front() == 0.0f);
     CHECK(first[3] == 0.0f);
-    CHECK(first[4] == 0.75f);
+    CHECK(first[4] == 0.0f);
+
+    const auto continued = run_block(*fx.result.processor, impulse(kFrames));
+    CHECK(continued.front() > 150.0f);
+    CHECK(continued.front() < 180.0f);
+    CHECK(continued[4] > 0.3f);
+    CHECK(continued[4] < 0.4f);
 
     context.tempo_bpm = 60;
-    REQUIRE(publish_tempo_parameters(injector, scratch, {}, bindings, context) ==
+    REQUIRE(publish_tempo_parameters(injector, scratch, crowded, bindings, context, 2 * kFrames) ==
             TempoParamPublishStatus::Published);
-    CHECK(run_block(*fx.result.processor, impulse(kFrames)).front() == 1000.0f);
+    const auto next = run_block(*fx.result.processor, impulse(kFrames));
+    CHECK(next.front() > 300.0f);
+    CHECK(next.front() < 360.0f);
+    CHECK(next[127] > 600.0f);
+    CHECK(next[127] < 700.0f);
+    CHECK(next[4] == 0.75f);
+    CHECK(next[7] == 0.75f);
+    CHECK(next[8] == 0.25f);
+    CHECK(next[9] == 0.9f);
 }
 
 TEST_CASE("tempo parameter uses meter for bars and exact divisions for notes",

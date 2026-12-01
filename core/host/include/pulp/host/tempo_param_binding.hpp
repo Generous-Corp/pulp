@@ -32,7 +32,9 @@ enum class TempoParamPublishStatus { Published, InvalidHandle, InvalidInput, Ove
 /// change. Initial publication normally uses zero ramp frames. Re-publishing
 /// restarts an authored ramp. Keep ordinary values and derived values in the
 /// same batch since the mailbox keeps the latest publication.
-/// Invalid or over-capacity batches leave the earlier publication untouched.
+/// All IDs must be declared on the claimed node. Batch capacity reserves
+/// one slot per declared parameter for continuing ramps. Rejected batches
+/// leave the earlier publication untouched.
 /// Scratch remains caller-owned and must be distinct from the plain events.
 TempoParamPublishStatus publish_tempo_parameters(ParamInjector& injector,
                                                  state::ParameterEventQueue& scratch,

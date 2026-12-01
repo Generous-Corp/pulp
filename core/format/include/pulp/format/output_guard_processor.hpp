@@ -37,6 +37,7 @@ class OutputGuardProcessor final : public Processor {
             .name = "Ceiling",
             .unit = "linear",
             .range = {0.01f, defaults.runaway_level, defaults.ceiling},
+            .automatable = false,
         });
     }
 

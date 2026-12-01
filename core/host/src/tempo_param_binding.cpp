@@ -1,5 +1,6 @@
 #include <pulp/host/tempo_param_binding.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -50,14 +51,18 @@ TempoParamPublishStatus publish_tempo_parameters(ParamInjector& injector,
                                                  std::int32_t ramp_frames) noexcept {
     if (!injector.valid())
         return TempoParamPublishStatus::InvalidHandle;
-    if (plain.size() > scratch.capacity() || derived.size() > scratch.capacity() - plain.size())
+    const auto ids = injector.declared_parameter_ids();
+    // The renderer can prepend one continuation per declared parameter.
+    const auto capacity = scratch.capacity() - std::min(scratch.capacity(), ids.size());
+    if (plain.size() > capacity || derived.size() > capacity - plain.size())
         return TempoParamPublishStatus::OverCapacity;
     if (context.num_samples <= 0 || ramp_frames < 0 || (plain.empty() && derived.empty()))
         return TempoParamPublishStatus::InvalidInput;
 
     scratch.clear();
     for (const auto& event : plain) {
-        if (!std::isfinite(event.value) || event.sample_offset < 0 ||
+        if (!std::binary_search(ids.begin(), ids.end(), event.param_id) ||
+            !std::isfinite(event.value) || event.sample_offset < 0 ||
             event.sample_offset >= context.num_samples || event.ramp_duration_sample_frames < 0 ||
             event.ramp_duration_sample_frames >
                 std::numeric_limits<std::int32_t>::max() - event.sample_offset)
@@ -65,6 +70,8 @@ TempoParamPublishStatus publish_tempo_parameters(ParamInjector& injector,
         scratch.push(event);
     }
     for (const auto& binding : derived) {
+        if (!std::binary_search(ids.begin(), ids.end(), binding.parameter))
+            return TempoParamPublishStatus::InvalidInput;
         const auto value = derive_tempo_parameter(binding, context);
         if (!value)
             return TempoParamPublishStatus::InvalidInput;

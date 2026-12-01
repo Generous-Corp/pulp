@@ -328,6 +328,8 @@ TEST_CASE("unified controls change the ceiling of a routed output guard",
     const auto node = graph.add_processor_node(guard);
     const auto output = graph.add_output_node(2);
     REQUIRE(node != 0);
+    CHECK_FALSE(
+        graph.connect_automation(input, 0, node, OutputGuardProcessor::kCeiling, 0.01f, 1.0f));
     for (int channel = 0; channel < 2; ++channel) {
         REQUIRE(graph.connect(input, channel, node, channel));
         REQUIRE(graph.connect(node, channel, output, channel));

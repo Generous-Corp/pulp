@@ -377,7 +377,7 @@
         "reset": "respond to the Processor reset boundary",
         "release": "control thread"
       },
-      "state_model": "One guard per processor and one stable StateStore parameter for the linear ceiling.",
+      "state_model": "One guard per processor and one stable user-editable StateStore parameter for the linear ceiling.",
       "seed_model": "none",
       "determinism": {
         "repeatability": "bit_exact",
@@ -421,7 +421,7 @@
           "minor": 0
         }
       },
-      "contract_digest": "sha256:5822ea3b26ed96ec6e2140d48a9e88d7940290501f362d75e5dda8fe31557533"
+      "contract_digest": "sha256:6f7b71e9c5229f37dc3e95796b8eef6dc326b36cc5ebc67254db1b2edcd9e706"
     },
     {
       "key": "audio.triggered-take",
@@ -8711,7 +8711,7 @@
         "platform_scope": "same_build",
         "transport_history": "input"
       },
-      "input_domain": "Positive finite BPM, positive meter values for bars, a typed period and units.",
+      "input_domain": "Declared baked parameter IDs, finite positive BPM, positive meter values for bars, a typed period and units.",
       "output_domain": "Plain milliseconds or Hz and optional ramp events for the baked node.",
       "units": [
         "BPM",
@@ -8730,9 +8730,12 @@
           "qualified_name": "pulp::host::derive_tempo_parameter",
           "target": "Pulp::host",
           "availability": {
-            "state": "available",
+            "state": "conditional",
             "platforms": [
-              "all"
+              "android",
+              "linux",
+              "macos",
+              "windows"
             ],
             "required_features": []
           }
@@ -8744,9 +8747,12 @@
           "qualified_name": "pulp::host::publish_tempo_parameters",
           "target": "Pulp::host",
           "availability": {
-            "state": "available",
+            "state": "conditional",
             "platforms": [
-              "all"
+              "android",
+              "linux",
+              "macos",
+              "windows"
             ],
             "required_features": []
           }
@@ -8764,7 +8770,7 @@
           "minor": 0
         }
       },
-      "contract_digest": "sha256:299f441ade781b174f3f73119824800880effe05a828051326b8258fa2d1f5fc"
+      "contract_digest": "sha256:be8f2216fd1e5cbb3ba77b1891d5367c7304d2069471dbf274e28e6a5aa246f7"
     },
     {
       "key": "timebase.tempo-map",
