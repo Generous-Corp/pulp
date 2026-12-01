@@ -256,6 +256,37 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             catch_discover_tests(pulp-test-standalone-vellum-editor TEST_SPEC "[vellum]"
                 PROPERTIES LABELS pulp-vellum-editor)
         endif()
+        # The first frame a plug-in editor presents, measured on both editor
+        # stacks with the same scripted documents. One source, built once per
+        # stack: each process carries one GPU stack and one copy of each
+        # statically linked runtime. Measurements only; the table goes to
+        # stdout. The environment keeps format-core's editor gate open.
+        if(APPLE AND NOT PULP_IOS AND TARGET pulp-vellum-scripted AND TARGET pulp-format-view)
+            set(_ffab_src ${PULP_ROOT_DIR}/test/test_editor_open_first_frame_ab_macos.mm)
+            set(_ffab_env CI=0 PULP_HEADLESS=0 PULP_TEST_MODE=0 PULP_DISABLE_PLUGIN_EDITOR=0
+                MTL_DEBUG_LAYER=0)
+            add_executable(pulp-test-editor-first-frame-ab-pulp ${_ffab_src})
+            target_compile_definitions(pulp-test-editor-first-frame-ab-pulp PRIVATE
+                PULP_FFAB_STACK_PULP=1)
+            target_link_libraries(pulp-test-editor-first-frame-ab-pulp PRIVATE
+                pulp::format pulp::view Catch2::Catch2WithMain "-framework AppKit"
+                "-framework ImageIO" "-framework CoreGraphics")
+            add_executable(pulp-test-editor-first-frame-ab-vellum ${_ffab_src})
+            target_compile_definitions(pulp-test-editor-first-frame-ab-vellum PRIVATE
+                PULP_FFAB_STACK_VELLUM=1)
+            target_link_libraries(pulp-test-editor-first-frame-ab-vellum PRIVATE
+                pulp-vellum-scripted Vellum::MirrorView_script Catch2::Catch2WithMain
+                Threads::Threads "-framework AppKit" "-framework ImageIO"
+                "-framework CoreGraphics")
+            foreach(_ffab_stack pulp vellum)
+                add_test(NAME pulp-editor-first-frame-ab-${_ffab_stack}
+                    COMMAND ${CMAKE_COMMAND} -E env --unset=PULP_EDITOR_OPEN ${_ffab_env}
+                        $<TARGET_FILE:pulp-test-editor-first-frame-ab-${_ffab_stack}>)
+                set_tests_properties(pulp-editor-first-frame-ab-${_ffab_stack} PROPERTIES
+                    LABELS "pulp-vellum-editor;first-frame" TIMEOUT 120
+                    SKIP_RETURN_CODE 4)
+            endforeach()
+        endif()
     else()
         message(STATUS "pulp-vellum: Vellum::MirrorView_core not in this Vellum SDK; "
             "skipping pulp-test-pulp-vellum-editor")

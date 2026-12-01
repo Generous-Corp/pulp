@@ -1,0 +1,673 @@
+// What a plug-in editor's first presented frame shows, measured on the two
+// editor stacks Pulp ships: the Pulp-UI editor (ViewBridge + the macOS GPU
+// plug-in host) and the Vellum-UI editor (pulp::vellum's scripted editor in
+// Vellum's macOS GPU plug-in host).
+//
+// This is a measurement, not a contract. Each stack opens the same scripted
+// documents through its production open path and captures the frame it would
+// present first, then one frame per display-link tick. Every frame is
+// classified against two references taken on the same stack:
+//
+//   background  an editor whose document creates nothing (`void 0;`)
+//   settled     the same editor after kTicks ticks
+//
+// A frame within the noise floor of `settled` is "settled", one within the
+// floor of `background` is "background", anything else is "partial". Every
+// row runs with and without a declared design viewport. The table is printed
+// to stdout (ROW/CTL lines); only properties that do not depend on the answer
+// are asserted (the references differ, a repeat capture is identical, a
+// deliberately partial frame classifies as partial, the document's deferred
+// callbacks all ran). PULP_FFAB_DUMP_DIR keeps each row's PNGs.
+//
+// The file builds twice, once per stack (PULP_FFAB_STACK_PULP or
+// PULP_FFAB_STACK_VELLUM), so each process carries one GPU stack and one copy
+// of every statically linked runtime.
+
+#include <TargetConditionals.h>
+
+#if TARGET_OS_OSX
+
+#import <AppKit/AppKit.h>
+#import <ImageIO/ImageIO.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <pulp/format/editor_assets.hpp>
+#include <pulp/format/processor.hpp>
+#include <pulp/state/store.hpp>
+
+#if defined(PULP_FFAB_STACK_PULP)
+#include <pulp/format/editor_idle_pump.hpp>
+#include <pulp/format/gpu_host_select.hpp>
+#include <pulp/format/view_bridge.hpp>
+#include <pulp/view/plugin_view_host.hpp>
+#include <pulp/view/scripted_ui.hpp>
+#elif defined(PULP_FFAB_STACK_VELLUM)
+#include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/editor_host.hpp>
+#include <pulp/vellum/scripted_editor.hpp>
+
+#include <vellum/view/plugin_view_host.hpp>
+#include <vellum/view/view.hpp>
+#else
+#error "define PULP_FFAB_STACK_PULP or PULP_FFAB_STACK_VELLUM"
+#endif
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+#if defined(PULP_FFAB_STACK_PULP)
+constexpr const char* kStack = "pulp-ui";
+#else
+constexpr const char* kStack = "vellum-ui";
+#endif
+
+constexpr int kTicks = 60;
+constexpr auto kTickPeriod = std::chrono::milliseconds(16);
+/// Per-channel tolerance when two pixels are compared.
+constexpr int kChannelTolerance = 2;
+
+// ── Documents ──────────────────────────────────────────────────────────────
+
+enum class Doc {
+    empty,
+    static_doc,
+    settling_plain,
+    settling_react,
+    /// Pulp only: the settling-react document in a session with the runtime
+    /// import API on, the @pulp/react captured-document lane.
+    settling_react_import,
+    partial_control
+};
+
+const char* doc_name(Doc d) {
+    switch (d) {
+    case Doc::empty: return "empty";
+    case Doc::static_doc: return "static";
+    case Doc::settling_plain: return "settling-raf";
+    case Doc::settling_react: return "settling-react";
+    case Doc::settling_react_import: return "settling-react+import";
+    case Doc::partial_control: return "partial-control";
+    }
+    return "?";
+}
+
+// Parameters the document reports through, so the measurement knows what ran
+// without reading pixels. Range 0..1, so plain and normalized values agree.
+enum ParamId : pulp::state::ParamID {
+    kSettleApi = 1, ///< __pulpRuntimeSettle__ exists in this realm
+    kRaf1 = 2,      ///< the first requestAnimationFrame callback ran
+    kRaf2 = 3,      ///< the nested requestAnimationFrame callback ran
+    kTimeout = 4,   ///< the setTimeout(0) queued by the nested frame ran
+};
+
+// Four labels at fixed positions: adding one never moves another, and none
+// animates, so a settled frame is stable.
+std::string document(Doc d) {
+    std::string s =
+        "var settleApi = typeof __pulpRuntimeSettle__ === 'function';\n"
+        "setParam('SettleApi', settleApi ? 1 : 0);\n"
+        "function L(id, text, y) {\n"
+        "  createLabel(id, text, 16, y, 360, 48);\n"
+        "  setFontSize(id, 32);\n"
+        "  setTextColor(id, '#ffffff');\n"
+        "}\n";
+    switch (d) {
+    case Doc::empty:
+        return "void 0;\n";
+    case Doc::static_doc:
+        s += "L('a', 'ALPHA', 16); L('b', 'BRAVO', 80); L('c', 'CHARLIE', 144);\n"
+             "L('d', 'DELTA', 208);\n"
+             "setParam('Raf1', 1); setParam('Raf2', 1); setParam('Timeout', 1);\n";
+        return s;
+    case Doc::settling_plain:
+    case Doc::settling_react:
+    case Doc::settling_react_import:
+        // The way a React root commits: part of the tree at evaluation, the
+        // rest in later frames and a zero-delay task. The react variant also
+        // asks the host to settle, as Pulp's runtime-import commit does.
+        s += "L('a', 'ALPHA', 16);\n"
+             "requestAnimationFrame(function () {\n";
+        if (d != Doc::settling_plain)
+            s += "  if (settleApi) __pulpRuntimeSettle__(4);\n";
+        s += "  L('b', 'BRAVO', 80); setParam('Raf1', 1);\n"
+             "  requestAnimationFrame(function () {\n"
+             "    L('c', 'CHARLIE', 144); setParam('Raf2', 1);\n"
+             "    setTimeout(function () { L('d', 'DELTA', 208); setParam('Timeout', 1); }, 0);\n"
+             "  });\n"
+             "});\n";
+        return s;
+    case Doc::partial_control:
+        // The settling document's first commit alone: a frame of it is
+        // partial by construction against the settling references.
+        s += "L('a', 'ALPHA', 16); L('b', 'BRAVO', 80);\n";
+        return s;
+    }
+    return s;
+}
+
+// ── Processor ──────────────────────────────────────────────────────────────
+
+class FfabProcessor final : public pulp::format::Processor {
+  public:
+    explicit FfabProcessor(std::string id) : id_(std::move(id)) {}
+
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "FirstFrameAB";
+        d.manufacturer = "Pulp";
+        d.bundle_id = id_;
+        d.version = "1.0.0";
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore& s) override {
+        for (const auto& [id, name] : {std::pair{kSettleApi, "SettleApi"}, std::pair{kRaf1, "Raf1"},
+                                       std::pair{kRaf2, "Raf2"}, std::pair{kTimeout, "Timeout"}}) {
+            pulp::state::ParamInfo info;
+            info.id = id;
+            info.name = name;
+            info.range = {0.0f, 1.0f, 0.0f};
+            s.add_parameter(info);
+        }
+    }
+    /// Declare a 400x300 design viewport, as an imported design does. Without
+    /// it the editor opens at the default 400x300 with no viewport.
+    bool design = false;
+    pulp::format::ViewSize view_size() const override {
+        if (!design)
+            return pulp::format::Processor::view_size();
+        auto v = pulp::format::view_size_from_design(400, 300);
+        v.design_width = 400;
+        v.design_height = 300;
+        return v;
+    }
+
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+
+#if defined(PULP_FFAB_STACK_PULP)
+    /// When set, the editor is a processor-built session over this source
+    /// with the runtime import API on, loaded deferrably as a custom
+    /// create_view() editor must be.
+    std::string runtime_import_script;
+
+    pulp::view::ScriptedUiSession* active_scripted_ui() override { return session_.get(); }
+    const pulp::view::ScriptedUiSession* active_scripted_ui() const override {
+        return session_.get();
+    }
+    std::unique_ptr<pulp::view::View> create_view() override {
+        if (runtime_import_script.empty())
+            return nullptr;
+        auto root = std::make_unique<pulp::view::View>();
+        root->set_bounds({0, 0, 400, 300});
+        pulp::view::ScriptedUiOptions options;
+        options.enable_hot_reload = false;
+        options.enable_theme_reload = false;
+        options.enable_runtime_import = true;
+        options.script_source = runtime_import_script;
+        options.script_name = "main.js";
+        session_ = std::make_unique<pulp::view::ScriptedUiSession>(*root, state(),
+                                                                   std::move(options));
+        if (!session_->load_deferrable())
+            return nullptr;
+        return root;
+    }
+#endif
+
+  private:
+    std::string id_;
+#if defined(PULP_FFAB_STACK_PULP)
+    std::unique_ptr<pulp::view::ScriptedUiSession> session_;
+#endif
+};
+
+/// Which deferred stages had run, as "r1 r2 t" flags ("---" .. "123").
+std::string stages(const pulp::state::StateStore& store) {
+    std::string s;
+    s += store.get_normalized(kRaf1) > 0.5f ? '1' : '-';
+    s += store.get_normalized(kRaf2) > 0.5f ? '2' : '-';
+    s += store.get_normalized(kTimeout) > 0.5f ? 't' : '-';
+    return s;
+}
+
+bool all_stages(const pulp::state::StateStore& store) {
+    return stages(store) == "12t";
+}
+
+// The binary-wide editor record every editor path reads. Its byte arrays must
+// outlive the editor, so the script is kept here.
+std::string g_script;
+void register_document(Doc d) {
+    g_script = document(d);
+    pulp::format::EditorAssets assets;
+    assets.script_name = "main.js";
+    assets.script = reinterpret_cast<const unsigned char*>(g_script.data());
+    assets.script_size = g_script.size();
+    pulp::format::register_editor_assets(assets);
+}
+
+/// A fresh bundle id per open, so no persisted editor store carries over.
+std::string next_bundle_id(Doc d) {
+    static int counter = 0;
+    return std::string("dev.pulp.test.ffab.") + kStack + "." + doc_name(d) + "." +
+           std::to_string(++counter);
+}
+
+// ── Pixels ─────────────────────────────────────────────────────────────────
+
+struct Frame {
+    std::size_t w = 0, h = 0;
+    std::vector<std::uint8_t> rgba;
+    std::vector<std::uint8_t> png; ///< the encoded capture, for PULP_FFAB_DUMP_DIR
+    bool ok() const { return w > 0 && h > 0 && rgba.size() == w * h * 4; }
+};
+
+Frame decode_png(const std::vector<std::uint8_t>& png) {
+    Frame f;
+    if (png.empty())
+        return f;
+    f.png = png;
+    CFDataRef data = CFDataCreate(nullptr, png.data(), static_cast<CFIndex>(png.size()));
+    CGImageSourceRef src = CGImageSourceCreateWithData(data, nullptr);
+    CFRelease(data);
+    if (!src)
+        return f;
+    CGImageRef image = CGImageSourceCreateImageAtIndex(src, 0, nullptr);
+    CFRelease(src);
+    if (!image)
+        return f;
+    f.w = CGImageGetWidth(image);
+    f.h = CGImageGetHeight(image);
+    f.rgba.assign(f.w * f.h * 4, 0);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(f.rgba.data(), f.w, f.h, 8, f.w * 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, f.w, f.h), image);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    CGImageRelease(image);
+    return f;
+}
+
+/// Pixels that differ by more than kChannelTolerance in any channel; SIZE_MAX
+/// when the frames cannot be compared.
+std::size_t diff_pixels(const Frame& a, const Frame& b) {
+    if (!a.ok() || !b.ok() || a.w != b.w || a.h != b.h)
+        return SIZE_MAX;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4) {
+        for (int c = 0; c < 4; ++c) {
+            if (std::abs(int(a.rgba[i + c]) - int(b.rgba[i + c])) > kChannelTolerance) {
+                ++n;
+                break;
+            }
+        }
+    }
+    return n;
+}
+
+enum class FrameClass { background, partial, settled, invalid };
+
+const char* class_name(FrameClass c) {
+    switch (c) {
+    case FrameClass::background: return "background";
+    case FrameClass::partial: return "partial";
+    case FrameClass::settled: return "settled";
+    case FrameClass::invalid: return "invalid";
+    }
+    return "?";
+}
+
+struct Refs {
+    Frame background;
+    Frame settled;
+    /// Pixels two captures of a settled editor may differ by and still be the
+    /// same frame: the larger of the measured repeat noise and zero.
+    std::size_t floor = 0;
+};
+
+FrameClass classify(const Frame& f, const Refs& r, std::size_t* to_bg = nullptr,
+               std::size_t* to_settled = nullptr) {
+    const auto db = diff_pixels(f, r.background);
+    const auto ds = diff_pixels(f, r.settled);
+    if (to_bg)
+        *to_bg = db;
+    if (to_settled)
+        *to_settled = ds;
+    if (db == SIZE_MAX || ds == SIZE_MAX)
+        return FrameClass::invalid;
+    if (ds <= r.floor)
+        return FrameClass::settled;
+    if (db <= r.floor)
+        return FrameClass::background;
+    return FrameClass::partial;
+}
+
+// ── One open ───────────────────────────────────────────────────────────────
+
+struct OpenResult {
+    bool skipped = false;
+    std::string skip_reason;
+    std::string ordering;            ///< which frame is "first" (see each stack)
+    bool first_presented = false;    ///< Pulp: prepare_first_frame() presented synchronously
+    long presented_at_attach = -1;   ///< Vellum: frames the host presented inside attach
+    long presented_in_ticks = -1;    ///< Vellum: frames the host presented over the ticks
+    bool settle_api = false;         ///< the document saw __pulpRuntimeSettle__
+    std::string stages_at_first;     ///< deferred stages run when the first frame was taken
+    std::vector<Frame> frames;       ///< frames[0] is the first presented frame
+    Frame repeat;                    ///< a second capture of the final state
+    bool all_stages_done = false;    ///< every deferred callback ran by the last tick
+};
+
+int ticks_to_settled(const OpenResult& o, const Refs& r) {
+    for (std::size_t i = 0; i < o.frames.size(); ++i)
+        if (classify(o.frames[i], r) == FrameClass::settled)
+            return static_cast<int>(i);
+    return -1;
+}
+
+void sleep_tick() {
+    std::this_thread::sleep_for(kTickPeriod);
+}
+
+#if defined(PULP_FFAB_STACK_PULP)
+
+// The Pulp-UI editor, opened the way the VST3/CLAP/AU adapters open it:
+// ViewBridge with the hosted-editor options (deferred document, content-first
+// first frame), the GPU plug-in host built from editor_host_options(), attach,
+// the design viewport, then prepare_first_frame(), which mounts the document,
+// serves its settle rounds and presents synchronously. A display-link tick
+// afterwards is the editor idle pump, then a paint.
+OpenResult open_editor(Doc d, const char* /*ordering*/, bool design) {
+    OpenResult out;
+    out.ordering = "prepare_first_frame";
+    if (!pulp::format::editor_content_first_open_enabled()) {
+        out.skipped = true;
+        out.skip_reason = "content-first open is disabled (PULP_EDITOR_OPEN=view-first?)";
+        return out;
+    }
+    register_document(d);
+    pulp::format::install_scripted_editor_builder();
+    pulp::state::StateStore store;
+    FfabProcessor p(next_bundle_id(d));
+    p.design = design;
+    p.set_state_store(&store);
+    p.define_parameters(store);
+    if (d == Doc::settling_react_import)
+        p.runtime_import_script = document(d);
+
+    pulp::format::ViewBridge bridge(p, store, pulp::format::ViewBridge::Options::hosted_editor());
+    REQUIRE(bridge.open());
+    REQUIRE(bridge.uses_script_ui()); // not the AutoUi fallback
+    auto* session = bridge.scripted_ui();
+    REQUIRE(session != nullptr);
+    // The production deferred path: nothing of the document ran in open().
+    CHECK(session->document_load_pending());
+
+    pulp::format::GpuHostDecision gpu;
+    gpu.use_gpu = true;
+    auto host = pulp::view::PluginViewHost::create(
+        *bridge.view(),
+        pulp::format::editor_host_options(bridge, gpu, {bridge.width(), bridge.height()}));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr || !host->is_gpu_backed()) {
+        out.skipped = true;
+        out.skip_reason = "no Dawn/Metal adapter in this process";
+        return out;
+    }
+    NSView* parent =
+        [[NSView alloc] initWithFrame:NSMakeRect(0, 0, bridge.width(), bridge.height())];
+    host->attach_to_parent((__bridge void*)parent);
+    pulp::format::configure_native_viewport(*host, bridge.size_hints());
+    bridge.notify_attached();
+
+    out.first_presented = bridge.prepare_first_frame(*host);
+    out.stages_at_first = stages(store);
+    out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+    out.frames.push_back(decode_png(host->capture_back_buffer_png()));
+
+    const auto pump = pulp::format::make_editor_idle_pump(bridge);
+    for (int t = 0; t < kTicks; ++t) {
+        sleep_tick();
+        pump();
+        out.frames.push_back(decode_png(host->capture_back_buffer_png()));
+    }
+    out.repeat = decode_png(host->capture_back_buffer_png());
+    out.all_stages_done = all_stages(store);
+    host->detach();
+    host.reset();
+    return out;
+}
+
+std::vector<const char*> orderings() {
+    return {"prepare_first_frame"};
+}
+
+#else // PULP_FFAB_STACK_VELLUM
+
+// The Vellum-UI editor, opened the way every contract adapter opens it: a
+// ContractEditorSession over pulp::vellum's scripted editor factory with the
+// real Vellum macOS GPU host (offscreen). The scripted root evaluates its
+// document in its constructor, before attach. Nothing calls
+// present_first_frame(); the host paints when its view is marked for display,
+// and the session's idle tick (Editor::idle() -> editor_idle() -> poll()) runs
+// on its own timer. Both orders of the first paint and the first idle tick are
+// measured:
+//
+//   paint-first  the first frame is the tree as attach left it
+//   idle-first   one idle tick runs before the first frame
+//
+// The host counts the frames it presents, which says which order production
+// takes: a frame presented inside attach() is paint-first. A later tick is one
+// idle tick, then a capture of the tree.
+OpenResult open_editor(Doc d, const char* ordering, bool design) {
+    using pulp::format::ContractEditorSession;
+    using ::vellum::view::PluginViewHost;
+    OpenResult out;
+    out.ordering = ordering;
+    register_document(d);
+    pulp::state::StateStore store;
+    FfabProcessor p(next_bundle_id(d));
+    p.design = design;
+    p.set_state_store(&store);
+    p.define_parameters(store);
+
+    // Keep a pointer to the platform host the editor builds. create() copies
+    // the factory before calling it, so the factory may clear itself and ask
+    // create() for the platform host.
+    PluginViewHost* host = nullptr;
+    PluginViewHost::set_factory(
+        [&host](::vellum::view::View& view, const PluginViewHost::Options& options) {
+            PluginViewHost::clear_factory();
+            auto made = PluginViewHost::create(view, options);
+            host = made.get();
+            return made;
+        });
+    ContractEditorSession::HostHooks hooks;
+    hooks.offscreen = true;
+    auto session = ContractEditorSession::create(p, store, *pulp::vellum::scripted_editor_factory(),
+                                                 std::move(hooks),
+                                                 ContractEditorSession::IdleSource::host_driven);
+    PluginViewHost::clear_factory();
+    REQUIRE(session); // a document that failed to load opens no editor
+    REQUIRE(session->editor() != nullptr);
+    REQUIRE(host != nullptr);
+    if (host->gpu_surface() == nullptr || !host->is_gpu_backed()) {
+        out.skipped = true;
+        out.skip_reason = "no Dawn/Metal adapter in this process";
+        return out;
+    }
+    const auto size = session->size();
+    NSView* parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    const auto before_attach = host->presented_frame_count();
+    if (!session->attach({.kind = pulp::format::NativeParentKind::cocoa_view,
+                          .handle = (__bridge void*)parent})) {
+        out.skipped = true;
+        out.skip_reason = "the Vellum editor did not attach";
+        return out;
+    }
+    out.presented_at_attach = static_cast<long>(host->presented_frame_count() - before_attach);
+    const auto capture = [&] { return decode_png(host->capture_back_buffer_png()); };
+
+    if (std::string(ordering) == "idle-first")
+        session->tick();
+    out.stages_at_first = stages(store);
+    out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+    out.frames.push_back(capture());
+    REQUIRE(out.frames.front().ok());
+    const auto before_ticks = host->presented_frame_count();
+    for (int t = 0; t < kTicks; ++t) {
+        sleep_tick();
+        session->tick();
+        out.frames.push_back(capture());
+    }
+    out.presented_in_ticks = static_cast<long>(host->presented_frame_count() - before_ticks);
+    out.repeat = capture();
+    out.all_stages_done = all_stages(store);
+    session->detach();
+    session.reset();
+    return out;
+}
+
+std::vector<const char*> orderings() {
+    return {"paint-first", "idle-first"};
+}
+
+#endif
+
+/// With PULP_FFAB_DUMP_DIR set, keep the PNG behind a row for inspection.
+void dump(const Frame& f, const std::string& name) {
+    const char* dir = std::getenv("PULP_FFAB_DUMP_DIR");
+    if (dir == nullptr || *dir == '\0' || f.png.empty())
+        return;
+    const std::string path = std::string(dir) + "/" + kStack + "-" + name + ".png";
+    if (FILE* out = std::fopen(path.c_str(), "wb")) {
+        std::fwrite(f.png.data(), 1, f.png.size(), out);
+        std::fclose(out);
+    }
+}
+
+std::string ticks_text(int t) {
+    return t < 0 ? std::string(">") + std::to_string(kTicks) : std::to_string(t);
+}
+
+std::string count_text(long n) {
+    return n < 0 ? std::string("-") : std::to_string(n);
+}
+
+} // namespace
+
+TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement)",
+          "[editor-open][first-frame][ab][macos][gpu]") {
+    [NSApplication sharedApplication];
+    unsetenv("PULP_EDITOR_OPEN");
+
+    std::vector<Doc> variants = {Doc::static_doc, Doc::settling_plain, Doc::settling_react};
+#if defined(PULP_FFAB_STACK_PULP)
+    variants.push_back(Doc::settling_react_import);
+#endif
+
+    std::printf("\n== editor first frame A/B: %s (%d ticks of %lld ms, channel tolerance %d) ==\n",
+                kStack, kTicks, static_cast<long long>(kTickPeriod.count()),
+                kChannelTolerance);
+    std::printf("columns: viewport | document | ordering | first-frame class | ticks to settled |\n"
+                "         deferred stages run at first frame | settle API | px off background/"
+                "settled at first frame |\n"
+                "         settled vs static-settled px | presented frames attach/ticks (Vellum) "
+                "or sync present (Pulp)\n");
+
+    for (const bool design : {true, false}) {
+        const char* viewport = design ? "design" : "none";
+        // Background: the same stack and host with an empty tree.
+        const auto empty = open_editor(Doc::empty, orderings().front(), design);
+        if (empty.skipped)
+            SKIP(empty.skip_reason);
+        const Frame background = empty.frames.back();
+        REQUIRE(background.ok());
+        dump(background, std::string(viewport) + "-background");
+        Frame static_settled;
+
+        for (Doc d : variants) {
+            for (const char* ordering : orderings()) {
+                const auto o = open_editor(d, ordering, design);
+                if (o.skipped)
+                    SKIP(o.skip_reason);
+                REQUIRE(o.frames.size() == kTicks + 1);
+                REQUIRE(o.frames.front().ok());
+
+                Refs refs;
+                refs.background = background;
+                refs.settled = o.frames.back();
+                const auto noise = diff_pixels(o.repeat, refs.settled);
+                refs.floor = noise == SIZE_MAX ? 0 : noise;
+                if (d == Doc::static_doc)
+                    static_settled = refs.settled;
+
+                // Every deferred callback ran by the end: a stack whose tick
+                // never reached the document would otherwise read as "never
+                // settles".
+                CHECK(o.all_stages_done);
+                // Settled and background are far apart and a repeat capture
+                // is identical, or no class below means anything.
+                const auto separation = diff_pixels(refs.settled, refs.background);
+                CHECK(separation != SIZE_MAX);
+                CHECK(separation > 100 * (refs.floor + 1));
+                CHECK(noise == 0);
+
+                std::size_t db = 0, ds = 0;
+                const auto first = classify(o.frames.front(), refs, &db, &ds);
+                const auto ticks = ticks_to_settled(o, refs);
+                const auto vs_static = diff_pixels(refs.settled, static_settled);
+                std::string trace;
+                for (std::size_t i = 0; i < o.frames.size() && i < 6; ++i)
+                    trace += class_name(classify(o.frames[i], refs))[0];
+#if defined(PULP_FFAB_STACK_PULP)
+                const std::string presented = o.first_presented ? "sync" : "NOT-sync";
+#else
+                const std::string presented =
+                    count_text(o.presented_at_attach) + "/" + count_text(o.presented_in_ticks);
+#endif
+                std::printf("ROW %s | %s | %s | %s | %s | %s | %s | %zu/%zu | %zu | %s | "
+                            "trace %s | sep %zu noise %zu\n",
+                            viewport, doc_name(d), o.ordering.c_str(), class_name(first),
+                            ticks_text(ticks).c_str(), o.stages_at_first.c_str(),
+                            o.settle_api ? "yes" : "no", db, ds, vs_static, presented.c_str(),
+                            trace.c_str(), separation, noise);
+                const std::string row = std::string(viewport) + "-" + doc_name(d) + "-" + o.ordering;
+                dump(o.frames.front(), row + "-first");
+                dump(refs.settled, row + "-settled");
+
+                // Control: the settling document's first commit alone is
+                // partial against the settling document's references, and
+                // the references classify as themselves.
+                if (d == Doc::settling_plain) {
+                    const auto ctl = open_editor(Doc::partial_control, ordering, design);
+                    REQUIRE_FALSE(ctl.skipped);
+                    std::size_t cb = 0, cs = 0;
+                    const auto ctl_class = classify(ctl.frames.back(), refs, &cb, &cs);
+                    std::printf("CTL %s | %s | %s | %s | %zu/%zu\n", viewport,
+                                doc_name(Doc::partial_control), ctl.ordering.c_str(),
+                                class_name(ctl_class), cb, cs);
+                    CHECK(ctl_class == FrameClass::partial);
+                    CHECK(classify(refs.background, refs) == FrameClass::background);
+                    CHECK(classify(refs.settled, refs) == FrameClass::settled);
+                }
+            }
+        }
+    }
+    std::fflush(stdout);
+}
+
+#endif // TARGET_OS_OSX
