@@ -104,7 +104,8 @@ def _gh(path: str, *, write: bool = False) -> str | None:
         command += ["--method", "POST"]
     command.append(path)
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() if result.returncode == 0 else None

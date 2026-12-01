@@ -43,6 +43,16 @@ matrix: ordinary lanes own parity coverage, while TSan owns these concurrent
 publication and rendering cases. Keep the case names and this selection in
 sync when adding another lifecycle race proof.
 
+**A sanitizer job can rerun once on a single unrelated flake.** The sanitizer
+workflow uploads each job's ctest junit and selected-test list. When a failed
+pull-request run's first attempt has exactly one failing test, that test passed
+on main's latest executed gate, sits outside the diff's changed surface and is
+not in the deterministic `pr-fast` tier, `.github/workflows/flake-rerun-once.yml`
+may request one failed-job rerun (`tools/ci/flake_rerun_once.py`). It never runs
+for `merge_group`, never changes a conclusion, and acts only while the repository
+variable `PULP_FLAKE_RERUN_ONCE` is `1`; otherwise it annotates the decision it
+would have made (`pulp-flake-rerun-once/v1`).
+
 ### Where the required gate's wall-clock goes
 
 Measured per-step medians over the same sample, across the 40 runs that
