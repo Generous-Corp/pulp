@@ -3542,26 +3542,47 @@ TEST_CASE("Forced-unavailable WaveNet prepare borrows and creates nothing",
     auto config = shape.config(1);
     GpuAudioProviderPool pool;
     config.provider_pool = &pool;
+    // Empty in a build without the shared Dawn provider: there is then no
+    // provider kind to lend, and the pool refuses an empty key.
     const auto key = detail::GpuWaveNetSessionPoolAccess::requested_provider_key();
-    warm.pool_key = key;
-    std::unique_ptr<detail::WaveNetRealtimeChannel> channel = std::make_unique<Channel>(warm);
-    REQUIRE(Access::give(pool, config.session, key, channel));
-    REQUIRE(pool.stats().warm_entries == 1);
+    const bool can_lend = !key.empty();
+    if (can_lend) {
+        warm.pool_key = key;
+        std::unique_ptr<detail::WaveNetRealtimeChannel> channel = std::make_unique<Channel>(warm);
+        REQUIRE(Access::give(pool, config.session, key, channel));
+        REQUIRE(pool.stats().warm_entries == 1);
+    }
+    // The re-acquire factory stands in for any provider the node could make;
+    // prepare() must reach none of them.
+    Control unused;
+    ChannelFactory factory{.control = &unused};
     {
         ScopedGpuAudioForce force(GpuAudioForce::Unavailable);
         REQUIRE(force.engaged());
         GpuWaveNetRealtimeNode node(config);
+        factory.install(node);
         CHECK_FALSE(node.prepare());
+        // Without the gate this build would fail for a hardware reason
+        // (no provider, no adapter), never for the force.
         CHECK(node.gpu_unavailable_reason() == GpuAudioUnavailableReason::ForcedUnavailable);
+        CHECK(factory.created == 0);
         // The pool was never consulted: no hit, no miss, the provider stays warm.
         CHECK(pool.stats().hits == 0);
         CHECK(pool.stats().misses == 0);
-        CHECK(pool.stats().warm_entries == 1);
+        CHECK(pool.stats().warm_entries == (can_lend ? 1u : 0u));
     }
-    // Control: unforced, the same prepare() borrows the warm provider.
+    // Control: unforced, the same prepare() reaches its providers. With a
+    // lendable key it borrows the warm provider; without one it fails for a
+    // reason that is not the force.
     GpuWaveNetRealtimeNode node(config);
-    (void)node.prepare();
-    CHECK(pool.stats().hits == 1);
+    const bool prepared = node.prepare();
+    if (can_lend) {
+        CHECK(pool.stats().hits == 1);
+    } else {
+        CHECK_FALSE(prepared);
+        CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::ForcedUnavailable);
+        CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::None);
+    }
     (void)node.release();
     pool.clear();
 }
