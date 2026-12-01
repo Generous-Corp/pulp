@@ -87,12 +87,20 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
 # ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
 # from Vellum. Its include closure, read as a macro-0 compile reads it, must
 # reach no pulp/view, pulp/canvas, pulp/render or vellum header. No compile,
-# so no translation unit is added.
+# so no translation unit is added. `--core` names the tree the walk reads, so
+# the test's recorded inputs cover every header in the closure and a
+# header-only change selects it.
 add_test(NAME format-reloadable-shell-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/format_header_view_boundary.py"
-        --repo "${CMAKE_SOURCE_DIR}" --ui-free pulp/format/reload/reloadable_shell.hpp)
+        --repo "${CMAKE_SOURCE_DIR}" --core "${CMAKE_SOURCE_DIR}/core"
+        --ui-free pulp/format/reload/reloadable_shell.hpp)
 set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
     LABELS "format;reload" TIMEOUT 60)
+add_test(NAME format-header-view-boundary-selftest
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
+set_tests_properties(format-header-view-boundary-selftest PROPERTIES
+    LABELS "format" TIMEOUT 60)
+
 
 # A macro-0 consumer linked against this build's pulp-format-core (built with
 # Pulp's view layer) must fail to link on the marker that names the mismatch.

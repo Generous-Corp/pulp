@@ -139,9 +139,15 @@ SKIP_SAFE_EXACT = {
 # covered by one entry; tools/scripts/test_classify_changes.py re-derives the
 # pair from consumption_census.py, so a rename fails that test rather than
 # silently reopening the hole.
+#
+# `docs/status/examples-manifest.json` is read at configure time by
+# examples/vellum_mode.cmake to pick the examples a tree with the UI from
+# Vellum in tree adds, so a manifest-only change changes what that tree
+# builds.
 FORCE_BUILD_PREFIXES = (
     "docs/migrations/",
     "docs/status/consumption-profiles.",
+    "docs/status/examples-manifest.json",
 )
 
 # The installed-SDK capability proof installs Pulp, then compiles and runs one
