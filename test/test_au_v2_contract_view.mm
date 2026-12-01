@@ -170,10 +170,11 @@ NSWindow* make_window() {
     return window;
 }
 
-NSEvent* key_event(NSEventType type, unsigned short code, NSString* chars) {
+NSEvent* key_event(NSEventType type, unsigned short code, NSString* chars,
+                   NSEventModifierFlags modifiers = 0) {
     return [NSEvent keyEventWithType:type
                             location:NSZeroPoint
-                       modifierFlags:0
+                       modifierFlags:modifiers
                            timestamp:0
                         windowNumber:0
                              context:nil
@@ -1389,7 +1390,10 @@ TEST_CASE("AU v2 hands Space from its container to a focused Vellum text field",
     g_vellum_instance = nullptr;
 }
 
-TEST_CASE("AU v2 offers the root's global key hook once per press",
+// A plug-in editor shares the keyboard with its DAW: a bare key
+// continues to the host and never reaches the root's global hook, while a
+// Command chord reaches the hook exactly once per press.
+TEST_CASE("AU v2 leaves bare keys to the host and offers a Command chord to the global hook once",
           "[auv2][vellum][editor-host][keys][global-hook]") {
     EditorEnvironment env;
     AuFocusReset focus;
@@ -1416,18 +1420,20 @@ TEST_CASE("AU v2 offers the root's global key hook once per press",
             return false;
         };
         NSEvent* space = key_event(NSEventTypeKeyDown, 49, @" ");
+        NSEvent* chord = key_event(NSEventTypeKeyDown, 40, @"k", NSEventModifierFlagCommand);
 
-        // The window dispatches the press the way AppKit does: the
+        // With no text field focused the editor does not take the keyboard.
+        CHECK_FALSE([editor_view acceptsFirstResponder]);
+        // The window dispatches each press the way AppKit does: the
         // key-equivalent pass over the view tree, then keyDown: to the first
-        // responder, whose unclaimed key climbs to the container.
-        SECTION("the editor's view holds focus") {
-            REQUIRE([window makeFirstResponder:editor_view]);
+        // responder, the container the DAW gave the keyboard to.
+        REQUIRE([window makeFirstResponder:view]);
+        SECTION("a bare key is not offered to the hook") {
             [window sendEvent:space];
-            CHECK(hook_offers == 1);
+            CHECK(hook_offers == 0);
         }
-        SECTION("the container holds focus") {
-            REQUIRE([window makeFirstResponder:view]);
-            [window sendEvent:space];
+        SECTION("a Command chord is offered once") {
+            [window sendEvent:chord];
             CHECK(hook_offers == 1);
         }
 

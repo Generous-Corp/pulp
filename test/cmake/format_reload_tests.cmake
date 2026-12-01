@@ -69,6 +69,9 @@ pulp_add_test_suite(pulp-test-android-ble-midi-registry GROUP pulp-test-group-fm
 pulp_add_test_suite(pulp-test-ump-session GROUP pulp-test-group-fmt-midi
     LIBRARIES pulp::midi)
 
+# Capability inference from a scripted UI's JS, which lives in runtime.
+pulp_add_test_suite(pulp-test-reload-autocaps GROUP pulp-test-group-fmt-runtime
+    LIBRARIES pulp::runtime)
 # AsyncStream + portable-exceptions macro tests
 pulp_add_test_suite(pulp-test-async-stream GROUP pulp-test-group-fmt-runtime
     LIBRARIES pulp::runtime)
@@ -122,8 +125,6 @@ pulp_add_test_suite(pulp-test-reload-remote-fetch GROUP pulp-test-group-fmt-form
     LIBRARIES pulp::format)
 pulp_add_test_suite(pulp-test-reload-trust-policy GROUP pulp-test-group-fmt-format
     LIBRARIES pulp::format)
-pulp_add_test_suite(pulp-test-reload-autocaps GROUP pulp-test-group-fmt-reload-view
-    LIBRARIES pulp::view)
 
 # Signed revocation list and namespaced monotonic epoch floor.
 pulp_add_test_suite(pulp-test-reload-revocation GROUP pulp-test-group-fmt-format

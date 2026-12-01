@@ -4,6 +4,7 @@
 #include <pulp/format/editor_assets.hpp>
 #include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/registry.hpp>
+#include <pulp/runtime/log_sink.hpp>
 #include <pulp/vellum/scripted_editor.hpp>
 #include <vellum/view/scripted_ui_prewarm.hpp>
 
@@ -197,6 +198,34 @@ TEST_CASE("Scripted root forwards surface replacement and unsubscribes on close"
     REQUIRE(RecordingSession::attachments.size() == 6);
     host->publish(nullptr);
     REQUIRE(RecordingSession::attachments.size() == 6);
+}
+
+TEST_CASE("Scripted root logs its mode when it opens", "[pulp-vellum][scripted-wiring][log]") {
+    FactoryReset reset;
+    pulp::runtime::CaptureLogSink capture;
+    pulp::runtime::ScopedLogSink scoped(capture);
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(host);
+    // A host test reads this line to tell the scripted editor from a
+    // generated one. It is logged on attach, not at construction.
+    CHECK_FALSE(capture.contains("mode=scripted"));
+    const pulp::format::NativeParent parent{.kind = pulp::format::NativeParentKind::cocoa_view,
+                                            .handle = host};
+    REQUIRE(editor.attach(parent));
+    CHECK(capture.contains("Vellum editor: opened 'recording session' (mode=scripted, gpu=true)"));
+    editor.detach();
 }
 
 TEST_CASE("Format-core prewarm reaches the Vellum scheduler with both payload lists",
