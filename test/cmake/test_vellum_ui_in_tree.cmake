@@ -483,7 +483,40 @@ function(_vellum_in_tree_cli_build build_dir)
         message(FATAL_ERROR "real: 'pulp-cpp gpu recipes list' did not run in the mode:\n${_out}${_err}")
     endif()
     _expect("${_out}" "gpu-compute.magnitude.v1" "the recipe catalog listing its recipes")
+    _vellum_in_tree_kit_verify_screenshots("${_cli}" "${build_dir}")
     message(STATUS "real: pulp-cpp builds in the mode with no Vellum library, runs the compute and STFT probe recipes, and its UI and renderer-probe commands say they are unavailable")
+endfunction()
+
+# `pulp kit verify --execute-screenshots` cannot render a sized profile in the
+# mode, so each screenshot profile fails with a typed capability-unavailable
+# issue naming `vellum screenshot --bundle` and the Vellum issue for sized
+# capture, and the command exits non-zero. The same verify without the flag is
+# the control: it passes, so the refusal belongs to the flag alone.
+function(_vellum_in_tree_kit_verify_screenshots cli scratch)
+    set(_project "${scratch}/kit-verify-project")
+    file(REMOVE_RECURSE "${_project}")
+    file(MAKE_DIRECTORY "${_project}")
+    file(WRITE "${_project}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(KitVerifyInTree)\n")
+    set(_kit "${PULP_SOURCE_DIR}/fixtures/packages/basic-ui-kit")
+    execute_process(COMMAND "${cli}" kit verify "${_kit}" --project "${_project}" --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: control: kit verify without --execute-screenshots failed in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    execute_process(COMMAND "${cli}" kit verify "${_kit}"
+            --execute-screenshots --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
+        WORKING_DIRECTORY "${PULP_SOURCE_DIR}/..")
+    if(NOT _rc EQUAL 1)
+        message(FATAL_ERROR "real: kit verify --execute-screenshots did not return exit 1 in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"ok\":false" "kit verify's top-level failure")
+    _expect("${_out}" "\"kind\":\"pulp-screenshot-profile\",\"status\":\"fail\"" "kit verify's screenshot profile failure")
+    _expect("${_out}" "\"code\":\"capability-unavailable\"" "kit verify's typed refusal")
+    _expect("${_out}" "vellum screenshot --bundle" "kit verify naming vellum screenshot")
+    _expect("${_out}" "vellum/issues/946" "kit verify naming the sized-capture issue")
+    _reject("${_out}" "missing-screenshot-tool" "kit verify reporting a missing pulp-screenshot")
 endfunction()
 
 # A plug-in shaped like a `pulp create` one, with control capabilities, added to

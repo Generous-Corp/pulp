@@ -2735,8 +2735,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/pulp-vellum-change-routing/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "19ac292daa83275f65c62dc7af47c34ea9b22aa1",
-          "object_id": "116e84b4f9c69dd354cd2241c4d37ef69aec4965",
+          "revision": "658a9e58cb13bdb308fb271b0e6b718f08fc7458",
+          "object_id": "97f10800fd299746272bb0f4d67dccaa4d260889",
           "object_type": "blob"
         },
         {
