@@ -597,6 +597,11 @@ GPU adapter probe, `vellum diagnose-gpu` reports the check unavailable, so the
 command exits `2`.
 `--no-render` runs neither.
 
+In this mode the printed verdict and the exit status are separate answers, so
+don't treat them as equal. The verdict covers only evidence Pulp measured; the
+exit status also carries the floor `vellum diagnose-gpu` reported; and Vellum's
+own report is surfaced separately, never folded into the verdict.
+
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source
 checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and exit
