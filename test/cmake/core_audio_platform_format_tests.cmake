@@ -783,23 +783,6 @@ if(PULP_HAS_CLAP)
     target_compile_definitions(pulp-test-clap-runtime-context PRIVATE PULP_CLAP_GUI=1)
     catch_discover_tests(pulp-test-clap-runtime-context)
 
-    # A CLAP instance announces its plug-in's bundle to the runtime's plug-in
-    # instance hooks before its Processor exists. In a Vellum-UI tree it links
-    # the editor-less CLAP adapter and GPU audio, and checks that GPU audio's
-    # hook registered Dawn's bootstrap for that bundle.
-    if(PULP_UI_FROM_VELLUM_IN_TREE AND TARGET pulp::gpu-audio)
-        pulp_add_test_suite(pulp-test-clap-instance-hook
-            SOURCES test_clap_instance_hook.cpp
-            LIBRARIES pulp::format-clap-core pulp::gpu-audio clap
-            INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
-            COMPILE_DEFINITIONS PULP_TEST_DAWN_FROM_PROVIDER=1)
-    else()
-        pulp_add_test_suite(pulp-test-clap-instance-hook
-            SOURCES test_clap_instance_hook.cpp
-            LIBRARIES pulp::format clap
-            COMPILE_DEFINITIONS ${PULP_TEST_CLAP_GUI_DEFINITIONS})
-    endif()
-
     # Shared boundary-helper normalization plus production CLAP anchors.
     # Format-shaped transport fixtures do not stand in for other adapters.
     # Link-only against pulp::format so adapter coverage is attributed to the

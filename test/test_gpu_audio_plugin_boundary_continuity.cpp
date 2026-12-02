@@ -49,6 +49,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <pulp/gpu_audio/gpu_wavenet_realtime_node.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 #include <clap/clap.h>
 
@@ -60,6 +61,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1111,6 +1114,97 @@ TEST_CASE("GPU-audio plug-in returns to the GPU after a provider fault with Auto
     CHECK_FALSE(gpu.gpu()->plan().sequence_gap_seen);
     CHECK(gpu.callback_allocations() == 0);
     require_null(gpu, cpu);
+}
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+#include <vellum/graphics/dawn_bootstrap.hpp>
+#endif
+
+// A CLAP instance announces its plug-in's bundle to the runtime's plug-in
+// instance hooks before its Processor is constructed, so a library that sets up
+// per-plug-in process state (GPU audio's Dawn bootstrap) does it first.
+namespace instance_hook {
+
+constexpr const char* kHookBundle = "com.pulp.test.clap-instance-hook";
+
+std::vector<std::string> g_announced;
+// What the hooks had been told when each Processor was constructed.
+std::vector<std::vector<std::string>> g_announced_at_construction;
+
+void record_announcement(std::string_view bundle_id) noexcept {
+    g_announced.emplace_back(bundle_id);
+}
+
+class HookProbe final : public format::Processor {
+  public:
+    HookProbe() {
+        g_announced_at_construction.push_back(g_announced);
+    }
+    format::PluginDescriptor descriptor() const override {
+        return continuity_descriptor("InstanceHookProbe");
+    }
+    void define_parameters(state::StateStore&) override {}
+    bool has_editor() const override {
+        return false;
+    }
+    void prepare(const format::PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const format::ProcessContext&) override {}
+};
+
+std::unique_ptr<format::Processor> make_hook_probe() {
+    return std::make_unique<HookProbe>();
+}
+
+std::vector<int> g_order;
+void first_hook(std::string_view) noexcept {
+    g_order.push_back(1);
+}
+void second_hook(std::string_view) noexcept {
+    g_order.push_back(2);
+}
+
+} // namespace instance_hook
+
+TEST_CASE("Plug-in instance hooks run once each, in registration order",
+          "[runtime][instance-hook]") {
+    REQUIRE(runtime::add_plugin_instance_hook(&instance_hook::first_hook));
+    REQUIRE(runtime::add_plugin_instance_hook(&instance_hook::second_hook));
+    REQUIRE(runtime::add_plugin_instance_hook(&instance_hook::first_hook));
+    CHECK_FALSE(runtime::add_plugin_instance_hook(nullptr));
+    runtime::notify_plugin_instance_created("com.pulp.test.order");
+    CHECK(instance_hook::g_order == std::vector<int>{1, 2});
+}
+
+TEST_CASE("A CLAP instance announces its bundle before its Processor is constructed",
+          "[clap][instance-hook]") {
+    using namespace instance_hook;
+    REQUIRE(runtime::add_plugin_instance_hook(&record_announcement));
+    auto plugin = std::make_unique<format::clap_adapter::PulpClapPlugin>();
+    plugin->factory = &make_hook_probe;
+    // What the CLAP factory's create_plugin copies from the plug-in's record.
+    plugin->descriptor_snapshot.bundle_id = kHookBundle;
+    plugin->plugin.plugin_data = plugin.get();
+    REQUIRE(format::clap_adapter::clap_init(&plugin->plugin));
+    CHECK(g_announced == std::vector<std::string>{kHookBundle});
+    REQUIRE(g_announced_at_construction.size() == 1);
+    CHECK(g_announced_at_construction.front() == std::vector<std::string>{kHookBundle});
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+    // On Vellum's provider library GPU audio's hook registered Dawn's bootstrap
+    // for that bundle. A registration that names another Dawn revision is
+    // refused, and the refusal names the bundle that owns the proc table.
+    std::string error;
+    const vellum::graphics::DawnBootstrap probe{
+        .abi_version = vellum::graphics::kDawnBootstrapAbiVersion,
+        .callback = [](const vellum::graphics::DawnBootstrapRequest&, void*, std::string*) {
+            return vellum::graphics::DawnBootstrapResult::failed;
+        },
+        .context = nullptr};
+    CHECK_FALSE(vellum::graphics::register_dawn_bootstrap_for_bundle(
+        "com.pulp.test.other-bundle", probe, "not-this-process-revision", &error));
+    INFO("refusal: " << error);
+    CHECK(error.find(std::string("bundle ") + kHookBundle) != std::string::npos);
+#endif
 }
 
 #if defined(PULP_TEST_DAWN_FROM_PROVIDER)
