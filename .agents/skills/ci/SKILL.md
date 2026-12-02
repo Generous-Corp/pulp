@@ -180,6 +180,14 @@ on a real PR. Do them in order.
    header (for example `pulp/host/signal_graph.hpp`) trips the header fan-out
    guard; the package needs a `Fanout-Grow: all reason="..."` trailer naming
    the legacy TU it replaces.
+
+   The lane's `paths:` list must also name any core source or test file that a
+   `pulp-vellum`-labelled test compiles from outside `integrations/`.
+   `pulp-test-standalone-vellum-editor` builds
+   `test/test_standalone_contract_editor.mm` against the standalone contract
+   window. While neither was listed, a change to that window ran the test only
+   in the nightly, and a host-kind regression first showed up there as
+   `0 == 2` hook offers.
 2. **Know the required contexts, and only those.** They come from branch
    protection, not from the check list on the PR page:
 
