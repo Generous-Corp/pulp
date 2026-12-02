@@ -12,10 +12,47 @@
 
 #include <iostream>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
+// 1 in an SDK whose UI comes from Vellum, which builds no design import: the
+// offline verbs are Vellum's (`vellum design`), and the live design tool is
+// retired in favour of `vellum dev`.
+#ifndef PULP_CLI_DESIGN_FROM_VELLUM
+#define PULP_CLI_DESIGN_FROM_VELLUM 0
+#endif
+
 int cmd_design(const std::vector<std::string>& args) {
-#if !PULP_ENABLE_DESIGN_IMPORT
+#if PULP_CLI_DESIGN_FROM_VELLUM
+    // Pulp's verb, then Vellum's name for it.
+    static constexpr std::pair<const char*, const char*> kVerbs[] = {
+        {"lint", "md-lint"},      {"diff", "md-diff"},
+        {"compile", "compile"},   {"lint-adherence", "lint-adherence"},
+        {"record", "record"},     {"gallery", "gallery"},
+        {"tweak", "tweak"},       {"handoff", "handoff"},
+        {"variants", "variants"},
+    };
+    if (!args.empty()) {
+        for (const auto& [pulp_verb, vellum_verb] : kVerbs) {
+            if (args[0] != pulp_verb)
+                continue;
+            if (args[0] == std::string_view("gallery"))
+                std::cerr << "pulp design gallery: forwarding to `vellum design gallery`, which "
+                             "lists cards but does not render them yet.\n";
+            std::vector<std::string> forwarded{vellum_verb};
+            forwarded.insert(forwarded.end(), args.begin() + 1, args.end());
+            return forward_to_vellum(std::string("design ") + pulp_verb, "design", forwarded);
+        }
+    }
+    std::cerr << "pulp design: the live design tool is retired in this SDK, which serves its "
+                 "UI from Vellum.\n"
+                 "  Iterate on a Vellum UI with: vellum dev\n"
+                 "  The offline verbs forward to `vellum design`: lint (md-lint), diff "
+                 "(md-diff), compile, lint-adherence, record, gallery, tweak, handoff, "
+                 "variants.\n";
+    return 2;
+#elif !PULP_ENABLE_DESIGN_IMPORT
     (void)args;
     std::cerr << "pulp design is unavailable in this SDK build; enable "
                  "PULP_ENABLE_DESIGN_IMPORT to build the authoring tools.\n";

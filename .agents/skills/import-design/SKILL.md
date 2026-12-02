@@ -1743,6 +1743,10 @@ out-loud degradations as SILENT drops (diagnosed column read 0).
 
 ### Design contract (`pulp design compile`) — the token/widget allowlist
 
+In an SDK whose UI comes from Vellum, the `pulp design` verbs in this section
+forward to `vellum design` (`lint`/`diff` become `md-lint`/`md-diff`), so the
+same commands work; the output follows Vellum's design tool.
+
 Before generating or hand-writing a UI, compile the **design contract**: the
 closed set of tokens and components the UI is allowed to bind to. It is compiled
 from the buildable sources of truth — a `Theme` (the token allowlist) and the
