@@ -9,6 +9,14 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12740"></a>
+## [1.274.0] - 2026-12-02
+
+- release/version bump ([#13298](https://github.com/Generous-Corp/pulp/pull/13298))
+- feature/c4a retire clap runtime context mode ([#13284](https://github.com/Generous-Corp/pulp/pull/13284))
+- fix/app updates bridge ui free ([#13285](https://github.com/Generous-Corp/pulp/pull/13285))
+- release/version bump ([#13280](https://github.com/Generous-Corp/pulp/pull/13280))
+
 <a id="v12730"></a>
 ## [1.273.0] - 2026-12-02
 
@@ -14297,6 +14305,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.274.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.274.0
 [1.273.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.273.0
 [1.272.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.272.0
 [1.271.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.271.0
