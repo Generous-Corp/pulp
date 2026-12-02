@@ -920,8 +920,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 const auto* mapped =
                     slot.readback_buffer.GetConstMappedRange(0, slot.output_logical_bytes);
                 if (mapped && queue_value == 1 && scope_value == 1 &&
-                    !device_lost.load(std::memory_order_acquire) &&
-                    !native_device_lost(device)) {
+                    !device_lost.load(std::memory_order_acquire) && !native_device_lost(device)) {
                     std::memcpy(slot.output, mapped, slot.output_logical_bytes);
                     result = DawnSubmissionTracker::ReadbackResult::Success;
                 }
@@ -966,8 +965,8 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 submission.generation,
                 {.uncaptured_error_generation =
                      uncaptured_error_generation.load(std::memory_order_acquire),
-                 .device_lost = device_lost.load(std::memory_order_acquire) ||
-                                native_device_lost(device),
+                 .device_lost =
+                     device_lost.load(std::memory_order_acquire) || native_device_lost(device),
                  .physically_drained = physically_drained});
             if (terminal) {
                 submission.pending_terminal =
