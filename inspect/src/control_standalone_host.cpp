@@ -22,6 +22,7 @@
 #include <pulp/inspect/control_standalone_ui_adapter.hpp>
 #include <pulp/inspect/control_state_read_executor.hpp>
 #include <pulp/inspect/control_state_write_executor.hpp>
+#include <pulp/inspect/control_telemetry_tap.hpp>
 #include <pulp/inspect/control_vendor_operation_executor.hpp>
 #include <pulp/inspect/motion_inspector.hpp>
 #include <pulp/inspect/motion_scrubber.hpp>

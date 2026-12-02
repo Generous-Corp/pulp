@@ -20,7 +20,8 @@
    "tools/scripts/generate_vellum_ownership_projection.py",
    "tools/scripts/pulp_tooling_disposition.py",
    "tools/scripts/test_vellum_watch_preflight.py",
-   "tools/scripts/vellum_freeze_check.py"
+   "tools/scripts/vellum_freeze_check.py",
+   "tools/scripts/vellum_receipt_drift.py"
   ],
   "kind": "python"
  }

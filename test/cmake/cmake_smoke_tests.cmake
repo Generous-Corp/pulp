@@ -1597,6 +1597,13 @@ add_test(NAME cmake-control-capability-markers
 set_tests_properties(cmake-control-capability-markers PROPERTIES
     LABELS "cmake;control;ship" TIMEOUT 60)
 
+add_test(NAME cmake-installed-host-header-closure
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_installed_host_header_closure.cmake)
+set_tests_properties(cmake-installed-host-header-closure PROPERTIES
+    LABELS "cmake;control;inspect" TIMEOUT 60)
+
 add_test(NAME cmake-control-capability-markers-nested
     COMMAND ${CMAKE_COMMAND}
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
