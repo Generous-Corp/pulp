@@ -100,8 +100,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/cli/gpu_health",
           "state": "pulp-owned-retained",
-          "revision": "18525d5b75e49617f49d4b4ad842b8da0b249676",
-          "object_id": "3757440be41074e46a86137b9b30305beee1a807",
+          "revision": "4e5c6cd85ca733c1d5204f1a9312e1b30ad7dcac",
+          "object_id": "c37dd0c014a7f373131c66dc73e7f653aa385e13",
           "object_type": "tree"
         },
         {
@@ -2751,8 +2751,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "9539828442f7c300432bf003b9b26233d5b61ceb",
-          "object_id": "58f59f13be1aa61bbce077de1d7ec2c604eeae52",
+          "revision": "1b4e9938aeb87b9ab709d21ae29e3d58f24ed56d",
+          "object_id": "f81d9f924895c8bbe8229f8845ad26583ea48edb",
           "object_type": "blob"
         },
         {
