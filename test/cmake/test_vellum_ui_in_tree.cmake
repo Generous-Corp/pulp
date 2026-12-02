@@ -374,7 +374,40 @@ function(_vellum_in_tree_cli_build build_dir)
         message(FATAL_ERROR "real: 'pulp-cpp gpu recipes list' did not run in the mode:\n${_out}${_err}")
     endif()
     _expect("${_out}" "gpu-compute.magnitude.v1" "the recipe catalog listing its recipes")
+    _vellum_in_tree_kit_verify_screenshots("${_cli}" "${build_dir}")
     message(STATUS "real: pulp-cpp builds in the mode with no Vellum library, runs the compute and STFT probe recipes, and its UI and renderer-probe commands say they are unavailable")
+endfunction()
+
+# `pulp kit verify --execute-screenshots` cannot render a sized profile in the
+# mode, so each screenshot profile fails with a typed capability-unavailable
+# issue naming `vellum screenshot --bundle` and the Vellum issue for sized
+# capture, and the command exits non-zero. The same verify without the flag is
+# the control: it passes, so the refusal belongs to the flag alone.
+function(_vellum_in_tree_kit_verify_screenshots cli scratch)
+    set(_project "${scratch}/kit-verify-project")
+    file(REMOVE_RECURSE "${_project}")
+    file(MAKE_DIRECTORY "${_project}")
+    file(WRITE "${_project}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(KitVerifyInTree)\n")
+    set(_kit "${PULP_SOURCE_DIR}/fixtures/packages/basic-ui-kit")
+    execute_process(COMMAND "${cli}" kit verify "${_kit}" --project "${_project}" --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: control: kit verify without --execute-screenshots failed in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    execute_process(COMMAND "${cli}" kit verify "${_kit}"
+            --execute-screenshots --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
+        WORKING_DIRECTORY "${PULP_SOURCE_DIR}/..")
+    if(NOT _rc EQUAL 1)
+        message(FATAL_ERROR "real: kit verify --execute-screenshots did not return exit 1 in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"ok\":false" "kit verify's top-level failure")
+    _expect("${_out}" "\"kind\":\"pulp-screenshot-profile\",\"status\":\"fail\"" "kit verify's screenshot profile failure")
+    _expect("${_out}" "\"code\":\"capability-unavailable\"" "kit verify's typed refusal")
+    _expect("${_out}" "vellum screenshot --bundle" "kit verify naming vellum screenshot")
+    _expect("${_out}" "vellum/issues/946" "kit verify naming the sized-capture issue")
+    _reject("${_out}" "missing-screenshot-tool" "kit verify reporting a missing pulp-screenshot")
 endfunction()
 
 # A plug-in shaped like a `pulp create` one, with control capabilities, added to
@@ -800,12 +833,25 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: could not build the stand-in archive")
     endif()
     file(SHA256 "${_archive}" _archive_digest)
-    function(_provenance_lock path digest)
+    # The sha256 of the manifest a staging of the archive writes, which pulp.lock anchors.
+    execute_process(COMMAND "${_python}" -I -c
+            "import sys; sys.path.insert(0, sys.argv[1]); import bundle_vellum_sdk as b; from pathlib import Path; print(b.archive_manifest_digest(Path(sys.argv[2]), sys.argv[3]))"
+            "${PULP_SOURCE_DIR}/tools/scripts" "${_archive}" "${_archive_digest}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _manifest_digest OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _rc EQUAL 0 OR NOT _manifest_digest MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "sdk-provenance: could not compute the archive's manifest digest")
+    endif()
+    function(_provenance_lock path digest manifest)
+        set(_anchor "")
+        if(manifest)
+            set(_anchor "\"sdk_manifest_digest\": \"${manifest}\", ")
+        endif()
         file(WRITE "${path}" "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", "
-            "\"sdk_digest\": \"${digest}\", \"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
+            "\"sdk_digest\": \"${digest}\", ${_anchor}\"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
     endfunction()
-    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}")
-    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111")
+    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}" "${_manifest_digest}")
+    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111" "${_manifest_digest}")
+    _provenance_lock("${_root}/unanchored.lock" "${_archive_digest}" "")
     file(MAKE_DIRECTORY "${_root}/integrations")
 
     # Staged by the real stager, as a release would be.
@@ -860,6 +906,46 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         endif()
     endforeach()
     _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    string(JSON _recorded_manifest GET "${_json}" manifest_sha256)
+    if(NOT _recorded_manifest STREQUAL _manifest_digest)
+        message(FATAL_ERROR "sdk-provenance: the record names manifest ${_recorded_manifest}, not the anchored ${_manifest_digest}")
+    endif()
+    _provenance_expect("a lock without the manifest anchor" "${_staged}" "${_copy}" "${_root}/unanchored.lock" local OFF "no vellum.sdk_manifest_digest")
+    # The forgery the anchor closes: a staging whose file and manifest line were
+    # changed together, so the copy matches the manifest beside it exactly.
+    set(_forged "${_root}/forged-with-manifest/0.9.1")
+    file(COPY "${_staged}" DESTINATION "${_forged}")
+    file(COPY "${_staged}/../pulp-sdk-digest.txt" "${_staged}/../pulp-sdk-manifest.txt" DESTINATION "${_forged}")
+    file(COPY "${_staged}/../vellum_cli.py" "${_staged}/../node" DESTINATION "${_forged}")
+    file(SHA256 "${_staged}/lib/libvellum-core.1.dylib" _honest)
+    file(WRITE "${_forged}/sdk/lib/libvellum-core.1.dylib" "forged core\n")
+    file(SHA256 "${_forged}/sdk/lib/libvellum-core.1.dylib" _forged_digest)
+    file(READ "${_forged}/pulp-sdk-manifest.txt" _forged_manifest)
+    string(REPLACE "${_honest}" "${_forged_digest}" _forged_manifest "${_forged_manifest}")
+    file(WRITE "${_forged}/pulp-sdk-manifest.txt" "${_forged_manifest}")
+    _provenance_copy("${_forged}/sdk" forged-with-manifest _forged_copy)
+    _provenance_expect("a staging forged together with its manifest" "${_forged}/sdk" "${_forged_copy}" "${_root}/pulp.lock" local OFF "not pulp.lock's vellum.sdk_manifest_digest")
+    # Paths in a manifest never reach outside the installed tree, and a pinned
+    # manifest's anchor is checked before any of its paths is opened.
+    file(WRITE "${_root}/outside.txt" "outside\n")
+    file(SHA256 "${_root}/outside.txt" _outside_digest)
+    foreach(_escape "../outside.txt" "/etc/hosts" "sdk/../../outside.txt")
+        set(_escaping "${_root}/escaping/0.9.1")
+        file(REMOVE_RECURSE "${_root}/escaping")
+        file(COPY "${_staged}" DESTINATION "${_escaping}")
+        file(COPY "${_staged}/../pulp-sdk-digest.txt" "${_staged}/../pulp-sdk-manifest.txt" DESTINATION "${_escaping}")
+        file(APPEND "${_escaping}/pulp-sdk-manifest.txt" "file\t${_outside_digest}\t${_escape}\n")
+        _provenance_expect("a manifest naming ${_escape} (release)" "${_escaping}/sdk" "${_copy}" "${_root}/other.lock" local OFF "outside the tree")
+        _provenance_expect("a manifest naming ${_escape} (pinned)" "${_escaping}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "not pulp.lock's vellum.sdk_manifest_digest")
+    endforeach()
+    # A directory on the way that is a symlink out of the tree.
+    _provenance_copy("${_staged}" linked-parent _linked_copy)
+    file(MAKE_DIRECTORY "${_root}/elsewhere")
+    file(WRITE "${_root}/elsewhere/core.hpp" "#pragma once\n")
+    file(REMOVE_RECURSE "${_linked_copy}/sdk/include/vellum")
+    file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
+    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
     _provenance_copy("${_staged}" dylib _copy)

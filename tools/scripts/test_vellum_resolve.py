@@ -55,6 +55,9 @@ CANONICAL = "https://github.com/Generous-Corp/vellum/releases/download/"
 
 import vellum_release  # noqa: E402
 
+sys.path.insert(0, str(HERE))
+import bundle_vellum_sdk  # noqa: E402
+
 
 class Fetcher(vellum_release.Fetcher):
     """Serves releases from PULP_VELLUM_TEST_FIXTURE, logs requests, goes offline on demand."""
@@ -187,13 +190,16 @@ class ResolveCase(unittest.TestCase):
         publish(self.fixture, NEWER)
         publish(self.fixture, PRERELEASE, prerelease=True)
         publish(self.fixture, DRAFT, draft=True)
+        pinned_archive = self.fixture / "releases" / PINNED / f"vellum-sdk-{PINNED.removeprefix('v')}-darwin-arm64.tar.gz"
+        self.pinned_manifest = bundle_vellum_sdk.archive_manifest_digest(pinned_archive, self.pinned_digest)
         self.lock = self.base / "pulp.lock"
         self.lock.write_text(json.dumps({
             "schema": "pulp.lock.v1",
             "vellum": {
                 "tag": PINNED, "sha": "a" * 40,
                 "sdk_url": f"{CANONICAL}{PINNED}/vellum-sdk-1.0.0-darwin-arm64.tar.gz",
-                "sdk_digest": self.pinned_digest, "gpu_runtime_digest": GPU_DIGEST,
+                "sdk_digest": self.pinned_digest, "sdk_manifest_digest": self.pinned_manifest,
+                "gpu_runtime_digest": GPU_DIGEST,
             },
             "render_toolchain": {"lock_digest": "b" * 64},
         }, indent=2) + "\n", encoding="utf-8")
@@ -304,6 +310,41 @@ class VellumResolveTests(ResolveCase):
         self.assertFalse((staged / "sdk" / "stale.txt").exists())
 
     @needs_darwin_arm64
+    def test_a_staging_edited_together_with_its_manifest_is_refused(self) -> None:
+        # The forgery the lock anchor exists for: a staged file and its manifest
+        # line changed together still agree with each other, not with the lock.
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        manifest = staged / "pulp-sdk-manifest.txt"
+        lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+        index = next(i for i, line in enumerate(lines) if line.startswith("file\t"))
+        relative = lines[index].rstrip("\n").split("\t")[2]
+        forged = b"forged\n"
+        (staged / relative).write_bytes(forged)
+        forged_digest = hashlib.sha256(forged).hexdigest()
+        lines[index] = f"file\t{forged_digest}\t{relative}\n"
+        manifest.write_text("".join(lines), encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum")
+        self.assertNotEqual(result.code, 0, result.output)
+        unwrapped = " ".join(result.output.split())  # CMake wraps the error text
+        self.assertIn("not pulp.lock's vellum.sdk_manifest_digest", unwrapped)
+        self.assertIn("(the staged SDK and its integrations)", unwrapped)
+
+    @needs_darwin_arm64
+    def test_a_changed_staged_file_under_the_anchored_manifest_is_refused(self) -> None:
+        # The manifest is untouched and still the one pulp.lock anchors; the
+        # package configure would load is not what it lists.
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        config = staged / "sdk/lib/cmake/Vellum/VellumConfig.cmake"
+        config.write_text(config.read_text(encoding="utf-8") + "message(STATUS changed)\n", encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum")
+        self.assertNotEqual(result.code, 0, result.output)
+        unwrapped = " ".join(result.output.split())
+        self.assertIn("differ from the anchored staging manifest", unwrapped)
+        self.assertNotIn("-- changed", result.output)  # the changed package never ran
+
+    @needs_darwin_arm64
     def test_option_alone_requests_vellum(self) -> None:
         result = self.configure("-DPULP_ENABLE_PULP_VELLUM=ON")
         self.assertConfigured(result)
@@ -338,7 +379,7 @@ class VellumResolveTests(ResolveCase):
     def test_offline_names_what_is_missing_and_the_fix(self) -> None:
         (self.fixture / "OFFLINE").touch()
         result = self.configure("-DPULP_UI=vellum")
-        self.assertRefused(result, f"Vellum {PINNED} (pinned) is not staged and could not be fetched",
+        self.assertRefused(result, f"Vellum {PINNED} (pinned) could not be staged or verified",
                            "network is unreachable", "-DPULP_UI=none")
 
     # -- latest and explicit -------------------------------------------------
@@ -366,7 +407,7 @@ class VellumResolveTests(ResolveCase):
         self.assertConfigured(self.configure("-DPULP_UI=vellum"))  # pinned is staged
         (self.fixture / "OFFLINE").touch()
         result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest")
-        self.assertRefused(result, "Vellum (latest) is not staged and could not be fetched")
+        self.assertRefused(result, "Vellum (latest) could not be staged or verified")
         self.assertNotIn(f"vellum={PINNED}", result.fixture_line())
 
     @needs_darwin_arm64

@@ -24,7 +24,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -37,12 +39,38 @@ sys.path.insert(0, str(RELEASE_MODULE.parent))
 import vellum_release  # noqa: E402
 
 SUPPORTED_PLATFORMS = {"darwin-arm64"}
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _lock_vellum(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    vellum = data.get("vellum") if isinstance(data, dict) else None
+    if not isinstance(vellum, dict):
+        raise ValueError(f"{path} has no vellum object")
+    return vellum
 
 
 def _lock(path: Path) -> tuple[str, str, str]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    vellum = data["vellum"]
-    return vellum["tag"], vellum["sdk_digest"], vellum["sdk_url"]
+    vellum = _lock_vellum(path)
+    fields = tuple(vellum.get(key) for key in ("tag", "sdk_digest", "sdk_url"))
+    if not all(isinstance(value, str) for value in fields):
+        raise ValueError(f"{path} vellum needs string tag, sdk_digest and sdk_url")
+    return fields  # type: ignore[return-value]
+
+
+def lock_manifest_digest(path: Path) -> str:
+    """pulp.lock's vellum.sdk_manifest_digest: the sha256 of the pinned archive's staging manifest.
+
+    A staging's manifest sits beside the tree it describes, so anyone who can
+    edit one file there can edit the other. The lock is what anchors it: a
+    staged pinned SDK counts only when its manifest hashes to this value.
+    """
+    value = _lock_vellum(path).get("sdk_manifest_digest")
+    if not isinstance(value, str) or not HEX64.fullmatch(value):
+        raise vellum_release.Refusal(
+            "pulp.lock has no valid vellum.sdk_manifest_digest, so a staged Vellum SDK's "
+            "manifest cannot be anchored; fill it with tools/deps/pulp_lock_update.py --anchor-only")
+    return value
 
 
 def archive_name(tag: str, platform: str) -> str:
@@ -134,12 +162,28 @@ def _safe_extract(archive: Path, destination: Path) -> None:
             bundle.extractall(destination, members=members, filter="data")
         else:
             bundle.extractall(destination, members=members)
+    normalise_modes(destination)
+
+
+def normalise_modes(root: Path) -> None:
+    """Drop group/other write and the setuid, setgid and sticky bits under <root>.
+
+    The same modes on every interpreter: 3.12's "data" extraction filter already
+    drops them, 3.11 keeps the archive's. Reuse refuses anything else.
+    """
+    for here, dirs, files in os.walk(root, followlinks=False):
+        for name in [*dirs, *files]:
+            path = Path(here) / name
+            info = path.lstat()
+            if not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o7022:
+                os.chmod(path, stat.S_IMODE(info.st_mode) & ~0o7022)
 
 
 def _merge_notice(prefix: Path, vellum_root: Path) -> None:
-    source = vellum_root / "sdk" / "share" / "doc" / "Vellum" / "NOTICE.md"
-    if not source.is_file():
-        raise ValueError("Vellum SDK archive has no sdk/share/doc/Vellum/NOTICE.md")
+    problem = notice_error(vellum_root)
+    if problem:
+        raise ValueError(problem)
+    source = vellum_root / REQUIRED_NOTICE
     notice = prefix / "NOTICE.md"
     existing = notice.read_text(encoding="utf-8") if notice.exists() else ""
     text = source.read_text(encoding="utf-8").strip()
@@ -151,7 +195,7 @@ def _merge_notice(prefix: Path, vellum_root: Path) -> None:
         notice.write_text(existing, encoding="utf-8")
 
 
-def installed_pinned_sdk(prefix: Path, tag: str, digest: str) -> bool:
+def installed_pinned_sdk(prefix: Path, tag: str, digest: str, manifest: str) -> bool:
     """Whether ``cmake --install`` already carried the verified pinned Vellum into <prefix>.
 
     An SDK installed from a tree built with PULP_UI_FROM_VELLUM_IN_TREE stages
@@ -159,12 +203,18 @@ def installed_pinned_sdk(prefix: Path, tag: str, digest: str) -> bool:
     record is the verified pinned release, staging only adds what the install
     does not: the integrations and the merged NOTICE.
     """
-    record_path = staged_sdk_root(prefix, tag) / "pulp-vellum-provenance.json"
+    record_path = staged_sdk_root(prefix, tag) / PROVENANCE_NAME
+    if record_path.is_symlink():
+        raise ValueError(f"the installed Vellum SDK's {PROVENANCE_NAME} is a symlink; "
+                         f"the record must be a regular file inside the SDK")
     if not record_path.is_file():
         return False
     record = json.loads(record_path.read_text(encoding="utf-8"))
+    if not isinstance(record, dict):
+        raise ValueError(f"the installed Vellum SDK's {PROVENANCE_NAME} is not a JSON object")
     if (record.get("source") == "pinned-release" and record.get("verified") is True
-            and record.get("tag") == tag and record.get("archive_sha256") == digest):
+            and record.get("tag") == tag and record.get("archive_sha256") == digest
+            and record.get("manifest_sha256") == manifest):
         return True
     raise ValueError(
         f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)} is "
@@ -184,14 +234,20 @@ def _finish_installed(prefix: Path, tag: str, integrations: Path) -> Path:
 
 def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None,
            archive_dir: Path | None, integrations: Path, fetch: bool = False) -> Path:
-    if platform in SUPPORTED_PLATFORMS:
-        tag, lock_digest, _ = _lock(lock_path)
-        if installed_pinned_sdk(prefix, tag, lock_digest):
-            return _finish_installed(prefix, tag, integrations)
     resolved, digest = resolve_archive(lock_path, platform, archive, archive_dir, fetch)
     if resolved is None:
         raise FileNotFoundError(digest)
-    return _publish(resolved, digest, _lock(lock_path)[0], prefix, integrations)
+    tag, lock_digest, _ = _lock(lock_path)
+    if installed_pinned_sdk(prefix, tag, lock_digest, lock_manifest_digest(lock_path)):
+        # The record is the install's own claim; the installed files are checked
+        # against the pinned archive itself before staging builds on them.
+        problem = installed_tree_error(staged_sdk_root(prefix, tag), resolved, digest)
+        if problem:
+            raise ValueError(f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)}: {problem}; "
+                             f"reinstall from a tree built against pulp.lock's {tag}")
+        return _finish_installed(prefix, tag, integrations)
+    return _publish(resolved, digest, _lock(lock_path)[0], prefix, integrations,
+                    lock_manifest_digest(lock_path))
 
 
 def staged_sdk_root(prefix: Path, tag: str) -> Path:
@@ -212,6 +268,9 @@ def staged_digest(prefix: Path, tag: str) -> str | None:
 
 
 MANIFEST_NAME = "pulp-sdk-manifest.txt"
+# pulp.lock's vellum.sdk_manifest_digest is the sha256 of this format's bytes
+# for the pinned archive, so any change to what the manifest records (a new
+# schema, file modes) must regenerate that field (tools/deps/pulp_lock_update.py).
 MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v2"
 
 
@@ -225,11 +284,14 @@ def current_manifest(staged: Path) -> bool:
     marker = staged / "pulp-sdk-digest.txt"
     if not manifest.is_file() or not marker.is_file():
         return False
-    recorded = marker.read_text(encoding="utf-8").strip()
-    if not recorded:
-        return False
-    with manifest.open(encoding="utf-8") as handle:
-        return handle.readline().rstrip("\n") == f"{MANIFEST_SCHEMA}\t{recorded}"
+    try:
+        recorded = marker.read_text(encoding="utf-8").strip()
+        if not recorded:
+            return False
+        with manifest.open(encoding="utf-8") as handle:
+            return handle.readline().rstrip("\n") == f"{MANIFEST_SCHEMA}\t{recorded}"
+    except UnicodeDecodeError:
+        return False  # not a manifest this script wrote; staging replaces it
 
 
 def write_sdk_manifest(staged: Path, digest: str) -> Path:
@@ -244,26 +306,231 @@ def write_sdk_manifest(staged: Path, digest: str) -> Path:
     sorted order. Call it before the digest marker and the manifest itself are
     written into <staged>.
     """
+    manifest = staged.parent / MANIFEST_NAME
+    manifest.write_bytes(manifest_bytes(staged, digest))
+    return manifest
+
+
+# Bracket pairs are fine (Vellum ships fonts such as NotoSansJP[wght].ttf), but a
+# lone bracket regroups a CMake list when the install reads the manifest.
+_BALANCED_BRACKETS = re.compile(r"[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*")
+
+
+def _recordable(text: str) -> str:
+    """<text> unchanged when the manifest and its CMake reader can carry it; otherwise ValueError."""
+    if (any(ord(ch) < 32 or ord(ch) == 127 for ch in text) or ";" in text or "\\" in text
+            or not _BALANCED_BRACKETS.fullmatch(text)):
+        raise ValueError(f"Vellum SDK path cannot be recorded in the manifest: {text!r}")
+    return text
+
+
+def manifest_bytes(staged: Path, digest: str, exclude: frozenset[str] = frozenset()) -> bytes:
+    """The manifest write_sdk_manifest records for the tree at <staged>, as bytes.
+
+    <exclude> names paths relative to <staged> that are not part of the archive
+    (a staging's own digest marker and manifest, an install's provenance record).
+    """
     lines = [f"{MANIFEST_SCHEMA}\t{digest}"]
     for root, dirs, files in os.walk(staged, followlinks=False):
         here = Path(root)
         for name in sorted(dirs):
             path = here / name
             if path.is_symlink():
-                lines.append(f"link\t{os.readlink(path)}\t{path.relative_to(staged).as_posix()}")
+                relative = _recordable(path.relative_to(staged).as_posix())
+                lines.append(f"link\t{_recordable(os.readlink(path))}\t{relative}")
         dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
         for name in sorted(files):
             path = here / name
             relative = path.relative_to(staged).as_posix()
-            if any(ch in relative for ch in "\t\n;"):
-                raise ValueError(f"Vellum SDK path cannot be recorded in the manifest: {relative!r}")
-            if path.is_symlink():
-                lines.append(f"link\t{os.readlink(path)}\t{relative}")
-            else:
+            if relative in exclude:
+                continue
+            _recordable(relative)
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                lines.append(f"link\t{_recordable(os.readlink(path))}\t{relative}")
+            elif stat.S_ISREG(mode):
                 lines.append(f"file\t{vellum_release.file_digest(path)}\t{relative}")
-    manifest = staged.parent / MANIFEST_NAME
-    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return manifest
+            else:
+                # Never opened: a FIFO or device would block or read something else.
+                raise ValueError(f"Vellum SDK path is not a file, directory or link: {relative!r}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# What a staging adds beside the archive's own files.
+STAGING_FILES = frozenset({MANIFEST_NAME, "pulp-sdk-digest.txt"})
+PROVENANCE_NAME = "pulp-vellum-provenance.json"
+# Names staging or an install writes at the top of the tree; an archive may not ship them.
+RESERVED_NAMES = STAGING_FILES | {PROVENANCE_NAME}
+REQUIRED_NOTICE = "sdk/share/doc/Vellum/NOTICE.md"
+
+
+def staging_layout_error(tree: Path) -> str | None:
+    """Why an extracted archive at <tree> cannot be staged, or None.
+
+    The one check the stager, the updater and an install share: staging needs
+    Vellum's notice as UTF-8 text, and the archive may not ship a file at a
+    name staging writes itself.
+    """
+    reserved = {name.casefold() for name in RESERVED_NAMES}
+    for entry in sorted(os.listdir(tree)):
+        if entry.casefold() in reserved:
+            return f"Vellum SDK archive ships {entry}, a name staging reserves for itself"
+    # Names that differ only in case are one file on a case-insensitive volume
+    # (APFS), so the anchor computed elsewhere would not describe the staging.
+    seen: dict[str, str] = {}
+    for root, dirs, files in os.walk(tree, followlinks=False):
+        for name in [*dirs, *files]:
+            relative = (Path(root) / name).relative_to(tree).as_posix()
+            other = seen.setdefault(relative.casefold(), relative)
+            if other != relative:
+                return f"Vellum SDK archive has {other} and {relative}, which differ only in case"
+    return notice_error(tree)
+
+
+def notice_error(tree: Path) -> str | None:
+    """Why <tree> lacks Vellum's notice as UTF-8 text, or None; publication merges it."""
+    notice = tree / REQUIRED_NOTICE
+    if notice.is_symlink() or not notice.is_file():
+        return f"Vellum SDK archive has no {REQUIRED_NOTICE}"
+    try:
+        notice.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        return f"Vellum SDK archive's {REQUIRED_NOTICE} is not UTF-8 ({error.reason})"
+    return None
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def tree_entries(root: Path) -> dict[str, tuple[str, str, int]]:
+    """Every directory, file and symlink under <root>: (kind, sha256 or link target, mode).
+
+    A directory that cannot be read raises rather than reading as empty.
+    """
+    entries: dict[str, tuple[str, str, int]] = {}
+    for here, dirs, files in os.walk(root, followlinks=False, onerror=_raise):
+        base = Path(here)
+        for name in [*dirs, *files]:
+            path = base / name
+            relative = path.relative_to(root).as_posix()
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                entries[relative] = ("link", os.readlink(path), 0)
+            elif stat.S_ISREG(info.st_mode):
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                entries[relative] = ("file", digest, stat.S_IMODE(info.st_mode))
+            elif stat.S_ISDIR(info.st_mode):
+                entries[relative] = ("dir", "", stat.S_IMODE(info.st_mode))
+            else:
+                entries[relative] = ("other", "", stat.S_IMODE(info.st_mode))
+        dirs[:] = [d for d in dirs if not (base / d).is_symlink()]
+    return entries
+
+
+
+
+def unsafe_entry(root: Path) -> str | None:
+    """The first entry under <root> another user could swap or that staging never writes, or None.
+
+    The manifest does not record modes, so reuse checks them here: no entry
+    writable by group or others, no setuid, setgid or sticky bit, and nothing
+    but regular files, directories and symlinks. Staging normalises extracted
+    modes the same way (_safe_extract), so a staging it wrote always passes.
+    """
+    for here, dirs, files in os.walk(root, followlinks=False):
+        for name in [*dirs, *files]:
+            path = Path(here) / name
+            mode = path.lstat().st_mode
+            relative = path.relative_to(root).as_posix()
+            if stat.S_ISLNK(mode):
+                continue
+            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                return f"{relative} is not a file, directory or link"
+            if mode & 0o7022:
+                return f"{relative} has mode {stat.S_IMODE(mode):o} (writable by others, or a special bit)"
+    return None
+
+
+def staged_tree_error(sdk_root: Path, digest: str, expected_manifest: str) -> str | None:
+    """Why the staging at <sdk_root> is not exactly the archive pulp.lock anchors, or None.
+
+    The manifest is read once: that one snapshot is both hashed against the lock
+    and compared with a fresh manifest of the staged tree, so the files a build
+    is about to load are the anchored archive's, byte for byte.
+    """
+    manifest = sdk_root / MANIFEST_NAME
+    if manifest.is_symlink() or not manifest.is_file():
+        return "its staging manifest is missing or not a regular file"
+    unsafe = unsafe_entry(sdk_root)
+    if unsafe:
+        return unsafe
+    snapshot = manifest.read_bytes()
+    actual = hashlib.sha256(snapshot).hexdigest()
+    if actual != expected_manifest:
+        return (f"its staging manifest hashes to {actual}, not pulp.lock's "
+                f"vellum.sdk_manifest_digest {expected_manifest}")
+    if manifest_bytes(sdk_root, digest, STAGING_FILES) != snapshot:
+        return "its files differ from the anchored staging manifest"
+    return None
+
+
+def installed_tree_error(sdk_root: Path, archive: Path, digest: str) -> str | None:
+    """Why an installed Vellum at <sdk_root> differs from the pinned <archive>, or None.
+
+    The whole tree is compared, as the release gate compares it: every path,
+    directory (empty ones too), file content, symlink target and mode. The
+    install's provenance record is the one addition, and only as a regular file.
+    """
+    record = sdk_root / PROVENANCE_NAME
+    if record.is_symlink() or not record.is_file():
+        return f"its {PROVENANCE_NAME} is not a regular file inside the SDK"
+    with tempfile.TemporaryDirectory(prefix="pulp-vellum-installed-") as raw:
+        unpacked = Path(raw) / "vellum"
+        unpacked.mkdir()
+        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest), unpacked)
+        problem = staging_layout_error(unpacked)
+        if problem:
+            return problem
+        expected = tree_entries(unpacked)
+    try:
+        present = tree_entries(sdk_root)
+    except OSError as error:
+        return f"its tree cannot be read completely: {error}"
+    present.pop(PROVENANCE_NAME, None)
+    for relative in sorted(expected.keys() | present.keys()):
+        if expected.get(relative) != present.get(relative):
+            return f"{relative} differs from pulp.lock's pinned archive (paths, contents, links and modes)"
+    return None
+
+
+def archive_manifest_digest(archive: Path, digest: str) -> str:
+    """The sha256 of the manifest a staging of <archive> writes; what pulp.lock pins.
+
+    The archive is hashed against <digest> and extracted the way staging does,
+    so the value matches what bundle_vellum_sdk.py writes on any host.
+    """
+    with tempfile.TemporaryDirectory(prefix="pulp-vellum-manifest-") as raw:
+        unpacked = Path(raw) / "vellum"
+        unpacked.mkdir()
+        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest), unpacked)
+        problem = staging_layout_error(unpacked)
+        if problem:
+            raise ValueError(problem)
+        return hashlib.sha256(manifest_bytes(unpacked, digest)).hexdigest()
+
+
+def manifest_anchor_error(manifest: Path, expected: str) -> str | None:
+    """Why the staged manifest at <manifest> is not pulp.lock's anchored one, or None."""
+    actual = file_sha256(manifest)
+    if actual == expected:
+        return None
+    return (f"its staging manifest hashes to {actual}, not pulp.lock's "
+            f"vellum.sdk_manifest_digest {expected}")
 
 
 def _private_copy(source: Path, destination: Path, digest: str) -> Path:
@@ -283,12 +550,16 @@ def _private_copy(source: Path, destination: Path, digest: str) -> Path:
     return destination
 
 
-def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path) -> Path:
+def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path,
+             expected_manifest: str | None = None) -> Path:
     prefix.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-stage-", dir=prefix.parent) as raw:
         unpacked = Path(raw) / "vellum"
         unpacked.mkdir()
         _safe_extract(_private_copy(resolved, Path(raw) / "archive.tar.gz", digest), unpacked)
+        problem = staging_layout_error(unpacked)
+        if problem:
+            raise ValueError(problem)
         sdk_root = staged_sdk_root(prefix, tag)
         sdk_root.parent.mkdir(parents=True, exist_ok=True)
         integration_dest = prefix / "share" / "pulp" / "integrations"
@@ -326,6 +597,12 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
             _merge_notice(staging_root, staged_sdk)
             staged_notice = staging_root / "NOTICE.md"
             staged_manifest = write_sdk_manifest(staged_sdk, digest)
+            if expected_manifest is not None:
+                # The pinned archive must stage to exactly the manifest the lock
+                # names, before anything that means "staged" is written.
+                problem = manifest_anchor_error(staged_manifest, expected_manifest)
+                if problem:
+                    raise ValueError(f"the pinned Vellum SDK {tag}: {problem}")
             staged_digest = staging_root / "pulp-sdk-digest.txt"
             staged_digest.write_text(digest + "\n", encoding="utf-8")
             pending.write_text(sdk_root.name + "\n", encoding="utf-8")
@@ -451,12 +728,23 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
         assert prefix_root is not None
         prefix = prefix_root / tag
     pinned = tag == lock_tag
+    lock_manifest = lock_manifest_digest(lock_path) if pinned else None
     recorded = staged_digest(prefix, tag)
     if recorded is not None:
         if pinned and recorded != lock_digest:
             raise vellum_release.Refusal(
                 f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)} has digest {recorded}, "
-                f"not pulp.lock's {lock_digest}; remove that directory and configure again")
+                f"not pulp.lock's {lock_digest}; remove {prefix} (the staged SDK and its integrations) "
+                f"and configure again")
+        if lock_manifest is not None:
+            try:
+                problem = staged_tree_error(staged_sdk_root(prefix, tag), recorded, lock_manifest)
+            except (OSError, ValueError) as error:
+                problem = f"it cannot be verified ({error})"
+            if problem:
+                raise vellum_release.Refusal(
+                    f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)}: {problem}; "
+                    f"remove {prefix} (the staged SDK and its integrations) and configure again")
         source = "cache"
         digest = recorded
     else:
@@ -474,7 +762,7 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
             if not (archive.is_file() and vellum_release.file_digest(archive) == digest):
                 release.fetch(fetcher, name, archive)
         try:
-            _publish(archive, digest, tag, prefix, integrations)
+            _publish(archive, digest, tag, prefix, integrations, lock_manifest)
         except (OSError, ValueError) as error:
             raise vellum_release.Refusal(f"could not stage Vellum {tag}: {error}") from error
         source = "fetched"
@@ -527,7 +815,7 @@ def main() -> int:
                             prefix_root=args.prefix_root, prefix=args.prefix,
                             platform=args.platform, integrations=args.integrations,
                             fetcher=_test_fetcher())
-        except (vellum_release.Refusal, OSError, KeyError, json.JSONDecodeError) as exc:
+        except (vellum_release.Refusal, OSError, ValueError, KeyError) as exc:
             print(f"bundle-vellum-sdk: {exc}", flush=True)
             return 1
         if args.result:
@@ -540,7 +828,7 @@ def main() -> int:
         staged = bundle(lock_path=args.lock, prefix=args.prefix, platform=args.platform,
                         archive=args.archive, archive_dir=args.archive_dir,
                         integrations=args.integrations, fetch=args.fetch)
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (vellum_release.Refusal, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"bundle-vellum-sdk: {exc}", flush=True)
         return 1
     print(f"bundle-vellum-sdk: staged {staged}")
