@@ -111,10 +111,10 @@ const char* doc_name(Doc d) {
 // Parameters the document reports through, so the measurement knows what ran
 // without reading pixels. Range 0..1, so plain and normalized values agree.
 enum ParamId : pulp::state::ParamID {
-    kSettleApi = 1, ///< __pulpRuntimeSettle__ exists in this realm
-    kRaf1 = 2,      ///< the first requestAnimationFrame callback ran
-    kRaf2 = 3,      ///< the nested requestAnimationFrame callback ran
-    kTimeout = 4,   ///< the setTimeout(0) queued by the nested frame ran
+    kSettleApi = 1,    ///< __pulpRuntimeSettle__ exists in this realm
+    kRaf1 = 2,         ///< the first requestAnimationFrame callback ran
+    kRaf2 = 3,         ///< the nested requestAnimationFrame callback ran
+    kTimeout = 4,      ///< the setTimeout(0) queued by the nested frame ran
     kSettleCalled = 5, ///< the document called __pulpRuntimeSettle__
 };
 
@@ -178,9 +178,8 @@ class FfabProcessor final : public pulp::format::Processor {
         return d;
     }
     void define_parameters(pulp::state::StateStore& s) override {
-        for (const auto& [id, name] : {std::pair{kSettleApi, "SettleApi"},
-                                       std::pair{kRaf1, "Raf1"}, std::pair{kRaf2, "Raf2"},
-                                       std::pair{kTimeout, "Timeout"},
+        for (const auto& [id, name] : {std::pair{kSettleApi, "SettleApi"}, std::pair{kRaf1, "Raf1"},
+                                       std::pair{kRaf2, "Raf2"}, std::pair{kTimeout, "Timeout"},
                                        std::pair{kSettleCalled, "SettleCalled"}}) {
             pulp::state::ParamInfo info;
             info.id = id;
@@ -662,7 +661,8 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
 
     std::printf("\n== editor first frame A/B: %s (%d ticks of %lld ms, channel tolerance %d) ==\n",
                 kStack, kTicks, static_cast<long long>(kTickPeriod.count()), kChannelTolerance);
-    std::printf("columns: viewport | document | requested/observed ordering | first-frame class | ticks to settled |\n"
+    std::printf("columns: viewport | document | requested/observed ordering | first-frame class | "
+                "ticks to settled |\n"
                 "         deferred stages run at first frame | settle API | px off background/"
                 "settled at first frame |\n"
                 "         settled vs static-settled px | presented frames attach/ticks (Vellum) "
@@ -737,9 +737,9 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                             viewport, doc_name(d), o.ordering.c_str(), o.observed_ordering.c_str(),
                             o.first_frame_available ? class_name(first) : "unavailable",
                             ticks_text(ticks).c_str(), o.stages_at_first.c_str(),
-                            o.settle_api ? (o.settle_called ? "yes/called" : "yes/not-called") : "no",
-                            db, ds, vs_static, presented.c_str(),
-                            trace.c_str(), separation, noise);
+                            o.settle_api ? (o.settle_called ? "yes/called" : "yes/not-called")
+                                         : "no",
+                            db, ds, vs_static, presented.c_str(), trace.c_str(), separation, noise);
                 const std::string row =
                     std::string(viewport) + "-" + doc_name(d) + "-" + o.ordering;
                 if (o.first_frame_available)
