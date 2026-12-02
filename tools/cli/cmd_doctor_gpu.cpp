@@ -25,8 +25,9 @@ int cmd_doctor_gpu(const std::vector<std::string>& args) {
         else if (arg == "--no-render") no_render = true;
         else if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: pulp doctor gpu [--no-render] [--json]\n\n"
-                         "Runs bounded Renderer3D, Skia/Graphite, and GpuCompute "
-                         "render/readback oracles.\n"
+                         "Runs bounded GPU health probes. In the Vellum UI mode, "
+                         "Pulp runs GpuCompute and forwards rendering health to "
+                         "`vellum diagnose-gpu`.\n"
                          "  --no-render  Report inventory as unverified without "
                          "acquiring a GPU device\n"
                          "  --json       Emit pulp.gpu-health-result.v2 JSON\n";

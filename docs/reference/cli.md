@@ -592,9 +592,11 @@ recorded as unavailable, so the JSON result's own verdict is `unavailable`
 Under `--json` Vellum's output goes to standard error, so standard output stays
 one document. The exit status combines the compute probe's verdict with
 Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
-passes, `1` when either fails, and `2` otherwise. While the Vellum SDK has no
-GPU adapter probe, `vellum diagnose-gpu` reports the check unavailable, so the
-command exits `2`.
+passes, `1` when either fails, and `2` otherwise. A compute failure therefore
+still produces exit `1` even when Vellum reports its rendering probe
+unavailable. While the Vellum SDK has no GPU adapter probe, a passing or
+unverified compute probe plus an unavailable `vellum diagnose-gpu` reports the
+check unavailable, so the command exits `2`.
 `--no-render` runs neither.
 
 In this mode the printed verdict and the exit status are separate answers, so
@@ -604,9 +606,9 @@ own report is surfaced separately, never folded into the verdict.
 
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source
-checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and exit
-meaning through the installed sibling binaries; an MCP client receives the
-evidence even when the status is 1 or 2.
+checkout. In this verified Vellum mode, the `pulp_gpu_doctor` MCP tool exposes
+the same typed result and exit meaning through the installed sibling binaries;
+an MCP client receives the evidence even when the status is 1 or 2.
 
 `pulp doctor --host-quirks` reports whether Pulp is enforcing DAW
 host-quirk accommodations and under which policy. It prints the effective

@@ -752,7 +752,9 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   is invalid; the exit status instead combines `compute_probe_verdict()` with
   Vellum's, so a Vellum failure or an unavailable Vellum probe never reads as
   healthy;
-  `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off.
+  `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off. A compute failure
+  remains exit 1 even when Vellum reports rendering unavailable; otherwise an
+  unavailable Vellum probe keeps the combined exit at 2.
 - `pulp design`, which builds no design import in the mode: its offline verbs
   forward to `vellum design` (`PULP_CLI_DESIGN_FROM_VELLUM`; `lint`/`diff`
   become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.

@@ -340,7 +340,9 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
         program = python;
     }
 #ifdef _WIN32
-    (void)stdout_to_stderr; // Vellum publishes no Windows SDK
+    // Vellum publishes no Windows SDK, so no supported caller relies on
+    // redirecting its output on this platform.
+    (void)stdout_to_stderr;
     return run_delegate_inheriting_stdio(program, forwarded);
 #else
     std::string cmd = shell_quote(program);

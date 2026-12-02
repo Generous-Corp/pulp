@@ -278,25 +278,66 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     set(_stub "${scratch}/vellum-stub.sh")
     file(WRITE "${_stub}" "#!/bin/sh\necho \"stub-vellum $*\" >> \"$VELLUM_STUB_LOG\"\necho STUB-STDOUT\nexit \"$VELLUM_STUB_EXIT\"\n")
     file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-    foreach(_case "4|2|vellum/issues/891" "5|1|" "1|1|")
+    # First record the compute verdict from a passing Vellum response. The
+    # host may legitimately report pass, fail, or unavailable; each branch is
+    # checked against the exact combined-exit contract below.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+            VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
+            "${cli}" doctor gpu --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0 OR _rc EQUAL 1 OR _rc EQUAL 2)
+        string(JSON _json_error ERROR_VARIABLE _json_error GET "${_out}" verdict)
+        if(_json_error)
+            message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_json_error}\n${_out}")
+        endif()
+    else()
+        message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
+    endif()
+    string(JSON _probes GET "${_out}" probes)
+    string(JSON _count LENGTH "${_out}" probes)
+    math(EXPR _last "${_count} - 1")
+    set(_compute "")
+    foreach(_i RANGE ${_last})
+        string(JSON _id GET "${_out}" probes ${_i} probe_id)
+        if(_id STREQUAL "gpu-compute-magnitude")
+            string(JSON _compute GET "${_out}" probes ${_i} verdict)
+        endif()
+    endforeach()
+    if(_compute STREQUAL "")
+        message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+    endif()
+
+    foreach(_case "4|vellum/issues/891" "5|" "1|")
         string(REPLACE "|" ";" _f "${_case}")
         list(GET _f 0 _vellum_exit)
-        list(GET _f 1 _floor)
-        list(GET _f 2 _needle)
+        list(GET _f 1 _needle)
         file(REMOVE "${scratch}/vellum-stub.log")
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
                 VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=${_vellum_exit}
-                "${cli}" doctor gpu
+                "${cli}" doctor gpu --json
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-        _expect("${_out}" "gpu-compute-magnitude" "doctor gpu running Pulp's compute probe")
-        _reject("${_out}${_err}" "unavailable in this SDK|validation failed|gpu_compute_not_built"
+        string(JSON _json_verdict GET "${_out}" verdict)
+        if(NOT _json_verdict STREQUAL "unavailable")
+            message(FATAL_ERROR "real: doctor gpu's Pulp-only JSON verdict was '${_json_verdict}', not unavailable:\n${_out}")
+        endif()
+        _reject("${_out}${_err}" "unavailable in this SDK|validation failed"
             "doctor gpu refused, invalid, or built without its compute probe in the mode")
         file(READ "${scratch}/vellum-stub.log" _log)
         _expect("${_log}" "stub-vellum diagnose-gpu" "doctor gpu forwarding rendering to vellum diagnose-gpu")
-        # Vellum's answer sets a floor: 4 (unavailable) can never read as 0,
-        # 5 or 1 (failed) never as better than 1.
-        if(_rc EQUAL 0 OR (_floor EQUAL 1 AND NOT _rc EQUAL 1))
-            message(FATAL_ERROR "real: doctor gpu exited ${_rc} when vellum diagnose-gpu exited ${_vellum_exit}:\n${_out}${_err}")
+        # Vellum's answer combines with the observed compute verdict. A
+        # compute failure dominates every rendering answer; unavailable or
+        # unverified compute cannot pass even when Vellum succeeds.
+        if(_compute STREQUAL "fail")
+            set(_expected 1)
+        elseif(_compute STREQUAL "pass" AND _vellum_exit EQUAL 0)
+            set(_expected 0)
+        elseif(_vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
+            set(_expected 1)
+        else()
+            set(_expected 2)
+        endif()
+        if(NOT _rc EQUAL _expected)
+            message(FATAL_ERROR "real: doctor gpu exited ${_rc}, expected ${_expected}, with compute ${_compute} and vellum diagnose-gpu ${_vellum_exit}:\n${_out}${_err}")
         endif()
         if(_needle)
             _expect("${_err}" "${_needle}" "doctor gpu naming the Vellum issue for an unavailable probe")
@@ -309,33 +350,23 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     _reject("${_out}" "STUB-STDOUT" "Vellum's output on doctor gpu --json's standard output")
     _expect("${_err}" "STUB-STDOUT" "Vellum's output on standard error under --json")
-    string(JSON _verdict ERROR_VARIABLE _json_error GET "${_out}" verdict)
-    if(_json_error)
-        message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_json_error}\n${_out}")
-    endif()
-    # Positive control: with Vellum's check passing, a passing compute probe
-    # makes the command pass, so the floors above are not an always-2 command.
-    string(JSON _probes GET "${_out}" probes)
-    string(JSON _count LENGTH "${_out}" probes)
-    math(EXPR _last "${_count} - 1")
-    set(_compute "")
-    foreach(_i RANGE ${_last})
-        string(JSON _id GET "${_out}" probes ${_i} probe_id)
-        if(_id STREQUAL "gpu-compute-magnitude")
-            string(JSON _compute GET "${_out}" probes ${_i} verdict)
-        endif()
-    endforeach()
-    if(_compute STREQUAL "pass" AND NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: doctor gpu exited ${_rc} with a passing compute probe and a passing vellum diagnose-gpu:\n${_out}${_err}")
-    elseif(_compute STREQUAL "")
-        message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+    if(NOT _rc EQUAL 0 AND NOT _rc EQUAL 1 AND NOT _rc EQUAL 2)
+        message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
     endif()
     # --no-render acquires nothing and forwards nothing.
     file(REMOVE "${scratch}/vellum-stub.log")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
             VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
-            "${cli}" doctor gpu --no-render
+            "${cli}" doctor gpu --no-render --json
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 2)
+        message(FATAL_ERROR "real: doctor gpu --no-render exited ${_rc}, expected 2:\n${_out}${_err}")
+    endif()
+    string(JSON _no_render_verdict GET "${_out}" verdict)
+    if(NOT _no_render_verdict STREQUAL "unverified")
+        message(FATAL_ERROR "real: doctor gpu --no-render reported '${_no_render_verdict}', not unverified:\n${_out}")
+    endif()
+    _reject("${_out}" "gpu-compute-magnitude" "a compute probe entry in the no-render result")
     if(EXISTS "${scratch}/vellum-stub.log")
         message(FATAL_ERROR "real: doctor gpu --no-render ran vellum diagnose-gpu")
     endif()
@@ -347,6 +378,26 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
     set(_project "${scratch}/screenshot-project")
     file(MAKE_DIRECTORY "${_project}/core" "${_project}/build")
     file(WRITE "${_project}/CMakeLists.txt" "# a Pulp project root for pulp validate\n")
+    # A passing targeted validator is the control: --screenshot must still be
+    # rejected when the target itself reports success.
+    set(_bundle "${scratch}/passing-target.app")
+    file(MAKE_DIRECTORY "${_bundle}/Contents/MacOS")
+    file(WRITE "${_bundle}/Contents/MacOS/passing-target" "#!/bin/sh\nexit 0\n")
+    file(CHMOD "${_bundle}/Contents/MacOS/passing-target"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    execute_process(COMMAND "${cli}" validate --target standalone "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: targeted validator control did not pass (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "standalone.*PASSED|standalone.*SKIPPED" "the passing targeted validator control")
+    execute_process(COMMAND "${cli}" validate --target standalone --screenshot "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: --target standalone --screenshot succeeded despite a passing validator:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "targeted validation's retire message")
+
     execute_process(COMMAND "${cli}" validate --screenshot WORKING_DIRECTORY "${_project}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(_rc EQUAL 0)

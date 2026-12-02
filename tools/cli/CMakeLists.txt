@@ -238,7 +238,8 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     # pulp::format-core rather than the pulp::format umbrella, whose
     # pulp::format-view half carries the Vellum editor adapter here; either
     # that or the Vellum-backed UI names would make pulp-cpp load Vellum's
-    # shared libraries for no command.
+    # shared libraries for no command. `pulp doctor gpu` still runs its
+    # view-free compute probe and forwards render health to Vellum.
     target_link_libraries(pulp-cli PRIVATE
         pulp::runtime pulp::tool-audio pulp::audio-analysis
         pulp::ship pulp::format-core pulp::host pulp::content)
