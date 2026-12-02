@@ -283,7 +283,7 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     # unavailable, and a verdict sampled from another invocation could differ.
     # Vellum 0 is in the loop so a call site that returns 0 whenever Vellum
     # succeeds fails here whichever way compute came out.
-    foreach(_case "0|" "4|vellum-gpu-adapter-probe" "5|" "1|")
+    foreach(_case "0|" "4|rendering capability unavailable" "5|" "1|")
         string(REPLACE "|" ";" _f "${_case}")
         list(GET _f 0 _vellum_exit)
         list(GET _f 1 _needle)
@@ -337,7 +337,7 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
             message(FATAL_ERROR "real: doctor gpu exited ${_rc}, expected ${_expected}, with compute ${_compute} and vellum diagnose-gpu ${_vellum_exit}:\n${_out}${_err}")
         endif()
         if(_needle)
-            _expect("${_err}" "${_needle}" "doctor gpu naming Vellum's adapter probe when rendering is unavailable")
+            _expect("${_err}" "${_needle}" "doctor gpu saying the rendering capability is unavailable")
         endif()
     endforeach()
     # --json keeps standard output one document: Vellum's output goes to stderr.
@@ -350,6 +350,24 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     if(NOT _rc EQUAL 0 AND NOT _rc EQUAL 1 AND NOT _rc EQUAL 2)
         message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
     endif()
+    # An older Vellum selected through PULP_VELLUM_CLI may have no adapter probe
+    # at all and answer 4 for that reason. Pulp must not claim the probe ran:
+    # it says only that the capability was unavailable, and Vellum's own
+    # explanation reaches the user.
+    set(_old "${scratch}/vellum-old-stub.sh")
+    file(WRITE "${_old}" "#!/bin/sh\necho 'diagnose-gpu: this Vellum SDK ships no GPU adapter probe'\nexit 4\n")
+    file(CHMOD "${_old}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_old}
+            "${cli}" doctor gpu --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: doctor gpu exited 0 with an older Vellum's unavailable answer:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "this Vellum SDK ships no GPU adapter probe"
+        "the older Vellum's own explanation passed through")
+    _expect("${_err}" "rendering capability unavailable" "doctor gpu saying the capability is unavailable")
+    _reject("${_err}" "found no usable|probe ran|adapter probe \\(vellum-gpu-adapter-probe\\)"
+        "doctor gpu claiming the adapter probe ran")
     # --no-render acquires nothing and forwards nothing.
     file(REMOVE "${scratch}/vellum-stub.log")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}

@@ -70,10 +70,13 @@ int cmd_doctor_gpu(const std::vector<std::string>& args) {
     // Vellum's report goes to standard error under --json, so standard output
     // stays one JSON document.
     const int rendering = forward_to_vellum("doctor gpu", "diagnose-gpu", {}, json);
+    // Exit 4 says only that the rendering capability was unavailable. The
+    // selected Vellum may be older than the probe (PULP_VELLUM_CLI or PATH), so
+    // the reason is Vellum's own report above, not something Pulp asserts.
     if (rendering == 4) {
-        std::cerr << "pulp doctor gpu: rendering health is unavailable: Vellum's GPU "
-                     "adapter probe (vellum-gpu-adapter-probe) found no usable GPU "
-                     "device on this host\n";
+        std::cerr << "pulp doctor gpu: the rendering check is unavailable: vellum "
+                     "diagnose-gpu reported its GPU rendering capability unavailable "
+                     "(its report above gives the reason)\n";
     }
     // vellum diagnose-gpu: 0 pass, 4 capability unavailable, 5 probe failed or
     // invalid. 2 here means no Vellum CLI was found.

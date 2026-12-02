@@ -17,35 +17,29 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
 
     # `pulp doctor gpu` hands rendering health to `vellum diagnose-gpu`, which
     # runs the SDK's own `vellum-gpu-adapter-probe`. Run that probe against the
-    # real GPU runtime: it must pass, and with the adapter name dropped it must
-    # fail for that reason. Vellum ships the probe from 0.2.5; an SDK of that
-    # version or later without it fails configure here rather than leaving
-    # doctor gpu without its rendering check.
+    # real GPU runtime: it must pass (exit 0), and with the adapter name dropped
+    # it must fail for that reason (exit 1). The wrapper checks the exit status
+    # as well as the result line. This directory is added outside pulp-vellum's
+    # scope, so Vellum_VERSION is not visible here; pulp-vellum records it.
+    include(${PULP_ROOT_DIR}/integrations/pulp-vellum/cmake/PulpVellumAdapterProbe.cmake)
     get_filename_component(_vellum_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
-    set(_vellum_adapter_probe "${_vellum_sdk_prefix}/bin/vellum-gpu-adapter-probe")
-    # This directory is added outside pulp-vellum's scope, so Vellum_VERSION is
-    # not visible here; pulp-vellum records the found version globally.
     get_property(_vellum_sdk_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
-    if(_vellum_sdk_version STREQUAL "")
-        message(FATAL_ERROR "pulp-vellum recorded no Vellum SDK version (PULP_VELLUM_SDK_VERSION)")
-    endif()
-    if(NOT EXISTS "${_vellum_adapter_probe}" AND _vellum_sdk_version VERSION_GREATER_EQUAL 0.2.5)
-        message(FATAL_ERROR "The Vellum ${_vellum_sdk_version} SDK at ${_vellum_sdk_prefix} has no "
-            "bin/vellum-gpu-adapter-probe, which `pulp doctor gpu` reaches through "
-            "`vellum diagnose-gpu`.")
-    endif()
-    if(EXISTS "${_vellum_adapter_probe}")
-        add_test(NAME vellum-sdk-gpu-adapter-probe COMMAND "${_vellum_adapter_probe}")
+    pulp_vellum_sdk_adapter_probe(_vellum_adapter_probe
+        SDK_PREFIX "${_vellum_sdk_prefix}" VERSION "${_vellum_sdk_version}")
+    if(_vellum_adapter_probe)
+        add_test(NAME vellum-sdk-gpu-adapter-probe
+            COMMAND ${CMAKE_COMMAND} -DPROBE=${_vellum_adapter_probe} -DEXPECT_RC=0
+                "-DEXPECT_REGEX=\"verdict\":\"pass\".*\"swatches_mismatched\":0"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/run_adapter_probe.cmake)
         set_tests_properties(vellum-sdk-gpu-adapter-probe PROPERTIES
-            LABELS pulp-vellum TIMEOUT 60
-            ENVIRONMENT "MTL_DEBUG_LAYER=0"
-            PASS_REGULAR_EXPRESSION "\"verdict\":\"pass\".*\"swatches_mismatched\":0")
+            LABELS pulp-vellum TIMEOUT 60 ENVIRONMENT "MTL_DEBUG_LAYER=0")
         add_test(NAME vellum-sdk-gpu-adapter-probe-empty-adapter
-            COMMAND "${_vellum_adapter_probe}" --simulate-empty-adapter)
+            COMMAND ${CMAKE_COMMAND} -DPROBE=${_vellum_adapter_probe} -DEXPECT_RC=1
+                -DARGS=--simulate-empty-adapter
+                "-DEXPECT_REGEX=\"verdict\":\"fail\",\"reason\":\"empty-adapter\""
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/run_adapter_probe.cmake)
         set_tests_properties(vellum-sdk-gpu-adapter-probe-empty-adapter PROPERTIES
-            LABELS pulp-vellum TIMEOUT 60
-            ENVIRONMENT "MTL_DEBUG_LAYER=0"
-            PASS_REGULAR_EXPRESSION "\"verdict\":\"fail\",\"reason\":\"empty-adapter\"")
+            LABELS pulp-vellum TIMEOUT 60 ENVIRONMENT "MTL_DEBUG_LAYER=0")
     endif()
 
     # The SDK's imported targets can be scoped to the integration directory.

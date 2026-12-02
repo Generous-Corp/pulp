@@ -4667,10 +4667,15 @@ Pulp no longer builds its own adapter probe. Vellum ships
 `vellum-gpu-adapter-probe` in the SDK's `bin/` from 0.2.5, and
 `vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
 rendering health has one owner. `integrations/pulp-vellum/tests` registers the
-SDK's binary as the `vellum-sdk-gpu-adapter-probe` ctests (a pass, and a fail
-with `--simulate-empty-adapter`), and a 0.2.5-or-later SDK without it fails
-configure. When diagnose-gpu reports it unavailable (exit 4), doctor gpu names
-the probe rather than a tracking issue.
+SDK's binary as the `vellum-sdk-gpu-adapter-probe` ctests (a pass with exit 0,
+and a fail with exit 1 under `--simulate-empty-adapter`; `run_adapter_probe.cmake`
+checks the exit status, which `PASS_REGULAR_EXPRESSION` alone ignores). A
+0.2.5-or-later SDK without it fails configure (`PulpVellumAdapterProbe.cmake`,
+covered by `cmake-vellum-adapter-probe-guard` on staged SDK trees). Exit 4 from
+diagnose-gpu only means the capability was unavailable: the selected Vellum
+(`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
+check is unavailable and leaves the reason to Vellum's report, never claiming
+the probe ran.
 
 ## `pulp audio` image PNGs are encoded without the render layer
 
