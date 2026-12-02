@@ -187,7 +187,10 @@ on a real PR. Do them in order.
    `test/test_standalone_contract_editor.mm` against the standalone contract
    window. While neither was listed, a change to that window ran the test only
    in the nightly, and a host-kind regression first showed up there as
-   `0 == 2` hook offers.
+   `0 == 2` hook offers. The converse holds too: when a source the lane
+   compiled is deleted, drop its path. The GPU adapter probe is now the SDK's
+   own `bin/vellum-gpu-adapter-probe`, which the bridge configure registers as
+   the `vellum-sdk-gpu-adapter-probe` ctests, so no Pulp source feeds it.
 2. **Know the required contexts, and only those.** They come from branch
    protection, not from the check list on the PR page:
 
