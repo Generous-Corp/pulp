@@ -90,7 +90,14 @@ CENSUS_SCRIPT = Path("tools/scripts/consumption_census.py")
 CENSUS_PROFILES_SCRIPT = Path("tools/scripts/census_profiles.py")
 CENSUS_PROFILES_UNAVAILABLE = 3  # census_profiles.EXIT_NOT_CONFIGURABLE
 CENSUS_FILE = "docs/status/consumption-profiles.json"
+CENSUS_SCHEMA = "docs/status/consumption-profiles.schema.json"
+# What a census measurement reads. census_profiles.inputs_digest hashes the same
+# sets (test_census_profiles checks they agree), so a change that moves a cached
+# profile's key is also a change that makes this gate run the census.
 HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".inc")
+CENSUS_CMAKE_SUFFIXES = ("CMakeLists.txt", ".cmake", ".cmake.in")
+CENSUS_INPUT_FILES = (CENSUS_FILE, CENSUS_SCHEMA, CENSUS_SCRIPT.as_posix(), CENSUS_PROFILES_SCRIPT.as_posix(),
+                      "tools/scripts/configure_only.py")
 FAMILIES = HERE / "changed_surface_script_families.py"
 CODEMODEL_QUERY = Path(".cmake") / "api" / "v1" / "query" / "codemodel-v2"
 
@@ -114,11 +121,10 @@ def census_reasons(root: Path, base: str, changed: set[str]) -> list[str]:
 
     The census lists every public header under an exported include root, so a
     header ADDED, DELETED or RENAMED is a reason (an edit to an existing header
-    is not). Any CMake file, the census file and its script can also move it.
+    is not). Any CMake file or template, the census file, its schema, the
+    scripts that measure it and the configure recipe can also move it.
     """
-    reasons = {p for p in changed
-               if p.endswith("CMakeLists.txt") or p.endswith(".cmake")
-               or p in (CENSUS_FILE, CENSUS_SCRIPT.as_posix(), CENSUS_PROFILES_SCRIPT.as_posix())}
+    reasons = {p for p in changed if p.endswith(CENSUS_CMAKE_SUFFIXES) or p in CENSUS_INPUT_FILES}
     mb = subprocess.run(["git", "-C", str(root), "merge-base", base, "HEAD"],
                         capture_output=True, text=True, encoding="utf-8")
     anchor = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
@@ -338,6 +344,11 @@ def check_other_profiles(root: Path, verified_key: str | None) -> int:
         return 0
     if os.environ.get("PULP_GATES_CENSUS_LOCAL_ONLY") == "1":
         say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: PULP_GATES_CENSUS_LOCAL_ONLY=1)")
+        return 0
+    # Measuring a sibling profile configures a tree for it, which the opt-out forbids.
+    if os.environ.get("PULP_GATES_NO_CONFIGURE") == "1":
+        say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: PULP_GATES_NO_CONFIGURE=1; "
+            "measuring them configures a tree per profile)")
         return 0
     cmd = [sys.executable, str(script), "--check", "--cached"] + (["--skip", verified_key] if verified_key else [])
     rc, out = run_tool(cmd, root)

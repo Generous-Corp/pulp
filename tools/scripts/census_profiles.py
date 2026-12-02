@@ -207,23 +207,34 @@ def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict) -> bool:
     return expected_skia and not actual_skia and not skia_libraries_present(root)
 
 
+# What a measurement reads from the checkout. gates_script_inputs.census_reasons
+# watches the same sets (test_census_profiles checks they agree), so the gate runs
+# on every change that moves this key. Header names count (the census lists
+# them); CMake files, the scripts, the configure recipe and the schema the
+# measurement validates against count by content.
+HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".inc")
+CMAKE_SUFFIXES = ("CMakeLists.txt", ".cmake", ".cmake.in")
+DIGEST_FILES = (Path("tools/scripts/consumption_census.py"), Path("tools/scripts/census_profiles.py"),
+                Path("tools/scripts/configure_only.py"), census.SCHEMA_RELPATH)
+
+
 def inputs_digest(root: Path) -> str:
     """A digest of everything a profile's measurement depends on that is checked in or ambient."""
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
     digest = hashlib.sha256()
     for raw in sorted(out.split(b"\0")):
         name = raw.decode("utf-8", "replace")
-        if name.endswith((".h", ".hpp")):
+        if name.endswith(HEADER_SUFFIXES):
             digest.update(raw + b"\n")
-        elif name.endswith(("CMakeLists.txt", ".cmake", ".cmake.in")):
+        elif name.endswith(CMAKE_SUFFIXES):
             try:
                 digest.update(raw + b"\0" + (root / name).read_bytes())
             except OSError:
                 continue
-    # The configure recipe (its arguments and governed execution) is part of what a verification means.
-    for extra in (Path("tools/scripts/consumption_census.py"), Path("tools/scripts/census_profiles.py"),
-                  Path("tools/scripts/configure_only.py")):
-        digest.update((root / extra).read_bytes())
+    for extra in DIGEST_FILES:
+        path = root / extra
+        digest.update(extra.as_posix().encode() + b"\0")
+        digest.update(path.read_bytes() if path.is_file() else b"\0absent")
     digest.update(host_prefix().encode())
     digest.update(environment_signature(root).encode())
     return digest.hexdigest()

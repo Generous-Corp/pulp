@@ -428,6 +428,85 @@ class CensusProfilesTests(unittest.TestCase):
         reasons = gsi.census_reasons(self.root, "HEAD", {"tools/scripts/census_profiles.py"})
         self.assertIn("tools/scripts/census_profiles.py", reasons)
 
+    def test_a_schema_change_moves_the_key_and_invalidates_cached_profiles(self) -> None:
+        schema = self.root / "docs/status/consumption-profiles.schema.json"
+        absent = cp.inputs_digest(self.root)
+        schema.write_text('{"type": "object"}\n', encoding="utf-8")
+        present = cp.inputs_digest(self.root)
+        self.assertNotEqual(present, absent, "adding the schema moves the key")
+        self.assertEqual(self.run_main("--check")[0], 0)
+        _, _, calls = self.run_main("--check", "--cached")
+        self.assertEqual(calls, [], "control: an unchanged schema keeps the cache")
+        schema.write_text('{"type": "object", "required": ["profiles"]}\n', encoding="utf-8")
+        self.assertNotEqual(cp.inputs_digest(self.root), present)
+        _, _, calls = self.run_main("--check", "--cached")
+        self.assertEqual(calls, [KEY_ALL, KEY_NONE], "a schema edit must remeasure every profile")
+
+    def test_every_public_header_suffix_moves_the_key_when_added_or_deleted(self) -> None:
+        for suffix in (".h", ".hh", ".hpp", ".inc"):
+            with self.subTest(suffix=suffix):
+                base = cp.inputs_digest(self.root)
+                header = self.root / f"core/include/added{suffix}"
+                header.write_text("", encoding="utf-8")
+                sh(self.root, "git", "add", header.relative_to(self.root).as_posix())
+                self.assertNotEqual(cp.inputs_digest(self.root), base, f"adding a {suffix} header")
+                sh(self.root, "git", "rm", "-q", "-f", header.relative_to(self.root).as_posix())
+                self.assertEqual(cp.inputs_digest(self.root), base, f"deleting the {suffix} header again")
+        # Control: a tracked file that is not a header leaves the key alone.
+        base = cp.inputs_digest(self.root)
+        (self.root / "core/include/notes.txt").write_text("", encoding="utf-8")
+        sh(self.root, "git", "add", "core/include/notes.txt")
+        self.assertEqual(cp.inputs_digest(self.root), base)
+
+
+class CensusInputAgreementTests(unittest.TestCase):
+    """Every input the cache key reads is a reason for the gate to run the census.
+
+    The two lists are kept in two scripts; if they part, a change can move a
+    cached profile's key (or the measurement) while the gate never runs it.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        (self.root / "core/include").mkdir(parents=True)
+        (self.root / "core/include/existing.hpp").write_text("", encoding="utf-8")
+        (self.root / "README.md").write_text("x\n", encoding="utf-8")
+        sh(self.root, "git", "init", "-q", "-b", "main")
+        sh(self.root, "git", "-c", "user.email=t@example.com", "-c", "user.name=t", "add", "-A")
+        sh(self.root, "git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "base")
+
+    def test_the_suffix_sets_agree(self) -> None:
+        self.assertEqual(cp.HEADER_SUFFIXES, gsi.HEADER_SUFFIXES)
+        self.assertEqual(cp.CMAKE_SUFFIXES, gsi.CENSUS_CMAKE_SUFFIXES)
+
+    def test_each_file_the_key_reads_is_a_reason(self) -> None:
+        for rel in [p.as_posix() for p in cp.DIGEST_FILES] + [gsi.CENSUS_FILE]:
+            with self.subTest(path=rel):
+                self.assertEqual(gsi.census_reasons(self.root, "main", {rel}), [rel])
+
+    def test_a_schema_only_change_is_a_reason(self) -> None:
+        schema = "docs/status/consumption-profiles.schema.json"
+        self.assertEqual(gsi.census_reasons(self.root, "main", {schema}), [schema])
+
+    def test_each_cmake_suffix_is_a_reason(self) -> None:
+        for rel in ("core/CMakeLists.txt", "tools/cmake/X.cmake", "tools/cmake/PulpConfig.cmake.in"):
+            with self.subTest(path=rel):
+                self.assertEqual(gsi.census_reasons(self.root, "main", {rel}), [rel])
+
+    def test_each_header_suffix_added_under_an_include_root_is_a_reason(self) -> None:
+        for suffix in cp.HEADER_SUFFIXES:
+            with self.subTest(suffix=suffix):
+                rel = f"core/include/added{suffix}"
+                (self.root / rel).write_text("", encoding="utf-8")
+                sh(self.root, "git", "add", rel)
+                self.assertIn(rel, gsi.census_reasons(self.root, "main", set()))
+                sh(self.root, "git", "rm", "-q", "-f", rel)
+
+    def test_control_a_source_file_is_not_a_reason(self) -> None:
+        self.assertEqual(gsi.census_reasons(self.root, "main", {"core/src/a.cpp", "README.md"}), [])
+
 
 class GatesIntegrationTests(unittest.TestCase):
     def check(self, rc: int, out: str = "", key: str | None = "k", env: dict | None = None) -> tuple[int, str, list]:
@@ -509,6 +588,33 @@ class GatesIntegrationTests(unittest.TestCase):
         result, err, _ = self.check(3, "NOT CHECKED here")
         self.assertEqual(result, 0)
         self.assertIn("NOT CHECKED locally", err)
+
+    def test_no_configure_opt_out_never_measures_siblings(self) -> None:
+        result, err, seen = self.check(0, env={"PULP_GATES_NO_CONFIGURE": "1"})
+        self.assertEqual((result, seen), (0, []), "the sibling lane configures a tree per profile")
+        self.assertIn("NOT CHECKED locally: consumption-census-drift (other profiles: PULP_GATES_NO_CONFIGURE=1", err)
+
+    def test_no_configure_with_a_usable_build_runs_only_the_local_census(self) -> None:
+        # A usable build lets the local check run under the opt-out; the siblings still may not.
+        seen: list = []
+
+        def fake_run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
+            seen.append(cmd)
+            return 0, "consumption_census_verified=true targets=1 profile=k"
+
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools/scripts").mkdir(parents=True)
+            for name in ("consumption_census.py", "census_profiles.py"):
+                (root / "tools/scripts" / name).write_text("", encoding="utf-8")
+            with mock.patch.object(gsi, "run_tool", fake_run_tool), \
+                    mock.patch.dict(os.environ, {"PULP_GATES_NO_CONFIGURE": "1"}), contextlib.redirect_stdout(err):
+                result = gsi.check_census(root, root / "build", "build")
+        self.assertEqual(result, 0)
+        self.assertEqual(len(seen), 1, "only the local census runs")
+        self.assertIn("consumption_census.py", seen[0][1])
+        self.assertIn("other profiles: PULP_GATES_NO_CONFIGURE=1", err.getvalue())
 
     def test_local_only_opt_out_is_listed_not_checked(self) -> None:
         result, err, seen = self.check(0, env={"PULP_GATES_CENSUS_LOCAL_ONLY": "1"})
