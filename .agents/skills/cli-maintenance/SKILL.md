@@ -765,7 +765,7 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   forward to `vellum design` (`PULP_CLI_DESIGN_FROM_VELLUM`; `lint`/`diff`
   become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
-  failed check and names `vellum screenshot --bundle B --output P.png`.
+  failed check and names `vellum screenshot --bundle B --output editor.png`.
 
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`

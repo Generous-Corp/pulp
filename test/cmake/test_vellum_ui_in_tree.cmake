@@ -352,7 +352,7 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
     if(_rc EQUAL 0)
         message(FATAL_ERROR "real: validate --screenshot succeeded in the mode:\n${_out}${_err}")
     endif()
-    _expect("${_err}" "vellum screenshot --bundle B --output P\\.png" "the retire message naming vellum screenshot")
+    _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "the retire message naming vellum screenshot")
     _expect("${_err}" "vellum/issues/894" "the retire message naming the tracking issue")
     # Under --json the report must agree with the exit: the retired flag is a
     # failed, unavailable entry, and the bundle set is not install-ready.
