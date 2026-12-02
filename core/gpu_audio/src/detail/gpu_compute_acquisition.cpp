@@ -1,5 +1,4 @@
 #include "gpu_compute_acquisition.hpp"
-#include "provider_dawn_bootstrap.hpp"
 
 #include <pulp/render/gpu_compute.hpp>
 
@@ -18,9 +17,6 @@ ComputeAcquisition acquire_compute(render::GpuCompute* leased) {
         result.reason = GpuAudioUnavailableReason::None;
         return result;
     }
-    // On Vellum's provider library nothing has bootstrapped Dawn when no
-    // editor is open; a refused bootstrap leaves the device uninitialized below.
-    ensure_provider_dawn_bootstrap();
     auto owned = render::GpuCompute::create();
     if (!owned) {
         // No device layer in this build at all.

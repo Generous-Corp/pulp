@@ -58,11 +58,14 @@ if(PULP_HAS_GPU_RUNTIME)
             PRIVATE pulp::runtime
         )
         # The provider leaves Dawn's proc table to its host. The device layer
-        # registers an installer at load that bootstraps Dawn the first time a
-        # GpuSurface or GpuCompute needs it, so an app, offline render or
-        # plug-in with no editor open gets a device; its anchor is named on the
-        # link line so every consumer loads it.
+        # takes that role: it registers Pulp's installer policy at load, so a
+        # host's set_dawn_proc_installer() works as on a Pulp-built device and,
+        # with none registered, Dawn is bootstrapped the first time a GpuSurface
+        # or GpuCompute needs it (an app, offline render or plug-in with no
+        # editor open gets a device). Its anchor is named on the link line so
+        # every consumer loads it.
         target_sources(pulp-gpu-device PRIVATE src/gpu_provider_dawn_bootstrap.cpp)
+        target_compile_definitions(pulp-gpu-device-api INTERFACE PULP_GPU_DAWN_FROM_PROVIDER=1)
         target_link_options(pulp-gpu-device INTERFACE
             "LINKER:-u,_pulp_gpu_provider_dawn_bootstrap_anchor")
     else()

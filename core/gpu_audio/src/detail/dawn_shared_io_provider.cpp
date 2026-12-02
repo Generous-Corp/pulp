@@ -143,9 +143,8 @@ bool install_exact_proc_table(const std::string& expected, const void* override_
         reason = "proc_override_unsupported_on_provider";
         return false;
     }
-    // The registration runs the native bootstrap and returns true only once
-    // the registry holds it as ready, so its result is the registry's state;
-    // the provider library does not export gpu-runtime's separate query.
+    // The device layer's installer policy bootstraps Dawn, or runs the host's
+    // installer, and returns true only once the proc table is usable.
     registered = ensure_provider_dawn_bootstrap(&coordinator_error);
     if (!registered) {
         reason = coordinator_error.empty() ? "dawn_bootstrap_failed" : coordinator_error;

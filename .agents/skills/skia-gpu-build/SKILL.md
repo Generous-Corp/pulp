@@ -543,17 +543,24 @@ the installed-SDK plug-in. Two things follow:
   Dawn calls returned null. `nm -gU <binary> | grep _wgpu` must be empty.
   `gpu-runtime-installer-topology` checks it (`--mode vellum-provider`).
 - The provider leaves Dawn's proc table to the host: nothing GPU initializes
-  until someone registers gpu-runtime's native bootstrap. In the mode
-  `pulp-gpu-device` registers a gpu-runtime proc installer at load
+  until someone registers gpu-runtime's native bootstrap or an installer. In
+  the mode `pulp-gpu-device` fills gpu-runtime's single installer slot at load
+  with Pulp's own installer registry
   (`core/render/src/gpu_provider_dawn_bootstrap.cpp`, kept on the link line by
-  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option) that registers the
-  native bootstrap the first time any `GpuSurface` or `GpuCompute` runs
-  `ensure_dawn_procs()`. Every public initialize path does, so a plain app such
-  as GPU NAM gets a device with no editor open. GPU audio keeps its own
-  idempotent helper (`ensure_provider_dawn_bootstrap`) for the shared-I/O
-  provider, which creates its Dawn instance directly. The registry accepts a
-  later bundle registration of the same revision. Never give a test its own
-  static-init bootstrap: that is what hid this gap, since GPU NAM calls the
+  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option), and
+  `pulp::render::set_dawn_proc_installer` is that registry's setter, not the
+  gpu-runtime alias (`PULP_GPU_DAWN_FROM_PROVIDER`). With no host installer the
+  first `ensure_dawn_procs()` registers the native bootstrap, so a plain app
+  such as GPU NAM gets a device with no editor open; a host's verify-only
+  installer still blocks every Dawn object
+  (`pulp-test-gpu-proc-installer-host-policy`). Never register a gpu-runtime
+  installer or call `register_native_dawn_bootstrap` directly from Pulp code:
+  gpu-runtime refuses a second installer, and a direct bootstrap installs the
+  table behind a host that owns it. GPU audio's shared-I/O provider, which
+  creates its Dawn instance directly, goes through `ensure_dawn_procs()` too.
+  The registry accepts a later bundle registration of the same revision. Never
+  give a test its own static-init bootstrap: that is what hid this gap, since
+  GPU NAM calls the
   public API, not GPU audio's seam. GPU tests ask the OS
   (`test/support/gpu_device_expectation.hpp`) and fail on real hardware when a
   device is expected but missing.
