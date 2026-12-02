@@ -20,7 +20,8 @@ bool env_truthy(const char* name) {
 
 GpuExpectation decide_gpu_expectation(const GpuDeviceFacts& facts, const GpuExpectationEnv& env) {
     if (env.software_adapter)
-        return {false, "GPU expected=false (PULP_GPU_SOFTWARE_ADAPTER requests a software adapter)"};
+        return {false,
+                "GPU expected=false (PULP_GPU_SOFTWARE_ADAPTER requests a software adapter)"};
     if (env.gpu_audio_forced)
         return {false, "GPU expected=false (PULP_GPU_AUDIO_FORCE forces the GPU-audio state)"};
     if (!facts.has_device)

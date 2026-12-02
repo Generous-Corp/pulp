@@ -165,7 +165,8 @@ TEST_CASE("Unforced GPU convolver reports a GPU kernel and no reason",
         CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::None);
         CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::ForcedUnavailable);
         CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::NotPrepared);
-        pulp::test::gpu_unavailable("no GPU compute device available (Skia/Dawn not built, or no adapter)");
+        pulp::test::gpu_unavailable(
+            "no GPU compute device available (Skia/Dawn not built, or no adapter)");
     }
     CHECK(node.gpu_unavailable_reason() == GpuAudioUnavailableReason::None);
     const auto report = hosted_report(node);
