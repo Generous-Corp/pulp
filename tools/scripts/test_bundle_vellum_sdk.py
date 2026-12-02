@@ -293,6 +293,18 @@ class BundleVellumSdkTests(unittest.TestCase):
         with self.assertRaisesRegex(bundle.vellum_release.Refusal, "cannot be recorded"):
             bundle.select(**args)
 
+    def test_normalised_modes_pass_the_reuse_check(self):
+        # What 3.11's extraction leaves (the archive's own modes) is normalised the way 3.12 extracts.
+        tree = self.root / "loose-modes"
+        (tree / "sub").mkdir(parents=True)
+        (tree / "sub" / "f").write_bytes(b"x")
+        os.chmod(tree / "sub" / "f", 0o6777)
+        os.chmod(tree / "sub", 0o1777)
+        self.assertIsNotNone(bundle.unsafe_entry(tree))  # control
+        bundle.normalise_modes(tree)
+        self.assertIsNone(bundle.unsafe_entry(tree))
+        self.assertEqual(os.stat(tree / "sub" / "f").st_mode & 0o7777, 0o755)
+
     def test_extraction_drops_write_and_special_bits_on_every_interpreter(self):
         archive, digest = self.make_archive("modes.tar.gz", {"sdk/share/doc/Vellum/NOTICE.md": b"n\n"})
         loose = self.root / "loose.tar.gz"

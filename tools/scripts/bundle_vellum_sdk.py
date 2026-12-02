@@ -162,10 +162,16 @@ def _safe_extract(archive: Path, destination: Path) -> None:
             bundle.extractall(destination, members=members, filter="data")
         else:
             bundle.extractall(destination, members=members)
-    # The same modes on every interpreter (3.12's "data" filter already drops
-    # these bits; 3.11 keeps the archive's): nothing writable by group or
-    # others, no setuid, setgid or sticky bit. Reuse refuses anything else.
-    for here, dirs, files in os.walk(destination, followlinks=False):
+    normalise_modes(destination)
+
+
+def normalise_modes(root: Path) -> None:
+    """Drop group/other write and the setuid, setgid and sticky bits under <root>.
+
+    The same modes on every interpreter: 3.12's "data" extraction filter already
+    drops them, 3.11 keeps the archive's. Reuse refuses anything else.
+    """
+    for here, dirs, files in os.walk(root, followlinks=False):
         for name in [*dirs, *files]:
             path = Path(here) / name
             info = path.lstat()
