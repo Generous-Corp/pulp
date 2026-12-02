@@ -588,6 +588,80 @@ TEST_CASE("tool registry extracts tar.xz archives without shell quoting",
     REQUIRE(fs::exists(dest / "nested" / "fixture.txt"));
 }
 
+namespace {
+// The output directory holds nothing (or does not exist), and no staging
+// sibling was left behind.
+void require_nothing_extracted(const fs::path& dest) {
+    std::error_code ec;
+    REQUIRE((!fs::exists(dest) || fs::is_empty(dest, ec)));
+    for (const auto& entry : fs::directory_iterator(dest.parent_path()))
+        REQUIRE(entry.path().filename().string().find(".extract-") == std::string::npos);
+}
+} // namespace
+
+// A downloaded archive may not carry links: after extraction a read of a path
+// inside the tree could otherwise reach a file outside it.
+TEST_CASE("tool registry refuses an archive that holds a symbolic link",
+          "[cli][tool-registry][archive][links]") {
+    // Every link is refused, one that points inside the tree too: what it
+    // points at can change after the check. tar keeps an escaping link as is;
+    // macOS unzip already refuses one, so the zip case links inside.
+    TempDir tmp;
+    write_file(tmp.path / "outside.txt", "outside\n");
+    for (const std::string format : {"tar.gz", "tar.xz", "zip"}) {
+        INFO(format);
+        auto payload = tmp.path / ("payload-" + format);
+        write_file(payload / "bin" / "tool", "#!/bin/sh\n");
+        const bool zip = format == "zip";
+        fs::create_symlink(zip ? "tool" : "../../outside.txt", payload / "bin" / "link");
+        auto archive = tmp.path / ("links." + format);
+        if (zip)
+            require_exec_ok("zip", {"-q", "-r", "-y", archive.string(), "bin"}, payload);
+        else
+            require_exec_ok("tar", {format == "tar.gz" ? "czf" : "cJf", archive.string(), "-C",
+                                    payload.string(), "."});
+        auto dest = tmp.path / ("out-" + format);
+        std::string error;
+        REQUIRE_FALSE(extract_archive(archive, dest, format, &error));
+        INFO(error);
+        CHECK(error.find("bin/link is a symbolic link") != std::string::npos);
+        require_nothing_extracted(dest);
+    }
+}
+
+TEST_CASE("tool registry refuses an archive that holds a hard link",
+          "[cli][tool-registry][archive][links]") {
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "data" / "a.txt", "shared\n");
+    fs::create_hard_link(payload / "data" / "a.txt", payload / "data" / "b.txt");
+    auto archive = tmp.path / "hardlink.tar.gz";
+    // tar records the second name as a hard-link entry to the first.
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "."});
+    auto dest = tmp.path / "out";
+    std::string error;
+    REQUIRE_FALSE(extract_archive(archive, dest, "tar.gz", &error));
+    CHECK(error.find("is a hard link (2 names)") != std::string::npos);
+    require_nothing_extracted(dest);
+}
+
+TEST_CASE("tool registry extracts an archive whose path holds a quote",
+          "[cli][tool-registry][archive][links]") {
+    // Control for the link refusals: a plain archive still extracts, even
+    // from and into paths a shell would have split.
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "nested" / "fixture.txt", "plain\n");
+    auto archive = tmp.path / "it's.tar.gz";
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "."});
+    auto dest = tmp.path / "out 'quoted'";
+    std::string error;
+    REQUIRE(extract_archive(archive, dest, "tar.gz", &error));
+    CHECK(error.empty());
+    REQUIRE(fs::exists(dest / "nested" / "fixture.txt"));
+    CHECK(archive_link_entry(dest).empty());
+}
+
 TEST_CASE("tool registry rejects unsupported archive formats",
           "[cli][tool-registry][archive][issue-643]") {
     TempDir tmp;

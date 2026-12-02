@@ -5,6 +5,7 @@
 #include <pulp/platform/child_process.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -337,41 +338,119 @@ static fs::path npm_tool_wrapper_path(const ToolDescriptor& tool) {
 
 // ── Archive Extraction ──
 
-bool extract_archive(const fs::path& archive, const fs::path& dest,
-                     const std::string& format) {
-    fs::create_directories(dest);
-    std::string cmd;
+// The first link an extracted tree holds: a symlink, or a regular file with
+// more than one hard link. Either can make a later read of a path inside the
+// tree reach a file outside it, so an untrusted archive may carry neither.
+// Empty when there is none; "unreadable: ..." when the tree cannot be walked
+// (refused too, so an unreadable entry cannot hide a link).
+std::string archive_link_entry(const fs::path& root) {
+    std::error_code ec;
+    fs::recursive_directory_iterator it(root, fs::directory_options::none, ec);
+    if (ec)
+        return "unreadable: " + ec.message();
+    for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (ec)
+            return "unreadable: " + ec.message();
+        const auto status = it->symlink_status(ec);
+        if (ec)
+            return "unreadable: " + ec.message();
+        // lexically: fs::relative would follow the link being reported.
+        const auto rel = it->path().lexically_relative(root).generic_string();
+        if (fs::is_symlink(status))
+            return rel + " is a symbolic link";
+        if (fs::is_regular_file(status)) {
+            const auto links = fs::hard_link_count(it->path(), ec);
+            if (ec)
+                return "unreadable: " + ec.message();
+            if (links > 1)
+                return rel + " is a hard link (" + std::to_string(links) + " names)";
+        }
+    }
+    return {};
+}
 
+static bool run_extractor(const fs::path& archive, const fs::path& dest,
+                          const std::string& format) {
 #ifdef _WIN32
     // LCOV_EXCL_START
     // PR diff coverage is macOS-only; Windows archive extraction is covered by
     // the Windows x64 build/test gate and cannot be exercised in this lane.
-    if (format == "zip") {
-        auto r = pulp::platform::exec(
-            "tar", {"xf", archive.string(), "-C", dest.string()},
-            120000);
-        return r.exit_code == 0;
-    }
-    if (format == "tar.gz" || format == "tar.xz") {
-        auto r = pulp::platform::exec(
-            "tar", {"xf", archive.string(), "-C", dest.string()}, 120000);
+    if (format == "zip" || format == "tar.gz" || format == "tar.xz") {
+        auto r = pulp::platform::exec("tar", {"xf", archive.string(), "-C", dest.string()}, 120000);
         return r.exit_code == 0;
     }
     return false;
     // LCOV_EXCL_STOP
 #else
-    if (format == "zip") {
-        cmd = "unzip -o -q '" + archive.string() + "' -d '" + dest.string() + "'";
-    } else if (format == "tar.gz") {
-        cmd = "tar xzf '" + archive.string() + "' -C '" + dest.string() + "'";
-    } else if (format == "tar.xz") {
-        cmd = "tar xJf '" + archive.string() + "' -C '" + dest.string() + "'";
-    } else {
-        return false;
-    }
-    auto r = pulp::platform::exec("/bin/sh", {"-c", cmd}, 120000);
-    return r.exit_code == 0;
+    // Arguments go to the extractor directly, never through a shell, so a
+    // path holding a quote cannot change the command.
+    if (format == "zip")
+        return pulp::platform::exec("unzip", {"-o", "-q", archive.string(), "-d", dest.string()},
+                                    120000)
+                   .exit_code == 0;
+    if (format == "tar.gz")
+        return pulp::platform::exec("tar", {"xzf", archive.string(), "-C", dest.string()}, 120000)
+                   .exit_code == 0;
+    if (format == "tar.xz")
+        return pulp::platform::exec("tar", {"xJf", archive.string(), "-C", dest.string()}, 120000)
+                   .exit_code == 0;
+    return false;
 #endif
+}
+
+bool extract_archive(const fs::path& archive, const fs::path& dest, const std::string& format,
+                     std::string* error) {
+    auto fail = [&](std::string why) {
+        if (error)
+            *error = std::move(why);
+        return false;
+    };
+    if (format != "zip" && format != "tar.gz" && format != "tar.xz")
+        return fail("unsupported archive format '" + format + "'");
+    // Extract into a private sibling first. Nothing reaches <dest> until the
+    // whole tree is known to hold no link entry, and a refused archive leaves
+    // nothing behind.
+    std::error_code ec;
+    static std::atomic<unsigned> sequence{0};
+    const auto staging =
+        dest.parent_path() /
+        ("." + dest.filename().string() + ".extract-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+         std::to_string(sequence.fetch_add(1)));
+    fs::remove_all(staging, ec);
+    fs::create_directories(staging, ec);
+    if (ec)
+        return fail("cannot create " + staging.string() + ": " + ec.message());
+    auto discard = [&] {
+        std::error_code ignored;
+        fs::remove_all(staging, ignored);
+    };
+    if (!run_extractor(archive, staging, format)) {
+        discard();
+        return fail("the " + format + " extractor failed on " + archive.string());
+    }
+    if (const auto link = archive_link_entry(staging); !link.empty()) {
+        discard();
+        return fail("refusing " + archive.filename().string() + ": " + link +
+                    "; a downloaded archive may not contain links");
+    }
+    fs::create_directories(dest, ec);
+    if (ec) {
+        discard();
+        return fail("cannot create " + dest.string() + ": " + ec.message());
+    }
+    for (const auto& entry : fs::directory_iterator(staging, ec)) {
+        const auto target = dest / entry.path().filename();
+        fs::remove_all(target, ec);
+        fs::rename(entry.path(), target, ec);
+        if (ec) {
+            discard();
+            return fail("cannot move " + entry.path().filename().string() + " into " +
+                        dest.string() + ": " + ec.message());
+        }
+    }
+    discard();
+    return true;
 }
 
 static bool verify_video_proof_artifact_manifest(const ToolDescriptor& tool,
@@ -444,8 +523,9 @@ static bool resolve_verified_artifact_package_root(const ToolDescriptor& tool,
     auto staging = unique_temp_dir("pulp-video-proof-tool-artifact");
     std::error_code ec;
     fs::remove_all(staging, ec);
-    if (!extract_archive(artifact_path, staging, "zip")) {
-        error = "failed to extract artifact zip: " + artifact_path.string();
+    std::string extract_error;
+    if (!extract_archive(artifact_path, staging, "zip", &extract_error)) {
+        error = "failed to extract artifact zip: " + extract_error;
         return false;
     }
     package_root = staging / "tools" / "local-ci";
@@ -735,8 +815,9 @@ ToolInstallResult install_binary_tool(const ToolDescriptor& tool, bool force) {
     // Extract
     auto extract_dir = download_dir / (tool.id + "-extract");
     fs::remove_all(extract_dir);
-    if (!extract_archive(archive_path, extract_dir, source.archive_format)) {
-        result.error = "Failed to extract " + archive_path.string();
+    std::string extract_error;
+    if (!extract_archive(archive_path, extract_dir, source.archive_format, &extract_error)) {
+        result.error = "Failed to extract " + archive_path.string() + ": " + extract_error;
         return result;
     }
 

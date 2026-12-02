@@ -39,6 +39,7 @@
 
 #include <pulp/platform/child_process.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
@@ -447,18 +448,30 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     // 4. Unpack into the managed install dir.
     fs::remove_all(install_dir, ec);
     fs::create_directories(install_dir, ec);
-    if (!extract_archive(archive_path, install_dir, art.archive_format)) {
-        result.error = "failed to extract package for importer '" + tool.id + "'";
+    std::string extract_error;
+    if (!extract_archive(archive_path, install_dir, art.archive_format, &extract_error)) {
+        result.error = "failed to extract package for importer '" + tool.id + "': " + extract_error;
         return result;
     }
 
     // 5. Install the per-importer SKILL.md, if shipped.
     fs::path installed_skill;
     if (!tool.skill_source.empty()) {
-        auto src_skill = install_dir / tool.skill_source;
-        if (!fs::exists(src_skill)) {
+        // The skill is read from inside the unpacked package only: a relative
+        // path with no `..`, naming a regular file that is not a link (the
+        // extractor already refused links, this keeps the read itself honest).
+        const fs::path rel = fs::path(tool.skill_source).lexically_normal();
+        const bool inside =
+            rel.is_relative() && !rel.empty() &&
+            std::none_of(rel.begin(), rel.end(), [](const fs::path& part) { return part == ".."; });
+        auto src_skill = install_dir / rel;
+        std::error_code skill_ec;
+        const auto skill_status = fs::symlink_status(src_skill, skill_ec);
+        if (!inside || skill_ec || !fs::is_regular_file(skill_status) ||
+            fs::hard_link_count(src_skill, skill_ec) != 1 || skill_ec) {
             result.error = "skill source '" + tool.skill_source +
-                           "' not found inside package for importer '" + tool.id + "'";
+                           "' is not a regular file inside the package for importer '" + tool.id +
+                           "'";
             return result;
         }
         auto skill_name = tool.skill_name.empty() ? tool.id : tool.skill_name;

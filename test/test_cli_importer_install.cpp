@@ -326,6 +326,45 @@ TEST_CASE("install refuses on checksum mismatch", "[cli][importer][checksum][iss
     REQUIRE_FALSE(fs::exists(skills_dir() / "framework-x-importer" / "SKILL.md"));
 }
 
+TEST_CASE("install refuses a package that holds a link", "[cli][importer][links]") {
+    // A package whose SKILL.md is a symlink to a file outside it: the
+    // extractor refuses the archive, so nothing outside the package is read.
+    TempDir tmp;
+    ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
+    write_file(tmp.path / "secret.txt", "outside the package\n");
+    auto staging = tmp.path / "staging";
+    write_file(staging / "bin" / "importer", "#!/bin/sh\n");
+    fs::create_symlink(tmp.path / "secret.txt", staging / "SKILL.md");
+    auto pkg = tmp.path / "linked.tar.gz";
+    auto r =
+        pulp::platform::exec("tar", {"-czf", pkg.string(), "-C", staging.string(), "."}, 60000);
+    REQUIRE(r.exit_code == 0);
+    auto tool = make_importer(sha256_file_hex(pkg));
+
+    ScopedOutput out;
+    auto res = install_importer(tool, "0.350.0", 0, 0, pkg.string(), false);
+    REQUIRE_FALSE(res.ok);
+    CHECK(res.error.find("SKILL.md is a symbolic link") != std::string::npos);
+    REQUIRE_FALSE(fs::exists(skills_dir() / "framework-x-importer" / "SKILL.md"));
+    REQUIRE_FALSE(fs::exists(importer_records_dir() / "framework-x-importer.json"));
+}
+
+TEST_CASE("install reads the skill only from inside the package", "[cli][importer][links]") {
+    TempDir tmp;
+    ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
+    auto pkg =
+        build_mock_package(tmp.path / "staging", tmp.path / "framework-x.tar.gz", "# skill\n");
+    for (const std::string source : {"../staging/SKILL.md", "/etc/hosts", "libclang"}) {
+        INFO(source);
+        auto tool = make_importer(sha256_file_hex(pkg));
+        tool.skill_source = source;
+        ScopedOutput out;
+        auto res = install_importer(tool, "0.350.0", 0, 0, pkg.string(), /*force=*/true);
+        REQUIRE_FALSE(res.ok);
+        CHECK(res.error.find("is not a regular file inside the package") != std::string::npos);
+    }
+}
+
 TEST_CASE("install refuses when sdk/spi out of window", "[cli][importer][version-window][issue-19]") {
     TempDir tmp;
     ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
