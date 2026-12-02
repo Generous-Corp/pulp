@@ -543,16 +543,20 @@ the installed-SDK plug-in. Two things follow:
   Dawn calls returned null. `nm -gU <binary> | grep _wgpu` must be empty.
   `gpu-runtime-installer-topology` checks it (`--mode vellum-provider`).
 - The provider leaves Dawn's proc table to the host: nothing GPU initializes
-  until someone registers gpu-runtime's native bootstrap. GPU audio registers
-  it lazily without a bundle (`ensure_provider_dawn_bootstrap`, at the
-  acquisition seam and in shared-I/O), so offline renders, tests and
-  standalone apps work with no editor; the registry accepts a later bundle
-  registration of the same revision. A test that creates `GpuCompute`
-  directly is its own host in the mode and links
-  `test/harness/provider_dawn_bootstrap.cpp`. Before this, every such test
-  read the uninitialized stack as "no GPU" and skipped green; GPU tests now
-  ask the OS (`test/support/gpu_device_expectation.hpp`) and fail on real
-  hardware instead.
+  until someone registers gpu-runtime's native bootstrap. In the mode
+  `pulp-gpu-device` registers a gpu-runtime proc installer at load
+  (`core/render/src/gpu_provider_dawn_bootstrap.cpp`, kept on the link line by
+  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option) that registers the
+  native bootstrap the first time any `GpuSurface` or `GpuCompute` runs
+  `ensure_dawn_procs()`. Every public initialize path does, so a plain app such
+  as GPU NAM gets a device with no editor open. GPU audio keeps its own
+  idempotent helper (`ensure_provider_dawn_bootstrap`) for the shared-I/O
+  provider, which creates its Dawn instance directly. The registry accepts a
+  later bundle registration of the same revision. Never give a test its own
+  static-init bootstrap: that is what hid this gap, since GPU NAM calls the
+  public API, not GPU audio's seam. GPU tests ask the OS
+  (`test/support/gpu_device_expectation.hpp`) and fail on real hardware when a
+  device is expected but missing.
 - Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
   because the provider installs Vellum's. A Pulp hook would replace them.
 
