@@ -350,6 +350,20 @@ void make_fake_governed_build(const std::filesystem::path& project) {
                                  std::filesystem::perm_options::add);
 }
 
+// Pins pulp-mcp's "UI comes from Vellum" answer for one test and restores the
+// build's own answer on exit, so a default-mode case behaves the same in a
+// Vellum-mode build.
+struct UiFromVellumOverride {
+    explicit UiFromVellumOverride(bool value) {
+        configure_ui_from_vellum_for_testing(value);
+    }
+    ~UiFromVellumOverride() {
+        configure_ui_from_vellum_for_testing(std::nullopt);
+    }
+    UiFromVellumOverride(const UiFromVellumOverride&) = delete;
+    UiFromVellumOverride& operator=(const UiFromVellumOverride&) = delete;
+};
+
 } // namespace
 
 TEST_CASE("MCP JSON helpers escape and parse primitive fields", "[mcp][json]") {
@@ -1094,6 +1108,8 @@ TEST_CASE("MCP tool listing and unknown dispatch stay stable", "[mcp][tools]") {
 }
 
 TEST_CASE("MCP GPU doctor preserves typed evidence and status", "[mcp][tools][gpu-doctor]") {
+    // Default-mode evidence: the exit must equal the verdict's here.
+    const UiFromVellumOverride default_mode(false);
     TempDir install;
     const auto bin = install.path / "bin";
     std::filesystem::create_directories(bin);
@@ -1259,6 +1275,7 @@ TEST_CASE("MCP GPU doctor reports a CLI that prints no evidence instead of abort
 #if defined(_WIN32)
     SKIP("POSIX fake script assertions are only used on non-Windows");
 #else
+    const UiFromVellumOverride default_mode(false);
     TempDir install;
     const auto bin = install.path / "bin";
     std::filesystem::create_directories(bin);
@@ -1330,17 +1347,12 @@ TEST_CASE("MCP GPU doctor accepts the Vellum rendering forward where the UI come
                                          std::filesystem::perms::owner_write,
                                      std::filesystem::perm_options::add);
     };
-    struct ModeReset {
-        ~ModeReset() {
-            configure_ui_from_vellum_for_testing(std::nullopt);
-        }
-    } reset;
+    const UiFromVellumOverride vellum_mode(true);
     configure_gpu_doctor_executable((bin / "pulp-mcp").string());
     const auto call = [](const char* id) {
         return handle_request(tool_call(id, "pulp_gpu_doctor", R"JSON({"no_render":false})JSON"));
     };
 
-    configure_ui_from_vellum_for_testing(true);
     // A passing compute probe with Vellum's check unavailable: typed evidence,
     // exit 2, and Vellum's report carried along.
     stage("pass-hardware.json", true, 2);
@@ -1350,6 +1362,36 @@ TEST_CASE("MCP GPU doctor accepts the Vellum rendering forward where the UI come
     require_contains(unavailable, R"JSON("forwarded_to":"vellum diagnose-gpu")JSON");
     require_contains(unavailable, R"JSON("compute_verdict":"pass")JSON");
     require_contains(unavailable, "adapter probe missing");
+
+    // The advertised output schema admits every member the forward returns:
+    // `additionalProperties` is false at both levels, so an undeclared
+    // `rendering` (or a new member inside it) would break a strict client.
+    {
+        const auto listed = choc::json::parse(
+            handle_request(R"JSON({"jsonrpc":"2.0","id":160,"method":"tools/list"})JSON"));
+        const auto tools = listed["result"]["tools"];
+        choc::value::Value schema;
+        for (uint32_t index = 0; index < tools.size(); ++index)
+            if (tools[index]["name"].getString() == "pulp_gpu_doctor")
+                schema = tools[index]["outputSchema"];
+        REQUIRE(schema.isObject());
+        const auto response = choc::json::parse(unavailable);
+        const auto structured = response["result"]["structuredContent"];
+        REQUIRE(structured.isObject());
+        const auto declared = schema["properties"];
+        for (uint32_t index = 0; index < structured.size(); ++index) {
+            const std::string member{structured.getObjectMemberAt(index).name};
+            INFO(member);
+            CHECK(declared.hasObjectMember(member));
+        }
+        const auto rendering = structured["rendering"];
+        const auto rendering_declared = declared["rendering"]["properties"];
+        for (uint32_t index = 0; index < rendering.size(); ++index) {
+            const std::string member{rendering.getObjectMemberAt(index).name};
+            INFO(member);
+            CHECK(rendering_declared.hasObjectMember(member));
+        }
+    }
 
     stage("pass-hardware.json", true, 0);
     const auto healthy = call("151");
@@ -1361,6 +1403,12 @@ TEST_CASE("MCP GPU doctor accepts the Vellum rendering forward where the UI come
     require_contains(call("152"), "incoherent-cli-output");
     stage("fail-async-invalid-wgsl.json", true, 1);
     require_contains(call("153"), R"JSON("compute_verdict":"fail")JSON");
+
+    // An unavailable compute probe can never exit 0, whatever Vellum said.
+    stage("unavailable-no-adapter.json", true, 0);
+    require_contains(call("158"), "incoherent-cli-output");
+    stage("unavailable-no-adapter.json", true, 2);
+    require_contains(call("159"), R"JSON("compute_verdict":"unavailable")JSON");
 
     // The shape the forward really prints: the renderer probes recorded
     // unavailable (rendering health is Vellum's), so the verdict is
