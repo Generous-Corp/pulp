@@ -1385,6 +1385,16 @@ def _receipt_mode(args: argparse.Namespace) -> int:
         repo = args.repo.resolve()
         base = args.base or merge_base(args.base_branch, args.head, repo)
         report = receipt.check(repo, base, args.head)
+    except receipt.ReceiptInputError as exc:
+        # A committed input the gate rejects is a verdict, not a failure to
+        # run: write it, so a local preflight reports it instead of reading
+        # an absent report as clean. The exit stays 1.
+        rejected = {"status": "fail", "state": "active", "rejected": str(exc)}
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(rejected, indent=2, sort_keys=True) + "\n",
+                               encoding="utf-8")
+        print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
+        return 1
     except (receipt.ReceiptDriftError, FreezeError, OSError) as exc:
         print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
         return 1
@@ -1406,6 +1416,9 @@ def _receipt_mode(args: argparse.Namespace) -> int:
             # The framework-transfer record must be Vellum's transfer record at
             # its framework_commit, a commit on Vellum's main.
             problems += receipt.transfer_copy_problems(repo, (base, args.head), fetch)
+            # Each vellum_ref an added export event names must be a Vellum
+            # issue, or a commit on Vellum's main.
+            problems += receipt.claim_ref_problems(repo, base, args.head, fetch)
         except (receipt.ReceiptDriftError, FreezeError, OSError) as exc:
             print(f"vellum-freeze receipt mode: {exc}", file=sys.stderr)
             return 1

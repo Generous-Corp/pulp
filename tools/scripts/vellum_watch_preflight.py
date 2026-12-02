@@ -565,6 +565,30 @@ def check_inventories(root: pathlib.Path, stream, *,
 # ── the change-event (freeze) check ─────────────────────────────────────────
 
 
+def _load_receipt_checker() -> types.ModuleType | None:
+    """Import the receipt checker shipped beside this script, or return None.
+
+    Its rules travel with this preflight, so an event written here is judged
+    by the same version of them, whatever repository it is written into.
+    """
+    path = pathlib.Path(__file__).resolve().with_name("vellum_receipt_drift.py")
+    if not path.is_file():
+        return None
+    name = "_pulp_vellum_receipt_drift"
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        # dataclasses resolves string annotations through sys.modules.
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(name, None)
+        return None
+    return module if hasattr(module, "export_claim_problem") else None
+
+
 def _load_freeze_checker(root: pathlib.Path) -> types.ModuleType | None:
     """Import the repo's freeze checker, or return None (never raise)."""
     path = root / FREEZE_CHECKER_REL
@@ -955,9 +979,14 @@ def export_verdict(root: pathlib.Path, base: str, head: str,
     return done, report
 
 
+# Mirrors vellum_receipt_drift.VELLUM_REF_RE; a selftest keeps the two equal.
+VELLUM_REF_PATTERN = r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@([0-9a-f]{40}))$"
+
+
 def build_export_event(report: dict, *, event_id: str, created_at: str, inherits,
-                       rationale: str, export_id: str | None = None) -> dict:
-    return {
+                       rationale: str, export_id: str | None = None,
+                       claim: dict | None = None, covers: list[str] | None = None) -> dict:
+    event = {
         "schema_version": 1,
         "event_id": event_id,
         "kind": "exported-path-change",
@@ -967,6 +996,28 @@ def build_export_event(report: dict, *, event_id: str, created_at: str, inherits
         "vellum_inherits": inherits,
         "rationale": rationale,
     }
+    event.update(claim or {})
+    if covers:
+        event["covers_commits"] = sorted(covers)
+    return event
+
+
+def _existing_commits(root: pathlib.Path, base: str, head: str, paths: list[str],
+                      drift: types.ModuleType | None = None) -> list[str]:
+    """The non-merge commits already on the branch that touch ``paths``.
+
+    A new event is the first look at them, so it lists them; receipt mode
+    refuses a later commit to the same paths until someone looks again. The
+    commits come from the receipt checker's own enumeration, which no history
+    simplification can thin.
+    """
+    resolved = _resolve_range(root, base, head)
+    drift = drift or _load_receipt_checker()
+    if resolved is None or not paths or drift is None:
+        return []
+    wanted = set(paths)
+    return sorted(sha for sha, changed in drift.range_commit_changes(root, *resolved)
+                  if wanted & set(changed))
 
 
 def pinned_export_id(root: pathlib.Path, ref: str) -> str | None:
@@ -992,6 +1043,7 @@ def _default_export_event_id(root: pathlib.Path, today: dt.date) -> str:
 def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
                         fix: bool = False, inherits: str | None = None,
                         rationale: str | None = None, event_id: str | None = None,
+                        vellum_ref: str | None = None, needs_reason: str | None = None,
                         now: dt.datetime | None = None) -> int:
     """Print what is wrong; return the highest-ranked exit code (0 if clean)."""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -1010,7 +1062,11 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
         return code
     if not missing:
         if report.get("status") == "fail":
-            message = (done.stderr or "").strip() or "Receipt-mode checker reported status: fail."
+            # A rejected committed input is reported by name; the checker
+            # writes it rather than leaving the report empty.
+            rejected = report.get("rejected")
+            message = (f"rejected input: {rejected}" if rejected else
+                       (done.stderr or "").strip() or "Receipt-mode checker reported status: fail.")
             _emit(["  ✗ vellum export receipt (BLOCKING):",
                    "     " + message.replace("\n", "\n     ")], stream)
             return EXPORT_OWED
@@ -1025,6 +1081,39 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
                   "real --rationale (24+ characters) saying what changed and why Vellum "
                   "does or does not take it.", file=stream)
             return WRITE_REFUSED
+        # The receipt checker beside this script holds the claim rule and the
+        # commit enumeration, so a written event is one the gate accepts.
+        drift = _load_receipt_checker()
+        if drift is None:
+            print("vellum-export: cannot load vellum_receipt_drift.py beside this script; "
+                  "nothing written.", file=stream)
+            return WRITE_REFUSED
+        claim: dict = {}
+        if vellum_ref is not None and needs_reason is not None:
+            print("vellum-export: pass one of --vellum-ref and --vellum-needs-none, not both.",
+                  file=stream)
+            return WRITE_REFUSED
+        if vellum_ref is not None:
+            claim = {"vellum_needs_basis": "vellum_ref", "vellum_ref": vellum_ref}
+        elif needs_reason is not None:
+            claim = {"vellum_needs_basis": "not_applicable",
+                     "vellum_needs_reason": needs_reason.strip()}
+        if claim and inherits != "false":
+            print("vellum-export: --vellum-ref and --vellum-needs-none state where Vellum stands "
+                  "on a Pulp-only (--inherits false) decision.", file=stream)
+            return WRITE_REFUSED
+        # While the framework transfer is in effect a Pulp-only decision must
+        # say where Vellum stands; before it, a plain false is accepted.
+        if inherits == "false" and not claim and report.get("transfer") is not None:
+            print("vellum-export: after the framework transfer a Pulp-only decision must say "
+                  "where Vellum stands: pass --vellum-ref Generous-Corp/vellum#<issue> (or "
+                  "@<40-hex commit>) or --vellum-needs-none \"<why Vellum needs nothing>\".",
+                  file=stream)
+            return WRITE_REFUSED
+        problem = drift.export_claim_problem(claim)
+        if problem:
+            print(f"vellum-export: {problem}", file=stream)
+            return WRITE_REFUSED
         eid = event_id or _default_export_event_id(root, now.date())
         if not CHANGE_EVENT_ID_RE.fullmatch(eid):
             print(f"vellum-export: --event-id {eid!r} must look like YYYYMMDD-short-slug.",
@@ -1037,7 +1126,9 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
             return WRITE_REFUSED
         event = build_export_event(report, event_id=eid, created_at=created_at,
                                    inherits=(inherits == "true"), rationale=rationale.strip(),
-                                   export_id=export_id)
+                                   export_id=export_id, claim=claim,
+                                   covers=_existing_commits(root, base, head,
+                                                            sorted(report["missing"]), drift))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(event, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {path.relative_to(root)} (commit it: the checker reads the "
@@ -1058,7 +1149,12 @@ def run_unit_and_export(root: pathlib.Path, base: str, head: str, stream, *,
     lines += ["", "     Or write it in one step:", "",
               "       python3 tools/scripts/vellum_watch_preflight.py --fix-export-event \\",
               "         --inherits true|false --rationale \"<what changed, and why Vellum "
-              "does or does not take it>\"", "",
+              "does or does not take it>\" \\",
+              "         [--vellum-ref Generous-Corp/vellum#<issue> | "
+              "--vellum-needs-none \"<why Vellum needs nothing>\"]", "",
+              "     After the framework transfer, false needs a vellum_needs_basis: "
+              "--vellum-ref (the Vellum issue or commit) writes \"vellum_ref\", and "
+              "--vellum-needs-none writes \"not_applicable\" with your reason.", "",
               "     Commit it: the checker reads the commit range, not the working tree."]
     _emit(lines, stream)
     return EXPORT_OWED
@@ -1091,6 +1187,13 @@ def main(argv: list[str] | None = None) -> int:
              f"{EXPORT_EVENT_DIR_REL}/ (needs --inherits and --rationale)")
     parser.add_argument("--inherits", choices=("true", "false"),
                         help="the vellum_inherits decision for --fix-export-event")
+    parser.add_argument("--vellum-ref",
+                        help="for --fix-export-event --inherits false: writes vellum_needs_basis "
+                             "\"vellum_ref\" with the Vellum issue (Generous-Corp/vellum#<n>) "
+                             "or commit (Generous-Corp/vellum@<sha>)")
+    parser.add_argument("--vellum-needs-none", metavar="REASON",
+                        help="for --fix-export-event --inherits false: writes vellum_needs_basis "
+                             "\"not_applicable\" with this reason for the reviewer")
     parser.add_argument("--rationale",
                         help="rationale text for --write-event / --write-change-event / "
                              "--fix-export-event")
@@ -1106,7 +1209,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run_unit_and_export(root, args.base, args.head, sys.stdout, fix=True,
                                        inherits=args.inherits, rationale=args.rationale,
-                                       event_id=args.event_id)
+                                       event_id=args.event_id, vellum_ref=args.vellum_ref,
+                                       needs_reason=args.vellum_needs_none)
         except Exception:
             return NO_VERDICT
     if args.write_change_event:
