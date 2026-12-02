@@ -548,7 +548,7 @@ void maybe_execute_screenshot_profile(KitProfileResult& profile, const fs::path&
         profile, "error", "capability-unavailable",
         "Executing screenshot profiles is unavailable in this SDK, which serves its UI from "
         "Vellum and builds no pulp-screenshot. Render a UI script at its own size with: "
-        "vellum screenshot --bundle <prepared Vellum authoring bundle> --output P.png. "
+        "vellum screenshot --bundle <prepared Vellum authoring bundle> --output <screenshot.png>. "
         "Prepare the exported pulpUiScripts entrypoint as a Vellum authoring bundle first. "
         "Sized kit-profile capture is tracked in "
         "https://github.com/Generous-Corp/vellum/issues/946");
