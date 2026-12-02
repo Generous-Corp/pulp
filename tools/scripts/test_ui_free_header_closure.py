@@ -54,6 +54,32 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(closure.classify("vellum/view/v.hpp", []), "vellum/view/v.hpp")
         self.assertIsNone(closure.classify("pulp/format/f.hpp", []))
 
+    def test_search_roots_read_the_verbose_list(self) -> None:
+        verbose = ('ignoring nonexistent directory "/nope"\n'
+                   '#include "..." search starts here:\n'
+                   ' /q\n'
+                   '#include <...> search starts here:\n'
+                   ' /a/include\n'
+                   ' /sdk/System/Library/Frameworks (framework directory)\n'
+                   'End of search list.\n')
+        self.assertEqual(closure.search_roots(verbose),
+                         [("/q", False), ("/a/include", False),
+                          ("/sdk/System/Library/Frameworks", True)])
+
+    def test_classify_by_any_search_root_and_framework(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            headers = root / "Headers" / "vellum" / "view.hpp"
+            framework = root / "fw" / "Vellum.framework" / "Headers" / "view.hpp"
+            plain = root / "Headers" / "pulp" / "format" / "f.hpp"
+            for path in (headers, framework, plain):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("", encoding="utf-8")
+            roots = [(str(root / "Headers"), False), (str(root / "fw"), True)]
+            self.assertEqual(closure.classify(str(headers), roots), "vellum/view.hpp")
+            self.assertEqual(closure.classify(str(framework), roots), "vellum/view.hpp")
+            self.assertIsNone(closure.classify(str(plain), roots))
+
 
 @unittest.skipIf(COMPILER is None, "no C++ compiler on PATH or in PULP_TEST_CXX")
 class ClosureTests(unittest.TestCase):
@@ -151,6 +177,55 @@ class ClosureTests(unittest.TestCase):
                                 extra=["--flag=-isystem", f"--flag={root / 'sysinc'}"])
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pulp/view/view.hpp", result.stderr)
+
+    def test_vellum_header_under_a_system_root_named_headers_is_caught(self) -> None:
+        # Negative control: the system root is not called include, so only
+        # classifying against the compiler's own search list names it.
+        root = self.tree({"pulp/format/shell.hpp": "#include <vellum/view.hpp>\n"})
+        system = root / "Headers" / "vellum"
+        system.mkdir(parents=True)
+        (system / "view.hpp").write_text("#pragma once\n", encoding="utf-8")
+        result = self.run_check(root, "pulp/format/shell.hpp",
+                                extra=["--flag=-isystem", f"--flag={root / 'Headers'}"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("vellum/view.hpp", result.stderr)
+
+    def test_forbidden_include_enabled_by_a_configuration_flag(self) -> None:
+        # Negative control: the include is live only with a definition the
+        # configuration's flags carry, as CMAKE_CXX_FLAGS would; the check sees
+        # it because it preprocesses with those flags.
+        shell = "#ifdef PULP_EXTRA_UI\n#include <pulp/view/view.hpp>\n#endif\n"
+        root = self.ui_tree(shell)
+        self.assertEqual(self.run_check(root, "pulp/format/shell.hpp").returncode, 0)
+        result = self.run_check(root, "pulp/format/shell.hpp", extra=["--flag=-DPULP_EXTRA_UI"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pulp/view/view.hpp", result.stderr)
+
+    def test_legacy_view_override_comes_after_every_flag(self) -> None:
+        # A flag that turns the legacy view on cannot win over the check's own
+        # override, so the result is the macro-0 closure.
+        root = self.ui_tree("#if PULP_FORMAT_LEGACY_VIEW\n#include <pulp/view/view.hpp>\n#endif\n")
+        result = self.run_check(root, "pulp/format/shell.hpp",
+                                extra=["--flag=-DPULP_FORMAT_LEGACY_VIEW=1",
+                                       "--define=PULP_FORMAT_LEGACY_VIEW=1"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_nonexistent_absolute_dependency_gives_no_verdict(self) -> None:
+        # A dependency result that names a file which does not exist is
+        # incomplete: whatever that entry stood for was never read.
+        root = self.ui_tree("#pragma once\n")
+        header = root / "include" / "pulp" / "format" / "shell.hpp"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo 'x: {header} /no/such/dir/pulp_format_ghost.hpp'\n"
+            "printf '#include <...> search starts here:\\n /no/such/dir\\nEnd of search list.\\n' >&2\n",
+            encoding="utf-8")
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("/no/such/dir/pulp_format_ghost.hpp", result.stderr)
+        self.assertNotIn("ok:", result.stdout)
 
     def test_missing_header_gives_no_verdict(self) -> None:
         root = self.tree({"pulp/format/other.hpp": "#pragma once\n"})

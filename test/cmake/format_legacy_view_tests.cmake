@@ -86,13 +86,69 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
 # per-header compile above leaves it out; with the macro 0 it is the view-free
 # ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
 # from Vellum. Its include closure, as the compiler's own preprocessor reads it
-# with the macro 0 and format-core's include path (`-E -MM -MG`, which compiles
-# nothing), must reach no pulp/view, pulp/canvas, pulp/render or vellum header.
-# The include directories on the command line are also the test's recorded
-# inputs, so a change to any header in the closure selects it.
+# with the macro 0 (`-E -M`, which compiles nothing), must reach no pulp/view,
+# pulp/canvas, pulp/render or vellum header. It preprocesses with what
+# format-core builds with in this configuration: its include directories and
+# definitions, the toolchain and configuration flags (CMAKE_CXX_FLAGS and the
+# build type's), its compile options, its language standard and the macOS
+# sysroot, deployment target and architecture; the checker applies the
+# legacy-view override after all of them. The include directories on the
+# command line are also the test's recorded inputs, so a change to any header
+# in the closure selects it.
 set(_ui_free_closure_flags "")
+set(_ui_free_closure_cxx_flags "${CMAKE_CXX_FLAGS}")
+if(CMAKE_BUILD_TYPE)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _ui_free_closure_config)
+    string(APPEND _ui_free_closure_cxx_flags " ${CMAKE_CXX_FLAGS_${_ui_free_closure_config}}")
+endif()
+separate_arguments(_ui_free_closure_cxx_flags NATIVE_COMMAND "${_ui_free_closure_cxx_flags}")
+foreach(_flag IN LISTS _ui_free_closure_cxx_flags)
+    list(APPEND _ui_free_closure_flags "--flag=${_flag}")
+endforeach()
+get_property(_ui_free_closure_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_ui_free_closure_multi)
+    foreach(_config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        string(TOUPPER "${_config}" _config_upper)
+        separate_arguments(_config_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS_${_config_upper}}")
+        foreach(_flag IN LISTS _config_flags)
+            list(APPEND _ui_free_closure_flags "$<$<CONFIG:${_config}>:--flag=${_flag}>")
+        endforeach()
+    endforeach()
+endif()
+# The language standard: the target's CXX_STANDARD raised by any cxx_std_NN
+# compile feature it requires, spelled the way CMake spells it for this compiler.
+get_target_property(_ui_free_closure_std pulp-format-core CXX_STANDARD)
+if(NOT _ui_free_closure_std)
+    set(_ui_free_closure_std "${CMAKE_CXX_STANDARD}")
+endif()
+get_target_property(_ui_free_closure_features pulp-format-core COMPILE_FEATURES)
+foreach(_feature IN LISTS _ui_free_closure_features)
+    if(_feature MATCHES "^cxx_std_([0-9]+)$" AND CMAKE_MATCH_1 GREATER _ui_free_closure_std)
+        set(_ui_free_closure_std "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+get_target_property(_ui_free_closure_ext pulp-format-core CXX_EXTENSIONS)
+if(_ui_free_closure_ext AND CMAKE_CXX${_ui_free_closure_std}_EXTENSION_COMPILE_OPTION)
+    set(_ui_free_closure_std_flag "${CMAKE_CXX${_ui_free_closure_std}_EXTENSION_COMPILE_OPTION}")
+else()
+    set(_ui_free_closure_std_flag "${CMAKE_CXX${_ui_free_closure_std}_STANDARD_COMPILE_OPTION}")
+endif()
+if(_ui_free_closure_std_flag)
+    list(APPEND _ui_free_closure_flags "--flag=${_ui_free_closure_std_flag}")
+endif()
 if(APPLE AND CMAKE_OSX_SYSROOT)
-    set(_ui_free_closure_flags "--flag=-isysroot" "--flag=${CMAKE_OSX_SYSROOT}")
+    list(APPEND _ui_free_closure_flags "--flag=-isysroot" "--flag=${CMAKE_OSX_SYSROOT}")
+endif()
+if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND _ui_free_closure_flags "--flag=-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    # -M takes one architecture; the closure does not depend on which.
+    list(GET CMAKE_OSX_ARCHITECTURES 0 _ui_free_closure_arch)
+    list(APPEND _ui_free_closure_flags "--flag=-arch" "--flag=${_ui_free_closure_arch}")
+endif()
+if(CMAKE_CXX_COMPILER_TARGET)
+    list(APPEND _ui_free_closure_flags "--flag=--target=${CMAKE_CXX_COMPILER_TARGET}")
 endif()
 add_test(NAME format-reloadable-shell-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
@@ -101,10 +157,14 @@ add_test(NAME format-reloadable-shell-ui-free-closure
         "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INCLUDE_DIRECTORIES>,;--include-dir;>"
         "--define=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_DEFINITIONS>,;--define=>"
         ${_ui_free_closure_flags}
+        "$<$<BOOL:$<TARGET_PROPERTY:pulp-format-core,COMPILE_OPTIONS>>:--flag=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_OPTIONS>,;--flag=>>"
     COMMAND_EXPAND_LISTS)
 set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
     LABELS "format;reload" TIMEOUT 60)
 unset(_ui_free_closure_flags)
+unset(_ui_free_closure_cxx_flags)
+unset(_ui_free_closure_std)
+unset(_ui_free_closure_std_flag)
 add_test(NAME ui-free-header-closure-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_ui_free_header_closure.py")
 set_tests_properties(ui-free-header-closure-selftest PROPERTIES
