@@ -5,6 +5,7 @@
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/state/content_registry.hpp>
 #include <pulp/state/preset_manager.hpp>
+#include "../core/content/src/content_copy.hpp"
 #include "../external/miniz/miniz.h"
 #include <algorithm>
 #include <cmath>

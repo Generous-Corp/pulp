@@ -4,6 +4,8 @@
 #include <pulp/runtime/system.hpp>
 #include <pulp/state/content_registry.hpp>
 
+#include "content_copy.hpp"
+
 #include <pulp/runtime/safe_relative_path.hpp>
 
 #include <choc/text/choc_JSON.h>

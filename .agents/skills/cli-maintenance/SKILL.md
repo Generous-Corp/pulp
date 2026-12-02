@@ -2588,7 +2588,8 @@ Guard each entry with `if(TARGET …)` (the importer target exists only with
 ## `pulp content` copies no links
 
 `copy_declared_content` forwards to `pulp::state::copy_content_pack_files`
-(`core/content`), the one copy the CLI and `install_content_pack` share. It
+(`core/content/src/content_copy.hpp`, included by relative path so it adds
+no public header), the one copy the CLI and `install_content_pack` share. It
 refuses a symlink or a hard-linked file, because a hard link can name bytes
 outside the pack, and reads each file from the descriptor it checked; see the
 `content` skill. Do not reintroduce a path-based `fs::copy_file` beside it.
