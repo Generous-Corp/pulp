@@ -205,6 +205,29 @@ class RunCappedTests(unittest.TestCase):
                                  capture_output=True, text=True, encoding="utf-8", check=False)
         self.assertIn("darwin_bg=1", control.stdout, control.stderr)
 
+    def test_background_runs_the_command_under_exactly_the_utility_clamp(self) -> None:
+        # A recording taskpolicy first on PATH: --background must run the command
+        # through it as `-c utility <command>`, and nothing else.
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "argv"
+            fake = Path(tmp) / "taskpolicy"
+            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$RECORD\"\nshift 2\nexec \"$@\"\n",
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ.get('PATH', '')}", "RECORD": str(record)}
+            command = [sys.executable, "-c", "pass"]
+            run = lambda *flags: subprocess.run(  # noqa: E731
+                [sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", *flags, "--", *command],
+                capture_output=True, text=True, encoding="utf-8", check=False, env=env)
+            proc = run("--background")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(record.read_text(encoding="utf-8").splitlines(), ["-c", "utility", *command])
+            # Control: without --background the recorder is never run, so the
+            # argv above came from the clamp and not from any run.
+            record.unlink()
+            self.assertEqual(run().returncode, 0)
+            self.assertFalse(record.exists())
+
     def test_passes_the_command_status_through(self) -> None:
         self.assertEqual(self.run_capped(30, sys.executable, "-c", "raise SystemExit(7)").returncode, 7)
         self.assertEqual(self.run_capped(30, sys.executable, "-c", "pass").returncode, 0)

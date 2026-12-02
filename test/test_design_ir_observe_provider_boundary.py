@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 INCLUDES = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]([^>"]+)[>"]', re.MULTILINE)
@@ -32,14 +31,6 @@ REQUIRED = (
 )
 
 
-def git(root: Path, *args: str) -> list[str]:
-    """Lines from a git command; git grep's exit 1 means no match."""
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
-    if result.returncode not in (0, 1) or (result.returncode == 1 and args[0] != "grep"):
-        raise SystemExit(f"git {args[0]} failed in {root}: {result.stderr.strip()}")
-    return [line for line in result.stdout.splitlines() if line]
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -50,19 +41,14 @@ def main() -> int:
                   if PROVIDER_INCLUDE.search(header))
     errors.extend(f"missing observer API use: {token}" for token in REQUIRED if token not in source)
     repository_root = args.source.resolve().parents[2]
-    # Git lists and searches the exported headers (tracked and untracked, not
-    # ignored), so git grep scans them instead of Python walking core/*/include
-    # and reading every header.
-    headers = [":(glob)core/*/include/**/*.h", ":(glob)core/*/include/**/*.hpp"]
-    listed = git(repository_root, "ls-files", "--cached", "--others", "--exclude-standard", "--", *headers)
-    if not listed:
-        errors.append("no exported headers listed under core/*/include; the seam check saw nothing")
-    exported = {name for name in listed
-                if Path(name).name in {"render_observer.hpp", "render_observer_private.hpp"}}
-    exported.update(git(repository_root, "grep", "--untracked", "-l", "-F", "-e", "RenderToolchainVersions",
-                        "-e", "namespace render_observer", "--", *headers))
-    errors.extend(f"observer seam must stay private, found exported header: {repository_root / name}"
-                  for name in sorted(exported))
+    for include_dir in (repository_root / "core").glob("*/include"):
+        for header in include_dir.rglob("*"):
+            if header.suffix not in {".h", ".hpp"} or not header.is_file():
+                continue
+            contents = header.read_text(encoding="utf-8")
+            if (header.name in {"render_observer.hpp", "render_observer_private.hpp"}
+                    or "RenderToolchainVersions" in contents or "namespace render_observer" in contents):
+                errors.append(f"observer seam must stay private, found exported header: {header}")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
