@@ -3,6 +3,7 @@
 #include <pulp/inspect/control_host_preflight.hpp>
 #include <pulp/inspect/control_installed_host.hpp>
 #include <pulp/inspect/control_manifest.hpp>
+#include <pulp/inspect/control_telemetry_tap.hpp>
 #include <pulp/inspect/motion_inspector.hpp>
 #include <pulp/view/motion.hpp>
 #include <pulp/view/frame_clock.hpp>
