@@ -741,4 +741,13 @@ stops unless that archive hashes to the lock, the prefix's
 recorded, and the prefix holds nothing else. The installed prefix carries no
 archive digest of its own, which is why the archive must be supplied. `sdk_digest`
 is checked when configure or `setup.sh` stages the pinned SDK (see above) and
-when a caller passes `PULP_VELLUM_SDK_ARCHIVE`.
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `sdk_manifest_digest` is the
+sha256 of the manifest `bundle_vellum_sdk.py` writes when it stages that archive
+(`archive_manifest_digest`). The manifest sits beside the staged tree, so the
+lock is what anchors it: staging refuses a pinned archive that stages to another
+manifest, configure's cached fast path hands a staging whose manifest differs to
+the helper (which refuses it and names the directory to remove), and an install
+records `pinned-release` only for that manifest. The updater extracts the SDK
+archive to compute it, so a fake SDK archive in its tests must be a real
+tarball. The value pins the manifest format: a change to what the manifest
+records (a new schema, file modes) must regenerate it with the updater.
