@@ -15,32 +15,10 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     include(Catch)
     catch_discover_tests(pulp-test-pulp-vellum PROPERTIES LABELS pulp-vellum)
 
-    # `pulp doctor gpu` hands rendering health to `vellum diagnose-gpu`, which
-    # runs the SDK's own `vellum-gpu-adapter-probe`. Run that probe against the
-    # real GPU runtime: it must pass (exit 0), and with the adapter name dropped
-    # it must fail for that reason (exit 1). The wrapper checks the exit status
-    # as well as the result line. This directory is added outside pulp-vellum's
-    # scope, so Vellum_VERSION is not visible here; pulp-vellum records it.
-    include(${PULP_ROOT_DIR}/integrations/pulp-vellum/cmake/PulpVellumAdapterProbe.cmake)
-    get_filename_component(_vellum_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
-    get_property(_vellum_sdk_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
-    pulp_vellum_sdk_adapter_probe(_vellum_adapter_probe
-        SDK_PREFIX "${_vellum_sdk_prefix}" VERSION "${_vellum_sdk_version}")
-    if(_vellum_adapter_probe)
-        add_test(NAME vellum-sdk-gpu-adapter-probe
-            COMMAND ${CMAKE_COMMAND} -DPROBE=${_vellum_adapter_probe} -DEXPECT_RC=0
-                "-DEXPECT_REGEX=\"verdict\":\"pass\".*\"swatches_mismatched\":0"
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/run_adapter_probe.cmake)
-        set_tests_properties(vellum-sdk-gpu-adapter-probe PROPERTIES
-            LABELS pulp-vellum TIMEOUT 60 ENVIRONMENT "MTL_DEBUG_LAYER=0")
-        add_test(NAME vellum-sdk-gpu-adapter-probe-empty-adapter
-            COMMAND ${CMAKE_COMMAND} -DPROBE=${_vellum_adapter_probe} -DEXPECT_RC=1
-                -DARGS=--simulate-empty-adapter
-                "-DEXPECT_REGEX=\"verdict\":\"fail\",\"reason\":\"empty-adapter\""
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/run_adapter_probe.cmake)
-        set_tests_properties(vellum-sdk-gpu-adapter-probe-empty-adapter PROPERTIES
-            LABELS pulp-vellum TIMEOUT 60 ENVIRONMENT "MTL_DEBUG_LAYER=0")
-    endif()
+    # The SDK's GPU adapter probe, which `pulp doctor gpu` reaches through
+    # `vellum diagnose-gpu` (cmake-vellum-adapter-probe-guard configures this
+    # file against staged SDK trees).
+    include(${CMAKE_CURRENT_LIST_DIR}/adapter_probe_tests.cmake)
 
     # The SDK's imported targets can be scoped to the integration directory.
     get_property(_has_swift_motion TARGET pulp-vellum PROPERTY PULP_VELLUM_HAS_SWIFT_MOTION)
