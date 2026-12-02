@@ -10241,6 +10241,7 @@ tests = [
   "toolchain-update-selftest",
   "tools-registry-check",
   "tools-registry-check-selftest",
+  "trace-frame-cost-selftest",
   "trace-span-category-lint",
   "vellum-inheritance-ledger-negative-contract",
   "vellum-pin-bump-selftest",
