@@ -2,9 +2,6 @@
  "schema": "pulp.vellum-suite-lane.v1",
  "note": "Every suite PULP_UI_FROM_VELLUM_IN_TREE retires as Pulp-UI code, with what covers it at the flip. tools/scripts/vellum_suite_lane.py account checks it.",
  "suites": {
-  "PulpUiScriptFixture": {
-   "disposition": "triage-pending"
-  },
   "cmake-view-audio-sdk-consumer": {
    "disposition": "triage-pending"
   },
@@ -80,10 +77,6 @@
   "pulp-test-au-v2-cocoa-ui": {
    "disposition": "split-pending",
    "note": "not in Vellum: "
-  },
-  "pulp-test-audio-bridge": {
-   "disposition": "mis-retired",
-   "note": "pulp/view/audio_bridge.hpp aliases pulp/dataplane/audio_bridge.hpp, which Pulp keeps; respell to it (c4a-row7 follow-up)"
   },
   "pulp-test-audio-registration": {
    "disposition": "triage-pending"
@@ -941,10 +934,6 @@
    "disposition": "lane-queued",
    "note": "no pulp_add_test_suite() registration; registered another way, so the lane cannot take it yet"
   },
-  "pulp-test-reload-autocaps": {
-   "disposition": "mis-retired",
-   "note": "pulp/view/reload_autocaps.hpp aliases pulp/runtime/reload_autocaps.hpp, which Pulp keeps; respell to it (c4a-row7 follow-up)"
-  },
   "pulp-test-reload-capabilities": {
    "disposition": "lane-queued",
    "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
@@ -1650,12 +1639,6 @@
   "pulp-view-tooling-symbol-floor": {
    "disposition": "triage-pending"
   },
-  "release-artifact-scan-plugin-bundle-PulpUiScriptFixture_CLAP": {
-   "disposition": "triage-pending"
-  },
-  "release-artifact-scan-standalone-PulpUiScriptFixture_Standalone": {
-   "disposition": "triage-pending"
-  },
   "render-provider-floor-plugin-images": {
    "disposition": "triage-pending"
   },
@@ -1666,21 +1649,6 @@
    "disposition": "triage-pending"
   },
   "test/fixtures/data_display_editor": {
-   "disposition": "triage-pending"
-  },
-  "ui-script-plugin-editor-au": {
-   "disposition": "triage-pending"
-  },
-  "ui-script-plugin-editor-clap": {
-   "disposition": "triage-pending"
-  },
-  "ui-script-plugin-editor-installed-sdk": {
-   "disposition": "triage-pending"
-  },
-  "ui-script-plugin-editor-vst3": {
-   "disposition": "triage-pending"
-  },
-  "ui-script-plugin-standalone-registers-script": {
    "disposition": "triage-pending"
   },
   "view-webview-detector-owner": {
