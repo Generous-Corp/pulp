@@ -439,6 +439,20 @@ bool copy_declared_content(const fs::path& source_root,
             error = "Unsafe source path while installing content";
             return false;
         }
+        // A file reached through a link may live outside the pack: a symlink
+        // anywhere, or a regular file with more than one hard link (another
+        // name for it can sit outside the pack, and no path check can tell).
+        std::error_code link_ec;
+        const auto status = fs::symlink_status(source, link_ec);
+        if (link_ec || fs::is_symlink(status)) {
+            error = "Symlinks are not allowed in content packs";
+            return false;
+        }
+        if (fs::is_regular_file(status) && fs::hard_link_count(source, link_ec) > 1) {
+            error = "`" + rel.generic_string() +
+                    "` has more than one hard link; content packs may not contain hard links";
+            return false;
+        }
         if (std::find_if(files.begin(), files.end(), [&](const auto& entry) {
                 return entry.second == rel;
             }) == files.end()) {

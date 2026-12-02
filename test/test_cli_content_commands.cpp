@@ -387,6 +387,39 @@ TEST_CASE("pulp content install rejects symlinked directory entries before copy"
     REQUIRE_FALSE(fs::exists(data.path / "Content"));
 }
 
+TEST_CASE("pulp content install rejects a hard-linked file before copy",
+          "[cli][content][security][links]") {
+    // A hard link inside the pack to a file outside it: the name is inside,
+    // the bytes are not, and no path check can tell them apart.
+    TempDir data;
+    TempDir pack;
+    TempDir outside;
+    const auto fixture = repo_root() / "fixtures/packages/basic-content-pack";
+    fs::copy(fixture, pack.path,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    const auto target = pack.path / "presets" / "init.json";
+    fs::copy_file(target, outside.path / "init.json", fs::copy_options::overwrite_existing);
+    fs::remove(target);
+    std::error_code ec;
+    fs::create_hard_link(outside.path / "init.json", target, ec);
+    if (ec) {
+        SUCCEED("filesystem does not allow hard links across these directories");
+        return;
+    }
+    REQUIRE(fs::hard_link_count(target) == 2);
+    REQUIRE(cmd_content({"install", pack.path.string(),
+                         "--plugin", "dev.pulp.fixtures.content-target",
+                         "--root", data.path.string(), "--yes"}) == 1);
+    REQUIRE_FALSE(fs::exists(data.path / "Content"));
+
+    // Control: the same pack with its own copy of the file installs.
+    fs::remove(target);
+    fs::copy_file(outside.path / "init.json", target);
+    REQUIRE(cmd_content({"install", pack.path.string(),
+                         "--plugin", "dev.pulp.fixtures.content-target",
+                         "--root", data.path.string(), "--yes"}) == 0);
+}
+
 TEST_CASE("pulp content install and update reject bare manifest files before mutation",
           "[cli][content][security]") {
     TempDir data;
