@@ -676,8 +676,9 @@ write `pulp.lock` and the mirrors the strict audit requires to agree with it (th
 agreement checks on the result. It refuses a downgrade, a prerelease, a
 non-semver tag, or a `lock_digest` change the Skia pin does not already follow
 (that is a render-toolchain update: advance Vellum's renderer lock, then Pulp's
-Skia pin, then the lock). `.github/workflows/vellum-pin-bump.yml` runs it every
-few hours and opens one `chore(deps): pin Vellum <tag>` PR per release
+Skia pin, then the lock). `.github/workflows/vellum-pin-bump.yml` runs it on
+every push to main (GitHub drops most scheduled runs), every few hours, and on
+dispatch, and opens one `chore(deps): pin Vellum <tag>` PR per release
 (`tools/ci/vellum_pin_bump_pr.py`: one branch per tag, a closed PR is not reopened,
 an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 --strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
