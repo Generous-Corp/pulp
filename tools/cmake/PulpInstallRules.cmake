@@ -256,9 +256,12 @@ if(PULP_SDK_UI_FROM_VELLUM)
         set(PULP_VELLUM_SDK_DEST \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_pulp_vellum_installed}\")
         set(PULP_VELLUM_LOCK_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock\")")
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallCheck.cmake")
+    # Directories are created 0755 whatever the installing user's umask, so a
+    # group-writable umask does not make provenance refuse an honest copy.
     install(DIRECTORY "${_pulp_vellum_sdk_root}/"
         DESTINATION "${_pulp_vellum_installed}/sdk"
-        USE_SOURCE_PERMISSIONS)
+        USE_SOURCE_PERMISSIONS
+        DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallArchive.cmake")
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallRecord.cmake")
     # The headers of the parts that are not ported, which could only fail to

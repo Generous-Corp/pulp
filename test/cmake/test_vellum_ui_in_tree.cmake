@@ -1144,6 +1144,32 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     _provenance_expect("a group-writable install root" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
 
+    # A real `cmake --install` under a group-writable umask, with the install
+    # rule's own arguments: directories are created 0755, so the honest copy
+    # stays the pinned release.
+    set(_dir_perms OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    file(READ "${PULP_SOURCE_DIR}/tools/cmake/PulpInstallRules.cmake" _rules)
+    file(READ "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstallArchive.cmake" _archive_rules)
+    list(JOIN _dir_perms " " _dir_perms_text)
+    if(NOT _rules MATCHES "install\\(DIRECTORY \"\\$\\{_pulp_vellum_sdk_root\\}/\"[^)]*DIRECTORY_PERMISSIONS ${_dir_perms_text}\\)"
+       OR NOT _archive_rules MATCHES "USE_SOURCE_PERMISSIONS DIRECTORY_PERMISSIONS ${_dir_perms_text}\\)")
+        message(FATAL_ERROR "sdk-provenance: the Vellum SDK install rules no longer pin DIRECTORY_PERMISSIONS to ${_dir_perms_text}")
+    endif()
+    set(_umask_proj "${_root}/umask-install")
+    file(REMOVE_RECURSE "${_umask_proj}")
+    file(WRITE "${_umask_proj}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(umask_install NONE)\n"
+        "install(DIRECTORY \"${_staged}/\" DESTINATION v/0.9.1/sdk USE_SOURCE_PERMISSIONS DIRECTORY_PERMISSIONS ${_dir_perms_text})\n"
+        "install(CODE \"set(PULP_VELLUM_SDK_ROOT [[${_staged}]])\nset(PULP_VELLUM_SDK_DEST \\\"\\\${CMAKE_INSTALL_PREFIX}/v/0.9.1\\\")\")\n"
+        "install(SCRIPT \"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstallArchive.cmake\")\n")
+    execute_process(COMMAND sh -c "umask 002 && \"$1\" -S \"$2\" -B \"$2/build\" >/dev/null && \"$1\" --install \"$2/build\" --prefix \"$2/prefix\" >/dev/null"
+            sh "${CMAKE_COMMAND}" "${_umask_proj}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: the umask 002 install failed:\n${_out}${_err}")
+    endif()
+    _provenance_expect("an install under umask 002" "${_staged}" "${_umask_proj}/prefix/v/0.9.1" "${_root}/pulp.lock" pinned-release ON)
+
     _provenance_copy("${_staged}" dylib _copy)
     file(APPEND "${_copy}/sdk/lib/libvellum-core.1.dylib" "patched\n")
     _provenance_expect("a modified dylib" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "libvellum-core.1.dylib differs")

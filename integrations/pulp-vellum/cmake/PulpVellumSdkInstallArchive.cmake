@@ -34,6 +34,6 @@ foreach(_entry IN LISTS _pulp_vellum_top)
     # that follows, as missing from the copy.
     if(EXISTS "${_pulp_vellum_staging}/${_entry}" OR IS_SYMLINK "${_pulp_vellum_staging}/${_entry}")
         file(INSTALL "${_pulp_vellum_staging}/${_entry}" DESTINATION "${PULP_VELLUM_SDK_DEST}"
-            USE_SOURCE_PERMISSIONS)
+            USE_SOURCE_PERMISSIONS DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     endif()
 endforeach()
