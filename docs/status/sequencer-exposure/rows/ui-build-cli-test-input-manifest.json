@@ -16,7 +16,8 @@
       "needles": [
         "pulp ui without a subcommand prints the complete usage contract",
         "pulp ui forwards lint arguments and preserves delegate failures",
-        "pulp ui forwards to vellum ui outside a checkout that carries the tool"
+        "pulp ui forwards to vellum ui outside a checkout that carries the tool",
+        "forwarded_stdout_to_stderr"
       ]
     },
     {
