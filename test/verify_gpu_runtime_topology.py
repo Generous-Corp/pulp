@@ -18,9 +18,11 @@ In both, _dawnProcSetProcs is defined exactly once.
 
   Vellum-provider mode (--mode vellum-provider): the device layer is Vellum's
       provider library, a shared library that carries Dawn and gpu-runtime. A
-      consumer image defines no _dawnProcSetProcs and no gpu_runtime symbol of
-      its own: one it did define would be a second Dawn that the image's own
-      wgpu calls reach instead of the provider's.
+      consumer image defines no _dawnProcSetProcs, no Dawn native code and no
+      gpu-runtime installer of its own: one it did define would be a second
+      Dawn that the image's own wgpu calls reach instead of the provider's.
+      Inline functions from gpu-runtime's headers (a destructor the image emits
+      locally) are not an installer and are allowed.
 
 Symbols are read with
 `nm -U -C` (defined only, demangled), which lists local symbols too, since a
@@ -58,9 +60,14 @@ def check(symbols: list[str], mode: str, provider: bool = False) -> list[str]:
         if setters:
             problems.append(f"_dawnProcSetProcs is defined {setters} times in the image; "
                             "Vellum's provider library owns Dawn")
-        if any_runtime:
-            problems.append(f"{any_runtime} gpu_runtime symbols are defined in the image; "
-                            "Vellum's provider library owns gpu-runtime")
+        native_bootstrap = count(symbols, "gpu_runtime::register_native_dawn_bootstrap(")
+        if coordinator or native_bootstrap:
+            problems.append("gpu-runtime's Dawn bootstrap is defined in the image; "
+                            "Vellum's provider library owns it")
+        dawn_native = sum(1 for symbol in symbols if symbol.startswith("dawn::native::"))
+        if dawn_native:
+            problems.append(f"{dawn_native} Dawn native symbols are defined in the image; "
+                            "Vellum's provider library owns Dawn")
         if pulp_installer:
             problems.append("Pulp's own installer (pulp::render::ensure_dawn_procs) is linked")
         return problems
