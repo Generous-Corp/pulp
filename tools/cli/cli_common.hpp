@@ -139,7 +139,9 @@ fs::path bundled_vellum_sdk_root(const fs::path& executable);
 // Vellum CLI is found, print the command that installs the pinned Vellum and
 // return 2.
 // With `stdout_to_stderr`, Vellum's standard output goes to standard error, so
-// a command that prints its own JSON keeps standard output to itself.
+// a command that prints its own JSON keeps standard output to itself. The
+// redirect is implemented on POSIX; the Vellum SDK is not published for
+// Windows, where child output remains inherited.
 int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
                       const std::vector<std::string>& args, bool stdout_to_stderr = false);
 

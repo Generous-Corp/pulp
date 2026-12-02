@@ -563,6 +563,34 @@ Traps:
   `false` (a Pulp-only edit) and make a change Vellum needs first in Vellum's
   `framework/`. Frozen paths still need `framework-backport` or
   `emergency-exception`.
+- After the transfer, `false` is a claim about Vellum and must be answerable.
+  The claim is the structured `vellum_needs_basis` field: `"vellum_ref"` with
+  a `vellum_ref` (`Generous-Corp/vellum#<issue>` tracking the port, or
+  `Generous-Corp/vellum@<sha>` already holding it), or `"not_applicable"` with
+  a `vellum_needs_reason` and no `vellum_ref` key. A rationale such as "Vellum
+  carries the same behaviour in its own copy" is not evidence: written
+  unchecked, it let a combo-box visibility fix stay Pulp-only, and Pulp's copy
+  is deleted at the flip. The reason text is never parsed for a claim, because
+  a classifier cannot tell "Vellum is unaffected" from "Vellum will ship it";
+  if Vellum has or will make the change, use the `vellum_ref` basis and cite
+  it. A ref is checked for existence, not relevance, so read the Vellum code.
+- The event binds to commits, not just paths. Every non-merge commit in the
+  change that touches a decided path must be the commit adding the event or be
+  listed in its `covers_commits`. The trap it closes: an event written for the
+  first fix silently covered a second, different fix to the same file later in
+  the same PR. A fix committed before its event needs listing too. Merge
+  commits are skipped, so merging main is free; if you rewrite history, the
+  listed SHAs go stale and the check names them.
+- After the transfer, a change or watch event's `false` decides nothing, so
+  the path reads as missing until an export event decides it.
+- `vellum_watch_preflight.py --fix-export-event --inherits false` takes
+  `--vellum-ref` (written as the `vellum_ref` basis) or
+  `--vellum-needs-none "<reason>"` (the `not_applicable` basis), refuses both,
+  and refuses neither only after the transfer. It uses the receipt checker's
+  own claim rule and commit enumeration, so what it writes is what the gate
+  accepts. It lists the branch's existing commits to the paths in
+  `covers_commits`, since writing the event is the look at them; later commits
+  are left for the author.
 - The local preflight propagates an explicit receipt-mode `status: fail`,
   including `inherited_after_transfer` when every path already has a decision.
   An export event's presence is not a passing receipt. A missing diagnostic

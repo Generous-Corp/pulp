@@ -727,8 +727,13 @@ when it is consumed. Gotchas:
   `Vellum_DIR` would read as a developer override on the next configure and pin
   the build to the first release it resolved.
 - A completed staging is the `pulp-sdk-digest.txt` marker with no
-  `.vellum-sdk-publish-pending` beside it; CMake reads that marker directly, so a
-  cached configure starts no Python and makes no network call.
+  `.vellum-sdk-publish-pending` beside it. For `latest` or another tag, CMake
+  reads that marker directly, so a cached configure starts no Python and makes
+  no network call. The pinned release always goes through the helper, which
+  re-hashes the staged tree against the manifest `pulp.lock` anchors (about
+  0.2 s for v0.2.4, still no network) before configure loads anything from it.
+  A marker alone would let a changed `VellumConfig.cmake` be loaded long before
+  the install-time check sees it.
 
 ### What the lock's digests enforce
 
@@ -741,4 +746,32 @@ stops unless that archive hashes to the lock, the prefix's
 recorded, and the prefix holds nothing else. The installed prefix carries no
 archive digest of its own, which is why the archive must be supplied. `sdk_digest`
 is checked when configure or `setup.sh` stages the pinned SDK (see above) and
-when a caller passes `PULP_VELLUM_SDK_ARCHIVE`.
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `sdk_manifest_digest` is the
+sha256 of the manifest `bundle_vellum_sdk.py` writes when it stages that archive
+(`archive_manifest_digest`). The manifest sits beside the staged tree, so the
+lock is what anchors it: staging refuses a pinned archive that stages to another
+manifest, configure's cached fast path hands a staging whose manifest differs to
+the helper (which refuses it and names the directory to remove), and an install
+records `pinned-release` only for that manifest. The updater extracts the SDK
+archive to compute it, so a fake SDK archive in its tests must be a real
+tarball that carries `sdk/share/doc/Vellum/NOTICE.md` (the stager requires
+it, and the updater refuses an archive the stager would reject). The value
+pins the manifest format: a change to what the manifest records (a new schema,
+file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
+for the current pin. It reads the release, requires every other field to match
+it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
+lacks the field. Rules that keep the anchor honest:
+- **One layout check.** `staging_layout_error` is shared by the stager, the updater and
+  installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
+  name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,
+  `pulp-vellum-provenance.json`).
+- **Modes stay out of the v2 manifest.** Adding them would change the format and every
+  anchor. Where modes matter, the comparison is made with the archive itself: the
+  release gate does this, and so does installed reuse in `bundle_vellum_sdk.py`
+  (`tree_entries`: paths, empty directories, contents, links and modes).
+- **Remove the whole tag directory to recover.** A refused staging names
+  `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
+  leaves integrations that the next staging refuses to overwrite.
+- **Install provenance checks the anchor first.** It checks the anchor before it opens
+  any manifest path, and every path must stay inside the installed tree: relative, no
+  `.` or `..` segments, and no parent directory that resolves outside the tree.

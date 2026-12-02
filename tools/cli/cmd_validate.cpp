@@ -24,6 +24,16 @@
 
 namespace {
 
+#if !PULP_CLI_VIEW_CAPTURE
+void print_retired_screenshot_message() {
+    std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
+                 "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
+                 "--output editor.png\n"
+                 "  Capturing a built plug-in's editor is tracked in "
+                 "https://github.com/Generous-Corp/vellum/issues/894\n";
+}
+#endif
+
 #if PULP_CLI_VIEW_CAPTURE
 const char* validate_capture_backend_name(pulp::view::ScreenshotBackend backend) {
     switch (backend) {
@@ -145,6 +155,21 @@ int cmd_validate(const std::vector<std::string>& args) {
             if (r.status == "fail") ++fail_count;
             else if (r.status == "skip") ++skip_count;
         }
+        // In the Vellum mode, --screenshot is a retired capability even when
+        // a targeted validator itself passes. Count it as a failure before
+        // returning so a passing target cannot hide the retired flag.
+        std::string retired_screenshot_entry;
+#if !PULP_CLI_VIEW_CAPTURE
+        if (screenshot) {
+            print_retired_screenshot_message();
+            ++fail_count;
+            retired_screenshot_entry =
+                "    {\"type\": \"screenshot\", \"status\": \"unavailable\", "
+                "\"code\": \"capability-unavailable\", "
+                "\"replacement\": \"vellum screenshot --bundle B --output editor.png\", "
+                "\"tracking\": \"https://github.com/Generous-Corp/vellum/issues/894\"}";
+        }
+#endif
         bool inspector_evidence_complete = true;
         auto inspector_report = pulp::cli::inspector_shipping::empty_report();
         if (std::find(targets.begin(), targets.end(), "standalone") !=
@@ -219,9 +244,12 @@ int cmd_validate(const std::vector<std::string>& args) {
                     report << ", \"summary\": \"" << esc << "\"";
                 }
                 report << "}";
-                if (i + 1 < results.size()) report << ",";
+                if (i + 1 < results.size() || !retired_screenshot_entry.empty())
+                    report << ",";
                 report << "\n";
             }
+            if (!retired_screenshot_entry.empty())
+                report << retired_screenshot_entry << "\n";
             report << "  ]\n}\n";
             if (json_output) std::cout << "\n" << report.str();
             if (!report_path.empty()) {
@@ -583,6 +611,22 @@ int cmd_validate(const std::vector<std::string>& args) {
     }
 #endif
 
+    // Retired before the report is written, so the report's failed count and
+    // install_ready agree with the exit status.
+#if !PULP_CLI_VIEW_CAPTURE
+    if (screenshot) {
+        print_retired_screenshot_message();
+        ++total;
+        ++failed;
+        if (json_output || !report_path.empty())
+            report_entries.push_back(
+                "    {\"type\": \"screenshot\", \"status\": \"unavailable\", "
+                "\"code\": \"capability-unavailable\", "
+                "\"replacement\": \"vellum screenshot --bundle B --output editor.png\", "
+                "\"tracking\": \"https://github.com/Generous-Corp/vellum/issues/894\"}");
+    }
+#endif
+
     // ── Summary ─────────────────────────────────────────────────────────
 
     std::cout << "\nValidation Summary: " << total << " total, "
@@ -621,26 +665,6 @@ int cmd_validate(const std::vector<std::string>& args) {
     if (!inspector_evidence_complete)
         std::cerr << "Inspector capability evidence incomplete: "
                   << inspector_report.error << "\n";
-
-#if !PULP_CLI_VIEW_CAPTURE
-    // Retired before the report is written, so the report's failed count and
-    // install_ready agree with the exit status.
-    if (screenshot) {
-        std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
-                     "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
-                     "--output editor.png\n"
-                     "  Capturing a built plug-in's editor is tracked in "
-                     "https://github.com/Generous-Corp/vellum/issues/894\n";
-        ++total;
-        ++failed;
-        if (json_output || !report_path.empty())
-            report_entries.push_back(
-                "    {\"type\": \"screenshot\", \"status\": \"unavailable\", "
-                "\"code\": \"capability-unavailable\", "
-                "\"replacement\": \"vellum screenshot --bundle B --output editor.png\", "
-                "\"tracking\": \"https://github.com/Generous-Corp/vellum/issues/894\"}");
-    }
-#endif
 
     // JSON report output
 

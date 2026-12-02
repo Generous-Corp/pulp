@@ -49,6 +49,33 @@ cannot be removed or edited once it lands, and where a Vellum reader is
 available, ``transfer_copy_problems`` proves it equals Vellum's transfer record
 at the immutable ``framework_commit``, a commit on Vellum's main.
 
+While the transfer is in effect, ``vellum_inherits: false`` is a claim about
+Vellum, and the check makes the claim answerable instead of taking a rationale's
+word for it:
+
+- An added ``false`` export event states where Vellum stands in a structured
+  field, ``vellum_needs_basis``. ``"vellum_ref"`` takes a ``vellum_ref``: the
+  Vellum issue tracking the port, ``Generous-Corp/vellum#<n>``, or the Vellum
+  commit that already has the change, ``Generous-Corp/vellum@<sha>``; the
+  trusted lane proves the ref. ``"not_applicable"`` takes no ref and a
+  ``vellum_needs_reason`` for the reviewer. The reason is never parsed for a
+  claim: a free-text classifier cannot tell "Vellum is unaffected" from
+  "Vellum will ship it", so the claim lives in the basis and a reviewer reads
+  the reason.
+- An event decides the commits it was written for, not every later edit of its
+  paths. Each non-merge commit in the change that touches a path an added
+  export event decides must be the commit that adds that event or be listed in
+  its ``covers_commits``. A later commit that changes the same file again needs
+  its own look: list it after re-checking the claim, or add another event.
+  Merge commits are skipped, so merging main costs nothing. Pulp lands pull
+  requests as merge commits, so the SHAs an event lists stay valid on main.
+- An added change or expansion-watch event's ``false`` no longer decides a
+  path; the path reads as missing until an export event decides it, because
+  only an export event carries the claim and the commit list.
+
+``claim_ref_problems`` proves, where a Vellum reader is available, that each
+commit ref is on Vellum's main and each issue ref is a Vellum issue.
+
 The pin, the receipt copy and the slice map are always read at the BASE
 commit, so a change cannot exempt itself by editing them; a re-pin takes effect
 for the changes after it. Events are read at the head commit, since they are
@@ -94,7 +121,58 @@ EXPORT_ID_RE = re.compile(r"^[0-9]{8}-[0-9a-f]{12}$")
 EVENT_ID_RE = re.compile(r"^[0-9]{8}-[a-z0-9][a-z0-9-]{2,79}$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# Where Vellum stands on a change Pulp keeps: the issue tracking its port, or
+# the Vellum commit that already has it.
+VELLUM_REF_RE = re.compile(r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@([0-9a-f]{40}))$")
+MIN_REASON_CHARS = 24
 MAX_EVENT_BYTES = 32 * 1024
+# Where an added false export event says Vellum stands. The claim is this
+# field, never the reason text.
+VELLUM_NEEDS_BASES = ("vellum_ref", "not_applicable")
+CLAIM_KEYS = ("vellum_needs_basis", "vellum_ref", "vellum_needs_reason")
+# The issues endpoint answers for Vellum's own issues with this repository URL.
+VELLUM_REPOSITORY_URL = "https://api.github.com/repos/Generous-Corp/vellum"
+
+
+def export_claim_problem(event: dict) -> str | None:
+    """Why an export event's Vellum claim fields are malformed, or None.
+
+    The receipt gate and the preflight that writes export events both ask
+    this, so an event the preflight writes is one the gate accepts. Field
+    presence decides, so an explicit null counts as present. Whether a false
+    event must carry a claim at all depends on the transfer, which the caller
+    judges.
+    """
+    if "vellum_needs" in event:
+        return ('vellum_needs is no longer read; state vellum_needs_basis: '
+                '"not_applicable" with a vellum_needs_reason, or "vellum_ref" with a vellum_ref')
+    if not any(key in event for key in CLAIM_KEYS):
+        return None
+    if "vellum_needs_basis" not in event:
+        return ('vellum_ref and vellum_needs_reason need a vellum_needs_basis of '
+                '"vellum_ref" or "not_applicable"')
+    basis = event["vellum_needs_basis"]
+    if basis == "vellum_ref":
+        if "vellum_needs_reason" in event:
+            return 'vellum_needs_basis "vellum_ref" takes a vellum_ref, not a vellum_needs_reason'
+        ref = event.get("vellum_ref")
+        if not isinstance(ref, str) or not VELLUM_REF_RE.fullmatch(ref):
+            return ('vellum_needs_basis "vellum_ref" needs a vellum_ref of '
+                    'Generous-Corp/vellum#<issue> or Generous-Corp/vellum@<40-hex commit>')
+        return None
+    if basis == "not_applicable":
+        if "vellum_ref" in event:
+            return 'vellum_needs_basis "not_applicable" takes no vellum_ref, not even null'
+        reason = event.get("vellum_needs_reason")
+        if (not isinstance(reason, str) or len(reason.strip()) < MIN_REASON_CHARS
+                or reason.lstrip().startswith("<")):
+            return ('vellum_needs_basis "not_applicable" needs a vellum_needs_reason saying '
+                    f'why Vellum needs nothing (at least {MIN_REASON_CHARS} characters, '
+                    'not a <placeholder>)')
+        return None
+    return f'vellum_needs_basis must be "vellum_ref" or "not_applicable", not {basis!r}'
+
+
 # The one command that repairs an added export event after main re-pins the
 # receipt or merges an event that decides the same paths.
 REPIN_COMMAND = (
@@ -116,6 +194,14 @@ SOURCE_SUFFIXES = frozenset({
 
 class ReceiptDriftError(RuntimeError):
     """The pin, receipt or an event is malformed, or the check cannot run."""
+
+
+class ReceiptInputError(ReceiptDriftError):
+    """A committed input the gate rejects, as opposed to a check that could not run.
+
+    The freeze checker writes a failing report naming it, so a local preflight
+    reports the rejection instead of reading an empty report as clean.
+    """
 
 
 @dataclasses.dataclass(frozen=True)
@@ -640,18 +726,38 @@ class ExportEvent:
     paths: tuple[str, ...]
     inherits: bool
     supersedes: tuple[str, ...]
+    vellum_ref: str | None = None
+    basis: str | None = None
+    covers_commits: tuple[str, ...] = ()
 
 
 EXPORT_EVENT_KEYS = frozenset({
     "schema_version", "event_id", "kind", "created_at", "receipt_export_id",
     "paths", "vellum_inherits", "rationale",
 })
+# Optional on any export event; receipt mode requires the claim fields on the
+# events a change adds while the framework transfer is in effect.
+EXPORT_EVENT_OPTIONAL_KEYS = frozenset({
+    "supersedes", "vellum_needs_basis", "vellum_ref", "vellum_needs_reason", "covers_commits",
+    # Read only to refuse it with the name of its replacement.
+    "vellum_needs",
+})
 
 
 def validate_export_event(value: Any, path: str, pin: Pin) -> ExportEvent:
+    """Parse one export event, raising ReceiptInputError for a malformed one."""
+    try:
+        return _validate_export_event(value, path, pin)
+    except ReceiptInputError:
+        raise
+    except ReceiptDriftError as exc:
+        raise ReceiptInputError(str(exc)) from exc
+
+
+def _validate_export_event(value: Any, path: str, pin: Pin) -> ExportEvent:
     keys = set(EXPORT_EVENT_KEYS)
-    if isinstance(value, dict) and "supersedes" in value:
-        keys.add("supersedes")
+    if isinstance(value, dict):
+        keys |= EXPORT_EVENT_OPTIONAL_KEYS & set(value)
     event = _exact_keys(value, keys, path)
     if type(event["schema_version"]) is not int or event["schema_version"] != 1:
         raise ReceiptDriftError(f"{path}: schema_version must be 1")
@@ -686,7 +792,18 @@ def validate_export_event(value: Any, path: str, pin: Pin) -> ExportEvent:
                 raise ReceiptDriftError(
                     f"{path}: supersedes must name other export events by event_id"
                 )
-    return ExportEvent(event_id, tuple(paths), event["vellum_inherits"], tuple(supersedes))
+    problem = export_claim_problem(event)
+    if problem:
+        raise ReceiptDriftError(f"{path}: {problem}")
+    basis = event.get("vellum_needs_basis")
+    vellum_ref = event.get("vellum_ref") if basis == "vellum_ref" else None
+    covers: list[str] = []
+    if "covers_commits" in event:
+        covers = _sorted_unique(event["covers_commits"], f"{path}.covers_commits", allow_empty=False)
+        if not all(isinstance(item, str) and SHA40_RE.fullmatch(item) for item in covers):
+            raise ReceiptDriftError(f"{path}: covers_commits must list full 40-hex commit SHAs")
+    return ExportEvent(event_id, tuple(paths), event["vellum_inherits"], tuple(supersedes),
+                       vellum_ref, basis, tuple(covers))
 
 
 def _export_event_paths(repo: pathlib.Path, commit: str) -> list[str]:
@@ -801,11 +918,18 @@ def collect_decisions(
     pin: Pin,
     slice_paths: dict[str, list[str]],
     base: str | None = None,
+    transfer_active: bool = False,
+    effective: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, set[bool]], list[str]]:
     """Each owed path's stated inheritance values, and the events read.
 
+    ``effective``, when given, is filled with each owed path's deciding events
+    after supersession: the events whose commits can cover edits to it.
+
     ``base`` only sharpens the error for a stray path: it names the export
-    event at the base that already decides it.
+    event at the base that already decides it. With ``transfer_active``, a
+    change or watch event's ``false`` decides nothing: only an export event
+    carries the claim and the commits it covers.
     """
     decisions: dict[str, dict[str, bool]] = {path: {} for path in owed}
     correcting: list[tuple[str, ExportEvent]] = []
@@ -848,6 +972,8 @@ def collect_decisions(
         inherits = event["vellum_inherits"]
         if type(inherits) is not bool:
             raise ReceiptDriftError(f"{path}: vellum_inherits must be true or false")
+        if transfer_active and inherits is False:
+            continue
         if directory == CHANGE_EVENT_DIRECTORY:
             if event.get("kind") != "change":
                 continue
@@ -878,7 +1004,144 @@ def collect_decisions(
             decisions[item][path] = inherits
         events.append(path)
     _apply_supersession(repo, head, pin, decisions, correcting)
+    if effective is not None:
+        effective.update({path: sorted(values) for path, values in decisions.items()})
     return {path: set(values.values()) for path, values in decisions.items()}, events
+
+
+def _added_export_events(
+    repo: pathlib.Path, head: str, changes: list[tuple[str, str]], pin: Pin
+) -> list[tuple[str, ExportEvent]]:
+    added = []
+    for status, path in changes:
+        if status == "A" and posixpath.dirname(path) == EXPORT_EVENT_DIRECTORY \
+                and path.endswith(".json"):
+            raw = _blob(repo, head, path, MAX_EVENT_BYTES)
+            if raw is not None:
+                added.append((path, validate_export_event(_strict_json(raw, path), path, pin)))
+    return added
+
+
+def range_commit_changes(repo: pathlib.Path, base: str, head: str) -> list[tuple[str, dict[str, str]]]:
+    """Every non-merge commit in ``base..head``, oldest first, with {path: status}.
+
+    No pathspec, so no history simplification: a merge that keeps one parent's
+    version of a path still leaves the other parent's commits here. Renames are
+    split into a delete and an add, so both names are seen. The preflight that
+    lists an event's commits uses this too, so both see the same commits.
+    """
+    raw = _git(repo, "-c", "core.quotePath=false", "log", "--no-merges", "--no-renames",
+               "--reverse", "-z", "--format=%x01%H", "--name-status",
+               f"{base}..{head}").stdout.decode()
+    commits: list[tuple[str, dict[str, str]]] = []
+    for record in raw.split("\x01")[1:]:
+        fields = record.split("\x00")
+        head_line = fields[0].split("\n", 1)
+        sha = head_line[0].strip()
+        rest = [head_line[1].lstrip("\n")] if len(head_line) > 1 else []
+        rest += fields[1:]
+        rest = [item.strip("\n") for item in rest]
+        rest = [item for item in rest if item != ""]
+        changed: dict[str, str] = {}
+        for index in range(0, len(rest) - 1, 2):
+            changed[rest[index + 1]] = rest[index][:1]
+        commits.append((sha, changed))
+    return commits
+
+
+def claim_problems(
+    repo: pathlib.Path,
+    base: str,
+    head: str,
+    changes: list[tuple[str, str]],
+    owed: dict[str, str],
+    pin: Pin,
+    effective: dict[str, list[str]],
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Added export events that make no claim, and edits no event looked at.
+
+    Returns (``false`` events with no ``vellum_needs_basis``, {owed path:
+    non-merge commits in ``base..head`` that touch it and that the events now
+    deciding it neither add nor list}). Coverage comes from the effective
+    events in ``effective``, after supersession, so a superseded event's commit
+    does not cover the correction that replaced it.
+    """
+    added = dict(_added_export_events(repo, head, changes, pin))
+    commits = range_commit_changes(repo, base, head)
+    in_range = {sha: changed for sha, changed in commits}
+    adders: dict[str, str] = {}
+    for sha, changed in commits:
+        for item, status in changed.items():
+            if status == "A" and item in added:
+                adders.setdefault(item, sha)
+    unclaimed = sorted(path for path, event in added.items()
+                       if event.inherits is False and event.basis is None)
+    for path, event in added.items():
+        for sha in event.covers_commits:
+            # A listed commit outside the range covers nothing here, so it is
+            # inert rather than an error: a stacked base that landed, or a
+            # range the merge queue judges, may leave it out.
+            if sha in in_range and not set(in_range[sha]) & set(event.paths):
+                raise ReceiptInputError(
+                    f"{path}: covers_commits names {sha[:12]}, which changes none of its paths"
+                )
+    covered: dict[str, set[str]] = {}
+    for item in owed:
+        deciding = [event_path for event_path in effective.get(item, []) if event_path in added]
+        if not deciding:
+            continue
+        looked = covered.setdefault(item, set())
+        for event_path in deciding:
+            if event_path in adders:
+                looked.add(adders[event_path])
+            looked.update(added[event_path].covers_commits)
+    uncovered: dict[str, list[str]] = {}
+    for item in sorted(covered):
+        late = [sha for sha, changed in commits if item in changed and sha not in covered[item]]
+        if late:
+            uncovered[item] = late
+    return unclaimed, uncovered
+
+
+def claim_ref_problems(
+    repo: pathlib.Path, base: str, head: str, fetch: Callable[[str], Any]
+) -> list[str]:
+    """Each ``vellum_ref`` an added export event names that Vellum does not have.
+
+    A commit ref must be on Vellum's main; an issue ref must be a Vellum issue.
+    Like ``receipt_copy_problems``, a fetch failure propagates.
+    """
+    pin_raw = _blob(repo, base, PIN_PATH, MAX_EVENT_BYTES) or _blob(repo, head, PIN_PATH, MAX_EVENT_BYTES)
+    if pin_raw is None:
+        return []
+    pin = parse_pin(pin_raw)
+    problems: list[str] = []
+    for path, event in _added_export_events(repo, head, _changes(repo, base, head), pin):
+        if event.vellum_ref is None:
+            continue
+        match = VELLUM_REF_RE.fullmatch(event.vellum_ref)
+        issue, commit = match.group(1), match.group(2)
+        if commit:
+            compared = fetch(f"repos/{FRAMEWORK_REPOSITORY}/compare/{commit}...main?per_page=1")
+            status = compared.get("status") if isinstance(compared, dict) else None
+            if status not in ("ahead", "identical"):
+                problems.append(f"{path}: vellum_ref commit {commit[:12]} is not on Vellum main "
+                                f"(compare status {status!r})")
+        else:
+            found = fetch(f"repos/{FRAMEWORK_REPOSITORY}/issues/{issue}")
+            # The client follows redirects, so the answer must name the issue
+            # it is: an integer number in Vellum's own repository.
+            if (not isinstance(found, dict) or type(found.get("number")) is not int
+                    or found["number"] != int(issue)
+                    or not isinstance(found.get("repository_url"), str)
+                    or found["repository_url"].lower() != VELLUM_REPOSITORY_URL.lower()):
+                problems.append(f"{path}: vellum_ref {event.vellum_ref} is not a Vellum issue")
+            elif "pull_request" in found:
+                # The issues endpoint also answers for a pull request; a PR is
+                # not the issue tracking the port.
+                problems.append(f"{path}: vellum_ref {event.vellum_ref} is a pull request, "
+                                "not a Vellum issue")
+    return problems
 
 
 def check(repo: pathlib.Path, base: str, head: str) -> dict[str, Any]:
@@ -887,7 +1150,8 @@ def check(repo: pathlib.Path, base: str, head: str) -> dict[str, Any]:
     head_pin_raw = _blob(repo, head, PIN_PATH, MAX_EVENT_BYTES)
     if base_pin_raw is None and head_pin_raw is None:
         return {"status": "pass", "state": "inactive", "export_id": None,
-                "owed": {}, "missing": [], "conflicting": [], "frozen": [], "events": []}
+                "owed": {}, "missing": [], "conflicting": [], "frozen": [], "events": [],
+                "unclaimed": [], "uncovered_commits": {}}
     if base_pin_raw is not None and head_pin_raw is None:
         raise ReceiptDriftError(
             f"{PIN_PATH} cannot be removed; retiring the receipt guard is a change "
@@ -915,7 +1179,11 @@ def check(repo: pathlib.Path, base: str, head: str) -> dict[str, Any]:
     map_raw = _blob(repo, base, MAP_PATH, MAX_RECEIPT_BYTES)
     base_map = _strict_json(map_raw, MAP_PATH) if map_raw is not None else None
     slice_paths = _transferred_slice_paths(base_map)
-    decisions, events = collect_decisions(repo, head, changes, owed, pin, slice_paths, base)
+    transfer = transfer_in_effect(repo, base, head)
+    effective: dict[str, list[str]] = {}
+    decisions, events = collect_decisions(repo, head, changes, owed, pin, slice_paths, base,
+                                          transfer_active=transfer is not None,
+                                          effective=effective)
     missing = sorted(path for path, values in decisions.items() if not values)
     conflicting = sorted(path for path, values in decisions.items() if len(values) > 1)
     edits = frozen_edits(changes, pin)
@@ -924,15 +1192,20 @@ def check(repo: pathlib.Path, base: str, head: str) -> dict[str, Any]:
     # After the transfer there is no re-export, so "Vellum inherits this" is
     # false for every path judged here, however it came to owe a decision and
     # whichever export listed it, and on any event covering a frozen path.
-    transfer = transfer_in_effect(repo, base, head)
     inherited: list[str] = []
+    unclaimed: list[str] = []
+    uncovered: dict[str, list[str]] = {}
     if transfer is not None:
         inherited = sorted(
             {path for path, values in decisions.items() if True in values}
             | frozen_inheritance_claims(repo, head, changes, edits, slice_paths)
         )
+        unclaimed, uncovered = claim_problems(repo, base, head, changes, owed, pin, effective)
     return {
-        "status": "fail" if missing or conflicting or frozen or inherited else "pass",
+        "status": "fail" if missing or conflicting or frozen or inherited or unclaimed
+        or uncovered else "pass",
+        "unclaimed": unclaimed,
+        "uncovered_commits": uncovered,
         "transfer": transfer.export_id if transfer is not None else None,
         "inherited_after_transfer": inherited,
         "state": "active",
@@ -954,8 +1227,8 @@ def describe_inherited(report: dict[str, Any]) -> str:
     lines.extend(f"    - {path}" for path in report["inherited_after_transfer"])
     lines.append("")
     lines.append(
-        '  Fix: state "vellum_inherits": false (a Pulp-only edit), and make any change '
-        "Vellum needs first in Vellum's framework/."
+        '  Fix: state "vellum_inherits": false (a Pulp-only edit) with a vellum_needs_basis, '
+        'and make any change Vellum needs in Vellum\'s framework/.'
     )
     return "\n".join(lines)
 
@@ -984,6 +1257,14 @@ def describe_undecided(report: dict[str, Any]) -> str:
         f"  {EXPORT_EVENT_DIRECTORY}/<event_id>.json (kind exported-path-change) "
         "listing the exact paths."
     )
+    if report.get("transfer"):
+        lines.append(
+            "  The framework transfer is in effect: only an export event's false decides a "
+            "path, with a vellum_ref or"
+        )
+        lines.append(
+            '  vellum_needs_basis; a change or watch event\'s false is not read.'
+        )
     lines.append(
         "  See .agents/skills/pulp-vellum-change-routing/SKILL.md, "
         '"Receipt mode".'
@@ -1000,7 +1281,61 @@ def describe_failure(report: dict[str, Any]) -> str:
         parts.append(describe_frozen(report))
     if report.get("inherited_after_transfer"):
         parts.append(describe_inherited(report))
+    if report.get("unclaimed"):
+        parts.append(describe_unclaimed(report))
+    if report.get("uncovered_commits"):
+        parts.append(describe_uncovered(report))
     return "\n\n".join(parts)
+
+
+def describe_unclaimed(report: dict[str, Any]) -> str:
+    lines = [
+        'export events state "vellum_inherits": false without saying where Vellum stands:',
+        "",
+    ]
+    lines.extend(f"    - {path}" for path in report["unclaimed"])
+    lines.append("")
+    lines.append(
+        "  Pulp's copy of these paths is deleted when the cutover flips, so a fix that "
+        "lives only in Pulp is lost."
+    )
+    lines.append("  Add exactly one claim:")
+    lines.append(
+        '    "vellum_needs_basis": "vellum_ref", "vellum_ref": "Generous-Corp/vellum#<issue>"'
+        '   (the issue tracking the port), or'
+    )
+    lines.append(
+        '    "vellum_needs_basis": "vellum_ref", "vellum_ref": "Generous-Corp/vellum@<40-hex>"'
+        '  (the Vellum commit that already has it), or'
+    )
+    lines.append(
+        '    "vellum_needs_basis": "not_applicable", "vellum_needs_reason": "<why Vellum needs nothing>"'
+    )
+    lines.append(
+        "  The basis is the claim; the reason is read by the reviewer, not by this check. "
+        "If Vellum has or will make the change, cite the Vellum commit or issue."
+    )
+    return "\n".join(lines)
+
+
+def describe_uncovered(report: dict[str, Any]) -> str:
+    lines = [
+        "commits change a decided path that the deciding export event neither adds nor lists:",
+        "",
+    ]
+    for path, commits in sorted(report["uncovered_commits"].items()):
+        lines.append(f"    - {path}: " + ", ".join(sha[:12] for sha in commits))
+    lines.append("")
+    lines.append(
+        "  An event's claim covers the commit that adds it and the commits it lists, not "
+        "every edit of its paths. Re-check the claim against each commit,"
+    )
+    lines.append(
+        '  then list its full SHA in that event\'s "covers_commits" (update vellum_ref if '
+        "Vellum now needs a port),"
+    )
+    lines.append("  or add a new export event in the same commit as the edit.")
+    return "\n".join(lines)
 
 
 def describe_frozen(report: dict[str, Any]) -> str:

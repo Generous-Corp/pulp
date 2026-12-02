@@ -278,25 +278,63 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     set(_stub "${scratch}/vellum-stub.sh")
     file(WRITE "${_stub}" "#!/bin/sh\necho \"stub-vellum $*\" >> \"$VELLUM_STUB_LOG\"\necho STUB-STDOUT\nexit \"$VELLUM_STUB_EXIT\"\n")
     file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-    foreach(_case "4|2|vellum/issues/891" "5|1|" "1|1|")
+    # Every invocation derives its expected verdict and exit from its OWN
+    # output: the host may legitimately measure compute as pass, fail or
+    # unavailable, and a verdict sampled from another invocation could differ.
+    # Vellum 0 is in the loop so a call site that returns 0 whenever Vellum
+    # succeeds fails here whichever way compute came out.
+    foreach(_case "0|" "4|vellum/issues/891" "5|" "1|")
         string(REPLACE "|" ";" _f "${_case}")
         list(GET _f 0 _vellum_exit)
-        list(GET _f 1 _floor)
-        list(GET _f 2 _needle)
+        list(GET _f 1 _needle)
         file(REMOVE "${scratch}/vellum-stub.log")
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
                 VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=${_vellum_exit}
-                "${cli}" doctor gpu
+                "${cli}" doctor gpu --json
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-        _expect("${_out}" "gpu-compute-magnitude" "doctor gpu running Pulp's compute probe")
-        _reject("${_out}${_err}" "unavailable in this SDK|validation failed|gpu_compute_not_built"
+        string(JSON _json_verdict ERROR_VARIABLE _verdict_error GET "${_out}" verdict)
+        if(_verdict_error)
+            message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_verdict_error}\n${_out}${_err}")
+        endif()
+        string(JSON _probe_count LENGTH "${_out}" probes)
+        math(EXPR _last "${_probe_count} - 1")
+        set(_compute "")
+        foreach(_i RANGE ${_last})
+            string(JSON _id GET "${_out}" probes ${_i} probe_id)
+            if(_id STREQUAL "gpu-compute-magnitude")
+                string(JSON _compute GET "${_out}" probes ${_i} verdict)
+            endif()
+        endforeach()
+        if(_compute STREQUAL "")
+            message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+        endif()
+        # The renderer probes are always recorded unavailable in the mode, and
+        # a measured compute failure outranks them: the Pulp-only verdict is
+        # fail then, and unavailable otherwise.
+        if(_compute STREQUAL "fail")
+            set(_expected_verdict fail)
+        else()
+            set(_expected_verdict unavailable)
+        endif()
+        if(NOT _json_verdict STREQUAL _expected_verdict)
+            message(FATAL_ERROR "real: doctor gpu's Pulp-only JSON verdict was '${_json_verdict}', expected '${_expected_verdict}' with compute ${_compute}:\n${_out}")
+        endif()
+        _reject("${_out}${_err}" "unavailable in this SDK|validation failed"
             "doctor gpu refused, invalid, or built without its compute probe in the mode")
         file(READ "${scratch}/vellum-stub.log" _log)
         _expect("${_log}" "stub-vellum diagnose-gpu" "doctor gpu forwarding rendering to vellum diagnose-gpu")
-        # Vellum's answer sets a floor: 4 (unavailable) can never read as 0,
-        # 5 or 1 (failed) never as better than 1.
-        if(_rc EQUAL 0 OR (_floor EQUAL 1 AND NOT _rc EQUAL 1))
-            message(FATAL_ERROR "real: doctor gpu exited ${_rc} when vellum diagnose-gpu exited ${_vellum_exit}:\n${_out}${_err}")
+        # Vellum's answer combines with this invocation's compute verdict. A
+        # failure on either side is 1 and outranks unavailable; 0 needs both
+        # to pass; anything else is 2.
+        if(_compute STREQUAL "fail" OR _vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
+            set(_expected 1)
+        elseif(_compute STREQUAL "pass" AND _vellum_exit EQUAL 0)
+            set(_expected 0)
+        else()
+            set(_expected 2)
+        endif()
+        if(NOT _rc EQUAL _expected)
+            message(FATAL_ERROR "real: doctor gpu exited ${_rc}, expected ${_expected}, with compute ${_compute} and vellum diagnose-gpu ${_vellum_exit}:\n${_out}${_err}")
         endif()
         if(_needle)
             _expect("${_err}" "${_needle}" "doctor gpu naming the Vellum issue for an unavailable probe")
@@ -309,33 +347,23 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     _reject("${_out}" "STUB-STDOUT" "Vellum's output on doctor gpu --json's standard output")
     _expect("${_err}" "STUB-STDOUT" "Vellum's output on standard error under --json")
-    string(JSON _verdict ERROR_VARIABLE _json_error GET "${_out}" verdict)
-    if(_json_error)
-        message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_json_error}\n${_out}")
-    endif()
-    # Positive control: with Vellum's check passing, a passing compute probe
-    # makes the command pass, so the floors above are not an always-2 command.
-    string(JSON _probes GET "${_out}" probes)
-    string(JSON _count LENGTH "${_out}" probes)
-    math(EXPR _last "${_count} - 1")
-    set(_compute "")
-    foreach(_i RANGE ${_last})
-        string(JSON _id GET "${_out}" probes ${_i} probe_id)
-        if(_id STREQUAL "gpu-compute-magnitude")
-            string(JSON _compute GET "${_out}" probes ${_i} verdict)
-        endif()
-    endforeach()
-    if(_compute STREQUAL "pass" AND NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: doctor gpu exited ${_rc} with a passing compute probe and a passing vellum diagnose-gpu:\n${_out}${_err}")
-    elseif(_compute STREQUAL "")
-        message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+    if(NOT _rc EQUAL 0 AND NOT _rc EQUAL 1 AND NOT _rc EQUAL 2)
+        message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
     endif()
     # --no-render acquires nothing and forwards nothing.
     file(REMOVE "${scratch}/vellum-stub.log")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
             VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
-            "${cli}" doctor gpu --no-render
+            "${cli}" doctor gpu --no-render --json
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 2)
+        message(FATAL_ERROR "real: doctor gpu --no-render exited ${_rc}, expected 2:\n${_out}${_err}")
+    endif()
+    string(JSON _no_render_verdict GET "${_out}" verdict)
+    if(NOT _no_render_verdict STREQUAL "unverified")
+        message(FATAL_ERROR "real: doctor gpu --no-render reported '${_no_render_verdict}', not unverified:\n${_out}")
+    endif()
+    _reject("${_out}" "gpu-compute-magnitude" "a compute probe entry in the no-render result")
     if(EXISTS "${scratch}/vellum-stub.log")
         message(FATAL_ERROR "real: doctor gpu --no-render ran vellum diagnose-gpu")
     endif()
@@ -347,6 +375,34 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
     set(_project "${scratch}/screenshot-project")
     file(MAKE_DIRECTORY "${_project}/core" "${_project}/build")
     file(WRITE "${_project}/CMakeLists.txt" "# a Pulp project root for pulp validate\n")
+    # A passing targeted validator is the control: --screenshot must still be
+    # rejected when the target itself reports success.
+    set(_bundle "${scratch}/passing-target.app")
+    file(MAKE_DIRECTORY "${_bundle}/Contents/MacOS")
+    file(WRITE "${_bundle}/Contents/MacOS/passing-target" "#!/bin/sh\nexit 0\n")
+    file(CHMOD "${_bundle}/Contents/MacOS/passing-target"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    execute_process(COMMAND "${cli}" validate --target standalone "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: targeted validator control did not pass (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "standalone.*PASSED|standalone.*SKIPPED" "the passing targeted validator control")
+    execute_process(COMMAND "${cli}" validate --target standalone --screenshot "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: --target standalone --screenshot succeeded despite a passing validator:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "targeted validation's retire message")
+    # The targeted JSON report names the retirement, so a report-only reader
+    # sees the failure's reason and not just a failed count.
+    execute_process(COMMAND "${cli}" validate --target standalone --screenshot --json "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: --target standalone --screenshot --json succeeded:\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"type\": \"screenshot\", \"status\": \"unavailable\"" "the targeted report's retired-flag entry")
+
     execute_process(COMMAND "${cli}" validate --screenshot WORKING_DIRECTORY "${_project}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(_rc EQUAL 0)
@@ -354,6 +410,10 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
     endif()
     _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "the retire message naming vellum screenshot")
     _expect("${_err}" "vellum/issues/894" "the retire message naming the tracking issue")
+    # The human summary counts the retired flag before it prints, so it agrees
+    # with the non-zero exit instead of reporting zero failures.
+    _expect("${_out}" "Validation Summary: [0-9]+ total, [0-9]+ passed, [1-9][0-9]* failed"
+        "the human summary counting the retired --screenshot as a failure")
     # Under --json the report must agree with the exit: the retired flag is a
     # failed, unavailable entry, and the bundle set is not install-ready.
     execute_process(COMMAND "${cli}" validate --screenshot --json WORKING_DIRECTORY "${_project}"
@@ -483,7 +543,40 @@ function(_vellum_in_tree_cli_build build_dir)
         message(FATAL_ERROR "real: 'pulp-cpp gpu recipes list' did not run in the mode:\n${_out}${_err}")
     endif()
     _expect("${_out}" "gpu-compute.magnitude.v1" "the recipe catalog listing its recipes")
+    _vellum_in_tree_kit_verify_screenshots("${_cli}" "${build_dir}")
     message(STATUS "real: pulp-cpp builds in the mode with no Vellum library, runs the compute and STFT probe recipes, and its UI and renderer-probe commands say they are unavailable")
+endfunction()
+
+# `pulp kit verify --execute-screenshots` cannot render a sized profile in the
+# mode, so each screenshot profile fails with a typed capability-unavailable
+# issue naming `vellum screenshot --bundle` and the Vellum issue for sized
+# capture, and the command exits non-zero. The same verify without the flag is
+# the control: it passes, so the refusal belongs to the flag alone.
+function(_vellum_in_tree_kit_verify_screenshots cli scratch)
+    set(_project "${scratch}/kit-verify-project")
+    file(REMOVE_RECURSE "${_project}")
+    file(MAKE_DIRECTORY "${_project}")
+    file(WRITE "${_project}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(KitVerifyInTree)\n")
+    set(_kit "${PULP_SOURCE_DIR}/fixtures/packages/basic-ui-kit")
+    execute_process(COMMAND "${cli}" kit verify "${_kit}" --project "${_project}" --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: control: kit verify without --execute-screenshots failed in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    execute_process(COMMAND "${cli}" kit verify "${_kit}"
+            --execute-screenshots --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
+        WORKING_DIRECTORY "${PULP_SOURCE_DIR}/..")
+    if(NOT _rc EQUAL 1)
+        message(FATAL_ERROR "real: kit verify --execute-screenshots did not return exit 1 in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"ok\":false" "kit verify's top-level failure")
+    _expect("${_out}" "\"kind\":\"pulp-screenshot-profile\",\"status\":\"fail\"" "kit verify's screenshot profile failure")
+    _expect("${_out}" "\"code\":\"capability-unavailable\"" "kit verify's typed refusal")
+    _expect("${_out}" "vellum screenshot --bundle" "kit verify naming vellum screenshot")
+    _expect("${_out}" "vellum/issues/946" "kit verify naming the sized-capture issue")
+    _reject("${_out}" "missing-screenshot-tool" "kit verify reporting a missing pulp-screenshot")
 endfunction()
 
 # A plug-in shaped like a `pulp create` one, with control capabilities, added to
@@ -909,12 +1002,25 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: could not build the stand-in archive")
     endif()
     file(SHA256 "${_archive}" _archive_digest)
-    function(_provenance_lock path digest)
+    # The sha256 of the manifest a staging of the archive writes, which pulp.lock anchors.
+    execute_process(COMMAND "${_python}" -I -c
+            "import sys; sys.path.insert(0, sys.argv[1]); import bundle_vellum_sdk as b; from pathlib import Path; print(b.archive_manifest_digest(Path(sys.argv[2]), sys.argv[3]))"
+            "${PULP_SOURCE_DIR}/tools/scripts" "${_archive}" "${_archive_digest}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _manifest_digest OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _rc EQUAL 0 OR NOT _manifest_digest MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "sdk-provenance: could not compute the archive's manifest digest")
+    endif()
+    function(_provenance_lock path digest manifest)
+        set(_anchor "")
+        if(manifest)
+            set(_anchor "\"sdk_manifest_digest\": \"${manifest}\", ")
+        endif()
         file(WRITE "${path}" "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", "
-            "\"sdk_digest\": \"${digest}\", \"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
+            "\"sdk_digest\": \"${digest}\", ${_anchor}\"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
     endfunction()
-    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}")
-    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111")
+    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}" "${_manifest_digest}")
+    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111" "${_manifest_digest}")
+    _provenance_lock("${_root}/unanchored.lock" "${_archive_digest}" "")
     file(MAKE_DIRECTORY "${_root}/integrations")
 
     # Staged by the real stager, as a release would be.
@@ -969,6 +1075,46 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         endif()
     endforeach()
     _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    string(JSON _recorded_manifest GET "${_json}" manifest_sha256)
+    if(NOT _recorded_manifest STREQUAL _manifest_digest)
+        message(FATAL_ERROR "sdk-provenance: the record names manifest ${_recorded_manifest}, not the anchored ${_manifest_digest}")
+    endif()
+    _provenance_expect("a lock without the manifest anchor" "${_staged}" "${_copy}" "${_root}/unanchored.lock" local OFF "no vellum.sdk_manifest_digest")
+    # The forgery the anchor closes: a staging whose file and manifest line were
+    # changed together, so the copy matches the manifest beside it exactly.
+    set(_forged "${_root}/forged-with-manifest/0.9.1")
+    file(COPY "${_staged}" DESTINATION "${_forged}")
+    file(COPY "${_staged}/../pulp-sdk-digest.txt" "${_staged}/../pulp-sdk-manifest.txt" DESTINATION "${_forged}")
+    file(COPY "${_staged}/../vellum_cli.py" "${_staged}/../node" DESTINATION "${_forged}")
+    file(SHA256 "${_staged}/lib/libvellum-core.1.dylib" _honest)
+    file(WRITE "${_forged}/sdk/lib/libvellum-core.1.dylib" "forged core\n")
+    file(SHA256 "${_forged}/sdk/lib/libvellum-core.1.dylib" _forged_digest)
+    file(READ "${_forged}/pulp-sdk-manifest.txt" _forged_manifest)
+    string(REPLACE "${_honest}" "${_forged_digest}" _forged_manifest "${_forged_manifest}")
+    file(WRITE "${_forged}/pulp-sdk-manifest.txt" "${_forged_manifest}")
+    _provenance_copy("${_forged}/sdk" forged-with-manifest _forged_copy)
+    _provenance_expect("a staging forged together with its manifest" "${_forged}/sdk" "${_forged_copy}" "${_root}/pulp.lock" local OFF "not pulp.lock's vellum.sdk_manifest_digest")
+    # Paths in a manifest never reach outside the installed tree, and a pinned
+    # manifest's anchor is checked before any of its paths is opened.
+    file(WRITE "${_root}/outside.txt" "outside\n")
+    file(SHA256 "${_root}/outside.txt" _outside_digest)
+    foreach(_escape "../outside.txt" "/etc/hosts" "sdk/../../outside.txt")
+        set(_escaping "${_root}/escaping/0.9.1")
+        file(REMOVE_RECURSE "${_root}/escaping")
+        file(COPY "${_staged}" DESTINATION "${_escaping}")
+        file(COPY "${_staged}/../pulp-sdk-digest.txt" "${_staged}/../pulp-sdk-manifest.txt" DESTINATION "${_escaping}")
+        file(APPEND "${_escaping}/pulp-sdk-manifest.txt" "file\t${_outside_digest}\t${_escape}\n")
+        _provenance_expect("a manifest naming ${_escape} (release)" "${_escaping}/sdk" "${_copy}" "${_root}/other.lock" local OFF "outside the tree")
+        _provenance_expect("a manifest naming ${_escape} (pinned)" "${_escaping}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "not pulp.lock's vellum.sdk_manifest_digest")
+    endforeach()
+    # A directory on the way that is a symlink out of the tree.
+    _provenance_copy("${_staged}" linked-parent _linked_copy)
+    file(MAKE_DIRECTORY "${_root}/elsewhere")
+    file(WRITE "${_root}/elsewhere/core.hpp" "#pragma once\n")
+    file(REMOVE_RECURSE "${_linked_copy}/sdk/include/vellum")
+    file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
+    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
     _provenance_copy("${_staged}" dylib _copy)

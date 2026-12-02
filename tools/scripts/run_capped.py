@@ -9,8 +9,12 @@ command did not finish, so a caller must treat 124 as "not checked", never as a
 pass. The group is always stopped the same way, whatever ended the run (the cap,
 SIGTERM, SIGHUP, SIGINT): TERM to the group, a short grace, then KILL to the
 whole group whether or not the leader has exited, so a descendant that ignores
-TERM cannot outlive the cap. --background also starts the command at background
-QoS (macOS ``taskpolicy -b``), which bounds its I/O and CPU priority beyond nice.
+TERM cannot outlive the cap. --background also clamps the command's CPU QoS to
+utility (macOS ``taskpolicy -c utility``), beyond nice. It deliberately does not
+use ``taskpolicy -b``: that also moves disk I/O to the throttled tier, where a
+suite that reads many files waits minutes on I/O behind other work on the
+volume and times out while using almost no CPU. The fairness this wrapper is for
+is CPU on a shared host.
 Used by gates.sh on gate hosts, where build-free Python suites may run but must
 not starve the gate VMs.
 """
@@ -61,7 +65,7 @@ def main(argv: list[str]) -> int:
     shown = command[0]
     taskpolicy = shutil.which("taskpolicy") if args.background else None
     if taskpolicy:
-        command = [taskpolicy, "-b", *command]
+        command = [taskpolicy, "-c", "utility", *command]
 
     def lower_priority() -> None:
         if args.nice:

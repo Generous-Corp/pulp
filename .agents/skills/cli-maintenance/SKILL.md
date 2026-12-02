@@ -389,9 +389,11 @@ only where they exist). The module lists it as `unbuilt`.
 ### CLI tests in the in-tree Vellum UI mode
 
 `pulp-cli` builds in `PULP_UI_FROM_VELLUM_IN_TREE`, but without its design
-commands and the native GPU probes: `pulp design` and `pulp validate
---screenshot` exit 2 as unavailable, and `pulp gpu probe` / `pulp doctor gpu`
-have nothing callable. A CLI test that drives one of those either expects the
+commands and the native renderer probes: `pulp validate --screenshot` is
+retired (exit 1, naming `vellum screenshot`), `pulp design` forwards to
+`vellum design`, `pulp doctor gpu` runs the compute probe and forwards rendering
+to `vellum diagnose-gpu` (exit 2 when unavailable), and `pulp gpu probe` has
+nothing callable. A CLI test that drives one of those either expects the
 refusal there (the shellout lifecycle suite's design case does, under
 `PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
 `integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
@@ -758,9 +760,12 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   `--json`. Keep the renderer probes required there: `validate()` passes a
   result only on render, readback and content proof, so a compute-only `pass`
   is invalid; the exit status instead combines `compute_probe_verdict()` with
-  Vellum's, so a Vellum failure or an unavailable Vellum probe never reads as
-  healthy;
-  `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off.
+  Vellum's status through `vellum_mode_doctor_exit()` (unit-tested in
+  `test/test_gpu_health_result.cpp`), so a Vellum failure or an unavailable
+  Vellum probe never reads as healthy;
+  `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off. A compute failure
+  remains exit 1 even when Vellum reports rendering unavailable; otherwise an
+  unavailable Vellum probe keeps the combined exit at 2.
 - `pulp design`, which builds no design import in the mode: its offline verbs
   forward to `vellum design` (`PULP_CLI_DESIGN_FROM_VELLUM`; `lint`/`diff`
   become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
@@ -2218,8 +2223,10 @@ robust fix is to **not go through the shell at all**: spawn the tool with
 `pulp::platform::exec(program, args_vector, timeout_ms)`, which passes an argv
 array straight to the process (no `cmd`, no quote parsing). `pulp kit verify
 --execute-screenshots` (`maybe_execute_screenshot_profile` in
-`tools/cli/kit_commands.cpp`) hit this — it now uses `exec()` for both the
+`tools/cli/kit_profile_verification.cpp`) hit this. It now uses `exec()` for both the
 direct-`.exe` path and the `.cmd`/`.bat` path (`exec("cmd", {"/C", shell_command})`).
+Where the UI comes from Vellum (`PULP_CLI_VIEW_CAPTURE=0`) that function is
+compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that
