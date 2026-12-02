@@ -2585,6 +2585,21 @@ force-loading `pulp-view-core` would no longer pull the importer's objects.
 Guard each entry with `if(TARGET …)` (the importer target exists only with
 `PULP_ENABLE_DESIGN_IMPORT=ON`).
 
+## Downloaded archives may not carry links
+
+`extract_archive` (tool_registry.cpp) extracts a downloaded tool or importer
+archive into a private sibling directory, walks it without following links, and
+refuses the archive, leaving nothing in the destination, when any entry is a
+symbolic link or a regular file with more than one hard link (the vellum#940
+ruling: a later read of a path inside the tree must not reach a file outside
+it). Pass `&error` to get the entry it refused. Report a link's path with
+`lexically_relative`: `fs::relative` resolves the link being reported. The
+extractors run with argument vectors, never through `/bin/sh -c`. macOS `unzip`
+already refuses a symlink whose target leaves the tree, so a test that needs
+the zip path to reach Pulp's own refusal must link inside the tree.
+`importer_install` reads `skill_source` only as a relative path with no `..`
+naming a regular, unlinked file inside the unpacked package.
+
 ## `$PULP_HOME/cache` holds directories, not only files
 
 Other tools write there too: the browser-capture probe keeps a directory at
