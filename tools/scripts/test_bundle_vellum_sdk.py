@@ -118,7 +118,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
         values = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.0",
                   "source": "pinned-release", "tag": "v0.2.0", "archive_sha256": digest,
-                  "verified": True}
+                  "manifest_sha256": self.manifest_digest, "verified": True}
         values.update(record)
         (root / "pulp-vellum-provenance.json").write_text(json.dumps(values), encoding="utf-8")
         return root
@@ -138,7 +138,8 @@ class BundleVellumSdkTests(unittest.TestCase):
     def test_an_installed_unverified_vellum_is_refused(self):
         for record in ({"source": "local", "verified": False},
                        {"verified": False},
-                       {"archive_sha256": "0" * 64}):
+                       {"archive_sha256": "0" * 64},
+                       {"manifest_sha256": "0" * 64}):
             prefix = self.root / f"prefix-{len(list(self.root.iterdir()))}"
             self.install_vellum(prefix, **record)
             with self.assertRaisesRegex(ValueError, "not pulp.lock's verified pinned release"):

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools" / "scripts"))
+SCRIPTS = ROOT / "tools" / "scripts"
 LOCK = ROOT / "pulp.lock"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -76,6 +76,8 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
     if sdk_archive is not None and not errors:
         # The staging manifest the archive produces is what an install checks a
         # staged copy against; the lock anchors it.
+        if str(SCRIPTS) not in sys.path:
+            sys.path.append(str(SCRIPTS))
         from bundle_vellum_sdk import archive_manifest_digest  # noqa: PLC0415
         try:
             manifest = archive_manifest_digest(sdk_archive, vellum["sdk_digest"])

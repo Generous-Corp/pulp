@@ -62,6 +62,7 @@ class PulpLockTests(unittest.TestCase):
                 tar.add(source / "sdk", arcname="sdk")
             lock = copy.deepcopy(self.lock)
             lock["vellum"]["sdk_digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sys.path.append(str(pulp_lock.SCRIPTS))
             from bundle_vellum_sdk import archive_manifest_digest
             lock["vellum"]["sdk_manifest_digest"] = archive_manifest_digest(archive, lock["vellum"]["sdk_digest"])
             self.assertEqual(pulp_lock.validate(lock, sdk_archive=archive), [])  # control

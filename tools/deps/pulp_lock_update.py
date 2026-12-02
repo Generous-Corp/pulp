@@ -38,7 +38,9 @@ from typing import Any, Callable
 import audit
 import pulp_lock
 import vellum_release
-from bundle_vellum_sdk import archive_manifest_digest
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "tools" / "scripts"))
+from bundle_vellum_sdk import archive_manifest_digest  # noqa: E402
 from vellum_release import (REPOSITORY, REPOSITORY_URL, Refusal, file_digest,
                             latest_tag, parse_sums, semver)
 

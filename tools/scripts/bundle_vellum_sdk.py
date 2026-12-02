@@ -168,7 +168,7 @@ def _merge_notice(prefix: Path, vellum_root: Path) -> None:
         notice.write_text(existing, encoding="utf-8")
 
 
-def installed_pinned_sdk(prefix: Path, tag: str, digest: str) -> bool:
+def installed_pinned_sdk(prefix: Path, tag: str, digest: str, manifest: str) -> bool:
     """Whether ``cmake --install`` already carried the verified pinned Vellum into <prefix>.
 
     An SDK installed from a tree built with PULP_UI_FROM_VELLUM_IN_TREE stages
@@ -181,7 +181,8 @@ def installed_pinned_sdk(prefix: Path, tag: str, digest: str) -> bool:
         return False
     record = json.loads(record_path.read_text(encoding="utf-8"))
     if (record.get("source") == "pinned-release" and record.get("verified") is True
-            and record.get("tag") == tag and record.get("archive_sha256") == digest):
+            and record.get("tag") == tag and record.get("archive_sha256") == digest
+            and record.get("manifest_sha256") == manifest):
         return True
     raise ValueError(
         f"the installed Vellum SDK at {staged_sdk_root(prefix, tag)} is "
@@ -203,7 +204,7 @@ def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None
            archive_dir: Path | None, integrations: Path, fetch: bool = False) -> Path:
     if platform in SUPPORTED_PLATFORMS:
         tag, lock_digest, _ = _lock(lock_path)
-        if installed_pinned_sdk(prefix, tag, lock_digest):
+        if installed_pinned_sdk(prefix, tag, lock_digest, lock_manifest_digest(lock_path)):
             return _finish_installed(prefix, tag, integrations)
     resolved, digest = resolve_archive(lock_path, platform, archive, archive_dir, fetch)
     if resolved is None:
