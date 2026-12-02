@@ -40,6 +40,7 @@
 #include <pulp/inspect/agent_request_queue.hpp>
 #include <pulp/inspect/capabilities.hpp>
 #include <pulp/inspect/protocol.hpp>
+#include <pulp_tooling/gpu_health/health_result.hpp>
 #include <pulp_tooling/gpu_probe/probe_result.hpp>
 
 #include "support/fixture_root.hpp"
@@ -348,6 +349,20 @@ void make_fake_governed_build(const std::filesystem::path& project) {
                                      std::filesystem::perms::owner_write,
                                  std::filesystem::perm_options::add);
 }
+
+// Pins pulp-mcp's "UI comes from Vellum" answer for one test and restores the
+// build's own answer on exit, so a default-mode case behaves the same in a
+// Vellum-mode build.
+struct UiFromVellumOverride {
+    explicit UiFromVellumOverride(bool value) {
+        configure_ui_from_vellum_for_testing(value);
+    }
+    ~UiFromVellumOverride() {
+        configure_ui_from_vellum_for_testing(std::nullopt);
+    }
+    UiFromVellumOverride(const UiFromVellumOverride&) = delete;
+    UiFromVellumOverride& operator=(const UiFromVellumOverride&) = delete;
+};
 
 } // namespace
 
@@ -1093,6 +1108,8 @@ TEST_CASE("MCP tool listing and unknown dispatch stay stable", "[mcp][tools]") {
 }
 
 TEST_CASE("MCP GPU doctor preserves typed evidence and status", "[mcp][tools][gpu-doctor]") {
+    // Default-mode evidence: the exit must equal the verdict's here.
+    const UiFromVellumOverride default_mode(false);
     TempDir install;
     const auto bin = install.path / "bin";
     std::filesystem::create_directories(bin);
@@ -1258,6 +1275,7 @@ TEST_CASE("MCP GPU doctor reports a CLI that prints no evidence instead of abort
 #if defined(_WIN32)
     SKIP("POSIX fake script assertions are only used on non-Windows");
 #else
+    const UiFromVellumOverride default_mode(false);
     TempDir install;
     const auto bin = install.path / "bin";
     std::filesystem::create_directories(bin);
@@ -1284,6 +1302,180 @@ TEST_CASE("MCP GPU doctor reports a CLI that prints no evidence instead of abort
     // The server still answers the next request.
     require_contains(handle_request(R"JSON({"jsonrpc":"2.0","id":141,"method":"ping"})JSON"),
                      R"JSON("id":141)JSON");
+#endif
+}
+
+TEST_CASE("MCP GPU doctor accepts the Vellum rendering forward where the UI comes from Vellum",
+          "[mcp][tools][gpu-doctor]") {
+#if defined(_WIN32)
+    SKIP("POSIX fake script assertions are only used on non-Windows");
+#else
+    TempDir install;
+    const auto bin = install.path / "bin";
+    std::filesystem::create_directories(bin);
+    const auto cli = bin / "pulp-cpp";
+    const auto evidence_path = bin / "evidence.json";
+    // Stage a v2 result from a fixture, with its single probe renamed to the
+    // compute probe when `compute` is set, and a CLI that prints it, reports
+    // Vellum's check on stderr and exits `status`.
+    const auto stage = [&](const char* fixture_name, bool compute, int status) {
+        std::ifstream fixture(repo_root_path() / "test" / "fixtures" / "gpu-ux" / fixture_name);
+        REQUIRE(fixture);
+        std::string json{std::istreambuf_iterator<char>(fixture), std::istreambuf_iterator<char>()};
+        const auto replace = [&](const std::string& from, const std::string& to) {
+            const auto at = json.find(from);
+            REQUIRE(at != std::string::npos);
+            json.replace(at, from.size(), to);
+        };
+        replace("\"schema\": \"pulp.gpu-health-result.v1\"",
+                "\"schema\": \"pulp.gpu-health-result.v2\"");
+        replace("\"version\": 1", "\"version\": 2");
+        replace("\"render_requested\"",
+                "\"measured_at_utc\": \"2026-09-01T07:00:00Z\",\n  \"render_requested\"");
+        if (compute)
+            replace("\"probe_id\": \"gpu-health\"", "\"probe_id\": \"gpu-compute-magnitude\"");
+        std::ofstream(evidence_path, std::ios::trunc) << json;
+        std::ofstream script(cli, std::ios::trunc);
+        script << "#!/bin/sh\n"
+               << "cat " << pulp_mcp::shell_quote(evidence_path.string()) << "\n"
+               << "printf 'Rendering health (vellum diagnose-gpu): adapter probe missing\\n' >&2\n"
+               << "exit " << status << "\n";
+        script.close();
+        std::filesystem::permissions(cli,
+                                     std::filesystem::perms::owner_exec |
+                                         std::filesystem::perms::owner_read |
+                                         std::filesystem::perms::owner_write,
+                                     std::filesystem::perm_options::add);
+    };
+    const UiFromVellumOverride vellum_mode(true);
+    configure_gpu_doctor_executable((bin / "pulp-mcp").string());
+    const auto call = [](const char* id) {
+        return handle_request(tool_call(id, "pulp_gpu_doctor", R"JSON({"no_render":false})JSON"));
+    };
+
+    // A passing compute probe with Vellum's check unavailable: typed evidence,
+    // exit 2, and Vellum's report carried along.
+    stage("pass-hardware.json", true, 2);
+    const auto unavailable = call("150");
+    require_contains(unavailable, R"JSON("exit_code":2)JSON");
+    require_contains(unavailable, R"JSON("isError":true)JSON");
+    require_contains(unavailable, R"JSON("forwarded_to":"vellum diagnose-gpu")JSON");
+    require_contains(unavailable, R"JSON("compute_verdict":"pass")JSON");
+    require_contains(unavailable, "adapter probe missing");
+
+    // The advertised output schema admits every member the forward returns:
+    // `additionalProperties` is false at both levels, so an undeclared
+    // `rendering` (or a new member inside it) would break a strict client.
+    {
+        const auto listed = choc::json::parse(
+            handle_request(R"JSON({"jsonrpc":"2.0","id":160,"method":"tools/list"})JSON"));
+        const auto tools = listed["result"]["tools"];
+        choc::value::Value schema;
+        for (uint32_t index = 0; index < tools.size(); ++index)
+            if (tools[index]["name"].getString() == "pulp_gpu_doctor")
+                schema = tools[index]["outputSchema"];
+        REQUIRE(schema.isObject());
+        const auto response = choc::json::parse(unavailable);
+        const auto structured = response["result"]["structuredContent"];
+        REQUIRE(structured.isObject());
+        const auto declared = schema["properties"];
+        for (uint32_t index = 0; index < structured.size(); ++index) {
+            const std::string member{structured.getObjectMemberAt(index).name};
+            INFO(member);
+            CHECK(declared.hasObjectMember(member));
+        }
+        const auto rendering = structured["rendering"];
+        const auto rendering_declared = declared["rendering"]["properties"];
+        for (uint32_t index = 0; index < rendering.size(); ++index) {
+            const std::string member{rendering.getObjectMemberAt(index).name};
+            INFO(member);
+            CHECK(rendering_declared.hasObjectMember(member));
+        }
+    }
+
+    stage("pass-hardware.json", true, 0);
+    const auto healthy = call("151");
+    require_contains(healthy, R"JSON("exit_code":0)JSON");
+    REQUIRE(healthy.find(R"JSON("isError":true)JSON") == std::string::npos);
+
+    // A failing compute probe can never exit anything but 1.
+    stage("fail-async-invalid-wgsl.json", true, 2);
+    require_contains(call("152"), "incoherent-cli-output");
+    stage("fail-async-invalid-wgsl.json", true, 1);
+    require_contains(call("153"), R"JSON("compute_verdict":"fail")JSON");
+
+    // An unavailable compute probe can never exit 0, whatever Vellum said.
+    stage("unavailable-no-adapter.json", true, 0);
+    require_contains(call("158"), "incoherent-cli-output");
+    stage("unavailable-no-adapter.json", true, 2);
+    require_contains(call("159"), R"JSON("compute_verdict":"unavailable")JSON");
+
+    // The shape the forward really prints: the renderer probes recorded
+    // unavailable (rendering health is Vellum's), so the verdict is
+    // `unavailable` while a passing compute probe and a passing Vellum check
+    // exit 0.
+    {
+        namespace gh = pulp::tooling::gpu_health;
+        const auto read = [](const char* name) {
+            std::ifstream in(repo_root_path() / "test" / "fixtures" / "gpu-ux" / name);
+            std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            std::string error;
+            auto parsed = gh::from_json(text, &error);
+            INFO(error);
+            REQUIRE(parsed);
+            return *parsed;
+        };
+        auto result = read("pass-hardware.json");
+        const auto missing = read("unavailable-no-adapter.json").probes.front();
+        result.schema = std::string(gh::kSchema);
+        result.version = gh::kVersion;
+        result.measured_at_utc = "2026-09-01T07:00:00Z";
+        result.probes.front().probe_id = "gpu-compute-magnitude";
+        for (const char* id : {"renderer3d", "skia-graphite-headless"}) {
+            auto probe = missing;
+            probe.probe_id = id;
+            result.probes.push_back(probe);
+        }
+        std::uint32_t sequence = 0;
+        for (auto& probe : result.probes)
+            for (auto& event : probe.events)
+                event.sequence = sequence++;
+        result.verdict = gh::Verdict::unavailable;
+        result.health_state = gh::HealthState::unavailable;
+        std::string error;
+        const bool valid = gh::validate(result, &error);
+        INFO(error);
+        REQUIRE(valid);
+        std::ofstream(evidence_path, std::ios::trunc) << gh::to_json(result);
+        std::ofstream script(cli, std::ios::trunc);
+        script << "#!/bin/sh\n"
+               << "cat " << pulp_mcp::shell_quote(evidence_path.string()) << "\n"
+               << "printf 'Rendering health (vellum diagnose-gpu): pass\\n' >&2\n"
+               << "exit 0\n";
+        script.close();
+        const auto forwarded = call("156");
+        require_contains(forwarded, R"JSON("exit_code":0)JSON");
+        require_contains(forwarded, R"JSON("verdict":"unavailable")JSON");
+        require_contains(forwarded, R"JSON("compute_verdict":"pass")JSON");
+        REQUIRE(forwarded.find(R"JSON("isError":true)JSON") == std::string::npos);
+
+        // Control: outside the mode that exit-0-on-unavailable is incoherent.
+        configure_ui_from_vellum_for_testing(false);
+        require_contains(call("157"), "incoherent-cli-output");
+        configure_ui_from_vellum_for_testing(true);
+    }
+
+    // Evidence without the compute probe is not the forward's shape.
+    stage("pass-hardware.json", false, 0);
+    require_contains(call("154"), "has no GPU compute probe");
+
+    // Control: outside the mode the same evidence and exit are incoherent,
+    // because a passing verdict must exit 0.
+    configure_ui_from_vellum_for_testing(false);
+    stage("pass-hardware.json", true, 2);
+    const auto outside = call("155");
+    require_contains(outside, "incoherent-cli-output");
+    REQUIRE(outside.find("forwarded_to") == std::string::npos);
 #endif
 }
 
