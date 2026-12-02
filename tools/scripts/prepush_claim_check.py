@@ -159,6 +159,21 @@ def pusher_is_repair_lane(records) -> bool:
             or any(is_repair_lane(claim_id) for claim_id, _ in (records or {}).values()))
 
 
+def display_claim_id(claim_id: str) -> str:
+    """Render an untrusted claim ID without terminal control characters."""
+    rendered = []
+    for char in claim_id:
+        if char.isprintable():
+            rendered.append(char)
+        elif ord(char) <= 0xFF:
+            rendered.append(f"\\x{ord(char):02x}")
+        elif ord(char) <= 0xFFFF:
+            rendered.append(f"\\u{ord(char):04x}")
+        else:
+            rendered.append(f"\\U{ord(char):08x}")
+    return "".join(rendered)
+
+
 def worktree_records() -> dict[tuple[str, int], tuple[str, int]]:
     """The claim records in this worktree's own config.worktree: {(repo, pr): (id, comment id)}.
 
@@ -238,7 +253,7 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
     mine = record is not None and record[0] in claims and claims[record[0]][1] == record[1]
     if record is not None and not (mine and claims[record[0]][0] > now):
         print(f"⚠ pre-push: this worktree's claim record for {repo}#{pr['number']} names comment "
-              f"{record[1]} by {record[0]}, which is not a live claim; it counts for nothing.",
+              f"{record[1]} by {display_claim_id(record[0])}, which is not a live claim; it counts for nothing.",
               file=sys.stderr)
     live = [(claim_id, until) for claim_id, (until, _) in claims.items()
             if until > now and claim_id != own and not (mine and claim_id == record[0])]
@@ -251,7 +266,7 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
                 comment = claims[claim_id][1]
                 # The pusher is never checked to be the owner, only not to be a repair lane.
                 note = (f"claim-fence: a pusher that is not a repair lane supersedes repair-lane claim "
-                        f"{claim_id} on {repo}#{pr['number']} until {until.strftime('%Y-%m-%dT%H:%M:%SZ')} "
+                        f"{display_claim_id(claim_id)} on {repo}#{pr['number']} until {until.strftime('%Y-%m-%dT%H:%M:%SZ')} "
                         f"(comment {comment})")
                 # A repair lane that lost its owner export used to be refused by its own claim; now it
                 # would pass, so tell it.
@@ -264,8 +279,10 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
         return 0
     claim_id, until = sorted(live, key=lambda item: item[1], reverse=True)[0]
     until_text = until.strftime("%Y-%m-%dT%H:%M:%SZ")
-    print(f"✗ pre-push: live repair-claim {claim_id} until {until_text} on {repo}#{pr['number']}; post repair-claim-released or wait. "
-          f"If this is your own claim, set PULP_REPAIR_CLAIM_ID={shlex.quote(claim_id)} and push again.", file=sys.stderr)
+    print(f"✗ pre-push: live repair-claim {display_claim_id(claim_id)} until {until_text} on {repo}#{pr['number']}; "
+          "post repair-claim-released or wait. If this is your own claim, set "
+          "PULP_REPAIR_CLAIM_ID=<claim-id> in the environment of the retry command and push again.",
+          file=sys.stderr)
     return 1
 
 
