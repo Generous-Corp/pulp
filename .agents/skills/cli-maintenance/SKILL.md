@@ -483,6 +483,15 @@ adds a default `-DPULP_UI=`, silently changes which Vellum a build gets. Keep
 both CLIs out of it and let a raw `cmake` configure behave the same as
 `pulp build`; `tools/scripts/test_vellum_resolve.py` covers the configure side.
 
+### `pulp ship` artifact guards share one scanner
+
+`tools/cli/sdk_distribution_guard.cpp` walks an artifact once per guard through
+`first_offending_file()`: the dev-shared runtime and the editor-automation test
+seam are two predicates over the same walk, which fails closed (the artifact
+itself is the offender) on an unreadable path, a symlink cycle or a tree deeper
+than 64. Add a new "never distribute" check as another predicate there rather
+than a second walker, and refuse it in `cmd_ship.cpp` beside the existing ones.
+
 ### The dev-shared link mode is chosen per command, in both CLIs
 
 `PULP_DEV_SHARED_UI` (see `docs/guides/build.md`) is a property of the build
@@ -608,6 +617,32 @@ form. Coverage: `MCP CLI-backed tools return typed errors for a missing or
 failing CLI` and the two `pulp_screenshot without a bundle` cases in
 `test/test_mcp_server.cpp`.
 
+### MCP screenshot tools where the UI comes from Vellum
+
+`pulp-mcp-core` is compiled with `PULP_MCP_UI_FROM_VELLUM` set from
+`PULP_UI_FROM_VELLUM_IN_TREE`, read through `ui_from_vellum()`
+(`tools/mcp/mcp_tools_internal.hpp`; tests flip it with
+`configure_ui_from_vellum_for_testing`). In that build `pulp_screenshot` with no
+`bundle` renders the built-in demo bundle on `vellum-app-host` instead of
+running `pulp-screenshot`, and refuses `theme`, `width` and `height` rather than
+dropping them. Explicit `script` calls use the selected project's
+`pulp-screenshot` when present; otherwise they return `capability-unavailable`
+with `replacement` and optional `tracking` fields (`capability_unavailable_result`
+in `tools/mcp/mcp_command.hpp`). `pulp_validate screenshot=true` and
+`pulp_kit_verify execute_screenshots=true` delegate capability decisions to the
+selected project's CLI and retain its failures. Registered
+control operations still go through the broker so a separately built target
+can serve them even when this client uses Vellum. If the selected target
+reports `not_built`, the broker denies an absent capability with
+`capability-unavailable`, or a trace alias reports `tracing_unavailable`, the MCP
+result adds Vellum replacement guidance and the relevant tracking issue while
+preserving broker receipt data; unknown `pulp_control_` names retain the normal
+unknown-tool response. Opaque admission, permission and session failures keep
+their original errors: the broker/client boundary does not distinguish missing
+capabilities from consent, authentication and connection failures there, so the
+MCP client cannot safely infer a replacement. When Vellum ships a replacement,
+update that guidance.
+
 ### MCP `pulp_graph diff` is the CLI diff, not a second comparison
 
 `handle_graph_diff` in `tools/mcp/mcp_tools.cpp` runs the matched sibling
@@ -695,8 +730,9 @@ control) that with no bundle the install command is printed with exit 2.
 With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
 renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
 names would make it load Vellum's shared libraries for no command). Four
-command paths need what the mode leaves out, and each says so and exits 2
-rather than failing to compile or linking around it:
+command paths need what the mode leaves out. Each handles it rather than
+failing to compile or linking around it; all but `pulp design`'s forwarded
+verbs say so and exit 2:
 - `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
   `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
   `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
@@ -708,7 +744,9 @@ rather than failing to compile or linking around it:
   `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
   files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
   catalog either way.
-- `pulp design`, which treats design import as off in the mode.
+- `pulp design`, which builds no design import in the mode: its offline verbs
+  forward to `vellum design` (`PULP_CLI_DESIGN_FROM_VELLUM`; `lint`/`diff`
+  become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check.
 

@@ -3,12 +3,12 @@
 // that gates it; whole-token matching avoids false hits on longer identifiers.
 #include <catch2/catch_test_macros.hpp>
 
-#include <pulp/view/reload_autocaps.hpp>
+#include <pulp/runtime/reload_autocaps.hpp>
 
 #include <string>
 #include <vector>
 
-using namespace pulp::view;
+using namespace pulp::runtime;
 
 TEST_CASE("autocaps: a pure-UI script needs no capabilities", "[reload][autocaps]") {
     const auto pure = infer_capabilities_from_js(

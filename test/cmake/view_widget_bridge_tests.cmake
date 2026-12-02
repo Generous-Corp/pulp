@@ -24,9 +24,6 @@ endif()
 pulp_add_test_suite(pulp-test-platform-maturity GROUP pulp-test-group-view-widgets
     LIBRARIES pulp::view)
 
-# Audio bridge tests
-pulp_add_test_suite(pulp-test-audio-bridge GROUP pulp-test-group-view-widgets
-    LIBRARIES pulp::view)
 # Widget tests
 pulp_add_test_suite(pulp-test-widgets GROUP pulp-test-group-view-widgets
     LIBRARIES pulp::view)
@@ -364,8 +361,10 @@ catch_discover_tests(pulp-test-control-trusted-host-e2e
     PROPERTIES LABELS "inspect;control;e2e;t1;security")
 
 # The fixture opens a Pulp view under the motion inspector, which needs the full
-# control composition; the in-tree Vellum UI mode reports the suite as pending.
-pulp_test_retired_in_vellum_mode(pulp-test-control-installed-host-lifecycle _pulp_retired)
+# control composition; the in-tree Vellum UI mode reports the block's tests as
+# pending.
+pulp_tests_retired_in_vellum_mode(_pulp_retired
+    pulp-test-control-installed-host-lifecycle control-installed-host-motionless-links-no-motion)
 if(TARGET pulp::inspect AND NOT _pulp_retired)
     add_executable(pulp-control-installed-host-e2e-fixture
         fixtures/control_installed_host_e2e_fixture.cpp)

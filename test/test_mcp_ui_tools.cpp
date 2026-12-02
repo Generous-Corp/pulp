@@ -12,14 +12,17 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "mcp_server_test_support.hpp"
 
 #include "mcp_json.hpp"
 #include "mcp_server.hpp"
 #include "mcp_tools.hpp"
+#include "mcp_tools_internal.hpp"
 
 using namespace mcp_test;
 using namespace pulp_mcp;
@@ -30,39 +33,41 @@ namespace {
 namespace fs = std::filesystem;
 
 // Environment variable set for one scope, restored on exit.
-class ScopedHostEnv {
+class ScopedUiEnv {
   public:
-    explicit ScopedHostEnv(const std::string& value) {
-        if (const char* previous = std::getenv("PULP_VELLUM_APP_HOST")) {
+    explicit ScopedUiEnv(const std::string& value, std::string name = "PULP_VELLUM_APP_HOST")
+        : name_(std::move(name)) {
+        if (const char* previous = std::getenv(name_.c_str())) {
             had_previous_ = true;
             previous_ = previous;
         }
         set(value);
     }
-    ~ScopedHostEnv() {
+    ~ScopedUiEnv() {
         if (had_previous_)
             set(previous_);
         else
             unset();
     }
-    ScopedHostEnv(const ScopedHostEnv&) = delete;
-    ScopedHostEnv& operator=(const ScopedHostEnv&) = delete;
+    ScopedUiEnv(const ScopedUiEnv&) = delete;
+    ScopedUiEnv& operator=(const ScopedUiEnv&) = delete;
 
   private:
-    static void set(const std::string& value) {
+    void set(const std::string& value) {
 #if defined(_WIN32)
-        _putenv_s("PULP_VELLUM_APP_HOST", value.c_str());
+        _putenv_s(name_.c_str(), value.c_str());
 #else
-        setenv("PULP_VELLUM_APP_HOST", value.c_str(), 1);
+        setenv(name_.c_str(), value.c_str(), 1);
 #endif
     }
-    static void unset() {
+    void unset() {
 #if defined(_WIN32)
-        _putenv_s("PULP_VELLUM_APP_HOST", "");
+        _putenv_s(name_.c_str(), "");
 #else
-        unsetenv("PULP_VELLUM_APP_HOST");
+        unsetenv(name_.c_str());
 #endif
     }
+    std::string name_;
     bool had_previous_ = false;
     std::string previous_;
 };
@@ -163,7 +168,7 @@ double bar_width(const choc::value::ValueView& tree) {
 
 TEST_CASE("pulp_screenshot with a bundle returns the host's frame", "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
 
     const auto response = call("pulp_screenshot", "{\"bundle\":" + quoted(host.bundle) + "}");
     REQUIRE_FALSE(is_error(response));
@@ -182,7 +187,7 @@ TEST_CASE("pulp_screenshot with a bundle returns the host's frame", "[mcp][tools
 
 TEST_CASE("pulp_screenshot passes scale 2 and refuses other scales", "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
     const auto bundle = "\"bundle\":" + quoted(host.bundle);
 
     REQUIRE_FALSE(is_error(call("pulp_screenshot", "{" + bundle + ",\"scale\":2}")));
@@ -203,7 +208,7 @@ TEST_CASE("pulp_screenshot passes scale 2 and refuses other scales", "[mcp][tool
 
 TEST_CASE("pulp_screenshot surfaces a host refusal, never an empty image", "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
     setenv("FAKE_HOST_FLOOR", "1", 1);
     const auto response = call("pulp_screenshot", "{\"bundle\":" + quoted(host.bundle) + "}");
     unsetenv("FAKE_HOST_FLOOR");
@@ -216,13 +221,13 @@ TEST_CASE("pulp_screenshot surfaces a host refusal, never an empty image", "[mcp
 TEST_CASE("UI tools report a missing host and a missing bundle", "[mcp][tools][ui]") {
     FakeHost host;
     {
-        ScopedHostEnv env((host.dir.path / "absent-host").string());
+        ScopedUiEnv env((host.dir.path / "absent-host").string());
         const auto response =
             call("pulp_get_view_tree", "{\"bundle\":" + quoted(host.bundle) + "}");
         CHECK(is_error(response));
         require_contains(response, "host-unavailable");
     }
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
     const auto response =
         call("pulp_get_view_tree", "{\"bundle\":" + quoted(host.dir.path / "nope.js") + "}");
     CHECK(is_error(response));
@@ -231,7 +236,7 @@ TEST_CASE("UI tools report a missing host and a missing bundle", "[mcp][tools][u
 
 TEST_CASE("pulp_get_view_tree returns node ids and boxes", "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
 
     // No bundle named: the built-in demo panel is written and run.
     const auto response = call("pulp_get_view_tree", "{}");
@@ -246,7 +251,7 @@ TEST_CASE("pulp_get_view_tree returns node ids and boxes", "[mcp][tools][ui]") {
 TEST_CASE("pulp_simulate_click presses a node and returns the new tree and frame",
           "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
     const auto bundle = "\"bundle\":" + quoted(host.bundle);
 
     const auto response = call("pulp_simulate_click", "{" + bundle + ",\"node_id\":\"go\"}");
@@ -265,7 +270,7 @@ TEST_CASE("pulp_simulate_click presses a node and returns the new tree and frame
 
 TEST_CASE("pulp_simulate_click at a point presses the deepest pressable node", "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
     const auto bundle = "\"bundle\":" + quoted(host.bundle);
 
     // (20,60) is inside screen and go; go is on top and pressable.
@@ -289,7 +294,7 @@ TEST_CASE("pulp_simulate_click at a point presses the deepest pressable node", "
 TEST_CASE("pulp_simulate_click rejects an absent target and ambiguous arguments",
           "[mcp][tools][ui]") {
     FakeHost host;
-    ScopedHostEnv env(host.script.string());
+    ScopedUiEnv env(host.script.string());
     const auto bundle = "\"bundle\":" + quoted(host.bundle);
 
     auto response = call("pulp_simulate_click", "{" + bundle + ",\"node_id\":\"missing\"}");
@@ -309,6 +314,140 @@ TEST_CASE("pulp_simulate_click rejects an absent target and ambiguous arguments"
     CHECK(is_error(response));
 }
 
+// Answers ui_from_vellum() as the Vellum mode for one scope.
+struct ScopedVellumMode {
+    explicit ScopedVellumMode(bool on) {
+        configure_ui_from_vellum_for_testing(on);
+    }
+    ~ScopedVellumMode() {
+        configure_ui_from_vellum_for_testing(std::nullopt);
+    }
+    ScopedVellumMode(const ScopedVellumMode&) = delete;
+    ScopedVellumMode& operator=(const ScopedVellumMode&) = delete;
+};
+
+TEST_CASE("pulp_screenshot demo renders on the Vellum host where the UI comes from Vellum",
+          "[mcp][tools][ui]") {
+    FakeHost host;
+    ScopedUiEnv env(host.script.string());
+    // No Pulp project and no pulp-screenshot: the demo must not need either.
+    TempDir elsewhere;
+    ScopedCurrentPath cwd(elsewhere.path);
+
+    {
+        ScopedVellumMode mode(true);
+        const auto response = call("pulp_screenshot", "{\"demo\":true,\"scale\":2}");
+        REQUIRE_FALSE(is_error(response));
+        const auto parsed = choc::json::parse(response);
+        CHECK(parsed["result"]["content"][0]["data"].getString() == kPixelPngBase64);
+        const auto log = host.log();
+        CHECK(log.find("demo.js") != std::string::npos);
+        CHECK(log.find("--capture-scale 2") != std::string::npos);
+
+        // Options the host has no control for are refused, not dropped.
+        const auto themed = call("pulp_screenshot", "{\"demo\":true,\"theme\":\"light\"}");
+        CHECK(is_error(themed));
+        require_contains(themed, "takes no theme");
+
+        // A Pulp JS UI script has no Vellum renderer: a typed refusal names
+        // what replaces it.
+        const auto script = call("pulp_screenshot", "{\"script\":\"ui.js\"}");
+        CHECK(is_error(script));
+        require_contains(script, R"JSON("code":"capability-unavailable")JSON");
+        require_contains(script, "vellum screenshot --bundle");
+    }
+
+    // Control: outside the mode the same call goes to pulp-screenshot, which
+    // this cwd does not have, so the host is never run.
+    const auto before = host.log();
+    ScopedVellumMode mode(false);
+    const auto response = call("pulp_screenshot", "{\"demo\":true}");
+    CHECK(is_error(response));
+    require_contains(response, "not in a Pulp project");
+    CHECK(host.log() == before);
+}
+
+TEST_CASE("pulp_screenshot forwards a bundle to the Vellum host where the UI comes from Vellum",
+          "[mcp][tools][ui]") {
+    FakeHost host;
+    ScopedUiEnv env(host.script.string());
+    TempDir elsewhere;
+    ScopedCurrentPath cwd(elsewhere.path);
+    ScopedVellumMode mode(true);
+
+    // The fixture handler is reached directly as well as through dispatch, so
+    // it must carry the bundle rather than fall back to the demo.
+    const auto direct =
+        pulp_mcp::handle_fixture_screenshot("{\"bundle\":" + quoted(host.bundle) + ",\"scale\":2}");
+    const auto parsed = choc::json::parse(direct);
+    REQUIRE_FALSE(parsed.hasObjectMember("isError"));
+    CHECK(parsed["content"][0]["data"].getString() == kPixelPngBase64);
+    const auto log = host.log();
+    CHECK(log.find("--bundle " + fs::canonical(host.bundle).string()) != std::string::npos);
+    CHECK(log.find("demo.js") == std::string::npos);
+    CHECK(log.find("--capture-scale 2") != std::string::npos);
+
+    const auto dispatched = call("pulp_screenshot", "{\"bundle\":" + quoted(host.bundle) + "}");
+    REQUIRE_FALSE(is_error(dispatched));
+
+    const auto malformed = pulp_mcp::handle_fixture_screenshot("{\"bundle\":7}");
+    require_contains(malformed, "bundle must be a non-empty path string");
+}
+
+TEST_CASE("Vellum clients use the selected project screenshot tools", "[mcp][tools][ui]") {
+    TempDir scratch;
+    const auto project = scratch.path / "Project";
+    fs::create_directories(project / "core");
+    fs::create_directories(project / "build/tools/screenshot");
+    std::ofstream(project / "CMakeLists.txt") << "project(FakePulp VERSION 1.2.3)\n";
+    ScopedUiEnv build_dir((project / "build").string(), "PULP_BUILD_DIR");
+    const auto cli = project / "build/pulp";
+    std::ofstream(cli) << "#!/bin/sh\nprintf '%s\\n' \"$*\"\n";
+    fs::permissions(cli, fs::perms::owner_all, fs::perm_options::add);
+    const auto screenshot = project / "build/tools/screenshot/pulp-screenshot";
+    std::ofstream(screenshot) << "#!/bin/sh\nprintf '%s' '" << kPixelPngBase64 << "'\n";
+    fs::permissions(screenshot, fs::perms::owner_all, fs::perm_options::add);
+    ScopedCurrentPath cwd(project);
+    ScopedVellumMode mode(true);
+
+    const auto validated = call("pulp_validate", R"({"screenshot":true})");
+    CHECK_FALSE(is_error(validated));
+    require_contains(validated, "validate --json --screenshot");
+    const auto verified = call("pulp_kit_verify", R"({"path":"kit","execute_screenshots":true})");
+    CHECK_FALSE(is_error(verified));
+    require_contains(verified, "--execute-screenshots");
+    const auto captured = call("pulp_screenshot", R"({"script":"ui.js"})");
+    CHECK_FALSE(is_error(captured));
+    require_contains(captured, kPixelPngBase64);
+
+    std::ofstream(cli) << "#!/bin/sh\necho 'project cannot capture' >&2\nexit 2\n";
+    const auto failed = call("pulp_validate", R"({"screenshot":true})");
+    CHECK(is_error(failed));
+    require_contains(failed, "project cannot capture");
+    require_contains(failed, "command-failed");
+
+    fs::remove(screenshot);
+    fs::create_symlink(screenshot.filename(), screenshot);
+    const auto unusable = call("pulp_screenshot", R"({"script":"ui.js"})");
+    CHECK(is_error(unusable));
+    require_contains(unusable, "capability-unavailable");
+    CHECK(unusable.find("internal-error") == std::string::npos);
+}
+
+TEST_CASE("Vellum mode leaves registered and unknown control names to dispatch",
+          "[mcp][tools][ui]") {
+    ScopedVellumMode mode(true);
+    // A registered operation is validated by the broker adapter, rather than
+    // being intercepted solely because this client was built with Vellum.
+    CHECK(call("pulp_control_trace_session_control", "{}").find("capability-unavailable") ==
+          std::string::npos);
+    // A typo must retain the existing unknown-tool response; the Vellum
+    // guidance applies only to registered operations after broker dispatch.
+    const auto unknown = choc::json::parse(call("pulp_control_not_registered", "{}"));
+    CHECK(unknown["error"]["code"].getWithDefault<int>(0) == -32601);
+    CHECK(unknown["error"]["message"].getString() == "Unknown tool: pulp_control_not_registered");
+}
+
 #endif // !_WIN32
 
 TEST_CASE("UI tools drive a real Vellum app host when one is named", "[mcp][tools][ui][live]") {
@@ -316,7 +455,7 @@ TEST_CASE("UI tools drive a real Vellum app host when one is named", "[mcp][tool
     if (named == nullptr || *named == '\0' || !fs::is_regular_file(named)) {
         SKIP("PULP_TEST_VELLUM_APP_HOST does not name a Vellum app host");
     }
-    ScopedHostEnv env(named);
+    ScopedUiEnv env(named);
 
     const auto before = call("pulp_get_view_tree", "{}");
     REQUIRE_FALSE(is_error(before));
@@ -345,4 +484,21 @@ TEST_CASE("UI tools drive a real Vellum app host when one is named", "[mcp][tool
     const auto refused = call("pulp_simulate_click", "{\"node_id\":\"absent\"}");
     CHECK(is_error(refused));
     require_contains(refused, "not pressable");
+}
+
+TEST_CASE("screenshot tool description qualifies project capture by build mode",
+          "[mcp][tools][ui]") {
+    const auto response = choc::json::parse(tools_list_json());
+    const auto tools = response["tools"];
+    bool found = false;
+    for (const auto& tool : tools) {
+        if (tool["name"].getString() != "pulp_screenshot")
+            continue;
+        found = true;
+        const auto description = std::string(tool["description"].getString());
+        CHECK(description.find("project plugin screenshots in a Pulp-UI build") !=
+              std::string::npos);
+        CHECK(description.find("for a Vellum project, use the bundle form") != std::string::npos);
+    }
+    REQUIRE(found);
 }

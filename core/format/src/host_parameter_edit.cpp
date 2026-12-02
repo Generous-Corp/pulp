@@ -28,6 +28,31 @@ bool HostWriteEchoGuard::is_echo(const state::StateStore& store, state::ParamID 
 
 bool HostWriteEchoGuard::is_echo_at(const state::StateStore& store, state::ParamID id,
                                     std::int64_t now) const noexcept {
+    return written_within_window(id, now) && !store.gesture_open(id);
+}
+
+bool HostWriteEchoGuard::one_shot_begin_is_echo(state::ParamID id) const noexcept {
+    return one_shot_begin_is_echo_at(id, now_ns());
+}
+
+bool HostWriteEchoGuard::one_shot_begin_is_echo_at(state::ParamID id,
+                                                   std::int64_t now) const noexcept {
+    auto* scope = ScopedOneShotParameterEdit::active_for(id);
+    if (scope == nullptr)
+        return false;
+    if (scope->verdict_ == ScopedOneShotParameterEdit::Verdict::undecided)
+        scope->verdict_ = written_within_window(id, now)
+                              ? ScopedOneShotParameterEdit::Verdict::echo
+                              : ScopedOneShotParameterEdit::Verdict::edit;
+    return scope->echo();
+}
+
+bool HostWriteEchoGuard::is_one_shot_echo(state::ParamID id) const noexcept {
+    const auto* scope = ScopedOneShotParameterEdit::active_for(id);
+    return scope != nullptr && scope->echo();
+}
+
+bool HostWriteEchoGuard::written_within_window(state::ParamID id, std::int64_t now) const noexcept {
     const std::uint64_t key = static_cast<std::uint64_t>(id) + 1;
     std::size_t index = (key * 0x9E3779B97F4A7C15ull) >> 32;
     for (std::size_t i = 0; i < kProbe; ++i) {
@@ -38,9 +63,7 @@ bool HostWriteEchoGuard::is_echo_at(const state::StateStore& store, state::Param
         if (current != key)
             continue;
         const auto stamp = slot.stamp_ns.load(std::memory_order_acquire);
-        if (stamp == 0 || now - stamp > kWindowNs)
-            return false;
-        return !store.gesture_open(id);
+        return stamp != 0 && now - stamp <= kWindowNs;
     }
     return false;
 }
@@ -83,6 +106,8 @@ bool HostParameterEditBridge::would_report() const noexcept {
 
 void HostParameterEditBridge::on_begin(state::ParamID id) {
     if (!would_report()) return;
+    if (echo_guard_.one_shot_begin_is_echo(id))
+        return;
     if (callbacks_.begin) callbacks_.begin(id);
 }
 
@@ -119,6 +144,8 @@ void HostParameterEditBridge::report(state::ParamID id, float plain) {
 
 void HostParameterEditBridge::on_end(state::ParamID id) {
     if (!would_report()) return;
+    if (echo_guard_.is_one_shot_echo(id))
+        return;
     // No local "is this gesture open?" set is needed: StateStore::end_gesture
     // (and release_gesture) only invoke this callback when a gesture was
     // genuinely open, so an unbalanced end never reaches here. The adapter used

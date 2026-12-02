@@ -236,6 +236,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME daw-smoke-reaper-smoke-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/testing/daw-smoke/test_reaper_smoke.py")
     set_tests_properties(daw-smoke-reaper-smoke-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME daw-smoke-reaper-perf-capture-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/testing/daw-smoke/test_reaper_perf_capture.py")
+    set_tests_properties(daw-smoke-reaper-perf-capture-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME daw-smoke-sample-region-native-reaper-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/testing/daw-smoke/test_sample_region_native_reaper.py")
     set_tests_properties(daw-smoke-sample-region-native-reaper-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)

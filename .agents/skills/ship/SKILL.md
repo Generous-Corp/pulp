@@ -362,7 +362,11 @@ hard error in every wrapper, not a vacuous pass. The per-class scans
 (`release-artifact-scan-sdk-libraries`, `-cli-pulp-cli`,
 `-plugin-bundle-…`, `-standalone-…`) apply the gates the configure derives
 (`pulp_release_artifact_active_gates`) to every installed SDK library, the
-C++ CLI and the fixture plug-in built through `pulp_add_plugin`.
+C++ CLI and the fixture plug-in built through `pulp_add_plugin`. That fixture
+is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
+plug-in-bundle and standalone scans exist only in a build with the scripted
+Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
+neither and says nothing, because the scan helper skips a missing target.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of
@@ -450,6 +454,19 @@ given SDK is releasable.
 Unit-tested in both directions in `test/test_sdk_distribution_guard.cpp`, plus
 the CMake-level provenance contract in
 `test/cmake/test_sdk_provenance_contract.cmake`.
+
+### Editor-automation builds never ship
+
+A plug-in configured with `PULP_EDITOR_AUTOMATION_EXTENSION=ON` exposes
+`pulp.editor-automation/1` and `/2`, a test seam any host process can drive.
+`cmd_ship()` refuses to sign for distribution, package, notarize or share such
+a binary; an ad hoc or Apple Development signature for local loading is still
+allowed. The check is `pulp::cli::editor_automation_artifact_offender()`,
+which looks for the `pulp.editor-automation/` id bytes in the artifact (the ids
+`get_extension()` compares), not the CMake cache: the option is sticky in
+`CMakeCache.txt`, so a cache that now reads OFF can still sit beside a module
+built with it ON. Tests: the `[editor-automation]` cases in
+`test/test_sdk_distribution_guard.cpp` and `test/test_cli_ship_shellout.cpp`.
 
 ### Dev-shared builds (`PULP_DEV_SHARED_UI`) never ship, and shipping still works
 

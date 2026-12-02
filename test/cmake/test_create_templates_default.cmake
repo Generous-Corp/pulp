@@ -107,6 +107,7 @@ set(_text
     "endif()\n"
     "add_executable(pulp-create-template-clap-probe\n"
     "    \"\${PULP_ROOT_DIR}/test/fixtures/create_templates_in_tree/clap_editor_probe.cpp\")\n"
+    "target_include_directories(pulp-create-template-clap-probe PRIVATE \"\${PULP_ROOT_DIR}/core/format/include\")\n"
     "target_link_libraries(pulp-create-template-clap-probe PRIVATE clap \${CMAKE_DL_LIBS})\n"
     "set(_pulp_tpl_lines \"probe=$<TARGET_FILE:pulp-create-template-clap-probe>\")\n")
 set(_targets pulp-create-template-clap-probe)

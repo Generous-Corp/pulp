@@ -4,6 +4,7 @@
 #include "mcp_json.hpp"
 #include "mcp_shell.hpp"
 #include "mcp_tools.hpp"
+#include "mcp_tools_internal.hpp"
 
 #include <string>
 

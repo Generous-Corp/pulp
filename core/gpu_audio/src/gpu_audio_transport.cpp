@@ -60,6 +60,8 @@ struct GpuAudioTransportConfiguration {
     std::uint32_t block_size = 0;
     std::uint32_t latency_blocks = 0;
     GpuAudioRecoveryPolicy recovery_policy = GpuAudioRecoveryPolicy::Manual;
+    // The node's own account of a missing GPU provider, copied at prepare().
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::None;
 };
 
 struct GpuAudioTransportDiagnostics {
@@ -187,6 +189,12 @@ void GpuAudioTransport::publish_prepared_configuration() noexcept {
         // Only a node that can re-acquire honours AutoReacquire.
         configuration.recovery_policy =
             realtime_gpu_reprepare_ != nullptr ? recovery_policy_ : GpuAudioRecoveryPolicy::Manual;
+        // The node is prepared, so it cannot still be NotPrepared; a node
+        // that says so reports nothing more specific than None.
+        const auto reason = node_->gpu_unavailable_reason();
+        configuration.unavailable_reason = reason == GpuAudioUnavailableReason::NotPrepared
+                                               ? GpuAudioUnavailableReason::None
+                                               : reason;
     }
     diagnostics_->cpu_primary = configuration.provider == GpuAudioProvider::Cpu;
     // Host-only writer, while neither the worker nor a pump caller runs.
@@ -965,6 +973,7 @@ capability_from(const detail::GpuAudioTransportConfiguration& configuration) noe
     report.fallback_available = configuration.miss_policy == MissPolicy::CpuFallback;
     report.diagnostics_available = true;
     report.recovery_policy = configuration.recovery_policy;
+    report.unavailable_reason = configuration.unavailable_reason;
     return report;
 }
 
@@ -1095,6 +1104,13 @@ GpuAudioCapabilityReport GpuAudioTransport::capability_report() const noexcept {
             report.fallback_policy = health.fallback_policy;
             report.fallback_available = health.fallback_available;
         }
+        // The live state wins over the prepare-time account: a lost device
+        // is reported as lost, and a prepared kernel (a re-acquire may have
+        // replaced a lost provider) has nothing missing to explain.
+        if (health.device_lost)
+            report.unavailable_reason = GpuAudioUnavailableReason::DeviceLost;
+        else if (health.gpu_kernel_available)
+            report.unavailable_reason = GpuAudioUnavailableReason::None;
     }
     return report;
 }

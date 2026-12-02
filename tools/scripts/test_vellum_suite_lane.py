@@ -152,6 +152,13 @@ class GenerateTests(unittest.TestCase):
         with self.assertRaisesRegex(lane.LaneError, "no recorded registration"):
             lane.generate(self.reg, {"pulp-test-x": {"disposition": "lane"}}, self.root / "out", self.root / "c")
 
+    def test_empty_lane_generates_a_zero_suite_guard(self) -> None:
+        out = self.root / "empty-out"
+        lane.generate(self.reg, {}, out, self.root / "catch2")
+        cmake = (out / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("if(_count GREATER 0)", cmake)
+        self.assertIn("endif()\n", cmake)
+
 
 if __name__ == "__main__":
     unittest.main()
