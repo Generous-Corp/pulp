@@ -49,6 +49,7 @@ class TraceFrameCostTests(unittest.TestCase):
         self.assertIn("name = 'o''frame'", query)
         self.assertIn("s.dur - COALESCE(cs.dur, 0)", query)
         self.assertIn("view_repaint_request", query)
+        self.assertIn("p.ts + p.dur <= f.ts", query)
 
     def test_parse_rows_and_truncation_stats(self):
         frames, stats = MODULE.parse("\n".join([
@@ -144,7 +145,30 @@ class TraceFrameCostTests(unittest.TestCase):
         for f in frames:
             self.assertAlmostEqual(f.stages["gpu"], 0.5)
         self.assertAlmostEqual(frames[2].stages["js"], 0.3)  # the nested pump
-        self.assertIn('"3.000|0.500"', fn)
+        sql_rows = [line.strip().strip('"') for line in fn.splitlines()
+                    if line.strip() and "printf" not in line]
+        expected = [f"{f.raf_ms:.3f}|{f.stages['gpu']:.3f}" for f in frames]
+        self.assertEqual(sql_rows, expected)
+
+    def test_cli_raf_override_changes_the_selected_pump(self):
+        captured = {}
+
+        def fake_run(_processor, _trace, query):
+            captured["query"] = query
+            return '"' + row(0, 2.0) + '|1.5"\n'
+
+        old_run = MODULE.run_processor
+        MODULE.run_processor = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                trace = Path(tmp) / "trace.pftrace"
+                trace.write_bytes(b"x")
+                result = MODULE.main(["--trace", str(trace), "--processor", "fake",
+                                      "--raf", "custom_pump", "--json"])
+        finally:
+            MODULE.run_processor = old_run
+        self.assertEqual(result, 0)
+        self.assertIn("name = 'custom_pump'", captured["query"])
 
     def test_real_trace_processor_on_a_fixture(self):
         processor = MODULE.resolve_processor("")

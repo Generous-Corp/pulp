@@ -245,9 +245,8 @@ What to know before trusting a number:
   protected. Other per-slice presence changes are allowed, because the two
   stacks emit different slices. The recipe and `recipe.met` are recorded in
   the JSON; fewer than 10 rounds is not a gate result.
-- **Use N=20 when the A/A shows outliers.** With 10% outlier runs, +3 sigma
-  power is about a third at N=10 and about 88% at N=20. If the recipe's A/A
-  on the gate host shows outlier runs (`tail_runs` > 0 or a wide spread on any
+- **Use N=20 when the A/A shows outliers.** If the recipe's A/A on the gate
+  host shows outlier runs (`tail_runs` > 0 or a wide spread on any
   deciding metric), run the A/B at `--runs 20`.
 - **`tail_runs` >= 2 on a deciding metric means rerun before sign-off.** A
   distribution-free test cannot flag 3 bad runs in 10 (p >= 0.105), so the

@@ -497,8 +497,11 @@ class QualitySliceProtectionTests(unittest.TestCase):
         # --repaint-slice: the quality check and the protection follow the
         # named slice, even when the allow-list covers every slice.
         key = "trace.session.slice.ui_repaint.count"
-        base = [{key: 30.0, "x.total_ms": 1.0 + i * 0.01} for i in range(10)]
-        cand = [{key: 0.0, "x.total_ms": 1.0 + i * 0.01} for i in range(10)]
+        old = "trace.session.slice.view_repaint_request.count"
+        base = [{key: 30.0, old: 10.0, "x.total_ms": 1.0 + i * 0.01}
+                for i in range(10)]
+        cand = [{key: 0.0, old: 0.0, "x.total_ms": 1.0 + i * 0.01}
+                for i in range(10)]
         result = pm.compare(base, cand, allow_presence_change=["trace.*.slice.*"],
                             protected_slices=["ui_repaint"])
         self.assertIn(key, result["presence_inconclusive"])
@@ -509,6 +512,16 @@ class QualitySliceProtectionTests(unittest.TestCase):
         rounds_ = [{"trace.frames.count": 60.0, key: 30.0}] * 3
         self.assertTrue(pm.quality_report(GROUPS, {"A": rounds_}, None, editor_requested=True,
                                           repaint_slice="ui_repaint")["ok"])
+        selected = pm.quality_report(
+            GROUPS,
+            {"baseline": [{key: 30.0, old: 10.0}] * 3,
+             "candidate": [{key: 30.0, old: 0.0}] * 3},
+            pm.compare(
+                [{key: 30.0, old: 10.0}] * 3, [{key: 30.0, old: 0.0}] * 3,
+                allow_presence_change=["trace.*.slice.*"],
+                protected_slices=["ui_repaint"], replace_quality_slices=True),
+            editor_requested=False, repaint_slice="ui_repaint")
+        self.assertTrue(selected["ok"])
 
     def test_zero_repaints_with_the_editor_up_is_not_measured(self):
         rounds_ = [{"trace.frames.count": 60.0,
@@ -579,6 +592,17 @@ class IntervalTests(unittest.TestCase):
         rpc.classify_run(run, editor_requested=True)
         self.assertEqual(run["status"], "inconclusive")
 
+    def test_duration_span_cannot_supply_an_instant_endpoint(self):
+        rows = self.run_rows()
+        rows.insert(2, ("editor_first_present", 2_000_000 + 5_000_000, 100, 100))
+        t = pm.aggregate_trace(GROUPS, rows, [], {}, editor_measured=True)
+        self.assertEqual(t["scenarios"]["cold"]["intervals"][self.IV]["count"], 1)
+        rows = self.run_rows(drop_end=True)
+        rows.append(("editor_first_present", 70_000_000, 100, 100))
+        t = pm.aggregate_trace(GROUPS, rows, [], {}, editor_measured=True)
+        self.assertEqual(t["scenarios"]["warm"]["intervals"][self.IV]["status"],
+                         "inconclusive")
+
     def test_interval_is_inconclusive_when_the_editor_was_not_measured(self):
         t = pm.aggregate_trace(GROUPS, self.run_rows(), [], {}, editor_measured=False,
                                editor_reason="display locked")
@@ -609,6 +633,11 @@ class IntervalTests(unittest.TestCase):
         self.assertIn("'plugin_load'", pm.build_query(groups))
         with self.assertRaises(pm.ConfigError):
             pm.load_groups(None, intervals=["no-arrow:a-b"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "groups.json"
+            path.write_text(json.dumps({"custom": {"intervals": None}}), encoding="utf-8")
+            with self.assertRaises(pm.ConfigError):
+                pm.load_groups(str(path))
 
     def test_instant_events_through_trace_processor(self):
         processor = rpc.resolve_processor("")
@@ -920,6 +949,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(rpc.decide_verdict("compare", [self.run_()], self.comparison(),
                                             {"ok": True}, [1234]), "inconclusive")
 
+    def test_never_measured_deciding_metric_is_inconclusive(self):
+        comparison = self.comparison(missing_decide=["trace.warm.interval.open.total_ms"])
+        self.assertEqual(rpc.decide_verdict("compare", [self.run_()], comparison,
+                                            {"ok": True}, []), "inconclusive")
+
     def test_fail_and_quality_outrank_everything(self):
         self.assertEqual(rpc.decide_verdict("compare", [self.run_("fail")], self.comparison(),
                                             {"ok": True}, []), "fail")
@@ -955,6 +989,20 @@ class LaunchClassificationTests(unittest.TestCase):
                                           "unverifiable": ["cold:clap_init"]}},
                "scenarios": {}}
         rpc.classify_run(run, editor_requested=False)
+        self.assertEqual(run["status"], "inconclusive")
+
+    def test_unobserved_interval_makes_the_run_inconclusive(self):
+        run = {"kind": "trace", "status": "ok", "reasons": [],
+               "editor": {"status": "ok", "reason": ""},
+               "trace": {"status": "ok", "integrity": {"truncated": False},
+                         "expectations": {"status": "ok", "missing": [],
+                                          "unverifiable": []},
+                         "scenarios": {"cold": {"status": "ok", "intervals": {
+                             "open": {"status": "ok"}}},
+                                       "warm": {"status": "ok", "intervals": {
+                             "open": {"status": "not_observed"}}}}},
+               "scenarios": {}}
+        rpc.classify_run(run, editor_requested=True)
         self.assertEqual(run["status"], "inconclusive")
 
     def test_missing_expectation_fails_the_run(self):
@@ -1015,6 +1063,14 @@ class AssembleTests(unittest.TestCase):
         self.assertEqual(doc["verdict"], "within_noise")
         self.assertIn("quality", doc)
         self.assertEqual(doc["quality"]["visual_parity"], "not_checked")
+
+    def test_effective_repaint_slice_is_recorded(self):
+        args = self.args(runs=10, recipe="row10-editor-ab", repaint_slice="ui_repaint")
+        runs = self.runs({"A": [100.0] * 10, "A'": [100.0] * 10})
+        doc = rpc.assemble("aa", args, GROUPS, {"A": {}}, runs, ["A", "A'"],
+                           running_pids=lambda: [])
+        self.assertEqual(doc["config"]["repaint_slice"], "ui_repaint")
+        self.assertEqual(doc["recipe"]["repaint_slice"], "ui_repaint")
 
     def test_truncated_trace_round_is_inconclusive_not_quality_changed(self):
         runs = self.runs({"A": [100.0, 102.0, 101.0, 99.0, 100.5],
@@ -1260,6 +1316,29 @@ class CliTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("--baseline", r.stdout)
         self.assertIn("--idle-seconds", r.stdout)
+
+    def test_analyze_trace_missing_interval_end_is_inconclusive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trace = root / "trace.pftrace"
+            trace.write_bytes(b"trace")
+            processor = root / "processor"
+            processor.write_text("""#!/bin/sh
+if grep -q PULP_FRAME_COST \"$2\"; then
+  echo 'PULP_FRAME_COST|frame|-1|1|0|0|0|0|0|0|0|0|0|0|0'
+else
+  cat <<'EOF'
+PULP_PERF_CAPTURE|slice|clap_init|1000|0|0
+PULP_PERF_CAPTURE|slice|clap_init|2000|0|0
+PULP_PERF_CAPTURE|slice|editor_attach_begin|1500|0|0
+PULP_PERF_CAPTURE|slice|editor_first_present|1600|0|0
+PULP_PERF_CAPTURE|slice|editor_attach_begin|2500|0|0
+EOF
+fi
+""", encoding="utf-8")
+            processor.chmod(0o755)
+            r = self.run_cli("--analyze-trace", str(trace), "--processor", str(processor))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
 
     def test_dry_run_plans_and_redacts_home(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -345,7 +345,10 @@ def validate_groups(groups: Any) -> dict[str, dict[str, Any]]:
             if not isinstance(name, str) or not NAME_RE.match(name):
                 raise ConfigError(f"bad counter name in group {gname!r}: {name!r}")
         intervals: list[dict[str, str]] = []
-        for item in spec.get("intervals", []):
+        raw_intervals = spec.get("intervals", [])
+        if not isinstance(raw_intervals, list):
+            raise ConfigError(f"group {gname!r} intervals must be a list")
+        for item in raw_intervals:
             if not isinstance(item, dict) or not all(
                     isinstance(item.get(k), str) and NAME_RE.match(item[k])
                     for k in ("name", "start", "end")):
@@ -572,7 +575,8 @@ def pair_intervals(starts: list[int], ends: list[int]) -> tuple[list[tuple[int, 
     """Pair each start instant with the first end instant at or after it and
     before the next start. Returns ([(start_ts, end_ts)], [unmatched start
     ts]). A start whose window holds no end is unmatched: the interval was not
-    measured, never zero."""
+    measured, never zero. The trace markers are a single logical stream; a
+    correlation key is not available in the saved trace rows."""
     starts, ends = sorted(starts), sorted(ends)
     pairs: list[tuple[int, int]] = []
     unmatched: list[int] = []
@@ -665,8 +669,10 @@ def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
     # Instant-pair intervals, attributed to a scenario by their start.
     for gname, spec in groups.items():
         for iv in spec.get("intervals", []):
-            starts = [ts for n, ts, dur, _ in slices if n == iv["start"] and dur >= 0]
-            ends = [ts for n, ts, dur, _ in slices if n == iv["end"] and dur >= 0]
+            # Only zero-duration rows are instant events. A duration span with
+            # the same name must never manufacture an interval endpoint.
+            starts = [ts for n, ts, dur, _ in slices if n == iv["start"] and dur == 0]
+            ends = [ts for n, ts, dur, _ in slices if n == iv["end"] and dur == 0]
             pairs, unmatched = pair_intervals(starts, ends)
             gated = spec["editor"] and not editor_measured
             for scen in ("session", "cold", "warm"):
@@ -839,6 +845,7 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
             min_runs: int = MIN_RUNS, min_count_runs: int = MIN_COUNT_RUNS,
             decide: Iterable[str] = (), allow_presence_change: Iterable[str] = (),
             expected_slices: Iterable[str] = (), protected_slices: Iterable[str] = (),
+            replace_quality_slices: bool = False,
             timer_driven=None, permutation_max: int = PERMUTATION_MAX,
             seed: int = PERMUTATION_SEED) -> dict[str, Any]:
     """Decide which metrics moved, with no assumption about the noise.
@@ -881,7 +888,12 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
     min_runs = max(min_runs, MIN_RUNS)
     decide, allow = list(decide), list(allow_presence_change)
     expected = set(expected_slices)
-    protected = set(protected_slices) | set(QUALITY_SLICES)
+    # A custom repaint marker replaces the default repaint quality family. Keep
+    # the historical defaults when callers omit a repaint override or explicitly
+    # select the default marker.
+    protected = set(protected_slices)
+    if not replace_quality_slices:
+        protected |= set(QUALITY_SLICES)
     names = sorted(set().union(*baseline, *candidate)) if (baseline or candidate) else []
     metrics: dict[str, Any] = {}
     lists: dict[str, list[str]] = {k: [] for k in (
@@ -1094,7 +1106,9 @@ def quality_report(groups: dict[str, dict[str, Any]],
       every round of every build; otherwise `ok` is null (not checked), which
       the harness turns into an INCONCLUSIVE verdict.
     """
-    quality_names = set(QUALITY_SLICES) | {frame_span, repaint_slice}
+    quality_names = {frame_span, repaint_slice}
+    if repaint_slice == QUALITY_SLICES[0]:
+        quality_names |= set(QUALITY_SLICES)
     builds: dict[str, Any] = {}
     ok: bool | None = True
     reasons: list[str] = []

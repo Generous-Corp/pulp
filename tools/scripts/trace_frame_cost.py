@@ -91,6 +91,7 @@ WITH frames AS (
 ), raf AS (
   SELECT f.id AS frame_id, SUM(p.dur) AS raf_ns FROM frames f
   JOIN pumps p ON p.track_id = f.track_id AND p.ts < f.ts
+              AND p.ts + p.dur <= f.ts
               AND p.ts >= COALESCE(f.prev_end, f.ts)
   GROUP BY f.id
 ), child_sum AS (

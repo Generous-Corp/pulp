@@ -247,6 +247,19 @@ def editor_state(requested: bool, locked: bool, opened: bool) -> tuple[bool, str
     return True, ""
 
 
+def trace_measurement_status(trace: dict[str, Any]) -> str:
+    """Return the shared status used by live classification and saved-trace CLI."""
+    if trace.get("expectations", {}).get("status") == "fail":
+        return "fail"
+    if trace.get("expectations", {}).get("status") == "inconclusive":
+        return "inconclusive"
+    if any(iv.get("status") != "ok"
+           for block in trace.get("scenarios", {}).values()
+           for iv in block.get("intervals", {}).values()):
+        return "inconclusive"
+    return "ok"
+
+
 def classify_run(run: dict[str, Any], *, editor_requested: bool) -> dict[str, Any]:
     """Set a launch's status from what it measured: `fail` beats
     `inconclusive` beats `ok`. Anything requested but not measured is
@@ -268,18 +281,25 @@ def classify_run(run: dict[str, Any], *, editor_requested: bool) -> dict[str, An
             inconclusive.append("trace ring wrapped; slice totals undercount")
         else:
             exp = trace["expectations"]
-            if exp["status"] == "fail":
+            if trace_measurement_status(trace) == "fail":
                 fail.append("expected slices absent (an instrumentation gap, not a speedup): "
                             + ", ".join(exp["missing"]))
-            elif exp["status"] == "inconclusive":
+            elif trace_measurement_status(trace) == "inconclusive" and exp["status"] == "inconclusive":
                 inconclusive.append("expected slices could not be checked: "
                                     + ", ".join(exp["unverifiable"]))
-            unmatched = [f"{scen}:{name}" for scen, block in trace.get("scenarios", {}).items()
-                         for name, iv in block.get("intervals", {}).items()
+            intervals = [
+                (scen, name, iv) for scen, block in trace.get("scenarios", {}).items()
+                for name, iv in block.get("intervals", {}).items()
+            ]
+            unmatched = [f"{scen}:{name}" for scen, name, iv in intervals
                          if iv.get("unmatched")]
             if unmatched:
                 inconclusive.append("interval start(s) with no matching end, not measured: "
                                     + ", ".join(unmatched))
+            unmeasured = [f"{scen}:{name}" for scen, name, iv in intervals
+                          if iv.get("status") != "ok" and not iv.get("unmatched")]
+            if unmeasured:
+                inconclusive.append("interval not measured: " + ", ".join(unmeasured))
     missing = [s for s, b in (run.get("scenarios") or {}).items() if b.get("status") != "ok"]
     if missing:
         inconclusive.append("scenario steps missing: " + ", ".join(missing))
@@ -844,7 +864,8 @@ def decide_verdict(mode: str, runs: list[dict[str, Any]], comparison: dict[str, 
     inconclusive = (any(r["status"] == "inconclusive" for r in runs) or reaper_left
                     or quality.get("ok") is None or comparison["one_sided"]
                     or comparison["insufficient_runs"]
-                    or comparison["verdict"] == "inconclusive")
+                    or comparison["verdict"] == "inconclusive"
+                    or comparison.get("missing_decide"))
     if mode == "aa":
         # Uncorrected p-value flags are the A/A false-positive count; a count
         # that moved between identical builds means the scenario is not
@@ -933,6 +954,7 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                    "alpha": args.alpha, "decide": args.decide,
                    "allow_presence_change": args.allow_presence_change,
                    "slice_groups": groups,
+                   "repaint_slice": args.repaint_slice,
                    "scenarios": {"cold": "first instance in a fresh REAPER process with a fresh "
                                          "profile (in-process JS bytecode and document caches "
                                          "empty)",
@@ -966,9 +988,11 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                             allow_presence_change=args.allow_presence_change,
                             expected_slices=expected_slices,
                             protected_slices=[args.frame_span, args.repaint_slice],
+                            replace_quality_slices=args.repaint_slice != pm.QUALITY_SLICES[0],
                             timer_driven=lambda name: pm.is_timer_driven(groups, name))
     recipe = pm.GATE_RECIPES.get(getattr(args, "recipe", None) or "")
     doc["recipe"] = ({"name": args.recipe, **recipe,
+                      "repaint_slice": args.repaint_slice,
                       "met": args.runs >= recipe["runs"] and args.alpha <= recipe["alpha"]}
                      if recipe else {"name": None,
                                      "note": "no pinned recipe; a gate should use --recipe"})
@@ -1065,8 +1089,9 @@ def main(argv: list[str] | None = None) -> int:
                                     "trace": result}), indent=2))
         if result["status"] != "ok":
             return EXIT_INCONCLUSIVE
-        return {"fail": EXIT_FAIL, "inconclusive": EXIT_INCONCLUSIVE}.get(
-            result["expectations"]["status"], EXIT_OK)
+        if result["expectations"]["status"] == "fail":
+            return EXIT_FAIL
+        return EXIT_INCONCLUSIVE if trace_measurement_status(result) == "inconclusive" else EXIT_OK
 
     if not 0 <= args.idle_seconds <= MAX_IDLE_SECONDS:
         ap.error(f"--idle-seconds must be 0..{MAX_IDLE_SECONDS} (the launch cap is "
