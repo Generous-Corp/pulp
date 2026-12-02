@@ -71,23 +71,30 @@ a change event or expansion-watch event that covers it, or an export event under
 
 While the framework transfer is in effect, an added export event's `false` must
 say where Vellum stands, because Pulp's copy of these paths goes away at the
-cutover flip and a fix that lives only there is lost. State exactly one of:
+cutover flip and a fix that lives only there is lost. The claim is the
+`vellum_needs_basis` field:
 
-- `vellum_ref`: `Generous-Corp/vellum#<issue>` for the issue tracking the port,
-  or `Generous-Corp/vellum@<40-hex>` for the Vellum commit that already has the
-  change. The trusted lanes check that the issue exists and the commit is on
-  Vellum's main.
-- `vellum_needs: "none"` with a `vellum_needs_reason` of at least 24
-  characters saying why Vellum needs nothing. A reason that says Vellum
-  already has the change, or will make it, is refused: cite the commit or
-  the issue as a `vellum_ref`.
+- `"vellum_ref"` with a `vellum_ref`: `Generous-Corp/vellum#<issue>` for the
+  issue tracking the port, or `Generous-Corp/vellum@<40-hex>` for the Vellum
+  commit that already has the change. The trusted lanes check that the issue is
+  a Vellum issue (not a pull request) and the commit is on Vellum's main.
+- `"not_applicable"` with a `vellum_needs_reason` of at least 24 characters,
+  and no `vellum_ref` key at all (an explicit `null` counts as present).
+
+The reason is for the reviewer; the check never parses it. A reason that reads
+"Vellum already has this" under `not_applicable` is a review finding, not a
+check failure: if Vellum has or will make the change, use the `vellum_ref`
+basis. Before the transfer, a plain `false` needs no claim.
 
 The event decides the commit that adds it and any commits listed in
 `covers_commits` (full SHAs, sorted), not every later edit of its paths. Each
 non-merge commit in the change that touches a path the event decides must be
-one of those. A fix committed before its event, or a second fix to the same
-file, is listed after its claim is re-checked. Merge commits are not counted,
-so merging main needs nothing. A listed SHA outside the change's range covers
+one of those. The deciding events are the ones left after supersession, so a
+superseded event's commit does not cover its correction. Commits are read in
+full, without history simplification, so a merge that keeps one side's version
+of a path does not hide the other side's edit. A fix committed before its
+event, or a second fix to the same file, is listed after its claim is
+re-checked. Merge commits are not counted, so merging main needs nothing. A listed SHA outside the change's range covers
 nothing there and is ignored. A change or expansion-watch event's `false` no
 longer decides a path after the transfer; use an export event.
 
