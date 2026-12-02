@@ -664,6 +664,17 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
         runtime::log_error("Standalone: a headless contract editor needs a screenshot path");
         return false;
     }
+    // The editor asks its host kind of the processor, and a plug-in host shares
+    // the keyboard with its DAW. This window is the standalone app's editor
+    // host, so a processor with no published context is marked standalone, and
+    // one whose context names a plug-in host is refused rather than run with
+    // plug-in key delivery.
+    if (!processor.has_runtime_context())
+        processor.set_editor_host_kind(EditorHostKind::standalone);
+    if (processor.editor_host_kind() != EditorHostKind::standalone) {
+        runtime::log_error("Standalone: the processor's runtime context is not the standalone app's");
+        return false;
+    }
 
     [NSApplication sharedApplication];
     AppMenuInstallation app_menu;

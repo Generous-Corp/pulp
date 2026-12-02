@@ -13,6 +13,7 @@
 #include "support/recording_contract_editor.hpp"
 
 #include <pulp/format/app_updates.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/detail/standalone_contract_editor.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
@@ -206,6 +207,82 @@ TEST_CASE("a headless standalone contract editor without frame capture fails clo
     REQUIRE(contract_log().saw("detach"));
     REQUIRE(contract_log().live == 0);
     reset_contract_recording();
+}
+
+// The editor reads its host kind from the processor, and a plug-in host's
+// editor shares the keyboard with the DAW. The standalone window must never
+// hand its editor a plug-in host kind, even when the caller published no
+// runtime context.
+TEST_CASE("a standalone contract window marks a processor without a runtime context standalone",
+          "[standalone][editor-host][standalone-contract][host-kind]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    const auto png = temp_png("pulp-standalone-contract-host-kind");
+    std::filesystem::remove(png);
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    REQUIRE_FALSE(processor.has_runtime_context());
+
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.headless = true;
+    options.screenshot_path = png;
+    options.screenshot_frame_delay = 3;
+    REQUIRE(pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options));
+    std::filesystem::remove(png);
+
+    CHECK(processor.editor_host_kind() == pulp::format::EditorHostKind::standalone);
+    REQUIRE(contract_log().host_kinds.size() == 1);
+    CHECK(contract_log().host_kinds.front() == pulp::format::EditorHostKind::standalone);
+}
+
+TEST_CASE("a standalone contract window refuses a processor whose context names a plug-in host",
+          "[standalone][editor-host][standalone-contract][host-kind]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    const auto png = temp_png("pulp-standalone-contract-plugin-kind");
+    std::filesystem::remove(png);
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::RuntimeContext context;
+    context.format = pulp::format::WrapperFormat::clap;
+    context.embedding = pulp::format::Embedding::plugin;
+    processor.set_runtime_context(context);
+
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.headless = true;
+    options.screenshot_path = png;
+    options.screenshot_frame_delay = 3;
+    CHECK_FALSE(pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options));
+    CHECK_FALSE(std::filesystem::exists(png));
+    // Refused before any editor was built, and the context was not rewritten.
+    CHECK(contract_log().host_kinds.empty());
+    CHECK(processor.editor_host_kind() == pulp::format::EditorHostKind::plugin);
+}
+
+// The session itself passes the processor's kind through, so a plug-in
+// context still reaches a plug-in editor as one (the control for the two
+// cases above).
+TEST_CASE("a contract editor session reports a plug-in processor's host kind as plugin",
+          "[standalone][editor-host][standalone-contract][host-kind]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    pulp::format::RuntimeContext context;
+    context.format = pulp::format::WrapperFormat::clap;
+    context.embedding = pulp::format::Embedding::plugin;
+    processor.set_runtime_context(context);
+
+    auto session = pulp::format::ContractEditorSession::create(
+        processor, store, *processor.editor_factory(), {});
+    REQUIRE(session);
+    REQUIRE(contract_log().host_kinds.size() == 1);
+    CHECK(contract_log().host_kinds.front() == pulp::format::EditorHostKind::plugin);
 }
 
 #if PULP_ENABLE_AUDIO_PROBES
