@@ -544,23 +544,28 @@ the installed-SDK plug-in. Two things follow:
   `gpu-runtime-installer-topology` checks it (`--mode vellum-provider`).
 - The provider leaves Dawn's proc table to the host: nothing GPU initializes
   until someone registers gpu-runtime's native bootstrap or an installer. In
-  the mode `pulp-gpu-device` fills gpu-runtime's single installer slot at load
-  with Pulp's own installer registry
+  the mode `pulp-gpu-device` registers the provider's native bootstrap
+  (`gpu_runtime::register_native_dawn_bootstrap({})`) as each image loads
   (`core/render/src/gpu_provider_dawn_bootstrap.cpp`, kept on the link line by
-  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option), and
-  `pulp::render::set_dawn_proc_installer` is that registry's setter, not the
-  gpu-runtime alias (`PULP_GPU_DAWN_FROM_PROVIDER`). With no host installer the
-  first `ensure_dawn_procs()` registers the native bootstrap, so a plain app
-  such as GPU NAM gets a device with no editor open; a host's verify-only
-  installer still blocks every Dawn object
-  (`pulp-test-gpu-proc-installer-host-policy`). Never register a gpu-runtime
-  installer or call `register_native_dawn_bootstrap` directly from Pulp code:
-  gpu-runtime refuses a second installer, and a direct bootstrap installs the
-  table behind a host that owns it. GPU audio's shared-I/O provider, which
-  creates its Dawn instance directly, goes through `ensure_dawn_procs()` too.
-  The registry accepts a later bundle registration of the same revision. Never
-  give a test its own static-init bootstrap: that is what hid this gap, since
-  GPU NAM calls the
+  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option). GpuSurface and
+  GpuCompute are the provider's classes there, so no Pulp code runs on their
+  create path and nothing lazier is possible without a hook. The Vellum-backed
+  `Pulp::render` carries the device layer, so a consumer linking only
+  `Pulp::render` gets it too (`pulp-test-gpu-render-only-consumer`).
+- **Never store a Pulp code address in gpu-runtime's proc-installer slot from
+  library code.** Pulp plug-ins built against one SDK share one provider image
+  (same `@rpath` install name), so the slot is process-wide and a plug-in image
+  can unload before any device exists (a DAW scan, a reload); an installer
+  pointing into it then crashes the next plug-in. The load-time registration is
+  provider code acting on provider data. `pulp-test-gpu-provider-image-unload`
+  loads, unloads and loads two images to prove it. A host's own installer
+  (`pulp::render::set_dawn_proc_installer`, the gpu-runtime setter) still decides
+  for every Dawn object even though the bootstrap registered first
+  (`pulp-test-gpu-proc-installer-host-policy`).
+- GPU audio's shared-I/O provider, which creates its Dawn instance directly,
+  goes through `ensure_dawn_procs()` like everything else. The registry accepts
+  a later bundle registration of the same revision. Never give a test its own
+  static-init bootstrap: that is what hid the missing bootstrap, since GPU NAM calls the
   public API, not GPU audio's seam. GPU tests ask the OS
   (`test/support/gpu_device_expectation.hpp`) and fail on real hardware when a
   device is expected but missing.

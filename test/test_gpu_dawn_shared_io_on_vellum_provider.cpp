@@ -1,8 +1,8 @@
 // GPU audio on Vellum's provider library, the GPU device layer of a Vellum-UI
 // tree. The library leaves Dawn's proc table to the host, so nothing GPU runs
-// until someone registers gpu-runtime's native bootstrap. GPU audio registers
-// it itself when no editor or format adapter has: the cases below start from
-// a process where nothing has (each case runs in its own process).
+// until someone registers gpu-runtime's native bootstrap. Pulp's device layer
+// registers it as it loads, so GPU audio runs with no editor or format adapter
+// having registered anything (each case runs in its own process).
 
 #include "detail/dawn_shared_io_provider.hpp"
 #include "detail/gpu_compute_acquisition.hpp"
@@ -30,19 +30,18 @@ bool no_gpu(GpuAudioUnavailableReason reason) {
            reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
 }
 
-// Nothing in this process has registered Dawn's bootstrap yet. Asked of the
-// bootstrap registry itself: any GpuSurface or GpuCompute would bootstrap it
-// through the device layer.
-void require_no_bootstrap_yet() {
+// The device layer registered Dawn's bootstrap as this process loaded, before
+// any test code ran. Asked of the bootstrap registry itself.
+void require_bootstrap_registered_at_load() {
     std::string error;
-    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
 }
 
 } // namespace
 
-TEST_CASE("GPU audio bootstraps Dawn on Vellum's provider library with no editor",
+TEST_CASE("GPU audio gets a device on Vellum's provider library with no editor",
           "[gpu-audio][vellum-provider]") {
-    require_no_bootstrap_yet();
+    require_bootstrap_registered_at_load();
 
     auto acquired = pulp::gpu_audio::detail::acquire_compute();
     if (no_gpu(acquired.reason))
@@ -64,7 +63,7 @@ TEST_CASE("GPU audio bootstraps Dawn on Vellum's provider library with no editor
     CHECK(error.empty());
 }
 
-TEST_CASE("GPU audio accepts a bundle registration made before it on Vellum's provider library",
+TEST_CASE("GPU audio runs after a plug-in registers its bundle on Vellum's provider library",
           "[gpu-audio][vellum-provider]") {
     std::string error;
     REQUIRE(gpu_runtime::register_native_dawn_bootstrap(kBundle, &error));

@@ -12,12 +12,12 @@ namespace pulp::gpu_audio::detail {
 /// outside GpuSurface and GpuCompute (the shared-I/O provider's own instance).
 ///
 /// In a Vellum-UI tree Dawn is Vellum's provider library, which leaves its proc
-/// table to its host. Pulp's device layer is that host and resolves it through
-/// the process's installer policy: a host installer registered with
-/// pulp::render::set_dawn_proc_installer() if there is one, otherwise
-/// gpu-runtime's native bootstrap. GPU audio goes through the same policy as
-/// GpuSurface and GpuCompute, so it never installs the table behind a host that
-/// owns it.
+/// table to its host. Pulp's device layer registers the provider's native
+/// bootstrap as it loads, and ensure_dawn_procs() resolves the process's policy:
+/// a host installer registered with pulp::render::set_dawn_proc_installer() if
+/// there is one, otherwise that bootstrap. GPU audio goes through the same
+/// policy as GpuSurface and GpuCompute, so a host's installer decides for it
+/// too.
 ///
 /// Elsewhere Pulp's own device layer installs Dawn, and this does nothing.
 /// Returns false with `error` set when the policy refused. Host thread.

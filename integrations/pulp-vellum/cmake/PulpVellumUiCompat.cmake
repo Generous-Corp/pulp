@@ -310,8 +310,20 @@ function(pulp_define_vellum_ui_compat_targets)
     if(NOT TARGET Pulp::view-core)
         _pulp_vellum_ui_compat_define(canvas
             REQUIRES Vellum::MirrorCanvas)
+        # Pulp::render also carries Pulp's GPU device layer, which in this SDK
+        # is Vellum's provider library plus the Dawn bootstrap Pulp registers as
+        # it loads, so a consumer that reaches GpuCompute or GpuSurface through
+        # Pulp::render alone still gets a device. An installed SDK exports it as
+        # Pulp::gpu-device; a source tree defines pulp-gpu-device.
+        set(_pulp_compat_render_device "")
+        if(TARGET Pulp::gpu-device)
+            set(_pulp_compat_render_device Pulp::gpu-device)
+        elseif(TARGET pulp-gpu-device)
+            set(_pulp_compat_render_device pulp-gpu-device)
+        endif()
         _pulp_vellum_ui_compat_define(render
-            REQUIRES Vellum::MirrorRender_2d)
+            REQUIRES Vellum::MirrorRender_2d
+            OPTIONAL ${_pulp_compat_render_device})
         _pulp_vellum_ui_compat_define(design-import
             REQUIRES Vellum::MirrorDesign_import)
         _pulp_vellum_ui_compat_define(view-audio

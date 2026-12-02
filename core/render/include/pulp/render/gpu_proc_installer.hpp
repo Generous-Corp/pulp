@@ -25,29 +25,10 @@
 // and a gpu-runtime object are one and the same.
 #include <gpu_runtime/gpu_proc_installer.hpp>
 
-#include <string>
-
 namespace pulp::render {
-using gpu_runtime::ensure_dawn_procs;
-#if defined(PULP_GPU_DAWN_FROM_PROVIDER)
-// The device layer is Vellum's provider library, which leaves Dawn's proc
-// table to its host. Pulp is that host: it fills gpu-runtime's one installer
-// slot with its own policy, so a Pulp host registers here, with the same rules
-// as a Pulp-built device, and ensure_dawn_procs() runs the host's installer or,
-// with none registered, gpu-runtime's native bootstrap. The installer is
-// Pulp's own type so a call never resolves to gpu-runtime's setter by
-// argument-dependent lookup.
-struct DawnProcInstaller {
-    bool (*install)(void* context, std::string* error) = nullptr;
-    void* context = nullptr;
-};
-
-[[nodiscard]] bool set_dawn_proc_installer(const DawnProcInstaller& installer,
-                                           std::string* error = nullptr);
-#else
 using gpu_runtime::DawnProcInstaller;
+using gpu_runtime::ensure_dawn_procs;
 using gpu_runtime::set_dawn_proc_installer;
-#endif
 } // namespace pulp::render
 #else // !PULP_GPU_RUNTIME
 

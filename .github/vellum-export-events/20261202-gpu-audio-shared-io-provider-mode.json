@@ -8,7 +8,7 @@
     "core/render/src/gpu_provider_dawn_bootstrap.cpp"
   ],
   "vellum_inherits": false,
-  "rationale": "New source in the exported render directory: the device layer's Dawn proc-table policy for a Pulp tree whose device layer is Vellum's provider library. It fills gpu-runtime's single installer slot with Pulp's installer registry, so a host's pulp::render::set_dawn_proc_installer works as on a Pulp-built device and, with no host installer, the first GpuSurface or GpuCompute bootstraps gpu-runtime's native procs. No re-export carries it, since Vellum's framework transfer (export 20261107-f0ac0a4ff392) is in effect; Vellum needs an equivalent default before core/render is deleted at cutover, tracked in Generous-Corp/vellum#962.",
+  "rationale": "New source in the exported render directory: the device layer's Dawn bootstrap for a Pulp tree whose device layer is Vellum's provider library. As each image loads it registers the provider's native bootstrap (provider code acting on provider data, so no Pulp code address is stored in the provider's process-wide proc-installer slot and an unloaded plug-in image leaves nothing behind); a host installer registered through pulp::render::set_dawn_proc_installer still decides for every Dawn object. No re-export carries it, since Vellum's framework transfer (export 20261107-f0ac0a4ff392) is in effect; Vellum needs an equivalent provider-owned default before core/render is deleted at cutover, tracked in Generous-Corp/vellum#962.",
   "covers_commits": [
     "a894cd86bee59cce4ceffd894437fc8e8d6b58b1",
     "e207bb6db754c1c0fe67547deeb37de23c838ec1"

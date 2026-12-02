@@ -2226,25 +2226,24 @@ TEST_CASE("GpuCompute benchmark complex multiply", "[render][gpu][compute][bench
 
 // On Vellum's provider library (a Vellum-UI tree) Dawn's proc table is left to
 // the host. A plain app on the public API, with no editor, no GPU audio and
-// nothing registering a bootstrap, still gets a device: the device layer
-// bootstraps Dawn the first time one is needed. Each case runs in its own
-// process, where nothing has registered the bootstrap before it.
+// nothing of its own registering a bootstrap, still gets a device: the device
+// layer registered the provider's bootstrap as it loaded, before any GPU object
+// existed.
 TEST_CASE("A plain GpuCompute consumer gets a standalone device on Vellum's provider library",
           "[render][gpu][compute][vellum-provider]") {
     std::string error;
-    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
     auto compute = GpuCompute::create();
     REQUIRE(compute != nullptr);
     if (!compute->initialize_standalone())
         pulp::test::gpu_unavailable("GpuCompute::initialize_standalone() found no device");
     CHECK_FALSE(compute->device_lost());
-    CHECK(vellum::graphics::dawn_bootstrap_is_registered(&error));
 }
 
 TEST_CASE("A plain GpuCompute consumer shares a GpuSurface device on Vellum's provider library",
           "[render][gpu][compute][vellum-provider]") {
     std::string error;
-    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
     auto surface = GpuSurface::create_dawn();
     REQUIRE(surface != nullptr);
     GpuSurface::Config config;
@@ -2252,7 +2251,6 @@ TEST_CASE("A plain GpuCompute consumer shares a GpuSurface device on Vellum's pr
     config.height = 64;
     if (!surface->initialize(config))
         pulp::test::gpu_unavailable("a headless GpuSurface did not initialize");
-    CHECK(vellum::graphics::dawn_bootstrap_is_registered(&error));
     auto compute = GpuCompute::create();
     REQUIRE(compute != nullptr);
     if (!compute->initialize_from_surface(*surface))

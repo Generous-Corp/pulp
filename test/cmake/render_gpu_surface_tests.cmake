@@ -325,7 +325,7 @@
         pulp-test-gpu-expectation)
     # On Vellum's provider library the suite is a plain consumer of the public
     # GpuCompute API, with nothing registering Dawn's bootstrap but the device
-    # layer itself; one case checks that the device layer bootstraps lazily.
+    # layer itself, which does it as the image loads.
     if(PULP_UI_FROM_VELLUM_IN_TREE)
         target_compile_definitions(pulp-test-gpu-compute PRIVATE PULP_TEST_DAWN_FROM_PROVIDER=1)
     endif()

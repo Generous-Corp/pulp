@@ -1119,11 +1119,10 @@ TEST_CASE("GPU-audio plug-in returns to the GPU after a provider fault with Auto
 #include <pulp/gpu_audio/gpu_convolver.hpp>
 #include <vellum/graphics/dawn_bootstrap.hpp>
 
-// On Vellum's provider library (a Vellum-UI tree) nothing has bootstrapped
-// Dawn when no editor is open. An offline render through HeadlessHost of an
-// effect that convolves through a GpuConvolver still takes the GPU path: the
-// device layer bootstraps Dawn the first time a device is needed. The case runs
-// in its own process, which nothing has bootstrapped before it.
+// On Vellum's provider library (a Vellum-UI tree) no editor bootstraps Dawn
+// when none is open. An offline render through HeadlessHost of an effect that
+// convolves through a GpuConvolver still takes the GPU path: the device layer
+// registered the provider's bootstrap as the image loaded.
 namespace provider_offline_render {
 
 constexpr const char* kProviderBundle = "com.pulp.test.gpu-audio-provider-offline-render";
@@ -1133,12 +1132,11 @@ bool no_gpu(GpuAudioUnavailableReason reason) {
            reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
 }
 
-// Nothing in this process has registered Dawn's bootstrap yet. Asked of the
-// bootstrap registry itself: any GpuSurface or GpuCompute would bootstrap it
-// through the device layer.
-void require_no_bootstrap_yet() {
+// The device layer registered Dawn's bootstrap as this process loaded, before
+// any test code ran. Asked of the bootstrap registry itself.
+void require_bootstrap_registered_at_load() {
     std::string error;
-    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
 }
 
 // An effect that convolves through a GpuConvolver, as a plug-in would.
@@ -1190,7 +1188,7 @@ class GpuConvolverEffect final : public pulp::format::Processor {
 
 TEST_CASE("An offline render through HeadlessHost takes the GPU path on Vellum's provider library",
           "[gpu-audio][vellum-provider][headless]") {
-    provider_offline_render::require_no_bootstrap_yet();
+    provider_offline_render::require_bootstrap_registered_at_load();
 
     pulp::format::HeadlessHost host([] {
         return std::unique_ptr<pulp::format::Processor>(
