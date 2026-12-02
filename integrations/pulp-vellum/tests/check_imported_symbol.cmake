@@ -1,7 +1,12 @@
 # Fails unless BINARY imports an undefined symbol whose name contains SYMBOL.
 # `nm -u` lists the undefined symbols; a control symbol every C++ binary
 # imports proves the listing is not blind before an absence is reported.
-#   cmake -DBINARY=<path> -DSYMBOL=<substring> -P check_imported_symbol.cmake
+#   cmake -DSYMBOL=<substring> -P check_imported_symbol.cmake <binary>
+# (-DBINARY=<path> works too).
+if(NOT DEFINED BINARY)
+    math(EXPR _last "${CMAKE_ARGC} - 1")
+    set(BINARY "${CMAKE_ARGV${_last}}")
+endif()
 find_program(_nm NAMES nm REQUIRED)
 execute_process(COMMAND "${_nm}" -u "${BINARY}"
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)

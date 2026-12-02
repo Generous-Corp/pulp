@@ -113,9 +113,9 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         if(APPLE)
             add_test(NAME pulp-vellum-editor-registers-dawn-per-bundle
                 COMMAND ${CMAKE_COMMAND}
-                    -DBINARY=$<TARGET_FILE:pulp-test-pulp-vellum-editor>
                     -DSYMBOL=register_native_dawn_bootstrap_for_bundle
-                    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_imported_symbol.cmake)
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_imported_symbol.cmake
+                    $<TARGET_FILE:pulp-test-pulp-vellum-editor>)
             set_tests_properties(pulp-vellum-editor-registers-dawn-per-bundle PROPERTIES
                 LABELS pulp-vellum-editor TIMEOUT 30)
         endif()
