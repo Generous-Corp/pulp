@@ -28,6 +28,12 @@ def archive(timestamp='0', payload=b'code'):
     return b'!<arch>\n' + member('__.SYMDEF', b'index', timestamp) + member('node.o/', payload)
 
 
+def stamp_script(os_name, arch_list):
+    # The two lines of the configured source-install stamp the tool reads.
+    return (f'set(_bridge_exec "false")\nset(_os "{os_name}")\n'
+            f'set(_arch_list "{arch_list}")\nset(_archs "")\n').encode()
+
+
 class AdoptionTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -50,7 +56,8 @@ class AdoptionTest(unittest.TestCase):
                         (self.prefix / 'lib/cmake/Pulp/PulpTargets.cmake', b'targets'),
                         (self.build / 'PulpConfig.cmake', b'config'),
                         (self.prefix / 'version.txt', b'0.876.1\n'),
-                        (self.prefix / 'sdk_build_type.txt', b'Release\n')):
+                        (self.prefix / 'sdk_build_type.txt', b'Release\n'),
+                        (self.build / 'PulpStampSourceInstall.cmake', stamp_script('darwin', 'arm64'))):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(data)
         self.mock = patch.object(tool, 'git', side_effect=lambda source, *args: SHA if args[0] == 'rev-parse' else '')
@@ -59,6 +66,35 @@ class AdoptionTest(unittest.TestCase):
 
     def inspect(self):
         return tool.inspect(self.source, self.build, self.prefix, SHA)
+
+    def write_stamp(self, os_name, arch_list):
+        (self.build / 'PulpStampSourceInstall.cmake').write_bytes(stamp_script(os_name, arch_list))
+
+    def test_platform_is_the_source_install_stamps_platform(self):
+        # Consumers compare it with their own platform, and Spectr selects its
+        # editor by it, so a development marker without it reads as no platform.
+        self.assertEqual(self.inspect()['platform'], 'darwin-arm64')
+
+    def test_platform_normalizes_architecture_names_like_the_stamp(self):
+        for os_name, arch_list, expected in (
+                ('linux', 'x86_64', 'linux-x64'),
+                ('linux', 'aarch64', 'linux-arm64'),
+                ('darwin', 'arm64;x86_64', 'darwin-universal'),
+                ('darwin', 'arm64;arm64', 'darwin-arm64'),
+                ('windows', 'x86-win', 'windows-x86-win')):
+            with self.subTest(arch_list=arch_list):
+                self.write_stamp(os_name, arch_list)
+                self.assertEqual(self.inspect()['platform'], expected)
+
+    def test_build_without_the_configured_stamp_is_refused(self):
+        (self.build / 'PulpStampSourceInstall.cmake').unlink()
+        with self.assertRaisesRegex(tool.ProvenanceError, 'PulpStampSourceInstall'):
+            self.inspect()
+
+    def test_unrecognized_platform_is_refused(self):
+        self.write_stamp('plan9', 'arm64')
+        with self.assertRaisesRegex(tool.ProvenanceError, 'unrecognized SDK platform'):
+            self.inspect()
 
     def test_truthful_development_accepts_only_index_timestamp_difference(self):
         doc = self.inspect()

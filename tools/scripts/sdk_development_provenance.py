@@ -113,6 +113,38 @@ def build_profile_of(cache):
     return value.strip()
 
 
+def platform_of(build):
+    """Return the SDK platform the install's own source-install stamp names.
+
+    `cmake --install` writes it from PulpStampSourceInstall.cmake, configured
+    into the build directory with the target's OS and architecture list. The
+    same two values are read here and normalized by the same rules, so a
+    development marker names the platform exactly as the source-install marker
+    it replaces did. Consumers check it against their own platform.
+    """
+    script = build / 'PulpStampSourceInstall.cmake'
+    require(script.is_file(), 'build has no configured PulpStampSourceInstall.cmake')
+    text = script.read_text(encoding='utf-8')
+    values = dict(re.findall(r'^set\(_(os|arch_list) "([^"]*)"\)\s*$', text, re.M))
+    require('os' in values and 'arch_list' in values,
+            'PulpStampSourceInstall.cmake names no OS or architecture')
+    archs = []
+    for arch in values['arch_list'].split(';'):
+        arch = arch.lower()
+        if re.fullmatch('x86_64|amd64|x64', arch):
+            arch = 'x64'
+        elif re.fullmatch('aarch64|arm64', arch):
+            arch = 'arm64'
+        arch = re.sub('[^a-z0-9-]', '-', arch)
+        if arch and arch not in archs:
+            archs.append(arch)
+    suffix = archs[0] if len(archs) == 1 else ('universal' if archs else 'unknown')
+    platform = f"{values['os']}-{suffix}"
+    require(re.fullmatch('(android|darwin|ios|linux|windows)-[a-z0-9-]+', platform),
+            f'unrecognized SDK platform {platform!r}')
+    return platform
+
+
 def inspect(source, build, prefix, sha):
     source, build, prefix = (p.resolve(strict=True) for p in (source, build, prefix))
     require(re.fullmatch('[0-9a-f]{40}', sha), 'expected exact source SHA')
@@ -158,6 +190,7 @@ def inspect(source, build, prefix, sha):
     return {'schema': 'pulp.sdk-provenance.v1', 'kind': 'development',
             'profile': 'existing-build-experiment', 'distribution_eligible': False,
             'source_git_sha': sha, 'source_git_dirty': False,
+            'platform': platform_of(build),
             'sdk_version': info['kSdkVersion'], 'build_type': 'Release',
             'scope': 'GPU archive identity and installed consumer metadata; not full SDK certification',
             'source_dir': str(source), 'build_dir': str(build),
