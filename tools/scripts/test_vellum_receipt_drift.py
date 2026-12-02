@@ -114,6 +114,10 @@ def export_event(event_id: str, paths: list[str], inherits, **overrides) -> dict
         "vellum_inherits": inherits,
         "rationale": "Records whether Vellum inherits this exported-path change.",
     }
+    # A ref is written with its basis, as the preflight writes it; a test that
+    # means to omit or change the basis passes vellum_needs_basis itself.
+    if "vellum_ref" in overrides and "vellum_needs_basis" not in overrides:
+        value["vellum_needs_basis"] = "vellum_ref"
     value.update(overrides)
     return value
 
@@ -643,7 +647,11 @@ def transfer_value(paths: list[str] | None = None, **overrides) -> dict:
 
 
 FRAMEWORK_COMMIT = "c" * 40
-NEEDS_NONE = {"vellum_needs": "none",
+# What GitHub's issues endpoint returns for Vellum issue 905, in the fields the
+# trusted lane reads.
+VELLUM_ISSUE_905 = {"number": 905,
+                    "repository_url": "https://api.github.com/repos/Generous-Corp/vellum"}
+NEEDS_NONE = {"vellum_needs_basis": "not_applicable",
               "vellum_needs_reason": "Pulp-side packaging only; Vellum's copy has no such code."}
 STATE = "core/state/src/s.cpp"  # exported, in no transferred slice, not frozen
 CANVAS = "core/canvas/src/a.cpp"  # exported, in the canvas-kernel slice
@@ -875,22 +883,55 @@ class InheritanceClaimTests(unittest.TestCase):
         self.assertEqual(self.fixture.check()["status"], "pass")
 
     def test_malformed_claims_are_refused(self):
+        reason = "Pulp-side packaging only; Vellum's copy has no such code."
         cases = {
-            "both": dict(vellum_ref="Generous-Corp/vellum#905", **NEEDS_NONE),
+            "ref and reason": dict(vellum_ref="Generous-Corp/vellum#905", vellum_needs_reason=reason),
             "foreign repo": dict(vellum_ref="Generous-Corp/pulp#905"),
             "short sha": dict(vellum_ref="Generous-Corp/vellum@abc1234"),
             "bare number": dict(vellum_ref="905"),
-            "needs without reason": dict(vellum_needs="none"),
-            "short reason": dict(vellum_needs="none", vellum_needs_reason="not needed"),
-            "needs other than none": dict(vellum_needs="later", vellum_needs_reason="x" * 30),
-            "reason alone": dict(vellum_needs_reason="Vellum needs nothing for this edit."),
+            "ref basis without a ref": dict(vellum_needs_basis="vellum_ref"),
+            "not applicable without a reason": dict(vellum_needs_basis="not_applicable"),
+            "short reason": dict(vellum_needs_basis="not_applicable", vellum_needs_reason="not needed"),
+            "placeholder reason": dict(vellum_needs_basis="not_applicable",
+                                       vellum_needs_reason="<why Vellum needs nothing at all here>"),
+            "unknown basis": dict(vellum_needs_basis="later", vellum_needs_reason=reason),
+            "reason without a basis": dict(vellum_needs_reason=reason),
+            "ref without a basis": dict(vellum_needs_basis=None, vellum_ref="Generous-Corp/vellum#905"),
+            "null ref beside not applicable": dict(vellum_needs_basis="not_applicable",
+                                                   vellum_needs_reason=reason, vellum_ref=None),
+            "the replaced field": dict(vellum_needs="none", vellum_needs_reason=reason),
         }
         for name, claim in cases.items():
             with self.subTest(name):
                 self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(**claim)
-                with self.assertRaises(drift.ReceiptDriftError):
+                if claim.get("vellum_needs_basis", "") is None:
+                    claim = {k: v for k, v in claim.items() if k != "vellum_needs_basis"}
+                    self.fixture.write(STATE, "// edited\n")
+                    event = export_event("20261108-edit", [STATE], False, **claim)
+                    event.pop("vellum_needs_basis", None)
+                    self.fixture.write(self.EVENT, event)
+                else:
+                    self.decide(**claim)
+                with self.assertRaises(drift.ReceiptInputError):
                     self.fixture.check()
+
+    def test_the_claim_is_the_basis_and_the_reason_is_never_parsed(self):
+        # Free text cannot tell "Vellum is unaffected" from "Vellum will ship
+        # it", so the claim lives in vellum_needs_basis and a reviewer reads the
+        # reason. A not_applicable basis passes whatever the reason says.
+        for reason in ("Pulp-only fixture edit. Vellum is unaffected by this change.",
+                       "Vellum will ship without an ABI change when it ports this fix.",
+                       "Pulp-only test fixture; Vellum is not involved."):
+            with self.subTest(reason=reason):
+                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
+                self.decide(vellum_needs_basis="not_applicable", vellum_needs_reason=reason)
+                self.assertEqual(self.fixture.check()["status"], "pass")
+        # Control: the same edit with no basis is unclaimed after the transfer.
+        self.fixture.git("reset", "-q", "--hard", self.fixture.base)
+        self.decide()
+        report = self.fixture.check()
+        self.assertEqual(report["status"], "fail", report)
+        self.assertEqual(report["unclaimed"], [self.EVENT])
 
     def test_before_the_transfer_no_claim_is_required(self):
         fixture = Fixture()
@@ -914,6 +955,43 @@ class InheritanceClaimTests(unittest.TestCase):
         self.assertEqual(report["status"], "fail", report)
         self.assertEqual(report["uncovered_commits"], {STATE: [later]})
         self.assertIn(later[:12], drift.describe_failure(report))
+
+    def test_a_superseded_event_does_not_cover_its_correction(self):
+        # The first event decides the edit made with it; a later correction
+        # supersedes it without adding or listing that edit's commit. Coverage
+        # comes from the events now deciding the path, so the edit is uncovered.
+        self.fixture.write(STATE, "// edited\n")
+        self.fixture.write(self.EVENT, export_event("20261108-edit", [STATE], True))
+        edit = self.fixture.commit("edit with its first event")
+        correction = f"{drift.EXPORT_EVENT_DIRECTORY}/20261109-correction.json"
+        self.fixture.write(correction, export_event(
+            "20261109-correction", [STATE], False, supersedes=["20261108-edit"], **NEEDS_NONE))
+        report = drift.check(self.fixture.root, self.fixture.base,
+                             self.fixture.commit("correct it"))
+        self.assertEqual(report["uncovered_commits"], {STATE: [edit]}, report)
+        # Control: the correction that lists the edit covers it.
+        self.fixture.git("reset", "-q", "--hard", edit)
+        self.fixture.write(correction, export_event(
+            "20261109-correction", [STATE], False, supersedes=["20261108-edit"],
+            covers_commits=[edit], **NEEDS_NONE))
+        report = drift.check(self.fixture.root, self.fixture.base,
+                             self.fixture.commit("correct it, listing the edit"))
+        self.assertEqual(report["status"], "pass", report)
+
+    def test_a_merge_keeping_one_side_does_not_hide_the_other_sides_edit(self):
+        # Two lines of work edit the path; the merge keeps one side's version.
+        # A path-limited rev-list simplifies the merge to that side and drops
+        # the other side's commit, which is still in the range.
+        self.fixture.git("checkout", "-q", "-b", "side", self.fixture.base)
+        self.fixture.write(STATE, "// side edit\n")
+        side = self.fixture.commit("side edits the path")
+        self.fixture.git("checkout", "-q", "-")
+        self.decide(**NEEDS_NONE)
+        self.fixture.commit("main edits the path, with its event")
+        self.fixture.git("merge", "-q", "-s", "ours", "--no-edit", "side")
+        head = self.fixture.git("rev-parse", "HEAD")
+        report = drift.check(self.fixture.root, self.fixture.base, head)
+        self.assertEqual(report["uncovered_commits"], {STATE: [side]}, report)
 
     def test_listing_the_later_commit_passes(self):
         self.fixture.write(STATE, "// first fix\n")
@@ -978,87 +1056,6 @@ class InheritanceClaimTests(unittest.TestCase):
         # Control: an inert entry does not stand in for the commit it should list.
         self.assertEqual(self.fixture.check()["uncovered_commits"], {STATE: [fix]})
 
-    def test_a_reason_that_defers_to_vellum_must_be_a_ref(self):
-        deferring = [
-            "Vellum carries the same behaviour in its own copy of these files.",
-            "Vellum takes the same change directly in framework/core/view/src.",
-            "Vellum owns its framework copy, so the change lands separately there.",
-            "Any dispatch bound Vellum needs is made in Vellum's framework instead.",
-            "Vellum already has this guard in its pointer dispatch code.",
-            "Vellum will make the same edit to its own pointer dispatch code.",
-        ]
-        for reason in deferring:
-            with self.subTest(reason=reason):
-                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(vellum_needs="none", vellum_needs_reason=reason)
-                with self.assertRaisesRegex(drift.ReceiptDriftError, "vellum_ref claim"):
-                    self.fixture.check()
-        # Control: reasons that do say why Vellum needs nothing still pass.
-        for reason in (NEEDS_NONE["vellum_needs_reason"],
-                       "Windows packaging only; Vellum does not build this host.",
-                       "Moves a Pulp test helper; no framework code changes."):
-            with self.subTest(reason=reason):
-                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(vellum_needs="none", vellum_needs_reason=reason)
-                self.assertEqual(self.fixture.check()["status"], "pass")
-
-    def test_a_present_tense_claim_that_vellum_has_the_change_must_be_a_ref(self):
-        claiming = [
-            "Vellum has this behavior in its own framework copy.",
-            "Vellum owns the combo box code after the transfer.",
-            "Vellum's copy has the hidden-ancestor check.",
-            "Vellum's framework copy already carries this guard.",
-            "The popup code is owned by Vellum now.",
-        ]
-        for reason in claiming:
-            with self.subTest(reason=reason):
-                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(vellum_needs="none", vellum_needs_reason=reason)
-                with self.assertRaisesRegex(drift.ReceiptDriftError, "vellum_ref claim"):
-                    self.fixture.check()
-        # Control: an honest reason, including one that says what Vellum lacks,
-        # still passes, so the rule does not refuse every mention of Vellum.
-        for reason in ("Pulp-only CI tooling with no counterpart in Vellum.",
-                       "Pulp-only; the file is not mirrored and Vellum has no equivalent.",
-                       "This script exists only in Pulp; Vellum does not ship it."):
-            with self.subTest(reason=reason):
-                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(vellum_needs="none", vellum_needs_reason=reason)
-                self.assertEqual(self.fixture.check()["status"], "pass")
-
-    def test_any_positive_statement_with_vellum_as_subject_must_be_a_ref(self):
-        # The rule is inverted: Vellum, or a part of it, as the subject of any
-        # statement that is not negated is a vellum_ref claim, whatever the
-        # verb, tense or modality.
-        claiming = [
-            "Vellum will carry this behavior in its framework copy.",
-            "Vellum carries the hidden-ancestor guard in its dispatch code.",
-            "Vellum implements the same check in its combo box.",
-            "Vellum ships this behaviour in its next release.",
-            "Vellum owns the popup code after the transfer.",
-            "Vellum handles hidden ancestors in its own copy.",
-            "Vellum should take this change in its framework copy.",
-            "Vellum can make the same edit in its own tree.",
-            "Vellum is going to port this to its framework copy.",
-            "The Vellum copy already carries this guard.",
-            "vellum/framework/core/view handles this in its dispatch.",
-        ]
-        for reason in claiming:
-            with self.subTest(reason=reason):
-                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(vellum_needs="none", vellum_needs_reason=reason)
-                with self.assertRaisesRegex(drift.ReceiptDriftError, "vellum_ref claim"):
-                    self.fixture.check()
-        # Control: a negated statement, and a reason that mentions Vellum only
-        # to say it is not involved, still pass.
-        for reason in ("Pulp-only test fixture; Vellum is not involved.",
-                       "Pulp-only; the file is not mirrored and Vellum has no equivalent.",
-                       "Windows packaging only; Vellum never builds this host."):
-            with self.subTest(reason=reason):
-                self.fixture.git("reset", "-q", "--hard", self.fixture.base)
-                self.decide(vellum_needs="none", vellum_needs_reason=reason)
-                self.assertEqual(self.fixture.check()["status"], "pass")
-
     def test_a_change_events_false_no_longer_decides_after_the_transfer(self):
         self.fixture.write(CANVAS, "// edited\n")
         self.fixture.write(".github/vellum-change-events/20261108-canvas.json",
@@ -1107,7 +1104,7 @@ class ClaimRefProblemsTests(unittest.TestCase):
     def test_a_pull_request_is_not_an_issue_ref(self):
         # GitHub's issues endpoint also answers for a pull request, with a
         # pull_request member; that is not the issue tracking the port.
-        pr = {"number": 905, "pull_request": {"url": "https://api.github.com/repos/x/pulls/905"}}
+        pr = {**VELLUM_ISSUE_905, "pull_request": {"url": "https://api.github.com/repos/x/pulls/905"}}
         found = self.problems("Generous-Corp/vellum#905",
                               {"repos/Generous-Corp/vellum/issues/905": pr})
         self.assertEqual(len(found), 1)
@@ -1116,7 +1113,26 @@ class ClaimRefProblemsTests(unittest.TestCase):
     def test_an_issue_ref_passes(self):
         # Control for the pull-request case: the same response, an issue.
         self.assertEqual(self.problems("Generous-Corp/vellum#905",
-                                       {"repos/Generous-Corp/vellum/issues/905": {"number": 905}}), [])
+                                       {"repos/Generous-Corp/vellum/issues/905": VELLUM_ISSUE_905}), [])
+
+    def test_an_issue_answer_must_name_vellum_and_an_integer_number(self):
+        # The client follows redirects, so an answer without Vellum's own
+        # repository, or with a number that is not an integer, proves nothing.
+        key = "repos/Generous-Corp/vellum/issues/905"
+        answers = {
+            "no repository": {"number": 905},
+            "foreign repository": {"number": 905,
+                                   "repository_url": "https://api.github.com/repos/someone/vellum"},
+            "string number": {**VELLUM_ISSUE_905, "number": "905"},
+            "boolean number": {**VELLUM_ISSUE_905, "number": True},
+        }
+        for name, answer in answers.items():
+            with self.subTest(name):
+                self.fixture.close()
+                self.fixture = Fixture()
+                found = self.problems("Generous-Corp/vellum#905", {key: answer})
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("is not a Vellum issue", found[0])
 
     def test_commit_on_vellum_main_passes(self):
         sha = "a" * 40
@@ -1159,7 +1175,7 @@ class ClaimRefProblemsTests(unittest.TestCase):
 
     def test_issue_must_exist(self):
         key = "repos/Generous-Corp/vellum/issues/905"
-        self.assertEqual(self.problems("Generous-Corp/vellum#905", {key: {"number": 905}}), [])
+        self.assertEqual(self.problems("Generous-Corp/vellum#905", {key: VELLUM_ISSUE_905}), [])
         self.fixture.git("reset", "-q", "--hard", self.fixture.base)
         found = self.problems("Generous-Corp/vellum#905", {key: {"message": "Not Found"}})
         self.assertIn("is not a Vellum issue", found[0])
