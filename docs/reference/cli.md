@@ -607,6 +607,12 @@ the diagnostic works from any current directory and does not depend on a source
 checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and exit
 meaning through the installed sibling binaries; an MCP client receives the
 evidence even when the status is 1 or 2.
+In an SDK whose UI comes from Vellum the tool does not hold the exit to the
+verdict, since the two differ there by design. It requires the
+`gpu-compute-magnitude` probe, accepts an exit no better than that probe's
+verdict allows (a failing compute probe exits `1`; only a passing one may exit
+`0`), and returns Vellum's diagnose-gpu report separately, as
+`structuredContent.rendering`.
 
 `pulp doctor --host-quirks` reports whether Pulp is enforcing DAW
 host-quirk accommodations and under which policy. It prints the effective
