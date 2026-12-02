@@ -42,12 +42,29 @@ if(PULP_HAS_GPU_RUNTIME)
     target_link_libraries(pulp-gpu-device-api INTERFACE VellumGpuRuntime::DeviceApi)
     target_compile_definitions(pulp-gpu-device-api INTERFACE PULP_GPU_RUNTIME=1)
     # render_observer.cpp is the development-only observer design_ir_observe uses.
-    target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp src/render_observer.cpp)
-    target_link_libraries(pulp-gpu-device
-        PUBLIC pulp::gpu-device-api VellumGpuRuntime::Device
-        PRIVATE pulp::runtime VellumGpuRuntime::SkiaLogBridge
-    )
-    target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,_pulp_gpu_runtime_hooks_anchor")
+    target_sources(pulp-gpu-device PRIVATE src/render_observer.cpp)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        # The UI comes from Vellum, whose provider library carries gpu-runtime
+        # and Dawn and exports the gpu_runtime:: API and the wgpu C API. The
+        # device layer is that copy, so a binary with a Vellum editor and GPU
+        # audio holds one device; the integration that serves the UI names
+        # links it here (PulpVellumUiInTree.cmake), since core names no Vellum
+        # target. gpu-runtime is pinned to the same build as the provider's
+        # (pulp.lock), so these headers describe its ABI. The provider installs
+        # its own log, trace and Skia log hooks; Pulp's would replace them, so
+        # they are not built here.
+        target_link_libraries(pulp-gpu-device
+            PUBLIC pulp::gpu-device-api
+            PRIVATE pulp::runtime
+        )
+    else()
+        target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp)
+        target_link_libraries(pulp-gpu-device
+            PUBLIC pulp::gpu-device-api VellumGpuRuntime::Device
+            PRIVATE pulp::runtime VellumGpuRuntime::SkiaLogBridge
+        )
+        target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,_pulp_gpu_runtime_hooks_anchor")
+    endif()
 else()
     target_sources(pulp-gpu-device PRIVATE
         src/gpu_diagnostics.cpp
@@ -108,8 +125,10 @@ include("${PULP_ROOT_DIR}/tools/cmake/PulpWgslShaders.cmake")
 # Dawn's public WebGPU API. Only where Dawn is linked statically inside the
 # Skia slice, so running the tool as a build step never depends on finding a
 # WebGPU runtime library.
+# Not in a Vellum-UI tree, whose device layer (Vellum's provider) does not
+# export Dawn's native API; its shaders are then not validated at build time.
 if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_CROSSCOMPILING
-   AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT PULP_IOS)
+   AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT PULP_IOS AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     add_executable(pulp-wgsl-validate
         ${PULP_ROOT_DIR}/tools/wgsl/pulp_wgsl_validate.cpp
         src/wgsl_compile.cpp

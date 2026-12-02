@@ -194,6 +194,19 @@ function(pulp_vellum_in_tree_define_ui_targets)
             add_library("Pulp::${_name}" ALIAS "${_target}")
         endif()
     endforeach()
+    # In this mode the GPU device layer is Vellum's provider library, which
+    # exports the gpu_runtime:: API and the wgpu C API (core/render leaves the
+    # device out here). Core cannot name a Vellum target, so the link is made
+    # here, before the GPU names are classified for the one-device check.
+    if(TARGET pulp-gpu-device AND PULP_HAS_GPU_RUNTIME)
+        if(NOT TARGET Vellum::SkiaDawnProvider)
+            message(FATAL_ERROR
+                "PULP_UI_FROM_VELLUM_IN_TREE: the Vellum SDK defines no "
+                "Vellum::SkiaDawnProvider, the GPU device layer pulp-gpu-device "
+                "links in this mode")
+        endif()
+        target_link_libraries(pulp-gpu-device PUBLIC Vellum::SkiaDawnProvider)
+    endif()
     # pulp-format-view holds no ViewBridge in this mode; the Vellum editor
     # adapter serves its editor role. Core cannot name an integration target,
     # so the link is made here, after both are defined.

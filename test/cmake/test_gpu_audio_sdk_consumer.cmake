@@ -7,6 +7,20 @@ if(NOT DEFINED PULP_BUILD_DIR)
     message(FATAL_ERROR "PULP_BUILD_DIR is required")
 endif()
 
+# In an SDK whose UI comes from Vellum (a tree built with
+# PULP_UI_FROM_VELLUM_IN_TREE), the plug-in gets the default Vellum editor, so
+# it links Vellum's provider library and Pulp's GPU audio in one binary. There
+# the test also proves one GPU device layer: a probe that links Pulp::view and
+# Pulp::gpu-audio defines no gpu_runtime:: or wgpu symbol of its own, loads the
+# provider, and creates a GpuCompute through it; a control that links the
+# static device directly defines both, so nm can see a second owner.
+file(STRINGS "${PULP_BUILD_DIR}/CMakeCache.txt" _mode_line
+    REGEX "^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=")
+set(_vellum_ui OFF)
+if(_mode_line MATCHES "=(ON|TRUE|1)$")
+    set(_vellum_ui ON)
+endif()
+
 set(_root "${PULP_BUILD_DIR}/gpu-audio-sdk-consumer")
 set(_prefix "${_root}/prefix")
 set(_build "${_root}/build")
@@ -157,6 +171,27 @@ int main() {
 }
 ]=])
 
+# Names both halves of the device layer, a gpu_runtime:: entry point and the
+# wgpu C API, and creates a GpuCompute, which loads the library that owns them.
+file(WRITE "${_root}/src/device_probe.cpp" [=[
+#include <gpu_runtime/gpu_compute.hpp>
+#include <cstdio>
+#if !defined(PROBE_STATIC_CONTROL)
+#include <pulp/gpu_audio/gpu_audio_transport.hpp>
+#endif
+extern "C" void wgpuAdapterAddRef(void*);
+int main(int argc, char**) {
+    if (argc > 99) wgpuAdapterAddRef(nullptr);
+#if !defined(PROBE_STATIC_CONTROL)
+    pulp::gpu_audio::GpuAudioTransport transport;
+#endif
+    auto compute = gpu_runtime::GpuCompute::create();
+    if (!compute) return 20;
+    std::puts("gpu-compute created");
+    return 0;
+}
+]=])
+
 file(WRITE "${_root}/clap_entry.cpp" [=[
 #include <pulp/format/clap_entry.hpp>
 #include <pulp/format/processor.hpp>
@@ -183,9 +218,24 @@ pulp_add_plugin(GpuAudioSdkConsumer FORMATS CLAP SOURCES src/consumer.cpp
 target_link_libraries(GpuAudioSdkConsumer_Core PUBLIC Pulp::gpu-audio)
 add_executable(GpuAudioSdkLifecycleProbe src/lifecycle_probe.cpp)
 target_link_libraries(GpuAudioSdkLifecycleProbe PRIVATE Pulp::gpu-audio)
+if((PULP_SDK_UI_FROM_VELLUM AND NOT EXPECT_VELLUM_UI) OR (EXPECT_VELLUM_UI AND NOT PULP_SDK_UI_FROM_VELLUM))
+  message(FATAL_ERROR "PULP_SDK_UI_FROM_VELLUM is '${PULP_SDK_UI_FROM_VELLUM}', but the "
+    "tree was built with PULP_UI_FROM_VELLUM_IN_TREE=${EXPECT_VELLUM_UI}")
+endif()
+if(EXPECT_VELLUM_UI)
+  add_executable(GpuAudioSdkDeviceProbe src/device_probe.cpp)
+  target_link_libraries(GpuAudioSdkDeviceProbe PRIVATE Pulp::view Pulp::gpu-audio)
+  if(NOT TARGET VellumGpuRuntime::Device)
+    message(FATAL_ERROR "the control needs VellumGpuRuntime::Device, which this SDK does not load")
+  endif()
+  add_executable(GpuAudioSdkStaticDeviceControl src/device_probe.cpp)
+  target_compile_definitions(GpuAudioSdkStaticDeviceControl PRIVATE PROBE_STATIC_CONTROL=1)
+  target_link_libraries(GpuAudioSdkStaticDeviceControl PRIVATE VellumGpuRuntime::Device)
+endif()
 ]=])
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_root}" -B "${_build}"
     -DCMAKE_PREFIX_PATH=${_prefix} -DPulp_DIR=${_prefix}/lib/cmake/Pulp
+    -DEXPECT_VELLUM_UI=${_vellum_ui}
     -DCMAKE_BUILD_TYPE=Release RESULT_VARIABLE _configure_rc
     OUTPUT_VARIABLE _configure_out ERROR_VARIABLE _configure_err)
 if(NOT _configure_rc EQUAL 0)
@@ -217,3 +267,83 @@ if(NOT _probe_run_rc EQUAL 0)
     message(FATAL_ERROR "GPU-audio SDK lifecycle probe failed (${_probe_run_rc}):\n${_probe_run_out}\n${_probe_run_err}")
 endif()
 message(STATUS "Installed GPU-audio SDK lifecycle and fallback probe passed")
+
+if(NOT _vellum_ui)
+    return()
+endif()
+
+# One GPU device layer in the Vellum-UI SDK.
+find_program(_nm nm)
+find_program(_otool otool)
+if(NOT _nm OR NOT _otool)
+    message(FATAL_ERROR "the one-device check needs nm and otool")
+endif()
+foreach(_target GpuAudioSdkDeviceProbe GpuAudioSdkStaticDeviceControl)
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_build}" --config Release
+        --target ${_target} --parallel 2 RESULT_VARIABLE _rc
+        OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "${_target} build failed:\n${_out}\n${_err}")
+    endif()
+endforeach()
+# Counts the gpu_runtime::, wgpu and Dawn native symbols `file` defines. Dawn
+# is counted on its own because a static Skia carries a Dawn that defines no
+# gpu_runtime:: symbol.
+function(_gpu_owned file out_runtime out_wgpu out_dawn)
+    if(NOT EXISTS "${file}")
+        message(FATAL_ERROR "${file} was not built")
+    endif()
+    execute_process(COMMAND "${_nm}" -U -C "${file}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _syms ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "nm failed on ${file}: ${_err}")
+    endif()
+    string(REGEX MATCHALL "\n[0-9a-f]+ [A-Za-z] gpu_runtime::" _runtime "\n${_syms}")
+    string(REGEX MATCHALL "\n[0-9a-f]+ [A-Za-z] _?wgpu[A-Z]" _wgpu "\n${_syms}")
+    string(REGEX MATCHALL "\n[0-9a-f]+ [A-Za-z] dawn::native::" _dawn "\n${_syms}")
+    list(LENGTH _runtime _n_runtime)
+    list(LENGTH _wgpu _n_wgpu)
+    list(LENGTH _dawn _n_dawn)
+    set(${out_runtime} ${_n_runtime} PARENT_SCOPE)
+    set(${out_wgpu} ${_n_wgpu} PARENT_SCOPE)
+    set(${out_dawn} ${_n_dawn} PARENT_SCOPE)
+endfunction()
+set(_probe "${_build}/GpuAudioSdkDeviceProbe")
+set(_control "${_build}/GpuAudioSdkStaticDeviceControl")
+# The bundle also carries the Vellum libraries it loads; the plug-in is the
+# executable named after it.
+set(_clap_binary "${_build}/CLAP/GpuAudioSdkConsumer.clap/Contents/MacOS/GpuAudioSdkConsumer")
+_gpu_owned("${_probe}" _probe_runtime _probe_wgpu _probe_dawn)
+_gpu_owned("${_clap_binary}" _clap_runtime _clap_wgpu _clap_dawn)
+_gpu_owned("${_control}" _control_runtime _control_wgpu _control_dawn)
+message(STATUS "one-device: probe defines gpu_runtime=${_probe_runtime} wgpu=${_probe_wgpu} "
+    "dawn=${_probe_dawn}; plug-in gpu_runtime=${_clap_runtime} wgpu=${_clap_wgpu} dawn=${_clap_dawn}; "
+    "static control gpu_runtime=${_control_runtime} wgpu=${_control_wgpu} dawn=${_control_dawn}")
+# Control: the same count on a binary that holds the static device must see it.
+if(_control_runtime EQUAL 0 OR _control_wgpu EQUAL 0 OR _control_dawn EQUAL 0)
+    message(FATAL_ERROR "the static-device control defines no gpu_runtime::, wgpu or Dawn symbol, "
+        "so nm cannot see a second owner here")
+endif()
+# The probe must reference both halves, so zero defined means resolved from the
+# provider rather than never linked.
+execute_process(COMMAND "${_nm}" -u -C "${_probe}" OUTPUT_VARIABLE _undefined)
+if(NOT _undefined MATCHES "gpu_runtime::GpuCompute::create" OR NOT _undefined MATCHES "_?wgpuAdapterAddRef")
+    message(FATAL_ERROR "the probe does not reference the device layer:\n${_undefined}")
+endif()
+if(NOT _probe_runtime EQUAL 0 OR NOT _probe_wgpu EQUAL 0
+        OR NOT _probe_dawn EQUAL 0
+        OR NOT _clap_runtime EQUAL 0 OR NOT _clap_wgpu EQUAL 0 OR NOT _clap_dawn EQUAL 0)
+    message(FATAL_ERROR "a binary with the Vellum UI and GPU audio defines its own "
+        "gpu_runtime::, wgpu or Dawn symbols beside the provider's")
+endif()
+foreach(_binary "${_probe}" "${_clap_binary}")
+    execute_process(COMMAND "${_otool}" -L "${_binary}" OUTPUT_VARIABLE _libs)
+    if(NOT _libs MATCHES "libvellum-skia-dawn-provider-")
+        message(FATAL_ERROR "${_binary} does not load Vellum's provider library:\n${_libs}")
+    endif()
+endforeach()
+execute_process(COMMAND "${_probe}" RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _rc EQUAL 0 OR NOT _out MATCHES "gpu-compute created")
+    message(FATAL_ERROR "the probe could not create a GpuCompute through the provider (${_rc}):\n${_out}${_err}")
+endif()
+message(STATUS "one-device: the Vellum UI and GPU audio share the provider's device layer")

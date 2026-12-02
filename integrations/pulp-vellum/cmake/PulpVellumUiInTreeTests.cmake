@@ -18,7 +18,10 @@
 #                 once that has happened. A lift is either a CMake target that
 #                 does not build in this mode yet ("<key>:<target>"; it is
 #                 back once the target is defined and not on
-#                 PULP_VELLUM_IN_TREE_UNBUILT_TARGETS), or the test's own source
+#                 PULP_VELLUM_IN_TREE_UNBUILT_TARGETS), a build flag
+#                 ("<key>:flag:<variable>"; it is back once that variable is
+#                 true in this mode, and the flag must be defined), or the
+#                 test's own source
 #                 ("<key>:source:<path>"; it is back once that source no longer
 #                 includes a Pulp view or canvas header this mode does not
 #                 serve). A lift target must be defined in this mode or be one
@@ -76,6 +79,7 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
     "control-full|pending|needs the full Standalone control composition (ViewBridge, the inspector overlay, UI capture), which this mode builds minimal; it comes back with the Standalone's view layer"
     "sdk-install|pending|stages a cmake --install of this tree, which needs every installed target to build"
     "native-probe|pending|drives the native GPU probe tools, which this mode does not define yet"
+    "dawn-shared-io|pending|drives Pulp's Dawn shared-I/O GPU-audio provider, which this mode does not build yet: it bootstraps Dawn through gpu-runtime's bootstrap registry and Dawn's native API, which Vellum's provider library, the device layer here, keeps internal. It comes back when the provider is ported onto the exported wgpu API"
 )
 
 # Lift targets the default build defines and this mode does not, so a pending
@@ -108,6 +112,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "cmake-graph-file-reload-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g9-isolated-clap-sdk-consumer|sdk-install:pulp-import-design"
     "release-artifact-scan-sdk-libraries|sdk-install:pulp-standalone"
+    "pulp-test-native-metal-audio-comparator|dawn-shared-io:flag:PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO|PULP_ENABLE_GPU"
     "cli-gpu-probe-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "cli-gpu-clean-agent-preparer-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "pulp-test-control-sample-region-e2e|unbuilt-tool:pulp-standalone"
@@ -725,6 +730,8 @@ function(pulp_vellum_in_tree_test_retired name out)
             set(_lift_text "")
             if(_lift MATCHES "^source:(.+)$")
                 set(_lift_text " (re-enable when ${CMAKE_MATCH_1} no longer includes Pulp's view or canvas headers)")
+            elseif(_lift MATCHES "^flag:(.+)$")
+                set(_lift_text " (re-enable when ${CMAKE_MATCH_1} is true in this mode)")
             elseif(_lift)
                 set(_lift_text " (re-enable when ${_lift} builds in this mode)")
             endif()
@@ -863,6 +870,15 @@ function(_pulp_vellum_in_tree_check_retired_tests)
                 _pulp_vellum_in_tree_source_lift("${_name}" "${CMAKE_MATCH_1}" _lift_failure)
                 if(_lift_failure)
                     list(APPEND _failures "${_lift_failure}")
+                endif()
+            elseif(_lift MATCHES "^flag:(.+)$")
+                set(_flag "${CMAKE_MATCH_1}")
+                if(NOT DEFINED ${_flag})
+                    list(APPEND _failures
+                        "${_name} waits on the flag ${_flag}, which this build never defines")
+                elseif(${_flag})
+                    list(APPEND _failures
+                        "re-enable ${_name}: ${_flag} is now true in this mode")
                 endif()
             elseif(TARGET "${_lift}")
                 get_target_property(_real "${_lift}" ALIASED_TARGET)

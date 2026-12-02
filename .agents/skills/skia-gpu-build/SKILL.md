@@ -511,7 +511,23 @@ artifact brings that second Dawn back.
 The in-tree Vellum UI mode (`PULP_UI_FROM_VELLUM_IN_TREE`) has the same hazard
 at configure time. Its owner walk (`_pulp_vellum_check_gpu_runtime_owners`)
 refuses a binary that reaches both Pulp's static device layer and a Vellum-backed
-name, so the native GPU tools that render are not defined in the mode: the
+name. In the mode `pulp-gpu-device` is not that static layer: core leaves the
+device out and the in-tree integration links it to `Vellum::SkiaDawnProvider`,
+which exports the gpu_runtime:: API and the wgpu C API from the same pinned
+gpu-runtime build. The walk classifies `Pulp::gpu-device` and `Pulp::gpu-audio`
+by what their link closure reaches, so a plug-in with the Vellum editor and GPU
+audio has one device, and `cmake-gpu-audio-sdk-consumer` proves it with `nm` on
+the installed-SDK plug-in. Two things follow:
+- The provider keeps gpu-runtime's Dawn bootstrap registry and Dawn's native
+  API internal. So GPU audio in the mode has no Dawn shared-I/O provider
+  (`PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO` is FALSE), and everything built on it
+  reports the provider unavailable. That covers `GpuSpectralMaskSession`, the
+  shared-I/O convolver and the WaveNet session. Only the `GpuCompute` paths
+  run there. No `pulp-wgsl-validate` exists in the mode either.
+- Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
+  because the provider installs Vellum's. A Pulp hook would replace them.
+
+Still, the native GPU tools that render are not defined in the mode: the
 health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,
 with scene3d, the scene layer; the renderer probe recipes and DPR measurement
 (`tools/cli/gpu_probe`) drive the 2D renderer and view widgets. The compute and
