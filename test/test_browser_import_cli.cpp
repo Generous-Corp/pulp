@@ -499,6 +499,77 @@ TEST_CASE("browser CLI refuses unsupported gradient repeat before publication",
         request.output_file.parent_path() / "ui-claude-design-diff.png"));
 }
 
+TEST_CASE("browser CLI validates canonical assets through an aliased capture directory",
+          "[import-design][browser-capture][cli-adapter][capture-base-alias]") {
+    TempTree tree;
+    auto request = request_for(tree);
+    request.dry_run = true;
+    request.fail_below_percent = 99.0f;
+    const auto capture = tree.root / "transient-capture";
+    fs::create_directories(capture);
+    const auto alias = tree.root / "capture-alias";
+    std::error_code ec;
+    fs::create_directory_symlink(capture, alias, ec);
+    if (ec)
+        SKIP("directory symlinks unavailable: " << ec.message());
+
+    id::ImportPngImage pixels;
+    pixels.width = pixels.height = 64;
+    pixels.rgba.resize(64 * 64 * 4, 255); // A missing image cannot match this white plate.
+    const auto reference = fs::canonical(capture) / "browser.png";
+    tree.write(reference, id::encode_png_rgba(pixels));
+    auto asset_path = reference;
+    bool should_pass = true;
+    SECTION("canonical capture asset renders through its directory alias") {}
+    SECTION("an outside absolute asset remains refused") {
+        asset_path = fs::canonical(tree.root) / "outside.png";
+        tree.write(asset_path, id::encode_png_rgba(pixels));
+        should_pass = false;
+    }
+    SECTION("a contained symlink to an outside asset remains refused") {
+        const auto outside = fs::canonical(tree.root) / "outside.png";
+        tree.write(outside, id::encode_png_rgba(pixels));
+        asset_path = fs::canonical(capture) / "escape.png";
+        fs::create_symlink(outside, asset_path);
+        should_pass = false;
+    }
+
+    id::internal::BrowserImportCliOperations operations;
+    operations.import_html = [&](const id::BrowserHtmlImportRequest&, std::string_view) {
+        pulp::view::DesignIR ir;
+        ir.root.type = "image";
+        ir.root.style.width = ir.root.style.height = 32.0f;
+        ir.root.attributes["asset_ref"] = "reference:browser-static";
+        ir.asset_manifest.assets.push_back({
+            .asset_id = "reference:browser-static",
+            .original_uri = "pulp-capture:///browser.png",
+            .local_path = asset_path.string(),
+            .mime = "image/png",
+            .width = 64,
+            .height = 64,
+        });
+        return id::BrowserHtmlImportResult{id::BrowserHtmlCaptured{
+            "generic-html", std::move(ir), alias, {}, reference, {}, {}, {}}};
+    };
+    int validation_calls = 0;
+    operations.validate_capture = [&](const pulp::view::DesignIR& ir,
+                                      const id::BrowserCaptureValidationOptions& options) {
+        ++validation_calls;
+        const auto result = id::validate_browser_capture_design_ir(ir, options);
+        INFO(result.error);
+        REQUIRE(result.valid);
+        REQUIRE(result.scored);
+        CHECK(result.passes == should_pass);
+        if (should_pass)
+            CHECK(result.diff_pixels == 0);
+        return result;
+    };
+    auto session = require_live_session(
+        id::internal::run_browser_import_cli_with_operations(request, "<html>", operations));
+    CHECK(session.has_capture());
+    CHECK(validation_calls == 1);
+}
+
 TEST_CASE("browser validation is required with and without --validate",
           "[import-design][browser-capture][cli-adapter][validation-contract]") {
     TempTree tree;

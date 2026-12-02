@@ -8697,7 +8697,9 @@ empty, so a caller that derives its base with a bare `parent_path()` silently
 opts out of containment whenever the user passes a bare file name. Use
 `pulp::import_design::document_asset_base()` (the absolute directory that holds
 the document) instead, as pulp-import-design's asset options, pulp-screenshot
-and the observe tools do. Browser capture validation takes the transient capture
-directory as `asset_base_directory` and refuses to run without one. In the
-default build Pulp's own materializer does not contain, so only the helper's
-test and that refusal fail today; vellum#941 makes an empty base fail closed.
+and the observe tools do. Browser capture validation takes the canonical transient
+capture directory as `asset_base_directory` and refuses to run without one.
+Chromium records canonical asset paths; an aliased base (such as macOS `/var`
+versus `/private/var`) otherwise rejects valid images at the lexical containment
+check. Resolve the capture directory before validation, without relaxing the
+reader's checks for absolute escapes or symlinks that point outside it.
