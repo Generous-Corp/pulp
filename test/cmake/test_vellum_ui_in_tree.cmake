@@ -1121,14 +1121,52 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
 
     # Modes: the manifest records none, so the copy's permissions are checked
     # against a policy and against the staging it came from.
-    _provenance_copy("${_staged}" setuid _copy)
-    file(CHMOD "${_copy}/sdk/lib/libvellum-core.1.dylib" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
-        OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_WRITE WORLD_EXECUTE SETUID)
-    _provenance_expect("a 4777 dylib" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "libvellum-core.1.dylib has a mode")
-    _provenance_copy("${_staged}" writable-dir _copy)
-    file(CHMOD "${_copy}/sdk/include" DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
-        GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_WRITE WORLD_EXECUTE)
-    _provenance_expect("a 0777 directory" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "sdk/include has a mode")
+    # Each forbidden bit on its own, on an entry whose owner-execute bit
+    # matches the staging, so only the policy can refuse it. vellum_cli.py is
+    # executable in the staging; core.hpp is not; sdk/include is a directory.
+    # <case>|<path>|<mode bits>
+    foreach(_bit_case
+            "group write on a file|sdk/include/vellum/core.hpp|OWNER_READ OWNER_WRITE GROUP_READ GROUP_WRITE WORLD_READ"
+            "other write on a file|sdk/include/vellum/core.hpp|OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ WORLD_WRITE"
+            "setuid alone|vellum_cli.py|OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE SETUID"
+            "setgid alone|vellum_cli.py|OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE SETGID"
+            "sticky alone on a directory|sdk/include|1755"
+            "group write on a directory|sdk/include|OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE")
+        string(REPLACE "|" ";" _f "${_bit_case}")
+        list(GET _f 0 _what)
+        list(GET _f 1 _path)
+        list(GET _f 2 _bits)
+        separate_arguments(_bits)
+        string(MAKE_C_IDENTIFIER "${_what}" _name)
+        _provenance_copy("${_staged}" "${_name}" _copy)
+        if(_bits MATCHES "^[0-7]+$")
+            # file(CHMOD) has no sticky-bit specifier.
+            execute_process(COMMAND chmod ${_bits} "${_copy}/${_path}" RESULT_VARIABLE _chmod_rc)
+            if(NOT _chmod_rc EQUAL 0)
+                message(FATAL_ERROR "sdk-provenance: chmod ${_bits} ${_path} failed")
+            endif()
+        elseif(IS_DIRECTORY "${_copy}/${_path}")
+            file(CHMOD "${_copy}/${_path}" DIRECTORY_PERMISSIONS ${_bits})
+        else()
+            file(CHMOD "${_copy}/${_path}" FILE_PERMISSIONS ${_bits})
+        endif()
+        _provenance_expect("${_what}" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "${_path} has a mode")
+    endforeach()
+    # A reason naming a path with a backslash and a quote is still one JSON
+    # string that reports that path.
+    _provenance_copy("${_staged}" odd-name _copy)
+    set(_odd "sdk/odd\\na\"me")
+    # mkdir(1): CMake's own file commands turn a backslash into a separator.
+    execute_process(COMMAND mkdir -m 0775 "${_copy}/${_odd}" RESULT_VARIABLE _mkdir_rc)
+    if(NOT _mkdir_rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: could not create '${_odd}'")
+    endif()
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    string(JSON _odd_reason ERROR_VARIABLE _odd_error GET "${_json}" reason)
+    if(_odd_error OR NOT _odd_reason MATCHES "^sdk/odd\\\\na\"me has a mode")
+        message(FATAL_ERROR "sdk-provenance: a reason naming '${_odd}' is not that path in valid JSON (${_odd_error}):\n${_json}")
+    endif()
+    message(STATUS "sdk-provenance: a reason naming an odd path stays valid JSON")
     _provenance_copy("${_staged}" exec-header _copy)
     file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
         OWNER_EXECUTE GROUP_READ WORLD_READ)
