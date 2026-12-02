@@ -23,6 +23,7 @@
    "tools/ci/source_selftests.json",
    "tools/ci/source_selftests.py",
    "tools/ci/spawn_none_build_path_reviews.json",
+   "tools/cmake/PulpConfig.cmake.in",
    "tools/cmake/PulpTestData.cmake",
    "tools/motion/visual/requirements.lock",
    "tools/scripts",
