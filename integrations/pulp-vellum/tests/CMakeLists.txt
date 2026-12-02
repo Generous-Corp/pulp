@@ -105,6 +105,20 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             target_compile_definitions(pulp-test-pulp-vellum-editor PRIVATE
                 PULP_TEST_VELLUM_CLAP=1)
         endif()
+        # An editor registers Dawn on behalf of its plug-in's bundle: the
+        # editor binary must import Vellum's bundle-scoped bootstrap, which
+        # Vellum uses to name both bundles when a second plug-in built against
+        # another gpu-runtime is refused. The test file calls only Pulp's
+        # register_editor_dawn_bootstrap, so the import comes from editor.hpp.
+        if(APPLE)
+            add_test(NAME pulp-vellum-editor-registers-dawn-per-bundle
+                COMMAND ${CMAKE_COMMAND}
+                    -DSYMBOL=register_native_dawn_bootstrap_for_bundle
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_imported_symbol.cmake
+                    $<TARGET_FILE:pulp-test-pulp-vellum-editor>)
+            set_tests_properties(pulp-vellum-editor-registers-dawn-per-bundle PROPERTIES
+                LABELS pulp-vellum-editor TIMEOUT 30)
+        endif()
         if(TARGET Vellum::MirrorView_script)
             target_link_libraries(pulp-test-pulp-vellum-editor PRIVATE Vellum::MirrorView_script)
             target_compile_definitions(pulp-test-pulp-vellum-editor PRIVATE
