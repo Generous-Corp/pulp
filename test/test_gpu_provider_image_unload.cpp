@@ -12,13 +12,22 @@
 // macOS never unloads an image that holds thread-local variables or
 // Objective-C metadata. The stand-in plug-in images carry neither (the device
 // layer keeps none of its own), so the first one really leaves the process;
-// the test checks that it did before loading the second.
+// the test checks that it did before loading the second. Both stand-ins are the
+// same code, so the second could be mapped where the first was and run a stale
+// pointer by luck; the first image's address range is reserved, inaccessible,
+// before the second loads, so any call into it faults.
 
 #include "support/gpu_device_expectation.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <dlfcn.h>
+#include <mach-o/loader.h>
+#include <sys/mman.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 
 namespace {
 
@@ -26,6 +35,26 @@ using ComputeReady = int (*)();
 
 const char* image_a = PULP_TEST_PROVIDER_IMAGE_A;
 const char* image_b = PULP_TEST_PROVIDER_IMAGE_B;
+
+// The span of address space a loaded image's segments occupy.
+std::size_t mapped_span(const void* base) {
+    const auto* header = static_cast<const mach_header_64*>(base);
+    const auto* command = reinterpret_cast<const load_command*>(header + 1);
+    std::uint64_t low = UINT64_MAX;
+    std::uint64_t high = 0;
+    for (std::uint32_t index = 0; index < header->ncmds; ++index) {
+        if (command->cmd == LC_SEGMENT_64) {
+            const auto* segment = reinterpret_cast<const segment_command_64*>(command);
+            if (segment->vmsize != 0 && segment->initprot != 0) {
+                low = std::min(low, segment->vmaddr);
+                high = std::max(high, segment->vmaddr + segment->vmsize);
+            }
+        }
+        command = reinterpret_cast<const load_command*>(reinterpret_cast<const char*>(command) +
+                                                        command->cmdsize);
+    }
+    return high > low ? static_cast<std::size_t>(high - low) : 0;
+}
 
 } // namespace
 
@@ -35,10 +64,17 @@ TEST_CASE("A Pulp plug-in image unloaded before any device exists leaves nothing
     void* first = dlopen(image_a, RTLD_NOW | RTLD_LOCAL);
     INFO((first == nullptr ? dlerror() : ""));
     REQUIRE(first != nullptr);
+    Dl_info info{};
+    REQUIRE(dladdr(dlsym(first, "pulp_test_image_compute_ready"), &info) != 0);
+    void* const first_base = info.dli_fbase;
+    const std::size_t first_span = mapped_span(first_base);
+    REQUIRE(first_span != 0);
     REQUIRE(dlclose(first) == 0);
     // The first image really left the process, so anything that still pointed
     // into it would now point at unmapped memory.
     REQUIRE(dlopen(image_a, RTLD_NOW | RTLD_NOLOAD) == nullptr);
+    void* const guard = mmap(first_base, first_span, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    REQUIRE(guard == first_base);
 
     void* second = dlopen(image_b, RTLD_NOW | RTLD_LOCAL);
     INFO((second == nullptr ? dlerror() : ""));
@@ -48,6 +84,7 @@ TEST_CASE("A Pulp plug-in image unloaded before any device exists leaves nothing
     REQUIRE(ready != nullptr);
     const int result = ready();
     dlclose(second);
+    munmap(guard, first_span);
     if (result != 1)
         pulp::test::gpu_unavailable("the second plug-in image's GpuCompute found no device");
 }
