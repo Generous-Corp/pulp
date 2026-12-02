@@ -265,7 +265,7 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
     claim_id, until = sorted(live, key=lambda item: item[1], reverse=True)[0]
     until_text = until.strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"✗ pre-push: live repair-claim {claim_id} until {until_text} on {repo}#{pr['number']}; post repair-claim-released or wait. "
-          f"If this is your own claim, set PULP_REPAIR_CLAIM_ID={claim_id} and push again.", file=sys.stderr)
+          f"If this is your own claim, set PULP_REPAIR_CLAIM_ID={shlex.quote(claim_id)} and push again.", file=sys.stderr)
     return 1
 
 

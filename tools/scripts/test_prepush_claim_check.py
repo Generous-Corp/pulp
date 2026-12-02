@@ -138,6 +138,15 @@ print(json.dumps({'data': {'repository': result}}))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("live repair-claim lane-b", result.stderr)
 
+    def test_a_hostile_claim_owner_is_inert_in_the_suggested_assignment(self):
+        owner = "x;touch${IFS}/tmp/p"  # a take accepts any non-space run
+        comments = [{"id": 10, "body": self.MINE},
+                    {"id": 11, "body": f"repair-claim-taken: {owner} from lane-a reason=idle"}]
+        result = self.run_check(comments, own="lane-a")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"PULP_REPAIR_CLAIM_ID={shlex.quote(owner)} ", result.stderr)
+        self.assertNotIn("PULP_REPAIR_CLAIM_ID=x;touch", result.stderr)
+
     def test_a_record_does_not_exempt_another_sessions_claim(self):
         _, lane = self.worktrees()
         self.record(lane)
