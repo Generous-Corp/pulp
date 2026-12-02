@@ -541,6 +541,18 @@ the installed-SDK plug-in. Two things follow:
   linking the device layer, and that archive's `wgpuCreateInstance` (a
   `dawn_proc` stub whose table nobody installs) won over the provider's, so
   Dawn calls returned null. `nm -gU <binary> | grep _wgpu` must be empty.
+  `gpu-runtime-installer-topology` checks it (`--mode vellum-provider`).
+- The provider leaves Dawn's proc table to the host: nothing GPU initializes
+  until someone registers gpu-runtime's native bootstrap. GPU audio registers
+  it lazily without a bundle (`ensure_provider_dawn_bootstrap`, at the
+  acquisition seam and in shared-I/O), so offline renders, tests and
+  standalone apps work with no editor; the registry accepts a later bundle
+  registration of the same revision. A test that creates `GpuCompute`
+  directly is its own host in the mode and links
+  `test/harness/provider_dawn_bootstrap.cpp`. Before this, every such test
+  read the uninitialized stack as "no GPU" and skipped green; GPU tests now
+  ask the OS (`test/support/gpu_device_expectation.hpp`) and fail on real
+  hardware instead.
 - Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
   because the provider installs Vellum's. A Pulp hook would replace them.
 

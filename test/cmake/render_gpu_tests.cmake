@@ -40,9 +40,18 @@ if(PULP_ENABLE_GPU)
     # browser GPU-audio proof — it is what makes "the WGSL is causally upstream of
     # the audio samples" a checked claim in normal CI, where there is no browser.
     # Public API only (no Dawn headers); the cases SKIP when no device is available.
+    # It creates its GpuCompute directly, so on Vellum's provider library it
+    # bootstraps Dawn itself, as a host would.
+    set(_pulp_kernel_override_bootstrap "")
+    set(_pulp_kernel_override_defs "")
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        set(_pulp_kernel_override_bootstrap harness/provider_dawn_bootstrap.cpp)
+        set(_pulp_kernel_override_defs COMPILE_DEFINITIONS PULP_TEST_DAWN_FROM_PROVIDER=1)
+    endif()
     pulp_add_test_suite(pulp-test-gpu-compute-kernel-override
-        SOURCES test_gpu_compute_kernel_override.cpp
-        LIBRARIES pulp::gpu-compute
+        SOURCES test_gpu_compute_kernel_override.cpp ${_pulp_kernel_override_bootstrap}
+        LIBRARIES pulp::gpu-compute pulp-test-gpu-expectation
+        ${_pulp_kernel_override_defs}
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})
 endif()
 

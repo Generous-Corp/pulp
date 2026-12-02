@@ -6,6 +6,7 @@
 
 #include "detail/dawn_shared_io_provider.hpp"
 #include "detail/gpu_compute_acquisition.hpp"
+#include "support/gpu_device_expectation.hpp"
 
 #include <gpu_runtime/dawn_native_bootstrap.hpp>
 #include <pulp/audio/buffer.hpp>
@@ -53,7 +54,7 @@ TEST_CASE("GPU audio bootstraps Dawn on Vellum's provider library with no editor
 
     auto acquired = pulp::gpu_audio::detail::acquire_compute();
     if (no_gpu(acquired.reason))
-        SKIP("no GPU adapter for GPU audio");
+        pulp::test::gpu_unavailable("no GPU adapter for GPU audio");
     INFO("reason " << static_cast<int>(acquired.reason));
     REQUIRE(acquired.reason == GpuAudioUnavailableReason::None);
     REQUIRE(acquired.device != nullptr);
@@ -78,7 +79,7 @@ TEST_CASE("GPU audio accepts a bundle registration made before it on Vellum's pr
 
     auto acquired = pulp::gpu_audio::detail::acquire_compute();
     if (no_gpu(acquired.reason))
-        SKIP("no GPU adapter for GPU audio");
+        pulp::test::gpu_unavailable("no GPU adapter for GPU audio");
     REQUIRE(acquired.reason == GpuAudioUnavailableReason::None);
     REQUIRE(acquired.device != nullptr);
     auto shared = DawnSharedIoProvider::create({});
@@ -148,7 +149,7 @@ TEST_CASE("An offline render through HeadlessHost takes the GPU path on Vellum's
     REQUIRE(effect->prepared());
     const auto reason = effect->node()->gpu_unavailable_reason();
     if (no_gpu(reason))
-        SKIP("no GPU adapter for GPU audio");
+        pulp::test::gpu_unavailable("no GPU adapter for GPU audio");
     INFO("reason " << static_cast<int>(reason));
     REQUIRE(reason == GpuAudioUnavailableReason::None);
     REQUIRE(effect->node()->gpu_available());

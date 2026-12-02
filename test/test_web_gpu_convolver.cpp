@@ -11,6 +11,7 @@
 #include <cmath>
 #include <memory>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using namespace pulp::gpu_audio;
 using pulp::audio::BufferView;
@@ -113,10 +114,10 @@ TEST_CASE("WebGpuConvolver matches the blocking GpuConvolver", "[gpu_audio][web]
     std::vector<uint32_t> seqs;
     for (uint32_t b = 0; b < kBlocks; ++b) seqs.push_back(b);
     const auto want = reference_blocks(ir, seqs);
-    if (want.empty()) SKIP(kNoGpu);
+    if (want.empty()) pulp::test::gpu_unavailable(kNoGpu);
 
     auto gpu = make_device();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu) pulp::test::gpu_unavailable(kNoGpu);
     if (const auto why = software_adapter(*gpu); !why.empty())
         SKIP(why);
 
@@ -165,10 +166,10 @@ TEST_CASE("WebGpuConvolver matches the blocking GpuConvolver", "[gpu_audio][web]
 TEST_CASE("WebGpuConvolver delivers pipelined blocks in order", "[gpu_audio][web][gpu]") {
     const auto ir = make_ir();
     const auto want = reference_blocks(ir, {0, 1, 2});
-    if (want.empty()) SKIP(kNoGpu);
+    if (want.empty()) pulp::test::gpu_unavailable(kNoGpu);
 
     auto gpu = make_device();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu) pulp::test::gpu_unavailable(kNoGpu);
     if (const auto why = software_adapter(*gpu); !why.empty())
         SKIP(why);
 
@@ -207,10 +208,10 @@ TEST_CASE("WebGpuConvolver expiry does not corrupt the overlap-add history",
     const auto ir = make_ir();
     // Reference: blocks 0 and 1 land, block 2 never does, block 3 lands.
     const auto want = reference_blocks(ir, {0, 1, 3});
-    if (want.empty()) SKIP(kNoGpu);
+    if (want.empty()) pulp::test::gpu_unavailable(kNoGpu);
 
     auto gpu = make_device();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu) pulp::test::gpu_unavailable(kNoGpu);
     if (const auto why = software_adapter(*gpu); !why.empty())
         SKIP(why);
 
@@ -256,7 +257,7 @@ TEST_CASE("WebGpuConvolver expiry does not corrupt the overlap-add history",
 TEST_CASE("WebGpuConvolver rejects submits at the depth cap", "[gpu_audio][web][gpu]") {
     const auto ir = make_ir();
     auto gpu = make_device();
-    if (!gpu) SKIP(kNoGpu);
+    if (!gpu) pulp::test::gpu_unavailable(kNoGpu);
 
     WebGpuConvolver conv;
     REQUIRE(conv.prepare(gpu.get(), static_cast<int>(kSr), static_cast<int>(kBlock),

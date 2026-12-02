@@ -321,7 +321,8 @@
 
     # GPU compute tests.
     add_executable(pulp-test-gpu-compute test_gpu_compute.cpp)
-    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain)
+    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain
+        pulp-test-gpu-expectation)
     # On Vellum's provider library the test, as its own host, bootstraps Dawn.
     if(PULP_UI_FROM_VELLUM_IN_TREE)
         target_sources(pulp-test-gpu-compute PRIVATE harness/provider_dawn_bootstrap.cpp)
@@ -774,7 +775,7 @@
             add_executable(pulp-test-gpu-dawn-shared-io-provider-conformance
                 test_gpu_dawn_shared_io_provider_conformance.cpp)
             target_link_libraries(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
-                pulp::gpu-audio Catch2::Catch2WithMain)
+                pulp::gpu-audio Catch2::Catch2WithMain pulp-test-gpu-expectation)
             target_include_directories(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
                 ../core/gpu_audio/src)
             target_compile_definitions(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE

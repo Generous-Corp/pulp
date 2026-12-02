@@ -10,6 +10,7 @@
 #include <cmath>
 #include <complex>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using namespace pulp::gpu_audio;
 using pulp::signal::WindowFunction;
@@ -28,7 +29,7 @@ TEST_CASE("GpuStft analyze magnitude matches CPU windowed FFT", "[gpu_audio][stf
     constexpr uint32_t FFT = 512;
     GpuStft st;
     REQUIRE(st.prepare(FFT, WindowFunction::Type::hann));
-    if (!st.gpu_available()) SKIP(kNoGpu);
+    if (!st.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<float> frame(FFT);
     for (uint32_t i = 0; i < FFT; ++i) frame[i] = std::sin(0.05f * i) + 0.3f * std::cos(0.017f * i);
@@ -54,7 +55,7 @@ TEST_CASE("GpuStft analyze/synthesize overlap-add reconstructs (COLA)", "[gpu_au
     constexpr uint32_t FFT = 256, HOP = 128;  // Hann at 50% overlap → COLA
     GpuStft st;
     REQUIRE(st.prepare(FFT, WindowFunction::Type::hann));
-    if (!st.gpu_available()) SKIP(kNoGpu);
+    if (!st.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
 
     constexpr int NF = 12;
     const int L = (NF - 1) * static_cast<int>(HOP) + static_cast<int>(FFT);

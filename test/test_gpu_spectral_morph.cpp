@@ -12,6 +12,7 @@
 #include <complex>
 #include <memory>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using namespace pulp::gpu_audio;
 
@@ -48,7 +49,7 @@ TEST_CASE("GpuSpectralMorph blends two spectra", "[gpu_audio][spectral][gpu]") {
     constexpr uint32_t FFT = 512, KA = 15, KB = 40;
     GpuSpectralMorph m;
     REQUIRE(m.prepare(FFT));
-    if (!m.gpu_available()) SKIP(kNoGpu);
+    if (!m.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<float> fa(FFT), fb(FFT);
     for (uint32_t i = 0; i < FFT; ++i) {
@@ -79,7 +80,7 @@ TEST_CASE("GpuSpectralMorph blends two spectra", "[gpu_audio][spectral][gpu]") {
 TEST_CASE("GpuSpectralMorph render before capture fails", "[gpu_audio][spectral][gpu]") {
     GpuSpectralMorph m;
     REQUIRE(m.prepare(256));
-    if (!m.gpu_available()) SKIP(kNoGpu);
+    if (!m.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
     std::vector<float> out(256, 0.0f);
     REQUIRE_FALSE(m.render(0.5f, out.data()));  // neither endpoint captured
 }
@@ -93,7 +94,7 @@ TEST_CASE("GpuSpectralFreeze and GpuSpectralMorph share one device",
     constexpr uint32_t FFT = 512, HOP = 128, KF = 21, KA = 15, KB = 40;
 
     auto device = pulp::render::GpuCompute::create();
-    if (!device || !device->initialize_standalone()) SKIP(kNoGpu);
+    if (!device || !device->initialize_standalone()) pulp::test::gpu_unavailable(kNoGpu);
 
     GpuSpectralFreeze fz;
     GpuSpectralMorph mo;

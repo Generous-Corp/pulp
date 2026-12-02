@@ -185,7 +185,10 @@ set_tests_properties(gpu-runtime-mode-consistency
 # One Dawn proc-table installer per image: the device-only consumer always, and
 # the GPU-audio provider probe (render plus gpu_audio) where it is configured.
 if(APPLE AND Python3_Interpreter_FOUND)
-    if(PULP_HAS_GPU_RUNTIME)
+    if(PULP_HAS_GPU_RUNTIME AND PULP_UI_FROM_VELLUM_IN_TREE)
+        # The device layer is Vellum's provider library, which owns Dawn.
+        set(_pulp_gpu_topology_mode vellum-provider)
+    elseif(PULP_HAS_GPU_RUNTIME)
         set(_pulp_gpu_topology_mode gpu-runtime)
     else()
         set(_pulp_gpu_topology_mode pulp)
