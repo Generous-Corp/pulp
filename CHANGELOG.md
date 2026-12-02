@@ -9,6 +9,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12703"></a>
+## [1.270.3] - 2026-12-02
+
+- release/version bump ([#13263](https://github.com/Generous-Corp/pulp/pull/13263))
+- fix/vellum staging manifest pin ([#13259](https://github.com/Generous-Corp/pulp/pull/13259))
+- fix/gates selftest io qos ([#13257](https://github.com/Generous-Corp/pulp/pull/13257))
+- release/version bump ([#13260](https://github.com/Generous-Corp/pulp/pull/13260))
+- feature/c4a row10 vellum suite lane rows ([#13249](https://github.com/Generous-Corp/pulp/pull/13249))
+
 <a id="v12702"></a>
 ## [1.270.2] - 2026-12-02
 
@@ -14267,6 +14276,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.270.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.270.3
 [1.270.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.270.2
 [1.270.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.270.1
 [1.270.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.270.0
