@@ -548,8 +548,10 @@ void maybe_execute_screenshot_profile(KitProfileResult& profile, const fs::path&
         profile, "error", "capability-unavailable",
         "Executing screenshot profiles is unavailable in this SDK, which serves its UI from "
         "Vellum and builds no pulp-screenshot. Render a UI script at its own size with: "
-        "vellum screenshot --bundle <entrypoint> --output P.png. Sized kit-profile capture "
-        "is tracked in https://github.com/Generous-Corp/vellum/issues/946");
+        "vellum screenshot --bundle <prepared Vellum authoring bundle> --output P.png. "
+        "Prepare the exported pulpUiScripts entrypoint as a Vellum authoring bundle first. "
+        "Sized kit-profile capture is tracked in "
+        "https://github.com/Generous-Corp/vellum/issues/946");
     profile.status = "fail";
     return;
 #else
@@ -706,11 +708,15 @@ KitProfileResult verify_screenshot_profile(const fs::path& root, const JsonValue
                           "Screenshot profile visualToleranceBytes must be zero or greater");
     }
 
+#if PULP_CLI_VIEW_CAPTURE
     if (dimensions && project_root.empty() && options.execute_screenshots) {
         add_profile_issue(
             profile, "error", "missing-project-root",
             "Screenshot execution requires --project or a Pulp project working directory");
     } else if (dimensions) {
+#else
+    if (dimensions) {
+#endif
         maybe_execute_screenshot_profile(profile, root, project_root, profile_json, *dimensions,
                                          options);
     }

@@ -366,12 +366,15 @@ function(_vellum_in_tree_kit_verify_screenshots cli scratch)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "real: control: kit verify without --execute-screenshots failed in the mode (${_rc}):\n${_out}${_err}")
     endif()
-    execute_process(COMMAND "${cli}" kit verify "${_kit}" --project "${_project}"
+    execute_process(COMMAND "${cli}" kit verify "${_kit}"
             --execute-screenshots --json
-        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-    if(_rc EQUAL 0)
-        message(FATAL_ERROR "real: kit verify --execute-screenshots passed in the mode:\n${_out}${_err}")
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
+        WORKING_DIRECTORY "${PULP_SOURCE_DIR}/..")
+    if(NOT _rc EQUAL 1)
+        message(FATAL_ERROR "real: kit verify --execute-screenshots did not return exit 1 in the mode (${_rc}):\n${_out}${_err}")
     endif()
+    _expect("${_out}" "\"ok\":false" "kit verify's top-level failure")
+    _expect("${_out}" "\"kind\":\"pulp-screenshot-profile\",\"status\":\"fail\"" "kit verify's screenshot profile failure")
     _expect("${_out}" "\"code\":\"capability-unavailable\"" "kit verify's typed refusal")
     _expect("${_out}" "vellum screenshot --bundle" "kit verify naming vellum screenshot")
     _expect("${_out}" "vellum/issues/946" "kit verify naming the sized-capture issue")
