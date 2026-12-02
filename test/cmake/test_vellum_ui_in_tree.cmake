@@ -278,36 +278,12 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     set(_stub "${scratch}/vellum-stub.sh")
     file(WRITE "${_stub}" "#!/bin/sh\necho \"stub-vellum $*\" >> \"$VELLUM_STUB_LOG\"\necho STUB-STDOUT\nexit \"$VELLUM_STUB_EXIT\"\n")
     file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-    # First record the compute verdict from a passing Vellum response. The
-    # host may legitimately report pass, fail, or unavailable; each branch is
-    # checked against the exact combined-exit contract below.
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
-            VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
-            "${cli}" doctor gpu --json
-        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-    if(_rc EQUAL 0 OR _rc EQUAL 1 OR _rc EQUAL 2)
-        string(JSON _json_error ERROR_VARIABLE _json_error GET "${_out}" verdict)
-        if(_json_error)
-            message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_json_error}\n${_out}")
-        endif()
-    else()
-        message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
-    endif()
-    string(JSON _probes GET "${_out}" probes)
-    string(JSON _count LENGTH "${_out}" probes)
-    math(EXPR _last "${_count} - 1")
-    set(_compute "")
-    foreach(_i RANGE ${_last})
-        string(JSON _id GET "${_out}" probes ${_i} probe_id)
-        if(_id STREQUAL "gpu-compute-magnitude")
-            string(JSON _compute GET "${_out}" probes ${_i} verdict)
-        endif()
-    endforeach()
-    if(_compute STREQUAL "")
-        message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
-    endif()
-
-    foreach(_case "4|vellum/issues/891" "5|" "1|")
+    # Every invocation derives its expected verdict and exit from its OWN
+    # output: the host may legitimately measure compute as pass, fail or
+    # unavailable, and a verdict sampled from another invocation could differ.
+    # Vellum 0 is in the loop so a call site that returns 0 whenever Vellum
+    # succeeds fails here whichever way compute came out.
+    foreach(_case "0|" "4|vellum/issues/891" "5|" "1|")
         string(REPLACE "|" ";" _f "${_case}")
         list(GET _f 0 _vellum_exit)
         list(GET _f 1 _needle)
@@ -316,23 +292,44 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
                 VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=${_vellum_exit}
                 "${cli}" doctor gpu --json
             RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
-        string(JSON _json_verdict GET "${_out}" verdict)
-        if(NOT _json_verdict STREQUAL "unavailable")
-            message(FATAL_ERROR "real: doctor gpu's Pulp-only JSON verdict was '${_json_verdict}', not unavailable:\n${_out}")
+        string(JSON _json_verdict ERROR_VARIABLE _verdict_error GET "${_out}" verdict)
+        if(_verdict_error)
+            message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_verdict_error}\n${_out}${_err}")
+        endif()
+        string(JSON _probe_count LENGTH "${_out}" probes)
+        math(EXPR _last "${_probe_count} - 1")
+        set(_compute "")
+        foreach(_i RANGE ${_last})
+            string(JSON _id GET "${_out}" probes ${_i} probe_id)
+            if(_id STREQUAL "gpu-compute-magnitude")
+                string(JSON _compute GET "${_out}" probes ${_i} verdict)
+            endif()
+        endforeach()
+        if(_compute STREQUAL "")
+            message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+        endif()
+        # The renderer probes are always recorded unavailable in the mode, and
+        # a measured compute failure outranks them: the Pulp-only verdict is
+        # fail then, and unavailable otherwise.
+        if(_compute STREQUAL "fail")
+            set(_expected_verdict fail)
+        else()
+            set(_expected_verdict unavailable)
+        endif()
+        if(NOT _json_verdict STREQUAL _expected_verdict)
+            message(FATAL_ERROR "real: doctor gpu's Pulp-only JSON verdict was '${_json_verdict}', expected '${_expected_verdict}' with compute ${_compute}:\n${_out}")
         endif()
         _reject("${_out}${_err}" "unavailable in this SDK|validation failed"
             "doctor gpu refused, invalid, or built without its compute probe in the mode")
         file(READ "${scratch}/vellum-stub.log" _log)
         _expect("${_log}" "stub-vellum diagnose-gpu" "doctor gpu forwarding rendering to vellum diagnose-gpu")
-        # Vellum's answer combines with the observed compute verdict. A
-        # compute failure dominates every rendering answer; unavailable or
-        # unverified compute cannot pass even when Vellum succeeds.
-        if(_compute STREQUAL "fail")
+        # Vellum's answer combines with this invocation's compute verdict. A
+        # failure on either side is 1 and outranks unavailable; 0 needs both
+        # to pass; anything else is 2.
+        if(_compute STREQUAL "fail" OR _vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
             set(_expected 1)
         elseif(_compute STREQUAL "pass" AND _vellum_exit EQUAL 0)
             set(_expected 0)
-        elseif(_vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
-            set(_expected 1)
         else()
             set(_expected 2)
         endif()

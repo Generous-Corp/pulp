@@ -587,7 +587,8 @@ Exit status is part of the result contract:
 In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), Pulp's
 own check is the compute probe. The Renderer3D and Skia/Graphite probes are
 recorded as unavailable, so the JSON result's own verdict is `unavailable`
-(Pulp proves no rendering there), and rendering health is handed to
+(Pulp proves no rendering there) unless the compute probe measured a failure,
+which outranks them and makes the verdict `fail`; rendering health is handed to
 `vellum diagnose-gpu`, found the way [`pulp ui`](#ui) finds the Vellum CLI.
 Under `--json` Vellum's output goes to standard error, so standard output stays
 one document. The exit status combines the compute probe's verdict with
@@ -606,9 +607,11 @@ own report is surfaced separately, never folded into the verdict.
 
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source
-checkout. In this verified Vellum mode, the `pulp_gpu_doctor` MCP tool exposes
-the same typed result and exit meaning through the installed sibling binaries;
-an MCP client receives the evidence even when the status is 1 or 2.
+checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result through
+the installed sibling binaries. Its parity with the command's exit status is
+verified for the default mode only; in the Vellum mode, where the exit status
+can differ from the JSON verdict, MCP parity is not yet covered by an installed
+MCP test.
 
 `pulp doctor --host-quirks` reports whether Pulp is enforcing DAW
 host-quirk accommodations and under which policy. It prints the effective

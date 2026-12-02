@@ -381,9 +381,11 @@ only where they exist). The module lists it as `unbuilt`.
 ### CLI tests in the in-tree Vellum UI mode
 
 `pulp-cli` builds in `PULP_UI_FROM_VELLUM_IN_TREE`, but without its design
-commands and the native GPU probes: `pulp design` and `pulp validate
---screenshot` exit 2 as unavailable, and `pulp gpu probe` / `pulp doctor gpu`
-have nothing callable. A CLI test that drives one of those either expects the
+commands and the native renderer probes: `pulp validate --screenshot` is
+retired (exit 1, naming `vellum screenshot`), `pulp design` forwards to
+`vellum design`, `pulp doctor gpu` runs the compute probe and forwards rendering
+to `vellum diagnose-gpu` (exit 2 when unavailable), and `pulp gpu probe` has
+nothing callable. A CLI test that drives one of those either expects the
 refusal there (the shellout lifecycle suite's design case does, under
 `PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
 `integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
