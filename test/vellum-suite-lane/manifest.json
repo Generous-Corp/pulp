@@ -1651,6 +1651,9 @@
   "test/fixtures/data_display_editor": {
    "disposition": "triage-pending"
   },
+  "vellum-auv3-legacy-editor-route": {
+   "disposition": "triage-pending"
+  },
   "view-webview-detector-owner": {
    "disposition": "triage-pending"
   },
