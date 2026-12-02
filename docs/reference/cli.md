@@ -313,7 +313,7 @@ capture.
 
 In an SDK whose UI comes from Vellum, `--screenshot` is retired and counts as a
 failed check. The editor is a Vellum view, so capture its UI with
-`vellum screenshot --bundle B --output P.png`. Capturing a built plug-in's
+`vellum screenshot --bundle B --output editor.png`. Capturing a built plug-in's
 editor is tracked in
 [vellum#894](https://github.com/Generous-Corp/vellum/issues/894).
 

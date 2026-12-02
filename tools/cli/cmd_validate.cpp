@@ -628,7 +628,7 @@ int cmd_validate(const std::vector<std::string>& args) {
     if (screenshot) {
         std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
                      "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
-                     "--output P.png\n"
+                     "--output editor.png\n"
                      "  Capturing a built plug-in's editor is tracked in "
                      "https://github.com/Generous-Corp/vellum/issues/894\n";
         ++total;
@@ -637,7 +637,7 @@ int cmd_validate(const std::vector<std::string>& args) {
             report_entries.push_back(
                 "    {\"type\": \"screenshot\", \"status\": \"unavailable\", "
                 "\"code\": \"capability-unavailable\", "
-                "\"replacement\": \"vellum screenshot --bundle B --output P.png\", "
+                "\"replacement\": \"vellum screenshot --bundle B --output editor.png\", "
                 "\"tracking\": \"https://github.com/Generous-Corp/vellum/issues/894\"}");
     }
 #endif
