@@ -1,0 +1,54 @@
+{
+  "id": "link-floor-vellum-editor-debt",
+  "title": "StepSequencer's view-stack link-floor debt applies only where Pulp's view is the editor",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "link-floor-vellum-editor-debt-20261130",
+  "owned_paths": [
+    ".agents/skills/playback/SKILL.md",
+    ".agents/skills/timeline/SKILL.md",
+    "docs/status/sequencer-exposure/rows/link-floor-vellum-editor-debt.json"
+  ],
+  "evidence": [
+    {
+      "path": "tools/cmake/PulpLinkFloor.cmake",
+      "needles": [
+        "NOT PULP_UI_FROM_VELLUM_IN_TREE"
+      ]
+    },
+    {
+      "path": ".agents/skills/playback/SKILL.md",
+      "needles": [
+        "`StepSequencer` opens the generated Vellum editor"
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "`NOT PULP_UI_FROM_VELLUM_IN_TREE`, because in that tree a plug-in's default"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "The link-floor gate's expected debt list changes only in the in-tree Vellum configure; no installed header, target or sequencer contract changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI command, flag, or output contract changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation, schema, or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No runtime operation, executor binding, grant, or profile policy changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No design-time capability or authoring contract changes."
+    }
+  }
+}
