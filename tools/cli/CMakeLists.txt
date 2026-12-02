@@ -197,10 +197,12 @@ add_executable(pulp-cli
 # unconditionally leaves unresolved design_tweaks symbols at link time.
 #
 # With the UI from Vellum in tree the design authoring library is Vellum's, so
-# the CLI treats design import as off and `pulp design` reports it unavailable.
+# the CLI builds no design import and `pulp design <verb>` forwards to
+# `vellum design` (cmd_design.cpp).
 set(_pulp_cli_design_import "${PULP_ENABLE_DESIGN_IMPORT}")
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_cli_design_import OFF)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_DESIGN_FROM_VELLUM=1)
 endif()
 if(_pulp_cli_design_import)
     target_sources(pulp-cli PRIVATE

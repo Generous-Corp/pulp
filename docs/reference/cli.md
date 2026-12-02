@@ -1458,6 +1458,14 @@ layouts where the project repo and the Pulp SDK live in different directories.
 The selected build environment is the authority for supported behavior. `pulp design` prints the
 chosen root, build dir, and script path so the provenance is explicit.
 
+In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), the offline verbs forward
+their arguments and exit status to `vellum design`, found the way [`pulp ui`](#ui) finds the Vellum
+CLI: `lint` and `diff` become `md-lint` and `md-diff`, and `compile`, `lint-adherence`, `record`,
+`gallery`, `tweak`, `handoff` and `variants` keep their names. Vellum's `gallery` lists cards
+(with `--no-render` or `--json`) but does not render them yet, so the card images `pulp design
+gallery` drew are not there. The live design tool is retired there; `pulp design` with no verb exits
+2 and points to `vellum dev`.
+
 The design tool chat now supports provider/model-aware local execution in the UI.
 The current app exposes a provider selector (`Claude`, `Codex`), a model selector,
 and a reasoning-effort selector for Codex/OpenAI models.
