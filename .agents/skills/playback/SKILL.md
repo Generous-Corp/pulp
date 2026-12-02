@@ -1230,6 +1230,12 @@ view, while packaging-driven `playback` remains per-target debt. Its processor
 implements the host seam and embeds the real piano-roll view, while the editor
 and view modules remain independent of playback.
 
+With the UI from Vellum in tree (`PULP_UI_FROM_VELLUM_IN_TREE`) there is no
+Pulp view stack and `StepSequencer` opens the generated Vellum editor, so its
+`canvas`, `view`, `editor_bridge` and `render` debt is appended only where
+Pulp's view is the editor. The `pulp-view` chain above, and with it the
+`playback` edge it carries, does not exist in that tree.
+
 That interface hands out `UiPlayhead` **by value**, and the reason is specific to
 this module: `TransportSnapshot` borrows `const CompiledTempoMap*` from the
 compiled program. That is correct for a block renderer, which consumes the

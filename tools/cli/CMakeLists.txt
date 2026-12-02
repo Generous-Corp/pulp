@@ -238,7 +238,8 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     # pulp::format-core rather than the pulp::format umbrella, whose
     # pulp::format-view half carries the Vellum editor adapter here; either
     # that or the Vellum-backed UI names would make pulp-cpp load Vellum's
-    # shared libraries for no command.
+    # shared libraries for no command. `pulp doctor gpu` still runs its
+    # view-free compute probe and forwards render health to Vellum.
     target_link_libraries(pulp-cli PRIVATE
         pulp::runtime pulp::tool-audio pulp::audio-analysis
         pulp::ship pulp::format-core pulp::host pulp::content)
@@ -251,8 +252,9 @@ else()
 endif()
 # The renderer GPU probes and health oracles render through Pulp's 2D renderer,
 # so a tree without them (the in-tree Vellum mode) keeps the result models and
-# reports those recipes and `pulp doctor gpu` unavailable. The compute and STFT
-# recipes need only the GPU device layer, so the mode still runs them.
+# reports those recipes unavailable (`pulp doctor gpu` records its renderer
+# probes unavailable and hands rendering to `vellum diagnose-gpu`). The compute
+# and STFT recipes need only the GPU device layer, so the mode still runs them.
 if(NOT TARGET pulp::tool-gpu-probe-recipes)
     target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-probe-model
         $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-compute-recipes>)
@@ -262,8 +264,14 @@ if(NOT TARGET pulp::tool-gpu-compute-recipes)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_COMPUTE_GPU_PROBES=0)
 endif()
 if(NOT TARGET pulp::tool-gpu-health-probes)
-    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model)
+    # The mode keeps the compute probe and forwards rendering health to
+    # `vellum diagnose-gpu` (cmd_doctor_gpu.cpp).
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model
+        $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-compute>)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-health-compute)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_COMPUTE=0)
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)

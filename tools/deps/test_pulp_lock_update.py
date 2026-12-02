@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import gzip
 import hashlib
 import io
 import json
 import os
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +44,33 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+STAGEABLE = (("sdk/lib/cmake/Vellum/VellumConfig.cmake", b"set(Vellum_FOUND TRUE)\n"),
+             ("sdk/share/doc/Vellum/NOTICE.md", b"Vellum notice\n"),
+             ("vellum_cli.py", b"print('vellum')\n"))
+
+
+def sdk_archive_bytes(members=STAGEABLE) -> bytes:
+    """A small, byte-stable Vellum SDK archive the stager accepts: the updater extracts it to hash its manifest."""
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped:
+        with tarfile.open(fileobj=zipped, mode="w") as tar:
+            for name, data in members:
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), 0o644
+                tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+SDK_BYTES = sdk_archive_bytes()
+
+
+def manifest_digest(data: bytes) -> str:
+    with tempfile.TemporaryDirectory() as raw:
+        archive = Path(raw) / "sdk.tar.gz"
+        archive.write_bytes(data)
+        return plu.archive_manifest_digest(archive, sha(data))
+
+
 def skia_entry() -> dict:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))["dependencies"]
     return next(dep for dep in manifest if dep["name"] == "Skia")
@@ -64,7 +93,7 @@ def listing(tag: str, *, prerelease: bool = False, draft: bool = False) -> dict:
 class FakeFetcher(plu.Fetcher):
     """A release listing and one release, held in memory."""
 
-    def __init__(self, tag: str = NEW_TAG, *, sdk: bytes = b"sdk bytes", gpu: bytes = b"gpu bytes",
+    def __init__(self, tag: str = NEW_TAG, *, sdk: bytes = SDK_BYTES, gpu: bytes = b"gpu bytes",
                  lock_bytes: bytes | None = None) -> None:
         super().__init__()
         self.sdk, self.gpu = sdk, gpu
@@ -180,7 +209,8 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(lock["vellum"], {
             "tag": NEW_TAG, "sha": NEW_SHA,
             "sdk_url": f"{BASE}vellum-sdk-{version}-darwin-arm64.tar.gz",
-            "sdk_digest": sha(b"sdk bytes"), "gpu_runtime_digest": sha(b"gpu bytes")})
+            "sdk_digest": sha(SDK_BYTES), "sdk_manifest_digest": manifest_digest(SDK_BYTES),
+            "gpu_runtime_digest": sha(b"gpu bytes")})
         self.assertEqual(lock["render_toolchain"]["lock_digest"], sha(renderer_lock()))
         self.assertEqual(pulp_lock.validate(lock), [])
         manifest = json.loads(self.tree.read("tools/deps/manifest.json"))["dependencies"]
@@ -211,6 +241,77 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(json.loads(self.tree.read("pulp.lock"))["vellum"]["sha"], NEW_SHA)
 
     # -- refusals ------------------------------------------------------------
+
+    def pin_fake_release(self, **vellum) -> None:
+        """Point the scratch lock at the fake NEW_TAG release, as if it were already pinned."""
+        lock = json.loads(self.tree.read("pulp.lock"))
+        lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA,
+                              sdk_url=f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
+                              sdk_digest=sha(SDK_BYTES), gpu_runtime_digest=sha(b"gpu bytes"), **vellum)
+        lock["render_toolchain"]["lock_digest"] = sha(renderer_lock())
+        (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+
+    def test_anchor_only_fills_a_missing_anchor_and_nothing_else(self) -> None:
+        self.pin_fake_release()
+        lock = json.loads(self.tree.read("pulp.lock"))
+        del lock["vellum"]["sdk_manifest_digest"]
+        (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        before = self.tree.snapshot()
+        plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
+        after = json.loads(self.tree.read("pulp.lock"))
+        self.assertEqual(after["vellum"]["sdk_manifest_digest"], manifest_digest(SDK_BYTES))
+        self.assertEqual(list(after["vellum"]), list(OLD_LOCK["vellum"]))
+        del after["vellum"]["sdk_manifest_digest"]
+        self.assertEqual(after, lock)
+        for name in ("tools/deps/manifest.json", "DEPENDENCIES.md", "NOTICE.md"):
+            self.assertEqual(self.tree.read(name), before[name])
+        self.assertEqual(pulp_lock.validate(json.loads(self.tree.read("pulp.lock"))), [])
+
+    def test_anchor_only_corrects_a_wrong_anchor(self) -> None:
+        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
+        self.assertEqual(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk_manifest_digest"],
+                         manifest_digest(SDK_BYTES))
+
+    def test_anchor_only_refuses_a_release_that_no_longer_matches_the_pin(self) -> None:
+        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        before = self.tree.snapshot()
+        other = sdk_archive_bytes(STAGEABLE + (("extra.txt", b"x\n"),))
+        with self.assertRaises(plu.Refusal) as caught:
+            plu.anchor_only(self.tree.root, FakeFetcher(sdk=other), log=lambda _line: None)
+        self.assertIn("no longer matches the lock", str(caught.exception))
+        self.assertEqual(self.tree.snapshot(), before)
+
+    def test_anchor_only_refuses_a_renderer_lock_that_no_longer_matches(self) -> None:
+        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None, dry_run=True)  # control
+        before = self.tree.snapshot()
+        with self.assertRaises(plu.Refusal) as caught:
+            plu.anchor_only(self.tree.root, FakeFetcher(lock_bytes=renderer_lock("f" * 64)), log=lambda _line: None)
+        self.assertIn("render_toolchain.lock_digest", str(caught.exception))
+        self.assertEqual(self.tree.snapshot(), before)
+
+    def test_anchor_only_refuses_a_lock_whose_vellum_is_not_an_object(self) -> None:
+        lock = json.loads(self.tree.read("pulp.lock"))
+        lock["vellum"] = ["not", "an", "object"]
+        (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        with self.assertRaises(plu.Refusal) as caught:
+            plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
+        self.assertIn("vellum must be an object", str(caught.exception))
+
+    def test_an_archive_whose_notice_is_not_utf8_leaves_the_pin_unchanged(self) -> None:
+        latin1 = sdk_archive_bytes(tuple((n, b"caf\xe9\n" if n.endswith("NOTICE.md") else d) for n, d in STAGEABLE))
+        self.assertRefused(FakeFetcher(sdk=latin1), "is not UTF-8")
+
+    def test_an_sdk_archive_that_cannot_be_staged_refuses(self) -> None:
+        # The manifest anchor comes from staging the archive; bytes that are not
+        # a tarball (or that escape the staging root) cannot give one.
+        self.assertRefused(FakeFetcher(sdk=b"not a tarball"), "cannot be staged to compute its manifest")
+
+    def test_a_checksummed_archive_the_stager_rejects_leaves_the_pin_unchanged(self) -> None:
+        # Every digest matches the release, but staging needs Vellum's notice.
+        bare = sdk_archive_bytes(tuple(m for m in STAGEABLE if not m[0].endswith("NOTICE.md")))
+        self.assertRefused(FakeFetcher(sdk=bare), "no sdk/share/doc/Vellum/NOTICE.md")
 
     def test_digest_mismatch_refuses(self) -> None:
         fetcher = FakeFetcher()
@@ -404,7 +505,7 @@ class CommandLineTests(unittest.TestCase):
         tree = Tree(self)
         out = Path(tree.dir.name) / "github-output"
         errors = io.StringIO()
-        with mock.patch.object(plu, "Fetcher", lambda use_ghread=False: FakeFetcher(sdk=b"sdk bytes")), \
+        with mock.patch.object(plu, "Fetcher", lambda use_ghread=False: FakeFetcher(sdk=SDK_BYTES)), \
                 contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(plu.main(["--root", str(tree.root), "--tag", "v1"]), 1)
             self.assertIn("refused", errors.getvalue())
