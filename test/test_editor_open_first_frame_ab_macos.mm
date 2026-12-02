@@ -409,6 +409,21 @@ struct OpenResult {
     bool all_stages_done = false;  ///< every deferred callback ran by the last tick
 };
 
+/// Records the first confirmed presentation: which event supplied it, at which
+/// manually driven tick, and the document's state at that moment (the deferred
+/// stages and whether the settle API existed and was called). Every path that
+/// observes the first presentation records it through here, so a settle call
+/// made in the presenting tick is never reported as absent.
+void record_first_presentation(OpenResult& out, const pulp::state::StateStore& store,
+                               const char* event, int tick) {
+    out.first_frame_available = true;
+    out.first_frame_tick = tick;
+    out.observed_ordering = event;
+    out.stages_at_first = stages(store);
+    out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+    out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+}
+
 int ticks_to_settled(const OpenResult& o, const Refs& r) {
     for (std::size_t i = 0; i < o.frames.size(); ++i)
         if (classify(o.frames[i], r) == FrameClass::settled)
@@ -475,10 +490,7 @@ OpenResult open_editor(Doc d, const char* /*ordering*/, bool design) {
     out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
     out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
     if (out.first_presented) {
-        out.first_frame_available = true;
-        out.first_frame_tick = 0;
-        out.observed_ordering = "prepare_first_frame";
-        out.stages_at_first = stages(store);
+        record_first_presentation(out, store, "prepare_first_frame", 0);
         out.frames.push_back(decode_png(host->capture_back_buffer_png()));
         out.sample_ticks.push_back(0);
     } else {
@@ -571,23 +583,13 @@ OpenResult open_editor(Doc d, const char* ordering, bool design) {
     const auto capture = [&] { return decode_png(host->capture_back_buffer_png()); };
 
     if (out.presented_at_attach > 0) {
-        out.first_frame_available = true;
-        out.first_frame_tick = 0;
-        out.observed_ordering = "attach";
-        out.stages_at_first = stages(store);
-        out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
-        out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+        record_first_presentation(out, store, "attach", 0);
         out.frames.push_back(capture());
         out.sample_ticks.push_back(0);
     } else if (std::string(ordering) == "idle-first") {
         session->tick();
         if (host->presented_frame_count() > before_attach) {
-            out.first_frame_available = true;
-            out.first_frame_tick = 0;
-            out.observed_ordering = "idle";
-            out.stages_at_first = stages(store);
-            out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
-            out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+            record_first_presentation(out, store, "idle", 0);
             out.frames.push_back(capture());
             out.sample_ticks.push_back(0);
         }
@@ -605,12 +607,9 @@ OpenResult open_editor(Doc d, const char* ordering, bool design) {
         out.frames.push_back(capture());
         out.sample_ticks.push_back(t + 1);
         if (!out.first_frame_available && host->presented_frame_count() > before_ticks) {
-            out.first_frame_available = true;
-            out.first_frame_tick = t + 1;
-            out.observed_ordering = "tick";
-            out.stages_at_first = stages(store);
-            // The corresponding sample was captured above and is the first
-            // confirmed presentation observed after attach.
+            // The sample captured above is the first confirmed presentation
+            // observed after attach; its tick may also have made the settle call.
+            record_first_presentation(out, store, "tick", t + 1);
         }
     }
     out.presented_in_ticks = static_cast<long>(host->presented_frame_count() - before_ticks);
@@ -648,6 +647,33 @@ std::string count_text(long n) {
 }
 
 } // namespace
+
+// The first presentation observed in a later tick takes the document's state
+// from that tick: a settle call made in the presenting tick is reported.
+TEST_CASE("Editor open: a settle call in the presenting tick is recorded with it",
+          "[editor-open][first-frame][ab][macos]") {
+    pulp::state::StateStore store;
+    FfabProcessor p("dev.pulp.test.ffab.record");
+    p.define_parameters(store);
+    OpenResult out;
+    // Before the loop: no presentation yet, the document has not settled.
+    out.observed_ordering = "unavailable";
+    out.stages_at_first = "unavailable";
+    store.set_value(kSettleApi, 1.0f);
+    out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+    out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+    CHECK_FALSE(out.settle_called); // control: the pre-loop sample saw no call
+    // Tick 3 runs the document (which calls the settle API) and presents.
+    store.set_value(kSettleCalled, 1.0f);
+    store.set_value(kRaf1, 1.0f);
+    record_first_presentation(out, store, "tick", 3);
+    CHECK(out.first_frame_available);
+    CHECK(out.first_frame_tick == 3);
+    CHECK(out.observed_ordering == "tick");
+    CHECK(out.settle_api);
+    CHECK(out.settle_called);
+    CHECK(out.stages_at_first == "1--");
+}
 
 TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement)",
           "[editor-open][first-frame][ab][macos][gpu]") {
