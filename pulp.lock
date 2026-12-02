@@ -5,6 +5,7 @@
     "sha": "165e9699c8c2b91db5b20473c0382923b4beda8e",
     "sdk_url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.4/vellum-sdk-0.2.4-darwin-arm64.tar.gz",
     "sdk_digest": "9bb6f9c873400bc317059d25a3a9a81816fa5c6ac6a383fae4edeb4ef7659ae2",
+    "sdk_manifest_digest": "3e68a4ff3bf1f6c5cf7a66cb83c76ef3b810147077a163bed4a3fa177ed200a3",
     "gpu_runtime_digest": "5761e92ddae02126000171fe47a58077334a0a06961ff73ecdd6843b1d47edc3"
   },
   "render_toolchain": {
