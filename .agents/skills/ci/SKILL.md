@@ -14187,3 +14187,13 @@ bump failed" issue and the next success closes it, and the run still goes red.
 The workflow never arms or merges, closes a superseded older bump PR, and does
 not reopen a bump PR a human closed. Its cron is slower than hourly on purpose,
 so it needs no `schedule-backstop.json` entry.
+
+GitHub drops scheduled runs: this cron fired three times in its first two and
+a half days, so v0.2.5 sat unpinned until a manual dispatch. The workflow
+therefore also runs on every push to main, which is the trigger that notices a
+release. A run with nothing new costs one API call: `--latest` returns before
+downloading anything, and the token step stays behind `changed == 'true'`. The
+concurrency group keeps at most one pending run, so bursts do not pile up. A
+push-triggered refusal opens the tracking issue but does not comment on it
+again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
+posted on every merge.
