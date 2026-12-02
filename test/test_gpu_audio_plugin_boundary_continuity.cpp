@@ -1117,12 +1117,12 @@ TEST_CASE("GPU-audio plug-in returns to the GPU after a provider fault with Auto
 #include "support/gpu_device_expectation.hpp"
 
 #include <pulp/gpu_audio/gpu_convolver.hpp>
-#include <pulp/render/gpu_compute.hpp>
+#include <vellum/graphics/dawn_bootstrap.hpp>
 
 // On Vellum's provider library (a Vellum-UI tree) nothing has bootstrapped
 // Dawn when no editor is open. An offline render through HeadlessHost of an
-// effect that convolves through a GpuConvolver still takes the GPU path: GPU
-// audio bootstraps Dawn itself the first time it needs a device. The case runs
+// effect that convolves through a GpuConvolver still takes the GPU path: the
+// device layer bootstraps Dawn the first time a device is needed. The case runs
 // in its own process, which nothing has bootstrapped before it.
 namespace provider_offline_render {
 
@@ -1133,10 +1133,12 @@ bool no_gpu(GpuAudioUnavailableReason reason) {
            reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
 }
 
+// Nothing in this process has registered Dawn's bootstrap yet. Asked of the
+// bootstrap registry itself: any GpuSurface or GpuCompute would bootstrap it
+// through the device layer.
 void require_no_bootstrap_yet() {
-    auto direct = pulp::render::GpuCompute::create();
-    REQUIRE(direct != nullptr);
-    REQUIRE_FALSE(direct->initialize_standalone());
+    std::string error;
+    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
 }
 
 // An effect that convolves through a GpuConvolver, as a plug-in would.

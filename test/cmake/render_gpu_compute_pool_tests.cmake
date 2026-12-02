@@ -29,17 +29,7 @@
     # delivery of concurrent in-flight requests, bounded deadline expiry, and the
     # audio-thread contract through GpuAudioTransport. Public API only (no Dawn
     # headers); the cases SKIP when no GPU compute device is available.
-    # It creates its GpuCompute directly, so on Vellum's provider library it
-    # bootstraps Dawn itself, as a host would.
-    set(_pulp_gpu_direct_bootstrap "")
-    set(_pulp_gpu_direct_bootstrap_defs "")
-    if(PULP_UI_FROM_VELLUM_IN_TREE)
-        set(_pulp_gpu_direct_bootstrap harness/provider_dawn_bootstrap.cpp)
-        set(_pulp_gpu_direct_bootstrap_defs COMPILE_DEFINITIONS PULP_TEST_DAWN_FROM_PROVIDER=1)
-    endif()
     pulp_add_test_suite(pulp-test-gpu-compute-async
         SOURCES test_gpu_compute_async.cpp harness/rt_allocation_probe.cpp
-                ${_pulp_gpu_direct_bootstrap}
         LIBRARIES pulp::gpu-compute pulp::gpu-audio pulp::audio pulp-test-gpu-expectation
-        ${_pulp_gpu_direct_bootstrap_defs}
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})

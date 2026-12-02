@@ -10,24 +10,16 @@
 # It needs only the GPU device layer (gpu_compute.hpp). In the in-tree Vellum UI
 # mode pulp::render is Vellum's 2D renderer, which carries Vellum's own device, so
 # the suite links Pulp's device layer directly there: one device per binary.
-# The suite creates its GpuCompute directly, so on Vellum's provider library it
-# bootstraps Dawn itself, as a host would.
-set(_pulp_web_gpu_convolver_bootstrap "")
-set(_pulp_web_gpu_convolver_defs "")
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_web_gpu_convolver_device pulp::gpu-device)
-    set(_pulp_web_gpu_convolver_bootstrap harness/provider_dawn_bootstrap.cpp)
-    set(_pulp_web_gpu_convolver_defs PULP_TEST_DAWN_FROM_PROVIDER=1)
 else()
     set(_pulp_web_gpu_convolver_device pulp::render)
 endif()
 if(PULP_ENABLE_GPU AND TARGET pulp::render)
     pulp_add_test_suite(pulp-test-web-gpu-convolver
         SOURCES test_web_gpu_convolver.cpp harness/rt_allocation_probe.cpp
-                ${_pulp_web_gpu_convolver_bootstrap}
         LIBRARIES pulp::gpu-audio ${_pulp_web_gpu_convolver_device} pulp::audio
                   pulp-test-gpu-expectation
-        COMPILE_DEFINITIONS ${_pulp_web_gpu_convolver_defs}
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})
 endif()
 

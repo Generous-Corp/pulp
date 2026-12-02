@@ -1330,19 +1330,10 @@ if(PULP_HAS_SKIA)
         SOURCES test_gpu_spectral_freeze.cpp
         LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation
         PROPERTIES RESOURCE_LOCK pulp_gpu)
-    # Spectral morph: blend between two captured spectra. One case creates the
-    # shared GpuCompute directly, so on Vellum's provider library the suite
-    # bootstraps Dawn itself, as a host would.
-    set(_pulp_spectral_morph_bootstrap "")
-    set(_pulp_spectral_morph_defs "")
-    if(PULP_UI_FROM_VELLUM_IN_TREE)
-        set(_pulp_spectral_morph_bootstrap harness/provider_dawn_bootstrap.cpp)
-        set(_pulp_spectral_morph_defs COMPILE_DEFINITIONS PULP_TEST_DAWN_FROM_PROVIDER=1)
-    endif()
+    # Spectral morph: blend between two captured spectra.
     pulp_add_test_suite(pulp-test-gpu-spectral-morph GROUP pulp-test-group-core-gpu-audio-signal
-        SOURCES test_gpu_spectral_morph.cpp ${_pulp_spectral_morph_bootstrap}
+        SOURCES test_gpu_spectral_morph.cpp
         LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation
-        ${_pulp_spectral_morph_defs}
         PROPERTIES RESOURCE_LOCK pulp_gpu)
     # Spectral stack: multi-layer frozen stack, weighted morph, and spectral
     # smear — the batched engine that superseded the retired GpuHyperFreeze.

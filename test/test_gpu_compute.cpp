@@ -2220,3 +2220,43 @@ TEST_CASE("GpuCompute benchmark complex multiply", "[render][gpu][compute][bench
 
     REQUIRE(results.size() == sizes.size());
 }
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+#include <vellum/graphics/dawn_bootstrap.hpp>
+
+// On Vellum's provider library (a Vellum-UI tree) Dawn's proc table is left to
+// the host. A plain app on the public API, with no editor, no GPU audio and
+// nothing registering a bootstrap, still gets a device: the device layer
+// bootstraps Dawn the first time one is needed. Each case runs in its own
+// process, where nothing has registered the bootstrap before it.
+TEST_CASE("A plain GpuCompute consumer gets a standalone device on Vellum's provider library",
+          "[render][gpu][compute][vellum-provider]") {
+    std::string error;
+    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    auto compute = GpuCompute::create();
+    REQUIRE(compute != nullptr);
+    if (!compute->initialize_standalone())
+        pulp::test::gpu_unavailable("GpuCompute::initialize_standalone() found no device");
+    CHECK_FALSE(compute->device_lost());
+    CHECK(vellum::graphics::dawn_bootstrap_is_registered(&error));
+}
+
+TEST_CASE("A plain GpuCompute consumer shares a GpuSurface device on Vellum's provider library",
+          "[render][gpu][compute][vellum-provider]") {
+    std::string error;
+    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    auto surface = GpuSurface::create_dawn();
+    REQUIRE(surface != nullptr);
+    GpuSurface::Config config;
+    config.width = 64;
+    config.height = 64;
+    if (!surface->initialize(config))
+        pulp::test::gpu_unavailable("a headless GpuSurface did not initialize");
+    CHECK(vellum::graphics::dawn_bootstrap_is_registered(&error));
+    auto compute = GpuCompute::create();
+    REQUIRE(compute != nullptr);
+    if (!compute->initialize_from_surface(*surface))
+        pulp::test::gpu_unavailable("GpuCompute::initialize_from_surface() found no device");
+    CHECK_FALSE(compute->device_lost());
+}
+#endif

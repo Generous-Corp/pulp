@@ -10,6 +10,7 @@
 
 #include <gpu_runtime/dawn_native_bootstrap.hpp>
 #include <pulp/render/gpu_compute.hpp>
+#include <vellum/graphics/dawn_bootstrap.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -29,13 +30,12 @@ bool no_gpu(GpuAudioUnavailableReason reason) {
            reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
 }
 
-// Nothing in this process has bootstrapped Dawn yet: a device created directly,
-// bypassing GPU audio, does not initialize. Without this the cases below would
-// not show that GPU audio bootstrapped it.
+// Nothing in this process has registered Dawn's bootstrap yet. Asked of the
+// bootstrap registry itself: any GpuSurface or GpuCompute would bootstrap it
+// through the device layer.
 void require_no_bootstrap_yet() {
-    auto direct = pulp::render::GpuCompute::create();
-    REQUIRE(direct != nullptr);
-    REQUIRE_FALSE(direct->initialize_standalone());
+    std::string error;
+    REQUIRE_FALSE(vellum::graphics::dawn_bootstrap_is_registered(&error));
 }
 
 } // namespace
