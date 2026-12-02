@@ -1,11 +1,30 @@
 {
  "name": "format-reloadable-shell-ui-free-closure",
  "record": {
-  "entry": "tools/scripts/format_header_view_boundary.py",
+  "entry": "tools/scripts/ui_free_header_closure.py",
   "inputs": [
-   "core",
-   "core/runtime/include/pulp/runtime/build_info.hpp.in",
-   "tools/scripts/format_header_view_boundary.py"
+   "core/audio/include",
+   "core/canvas/include",
+   "core/dataplane/include",
+   "core/events/include",
+   "core/format/include",
+   "core/format/include/pulp/format/reload/reloadable_shell.hpp",
+   "core/graph/include",
+   "core/midi/include",
+   "core/music/include",
+   "core/native-components/include",
+   "core/platform/include",
+   "core/render/include",
+   "core/runtime/include",
+   "core/signal/include",
+   "core/simd/include",
+   "core/state/include",
+   "core/timebase/include",
+   "core/view/include",
+   "integrations/legacy-platform-hosts/linux/include",
+   "integrations/legacy-platform-hosts/web/include",
+   "integrations/legacy-platform-hosts/win/include",
+   "tools/scripts/ui_free_header_closure.py"
   ],
   "kind": "python"
  }

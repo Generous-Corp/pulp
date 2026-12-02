@@ -82,11 +82,8 @@ AUTHORING_HEADERS = {
 }
 
 
-def include_dirs(repo: str, core: str | None = None) -> list[str]:
-    """Every <core>/<subsystem>/include directory; <core> is <repo>/core
-    unless named (the ctest names it, so its declared inputs cover the whole
-    closure the walk may read)."""
-    core = core or os.path.join(repo, "core")
+def include_dirs(repo: str) -> list[str]:
+    core = os.path.join(repo, "core")
     dirs = []
     for entry in sorted(os.listdir(core)):
         candidate = os.path.join(core, entry, "include")
@@ -95,69 +92,11 @@ def include_dirs(repo: str, core: str | None = None) -> list[str]:
     return dirs
 
 
-LEGACY_COND_RE = re.compile(
-    r"^\s*#\s*(?P<kw>if|elif)\s+(?P<neg>!?)\s*PULP_FORMAT_LEGACY_VIEW\s*(?://.*|/\*.*)?$")
-COND_OPEN_RE = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b")
-COND_ELIF_RE = re.compile(r"^\s*#\s*elif\b")
-COND_ELSE_RE = re.compile(r"^\s*#\s*else\b")
-COND_END_RE = re.compile(r"^\s*#\s*endif\b")
-
-
 class WalkError(Exception):
     """The walker could not read a file it had to read; no verdict holds."""
 
 
-def live_lines(lines: list[str], legacy_view_off: bool) -> list[str]:
-    """The lines a walk follows.
-
-    Without legacy_view_off every branch of every conditional is followed.
-    With it, a branch a compile with PULP_FORMAT_LEGACY_VIEW=0 provably skips
-    is dropped and every other branch is kept: `PULP_FORMAT_LEGACY_VIEW` is
-    false and `!PULP_FORMAT_LEGACY_VIEW` true, and any other condition may be
-    either. Each conditional tracks whether an earlier branch was DEFINITELY
-    taken; a later #elif or #else is feasible unless one was, so an unknown
-    #elif never hides the #else after it."""
-    if not legacy_view_off:
-        return lines
-    # Per open conditional: [active branch feasible, an earlier branch definitely taken].
-    stack: list[list[bool]] = []
-    out = []
-
-    def open_branch(cond: re.Match | None) -> list[bool]:
-        if cond is None:
-            return [True, False]  # unknown condition: feasible, not certain
-        if cond.group("neg") == "!":
-            return [True, True]  # !PULP_FORMAT_LEGACY_VIEW: certainly taken
-        return [False, False]  # PULP_FORMAT_LEGACY_VIEW: certainly not taken
-
-    for line in lines:
-        cond = LEGACY_COND_RE.match(line)
-        if cond and cond.group("kw") == "if":
-            stack.append(open_branch(cond))
-            continue
-        if COND_OPEN_RE.match(line):
-            stack.append(open_branch(None))
-            continue
-        if COND_ELIF_RE.match(line):
-            if stack:
-                taken_before = stack[-1][1]
-                feasible, certain = open_branch(cond)
-                stack[-1] = [feasible and not taken_before, taken_before or certain]
-            continue
-        if COND_ELSE_RE.match(line):
-            if stack:
-                stack[-1] = [not stack[-1][1], True]
-            continue
-        if COND_END_RE.match(line):
-            if stack:
-                stack.pop()
-            continue
-        if all(feasible for feasible, _certain in stack):
-            out.append(line)
-    return out
-
-
-def build_walker(dirs: list[str], repo: str, legacy_view_off: bool = False):
+def build_walker(dirs: list[str], repo: str):
     cache: dict[str, tuple[frozenset, frozenset, frozenset]] = {}
 
     def resolve(name: str) -> str | None:
@@ -185,7 +124,7 @@ def build_walker(dirs: list[str], repo: str, legacy_view_off: bool = False):
                 lines = handle.read().splitlines()
         except OSError as error:
             raise WalkError(f"cannot read {path}: {error.strerror or error}") from error
-        for line in live_lines(lines, legacy_view_off):
+        for line in lines:
             match = INCLUDE_RE.match(line)
             if not match:
                 continue
@@ -216,37 +155,6 @@ def build_walker(dirs: list[str], repo: str, legacy_view_off: bool = False):
     return walk
 
 
-def check_ui_free(repo: str, headers: list[str], core: str | None = None) -> int:
-    """A view-coupled header that must still be view-free with the macro 0
-    (an SDK whose UI comes from Vellum compiles it that way)."""
-    fmt_include = os.path.join(repo, "core", "format", "include")
-    walk = build_walker(include_dirs(repo, core), repo, legacy_view_off=True)
-    status = 0
-    for rel in headers:
-        path = os.path.join(fmt_include, rel)
-        if not os.path.isfile(path):
-            print(f"FAIL: {rel} is not a header under core/format/include ({path})",
-                  file=sys.stderr)
-            return 2
-        try:
-            views, unresolved, forbidden = walk(path)
-        except WalkError as error:
-            print(f"FAIL: {rel}: {error}; the verdict cannot be trusted", file=sys.stderr)
-            return 2
-        if unresolved:
-            print(f"FAIL: {rel}: unresolved includes {sorted(unresolved)}; the verdict "
-                  "cannot be trusted", file=sys.stderr)
-            return 2
-        reached = sorted(views | forbidden)
-        if reached:
-            print(f"FAIL: {rel} reaches {', '.join(reached)} with "
-                  "PULP_FORMAT_LEGACY_VIEW=0", file=sys.stderr)
-            status = 1
-        else:
-            print(f"ok: {rel} reaches no UI header with PULP_FORMAT_LEGACY_VIEW=0")
-    return status
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="repository root")
@@ -255,19 +163,7 @@ def main() -> int:
         help="print the declared view-coupled headers (one per line, relative "
              "to core/format/include) and exit; the build reads this list to "
              "compile every other format header at PULP_FORMAT_LEGACY_VIEW=0")
-    parser.add_argument(
-        "--ui-free", metavar="HEADER", action="append", default=[],
-        help="walk HEADER (relative to core/format/include) as a compile with "
-             "PULP_FORMAT_LEGACY_VIEW=0 sees it and fail when its closure "
-             "reaches pulp/view, pulp/canvas, pulp/render or vellum; repeatable")
-    parser.add_argument(
-        "--core", metavar="DIR",
-        help="the directory whose <subsystem>/include directories the walk "
-             "searches (default: <repo>/core)")
     args = parser.parse_args()
-    if args.ui_free:
-        return check_ui_free(os.path.abspath(args.repo), args.ui_free,
-                             os.path.abspath(args.core) if args.core else None)
     if args.print_view_headers:
         for rel in sorted(VIEW_HEADERS):
             print(rel)

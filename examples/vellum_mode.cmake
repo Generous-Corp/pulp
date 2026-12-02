@@ -83,12 +83,42 @@ macro(pulp_example_subdirectory dir)
         elseif("${dir}" IN_LIST _PULP_EXAMPLES_SKIP)
             list(APPEND _PULP_EXAMPLES_LEFT_OUT "${dir} (${PULP_EXAMPLE_CLASS_${dir}})")
         else()
+            set_property(DIRECTORY APPEND PROPERTY PULP_EXAMPLES_SELECTED
+                "${CMAKE_CURRENT_SOURCE_DIR}/${dir}")
             add_subdirectory(${dir} ${ARGN})
         endif()
     else()
+        set_property(DIRECTORY APPEND PROPERTY PULP_EXAMPLES_SELECTED
+            "${CMAKE_CURRENT_SOURCE_DIR}/${dir}")
         add_subdirectory(${dir} ${ARGN})
     endif()
 endmacro()
+
+# Called once examples/CMakeLists.txt has added everything: every examples/
+# subdirectory CMake actually added here (the directory's own SUBDIRECTORIES
+# property, whatever spelling the call used) must have come through
+# pulp_example_subdirectory(), so no example bypasses the selection.
+function(pulp_examples_check_selection)
+    get_property(_added DIRECTORY PROPERTY SUBDIRECTORIES)
+    get_property(_selected DIRECTORY PROPERTY PULP_EXAMPLES_SELECTED)
+    set(_bypassed "")
+    foreach(_dir IN LISTS _added)
+        # Only examples/ directories are examples; an integration's demo added
+        # from its own tree is not one the manifest classes.
+        cmake_path(IS_PREFIX CMAKE_CURRENT_SOURCE_DIR "${_dir}" NORMALIZE _under)
+        if(_under AND NOT _dir IN_LIST _selected)
+            file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_dir}")
+            list(APPEND _bypassed "${_rel}")
+        endif()
+    endforeach()
+    if(_bypassed)
+        list(JOIN _bypassed ", " _text)
+        message(FATAL_ERROR
+            "examples/CMakeLists.txt adds ${_text} with add_subdirectory(); add "
+            "examples through pulp_example_subdirectory() so the Vellum-UI "
+            "selection sees them")
+    endif()
+endfunction()
 
 # Called after the last pulp_example_subdirectory(): one warning that names
 # every example the Vellum-UI tree left out, with its class.

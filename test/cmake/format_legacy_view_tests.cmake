@@ -85,17 +85,30 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
 # The hot-reload shell's header is view-coupled with the macro 1, so the
 # per-header compile above leaves it out; with the macro 0 it is the view-free
 # ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
-# from Vellum. Its include closure, read as a macro-0 compile reads it, must
-# reach no pulp/view, pulp/canvas, pulp/render or vellum header. No compile,
-# so no translation unit is added. `--core` names the tree the walk reads, so
-# the test's recorded inputs cover every header in the closure and a
-# header-only change selects it.
+# from Vellum. Its include closure, as the compiler's own preprocessor reads it
+# with the macro 0 and format-core's include path (`-E -MM -MG`, which compiles
+# nothing), must reach no pulp/view, pulp/canvas, pulp/render or vellum header.
+# The include directories on the command line are also the test's recorded
+# inputs, so a change to any header in the closure selects it.
+set(_ui_free_closure_flags "")
+if(APPLE AND CMAKE_OSX_SYSROOT)
+    set(_ui_free_closure_flags "--flag=-isysroot" "--flag=${CMAKE_OSX_SYSROOT}")
+endif()
 add_test(NAME format-reloadable-shell-ui-free-closure
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/format_header_view_boundary.py"
-        --repo "${CMAKE_SOURCE_DIR}" --core "${CMAKE_SOURCE_DIR}/core"
-        --ui-free pulp/format/reload/reloadable_shell.hpp)
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        --header "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/reload/reloadable_shell.hpp"
+        "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INCLUDE_DIRECTORIES>,;--include-dir;>"
+        "--define=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_DEFINITIONS>,;--define=>"
+        ${_ui_free_closure_flags}
+    COMMAND_EXPAND_LISTS)
 set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
     LABELS "format;reload" TIMEOUT 60)
+unset(_ui_free_closure_flags)
+add_test(NAME ui-free-header-closure-selftest
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_ui_free_header_closure.py")
+set_tests_properties(ui-free-header-closure-selftest PROPERTIES
+    LABELS "format" TIMEOUT 60)
 add_test(NAME format-header-view-boundary-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
 set_tests_properties(format-header-view-boundary-selftest PROPERTIES

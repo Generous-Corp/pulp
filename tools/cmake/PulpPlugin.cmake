@@ -341,9 +341,16 @@ function(pulp_add_plugin target)
     # `UI none` names no package. In an SDK that serves its UI from Vellum
     # there is no Pulp view editor for it to leave in place, so it is the
     # view-free editor-less plug-in there, as NO_EDITOR is.
+    # A keyword that asks for Pulp's own view editor still asks for it beside
+    # `UI none`, and that SDK refuses it, as it would without `UI none`.
     if(PLUGIN_UI STREQUAL "none" AND NOT PLUGIN_NO_EDITOR)
         _pulp_ui_provider(_pulp_ui_none_provider)
         if(_pulp_ui_none_provider STREQUAL "vellum")
+            foreach(_kw NATIVE_UI UI_SCRIPT GPU_UI FULL_EDITOR LITE_EDITOR)
+                if(PLUGIN_${_kw})
+                    _pulp_refuse_view_editor_from_vellum("pulp_add_plugin(${target})")
+                endif()
+            endforeach()
             set(_pulp_no_editor_reason "UI none")
             set(PLUGIN_NO_EDITOR TRUE)
         endif()

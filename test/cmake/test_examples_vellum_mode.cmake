@@ -4,10 +4,10 @@
 #
 #   - The selection's skip list equals the manifest's non-retained set, which
 #     this test computes on its own from the manifest.
-#   - Every example examples/CMakeLists.txt adds goes through
-#     pulp_example_subdirectory() (no bare add_subdirectory of an examples/
-#     directory bypasses the selection), and every tracked one is classified
-#     in the manifest (a gitignored local-only example has no entry).
+#   - examples/CMakeLists.txt checks its configured subdirectories against
+#     what pulp_example_subdirectory() selected (a direct add_subdirectory()
+#     fails configure, shown on a fixture), and every tracked example it adds
+#     is classified in the manifest (a gitignored local-only one has none).
 #   - In that tree a tracked unclassified example stops configure and names
 #     itself, an untracked one (gitignored, local-only) is left out with a
 #     status line, a non-retained one is recorded instead of added, and the
@@ -65,12 +65,41 @@ if(NOT "${_known}" STREQUAL "${_all}")
     _fail("the selection does not know every classified example")
 endif()
 
-# examples/CMakeLists.txt adds every example through the selection.
+# Every example examples/CMakeLists.txt adds goes through the selection: that
+# file calls pulp_examples_check_selection() last, which compares what CMake
+# actually added against what pulp_example_subdirectory() selected. Checked
+# here on a configured fixture, with a direct call as the failing control.
 file(READ "${_examples_cmake}" _text)
-string(REGEX MATCHALL "\n[ \t]*add_subdirectory\\([A-Za-z0-9_-]+[ \t)]" _bare "${_text}")
-if(_bare)
-    _fail("examples/CMakeLists.txt adds examples past the selection: ${_bare}")
+if(NOT _text MATCHES "\npulp_examples_check_selection\\(\\)")
+    _fail("examples/CMakeLists.txt does not call pulp_examples_check_selection()")
 endif()
+foreach(_case selected direct)
+    set(_src "${FIXTURE_DIR}/bypass-${_case}/examples")
+    file(REMOVE_RECURSE "${FIXTURE_DIR}/bypass-${_case}")
+    file(MAKE_DIRECTORY "${_src}/kept" "${_src}/bypass")
+    file(WRITE "${_src}/kept/CMakeLists.txt" "")
+    file(WRITE "${_src}/bypass/CMakeLists.txt" "")
+    set(_body
+        "cmake_minimum_required(VERSION 3.24)\nproject(Bypass NONE)\n"
+        "include(\"${_module}\")\n"
+        "pulp_example_subdirectory(kept)\n")
+    if(_case STREQUAL "direct")
+        # Quoted and split over lines, the spellings a text scan missed.
+        list(APPEND _body "add_subdirectory(\n    \"bypass\"\n)\n")
+    endif()
+    list(APPEND _body "pulp_examples_check_selection()\n")
+    string(JOIN "" _body ${_body})
+    file(WRITE "${_src}/CMakeLists.txt" "${_body}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_src}" -B "${FIXTURE_DIR}/bypass-${_case}/build"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    string(REGEX REPLACE "[ \t\r\n]+" " " _report "${_out}${_err}")
+    if(_case STREQUAL "selected" AND NOT _rc EQUAL 0)
+        _fail("a fixture whose examples all go through the selection did not configure: ${_report}")
+    endif()
+    if(_case STREQUAL "direct" AND (_rc EQUAL 0 OR NOT _report MATCHES "adds bypass with add_subdirectory"))
+        _fail("a direct add_subdirectory() of an example was not refused: ${_report}")
+    endif()
+endforeach()
 string(REGEX MATCHALL "\n[ \t]*pulp_example_subdirectory\\(([A-Za-z0-9_-]+)" _calls "${_text}")
 set(_added "")
 foreach(_call IN LISTS _calls)

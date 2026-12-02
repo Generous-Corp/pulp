@@ -3,8 +3,6 @@
  "record": {
   "entry": "tools/scripts/test_format_header_view_boundary.py",
   "inputs": [
-   "core/runtime/include/pulp/runtime/build_info.hpp.in",
-   "tools/scripts/format_header_view_boundary.py",
    "tools/scripts/test_format_header_view_boundary.py"
   ],
   "kind": "python"

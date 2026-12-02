@@ -212,6 +212,12 @@ elseif(SCENARIO STREQUAL "no-editor")
     _expect_pass(vellum none "${_none}")
     _expect_text("none: no-editor=[TRUE] view-free-standalone=[TRUE] package=[]"
         "UI none as the view-free editor-less plug-in in vellum mode")
+    # `UI none` does not swallow a keyword that asks for Pulp's own view
+    # editor: vellum mode refuses it as it does without `UI none`.
+    foreach(_kw GPU_UI FULL_EDITOR LITE_EDITOR)
+        _expect_refused(vellum none-${_kw} "pulp_add_plugin(Pnone${_kw} BUNDLE_ID dev.pulp.none UI none ${_kw})"
+            "pulp_add_plugin(Pnone${_kw}): ${_vellum_refusal}")
+    endforeach()
 
 elseif(SCENARIO STREQUAL "aax")
     # The contract-only AAX glue of a Vellum-UI SDK links the format core by
