@@ -672,7 +672,8 @@ bool run_standalone_contract_editor(Processor& processor, state::StateStore& sto
     if (!processor.has_runtime_context())
         processor.set_editor_host_kind(EditorHostKind::standalone);
     if (processor.editor_host_kind() != EditorHostKind::standalone) {
-        runtime::log_error("Standalone: the processor's runtime context is not the standalone app's");
+        runtime::log_error(
+            "Standalone: the processor's runtime context is not the standalone app's");
         return false;
     }
 

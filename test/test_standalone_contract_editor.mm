@@ -278,8 +278,8 @@ TEST_CASE("a contract editor session reports a plug-in processor's host kind as 
     context.embedding = pulp::format::Embedding::plugin;
     processor.set_runtime_context(context);
 
-    auto session = pulp::format::ContractEditorSession::create(
-        processor, store, *processor.editor_factory(), {});
+    auto session = pulp::format::ContractEditorSession::create(processor, store,
+                                                               *processor.editor_factory(), {});
     REQUIRE(session);
     REQUIRE(contract_log().host_kinds.size() == 1);
     CHECK(contract_log().host_kinds.front() == pulp::format::EditorHostKind::plugin);
