@@ -405,6 +405,10 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
     endif()
     _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "the retire message naming vellum screenshot")
     _expect("${_err}" "vellum/issues/894" "the retire message naming the tracking issue")
+    # The human summary counts the retired flag before it prints, so it agrees
+    # with the non-zero exit instead of reporting zero failures.
+    _expect("${_out}" "Validation Summary: [0-9]+ total, [0-9]+ passed, [1-9][0-9]* failed"
+        "the human summary counting the retired --screenshot as a failure")
     # Under --json the report must agree with the exit: the retired flag is a
     # failed, unavailable entry, and the bundle set is not install-ready.
     execute_process(COMMAND "${cli}" validate --screenshot --json WORKING_DIRECTORY "${_project}"
