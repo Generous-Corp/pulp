@@ -9,8 +9,11 @@
 
 # Sets `out_known` to every example the manifest classes and `out_skip` to the
 # ones a Vellum-UI tree leaves out, and defines PULP_EXAMPLE_CLASS_<name> for
-# each skipped one. Reads `manifest`.
+# each skipped one. Reads `manifest`, and registers it as a configure input of
+# the calling directory, so an edit to it re-runs configure on the next build
+# and the selection never goes stale.
 function(pulp_examples_vellum_mode_selection manifest out_known out_skip)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
     file(READ "${manifest}" _doc)
     string(JSON _examples ERROR_VARIABLE _error GET "${_doc}" examples)
     if(_error)

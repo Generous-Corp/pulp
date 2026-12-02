@@ -196,6 +196,38 @@ if(NOT _rc EQUAL 0 OR NOT _report MATCHES "examples/local-only is untracked and 
     _fail("an untracked unclassified example was not left out with a status line: ${_report}")
 endif()
 
+# A manifest-only edit re-runs configure on the next build: the selection
+# registers the manifest as a configure input. A fixture project in the
+# checkout above counts its configures.
+find_program(_ninja ninja)
+if(NOT _ninja)
+    _fail("ninja is required to build the reconfigure fixture")
+endif()
+file(WRITE "${_repo}/CMakeLists.txt"
+    "cmake_minimum_required(VERSION 3.24)\nproject(ManifestReconfigure NONE)\n"
+    "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
+    "include(\"${_module}\")\n"
+    "file(APPEND \"\${CMAKE_BINARY_DIR}/configures.txt\" \"x\")\n")
+set(_reconf "${FIXTURE_DIR}/reconfigure-build")
+file(REMOVE_RECURSE "${_reconf}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_repo}" -B "${_reconf}" -G Ninja
+    RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
+if(NOT _rc EQUAL 0)
+    _fail("the reconfigure fixture did not configure: ${_err}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_reconf}" RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+file(READ "${_reconf}/configures.txt" _before)
+file(APPEND "${_repo}/docs/status/examples-manifest.json" "\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_reconf}" RESULT_VARIABLE _rc
+    OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+file(READ "${_reconf}/configures.txt" _after)
+string(LENGTH "${_before}" _before_count)
+string(LENGTH "${_after}" _after_count)
+if(NOT _rc EQUAL 0 OR NOT _after_count GREATER _before_count)
+    _fail("a manifest-only edit did not re-run configure on the next build "
+        "(configures ${_before_count} -> ${_after_count}): ${_out}${_err}")
+endif()
+
 list(LENGTH _skip _skip_count)
 list(LENGTH _added_skipped _added_skipped_count)
 message(STATUS "examples-vellum-mode: ${_skip_count} non-retained examples skipped, "

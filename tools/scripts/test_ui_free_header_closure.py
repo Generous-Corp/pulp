@@ -67,11 +67,12 @@ class ClosureTests(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
         return root
 
-    def run_check(self, root: Path, header: str, compiler: str | None = None):
+    def run_check(self, root: Path, header: str, compiler: str | None = None,
+                  extra: list[str] | None = None):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--compiler", compiler or COMPILER,
              "--header", str(root / "include" / header),
-             "--include-dir", str(root / "include"), *sysroot_flags()],
+             "--include-dir", str(root / "include"), *sysroot_flags(), *(extra or [])],
             capture_output=True, text=True, encoding="utf-8", check=False)
 
     def ui_tree(self, shell: str, extra: dict[str, str] | None = None) -> Path:
@@ -130,11 +131,26 @@ class ClosureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pulp/view/view.hpp", result.stderr)
 
-    def test_unresolvable_ui_include_is_still_classified(self) -> None:
-        root = self.tree({"pulp/format/shell.hpp": "#include <pulp/render/missing.hpp>\n"})
+    def test_unresolved_include_is_inconclusive_and_named(self) -> None:
+        # The graph behind an include the search path cannot resolve was never
+        # read, so the check gives no verdict rather than a clean one.
+        root = self.tree({"pulp/format/shell.hpp": "#include <pulp/format/not_there.hpp>\n"})
         result = self.run_check(root, "pulp/format/shell.hpp")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("pulp/format/not_there.hpp", result.stderr)
+        self.assertNotIn("ok:", result.stdout)
+
+    def test_ui_header_through_an_isystem_directory_is_caught(self) -> None:
+        # A header found through a system include directory is in the closure
+        # too (-M, not -MM), and is classified by its path.
+        root = self.tree({"pulp/format/shell.hpp": "#include <pulp/view/view.hpp>\n"})
+        system = root / "sysinc" / "pulp" / "view"
+        system.mkdir(parents=True)
+        (system / "view.hpp").write_text("#pragma once\n", encoding="utf-8")
+        result = self.run_check(root, "pulp/format/shell.hpp",
+                                extra=["--flag=-isystem", f"--flag={root / 'sysinc'}"])
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("pulp/render/missing.hpp", result.stderr)
+        self.assertIn("pulp/view/view.hpp", result.stderr)
 
     def test_missing_header_gives_no_verdict(self) -> None:
         root = self.tree({"pulp/format/other.hpp": "#pragma once\n"})
