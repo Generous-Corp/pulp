@@ -2550,6 +2550,15 @@ construct, so the slot can only return null or do nothing. Gotchas:
   gets it), and the macOS AU v3 controller compiles its ViewBridge path under
   `PULP_FORMAT_LEGACY_VIEW` only, so its framework links format-core alone.
   The iOS controller still has the ViewBridge path unconditionally.
+- **AAX takes the same switch, and so do the packaging routes.** The AAX
+  editor glue compiles its ViewBridge half under `PULP_FORMAT_LEGACY_VIEW` and
+  its module links format-core in a Vellum-UI SDK. There `pulp_add_plugin`
+  reads a bare `UI_SCRIPT` as `UI_ENGINE vellum` (without narrowing FORMATS),
+  and `pulp_add_plugin_bundle` builds view-free with the generated Vellum
+  editor as each bundled processor's default, instead of refusing. Only the
+  Pulp view editor keywords are still refused. The proofs are
+  `cmake-ui-provider-script` and `cmake-ui-provider-bundle`, each run in both
+  modes.
 - **Any format header that names a view type takes the same switch.**
   `legacy_view.hpp` defaults the macro; `standalone.hpp` and
   `standalone_control_host.hpp` declare their view types in `pulp::format::view`

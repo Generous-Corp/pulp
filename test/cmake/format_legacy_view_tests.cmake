@@ -82,6 +82,11 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
     LABELS "format"
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
+add_test(NAME format-header-view-boundary-selftest
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
+set_tests_properties(format-header-view-boundary-selftest PROPERTIES
+    LABELS "format" TIMEOUT 60)
+
 # A macro-0 consumer linked against this build's pulp-format-core (built with
 # Pulp's view layer) must fail to link on the marker that names the mismatch.
 # Built only by the test, since its link is meant to fail. With the UI from
@@ -303,6 +308,18 @@ if(NOT _format_view_headers_rc EQUAL 0)
 endif()
 string(STRIP "${_format_view_headers}" _format_view_headers)
 string(REPLACE "\n" ";" _format_view_headers "${_format_view_headers}")
+# View-coupled headers whose PULP_FORMAT_LEGACY_VIEW=0 form is view-free, for
+# the mode-0 consumers that include them (a hot-reload plug-in whose editor
+# comes from a UI package). They compile here too, so a view include or a view
+# override that stops depending on the macro fails this build.
+set(_format_macro_zero_view_free_headers pulp/format/reload/reloadable_shell.hpp)
+foreach(_header IN LISTS _format_macro_zero_view_free_headers)
+    if(NOT _header IN_LIST _format_view_headers)
+        message(FATAL_ERROR "format_legacy_view_tests: ${_header} is no longer declared "
+            "view-coupled; drop it from _format_macro_zero_view_free_headers")
+    endif()
+    list(REMOVE_ITEM _format_view_headers "${_header}")
+endforeach()
 set(_header_tu_dir "${CMAKE_CURRENT_BINARY_DIR}/format_core_ui_free_headers")
 set(_header_tus "")
 foreach(_header IN LISTS _format_public_headers)

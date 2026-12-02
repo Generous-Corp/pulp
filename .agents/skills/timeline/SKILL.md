@@ -2174,6 +2174,11 @@ did it say so? `pulp_assert_link_floor(<target> TIER <name>)` gates,
 `pulp_report_link_closure(<target>)` measures and writes
 `${CMAKE_BINARY_DIR}/link-floor/<target>.txt`.
 
+Debt that only exists where Pulp's view is the editor (`canvas`, `view`,
+`editor_bridge`, the 2D `render`) is appended under
+`NOT PULP_UI_FROM_VELLUM_IN_TREE`, because in that tree a plug-in's default
+editor is Vellum's and the gate otherwise reports the entries as rot.
+
 Reaching for the Python checker to answer the inbound question does not work,
 and the reasons are properties of CMake rather than of taste:
 
