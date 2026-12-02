@@ -15,10 +15,17 @@
 #              view in pulp mode and view-free in vellum mode, where its editor
 #              is Processor::editor_factory()'s; a keyword that selects Pulp's
 #              own view editor is refused in vellum mode.
-#   no-editor  an editor-less plug-in and a UI <package> plug-in configure in
-#              both modes.
-#   bundle     pulp_add_plugin_bundle() shares Pulp's view editor host, so it
-#              is refused in vellum mode.
+#   no-editor  an editor-less plug-in, a UI <package> plug-in and a `UI none`
+#              plug-in configure in both modes; the editor-less one's Standalone is view-free in
+#              vellum mode only.
+#   aax        an editor-less AAX in vellum mode links the format core by the
+#              installed SDK's Pulp::format-core name.
+#   bundle     pulp_add_plugin_bundle() links Pulp's view editor host in pulp
+#              mode; in vellum mode it builds view-free on the UI-free format
+#              core, as a plug-in with no editor keyword does.
+#   script     with the Vellum bridge present, UI_SCRIPT alone selects Vellum's
+#              scripted editor package in vellum mode and Pulp's own view in
+#              pulp mode; beside a Pulp view editor keyword it is refused.
 #   reload     thin reload logic gets the view headers in both modes: a
 #              compatibility target has no include directories of its own, and
 #              PulpReload's $<TARGET_PROPERTY:...,INTERFACE_INCLUDE_DIRECTORIES>
@@ -44,11 +51,19 @@ file(MAKE_DIRECTORY "${FIXTURE_DIR}/stand-in/pulp/include" "${FIXTURE_DIR}/stand
 # (integrations/pulp-vellum/cmake/PulpVellumUiCompat.cmake) define the Pulp
 # names, so the property it sets is the one the consumer modules read.
 function(_stand_ins mode out)
-    set(_text
-        "add_library(pulp-format INTERFACE)\n"
-        "add_library(pulp::format ALIAS pulp-format)\n"
-        "add_library(pulp-format-core INTERFACE)\n"
-        "add_library(pulp::format-core ALIAS pulp-format-core)\n"
+    if(SCENARIO STREQUAL "aax")
+        # An installed SDK's names only: no source-tree lowercase alias.
+        set(_text
+            "add_library(Pulp::format INTERFACE IMPORTED)\n"
+            "add_library(Pulp::format-core INTERFACE IMPORTED)\n")
+    else()
+        set(_text
+            "add_library(pulp-format INTERFACE)\n"
+            "add_library(pulp::format ALIAS pulp-format)\n"
+            "add_library(pulp-format-core INTERFACE)\n"
+            "add_library(pulp::format-core ALIAS pulp-format-core)\n")
+    endif()
+    list(APPEND _text
         "add_library(ui-pkg INTERFACE)\n"
         "set_target_properties(ui-pkg PROPERTIES PULP_EDITOR_FACTORY_FUNCTION ui::factory PULP_EDITOR_FACTORY_HEADER ui.hpp)\n")
     if(mode STREQUAL "vellum")
@@ -68,6 +83,20 @@ function(_stand_ins mode out)
             "add_library(Pulp::view INTERFACE IMPORTED)\n"
             "add_library(Pulp::view-native INTERFACE IMPORTED)\n"
             "set_property(TARGET Pulp::view PROPERTY INTERFACE_INCLUDE_DIRECTORIES ${FIXTURE_DIR}/stand-in/pulp/include)\n")
+    endif()
+    # The Vellum bridge, for the scenario that reaches its editor packages:
+    # Pulp::vellum and its scripted half, and the real package module.
+    if(SCENARIO STREQUAL "script")
+        list(APPEND _text
+            "add_library(Pulp::vellum INTERFACE IMPORTED)\n"
+            "add_library(Pulp::vellum-scripted INTERFACE IMPORTED)\n"
+            "if(NOT TARGET Vellum::MirrorView_script)\n"
+            "  add_library(Vellum::MirrorView_script INTERFACE IMPORTED)\n"
+            "endif()\n"
+            "if(NOT TARGET Vellum::MirrorView_core)\n"
+            "  add_library(Vellum::MirrorView_core INTERFACE IMPORTED)\n"
+            "endif()\n"
+            "include(\"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake\")\n")
     endif()
     string(JOIN "" _text ${_text})
     set(${out} "${_text}" PARENT_SCOPE)
@@ -161,20 +190,82 @@ elseif(SCENARIO STREQUAL "editor")
 elseif(SCENARIO STREQUAL "no-editor")
     # NO_EDITOR and UI <package> (which implies it) are the editors the
     # vellum-mode refusal recommends, so both must configure there.
-    set(_call "pulp_add_plugin(Pquiet BUNDLE_ID dev.pulp.quiet NO_EDITOR)\nmessage(STATUS \"no-editor=[\${PULP_Pquiet_NO_EDITOR}]\")")
+    set(_call "pulp_add_plugin(Pquiet BUNDLE_ID dev.pulp.quiet NO_EDITOR)\nmessage(STATUS \"no-editor=[\${PULP_Pquiet_NO_EDITOR}] view-free-standalone=[\${PULP_Pquiet_VIEW_FREE_STANDALONE}]\")")
     set(_package "pulp_add_plugin(Ppkg BUNDLE_ID dev.pulp.pkg UI ui-pkg)\nmessage(STATUS \"no-editor=[\${PULP_Ppkg_NO_EDITOR}] package=[\${PULP_Ppkg_UI_PACKAGE}]\")")
+    # Its Standalone is Pulp's view standalone in pulp mode; vellum mode has
+    # none to build, so there it is the view-free one.
+    set(_view_free_pulp FALSE)
+    set(_view_free_vellum TRUE)
     foreach(_mode pulp vellum)
         _expect_pass(${_mode} plugin "${_call}")
-        _expect_text("no-editor=[TRUE]" "an editor-less plug-in in ${_mode} mode")
+        _expect_text("no-editor=[TRUE] view-free-standalone=[${_view_free_${_mode}}]"
+            "an editor-less plug-in in ${_mode} mode")
         _expect_pass(${_mode} package "${_package}")
         _expect_text("no-editor=[TRUE] package=[ui-pkg]" "a UI package plug-in in ${_mode} mode")
     endforeach()
+    # `UI none` selects no package: Pulp's own editor stays in pulp mode, and in
+    # vellum mode, which has none, it is the view-free editor-less plug-in.
+    set(_none "pulp_add_plugin(Pnone BUNDLE_ID dev.pulp.none UI none)\nmessage(STATUS \"none: no-editor=[\${PULP_Pnone_NO_EDITOR}] view-free-standalone=[\${PULP_Pnone_VIEW_FREE_STANDALONE}] package=[\${PULP_Pnone_UI_PACKAGE}]\")")
+    _expect_pass(pulp none "${_none}")
+    _expect_text("none: no-editor=[FALSE] view-free-standalone=[FALSE] package=[]"
+        "UI none on Pulp's own editor in pulp mode")
+    _expect_pass(vellum none "${_none}")
+    _expect_text("none: no-editor=[TRUE] view-free-standalone=[TRUE] package=[]"
+        "UI none as the view-free editor-less plug-in in vellum mode")
+    # `UI none` does not swallow a keyword that asks for Pulp's own view
+    # editor: vellum mode refuses it as it does without `UI none`.
+    foreach(_kw GPU_UI FULL_EDITOR LITE_EDITOR)
+        _expect_refused(vellum none-${_kw} "pulp_add_plugin(Pnone${_kw} BUNDLE_ID dev.pulp.none UI none ${_kw})"
+            "pulp_add_plugin(Pnone${_kw}): ${_vellum_refusal}")
+    endforeach()
+
+elseif(SCENARIO STREQUAL "aax")
+    # The contract-only AAX glue of a Vellum-UI SDK links the format core by
+    # the name the SDK exports (Pulp::format-core), not the source tree's
+    # lowercase alias, which an installed SDK need not define. The AAX SDK's
+    # own targets are stand-ins; only the generated link line is read.
+    if(NOT APPLE AND NOT WIN32)
+        message(STATUS "SKIP: AAX builds only on macOS and Windows")
+        return()
+    endif()
+    set(_call
+        "set(PULP_HAS_AAX TRUE)\n"
+        "function(pulp_ensure_aax_sdk_targets)\nendfunction()\n"
+        "file(WRITE \"\${CMAKE_BINARY_DIR}/aax_stub.cpp\" \"int pulp_aax_stub() { return 0; }\\n\")\n"
+        "add_library(pulp-aax-library INTERFACE)\n"
+        "add_library(pulp-aax-export OBJECT \"\${CMAKE_BINARY_DIR}/aax_stub.cpp\")\n"
+        "file(WRITE \"\${CMAKE_CURRENT_SOURCE_DIR}/aax_entry.cpp\" \"int pulp_aax_entry() { return 0; }\\n\")\n"
+        "pulp_add_plugin(Paax BUNDLE_ID dev.pulp.aax FORMATS AAX NO_EDITOR\n"
+        "    MANUFACTURER_CODE Pulp AAX_PRODUCT_CODE Paax AAX_NATIVE_CODE Paxn)\n"
+        "get_target_property(_aax_links Paax_AAX LINK_LIBRARIES)\n"
+        "message(STATUS \"aax-links=[\${_aax_links}]\")\n")
+    string(JOIN "" _call ${_call})
+    _expect_pass(vellum aax "${_call}")
+    _expect_text("aax-links=[Pulp::format-core;" "the AAX module on the SDK's Pulp::format-core")
 
 elseif(SCENARIO STREQUAL "bundle")
     set(_call "pulp_add_plugin_bundle(Pbundle BUNDLE_NAME Pbundle BUNDLE_ID dev.pulp.bundle VERSION 1.0.0 MANUFACTURER Pulp)\nmessage(STATUS \"bundle-view=[\${PULP_Pbundle_VIEW_TARGET}]\")")
     _expect_pass(pulp bundle "${_call}")
     _expect_text("bundle-view=[Pulp::view]" "the bundle on Pulp's view")
-    _expect_refused(vellum bundle "${_call}" "pulp_add_plugin_bundle(Pbundle): ${_vellum_refusal}")
+    set(_core "get_target_property(_core_links Pbundle_Core INTERFACE_LINK_LIBRARIES)\nmessage(STATUS \"bundle-core=[\${_core_links}] no-editor=[\${PULP_Pbundle_NO_EDITOR}]\")")
+    _expect_pass(pulp bundle-core "${_call}\n${_core}")
+    _expect_text("bundle-core=[pulp::format] no-editor=[FALSE]" "the bundle core on the format umbrella in pulp mode")
+    _expect_pass(vellum bundle "${_call}\n${_core}")
+    _expect_text("bundle-view=[]" "no Pulp view target for the bundle in vellum mode")
+    _expect_text("bundle-core=[pulp::format-core] no-editor=[TRUE]" "the bundle core on the UI-free format core in vellum mode")
+
+elseif(SCENARIO STREQUAL "script")
+    set(_call "pulp_add_plugin(Pscript BUNDLE_ID dev.pulp.script UI_SCRIPT ui.js)\nmessage(STATUS \"view-target=[\${PULP_Pscript_VIEW_TARGET}] package=[\${PULP_Pscript_UI_PACKAGE}] no-editor=[\${PULP_Pscript_NO_EDITOR}]\")")
+    _expect_pass(vellum script "${_call}")
+    _expect_text("view-target=[] package=[pulp-vellum-scripted-package] no-editor=[TRUE]"
+        "UI_SCRIPT on Vellum's scripted editor in vellum mode")
+    # Control: the same call in pulp mode keeps Pulp's own scripted view editor.
+    _expect_pass(pulp script "${_call}")
+    _expect_text("view-target=[Pulp::view] package=[] no-editor=[FALSE]" "UI_SCRIPT on Pulp's view in pulp mode")
+    foreach(_kw GPU_UI FULL_EDITOR)
+        _expect_refused(vellum script-${_kw} "pulp_add_plugin(P${_kw} BUNDLE_ID dev.pulp.kw UI_SCRIPT ui.js ${_kw})"
+            "pulp_add_plugin(P${_kw}): ${_vellum_refusal}")
+    endforeach()
 
 elseif(SCENARIO STREQUAL "reload")
     if(WIN32)

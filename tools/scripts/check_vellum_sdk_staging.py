@@ -156,6 +156,11 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     tag, digest = vellum["tag"], vellum["sdk_digest"]
     version = tag.removeprefix("v")
     record_path = prefix / "share/pulp/vellum-sdk" / version / "pulp-vellum-provenance.json"
+    if record_path.is_symlink():
+        # The SDK ships the link, not what it points at, and the tree comparison
+        # leaves this path out: the record must be a file inside the bundle.
+        return [f"share/pulp/vellum-sdk/{version}/pulp-vellum-provenance.json is a symlink; "
+                f"the record must be a regular file inside the SDK"]
     if not record_path.is_file():
         return [f"share/pulp/vellum-sdk/{version}/pulp-vellum-provenance.json is missing; "
                 f"the SDK does not carry pulp.lock's Vellum {tag}"]
@@ -176,36 +181,18 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     archive = record.get("archive_sha256", "")
     if not HEX64_RE.match(str(archive)) or archive != digest:
         errors.append(f"the bundled Vellum's archive digest {archive!r} is not pulp.lock's {digest}")
+    lock_manifest = vellum.get("sdk_manifest_digest")
+    manifest = record.get("manifest_sha256", "")
+    if not isinstance(lock_manifest, str) or not HEX64_RE.match(lock_manifest):
+        errors.append("pulp.lock has no valid vellum.sdk_manifest_digest to anchor the record")
+    elif manifest != lock_manifest:
+        errors.append(f"the bundled Vellum was checked against a staging manifest {manifest!r}, "
+                      f"not pulp.lock's vellum.sdk_manifest_digest {lock_manifest}")
     return errors
 
 
-def _raise(error: OSError) -> None:
-    raise error
-
-
-def _tree(root: Path) -> dict[str, tuple[str, str, int]]:
-    """Every directory, file and symlink under <root>: (kind, sha256 or link target, mode).
-
-    A directory that cannot be read raises rather than reading as empty.
-    """
-    entries: dict[str, tuple[str, str, int]] = {}
-    for here, dirs, files in os.walk(root, followlinks=False, onerror=_raise):
-        base = Path(here)
-        for name in [*dirs, *files]:
-            path = base / name
-            relative = path.relative_to(root).as_posix()
-            info = path.lstat()
-            if stat.S_ISLNK(info.st_mode):
-                entries[relative] = ("link", os.readlink(path), 0)
-            elif stat.S_ISREG(info.st_mode):
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                entries[relative] = ("file", digest, stat.S_IMODE(info.st_mode))
-            elif stat.S_ISDIR(info.st_mode):
-                entries[relative] = ("dir", "", stat.S_IMODE(info.st_mode))
-            else:
-                entries[relative] = ("other", "", stat.S_IMODE(info.st_mode))
-        dirs[:] = [d for d in dirs if not (base / d).is_symlink()]
-    return entries
+# One tree walker for the gate and the stager (bundle_vellum_sdk.tree_entries).
+_tree = bundle_vellum_sdk.tree_entries
 
 
 def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[str]:
@@ -248,11 +235,20 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
             return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
         bundle_vellum_sdk._safe_extract(private, unpacked)
         expected = _tree(unpacked)
+        # The lock's manifest anchor must be the manifest this archive stages
+        # to, so a lock edited to match a forged manifest is caught here.
+        manifest = hashlib.sha256(bundle_vellum_sdk.manifest_bytes(unpacked, digest)).hexdigest()
+        if manifest != vellum.get("sdk_manifest_digest"):
+            return [f"pulp.lock's vellum.sdk_manifest_digest {vellum.get('sdk_manifest_digest')!r} is not "
+                    f"the staging manifest of its pinned {tag} archive ({manifest})"]
     try:
         present = _tree(installed)
     except OSError as exc:
         return [f"the bundled Vellum tree cannot be read completely: {exc}"]
-    present.pop("pulp-vellum-provenance.json", None)
+    # Only a regular-file record is left out of the comparison; a symlink there
+    # is compared like any other entry, so it shows up as added.
+    if present.get("pulp-vellum-provenance.json", ("",))[0] == "file":
+        present.pop("pulp-vellum-provenance.json")
     errors = []
     label = f"share/pulp/vellum-sdk/{root.name}"
     for relative in sorted(expected.keys() - present.keys()):

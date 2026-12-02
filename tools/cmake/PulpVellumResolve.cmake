@@ -263,7 +263,7 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
     set(_command "${Python3_EXECUTABLE}" "${_PULP_VELLUM_RESOLVE_ROOT}/tools/scripts/bundle_vellum_sdk.py")
     set(_result "${CMAKE_BINARY_DIR}/pulp-vellum-resolve.json")
     file(REMOVE "${_result}")
-    message(STATUS "Pulp: fetching Vellum ${label} into ${_PULP_VELLUM_SDK_ROOT}")
+    message(STATUS "Pulp: staging or verifying Vellum ${label} in ${_PULP_VELLUM_SDK_ROOT}")
     execute_process(
         COMMAND ${_command}
             --vellum "${selection}"
@@ -284,9 +284,12 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
         if(_reason STREQUAL "")
             set(_reason "the fetch helper exited with ${_rc}")
         endif()
+        # The helper's own reason says what to do (fetch with network access,
+        # or remove a staging it refused); it is not restated here.
         message(FATAL_ERROR
-            "Pulp: Vellum ${label} is not staged and could not be fetched: ${_reason}. "
-            "Configure again with network access, or add -DPULP_UI=none to build without editors.")
+            "Pulp: Vellum ${label} could not be staged or verified: ${_reason}. "
+            "If it needs a download, configure again with network access; "
+            "add -DPULP_UI=none to build without editors.")
     endif()
     file(READ "${_result}" _json)
     string(JSON _tag GET "${_json}" tag)
@@ -392,6 +395,7 @@ macro(pulp_resolve_vellum)
             # reconfigure does not spend a GitHub API call.
             set(_pulp_vellum_tag "")
             set(_pulp_vellum_digest "")
+            set(_pulp_vellum_anchored FALSE)
             if(_pulp_vellum_selection STREQUAL "pinned")
                 set(_pulp_vellum_tag "${PULP_VELLUM_tag}")
                 set(_pulp_vellum_digest "${PULP_VELLUM_sdk_digest}")
@@ -409,6 +413,7 @@ macro(pulp_resolve_vellum)
             endif()
             if(_pulp_vellum_tag STREQUAL PULP_VELLUM_tag)
                 set(_pulp_vellum_digest "${PULP_VELLUM_sdk_digest}")
+                set(_pulp_vellum_anchored TRUE)
             endif()
             # Whether this configure asks the release listing (latest, no fresh answer).
             set(_pulp_vellum_lookup FALSE)
@@ -416,7 +421,11 @@ macro(pulp_resolve_vellum)
                 set(_pulp_vellum_lookup TRUE)
             endif()
             set(_pulp_vellum_sdk "")
-            if(NOT _pulp_vellum_tag STREQUAL "")
+            # The pinned release is never taken from the marker alone: pulp.lock
+            # anchors its staging manifest (vellum.sdk_manifest_digest), and the
+            # helper re-hashes the staged tree against it (no network when it is
+            # already staged) before configure loads anything from it.
+            if(NOT _pulp_vellum_tag STREQUAL "" AND NOT _pulp_vellum_anchored)
                 _pulp_vellum_staged("${_PULP_VELLUM_SDK_ROOT}/${_pulp_vellum_tag}"
                     "${_pulp_vellum_tag}" "${_pulp_vellum_digest}" _pulp_vellum_sdk)
             endif()

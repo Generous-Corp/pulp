@@ -299,7 +299,7 @@ VellumCli find_vellum_cli() {
 }
 
 int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
-                      const std::vector<std::string>& args) {
+                      const std::vector<std::string>& args, bool stdout_to_stderr) {
     const auto vellum = find_vellum_cli();
     const std::string version = pinned_vellum_version();
     if (vellum.program.empty()) {
@@ -340,11 +340,16 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
         program = python;
     }
 #ifdef _WIN32
+    // Vellum publishes no Windows SDK, so no supported caller relies on
+    // redirecting its output on this platform.
+    (void)stdout_to_stderr;
     return run_delegate_inheriting_stdio(program, forwarded);
 #else
     std::string cmd = shell_quote(program);
     for (const auto& arg : forwarded)
         cmd += " " + shell_quote(arg);
+    if (stdout_to_stderr)
+        cmd += " 1>&2";
     return run(cmd);
 #endif
 }

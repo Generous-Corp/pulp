@@ -175,6 +175,10 @@ public:
         return ok || data.empty();
     }
 
+#if PULP_FORMAT_LEGACY_VIEW
+    // Pulp's create_view() editor reports its lifecycle through these hooks.
+    // An SDK that serves its UI from Vellum opens the generated Vellum editor
+    // through the editor-host contract instead, which does not call them.
     void on_view_opened(view::View&) override {
         view_open_count_.fetch_add(1, std::memory_order_relaxed);
         logger_->write_event("view_opened",
@@ -188,6 +192,7 @@ public:
                              {{"width", bench::BenchLogger::to_str(w)},
                               {"height", bench::BenchLogger::to_str(h)}});
     }
+#endif
 
     void process(
         audio::BufferView<float>& output,
@@ -294,7 +299,9 @@ private:
     std::atomic<int> prepare_count_{0};
     std::atomic<int> process_block_count_{0};
     std::atomic<int> unprepared_process_count_{0};
+#if PULP_FORMAT_LEGACY_VIEW
     std::atomic<int> view_open_count_{0};
+#endif
     bool last_is_playing_ = false;
     bool last_sidechain_connected_ = false;
     std::size_t last_midi_in_count_ = 0;

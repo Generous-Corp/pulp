@@ -381,9 +381,11 @@ only where they exist). The module lists it as `unbuilt`.
 ### CLI tests in the in-tree Vellum UI mode
 
 `pulp-cli` builds in `PULP_UI_FROM_VELLUM_IN_TREE`, but without its design
-commands and the native GPU probes: `pulp design` and `pulp validate
---screenshot` exit 2 as unavailable, and `pulp gpu probe` / `pulp doctor gpu`
-have nothing callable. A CLI test that drives one of those either expects the
+commands and the native renderer probes: `pulp validate --screenshot` is
+retired (exit 1, naming `vellum screenshot`), `pulp design` forwards to
+`vellum design`, `pulp doctor gpu` runs the compute probe and forwards rendering
+to `vellum diagnose-gpu` (exit 2 when unavailable), and `pulp gpu probe` has
+nothing callable. A CLI test that drives one of those either expects the
 refusal there (the shellout lifecycle suite's design case does, under
 `PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
 `integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
@@ -730,22 +732,37 @@ control) that with no bundle the install command is printed with exit 2.
 With `PULP_UI_FROM_VELLUM_IN_TREE`, `pulp-cpp` builds without Pulp's view or 2D
 renderer, so it links neither `pulp::view` nor `pulp::render` (the Vellum-backed
 names would make it load Vellum's shared libraries for no command). Four
-command paths need what the mode leaves out, and each says so and exits 2
-rather than failing to compile or linking around it:
+command paths need what the mode leaves out. Each handles it rather than
+failing to compile or linking around it; all but `pulp doctor gpu` and
+`pulp design`'s forwarded verbs say so and exit 2:
 - `pulp gpu probe`'s renderer recipes (`renderer3d.hardcoded-cube.v1`,
-  `threejs.multi-pass.v1`) and `pulp doctor gpu` (`PULP_CLI_NATIVE_GPU_PROBES=0`,
-  `PULP_CLI_GPU_HEALTH_PROBES=0`, set when `pulp::tool-gpu-probe-recipes` or
-  `pulp::tool-gpu-health-probes` is not defined). The renderer recipes' refusal
-  names the Vellum issue that tracks their coverage. The compute and STFT
-  recipes live in `pulp::tool-gpu-compute-recipes`
-  (`tools/cli/gpu_probe/src/compute_recipes.cpp`), which links only the GPU
-  device layer and GPU audio, so they still run in the mode;
-  `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both recipe
-  files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists the
-  catalog either way.
-- `pulp design`, which treats design import as off in the mode.
+  `threejs.multi-pass.v1`) (`PULP_CLI_NATIVE_GPU_PROBES=0`, set when
+  `pulp::tool-gpu-probe-recipes` is not defined). Their refusal names the
+  Vellum issue that tracks their coverage. The compute and STFT recipes live in
+  `pulp::tool-gpu-compute-recipes` (`tools/cli/gpu_probe/src/compute_recipes.cpp`),
+  which links only the GPU device layer and GPU audio, so they still run in the
+  mode; `PULP_CLI_COMPUTE_GPU_PROBES=0` only when the GPU is off. Helpers both
+  recipe files share are in `src/recipe_support.hpp`. `pulp gpu recipes` lists
+  the catalog either way.
+- `pulp doctor gpu` (`PULP_CLI_GPU_HEALTH_PROBES=0`) is not refused: the
+  compute probe and the check itself live in `pulp::tool-gpu-health-compute`
+  (`gpu_health/src/health_check.cpp`, device layer only), so the mode runs
+  `run_compute_health_check()` and forwards rendering health to
+  `vellum diagnose-gpu` with `forward_to_vellum(..., stdout_to_stderr)` under
+  `--json`. Keep the renderer probes required there: `validate()` passes a
+  result only on render, readback and content proof, so a compute-only `pass`
+  is invalid; the exit status instead combines `compute_probe_verdict()` with
+  Vellum's status through `vellum_mode_doctor_exit()` (unit-tested in
+  `test/test_gpu_health_result.cpp`), so a Vellum failure or an unavailable
+  Vellum probe never reads as healthy;
+  `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off. A compute failure
+  remains exit 1 even when Vellum reports rendering unavailable; otherwise an
+  unavailable Vellum probe keeps the combined exit at 2.
+- `pulp design`, which builds no design import in the mode: its offline verbs
+  forward to `vellum design` (`PULP_CLI_DESIGN_FROM_VELLUM`; `lint`/`diff`
+  become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
-  failed check.
+  failed check and names `vellum screenshot --bundle B --output editor.png`.
 
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
@@ -2198,8 +2215,10 @@ robust fix is to **not go through the shell at all**: spawn the tool with
 `pulp::platform::exec(program, args_vector, timeout_ms)`, which passes an argv
 array straight to the process (no `cmd`, no quote parsing). `pulp kit verify
 --execute-screenshots` (`maybe_execute_screenshot_profile` in
-`tools/cli/kit_commands.cpp`) hit this — it now uses `exec()` for both the
+`tools/cli/kit_profile_verification.cpp`) hit this. It now uses `exec()` for both the
 direct-`.exe` path and the `.cmd`/`.bat` path (`exec("cmd", {"/C", shell_command})`).
+Where the UI comes from Vellum (`PULP_CLI_VIEW_CAPTURE=0`) that function is
+compiled down to a typed `capability-unavailable` profile issue instead.
 If you must use `std::system` (e.g. you genuinely need shell features) and the
 command begins with a quoted path, wrap the ENTIRE command in one extra pair of
 double quotes (`command = "\"" + command + "\"";`) so `cmd` strips exactly that

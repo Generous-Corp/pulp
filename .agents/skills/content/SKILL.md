@@ -21,7 +21,7 @@ Content packs are valuable because:
 
 `pulp add <name>` is for curated developer dependency packages.
 
-`pulp kit ...` is for developer artifacts that may transform a project.
+`pulp kit ...` is for developer artifacts that may transform a project. Its `verify --execute-screenshots` has no renderer where the UI comes from Vellum and reports `capability-unavailable` per screenshot profile (see the `kits` skill).
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
 

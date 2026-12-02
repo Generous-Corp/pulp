@@ -126,6 +126,14 @@ class NativeBuildRequiredTests(unittest.TestCase):
             ["README.md", "docs/guide.md",
              "docs/migrations/2026-05-19-foo.md"]))
 
+    def test_examples_manifest_forces_build(self) -> None:
+        # examples/vellum_mode.cmake reads the manifest at configure time, so
+        # a manifest-only change is a build input, not a docs change.
+        self.assertTrue(classify.native_build_required(
+            ["docs/status/examples-manifest.json"]))
+        self.assertNotEqual(classify.impact_class(
+            ["docs/status/examples-manifest.json"]), classify.DOCS_ONLY)
+
     def test_any_code_file_forces_build(self) -> None:
         # One code file among many docs still forces the build.
         self.assertTrue(classify.native_build_required(

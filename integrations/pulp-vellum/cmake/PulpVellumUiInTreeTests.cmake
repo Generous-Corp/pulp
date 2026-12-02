@@ -134,6 +134,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "gpu-dpr-native-measurement|native-probe:pulp-tool-gpu-probe-recipes"
     "pulp-test-gpu-probe-native-recipes|native-probe:pulp-tool-gpu-probe-recipes"
     "render-provider-floor-plugin-images|pulp-ui"
+    "vellum-auv3-legacy-editor-route|plugin-editor"
     "consumption-census-drift|sdk-census"
     "consumption-census-negative-contract|sdk-census"
     "design-unit-boundary|design-import"
