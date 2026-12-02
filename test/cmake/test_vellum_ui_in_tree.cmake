@@ -283,7 +283,7 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     # unavailable, and a verdict sampled from another invocation could differ.
     # Vellum 0 is in the loop so a call site that returns 0 whenever Vellum
     # succeeds fails here whichever way compute came out.
-    foreach(_case "0|" "4|vellum/issues/891" "5|" "1|")
+    foreach(_case "0|" "4|vellum-gpu-adapter-probe" "5|" "1|")
         string(REPLACE "|" ";" _f "${_case}")
         list(GET _f 0 _vellum_exit)
         list(GET _f 1 _needle)
@@ -337,7 +337,7 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
             message(FATAL_ERROR "real: doctor gpu exited ${_rc}, expected ${_expected}, with compute ${_compute} and vellum diagnose-gpu ${_vellum_exit}:\n${_out}${_err}")
         endif()
         if(_needle)
-            _expect("${_err}" "${_needle}" "doctor gpu naming the Vellum issue for an unavailable probe")
+            _expect("${_err}" "${_needle}" "doctor gpu naming Vellum's adapter probe when rendering is unavailable")
         endif()
     endforeach()
     # --json keeps standard output one document: Vellum's output goes to stderr.

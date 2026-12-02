@@ -4661,14 +4661,16 @@ before building and refuses the install when the lock is missing or malformed.
 A snapshot without `tools/deps/pulp_lock.py` is treated as a failure, not
 skipped.
 
-## The GPU adapter probe's verdict rules have no GPU dependency
+## The GPU adapter probe is Vellum's
 
-`tools/cli/gpu_probe/src/adapter_probe.cpp` judges adapter evidence and sampled
-pixels with plain structs, so its unit test runs in the default build. The
-probe executable that fills the structs from Vellum's GPU runtime lives in
-`integrations/pulp-vellum` and compiles that source directly; it is not part of
-the `pulp doctor gpu` or `pulp gpu probe` recipe registry. `unavailable` (no
-device) and `fail` (device came up wrong) stay distinct exit codes (2 and 1).
+Pulp no longer builds its own adapter probe. Vellum ships
+`vellum-gpu-adapter-probe` in the SDK's `bin/` from 0.2.5, and
+`vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
+rendering health has one owner. `integrations/pulp-vellum/tests` registers the
+SDK's binary as the `vellum-sdk-gpu-adapter-probe` ctests (a pass, and a fail
+with `--simulate-empty-adapter`), and a 0.2.5-or-later SDK without it fails
+configure. When diagnose-gpu reports it unavailable (exit 4), doctor gpu names
+the probe rather than a tracking issue.
 
 ## `pulp audio` image PNGs are encoded without the render layer
 

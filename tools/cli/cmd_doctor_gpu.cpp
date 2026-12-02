@@ -71,9 +71,9 @@ int cmd_doctor_gpu(const std::vector<std::string>& args) {
     // stays one JSON document.
     const int rendering = forward_to_vellum("doctor gpu", "diagnose-gpu", {}, json);
     if (rendering == 4) {
-        std::cerr << "pulp doctor gpu: rendering health is unavailable: this Vellum SDK "
-                     "ships no GPU adapter probe yet "
-                     "(https://github.com/Generous-Corp/vellum/issues/891)\n";
+        std::cerr << "pulp doctor gpu: rendering health is unavailable: Vellum's GPU "
+                     "adapter probe (vellum-gpu-adapter-probe) found no usable GPU "
+                     "device on this host\n";
     }
     // vellum diagnose-gpu: 0 pass, 4 capability unavailable, 5 probe failed or
     // invalid. 2 here means no Vellum CLI was found.

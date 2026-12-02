@@ -15,18 +15,28 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     include(Catch)
     catch_discover_tests(pulp-test-pulp-vellum PROPERTIES LABELS pulp-vellum)
 
-    # The adapter probe against the real GPU runtime: it must pass, and with the
-    # adapter name dropped it must fail for that reason.
-    if(TARGET pulp-vellum-gpu-adapter-probe)
-        add_test(NAME pulp-vellum-gpu-adapter-probe
-            COMMAND pulp-vellum-gpu-adapter-probe)
-        set_tests_properties(pulp-vellum-gpu-adapter-probe PROPERTIES
+    # `pulp doctor gpu` hands rendering health to `vellum diagnose-gpu`, which
+    # runs the SDK's own `vellum-gpu-adapter-probe`. Run that probe against the
+    # real GPU runtime: it must pass, and with the adapter name dropped it must
+    # fail for that reason. Vellum ships the probe from 0.2.5; an SDK of that
+    # version or later without it fails configure here rather than leaving
+    # doctor gpu without its rendering check.
+    get_filename_component(_vellum_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
+    set(_vellum_adapter_probe "${_vellum_sdk_prefix}/bin/vellum-gpu-adapter-probe")
+    if(NOT EXISTS "${_vellum_adapter_probe}" AND Vellum_VERSION VERSION_GREATER_EQUAL 0.2.5)
+        message(FATAL_ERROR "The Vellum ${Vellum_VERSION} SDK at ${_vellum_sdk_prefix} has no "
+            "bin/vellum-gpu-adapter-probe, which `pulp doctor gpu` reaches through "
+            "`vellum diagnose-gpu`.")
+    endif()
+    if(EXISTS "${_vellum_adapter_probe}")
+        add_test(NAME vellum-sdk-gpu-adapter-probe COMMAND "${_vellum_adapter_probe}")
+        set_tests_properties(vellum-sdk-gpu-adapter-probe PROPERTIES
             LABELS pulp-vellum TIMEOUT 60
             ENVIRONMENT "MTL_DEBUG_LAYER=0"
             PASS_REGULAR_EXPRESSION "\"verdict\":\"pass\".*\"swatches_mismatched\":0")
-        add_test(NAME pulp-vellum-gpu-adapter-probe-empty-adapter
-            COMMAND pulp-vellum-gpu-adapter-probe --simulate-empty-adapter)
-        set_tests_properties(pulp-vellum-gpu-adapter-probe-empty-adapter PROPERTIES
+        add_test(NAME vellum-sdk-gpu-adapter-probe-empty-adapter
+            COMMAND "${_vellum_adapter_probe}" --simulate-empty-adapter)
+        set_tests_properties(vellum-sdk-gpu-adapter-probe-empty-adapter PROPERTIES
             LABELS pulp-vellum TIMEOUT 60
             ENVIRONMENT "MTL_DEBUG_LAYER=0"
             PASS_REGULAR_EXPRESSION "\"verdict\":\"fail\",\"reason\":\"empty-adapter\"")
