@@ -233,15 +233,35 @@ What to know before trusting a number:
   labelled noisy, and never decides.
 - **The gate recipe is pinned; use it.** For the row-10 Pulp-UI vs Vellum-UI
   editor A/B run `--recipe row10-editor-ab --runs 10`: alpha 0.01, the editor
-  on, the plan's editor-frame manifest expected (`editor_first_frame`,
-  `editor_first_frame_settle`, `plugin_editor_frame`, `gpu_present`,
-  `gpu_submit`), and a pre-registered `--decide` list (editor-open and idle
-  CPU, RSS after the editor and at idle, bundle size, frame p95, and the
-  cold/warm `editor_first_frame` and `editor_first_frame_settle` totals, the
-  user-visible open-to-first-frame latency). Other per-slice presence changes
-  are allowed, because the two stacks emit different slices. The recipe and
-  `recipe.met` are recorded in the JSON; fewer than 10 rounds is not a gate
-  result.
+  on, the plan's editor-frame manifest expected (`editor_attach_begin`,
+  `editor_first_present`, `plugin_editor_frame`, `gpu_present`, `gpu_submit`),
+  and a pre-registered `--decide` list: editor-open and idle CPU, RSS after
+  the editor and at idle, bundle size, frame p95, and the cold and warm
+  `editor_open_to_first_present` interval, the user-visible editor-open
+  latency both stacks can be measured on. `editor_first_frame` and
+  `editor_first_frame_settle` are Pulp-UI-only diagnostics: reported, never
+  expected or deciding. The quality check reads `--repaint-slice` (default
+  `view_repaint_request`; both stacks must emit it) and that slice is always
+  protected. Other per-slice presence changes are allowed, because the two
+  stacks emit different slices. The recipe and `recipe.met` are recorded in
+  the JSON; fewer than 10 rounds is not a gate result.
+- **Use N=20 when the A/A shows outliers.** With 10% outlier runs, +3 sigma
+  power is about a third at N=10 and about 88% at N=20. If the recipe's A/A
+  on the gate host shows outlier runs (`tail_runs` > 0 or a wide spread on any
+  deciding metric), run the A/B at `--runs 20`.
+- **`tail_runs` >= 2 on a deciding metric means rerun before sign-off.** A
+  distribution-free test cannot flag 3 bad runs in 10 (p >= 0.105), so the
+  verdict can read within_noise while two or three runs regressed. The JSON
+  reports `tail_runs` per metric; two or more on a deciding metric is a
+  rerun, not a pass.
+- **Instant-pair intervals.** `editor_attach_begin` and `editor_first_present`
+  are INSTANT events (category `render`), not duration slices. A group's
+  `intervals` (or `--interval NAME:START->END`) measures from each start
+  instant to the first end instant after it and before the next start, per
+  scenario by the start's time, and compares it like any timing metric
+  (`trace.<scenario>.interval.<name>.total_ms`). A start with no matching end
+  is not measured (the run is INCONCLUSIVE), never zero, and a deciding
+  metric no round measured makes the verdict INCONCLUSIVE.
 - **Permutation tests, no noise model.** The shift test is a permutation test
   of the Hodges-Lehmann median difference (the median of all C-minus-B
   differences; the difference of two medians had half the power), exact when

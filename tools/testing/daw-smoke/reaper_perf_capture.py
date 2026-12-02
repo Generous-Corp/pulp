@@ -274,6 +274,12 @@ def classify_run(run: dict[str, Any], *, editor_requested: bool) -> dict[str, An
             elif exp["status"] == "inconclusive":
                 inconclusive.append("expected slices could not be checked: "
                                     + ", ".join(exp["unverifiable"]))
+            unmatched = [f"{scen}:{name}" for scen, block in trace.get("scenarios", {}).items()
+                         for name, iv in block.get("intervals", {}).items()
+                         if iv.get("unmatched")]
+            if unmatched:
+                inconclusive.append("interval start(s) with no matching end, not measured: "
+                                    + ", ".join(unmatched))
     missing = [s for s, b in (run.get("scenarios") or {}).items() if b.get("status") != "ok"]
     if missing:
         inconclusive.append("scenario steps missing: " + ", ".join(missing))
@@ -743,6 +749,13 @@ def build_parser() -> argparse.ArgumentParser:
     met.add_argument("--expect-file", help="JSON {cold:[...], warm:[...], session:[...]}.")
     met.add_argument("--no-default-expect", action="store_true",
                      help="Do not expect the format's lifecycle slices by default.")
+    met.add_argument("--interval", action="append", default=[], metavar="NAME:START->END",
+                     help="An instant-pair interval: from each START instant event to the "
+                          "first END after it, per scenario, compared like any timing. A "
+                          "start with no end is not measured (inconclusive). Repeatable.")
+    met.add_argument("--repaint-slice", default="",
+                     help="The repaint slice the editor quality check reads (default "
+                          "view_repaint_request, or the recipe's). It is always protected.")
     met.add_argument("--frame-span", default="plugin_editor_frame",
                      help="Frame span for trace_frame_cost.py (default plugin_editor_frame).")
     met.add_argument("--floor-multiplier", type=float, default=1.0)
@@ -952,7 +965,7 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                             min_runs=args.min_runs, decide=args.decide,
                             allow_presence_change=args.allow_presence_change,
                             expected_slices=expected_slices,
-                            protected_slices=[args.frame_span],
+                            protected_slices=[args.frame_span, args.repaint_slice],
                             timer_driven=lambda name: pm.is_timer_driven(groups, name))
     recipe = pm.GATE_RECIPES.get(getattr(args, "recipe", None) or "")
     doc["recipe"] = ({"name": args.recipe, **recipe,
@@ -965,7 +978,8 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
     doc["comparison"] = comparison
     doc["quality"] = pm.quality_report(groups, rounds, comparison,
                                        editor_requested=bool(args.editor),
-                                       frame_span=args.frame_span)
+                                       frame_span=args.frame_span,
+                                       repaint_slice=args.repaint_slice)
     inconclusive = [r for r in runs if r["status"] == "inconclusive"]
     if inconclusive:
         notes.append(f"{len(inconclusive)} launch(es) were INCONCLUSIVE; their metrics are absent "
@@ -1019,11 +1033,19 @@ def main(argv: list[str] | None = None) -> int:
         args.editor = recipe["editor"]
         args.allow_presence_change = list(recipe["allow_presence_change"])
         args.expect = list(dict.fromkeys(list(args.expect) + list(recipe["expect"])))
+        if not args.repaint_slice:
+            args.repaint_slice = recipe["repaint_slice"]
         if args.runs < recipe["runs"]:
             log(f"note: the {args.recipe} recipe needs --runs {recipe['runs']}; with "
                 f"--runs {args.runs} the result is recorded as not meeting it")
+    args.repaint_slice = args.repaint_slice or pm.QUALITY_SLICES[0]
     try:
-        groups = pm.load_groups(args.slice_groups, args.add_slice)
+        groups = pm.load_groups(args.slice_groups, args.add_slice, args.interval)
+        if pm.owner_of(groups, args.repaint_slice) is None:
+            # The named repaint slice must be queried to be checked.
+            groups = pm.load_groups(args.slice_groups,
+                                    list(args.add_slice) + [f"paint:{args.repaint_slice}"],
+                                    args.interval)
     except pm.ConfigError as exc:
         ap.error(str(exc))
 

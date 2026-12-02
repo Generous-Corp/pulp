@@ -2,6 +2,7 @@
 refusals that keep an empty or truncated capture from reading as a pass."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import stat
@@ -97,6 +98,53 @@ class TraceFrameCostTests(unittest.TestCase):
         self.assertEqual(FakeProcessor([]).run(), 2)
         self.assertEqual(FakeProcessor(
             [row(0, 0.1), f"{MODULE.MARKER}|stat|traced_buf_write_wrap_count|1"]).run(), 2)
+
+    def test_raf_column_parses_and_summarizes(self):
+        line = '"' + row(0, 2.0) + '|1.5"'  # after the bounded area: rAF ms
+        frames, _ = MODULE.parse(line)
+        self.assertEqual(frames[0].raf_ms, 1.5)
+        summary = MODULE.summarize(frames)
+        self.assertEqual(summary["raf_ms"]["p95"], 1.5)
+        self.assertEqual(summary["frame_plus_raf_ms"]["p95"], 3.5)
+
+    def test_raf_pump_outside_the_frame_is_charged_and_gpu_is_a_stage(self):
+        # A scripted editor's rAF pump runs on the UI thread before the host's
+        # frame span opens. Three frames, each preceded by a 3 ms pump and
+        # containing a 0.5 ms gpu_submit; one pump nested INSIDE a frame stays
+        # in that frame's js stage and is not charged twice.
+        processor = MODULE.resolve_processor("")
+        if not processor:
+            self.skipTest("trace_processor not installed (pulp trace fetch)")
+        events = []
+        for i in range(3):
+            base = 10000 + i * 16000
+            events.append({"ph": "X", "name": "frame_callback_pump", "cat": "js",
+                           "ts": base, "dur": 3000, "pid": 1, "tid": 1})
+            events.append({"ph": "X", "name": "frame", "cat": "render",
+                           "ts": base + 4000, "dur": 2000, "pid": 1, "tid": 1})
+            events.append({"ph": "X", "name": "gpu_submit", "cat": "gpu",
+                           "ts": base + 4500, "dur": 500, "pid": 1, "tid": 1})
+        events.append({"ph": "X", "name": "frame_callback_pump", "cat": "js",
+                       "ts": 10000 + 2 * 16000 + 5000, "dur": 300, "pid": 1, "tid": 1})
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "raf.json"
+            trace.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
+            frames, stats = MODULE.parse(MODULE.run_processor(
+                processor, trace, MODULE.build_query("frame", "")))
+            # The checked-in stdlib function agrees with the tool.
+            sql = (REPO / ".agents/skills/trace-sql/pulp_frame_stage_cost.sql").read_text(
+                encoding="utf-8")
+            fn = MODULE.run_processor(processor, trace, sql + "\nSELECT printf('%.3f|%.3f', "
+                                      "raf_ms, gpu_ms) FROM pulp_frame_stage_cost('frame');")
+        self.assertEqual(stats, {})
+        self.assertEqual(len(frames), 3)
+        # The first frame has no previous frame to bound its window, so only
+        # pumps after its own start would count: none.
+        self.assertEqual([round(f.raf_ms, 3) for f in frames], [0.0, 3.0, 3.0])
+        for f in frames:
+            self.assertAlmostEqual(f.stages["gpu"], 0.5)
+        self.assertAlmostEqual(frames[2].stages["js"], 0.3)  # the nested pump
+        self.assertIn('"3.000|0.500"', fn)
 
     def test_real_trace_processor_on_a_fixture(self):
         processor = MODULE.resolve_processor("")

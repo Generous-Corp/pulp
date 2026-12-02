@@ -160,7 +160,14 @@ each):
 | lognormal | 0.6% | 1.7% | 47% |
 | 10% outlier runs (+10 sigma) | 0.6% | 1.1% | 36% |
 
-Timing, memory and size need 5 runs a side; the gate needs 10. Rules it
+Timing, memory and size need 5 runs a side; the gate needs 10, and 20 when the
+A/A shows outlier runs. A `tail_runs` of 2 or more on a deciding metric means
+rerun before sign-off: no distribution-free test can flag 3 bad runs in 10.
+The row-10 recipe decides on the instant-pair interval from
+`editor_attach_begin` to the first `editor_first_present` after it (cold and
+warm); `--interval NAME:START->END` adds others, and a start with no end is
+not measured, never zero. `--repaint-slice` names the slice the editor quality
+check reads (default `view_repaint_request`). Rules it
 enforces: anything requested but not measured, or measured on one side only,
 is never exit 0 (an expected or quality slice that vanished is a FAIL or not
 measured, and the allow-list never waives it; a one-sided or under-sampled

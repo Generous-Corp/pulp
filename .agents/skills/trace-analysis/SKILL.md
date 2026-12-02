@@ -297,7 +297,11 @@ tools/scripts/trace_frame_cost.py --trace cap.pftrace --frame modctl_frame \
 ```
 
 It prints frame p50/p95/max, each stage's p95 by SELF time (so a js span
-wrapping canvas work is not counted twice), whole-surface repaint requests per
+wrapping canvas work is not counted twice), the `gpu` stage, and `raf`: the
+scripted UI's rAF pump (`frame_callback_pump`), which runs on the UI thread
+BEFORE the host's `frame` span opens. Without `raf` a JS-drawn editor reads
+js p95 = 0 while its draw costs milliseconds a frame (Spectr: 3.9 ms); read
+`frame_plus_raf_ms` for what a frame really costs. whole-surface repaint requests per
 frame and the frames that ran a layout pass; `--json` for a machine. It exits 2
 when the frame span never fired or the ring wrapped, never reporting an empty
 table as a pass. The SQL is `pulp_frame_stage_cost` in the trace-sql stdlib.

@@ -76,7 +76,12 @@ DEFAULT_SLICE_GROUPS: dict[str, dict[str, Any]] = {
         "vst3_setup_processing", "au_v2_initialize"]},
     "editor_open": {"editor": True, "slices": ["vst3_create_view", "vst3_editor_attached"]},
     "render": {"editor": True, "slices": [
-        "editor_first_frame", "editor_first_frame_settle", "first_frame_gpu_wait"]},
+        "editor_first_frame", "editor_first_frame_settle", "first_frame_gpu_wait",
+        # Instant events both editor stacks emit: attach, then the first frame
+        # actually presented. Their interval is the common editor-open metric.
+        "editor_attach_begin", "editor_first_present"],
+        "intervals": [{"name": "editor_open_to_first_present",
+                       "start": "editor_attach_begin", "end": "editor_first_present"}]},
     "paint": {"editor": True, "timer_driven": True, "slices": [
         "frame", "plugin_editor_frame", "paint", "skia_begin", "view_repaint_request",
         "repaint_request"]},
@@ -129,22 +134,24 @@ D2 = {2: 1.128, 3: 1.693, 4: 2.059, 5: 2.326, 6: 2.534, 7: 2.704, 8: 2.847, 9: 2
 
 # The pinned gate recipe for the row-10 Pulp-UI vs Vellum-UI editor A/B. The
 # deciding list is pre-registered: OS cost and memory of the editor, idle CPU,
-# size, frame p95 and editor-open-to-first-frame. Frame and repaint counts are
-# checked as quality.
+# size, frame p95 and the attach-to-first-present interval. Frame and repaint
+# counts are checked as quality.
 GATE_RECIPES: dict[str, dict[str, Any]] = {
     "row10-editor-ab": {
         "alpha": 0.01, "runs": GATE_RUNS, "editor": True,
         "decide": ["ship.cold.editor_cpu_ms", "ship.warm.editor_cpu_ms", "ship.idle.cpu_ms",
                    "ship.cold.after_editor.rss_steady_mib", "ship.idle.rss_steady_mib",
                    "ship.bundle.bytes", "trace.frames.p95_ms",
-                   # The user-visible latency: editor open to its first frame.
-                   "trace.cold.slice.editor_first_frame.total_ms",
-                   "trace.warm.slice.editor_first_frame.total_ms",
-                   "trace.cold.slice.editor_first_frame_settle.total_ms",
-                   "trace.warm.slice.editor_first_frame_settle.total_ms"],
+                   # The user-visible latency both stacks can be measured on:
+                   # editor attach to the first frame actually presented.
+                   # (editor_first_frame / _settle stay Pulp-UI diagnostics.)
+                   "trace.cold.interval.editor_open_to_first_present.total_ms",
+                   "trace.warm.interval.editor_open_to_first_present.total_ms"],
         # The editor-frame manifest both stacks must emit (plan section 2.6).
-        "expect": ["editor_first_frame", "editor_first_frame_settle", "plugin_editor_frame",
+        "expect": ["editor_attach_begin", "editor_first_present", "plugin_editor_frame",
                    "gpu_present", "gpu_submit"],
+        # The quality check's repaint slice; overridable with --repaint-slice.
+        "repaint_slice": "view_repaint_request",
         # Other slices differ between the stacks; quality and expected slices
         # are never waived by this list.
         "allow_presence_change": ["trace.*.slice.*"],
@@ -300,12 +307,15 @@ def validate_groups(groups: Any) -> dict[str, dict[str, Any]]:
 
     A slice entry is a name, a glob pattern (`script_*`), or
     `{"name": ..., "timer_driven": bool}`. A group's `timer_driven` is the
-    default for its slices; a per-slice value overrides it.
+    default for its slices; a per-slice value overrides it. A group may also
+    list `intervals`: `{"name", "start", "end"}`, each the time from a start
+    instant event to the first end instant after it (see `pair_intervals`).
     """
     if not isinstance(groups, dict) or not groups:
         raise ConfigError("slice groups must be a non-empty JSON object")
     out: dict[str, dict[str, Any]] = {}
     seen: dict[str, str] = {}
+    seen_intervals: set[str] = set()
     for gname, spec in groups.items():
         if not NAME_RE.match(str(gname)):
             raise ConfigError(f"bad group name: {gname!r}")
@@ -334,10 +344,22 @@ def validate_groups(groups: Any) -> dict[str, dict[str, Any]]:
         for name in counters:
             if not isinstance(name, str) or not NAME_RE.match(name):
                 raise ConfigError(f"bad counter name in group {gname!r}: {name!r}")
+        intervals: list[dict[str, str]] = []
+        for item in spec.get("intervals", []):
+            if not isinstance(item, dict) or not all(
+                    isinstance(item.get(k), str) and NAME_RE.match(item[k])
+                    for k in ("name", "start", "end")):
+                raise ConfigError(f"bad interval in group {gname!r}: {item!r} "
+                                  "(want {name, start, end} instant names)")
+            if item["name"] in seen_intervals:
+                raise ConfigError(f"interval {item['name']!r} is defined twice")
+            seen_intervals.add(item["name"])
+            intervals.append({"name": item["name"], "start": item["start"], "end": item["end"]})
         out[gname] = {"editor": bool(spec.get("editor", False)),
                       "timer_driven": default_timer, "slices": slices,
                       "timer_driven_slices": timer,
-                      "counters": list(dict.fromkeys(counters))}
+                      "counters": list(dict.fromkeys(counters)),
+                      "intervals": intervals}
     return out
 
 
@@ -363,7 +385,8 @@ def is_timer_driven(groups: dict[str, dict[str, Any]], name: str) -> bool:
     return bool(owner) and owner[1] in groups[owner[0]]["timer_driven_slices"]
 
 
-def load_groups(path: str | None, additions: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
+def load_groups(path: str | None, additions: Iterable[str] = (),
+                intervals: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
     groups: Any = copy.deepcopy(DEFAULT_SLICE_GROUPS)
     if path:
         try:
@@ -385,6 +408,15 @@ def load_groups(path: str | None, additions: Iterable[str] = ()) -> dict[str, di
                                   "slices": [], "counters": []})
         groups[gname][kind].append(name)
         groups[gname].pop("timer_driven_slices", None)
+    for item in intervals:
+        name, sep, pair = item.partition(":")
+        start, arrow, end = pair.partition("->")
+        if not sep or not arrow or not name or not start or not end:
+            raise ConfigError(f"--interval wants NAME:START->END, got {item!r}")
+        groups.setdefault("intervals", {"editor": False, "timer_driven": False,
+                                        "slices": [], "counters": [], "intervals": []})
+        groups["intervals"].setdefault("intervals", []).append(
+            {"name": name, "start": start, "end": end})
     return validate_groups(groups)
 
 
@@ -440,6 +472,8 @@ def build_query(groups: dict[str, dict[str, Any]]) -> str:
     into a total.
     """
     exact = [s for g in groups.values() for s in g["slices"] if not is_pattern(s)]
+    exact += [n for g in groups.values() for iv in g.get("intervals", [])
+              for n in (iv["start"], iv["end"]) if n not in exact]
     globs = [s for g in groups.values() for s in g["slices"] if is_pattern(s)]
     glob_sql = "".join(" OR s.name GLOB '" + p.replace("'", "''") + "'" for p in globs)
     counters = [c for g in groups.values() for c in g["counters"]]
@@ -534,6 +568,40 @@ EMPTY_STATS = {"count": None, "total_wall_ms": None, "self_wall_ms": None,
                "p50_wall_ms": None, "p95_wall_ms": None, "max_wall_ms": None}
 
 
+def pair_intervals(starts: list[int], ends: list[int]) -> tuple[list[tuple[int, int]], list[int]]:
+    """Pair each start instant with the first end instant at or after it and
+    before the next start. Returns ([(start_ts, end_ts)], [unmatched start
+    ts]). A start whose window holds no end is unmatched: the interval was not
+    measured, never zero."""
+    starts, ends = sorted(starts), sorted(ends)
+    pairs: list[tuple[int, int]] = []
+    unmatched: list[int] = []
+    for i, start in enumerate(starts):
+        limit = starts[i + 1] if i + 1 < len(starts) else None
+        match = next((e for e in ends if e >= start and (limit is None or e < limit)), None)
+        if match is None:
+            unmatched.append(start)
+        else:
+            pairs.append((start, match))
+    return pairs, unmatched
+
+
+def _interval_block(pairs, unmatched, *, gated: bool, reason: str) -> dict[str, Any]:
+    if gated:
+        return {"status": "inconclusive", "reason": reason or "editor not measured",
+                "count": None, "total_wall_ms": None}
+    if unmatched:
+        return {"status": "inconclusive", "count": len(pairs), "unmatched": len(unmatched),
+                "total_wall_ms": None,
+                "reason": f"{len(unmatched)} start(s) with no matching end: not measured"}
+    if not pairs:
+        return {"status": "not_observed", "count": 0, "total_wall_ms": None}
+    ms = [(e - s) / 1e6 for s, e in pairs]
+    return {"status": "ok", "count": len(ms), "unmatched": 0,
+            "total_wall_ms": round(sum(ms), 4), "p50_wall_ms": round(percentile(ms, 50), 4),
+            "p95_wall_ms": round(percentile(ms, 95), 4), "max_wall_ms": round(max(ms), 4)}
+
+
 def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
                     editor_reason: str = "", expectations: dict[str, list[str]] | None = None,
                     ) -> dict[str, Any]:
@@ -593,6 +661,27 @@ def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
                 entry["incomplete"] = incomplete.get(name, 0)
             out[name] = entry
         scenarios[scen] = {"status": "ok", "slices": out}
+
+    # Instant-pair intervals, attributed to a scenario by their start.
+    for gname, spec in groups.items():
+        for iv in spec.get("intervals", []):
+            starts = [ts for n, ts, dur, _ in slices if n == iv["start"] and dur >= 0]
+            ends = [ts for n, ts, dur, _ in slices if n == iv["end"] and dur >= 0]
+            pairs, unmatched = pair_intervals(starts, ends)
+            gated = spec["editor"] and not editor_measured
+            for scen in ("session", "cold", "warm"):
+                block = scenarios[scen]
+                if block.get("status") != "ok":
+                    continue
+                if scen == "session":
+                    p, u = pairs, unmatched
+                else:
+                    keep = (lambda t: t < boundary) if scen == "cold" else (lambda t: t >= boundary)
+                    p = [x for x in pairs if keep(x[0])]
+                    u = [x for x in unmatched if keep(x)]
+                block.setdefault("intervals", {})[iv["name"]] = {
+                    "group": gname, "start": iv["start"], "end": iv["end"],
+                    **_interval_block(p, u, gated=gated, reason=editor_reason)}
 
     out_counters: dict[str, Any] = {}
     for gname, spec in groups.items():
@@ -672,6 +761,13 @@ def _flatten_trace(run: dict[str, Any], flat: dict[str, float]) -> None:
     for scen, block in trace.get("scenarios", {}).items():
         if block.get("status") != "ok":
             continue
+        for name, iv in block.get("intervals", {}).items():
+            # Only a measured interval is flattened: one that is not observed
+            # or not measured is absent, so a decide metric goes one-sided or
+            # missing (inconclusive), never 0.
+            if iv["status"] == "ok":
+                flat[f"trace.{scen}.interval.{name}.total_ms"] = float(iv["total_wall_ms"])
+                flat[f"trace.{scen}.interval.{name}.count"] = float(iv["count"])
         for name, s in block["slices"].items():
             if s["status"] == "ok":
                 flat[f"trace.{scen}.slice.{name}.count"] = float(s["count"])
@@ -686,6 +782,9 @@ def _flatten_trace(run: dict[str, Any], flat: dict[str, float]) -> None:
     if frames.get("status") == "ok":
         flat["trace.frames.count"] = float(frames["frames"])
         flat["trace.frames.p95_ms"] = float(frames["frame_ms"]["p95"])
+        if "raf_ms" in frames:
+            flat["trace.frames.raf_p95_ms"] = float(frames["raf_ms"]["p95"])
+            flat["trace.frames.frame_plus_raf_p95_ms"] = float(frames["frame_plus_raf_ms"]["p95"])
         flat["trace.frames.layout_frames.count"] = float(frames["layout_frames"])
         flat["trace.frames.repaint_frames.count"] = float(frames["repaint_frames"])
 
@@ -855,6 +954,12 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
             continue
         continuous.append((name, b, c))
 
+    # A decide entry naming one exact metric that no round measured is
+    # requested but not measured: inconclusive, never silently dropped.
+    missing_decide = [d for d in decide if not is_pattern(d) and d not in metrics]
+    for d in missing_decide:
+        metrics[d] = {"status": "not_measured", "decides": True, "flagged": False,
+                      "unit": unit_of(d), "baseline": None, "candidate": None}
     deciding = [x for x in continuous if metrics[x[0]]["decides"]]
     m = max(1, len(deciding))
     draws = min(permutation_max, max(PERMUTATION_MIN, math.ceil(2 * m / alpha)))
@@ -914,6 +1019,8 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
     regressions = [n for n in flagged if metrics[n]["direction"] == "regression"]
     compared = [n for n, e in metrics.items() if e.get("status") == "compared" and e["decides"]]
     reasons: list[str] = []
+    if missing_decide:
+        reasons.append("deciding metric(s) never measured: " + ", ".join(missing_decide))
     if unresolvable:
         reasons.append(f"the permutation test cannot resolve alpha/m = {alpha / m:.2g} for "
                        f"{len(unresolvable)} metric(s) (more runs, fewer deciding metrics, or "
@@ -923,7 +1030,7 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
     elif regressions:
         verdict = "regression"
     elif (lists["one_sided"] or lists["insufficient_runs"] or lists["presence_inconclusive"]
-          or spread_list or tails or unresolvable or not compared):
+          or spread_list or tails or unresolvable or missing_decide or not compared):
         verdict = "inconclusive"
     elif flagged:
         verdict = "changed"
@@ -946,6 +1053,7 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
             "presence_inconclusive": lists["presence_inconclusive"],
             "one_sided": lists["one_sided"], "insufficient_runs": lists["insufficient_runs"],
             "unresolvable": unresolvable, "spread_growth": spread_list, "tail_growth": tails,
+            "missing_decide": missing_decide,
             "reasons": reasons, "verdict": verdict}
 
 
@@ -973,7 +1081,8 @@ def observer_effect(ship: list[dict[str, Any]], traced: list[dict[str, Any]]) ->
 def quality_report(groups: dict[str, dict[str, Any]],
                    label_rounds: dict[str, list[dict[str, float]]],
                    comparison: dict[str, Any] | None, *, editor_requested: bool = False,
-                   frame_span: str = "plugin_editor_frame") -> dict[str, Any]:
+                   frame_span: str = "plugin_editor_frame",
+                   repaint_slice: str = QUALITY_SLICES[0]) -> dict[str, Any]:
     """Quality invariants, checked rather than merely reported.
 
     * Event-driven slice counts (slices not marked `timer_driven`) must be
@@ -985,7 +1094,7 @@ def quality_report(groups: dict[str, dict[str, Any]],
       every round of every build; otherwise `ok` is null (not checked), which
       the harness turns into an INCONCLUSIVE verdict.
     """
-    quality_names = set(QUALITY_SLICES) | {frame_span}
+    quality_names = set(QUALITY_SLICES) | {frame_span, repaint_slice}
     builds: dict[str, Any] = {}
     ok: bool | None = True
     reasons: list[str] = []
@@ -1003,7 +1112,7 @@ def quality_report(groups: dict[str, dict[str, Any]],
             ok = False
             reasons.append(f"{label}: event-driven counts varied across rounds")
         frames = [r.get("trace.frames.count") for r in rounds]
-        repaints = [r.get(f"trace.session.slice.{QUALITY_SLICES[0]}.count") for r in rounds]
+        repaints = [r.get(f"trace.session.slice.{repaint_slice}.count") for r in rounds]
         if editor_requested:
             # With the editor up, a frame or repaint count of zero is a span
             # that never fired: not measured, never a zero-cost pass.
