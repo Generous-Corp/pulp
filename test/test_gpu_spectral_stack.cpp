@@ -46,7 +46,8 @@ TEST_CASE("GpuSpectralStack stacks and morphs frozen layers", "[gpu_audio][spect
     constexpr uint32_t FFT = 512, HOP = 128, K1 = 21, K2 = 53;
     GpuSpectralStack st;
     REQUIRE(st.prepare(FFT, HOP, 3));
-    if (!st.available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!st.available())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<float> a(FFT), b(FFT);
     fill_sine(a, K1);
@@ -80,7 +81,8 @@ TEST_CASE("GpuSpectralStack smear spreads spectral energy", "[gpu_audio][spectra
     constexpr uint32_t FFT = 512, HOP = 128, K1 = 40;
     GpuSpectralStack st;
     REQUIRE(st.prepare(FFT, HOP, 1));
-    if (!st.available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!st.available())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<float> a(FFT);
     fill_windowed_sine(a, K1);
@@ -98,7 +100,8 @@ TEST_CASE("GpuSpectralStack smear spreads spectral energy", "[gpu_audio][spectra
 TEST_CASE("GpuSpectralStack render before capture fails", "[gpu_audio][spectral][gpu]") {
     GpuSpectralStack st;
     REQUIRE(st.prepare(256, 128, 2));
-    if (!st.available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!st.available())
+        pulp::test::gpu_unavailable(kNoGpu);
     std::vector<float> out(256, 0.0f);
     REQUIRE_FALSE(st.render(out.data(), nullptr, 0.0f, 0.0f));
 }
@@ -189,7 +192,8 @@ TEST_CASE("SpectralStack keeps a muted layer's phase advancing (no un-mute click
         GpuSpectralStack gmuted, ghot;
         REQUIRE(gmuted.prepare(FFT, HOP, 2));
         REQUIRE(ghot.prepare(FFT, HOP, 2));
-        if (!gmuted.available()) pulp::test::gpu_unavailable(kNoGpu);
+        if (!gmuted.available())
+            pulp::test::gpu_unavailable(kNoGpu);
         for (auto* s : {&gmuted, &ghot}) {
             REQUIRE(s->capture(0, a.data()));
             REQUIRE(s->capture(1, b.data()));

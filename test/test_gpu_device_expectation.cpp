@@ -24,8 +24,8 @@ TEST_CASE("No OS GPU device is not expected", "[gpu][test-oracle]") {
 
 TEST_CASE("A paravirtual device is not expected unless the lane requires an adapter",
           "[gpu][test-oracle]") {
-    const GpuDeviceFacts vm{.has_device = true, .name = "Apple Paravirtual device",
-                            .paravirtual = true};
+    const GpuDeviceFacts vm{
+        .has_device = true, .name = "Apple Paravirtual device", .paravirtual = true};
     const auto unmeasured = decide_gpu_expectation(vm, {});
     CHECK_FALSE(unmeasured.expected);
     CHECK(unmeasured.summary.rfind("GPU expected=false (paravirtual, unmeasured)", 0) == 0);
@@ -45,7 +45,6 @@ TEST_CASE("A requested software adapter or forced GPU-audio state is not expecte
     CHECK_FALSE(forced.expected);
     CHECK(forced.summary.find("PULP_GPU_AUDIO_FORCE") != std::string::npos);
     // An explicit no-GPU run wins over a lane that requires an adapter.
-    CHECK_FALSE(decide_gpu_expectation(real, {.require_adapter = true,
-                                              .software_adapter = true})
-                    .expected);
+    CHECK_FALSE(
+        decide_gpu_expectation(real, {.require_adapter = true, .software_adapter = true}).expected);
 }

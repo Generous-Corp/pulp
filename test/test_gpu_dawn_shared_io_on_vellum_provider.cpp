@@ -9,20 +9,12 @@
 #include "support/gpu_device_expectation.hpp"
 
 #include <gpu_runtime/dawn_native_bootstrap.hpp>
-#include <pulp/audio/buffer.hpp>
-#include <pulp/format/headless.hpp>
-#include <pulp/format/processor.hpp>
-#include <pulp/gpu_audio/gpu_convolver.hpp>
 #include <pulp/render/gpu_compute.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
-#include <cmath>
 #include <memory>
 #include <string>
-#include <utility>
-#include <vector>
 
 using pulp::gpu_audio::GpuAudioUnavailableReason;
 using pulp::gpu_audio::detail::DawnSharedIoProvider;
@@ -85,90 +77,6 @@ TEST_CASE("GPU audio accepts a bundle registration made before it on Vellum's pr
     auto shared = DawnSharedIoProvider::create({});
     INFO("shared-I/O reason: " << shared.reason);
     CHECK(shared.availability == Availability::Ready);
-}
-
-namespace {
-
-// An effect that convolves through a GpuConvolver, as a plug-in would.
-class GpuConvolverEffect final : public pulp::format::Processor {
-  public:
-    pulp::format::PluginDescriptor descriptor() const override {
-        pulp::format::PluginDescriptor d;
-        d.name = "GpuConvolverEffect";
-        d.manufacturer = "PulpTest";
-        d.bundle_id = kBundle;
-        d.version = "1.0.0";
-        d.category = pulp::format::PluginCategory::Effect;
-        d.input_buses = {{"In", 2}};
-        d.output_buses = {{"Out", 2}};
-        return d;
-    }
-    void define_parameters(pulp::state::StateStore&) override {}
-    bool has_editor() const override {
-        return false;
-    }
-    void prepare(const pulp::format::PrepareContext& ctx) override {
-        std::vector<float> ir(128);
-        for (std::size_t i = 0; i < ir.size(); ++i)
-            ir[i] = std::exp(-0.05f * static_cast<float>(i));
-        node_ = std::make_unique<pulp::gpu_audio::GpuConvolver>(
-            2u, static_cast<std::uint32_t>(ctx.max_buffer_size),
-            static_cast<std::uint32_t>(ctx.sample_rate), ir);
-        node_->set_provider_policy(pulp::gpu_audio::GpuConvolver::ProviderPolicy::StagedBlocking);
-        prepared_ = node_->prepare();
-    }
-    void process(pulp::audio::BufferView<float>& out, const pulp::audio::BufferView<const float>& in,
-                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
-                 const pulp::format::ProcessContext&) override {
-        node_->process_block(in, out, static_cast<std::uint32_t>(out.num_samples()));
-    }
-    pulp::gpu_audio::GpuConvolver* node() const {
-        return node_.get();
-    }
-    bool prepared() const {
-        return prepared_;
-    }
-
-  private:
-    std::unique_ptr<pulp::gpu_audio::GpuConvolver> node_;
-    bool prepared_ = false;
-};
-
-} // namespace
-
-TEST_CASE("An offline render through HeadlessHost takes the GPU path on Vellum's provider library",
-          "[gpu-audio][vellum-provider][headless]") {
-    require_no_bootstrap_yet();
-
-    pulp::format::HeadlessHost host(
-        [] { return std::unique_ptr<pulp::format::Processor>(new GpuConvolverEffect); });
-    constexpr int kBlock = 64;
-    host.prepare(48000.0, kBlock);
-    auto* effect = host.processor_as<GpuConvolverEffect>();
-    REQUIRE(effect != nullptr);
-    REQUIRE(effect->prepared());
-    const auto reason = effect->node()->gpu_unavailable_reason();
-    if (no_gpu(reason))
-        pulp::test::gpu_unavailable("no GPU adapter for GPU audio");
-    INFO("reason " << static_cast<int>(reason));
-    REQUIRE(reason == GpuAudioUnavailableReason::None);
-    REQUIRE(effect->node()->gpu_available());
-
-    pulp::audio::Buffer<float> in(2, kBlock), out(2, kBlock);
-    float peak = 0.0f;
-    for (int block = 0; block < 8; ++block) {
-        for (std::uint32_t ch = 0; ch < 2; ++ch)
-            for (int i = 0; i < kBlock; ++i)
-                in.channel(ch)[i] = std::sin(0.07f * static_cast<float>(block * kBlock + i));
-        const auto in_view = std::as_const(in).view();
-        auto out_view = out.view();
-        host.process(out_view, in_view);
-        for (std::uint32_t ch = 0; ch < 2; ++ch)
-            for (int i = 0; i < kBlock; ++i)
-                peak = std::max(peak, std::abs(out.channel(ch)[i]));
-    }
-    CHECK(effect->node()->gpu_available());
-    CHECK(peak > 0.01f);
 }
 
 TEST_CASE("Dawn shared-I/O provider refuses a proc-table interposer on Vellum's provider library",

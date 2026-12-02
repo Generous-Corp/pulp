@@ -82,7 +82,8 @@ TEST_CASE("Mutating a kernel's WGSL changes the convolution output",
     std::vector<float> baseline(N * 2 * B, 0.0f);
     {
         auto gpu = GpuCompute::create();
-        if (!gpu || !gpu->initialize_standalone()) pulp::test::gpu_unavailable(kNoGpu);
+        if (!gpu || !gpu->initialize_standalone())
+            pulp::test::gpu_unavailable(kNoGpu);
         REQUIRE(gpu->prepare_convolution_batch(N, irspec.data(), B));
         REQUIRE(gpu->convolve_batch(in.data(), baseline.data(), N, B));
     }
@@ -95,7 +96,8 @@ TEST_CASE("Mutating a kernel's WGSL changes the convolution output",
 
     // Same device class, same plan, same input — one changed line of WGSL.
     auto gpu = GpuCompute::create();
-    if (!gpu) pulp::test::gpu_unavailable(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     const char* builtin = gpu->kernel_source("conv_bmul");
     REQUIRE(builtin != nullptr);
@@ -106,7 +108,8 @@ TEST_CASE("Mutating a kernel's WGSL changes the convolution output",
 
     REQUIRE(gpu->override_kernel_source("conv_bmul", mutated.c_str()));
     // The override must be installed BEFORE the pipelines are compiled.
-    if (!gpu->initialize_standalone()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!gpu->initialize_standalone())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     REQUIRE(gpu->prepare_convolution_batch(N, irspec.data(), B));
     std::vector<float> halved(N * 2 * B, 0.0f);
@@ -121,7 +124,8 @@ TEST_CASE("Mutating a kernel's WGSL changes the convolution output",
 TEST_CASE("Kernel-source seam rejects what it cannot do",
           "[render][gpu][compute][kernel-override]") {
     auto gpu = GpuCompute::create();
-    if (!gpu) pulp::test::gpu_unavailable(kNoGpu);
+    if (!gpu)
+        pulp::test::gpu_unavailable(kNoGpu);
 
     // Known labels are readable without a device — the sources are static text.
     REQUIRE(gpu->kernel_source("conv_bmul") != nullptr);
@@ -152,7 +156,8 @@ TEST_CASE("Kernel-source seam rejects what it cannot do",
 TEST_CASE("A kernel override after initialization is refused, not silently ignored",
           "[render][gpu][compute][kernel-override]") {
     auto gpu = GpuCompute::create();
-    if (!gpu || !gpu->initialize_standalone()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!gpu || !gpu->initialize_standalone())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     // Pipelines are compiled once, at initialization. An override applied now
     // would do nothing — so it is refused rather than accepted-and-ignored.

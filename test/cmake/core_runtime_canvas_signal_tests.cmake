@@ -1077,10 +1077,17 @@ else()
     set(_pulp_gpu_boundary_format pulp::format)
 endif()
 if(PULP_HAS_CLAP)
+    # In a Vellum-UI tree the suite also renders offline through HeadlessHost
+    # on Vellum's provider library, with nothing having bootstrapped Dawn.
+    set(_pulp_gpu_boundary_defs ${PULP_TEST_CLAP_GUI_DEFINITIONS})
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+        list(APPEND _pulp_gpu_boundary_defs PULP_TEST_DAWN_FROM_PROVIDER=1)
+    endif()
     pulp_add_test_suite(pulp-test-gpu-audio-plugin-boundary-continuity
         SOURCES test_gpu_audio_plugin_boundary_continuity.cpp harness/rt_allocation_probe.cpp
         LIBRARIES pulp::gpu-audio ${_pulp_gpu_boundary_format} pulp::audio-analysis clap
-        COMPILE_DEFINITIONS ${PULP_TEST_CLAP_GUI_DEFINITIONS}
+                  pulp-test-gpu-expectation
+        COMPILE_DEFINITIONS ${_pulp_gpu_boundary_defs}
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
     # The same boundary for the architecture-neutral neural node, over a
     # GPU-backed (fake provider) family and CPU-only families.
@@ -1127,13 +1134,13 @@ endif()
 
 # In a Vellum-UI tree GPU audio runs on Vellum's provider library, which leaves
 # Dawn's proc table to the host: with no editor and no format adapter, GPU audio
-# bootstraps Dawn itself, the GPU path of an offline HeadlessHost render runs,
-# a later bundle registration is still accepted, and the shared-I/O provider
-# refuses the test proc-table interposer that library does not accept.
+# bootstraps Dawn itself, a later bundle registration is still accepted, and the
+# shared-I/O provider refuses the test proc-table interposer that library does
+# not accept. (The offline HeadlessHost render is in the plug-in boundary suite.)
 if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     pulp_add_test_suite(pulp-test-gpu-dawn-shared-io-on-vellum-provider
         SOURCES test_gpu_dawn_shared_io_on_vellum_provider.cpp
-        LIBRARIES pulp::gpu-audio pulp::format-core pulp::audio pulp-test-gpu-expectation
+        LIBRARIES pulp::gpu-audio pulp-test-gpu-expectation
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
         PROPERTIES RESOURCE_LOCK pulp_gpu TIMEOUT 60)
 endif()

@@ -40,7 +40,8 @@ TEST_CASE("GpuSpectralFreeze sustains pitch with an evolving phase", "[gpu_audio
 
     GpuSpectralFreeze fz;
     REQUIRE(fz.prepare(FFT, HOP));
-    if (!fz.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!fz.gpu_available())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<float> frame(FFT);
     for (uint32_t i = 0; i < FFT; ++i)
@@ -74,7 +75,8 @@ TEST_CASE("GpuSpectralFreeze jitter stays real and on-pitch", "[gpu_audio][spect
     constexpr uint32_t FFT = 512, HOP = 128, K0 = 21;
     GpuSpectralFreeze fz;
     REQUIRE(fz.prepare(FFT, HOP));
-    if (!fz.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!fz.gpu_available())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<float> frame(FFT);
     for (uint32_t i = 0; i < FFT; ++i)
@@ -94,7 +96,8 @@ TEST_CASE("GpuSpectralFreeze jitter stays real and on-pitch", "[gpu_audio][spect
 TEST_CASE("GpuSpectralFreeze render before capture fails", "[gpu_audio][spectral][gpu]") {
     GpuSpectralFreeze fz;
     REQUIRE(fz.prepare(256, 128));
-    if (!fz.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!fz.gpu_available())
+        pulp::test::gpu_unavailable(kNoGpu);
     std::vector<float> out(256, 0.0f);
     REQUIRE_FALSE(fz.render(out.data()));
 }
@@ -154,7 +157,8 @@ TEST_CASE("GpuSpectralFreeze matches CpuSpectralStack under the unified jitter",
 
     GpuSpectralFreeze fz;
     REQUIRE(fz.prepare(FFT, HOP));
-    if (!fz.gpu_available()) pulp::test::gpu_unavailable(kNoGpu);
+    if (!fz.gpu_available())
+        pulp::test::gpu_unavailable(kNoGpu);
 
     // The stack captures unwindowed frames, so hand it the SAME Hann-windowed
     // frame the freeze's GpuStft analysis applies internally.
