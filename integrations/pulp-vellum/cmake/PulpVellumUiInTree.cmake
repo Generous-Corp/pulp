@@ -206,6 +206,12 @@ function(pulp_vellum_in_tree_define_ui_targets)
                 "links in this mode")
         endif()
         target_link_libraries(pulp-gpu-device PUBLIC Vellum::SkiaDawnProvider)
+        # The build-time WGSL validator compiles shaders through Dawn's native
+        # API, which the provider does not export. It is a build tool that
+        # links no UI, so it takes the static gpu-runtime device on its own.
+        if(TARGET pulp-wgsl-validate)
+            target_link_libraries(pulp-wgsl-validate PRIVATE VellumGpuRuntime::Device)
+        endif()
     endif()
     # pulp-format-view holds no ViewBridge in this mode; the Vellum editor
     # adapter serves its editor role. Core cannot name an integration target,
