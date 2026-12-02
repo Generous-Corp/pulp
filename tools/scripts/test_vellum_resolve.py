@@ -331,6 +331,20 @@ class VellumResolveTests(ResolveCase):
         self.assertIn("remove that directory", unwrapped)
 
     @needs_darwin_arm64
+    def test_a_changed_staged_file_under_the_anchored_manifest_is_refused(self) -> None:
+        # The manifest is untouched and still the one pulp.lock anchors; the
+        # package configure would load is not what it lists.
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        config = staged / "sdk/lib/cmake/Vellum/VellumConfig.cmake"
+        config.write_text(config.read_text(encoding="utf-8") + "message(STATUS changed)\n", encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum")
+        self.assertNotEqual(result.code, 0, result.output)
+        unwrapped = " ".join(result.output.split())
+        self.assertIn("differ from the anchored staging manifest", unwrapped)
+        self.assertNotIn("-- changed", result.output)  # the changed package never ran
+
+    @needs_darwin_arm64
     def test_option_alone_requests_vellum(self) -> None:
         result = self.configure("-DPULP_ENABLE_PULP_VELLUM=ON")
         self.assertConfigured(result)

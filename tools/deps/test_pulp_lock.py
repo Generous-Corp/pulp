@@ -57,6 +57,8 @@ class PulpLockTests(unittest.TestCase):
             source = root / "src"
             (source / "sdk").mkdir(parents=True)
             (source / "sdk" / "a.txt").write_text("a\n", encoding="utf-8")
+            (source / "sdk" / "share" / "doc" / "Vellum").mkdir(parents=True)
+            (source / "sdk" / "share" / "doc" / "Vellum" / "NOTICE.md").write_text("notice\n", encoding="utf-8")
             archive = root / "sdk.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
                 tar.add(source / "sdk", arcname="sdk")

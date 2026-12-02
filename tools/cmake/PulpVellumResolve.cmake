@@ -200,16 +200,13 @@ function(_pulp_vellum_selection out)
     set(${out} "${_value}" PARENT_SCOPE)
 endfunction()
 
-# _pulp_vellum_staged(<prefix> <tag> <expected-digest-or-empty>
-#                     <expected-manifest-digest-or-empty> <out-sdk-dir>)
+# _pulp_vellum_staged(<prefix> <tag> <expected-digest-or-empty> <out-sdk-dir>)
 # The staged SDK directory when a completed staging of <tag> is present (and,
-# when a digest is given, recorded that digest; when a manifest digest is given,
-# its pulp-sdk-manifest.txt hashes to it); otherwise empty. A staging without a
-# whole-archive pulp-sdk-manifest.txt predates it and is not complete:
-# bundle_vellum_sdk.py stages it again, so an install can re-check its copy. A
-# pinned staging whose manifest is not the one pulp.lock anchors is handed to
-# bundle_vellum_sdk.py too, which refuses it and names the directory to remove.
-function(_pulp_vellum_staged prefix tag digest manifest_digest out)
+# when a digest is given, recorded that digest); otherwise empty. A staging
+# without a whole-archive pulp-sdk-manifest.txt predates it and is not
+# complete: bundle_vellum_sdk.py stages it again, so an install can re-check
+# its copy.
+function(_pulp_vellum_staged prefix tag digest out)
     set(${out} "" PARENT_SCOPE)
     string(REGEX REPLACE "^v" "" _version "${tag}")
     set(_root "${prefix}/share/pulp/vellum-sdk/${_version}")
@@ -229,12 +226,6 @@ function(_pulp_vellum_staged prefix tag digest manifest_digest out)
     file(STRINGS "${_root}/pulp-sdk-manifest.txt" _head LIMIT_COUNT 1)
     if(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v2\t${_recorded}")
         return()
-    endif()
-    if(NOT manifest_digest STREQUAL "")
-        file(SHA256 "${_root}/pulp-sdk-manifest.txt" _manifest_sha256)
-        if(NOT _manifest_sha256 STREQUAL manifest_digest)
-            return()
-        endif()
     endif()
     set(${out} "${_root}/sdk" PARENT_SCOPE)
 endfunction()
@@ -272,7 +263,7 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
     set(_command "${Python3_EXECUTABLE}" "${_PULP_VELLUM_RESOLVE_ROOT}/tools/scripts/bundle_vellum_sdk.py")
     set(_result "${CMAKE_BINARY_DIR}/pulp-vellum-resolve.json")
     file(REMOVE "${_result}")
-    message(STATUS "Pulp: fetching Vellum ${label} into ${_PULP_VELLUM_SDK_ROOT}")
+    message(STATUS "Pulp: staging or verifying Vellum ${label} in ${_PULP_VELLUM_SDK_ROOT}")
     execute_process(
         COMMAND ${_command}
             --vellum "${selection}"
@@ -401,7 +392,7 @@ macro(pulp_resolve_vellum)
             # reconfigure does not spend a GitHub API call.
             set(_pulp_vellum_tag "")
             set(_pulp_vellum_digest "")
-            set(_pulp_vellum_manifest_digest "")
+            set(_pulp_vellum_anchored FALSE)
             if(_pulp_vellum_selection STREQUAL "pinned")
                 set(_pulp_vellum_tag "${PULP_VELLUM_tag}")
                 set(_pulp_vellum_digest "${PULP_VELLUM_sdk_digest}")
@@ -419,7 +410,7 @@ macro(pulp_resolve_vellum)
             endif()
             if(_pulp_vellum_tag STREQUAL PULP_VELLUM_tag)
                 set(_pulp_vellum_digest "${PULP_VELLUM_sdk_digest}")
-                set(_pulp_vellum_manifest_digest "${PULP_VELLUM_sdk_manifest_digest}")
+                set(_pulp_vellum_anchored TRUE)
             endif()
             # Whether this configure asks the release listing (latest, no fresh answer).
             set(_pulp_vellum_lookup FALSE)
@@ -427,10 +418,13 @@ macro(pulp_resolve_vellum)
                 set(_pulp_vellum_lookup TRUE)
             endif()
             set(_pulp_vellum_sdk "")
-            if(NOT _pulp_vellum_tag STREQUAL "")
+            # The pinned release is never taken from the marker alone: pulp.lock
+            # anchors its staging manifest (vellum.sdk_manifest_digest), and the
+            # helper re-hashes the staged tree against it (no network when it is
+            # already staged) before configure loads anything from it.
+            if(NOT _pulp_vellum_tag STREQUAL "" AND NOT _pulp_vellum_anchored)
                 _pulp_vellum_staged("${_PULP_VELLUM_SDK_ROOT}/${_pulp_vellum_tag}"
-                    "${_pulp_vellum_tag}" "${_pulp_vellum_digest}" "${_pulp_vellum_manifest_digest}"
-                    _pulp_vellum_sdk)
+                    "${_pulp_vellum_tag}" "${_pulp_vellum_digest}" _pulp_vellum_sdk)
             endif()
             if(_pulp_vellum_sdk STREQUAL "")
                 set(_pulp_vellum_request "${_pulp_vellum_selection}")

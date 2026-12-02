@@ -62,9 +62,13 @@ function(pulp_vellum_sdk_dedicated_root root out)
     endforeach()
 endfunction()
 
-# Sets `out` to the reason <installed> does not match the manifest, or empty.
-function(_pulp_vellum_sdk_manifest_mismatch manifest installed out)
-    file(STRINGS "${manifest}" _lines)
+# Sets `out` to the reason <installed> does not match the manifest text, or empty.
+# The caller reads the manifest once and passes that text, so the lines checked
+# here are exactly the bytes it hashed against the lock. Paths never hold `;`
+# (bundle_vellum_sdk.py refuses them), so the text splits safely into a list.
+function(_pulp_vellum_sdk_manifest_mismatch text installed out)
+    string(REGEX REPLACE "\n$" "" _text "${text}")
+    string(REPLACE "\n" ";" _lines "${_text}")
     list(POP_FRONT _lines)
     set(_expected "")
     foreach(_line IN LISTS _lines)
@@ -151,15 +155,19 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
             elseif(NOT EXISTS "${_manifest}")
                 set(_reason "no pulp-sdk-manifest.txt beside it, so the copy cannot be checked")
             else()
-                file(STRINGS "${_manifest}" _head LIMIT_COUNT 1)
+                # One read: the head, every line checked against the copy, and
+                # the digest compared with the lock all come from this snapshot.
+                file(READ "${_manifest}" _manifest_text)
+                string(SHA256 _manifest_digest "${_manifest_text}")
+                string(FIND "${_manifest_text}" "\n" _newline)
+                string(SUBSTRING "${_manifest_text}" 0 ${_newline} _head)
                 if(_head MATCHES "^pulp\\.vellum-sdk-manifest\\.v1\t")
                     set(_reason "its manifest predates the whole-archive manifest; stage it again")
                 elseif(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v2\t${_digest}")
                     set(_reason "its manifest does not describe archive ${_digest}")
                 else()
-                    _pulp_vellum_sdk_manifest_mismatch("${_manifest}" "${installed}" _reason)
+                    _pulp_vellum_sdk_manifest_mismatch("${_manifest_text}" "${installed}" _reason)
                 endif()
-                file(SHA256 "${_manifest}" _manifest_digest)
                 # The pinned archive's manifest must be the one the lock anchors.
                 if(_reason STREQUAL "" AND _digest STREQUAL _lock_digest AND _lock_tag STREQUAL "v${version}")
                     if(NOT _lock_manifest MATCHES "^[0-9a-f]+$")

@@ -156,6 +156,11 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     tag, digest = vellum["tag"], vellum["sdk_digest"]
     version = tag.removeprefix("v")
     record_path = prefix / "share/pulp/vellum-sdk" / version / "pulp-vellum-provenance.json"
+    if record_path.is_symlink():
+        # The SDK ships the link, not what it points at, and the tree comparison
+        # leaves this path out: the record must be a file inside the bundle.
+        return [f"share/pulp/vellum-sdk/{version}/pulp-vellum-provenance.json is a symlink; "
+                f"the record must be a regular file inside the SDK"]
     if not record_path.is_file():
         return [f"share/pulp/vellum-sdk/{version}/pulp-vellum-provenance.json is missing; "
                 f"the SDK does not carry pulp.lock's Vellum {tag}"]
@@ -265,7 +270,10 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
         present = _tree(installed)
     except OSError as exc:
         return [f"the bundled Vellum tree cannot be read completely: {exc}"]
-    present.pop("pulp-vellum-provenance.json", None)
+    # Only a regular-file record is left out of the comparison; a symlink there
+    # is compared like any other entry, so it shows up as added.
+    if present.get("pulp-vellum-provenance.json", ("",))[0] == "file":
+        present.pop("pulp-vellum-provenance.json")
     errors = []
     label = f"share/pulp/vellum-sdk/{root.name}"
     for relative in sorted(expected.keys() - present.keys()):

@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -111,10 +112,10 @@ class BundleVellumSdkTests(unittest.TestCase):
     def install_vellum(self, prefix: Path, **record) -> Path:
         """Stand in for `cmake --install` of a Vellum-mode tree, which carries its Vellum."""
         root = prefix / "share/pulp/vellum-sdk/0.2.0"
-        (root / "sdk/share/doc/Vellum").mkdir(parents=True)
-        (root / "sdk/share/doc/Vellum/NOTICE.md").write_text("Vellum notice\n", encoding="utf-8")
-        (root / "sdk/lib").mkdir()
-        (root / "sdk/lib/libvellum-gpu.dylib").write_bytes(b"installed")
+        root.mkdir(parents=True)
+        # The install copies the whole pinned archive.
+        with tarfile.open(self.archive, "r:gz") as tar:
+            tar.extractall(root)
         digest = json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk_digest"]
         values = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.0",
                   "source": "pinned-release", "tag": "v0.2.0", "archive_sha256": digest,
@@ -127,13 +128,57 @@ class BundleVellumSdkTests(unittest.TestCase):
         prefix = self.root / "prefix"
         root = self.install_vellum(prefix)
         staged = bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
-                               archive=None, archive_dir=self.root / "missing",
+                               archive=self.archive, archive_dir=None,
                                integrations=self.integration)
         self.assertEqual(staged, root)
         # The installed tree is untouched; only the integrations and NOTICE are added.
-        self.assertEqual((root / "sdk/lib/libvellum-gpu.dylib").read_bytes(), b"installed")
+        self.assertEqual((root / "sdk/lib/libvellum-gpu.dylib").read_bytes(), b"gpu")
         self.assertTrue((prefix / "share/pulp/integrations/pulp-vellum/bridge.hpp").is_file())
         self.assertIn("## Vellum SDK", (prefix / "NOTICE.md").read_text(encoding="utf-8"))
+
+    def test_an_installed_pinned_record_over_changed_files_is_refused(self):
+        # The record carries every expected digest; the files under it do not match.
+        prefix = self.root / "prefix-changed"
+        root = self.install_vellum(prefix)
+        (root / "sdk/lib/libvellum-gpu.dylib").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "differ from pulp.lock's pinned archive"):
+            bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                          archive=self.archive, archive_dir=None, integrations=self.integration)
+        self.assertFalse((prefix / "share/pulp/integrations").exists())
+
+    def test_an_installed_pinned_record_needs_the_pinned_archive(self):
+        prefix = self.root / "prefix-noarchive"
+        self.install_vellum(prefix)
+        with self.assertRaisesRegex(FileNotFoundError, "vellum.sdk_digest"):
+            bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                          archive=None, archive_dir=self.root / "missing", integrations=self.integration)
+
+    def test_an_archive_without_vellums_notice_has_no_manifest_anchor(self):
+        bare = self.root / "bare.tar.gz"
+        source = self.root / "bare-src" / "sdk" / "lib"
+        source.mkdir(parents=True)
+        (source / "libvellum.dylib").write_bytes(b"lib")
+        with tarfile.open(bare, "w:gz") as tar:
+            tar.add(source.parent, arcname="sdk")
+        digest = hashlib.sha256(bare.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "no sdk/share/doc/Vellum/NOTICE.md"):
+            bundle.archive_manifest_digest(bare, digest)
+
+    def test_a_cached_staging_whose_files_changed_under_its_manifest_is_refused(self):
+        # The manifest is still the anchored one; a staged file is not what it lists.
+        prefix_root = self.root / "share-vellum"
+        cache = self.root / "cache"
+        cache.mkdir()
+        shutil.copy(self.archive, cache / "vellum-sdk.tar.gz")  # the lock sdk_url names it so
+        args = dict(selection="pinned", lock_path=self.lock, cache_dir=cache, prefix_root=prefix_root,
+                    prefix=None, platform="darwin-arm64", integrations=self.integration)
+        first = bundle.select(**args)
+        self.assertEqual(first["source"], "fetched")
+        self.assertEqual(bundle.select(**args)["source"], "cache")  # control
+        config = prefix_root / "v0.2.0/share/pulp/vellum-sdk/0.2.0/sdk/lib/libvellum-gpu.dylib"
+        config.write_bytes(b"changed")
+        with self.assertRaisesRegex(bundle.vellum_release.Refusal, "differ from the anchored staging manifest"):
+            bundle.select(**args)
 
     def test_an_installed_unverified_vellum_is_refused(self):
         for record in ({"source": "local", "verified": False},

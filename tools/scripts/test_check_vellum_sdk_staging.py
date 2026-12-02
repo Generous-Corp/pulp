@@ -31,6 +31,10 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         package = root / "share/pulp/vellum-sdk/0.2.2/sdk/lib/cmake/Vellum/VellumConfig.cmake"
         package.parent.mkdir(parents=True)
         package.write_text("# Vellum package\n", encoding="utf-8")
+        # Every Vellum release carries its notice; staging requires it.
+        notice = root / "share/pulp/vellum-sdk/0.2.2/sdk/share/doc/Vellum/NOTICE.md"
+        notice.parent.mkdir(parents=True)
+        notice.write_text("Vellum notice\n", encoding="utf-8")
         return root
 
     def setUp(self) -> None:
@@ -196,6 +200,27 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         errors = checker.bundled_tree_errors(prefix, lock, archive)
         self.assertTrue(any("is not the staging manifest of its pinned v0.2.2 archive" in e
                             for e in errors), errors)
+
+    def test_release_refuses_a_symlinked_record(self) -> None:
+        # A record that points outside the SDK: the SDK would ship only the link.
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        record = prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json"
+        outside = Path(self.tmp.name) / "outside-record.json"
+        outside.write_bytes(record.read_bytes())
+        record.unlink()
+        os.symlink(outside, record)
+        errors = checker.provenance_errors(prefix, lock)
+        self.assertTrue(any("is a symlink" in e for e in errors), errors)
+        tree = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("pulp-vellum-provenance.json" in e for e in tree), tree)
+
+    def test_install_provenance_reads_the_staging_manifest_once(self) -> None:
+        # Hashing one read and checking the copy against another would let the
+        # record name a manifest other than the one that verified the files.
+        text = (Path(__file__).resolve().parents[2] / "integrations/pulp-vellum/cmake/"
+                "PulpVellumSdkProvenance.cmake").read_text(encoding="utf-8")
+        reads = re.findall(r'file\((\w+)\s+"\$\{_manifest\}"', text)
+        self.assertEqual(reads, ["READ"], reads)
 
     def test_release_requires_the_pinned_archive(self) -> None:
         prefix, lock, _ = self.make_archived_mode_prefix()

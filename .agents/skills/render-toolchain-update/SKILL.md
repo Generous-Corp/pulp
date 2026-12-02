@@ -727,8 +727,13 @@ when it is consumed. Gotchas:
   `Vellum_DIR` would read as a developer override on the next configure and pin
   the build to the first release it resolved.
 - A completed staging is the `pulp-sdk-digest.txt` marker with no
-  `.vellum-sdk-publish-pending` beside it; CMake reads that marker directly, so a
-  cached configure starts no Python and makes no network call.
+  `.vellum-sdk-publish-pending` beside it. For `latest` or another tag, CMake
+  reads that marker directly, so a cached configure starts no Python and makes
+  no network call. The pinned release always goes through the helper, which
+  re-hashes the staged tree against the manifest `pulp.lock` anchors (about
+  0.2 s for v0.2.4, still no network) before configure loads anything from it.
+  A marker alone would let a changed `VellumConfig.cmake` be loaded long before
+  the install-time check sees it.
 
 ### What the lock's digests enforce
 
@@ -749,5 +754,10 @@ manifest, configure's cached fast path hands a staging whose manifest differs to
 the helper (which refuses it and names the directory to remove), and an install
 records `pinned-release` only for that manifest. The updater extracts the SDK
 archive to compute it, so a fake SDK archive in its tests must be a real
-tarball. The value pins the manifest format: a change to what the manifest
-records (a new schema, file modes) must regenerate it with the updater.
+tarball that carries `sdk/share/doc/Vellum/NOTICE.md` (the stager requires
+it, and the updater refuses an archive the stager would reject). The value
+pins the manifest format: a change to what the manifest records (a new schema,
+file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
+for the current pin. It reads the release, requires every other field to match
+it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
+lacks the field.

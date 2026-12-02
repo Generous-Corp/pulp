@@ -44,13 +44,17 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sdk_archive_bytes() -> bytes:
-    """A small, byte-stable Vellum SDK archive: the updater extracts it to hash its staging manifest."""
+STAGEABLE = (("sdk/lib/cmake/Vellum/VellumConfig.cmake", b"set(Vellum_FOUND TRUE)\n"),
+             ("sdk/share/doc/Vellum/NOTICE.md", b"Vellum notice\n"),
+             ("vellum_cli.py", b"print('vellum')\n"))
+
+
+def sdk_archive_bytes(members=STAGEABLE) -> bytes:
+    """A small, byte-stable Vellum SDK archive the stager accepts: the updater extracts it to hash its manifest."""
     out = io.BytesIO()
     with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped:
         with tarfile.open(fileobj=zipped, mode="w") as tar:
-            for name, data in (("sdk/lib/cmake/Vellum/VellumConfig.cmake", b"set(Vellum_FOUND TRUE)\n"),
-                               ("vellum_cli.py", b"print('vellum')\n")):
+            for name, data in members:
                 info = tarfile.TarInfo(name)
                 info.size, info.mode = len(data), 0o644
                 tar.addfile(info, io.BytesIO(data))
@@ -238,10 +242,54 @@ class UpdaterTests(unittest.TestCase):
 
     # -- refusals ------------------------------------------------------------
 
+    def pin_fake_release(self, **vellum) -> None:
+        """Point the scratch lock at the fake NEW_TAG release, as if it were already pinned."""
+        lock = json.loads(self.tree.read("pulp.lock"))
+        lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA,
+                              sdk_url=f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
+                              sdk_digest=sha(SDK_BYTES), gpu_runtime_digest=sha(b"gpu bytes"), **vellum)
+        (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+
+    def test_anchor_only_fills_a_missing_anchor_and_nothing_else(self) -> None:
+        self.pin_fake_release()
+        lock = json.loads(self.tree.read("pulp.lock"))
+        del lock["vellum"]["sdk_manifest_digest"]
+        (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        before = self.tree.snapshot()
+        plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
+        after = json.loads(self.tree.read("pulp.lock"))
+        self.assertEqual(after["vellum"]["sdk_manifest_digest"], manifest_digest(SDK_BYTES))
+        self.assertEqual(list(after["vellum"]), list(OLD_LOCK["vellum"]))
+        del after["vellum"]["sdk_manifest_digest"]
+        self.assertEqual(after, lock)
+        for name in ("tools/deps/manifest.json", "DEPENDENCIES.md", "NOTICE.md"):
+            self.assertEqual(self.tree.read(name), before[name])
+        self.assertEqual(pulp_lock.validate(json.loads(self.tree.read("pulp.lock"))), [])
+
+    def test_anchor_only_corrects_a_wrong_anchor(self) -> None:
+        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
+        self.assertEqual(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk_manifest_digest"],
+                         manifest_digest(SDK_BYTES))
+
+    def test_anchor_only_refuses_a_release_that_no_longer_matches_the_pin(self) -> None:
+        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        before = self.tree.snapshot()
+        other = sdk_archive_bytes(STAGEABLE + (("extra.txt", b"x\n"),))
+        with self.assertRaises(plu.Refusal) as caught:
+            plu.anchor_only(self.tree.root, FakeFetcher(sdk=other), log=lambda _line: None)
+        self.assertIn("no longer matches the lock", str(caught.exception))
+        self.assertEqual(self.tree.snapshot(), before)
+
     def test_an_sdk_archive_that_cannot_be_staged_refuses(self) -> None:
         # The manifest anchor comes from staging the archive; bytes that are not
         # a tarball (or that escape the staging root) cannot give one.
         self.assertRefused(FakeFetcher(sdk=b"not a tarball"), "cannot be staged to compute its manifest")
+
+    def test_a_checksummed_archive_the_stager_rejects_leaves_the_pin_unchanged(self) -> None:
+        # Every digest matches the release, but staging needs Vellum's notice.
+        bare = sdk_archive_bytes(tuple(m for m in STAGEABLE if not m[0].endswith("NOTICE.md")))
+        self.assertRefused(FakeFetcher(sdk=bare), "no sdk/share/doc/Vellum/NOTICE.md")
 
     def test_digest_mismatch_refuses(self) -> None:
         fetcher = FakeFetcher()
