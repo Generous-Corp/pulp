@@ -1386,6 +1386,35 @@ class HoldRoundTwoTests(unittest.TestCase):
         self.assertIn(gp, pm.quality_report(GROUPS, {"baseline": base, "candidate": cand}, comp,
                                             repaint_slice="ui_repaint")["quality_counts_moved"])
 
+    def test_superseded_repaint_variation_is_diagnostic(self):
+        # r1-f4: a replacement group leaves timer_driven at its default, so the
+        # legacy repaint markers must be excluded by supersession, not by flag.
+        sel = "trace.session.slice.ui_repaint.count"
+        old = "trace.session.slice.view_repaint_request.count"
+        gp = "trace.session.slice.gpu_present.count"
+        groups = {"ui": {"editor": True, "timer_driven": False, "slices": ["ui_repaint"],
+                         "counters": [], "timer_driven_slices": []}}
+        rounds_ = [{sel: 30.0, old: 10.0 + i, gp: 60.0} for i in range(4)]
+        report = pm.quality_report(groups, {"A": rounds_}, None, repaint_slice="ui_repaint")
+        self.assertTrue(report["ok"], report["reasons"])
+        self.assertIn(old, report["builds"]["A"]["diagnostic_varying"])
+        # Control: the selected marker and gpu_present still gate determinism.
+        rounds_ = [{sel: 30.0 + i, old: 10.0, gp: 60.0} for i in range(4)]
+        self.assertFalse(pm.quality_report(groups, {"A": rounds_}, None,
+                                           repaint_slice="ui_repaint")["ok"])
+
+    def test_pinned_interval_endpoints_are_expectable_in_a_replacement_group(self):
+        # r3-f1: the replacement file declares the interval but no slice owns
+        # its endpoints; load_expectations must still accept them.
+        groups = pm.load_groups(None, [], [])
+        groups = {"only": {"editor": True, "timer_driven": False, "slices": ["x"], "counters": [],
+                           "timer_driven_slices": [],
+                           "intervals": [{"name": "open", "start": "attach_a", "end": "present_b"}]}}
+        exp = pm.load_expectations("", ["attach_a", "present_b"], None, False, groups)
+        self.assertEqual(exp["session"], ["attach_a", "present_b"])
+        with self.assertRaises(pm.ConfigError):
+            pm.load_expectations("", ["unrelated"], None, False, groups)
+
     def test_recipe_diagnostics_are_out_of_the_determinism_gate(self):
         # r2-f3: editor_first_frame varies within a build; the recipe reports
         # it but its determinism gate ignores it.

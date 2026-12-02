@@ -461,6 +461,10 @@ def load_expectations(fmt: str, names: Iterable[str], path: str | None,
     capture would never query it.
     """
     exp: dict[str, list[str]] = {"cold": [], "warm": [], "session": []}
+    # The capture queries an interval's endpoints whichever group owns them, so
+    # a group file that declares only the interval still makes them expectable.
+    endpoints = {n for g in groups.values() for iv in g.get("intervals", [])
+                 for n in (iv["start"], iv["end"])}
     if use_default:
         for scen in ("session", "cold", "warm"):
             exp[scen].extend(DEFAULT_EXPECT.get(fmt, []))
@@ -478,7 +482,7 @@ def load_expectations(fmt: str, names: Iterable[str], path: str | None,
     exp["session"].extend(names)
     for key, value in exp.items():
         for name in value:
-            if owner_of(groups, name) is None and not any(
+            if name not in endpoints and owner_of(groups, name) is None and not any(
                     name in g["slices"] for g in groups.values()):
                 raise ConfigError(f"expected slice {name!r} is in no slice group; "
                                   "add it with --add-slice GROUP:NAME")
@@ -1132,12 +1136,16 @@ def quality_report(groups: dict[str, dict[str, Any]],
       every round of every build; otherwise `ok` is null (not checked), which
       the harness turns into an INCONCLUSIVE verdict.
     * `diagnostic_slices` (a recipe's diagnostics) keep their counts in the
-      report but are left out of the event-driven determinism gate.
+      report but are left out of the event-driven determinism gate, as are
+      the legacy repaint markers a repaint override supersedes.
     * Under a repaint override, the frame-derived repaint count (taken from
       the default marker) is reported but not quality.
     """
     quality_names = {frame_span} | quality_slices(repaint_slice)
-    diagnostics = set(diagnostic_slices)
+    # Under a repaint override the legacy repaint markers are superseded: their
+    # counts stay in the report as diagnostics but never gate determinism,
+    # whatever timer_driven a replacement group leaves at its default.
+    diagnostics = set(diagnostic_slices) | (set(QUALITY_SLICES) - quality_slices(repaint_slice))
     unchecked = (set() if repaint_slice == QUALITY_SLICES[0]
                  else set(DEFAULT_REPAINT_FRAME_METRICS))
     builds: dict[str, Any] = {}
