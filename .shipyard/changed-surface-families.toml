@@ -9769,7 +9769,7 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-b5871016f628"
+name = "script-readers-aaa3c8b20139"
 paths = ["tools/scripts/ui_free_header_closure.py"]
 tests = [
   "build-parallelism-guard",
@@ -9798,6 +9798,7 @@ tests = [
   "prepush-refresh-push",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
+  "ui-free-header-closure-selftest",
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
 ]

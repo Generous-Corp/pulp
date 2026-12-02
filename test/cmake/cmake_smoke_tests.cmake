@@ -1958,7 +1958,7 @@ foreach(_ui_provider_scenario provider editor no-editor aax bundle script reload
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ui_provider_consumer_modules.cmake)
     set_tests_properties(cmake-ui-provider-${_ui_provider_scenario} PROPERTIES
         LABELS "cmake;sdk"
-        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only)")
+        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only|AAX builds only on macOS and Windows)")
 endforeach()
 unset(_ui_provider_scenario)
 

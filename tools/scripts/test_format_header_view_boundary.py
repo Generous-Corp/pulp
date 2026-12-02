@@ -11,10 +11,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent / "format_header_view_boundary.py"
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import format_header_view_boundary as boundary  # noqa: E402
+
+SCRIPT = HERE / "format_header_view_boundary.py"
 
 
 class UnreadableHeaderTests(unittest.TestCase):
+    def test_walker_raises_on_an_unreadable_file(self) -> None:
+        walk = boundary.build_walker([], ".")
+        with self.assertRaises(boundary.WalkError):
+            walk("/nonexistent/pulp/format/absent.hpp")
+
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                      "permission bits do not stop this user")
     def test_unreadable_header_is_inconclusive_and_named(self) -> None:

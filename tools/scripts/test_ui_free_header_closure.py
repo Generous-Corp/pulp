@@ -14,7 +14,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent / "ui_free_header_closure.py"
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import ui_free_header_closure as closure  # noqa: E402
+
+SCRIPT = HERE / "ui_free_header_closure.py"
 def find_compiler() -> str | None:
     """PULP_TEST_CXX when it names a compiler that exists, else c++/clang++."""
     named = os.environ.get("PULP_TEST_CXX", "")
@@ -36,6 +41,18 @@ def sysroot_flags() -> list[str]:
     except (OSError, subprocess.CalledProcessError):
         return []
     return [f"--flag=-isysroot", f"--flag={sdk}"] if sdk else []
+
+
+class ParseTests(unittest.TestCase):
+    def test_dependencies_reads_continued_and_escaped_rules(self) -> None:
+        rule = "x: /a/shell.hpp \\\n  /a/with\\ space.hpp pulp/view/missing.hpp\n"
+        self.assertEqual(closure.dependencies(rule),
+                         ["/a/shell.hpp", "/a/with space.hpp", "pulp/view/missing.hpp"])
+
+    def test_classify_by_include_root_and_written_name(self) -> None:
+        self.assertEqual(closure.classify("pulp/canvas/c.hpp", []), "pulp/canvas/c.hpp")
+        self.assertEqual(closure.classify("vellum/view/v.hpp", []), "vellum/view/v.hpp")
+        self.assertIsNone(closure.classify("pulp/format/f.hpp", []))
 
 
 @unittest.skipIf(COMPILER is None, "no C++ compiler on PATH or in PULP_TEST_CXX")
