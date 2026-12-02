@@ -284,9 +284,12 @@ function(_pulp_vellum_fetch selection label out_tag out_sdk)
         if(_reason STREQUAL "")
             set(_reason "the fetch helper exited with ${_rc}")
         endif()
+        # The helper's own reason says what to do (fetch with network access,
+        # or remove a staging it refused); it is not restated here.
         message(FATAL_ERROR
-            "Pulp: Vellum ${label} is not staged and could not be fetched: ${_reason}. "
-            "Configure again with network access, or add -DPULP_UI=none to build without editors.")
+            "Pulp: Vellum ${label} could not be staged or verified: ${_reason}. "
+            "If it needs a download, configure again with network access; "
+            "add -DPULP_UI=none to build without editors.")
     endif()
     file(READ "${_result}" _json)
     string(JSON _tag GET "${_json}" tag)

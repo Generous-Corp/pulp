@@ -328,7 +328,7 @@ class VellumResolveTests(ResolveCase):
         self.assertNotEqual(result.code, 0, result.output)
         unwrapped = " ".join(result.output.split())  # CMake wraps the error text
         self.assertIn("not pulp.lock's vellum.sdk_manifest_digest", unwrapped)
-        self.assertIn("remove that directory", unwrapped)
+        self.assertIn("(the staged SDK and its integrations)", unwrapped)
 
     @needs_darwin_arm64
     def test_a_changed_staged_file_under_the_anchored_manifest_is_refused(self) -> None:
@@ -379,7 +379,7 @@ class VellumResolveTests(ResolveCase):
     def test_offline_names_what_is_missing_and_the_fix(self) -> None:
         (self.fixture / "OFFLINE").touch()
         result = self.configure("-DPULP_UI=vellum")
-        self.assertRefused(result, f"Vellum {PINNED} (pinned) is not staged and could not be fetched",
+        self.assertRefused(result, f"Vellum {PINNED} (pinned) could not be staged or verified",
                            "network is unreachable", "-DPULP_UI=none")
 
     # -- latest and explicit -------------------------------------------------
@@ -407,7 +407,7 @@ class VellumResolveTests(ResolveCase):
         self.assertConfigured(self.configure("-DPULP_UI=vellum"))  # pinned is staged
         (self.fixture / "OFFLINE").touch()
         result = self.configure("-DPULP_UI=vellum", "-DPULP_VELLUM=latest")
-        self.assertRefused(result, "Vellum (latest) is not staged and could not be fetched")
+        self.assertRefused(result, "Vellum (latest) could not be staged or verified")
         self.assertNotIn(f"vellum={PINNED}", result.fixture_line())
 
     @needs_darwin_arm64

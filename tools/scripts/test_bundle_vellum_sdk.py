@@ -261,6 +261,69 @@ class BundleVellumSdkTests(unittest.TestCase):
         shutil.rmtree(named)  # what the message tells the user to do
         self.assertEqual(bundle.select(**args)["source"], "fetched")
 
+    def stage_pinned(self, name: str) -> tuple[dict, Path]:
+        prefix_root = self.root / f"share-{name}"
+        cache = self.root / f"cache-{name}"
+        cache.mkdir()
+        shutil.copy(self.archive, cache / "vellum-sdk.tar.gz")
+        args = dict(selection="pinned", lock_path=self.lock, cache_dir=cache, prefix_root=prefix_root,
+                    prefix=None, platform="darwin-arm64", integrations=self.integration)
+        bundle.select(**args)
+        self.assertEqual(bundle.select(**args)["source"], "cache")  # control: reuse works untouched
+        return args, prefix_root / "v0.2.0/share/pulp/vellum-sdk/0.2.0"
+
+    def test_reuse_refuses_an_entry_others_can_write(self):
+        for target, mode in (("sdk/lib", 0o777), ("sdk/lib/libvellum-gpu.dylib", 0o666),
+                             ("vellum_cli.py", 0o4755)):
+            with self.subTest(target=target):
+                args, staged = self.stage_pinned(f"mode-{len(list(self.root.iterdir()))}")
+                os.chmod(staged / target, mode)
+                with self.assertRaisesRegex(bundle.vellum_release.Refusal, "has mode"):
+                    bundle.select(**args)
+
+    def test_reuse_refuses_a_fifo_without_opening_it(self):
+        args, staged = self.stage_pinned("fifo")
+        os.mkfifo(staged / "sdk/lib/pipe")
+        with self.assertRaisesRegex(bundle.vellum_release.Refusal, "not a file, directory or link"):
+            bundle.select(**args)  # opening the FIFO would block here
+
+    def test_reuse_turns_an_unrecordable_name_into_a_refusal(self):
+        args, staged = self.stage_pinned("name")
+        (staged / "sdk/lib/a;b").write_bytes(b"x")
+        with self.assertRaisesRegex(bundle.vellum_release.Refusal, "cannot be recorded"):
+            bundle.select(**args)
+
+    def test_extraction_drops_write_and_special_bits_on_every_interpreter(self):
+        archive, digest = self.make_archive("modes.tar.gz", {"sdk/share/doc/Vellum/NOTICE.md": b"n\n"})
+        loose = self.root / "loose.tar.gz"
+        with tarfile.open(archive) as source, tarfile.open(loose, "w:gz") as tar:
+            for member in source.getmembers():
+                member.mode = 0o6777
+                tar.addfile(member, source.extractfile(member))
+        out = self.root / "loose-out"
+        out.mkdir()
+        bundle._safe_extract(loose, out)
+        self.assertEqual(bundle.unsafe_entry(out), None)
+
+    def test_names_the_cmake_reader_cannot_carry_are_refused(self):
+        for bad in ("a\\b", "a[b", "a]b", "a\rb", "a;b"):
+            with self.subTest(name=bad), self.assertRaisesRegex(ValueError, "cannot be recorded"):
+                bundle._recordable(bad)
+        self.assertEqual(bundle._recordable("fonts/NotoSansJP[wght].ttf"), "fonts/NotoSansJP[wght].ttf")
+
+    def test_reserved_names_and_case_collisions_are_refused_in_any_case(self):
+        for members in ({"PULP-SDK-DIGEST.TXT": b"x"},
+                        {"sdk/lib/Core.h": b"a", "sdk/lib/core.h": b"b"}):
+            with self.subTest(members=sorted(members)):
+                tree = self.root / f"case-{len(list(self.root.iterdir()))}"
+                for name, data in {"sdk/share/doc/Vellum/NOTICE.md": b"n\n", **members}.items():
+                    (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                    (tree / name).write_bytes(data)
+                listed = {p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file()}
+                if not set(members) <= listed:
+                    self.skipTest("this volume folds case, so a collision cannot be built here")
+                self.assertIsNotNone(bundle.staging_layout_error(tree))
+
     def test_an_installed_unverified_vellum_is_refused(self):
         for record in ({"source": "local", "verified": False},
                        {"verified": False},
