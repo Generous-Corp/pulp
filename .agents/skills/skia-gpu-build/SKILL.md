@@ -540,14 +540,6 @@ Skia/Graphite probes (`pulp::tool-gpu-health-probes`) stay out of the mode.
 it itself when Skia (and with it Dawn) is present; without that, the probe
 compiles to `gpu_compute_not_built` and reports unavailable on every host.
 
-In the mode the printed v2 verdict and the exit differ by design: the verdict
-covers only what Pulp measured (at best `unavailable`), and the exit also
-carries the floor `vellum diagnose-gpu` reported. So `pulp_gpu_doctor` must
-not hold the exit to the verdict there. It requires the `gpu-compute-magnitude`
-probe, accepts an exit no better than that probe allows (a failing compute
-probe exits 1; only a passing one may exit 0), and returns Vellum's stderr
-report separately as `structuredContent.rendering`.
-
 `PULP_GPU_RUNTIME_PREFIX` (an extracted gpu-runtime archive instead of the
 source build) finds the package from the root `CMakeLists.txt`, after
 `core/platform` and the other subsystems are added. Imported targets are local
