@@ -26,6 +26,7 @@
 #include <vellum/view/view.hpp>
 #include <vellum/view/widgets.hpp>
 #if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+#include <vellum/view/pointer_dispatch.hpp>
 #include <vellum/view/scripted_ui.hpp>
 #include <vellum/view/widgets.hpp>
 #endif
@@ -850,6 +851,58 @@ TEST_CASE("Vellum native messages are scoped to the editor attachment that regis
     CHECK_FALSE(retained_env.request_resize({600, 400, 1.0}));
     CHECK(f.context.resize_requests == 0);
     session.detach_native_message_handler("editorMessage");
+}
+#endif
+
+#if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+// A scripted control that sets a parameter on every pointer move and opens no
+// gesture of its own. The host must still hear one gesture for the whole drag,
+// not one per value: a DAW in Touch or Latch mode records each begin/end pair
+// as a separate automation pass.
+TEST_CASE("A bare scripted drag in a Vellum editor reaches the host as one gesture",
+          "[pulp-vellum][editor][scripted][gesture]") {
+    Fixture fixture;
+    std::vector<std::string> edges;
+    fixture.store.set_gesture_callbacks(
+        [&](pulp::state::ParamID id) { edges.push_back("B" + std::to_string(id)); },
+        [&](pulp::state::ParamID id) { edges.push_back("E" + std::to_string(id)); });
+    ::vellum::view::View root;
+    root.set_bounds({0, 0, 200, 200});
+    ::vellum::view::ScriptedUiSession session(
+        root, *fixture.model,
+        {.script_source = R"JS(
+            createPanel('pad', '');
+            globalThis.moves = 0;
+            on('pad', 'pointerdown', function () {});
+            on('pad', 'pointermove', function () { moves += 1; setParam('Gain', moves / 10); });
+        )JS"});
+    std::string error;
+    const bool loaded = session.load(&error);
+    INFO(error);
+    REQUIRE(loaded);
+    REQUIRE(session.bridge() != nullptr);
+    auto* pad = session.bridge()->widget("pad");
+    REQUIRE(pad != nullptr);
+    pad->set_bounds({0, 0, 200, 200});
+
+    using ::vellum::view::MouseButton;
+    ::vellum::view::PointerAttributes pointer;
+    ::vellum::view::deliver_mouse_down(root, pad, {20, 20}, 0, 1, true, MouseButton::left, {},
+                                       pointer);
+    for (int i = 1; i <= 8; ++i)
+        ::vellum::view::deliver_mouse_drag(root, pad, {20.0f + i, 20.0f}, 0, 1, MouseButton::left,
+                                           pointer);
+    // Every move wrote the parameter (control: the drag reached the script).
+    CHECK(fixture.store.get_value(1) == Catch::Approx(0.8f));
+    CHECK(edges == std::vector<std::string>{"B1"});
+    ::vellum::view::deliver_mouse_up(root, pad, {28, 20}, 0, 1, {}, MouseButton::left);
+    CHECK(edges == std::vector<std::string>{"B1", "E1"});
+
+    // With no pointer down, a script write is still a bracketed one-shot edit.
+    edges.clear();
+    session.bridge()->load_script("setParam('Gain', 0.25);");
+    CHECK(fixture.store.get_value(1) == Catch::Approx(0.25f));
+    CHECK(edges == std::vector<std::string>{"B1", "E1"});
 }
 #endif
 

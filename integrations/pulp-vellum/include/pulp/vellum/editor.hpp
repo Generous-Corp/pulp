@@ -51,15 +51,23 @@ namespace pulp::vellum {
 /// Install Dawn's proc table before Vellum creates the first GPU editor host.
 /// The process owns that table; the installed Vellum SDK registers it through
 /// its app-host bootstrap, which agrees across plug-ins built on the same Dawn
-/// revision. Pulp's own gpu-runtime copy must not be used here: linking it into
-/// a plug-in would carry a second Dawn beside the one in Vellum's provider.
+/// revision. The registration names the plug-in's bundle, so Vellum records
+/// which bundle owns the table and its gpu-runtime version, and refuses a later
+/// bundle built against a different runtime by name. An empty bundle id (an
+/// app or test with none) registers without one. Pulp's own gpu-runtime copy
+/// must not be used here: linking it into a plug-in would carry a second Dawn
+/// beside the one in Vellum's provider.
 PULP_FORMAT_IMAGE_LOCAL inline bool register_editor_dawn_bootstrap(std::string_view bundle_id,
                                                                    std::string* error = nullptr) {
     static std::once_flag once;
     static std::string failure;
     bool log_failure = false;
     std::call_once(once, [&] {
-        if (::vellum::app_host::register_native_dawn_bootstrap(&failure)) {
+        const bool registered =
+            bundle_id.empty()
+                ? ::vellum::app_host::register_native_dawn_bootstrap(&failure)
+                : ::vellum::app_host::register_native_dawn_bootstrap_for_bundle(bundle_id, &failure);
+        if (registered) {
             failure.clear();
         } else {
             if (failure.empty())
