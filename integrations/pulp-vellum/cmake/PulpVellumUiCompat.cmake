@@ -310,17 +310,24 @@ function(pulp_define_vellum_ui_compat_targets)
     if(NOT TARGET Pulp::view-core)
         _pulp_vellum_ui_compat_define(canvas
             REQUIRES Vellum::MirrorCanvas)
-        # Pulp::render also carries Pulp's GPU device layer, which in this SDK
-        # is Vellum's provider library plus the Dawn bootstrap Pulp registers as
-        # it loads, so a consumer that reaches GpuCompute or GpuSurface through
-        # Pulp::render alone still gets a device. An installed SDK exports it as
-        # Pulp::gpu-device; a source tree defines pulp-gpu-device.
+        # Pulp::render also carries Pulp's GPU device layer when that layer is
+        # Vellum's provider library (plus the Dawn bootstrap Pulp registers as
+        # it loads), so a consumer that reaches GpuCompute or GpuSurface through
+        # Pulp::render alone still gets a device. A device layer that reaches
+        # Pulp's static gpu_runtime would be a second one beside the UI, so it
+        # is left out. An installed SDK exports it as Pulp::gpu-device; a source
+        # tree defines pulp-gpu-device.
+        _pulp_vellum_mark_gpu_runtime_owners()
         set(_pulp_compat_render_device "")
-        if(TARGET Pulp::gpu-device)
-            set(_pulp_compat_render_device Pulp::gpu-device)
-        elseif(TARGET pulp-gpu-device)
-            set(_pulp_compat_render_device pulp-gpu-device)
-        endif()
+        foreach(_pulp_compat_device IN ITEMS Pulp::gpu-device pulp-gpu-device)
+            if(TARGET "${_pulp_compat_device}")
+                _pulp_vellum_gpu_owners_of("${_pulp_compat_device}" _pulp_static _pulp_provider)
+                if(_pulp_provider AND NOT _pulp_static)
+                    set(_pulp_compat_render_device "${_pulp_compat_device}")
+                endif()
+                break()
+            endif()
+        endforeach()
         _pulp_vellum_ui_compat_define(render
             REQUIRES Vellum::MirrorRender_2d
             OPTIONAL ${_pulp_compat_render_device})
