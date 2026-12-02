@@ -82,15 +82,35 @@ def findings_in_source(source: str, filename: str = "<source>") -> list[tuple[in
     return sorted(results)
 
 
-def tracked_python_files(root: pathlib.Path) -> list[pathlib.Path]:
-    out = subprocess.run(["git", "ls-files", "*.py"], cwd=root, capture_output=True, text=True,
-                         check=True, encoding="utf-8").stdout
-    return [root / line for line in out.splitlines() if line]
+# A patch the lint flags spells the "nt" constant as a quoted literal.
+NT_LITERAL = r"""["']nt["']"""
+
+
+def candidate_python_files(root: pathlib.Path) -> list[pathlib.Path]:
+    """Tracked Python files that contain a quoted "nt", the only ones a finding can be in.
+
+    git grep reads the files in C, so the tree costs one pass instead of a
+    Python read and parse of every file. A constant split across implicit
+    concatenation ("n" "t") is not seen.
+    """
+    result = subprocess.run(["git", "grep", "-l", "-E", NT_LITERAL, "--", "*.py"], cwd=root,
+                            capture_output=True, text=True, encoding="utf-8")
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
+    return [root / line for line in result.stdout.splitlines() if line]
 
 
 def main(argv: list[str]) -> int:
     root = pathlib.Path(__file__).resolve().parents[2]
-    files = [pathlib.Path(a) for a in argv] if argv else tracked_python_files(root)
+    if argv:
+        files = [pathlib.Path(a) for a in argv]
+    else:
+        files = candidate_python_files(root)
+        if not files:
+            # Control: this file names the literal, so an empty list means git grep saw nothing.
+            print("patched-os-name-path-lint: git grep listed no candidates, not even this lint",
+                  file=sys.stderr)
+            return 2
     total = 0
     for path in files:
         try:

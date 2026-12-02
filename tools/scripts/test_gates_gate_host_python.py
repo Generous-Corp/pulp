@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -190,6 +191,19 @@ class RunCappedTests(unittest.TestCase):
     def run_capped(self, seconds: float, *cmd: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
                               capture_output=True, text=True, encoding="utf-8", check=False)
+
+    @unittest.skipUnless(shutil.which("taskpolicy"), "taskpolicy is macOS only")
+    def test_background_lowers_cpu_priority_without_throttling_disk_io(self) -> None:
+        # PRIO_DARWIN_BG is what throttles a process's disk I/O; the lane must run without it.
+        probe = "import os; print('nice=%d darwin_bg=%d' % (os.nice(0), os.getpriority(4, 0)))"
+        proc = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "30", "--nice", "19",
+                               "--background", "--", sys.executable, "-c", probe],
+                              capture_output=True, text=True, encoding="utf-8", check=False)
+        self.assertEqual(proc.stdout.strip(), "nice=19 darwin_bg=0", proc.stderr)
+        # Control: the probe does see background QoS when it is applied.
+        control = subprocess.run(["taskpolicy", "-b", sys.executable, "-c", probe],
+                                 capture_output=True, text=True, encoding="utf-8", check=False)
+        self.assertIn("darwin_bg=1", control.stdout, control.stderr)
 
     def test_passes_the_command_status_through(self) -> None:
         self.assertEqual(self.run_capped(30, sys.executable, "-c", "raise SystemExit(7)").returncode, 7)

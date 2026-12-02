@@ -92,6 +92,25 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(run(bad).returncode, 1)
             self.assertEqual(run(good).returncode, 0)
 
+    def test_candidates_are_the_tracked_files_that_quote_nt(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            sources = {
+                "double.py": 'mock.patch.object(os, "name", "nt")\n',
+                "single.py": "mock.patch('a.os.name', 'nt')\n",
+                "nested/raw.py": 'mock.patch.object(os, "name", r"nt")\n',
+                "posix.py": 'mock.patch.object(os, "name", "posix")\n',
+                "word.py": "print('intent')\n",
+                "notes.txt": '"nt"\n',
+            }
+            for name, text in sources.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            found = sorted(path.relative_to(root).as_posix() for path in lint.candidate_python_files(root))
+            self.assertEqual(found, ["double.py", "nested/raw.py", "single.py"])
+
     def test_the_tree_is_clean(self) -> None:
         self.assertEqual(lint.main([]), 0)
 
