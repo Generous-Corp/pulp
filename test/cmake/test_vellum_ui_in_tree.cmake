@@ -394,6 +394,14 @@ function(_vellum_in_tree_validate_screenshot cli scratch)
         message(FATAL_ERROR "real: --target standalone --screenshot succeeded despite a passing validator:\n${_out}${_err}")
     endif()
     _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "targeted validation's retire message")
+    # The targeted JSON report names the retirement, so a report-only reader
+    # sees the failure's reason and not just a failed count.
+    execute_process(COMMAND "${cli}" validate --target standalone --screenshot --json "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: --target standalone --screenshot --json succeeded:\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"type\": \"screenshot\", \"status\": \"unavailable\"" "the targeted report's retired-flag entry")
 
     execute_process(COMMAND "${cli}" validate --screenshot WORKING_DIRECTORY "${_project}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)

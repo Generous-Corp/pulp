@@ -158,10 +158,16 @@ int cmd_validate(const std::vector<std::string>& args) {
         // In the Vellum mode, --screenshot is a retired capability even when
         // a targeted validator itself passes. Count it as a failure before
         // returning so a passing target cannot hide the retired flag.
+        std::string retired_screenshot_entry;
 #if !PULP_CLI_VIEW_CAPTURE
         if (screenshot) {
             print_retired_screenshot_message();
             ++fail_count;
+            retired_screenshot_entry =
+                "    {\"type\": \"screenshot\", \"status\": \"unavailable\", "
+                "\"code\": \"capability-unavailable\", "
+                "\"replacement\": \"vellum screenshot --bundle B --output editor.png\", "
+                "\"tracking\": \"https://github.com/Generous-Corp/vellum/issues/894\"}";
         }
 #endif
         bool inspector_evidence_complete = true;
@@ -238,9 +244,12 @@ int cmd_validate(const std::vector<std::string>& args) {
                     report << ", \"summary\": \"" << esc << "\"";
                 }
                 report << "}";
-                if (i + 1 < results.size()) report << ",";
+                if (i + 1 < results.size() || !retired_screenshot_entry.empty())
+                    report << ",";
                 report << "\n";
             }
+            if (!retired_screenshot_entry.empty())
+                report << retired_screenshot_entry << "\n";
             report << "  ]\n}\n";
             if (json_output) std::cout << "\n" << report.str();
             if (!report_path.empty()) {
