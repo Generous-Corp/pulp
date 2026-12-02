@@ -7,12 +7,18 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace pulp::cli::tools {
 
@@ -338,11 +344,13 @@ static fs::path npm_tool_wrapper_path(const ToolDescriptor& tool) {
 
 // ── Archive Extraction ──
 
-// The first link an extracted tree holds: a symlink, or a regular file with
-// more than one hard link. Either can make a later read of a path inside the
-// tree reach a file outside it, so an untrusted archive may carry neither.
-// Empty when there is none; "unreadable: ..." when the tree cannot be walked
-// (refused too, so an unreadable entry cannot hide a link).
+// The first entry of an extracted tree that is not a plain file or directory:
+// a symlink, a regular file with more than one hard link, or anything else (a
+// FIFO, a device, a socket). A link can make a later read of a path inside the
+// tree reach a file outside it, and a FIFO hangs that read, so an untrusted
+// archive may carry none of them. Empty when there is none; "unreadable: ..."
+// when the tree cannot be walked (refused too, so an unreadable entry cannot
+// hide one).
 std::string archive_link_entry(const fs::path& root) {
     std::error_code ec;
     fs::recursive_directory_iterator it(root, fs::directory_options::none, ec);
@@ -364,7 +372,139 @@ std::string archive_link_entry(const fs::path& root) {
                 return "unreadable: " + ec.message();
             if (links > 1)
                 return rel + " is a hard link (" + std::to_string(links) + " names)";
+        } else if (!fs::is_directory(status)) {
+            return rel + " is not a regular file or directory";
         }
+    }
+    return {};
+}
+
+namespace {
+
+std::vector<std::string> output_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!line.empty())
+            lines.push_back(line);
+    }
+    return lines;
+}
+
+// Why a member name could land outside the output directory, or empty.
+std::string unsafe_member_name(const std::string& name) {
+    if (!name.empty() && (name.front() == '/' || name.front() == '\\'))
+        return name + " is an absolute path";
+    if (name.size() > 1 && name[1] == ':')
+        return name + " is an absolute path";
+    std::string part;
+    for (std::size_t i = 0; i <= name.size(); ++i) {
+        if (i == name.size() || name[i] == '/' || name[i] == '\\') {
+            if (part == "..")
+                return name + " climbs out of the archive";
+            part.clear();
+        } else {
+            part += name[i];
+        }
+    }
+    return {};
+}
+
+std::string strip_dot_slash(std::string name) {
+    while (name.size() >= 2 && name[0] == '.' && name[1] == '/')
+        name.erase(0, 2);
+    return name;
+}
+
+// What a long-listing type character says about a member, or empty for a
+// regular file or directory. tar and zipinfo both print the mode string
+// first, with `l` for a symlink and `h` (tar only) for a hard link.
+std::string member_type_refusal(const std::string& name, char type) {
+    if (type == '-' || type == 'd')
+        return {};
+    if (type == 'l')
+        return name + " is a symbolic link";
+    if (type == 'h')
+        return name + " is a hard link";
+    return name + " is not a regular file or directory";
+}
+
+// An archive path the extractor cannot read as an option.
+std::string archive_argument(const fs::path& archive) {
+    return archive.is_relative() ? (fs::path(".") / archive).string() : archive.string();
+}
+
+pulp::platform::ProcessResult list_members(const std::string& command,
+                                           const std::vector<std::string>& args) {
+    return pulp::platform::exec(command, args, 120000);
+}
+
+} // namespace
+
+// Lists every member of <archive> and refuses, before anything is written, a
+// link, a member that is neither a regular file nor a directory, and a name
+// that is absolute or climbs out with `..`. Extracting such an archive could
+// write through a link to a path outside the output directory before any walk
+// of the result could object. Empty when every member is plain.
+static std::string archive_member_refusal(const fs::path& archive, const std::string& format) {
+    const auto cannot_list = [&] { return "cannot list the members of " + archive.string(); };
+    std::vector<std::string> names;
+    std::vector<char> types;
+#ifndef _WIN32
+    if (format == "zip") {
+        // zipinfo: `-1` prints names only; the default long form prints the
+        // mode string, version, host, size, type, method, date, time, name.
+        const auto arg = archive_argument(archive);
+        auto short_list = list_members("unzip", {"-Z1", arg});
+        auto long_list = list_members("unzip", {"-Z", arg});
+        if (short_list.exit_code != 0 || long_list.exit_code != 0)
+            return cannot_list();
+        names = output_lines(short_list.stdout_output);
+        std::size_t matched = 0;
+        for (const auto& line : output_lines(long_list.stdout_output)) {
+            std::istringstream fields(line);
+            std::string mode, version, host, size, kind, method, date, time;
+            if (!(fields >> mode >> version >> host >> size >> kind >> method >> date >> time))
+                continue;
+            if (version.find('.') == std::string::npos ||
+                !std::all_of(size.begin(), size.end(),
+                             [](unsigned char c) { return std::isdigit(c) != 0; }))
+                continue; // the header or totals line
+            std::string name;
+            std::getline(fields, name);
+            if (!name.empty() && name.front() == ' ')
+                name.erase(0, 1);
+            if (matched >= names.size() || names[matched] != name)
+                return cannot_list();
+            types.push_back(mode.empty() ? '?' : mode.front());
+            ++matched;
+        }
+        if (matched != names.size())
+            return cannot_list();
+    } else
+#endif
+    {
+        // tar (bsdtar or GNU) escapes control characters in a name, so each
+        // member is exactly one line in both listings.
+        const std::string z = format == "tar.gz" ? "z" : format == "tar.xz" ? "J" : "";
+        auto short_list = list_members("tar", {"-t" + z + "f", archive.string()});
+        auto long_list = list_members("tar", {"-tv" + z + "f", archive.string()});
+        if (short_list.exit_code != 0 || long_list.exit_code != 0)
+            return cannot_list();
+        names = output_lines(short_list.stdout_output);
+        for (const auto& line : output_lines(long_list.stdout_output))
+            types.push_back(line.front());
+        if (types.size() != names.size())
+            return cannot_list();
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto name = strip_dot_slash(names[i]);
+        if (auto why = unsafe_member_name(name); !why.empty())
+            return why;
+        if (auto why = member_type_refusal(name.empty() ? names[i] : name, types[i]); !why.empty())
+            return why;
     }
     return {};
 }
@@ -385,8 +525,8 @@ static bool run_extractor(const fs::path& archive, const fs::path& dest,
     // Arguments go to the extractor directly, never through a shell, so a
     // path holding a quote cannot change the command.
     if (format == "zip")
-        return pulp::platform::exec("unzip", {"-o", "-q", archive.string(), "-d", dest.string()},
-                                    120000)
+        return pulp::platform::exec(
+                   "unzip", {"-o", "-q", archive_argument(archive), "-d", dest.string()}, 120000)
                    .exit_code == 0;
     if (format == "tar.gz")
         return pulp::platform::exec("tar", {"xzf", archive.string(), "-C", dest.string()}, 120000)
@@ -398,6 +538,55 @@ static bool run_extractor(const fs::path& archive, const fs::path& dest,
 #endif
 }
 
+namespace {
+
+// Gives the owner write and search permission on every directory under
+// <root>, so an archive's read-only directory can be moved or removed.
+void make_directories_owner_writable(const fs::path& root) {
+    std::error_code ec;
+    const auto owner = fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec;
+    if (fs::is_directory(fs::symlink_status(root, ec)))
+        fs::permissions(root, owner, fs::perm_options::add, ec);
+    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code entry_ec;
+        if (fs::is_directory(it->symlink_status(entry_ec)))
+            fs::permissions(it->path(), owner, fs::perm_options::add, entry_ec);
+    }
+}
+
+// A new, empty, owner-only directory beside <dest>, created exclusively so no
+// other process can have placed anything in it.
+fs::path create_staging_beside(const fs::path& dest, std::error_code& ec) {
+    const auto stem = "." + dest.filename().string() + ".extract-";
+#ifndef _WIN32
+    std::string pattern = (dest.parent_path() / (stem + "XXXXXX")).string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        ec = std::error_code(errno, std::generic_category());
+        return {};
+    }
+    return pattern;
+#else
+    // LCOV_EXCL_START
+    static std::atomic<unsigned> sequence{0};
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        auto candidate =
+            dest.parent_path() /
+            (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+             "-" + std::to_string(sequence.fetch_add(1)));
+        if (fs::create_directory(candidate, ec))
+            return candidate;
+        if (ec)
+            return {};
+    }
+    ec = std::make_error_code(std::errc::file_exists);
+    return {};
+    // LCOV_EXCL_STOP
+#endif
+}
+
+} // namespace
+
 bool extract_archive(const fs::path& archive, const fs::path& dest, const std::string& format,
                      std::string* error) {
     auto fail = [&](std::string why) {
@@ -407,22 +596,23 @@ bool extract_archive(const fs::path& archive, const fs::path& dest, const std::s
     };
     if (format != "zip" && format != "tar.gz" && format != "tar.xz")
         return fail("unsupported archive format '" + format + "'");
-    // Extract into a private sibling first. Nothing reaches <dest> until the
-    // whole tree is known to hold no link entry, and a refused archive leaves
-    // nothing behind.
+    // First layer: read the member list and refuse before anything is written.
+    if (const auto why = archive_member_refusal(archive, format); !why.empty())
+        return fail("refusing " + archive.filename().string() + ": " + why +
+                    "; a downloaded archive may contain only regular files and directories");
+    // Second layer: extract into a private sibling and walk the result, so an
+    // extractor that disagrees with its own listing still cannot hand over a
+    // link. Nothing reaches <dest> until the walk passes, and a refused
+    // archive leaves nothing behind.
     std::error_code ec;
-    static std::atomic<unsigned> sequence{0};
-    const auto staging =
-        dest.parent_path() /
-        ("." + dest.filename().string() + ".extract-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
-         std::to_string(sequence.fetch_add(1)));
-    fs::remove_all(staging, ec);
-    fs::create_directories(staging, ec);
-    if (ec)
-        return fail("cannot create " + staging.string() + ": " + ec.message());
+    fs::create_directories(dest.parent_path(), ec);
+    const auto staging = create_staging_beside(dest, ec);
+    if (ec || staging.empty())
+        return fail("cannot create a staging directory beside " + dest.string() + ": " +
+                    ec.message());
     auto discard = [&] {
         std::error_code ignored;
+        make_directories_owner_writable(staging);
         fs::remove_all(staging, ignored);
     };
     if (!run_extractor(archive, staging, format)) {
@@ -432,15 +622,43 @@ bool extract_archive(const fs::path& archive, const fs::path& dest, const std::s
     if (const auto link = archive_link_entry(staging); !link.empty()) {
         discard();
         return fail("refusing " + archive.filename().string() + ": " + link +
-                    "; a downloaded archive may not contain links");
+                    "; a downloaded archive may contain only regular files and directories");
+    }
+    // An absent or empty <dest> (callers usually clear it first) takes the
+    // staging directory whole: one rename in the same parent, so a read-only
+    // directory in the archive never has to move between parents.
+    // An absent <dest> reports ENOENT here; only its status matters.
+    std::error_code probe_ec;
+    const auto dest_status = fs::symlink_status(dest, probe_ec);
+    const bool dest_absent = !fs::exists(dest_status);
+    if (dest_absent ||
+        (fs::is_directory(dest_status) && fs::is_empty(dest, probe_ec) && !probe_ec)) {
+        ec.clear();
+        if (!dest_absent)
+            fs::remove(dest, ec);
+        if (!ec)
+            fs::rename(staging, dest, ec);
+        if (ec) {
+            discard();
+            return fail("cannot move the extracted tree to " + dest.string() + ": " + ec.message());
+        }
+        // mkdtemp made it owner-only; give it the mode a new directory gets.
+        fs::permissions(dest,
+                        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                            fs::perms::others_read | fs::perms::others_exec,
+                        fs::perm_options::replace, ec);
+        return true;
     }
     fs::create_directories(dest, ec);
     if (ec) {
         discard();
         return fail("cannot create " + dest.string() + ": " + ec.message());
     }
+    // Moving a directory to another parent needs write permission on it.
+    make_directories_owner_writable(staging);
     for (const auto& entry : fs::directory_iterator(staging, ec)) {
         const auto target = dest / entry.path().filename();
+        make_directories_owner_writable(target);
         fs::remove_all(target, ec);
         fs::rename(entry.path(), target, ec);
         if (ec) {

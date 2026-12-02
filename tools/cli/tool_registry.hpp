@@ -195,15 +195,18 @@ bool uninstall_tool(const std::string& tool_id);
 // ── Archive Extraction ──
 
 /// Extract <archive> into <dest>. Refuses (false, with the reason in *error)
-/// an archive whose extracted tree holds a symbolic link or a hard-linked
-/// file: a later read of a path inside the tree must not reach a file outside
-/// it. A refused archive leaves nothing in <dest>.
+/// an archive holding anything but regular files and directories, or a member
+/// name that is absolute or climbs out with `..`: a later read of a path inside
+/// the tree must not reach a file outside it. The member list is checked before
+/// anything is written, and the extracted tree is walked again before it is
+/// moved into place. A refused archive leaves nothing in <dest> and no staging
+/// directory beside it.
 bool extract_archive(const fs::path& archive, const fs::path& dest, const std::string& format,
                      std::string* error = nullptr);
 
-/// The first symbolic link or hard-linked regular file under <root>, as
-/// "<relative path> is ...", or empty. "unreadable: ..." when <root> cannot be
-/// walked.
+/// The first entry under <root> that is a symbolic link, a hard-linked regular
+/// file, or neither a regular file nor a directory, as "<relative path> is
+/// ...", or empty. "unreadable: ..." when <root> cannot be walked.
 std::string archive_link_entry(const fs::path& root);
 
 // ── CLI Command ──

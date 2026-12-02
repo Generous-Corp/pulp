@@ -458,11 +458,13 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     fs::path installed_skill;
     if (!tool.skill_source.empty()) {
         // The skill is read from inside the unpacked package only: a relative
-        // path with no `..`, naming a regular file that is not a link (the
-        // extractor already refused links, this keeps the read itself honest).
+        // path with no root name (`D:x` on Windows), no root directory and no
+        // `..`, naming a regular file that is not a link (the extractor
+        // already refused links, this keeps the read itself honest).
         const fs::path rel = fs::path(tool.skill_source).lexically_normal();
         const bool inside =
-            rel.is_relative() && !rel.empty() &&
+            rel.is_relative() && !rel.has_root_name() && !rel.has_root_directory() &&
+            !rel.empty() &&
             std::none_of(rel.begin(), rel.end(), [](const fs::path& part) { return part == ".."; });
         auto src_skill = install_dir / rel;
         std::error_code skill_ec;

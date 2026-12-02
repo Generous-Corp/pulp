@@ -2587,18 +2587,33 @@ Guard each entry with `if(TARGET …)` (the importer target exists only with
 
 ## Downloaded archives may not carry links
 
-`extract_archive` (tool_registry.cpp) extracts a downloaded tool or importer
-archive into a private sibling directory, walks it without following links, and
-refuses the archive, leaving nothing in the destination, when any entry is a
-symbolic link or a regular file with more than one hard link (the vellum#940
-ruling: a later read of a path inside the tree must not reach a file outside
-it). Pass `&error` to get the entry it refused. Report a link's path with
-`lexically_relative`: `fs::relative` resolves the link being reported. The
-extractors run with argument vectors, never through `/bin/sh -c`. macOS `unzip`
-already refuses a symlink whose target leaves the tree, so a test that needs
-the zip path to reach Pulp's own refusal must link inside the tree.
-`importer_install` reads `skill_source` only as a relative path with no `..`
-naming a regular, unlinked file inside the unpacked package.
+`extract_archive` (tool_registry.cpp) refuses a downloaded tool or importer
+archive that holds anything but regular files and directories, or a member name
+that is absolute or climbs out with `..` (the vellum#940 ruling: a later read of
+a path inside the tree must not reach a file outside it). It checks twice:
+
+- Before writing anything it lists the members (`tar -tf` / `tar -tvf`, or
+  `unzip -Z1` / `unzip -Z`) and reads each type from the mode string's first
+  character (`l` symlink, `h` hard link). A walk after extraction alone is too
+  late: a link followed by a member beneath its name writes through the link
+  while extracting. Both tars escape control characters, so one member is one
+  line; zipinfo's two listings are matched name by name and a mismatch refuses.
+- It then extracts into an owner-only `mkdtemp` sibling and walks the result
+  without following links, refusing links, hard-linked files, FIFOs and
+  devices.
+
+An absent or empty destination takes the staging directory whole by one rename,
+so an archive's read-only directory never moves between parents (that needs
+write permission on the directory itself); otherwise directories are made
+owner-writable before the move and before the staging is removed. Pass `&error`
+to get the reason. Report a path with `lexically_relative`: `fs::relative`
+resolves the link being reported. The extractors run with argument vectors,
+never through `/bin/sh -c`, and a relative zip path gets `./` so `unzip` cannot
+read it as an option. macOS `unzip` and bsdtar refuse some escapes by
+themselves, so a test must assert the member-list reason, not only that the
+archive was refused. `importer_install` reads `skill_source` only as a relative
+path with no root name, no root directory and no `..`, naming a regular,
+unlinked file inside the unpacked package.
 
 ## `$PULP_HOME/cache` holds directories, not only files
 

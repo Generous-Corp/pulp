@@ -326,6 +326,7 @@ TEST_CASE("install refuses on checksum mismatch", "[cli][importer][checksum][iss
     REQUIRE_FALSE(fs::exists(skills_dir() / "framework-x-importer" / "SKILL.md"));
 }
 
+#ifndef _WIN32
 TEST_CASE("install refuses a package that holds a link", "[cli][importer][links]") {
     // A package whose SKILL.md is a symlink to a file outside it: the
     // extractor refuses the archive, so nothing outside the package is read.
@@ -348,13 +349,15 @@ TEST_CASE("install refuses a package that holds a link", "[cli][importer][links]
     REQUIRE_FALSE(fs::exists(skills_dir() / "framework-x-importer" / "SKILL.md"));
     REQUIRE_FALSE(fs::exists(importer_records_dir() / "framework-x-importer.json"));
 }
+#endif // _WIN32
 
 TEST_CASE("install reads the skill only from inside the package", "[cli][importer][links]") {
     TempDir tmp;
     ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
     auto pkg =
         build_mock_package(tmp.path / "staging", tmp.path / "framework-x.tar.gz", "# skill\n");
-    for (const std::string source : {"../staging/SKILL.md", "/etc/hosts", "libclang"}) {
+    for (const std::string source :
+         {"../staging/SKILL.md", "/etc/hosts", "D:SKILL.md", "libclang"}) {
         INFO(source);
         auto tool = make_importer(sha256_file_hex(pkg));
         tool.skill_source = source;
