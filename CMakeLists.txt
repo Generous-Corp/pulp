@@ -223,6 +223,15 @@ if(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND NOT PULP_MACOS)
     message(FATAL_ERROR
         "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF requires a thin Apple-Silicon macOS target")
 endif()
+# The proof binds GPU audio to the Skia/Dawn archive linked into it, and its
+# probes count Dawn transfers through a test proc-table interposer. In a
+# Vellum-UI tree Dawn is Vellum's provider library, which installs its own proc
+# table and refuses an interposer, so neither applies there.
+if(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND PULP_UI_FROM_VELLUM_IN_TREE)
+    message(FATAL_ERROR
+        "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs Pulp's own Skia/Dawn, which a "
+        "PULP_UI_FROM_VELLUM_IN_TREE build does not link; run the proof in a default build")
+endif()
 option(PULP_ENABLE_THREEJS_RUNTIME
        "Stage the pinned Three.js WebGPU runtime for installed-SDK consumers"
        ${PULP_ENABLE_GPU})

@@ -518,12 +518,27 @@ gpu-runtime build. The walk classifies `Pulp::gpu-device` and `Pulp::gpu-audio`
 by what their link closure reaches, so a plug-in with the Vellum editor and GPU
 audio has one device, and `cmake-gpu-audio-sdk-consumer` proves it with `nm` on
 the installed-SDK plug-in. Two things follow:
-- The provider keeps gpu-runtime's Dawn bootstrap registry and Dawn's native
-  API internal. So GPU audio in the mode has no Dawn shared-I/O provider
-  (`PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO` is FALSE), and everything built on it
-  reports the provider unavailable. That covers `GpuSpectralMaskSession`, the
-  shared-I/O convolver and the WaveNet session. Only the `GpuCompute` paths
-  run there. No `pulp-wgsl-validate` exists in the mode either.
+- The provider exports `gpu_runtime::register_native_dawn_bootstrap`,
+  `gpu_runtime::native_dawn_revision` and
+  `vellum::graphics::dawn_bootstrap_is_registered`, but keeps
+  `gpu_runtime::register_dawn_bootstrap`, `gpu_runtime::dawn_bootstrap_is_registered`
+  and Dawn's native API (`dawn::native::*`, `dawnProcSetProcs`,
+  `dawn::native::metal::GetMTLDevice`) internal. The Dawn shared-I/O provider
+  is built in the mode against only the exported names
+  (`PULP_GPU_AUDIO_DAWN_FROM_PROVIDER`): it installs Dawn through the native
+  bootstrap, creates its instance with `wgpu::CreateInstance`, gates readable
+  success on its device-lost flag and the queue and scope results instead of
+  `IsDeviceLost`, refuses `proc_table_override_for_testing`
+  (`proc_override_unsupported_on_provider`), and the native Metal observer
+  matches the device by name and PCI identity. `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
+  is refused in the mode: its probes need that interposer and Pulp's own Dawn.
+  No `pulp-wgsl-validate` exists in the mode.
+- `pulp-gpu-device` links neither Pulp's Skia nor wgpu-native in the mode; it
+  keeps `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and compiles against the provider's
+  headers. Linking Skia there carried `libdawn_combined.a` into every binary
+  linking the device layer, and that archive's `wgpuCreateInstance` (a
+  `dawn_proc` stub whose table nobody installs) won over the provider's, so
+  Dawn calls returned null. `nm -gU <binary> | grep _wgpu` must be empty.
 - Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
   because the provider installs Vellum's. A Pulp hook would replace them.
 

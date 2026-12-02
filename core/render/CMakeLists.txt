@@ -284,6 +284,16 @@ endif()
 # consumer of the device layer inherits the provider archives only as link-only
 # dependencies and never their include directories or feature definitions.
 # pulp-render keeps them PUBLIC, unchanged for its existing consumers.
+#
+# In a Vellum-UI tree the device layer is Vellum's provider library, which
+# carries its own Skia and Dawn and their headers. There pulp-gpu-device keeps
+# the definitions but links neither Pulp's Skia (whose Dawn would put a second
+# set of wgpu symbols in every binary linking the device layer, ahead of the
+# provider's) nor wgpu-native, and compiles against the provider's headers.
+set(_pulp_gpu_device_on_provider FALSE)
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    set(_pulp_gpu_device_on_provider TRUE)
+endif()
 set(_pulp_gpu_provider_targets pulp-gpu-device)
 if(TARGET pulp-render)
     list(APPEND _pulp_gpu_provider_targets pulp-render)
@@ -307,7 +317,8 @@ foreach(_pulp_gpu_target IN LISTS _pulp_gpu_provider_targets)
     endif()
     pulp_gpu_links_wgpu_native(_pulp_gpu_links_wgpu
         WEBGPU_TARGET ${_pulp_webgpu_target_exists})
-    if(_pulp_gpu_links_wgpu)
+    if(_pulp_gpu_links_wgpu AND NOT (_pulp_gpu_target STREQUAL "pulp-gpu-device"
+                                     AND _pulp_gpu_device_on_provider))
         target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} webgpu)
     endif()
     if(PULP_HAS_WEBGPU)
@@ -325,9 +336,15 @@ if(PULP_HAS_SKIA)
         set(_pulp_gpu_provider_scope PUBLIC)
         set(_pulp_gpu_provider_def_scope PUBLIC)
     endif()
-    target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::skia)
-    if(TARGET skia::dawn)
-        target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::dawn)
+    set(_pulp_gpu_target_on_provider FALSE)
+    if(_pulp_gpu_target STREQUAL "pulp-gpu-device" AND _pulp_gpu_device_on_provider)
+        set(_pulp_gpu_target_on_provider TRUE)
+    endif()
+    if(NOT _pulp_gpu_target_on_provider)
+        target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::skia)
+        if(TARGET skia::dawn)
+            target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::dawn)
+        endif()
     endif()
     target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_SKIA=1)
     # The GPU-compute layer (gpu_compute.cpp / gpu_compute_pool.hpp) contains no
@@ -336,6 +353,9 @@ if(PULP_HAS_SKIA)
     # together here; a browser build gets Dawn from Emscripten's emdawnwebgpu
     # port with no Skia at all and defines PULP_HAS_DAWN on its own.
     target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_DAWN=1)
+    if(_pulp_gpu_target_on_provider)
+        continue()
+    endif()
     target_include_directories(${_pulp_gpu_target} PRIVATE ${SKIA_INCLUDE_DIRS})
 
     # Dawn headers from Skia's bundled Dawn
