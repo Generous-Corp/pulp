@@ -4474,3 +4474,11 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## Plug-in instance hook and the editor's Dawn bootstrap
+
+Format adapters announce each instance's bundle to
+`runtime::notify_plugin_instance_created` before any editor exists. In a Vellum-UI tree GPU
+audio's hook then registers Dawn's native bootstrap with that bundle. The
+Vellum editor host's own later registration of the same revision is accepted,
+so an editor opened afterwards finds Dawn already bootstrapped.

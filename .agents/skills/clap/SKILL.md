@@ -1628,3 +1628,14 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## Plug-in instance hook
+
+`clap_init()` calls `runtime::notify_plugin_instance_created(descriptor_snapshot.bundle_id)`
+before the factory constructs the Processor. The snapshot comes from the plug-in
+record, so the bundle id is known before construction. Libraries that need
+per-plug-in process setup register a hook (`pulp/runtime/plugin_instance_hooks.hpp`).
+In a Vellum-UI tree GPU audio's hook registers Dawn's native bootstrap with that
+bundle; a refusal is logged, never fatal. A test that drives the adapter through
+`PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
+`create_plugin()` would.

@@ -1815,3 +1815,12 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## Plug-in instance hook
+
+Every AU v2 adapter (effect, instrument through `create_au_v2_processor`, MIDI
+processor) calls `runtime::notify_plugin_instance_created(processor->descriptor().bundle_id)`
+right after `set_runtime_context()`, before any other call into the processor.
+There is no bundle id before construction. That is safe because GPU-audio
+devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
+GPU audio's hook registers Dawn's native bootstrap with that bundle.
