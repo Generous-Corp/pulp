@@ -26,11 +26,8 @@
 #include <gpu_runtime/dawn_bootstrap.hpp>
 #include <gpu_runtime/dawn_native_bootstrap.hpp>
 #endif
-#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
-#if !defined(PULP_GPU_RUNTIME)
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER) && !defined(PULP_GPU_RUNTIME)
 #error "the Dawn shared-I/O provider on Vellum's provider library needs gpu-runtime"
-#endif
-#include <vellum/graphics/dawn_bootstrap.hpp>
 #endif
 
 #include <algorithm>
@@ -145,9 +142,11 @@ bool install_exact_proc_table(const std::string& expected, const void* override_
         reason = "proc_override_unsupported_on_provider";
         return false;
     }
+    // The registration runs the native bootstrap and returns true only once
+    // the registry holds it as ready, so its result is the registry's state;
+    // the provider library does not export gpu-runtime's separate query.
     registered = gpu_runtime::register_native_dawn_bootstrap({}, &coordinator_error);
-    // The provider exports its registry's query through Vellum's graphics API.
-    if (!registered || !vellum::graphics::dawn_bootstrap_is_registered(&coordinator_error)) {
+    if (!registered) {
         reason = coordinator_error.empty() ? "dawn_bootstrap_failed" : coordinator_error;
         return false;
     }

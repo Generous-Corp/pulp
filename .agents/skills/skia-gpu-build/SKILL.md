@@ -526,7 +526,9 @@ the installed-SDK plug-in. Two things follow:
   `dawn::native::metal::GetMTLDevice`) internal. The Dawn shared-I/O provider
   is built in the mode against only the exported names
   (`PULP_GPU_AUDIO_DAWN_FROM_PROVIDER`): it installs Dawn through the native
-  bootstrap, creates its instance with `wgpu::CreateInstance`, gates readable
+  bootstrap, whose `true` already means the registry is ready (core may not
+  include `vellum/graphics/dawn_bootstrap.hpp`, so the Vellum query is not
+  used), creates its instance with `wgpu::CreateInstance`, gates readable
   success on its device-lost flag and the queue and scope results instead of
   `IsDeviceLost`, refuses `proc_table_override_for_testing`
   (`proc_override_unsupported_on_provider`), and the native Metal observer

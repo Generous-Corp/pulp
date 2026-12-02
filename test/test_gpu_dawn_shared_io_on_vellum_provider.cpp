@@ -17,8 +17,7 @@ TEST_CASE("Dawn shared-I/O provider creates on Vellum's provider library",
         // A host without a usable adapter says which requirement it lacks.
         CHECK_FALSE(created.reason.empty());
         CHECK(created.provider == nullptr);
-        WARN("no GPU for the shared-I/O provider: " << created.reason);
-        return;
+        SKIP("no GPU for the shared-I/O provider: " << created.reason);
     }
     INFO("reason: " << created.reason);
     REQUIRE(created.availability == Availability::Ready);
