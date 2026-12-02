@@ -851,6 +851,16 @@ call `notify_processor_destroyed()`. Between the retire and the next idle
 tick an AppKit-driven repaint can still reach a view, so a view that reads the
 instance from `paint()` keeps its own guard as well.
 
+**`close()` then `notify_processor_destroyed()` delivers nothing to a released
+tree.** `close()` notifies only after the owner retired, and it forgets the
+tree (`view_raw_`) either way, so the later call has no tree to reach. The
+standalone app did exactly that: its window keeps the released editor and its
+display link can paint one more frame after `stop()` destroys the processor,
+and an editor that locked a processor mutex in `paint()` aborted on `EINVAL`.
+An adapter that keeps painting a released tree past the processor's death uses
+`close_before_owner_destroyed()`: `on_view_closed` first, while the owner
+lives, then the retire and `on_owner_released()`, then the rest of `close()`.
+
 AU v2 scripted editors have one intentionally narrower owner-dead rule. Their
 bridge-owned `ScriptedUiSession` destructor flushes deferred gesture releases
 through `StateStore`, so `PulpAUEditorOwnership` must first try an

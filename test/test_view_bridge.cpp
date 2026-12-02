@@ -2205,6 +2205,19 @@ TEST_CASE("editor tree hears its owner go exactly once, before teardown",
         CHECK(counts.destroyed == 3);
     }
 
+    SECTION("closing before the owner is destroyed closes, then tells the tree") {
+        bridge->close_before_owner_destroyed();
+        CHECK(processor->closed_count == 1);
+        CHECK(counts.released == 3);
+        CHECK(counts.destroyed == 3);
+        CHECK_FALSE(bridge->owner_is_alive());
+        processor.reset();
+        store.reset();
+        pump();
+        bridge.reset();
+        CHECK(counts.released == 3);
+    }
+
     SECTION("a tree closed while its owner lives never hears it") {
         bridge->close();
         CHECK(processor->closed_count == 1);
