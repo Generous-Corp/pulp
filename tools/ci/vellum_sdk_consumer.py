@@ -117,13 +117,7 @@ def _api(path: str, token: str, *, raw: bool = False):
 
 def pick_run(runs: list[dict]) -> dict:
     """The newest successful push run of the GPU proof on main."""
-    candidates = [
-        run for run in runs
-        if run.get("name") == GPU_WORKFLOW_NAME
-        and run.get("event") == "push"
-        and run.get("head_branch") == "main"
-        and run.get("conclusion") == "success"
-    ]
+    candidates = [run for run in runs if _is_usable_run(run)]
     if not candidates:
         raise ResolveError(f"no successful '{GPU_WORKFLOW_NAME}' push run on {VELLUM_REPO} main")
     return max(candidates, key=lambda run: (run.get("created_at") or "", run.get("id") or 0))
@@ -140,6 +134,14 @@ REUSE_SOURCE_RE = re.compile(
     + re.escape(f"https://github.com/{VELLUM_REPO}/actions/runs/") + r"([1-9][0-9]*)")
 GPU_JOB_NAME = "gpu-macos-arm64"
 REUSE_CHAIN_MAX_DEPTH = 20
+
+
+def _is_usable_run(run: dict) -> bool:
+    """Whether a run is an eligible Vellum-main proof source."""
+    return (run.get("name") == GPU_WORKFLOW_NAME
+            and run.get("event") == "push"
+            and run.get("head_branch") == "main"
+            and run.get("conclusion") == "success")
 
 
 def reuse_source_run(text: bytes | str) -> int | None:
@@ -170,9 +172,9 @@ def _reuse_chain(run: dict, fetch_artifacts, fetch_run, fetch_reuse_source,
             raise ResolveError(f"reuse chain {trail} -> {source_id} loops")
         chain.append(source_id)
         current = fetch_run(source_id)
-        if current.get("name") != GPU_WORKFLOW_NAME or current.get("conclusion") != "success":
+        if not _is_usable_run(current):
             raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))}: run {source_id} "
-                               f"is not a successful '{GPU_WORKFLOW_NAME}' run")
+                               f"is not a successful '{GPU_WORKFLOW_NAME}' push on main")
     raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))} exceeds {max_depth} runs")
 
 
@@ -206,9 +208,7 @@ def select_run(runs: list[dict], fetch_artifacts, limit: int = RUN_SEARCH_LIMIT,
     builds and uploads nothing, so it is passed over rather than treated as
     the SDK source. `fetch_artifacts(run)` returns that run's artifact list."""
     candidates = sorted(
-        (run for run in runs
-         if run.get("name") == GPU_WORKFLOW_NAME and run.get("event") == "push"
-         and run.get("head_branch") == "main" and run.get("conclusion") == "success"),
+        (run for run in runs if _is_usable_run(run)),
         key=lambda run: (run.get("created_at") or "", run.get("id") or 0), reverse=True)
     if not candidates:
         raise ResolveError(f"no successful '{GPU_WORKFLOW_NAME}' push run on {VELLUM_REPO} main")
@@ -272,15 +272,16 @@ def _safe_extract(archive: Path, destination: Path) -> None:
 
     A symlink's target is relative to the directory holding it; a hard link's
     name is relative to the archive root, so each is checked against its own
-    base. Extraction then uses tarfile's "data" filter where the interpreter
-    has it (3.11.4 and later), which repeats those checks at extraction time
-    and drops special mode bits.
+    base. Extraction requires tarfile's "data" filter, which repeats those
+    checks at extraction time and drops special mode bits.
     """
     root = destination.resolve()
 
     def inside(path: Path) -> bool:
         return path == root or root in path.parents
 
+    if not callable(getattr(tarfile, "data_filter", None)):
+        raise ResolveError("tarfile data filter unavailable; refusing archive extraction")
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
             target = (destination / member.name).resolve()
@@ -294,10 +295,10 @@ def _safe_extract(archive: Path, destination: Path) -> None:
                 continue
             if not inside(link):
                 raise ResolveError(f"archive link escapes the destination: {member.name}")
-        if hasattr(tarfile, "data_filter"):
+        try:
             tar.extractall(destination, filter="data")
-        else:
-            tar.extractall(destination)
+        except (tarfile.FilterError, tarfile.ExtractError, OSError) as error:
+            raise ResolveError(f"archive extraction rejected: {error}") from error
 
 
 def previous_head(repository: str, workflow: str, token: str) -> str | None:
@@ -328,8 +329,8 @@ def resolve(args: argparse.Namespace) -> int:
     try:
         if args.run_id:
             run = _api(f"repos/{VELLUM_REPO}/actions/runs/{args.run_id}", token)
-            if run.get("conclusion") != "success" or run.get("name") != GPU_WORKFLOW_NAME:
-                raise ResolveError(f"run {args.run_id} is not a successful '{GPU_WORKFLOW_NAME}' run")
+            if not _is_usable_run(run):
+                raise ResolveError(f"run {args.run_id} is not a successful '{GPU_WORKFLOW_NAME}' push on main")
         else:
             listing = _api(f"repos/{VELLUM_REPO}/actions/runs?branch=main&event=push&status=success&per_page=50",
                            token)

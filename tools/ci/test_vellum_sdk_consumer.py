@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +36,28 @@ class PickRunTests(unittest.TestCase):
     def test_no_candidate_refuses(self):
         with self.assertRaises(vsc.ResolveError):
             vsc.pick_run([_run(1, conclusion="failure")])
+
+
+class ManualRunTests(unittest.TestCase):
+    def test_manual_pin_requires_a_successful_main_push(self):
+        import argparse
+        saved = vsc._api
+        paths = []
+
+        def fake(path, token, raw=False):
+            paths.append(path)
+            if path == f"repos/{vsc.VELLUM_REPO}/actions/runs/9":
+                return _run(9, branch="feature/not-main")
+            raise AssertionError(f"unexpected API call: {path}")
+
+        try:
+            vsc._api = fake
+            args = argparse.Namespace(out_dir=tempfile.mkdtemp(), run_id="9", previous_receipt=None,
+                                      skip_if_unchanged=None, github_output=None, min_vellum_sha=None)
+            self.assertEqual(vsc.resolve(args), vsc.INCONCLUSIVE)
+            self.assertEqual(paths, [f"repos/{vsc.VELLUM_REPO}/actions/runs/9"])
+        finally:
+            vsc._api = saved
 
 
 class SelectRunTests(unittest.TestCase):
@@ -119,6 +142,10 @@ class SelectRunTests(unittest.TestCase):
     def test_source_that_is_not_a_green_gpu_run_is_refused(self):
         with self.assertRaisesRegex(vsc.ResolveError, "not a successful"):
             self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, conclusion="failure")})
+
+    def test_source_that_is_not_a_main_push_is_refused(self):
+        with self.assertRaisesRegex(vsc.ResolveError, "push on main"):
+            self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, branch="feature/x")})
 
     def test_zero_artifact_without_reuse_pointer_still_fails(self):
         with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
@@ -291,6 +318,7 @@ class SafeExtractTests(unittest.TestCase):
         (d / "out").mkdir()
         with self.assertRaisesRegex(vsc.ResolveError, "link escapes"):
             vsc._safe_extract(archive, d / "out")
+        self.assertFalse((d / "out" / "a" / "b" / "keep.txt").exists())
         self.assertFalse((d / "out" / "a" / "b" / "h").exists())
 
     def test_a_symlink_out_of_the_destination_refuses(self):
@@ -310,6 +338,23 @@ class SafeExtractTests(unittest.TestCase):
         vsc._safe_extract(archive, d / "out")
         self.assertTrue((d / "out" / "sdk" / "lib" / "libv.dylib").is_symlink())
         self.assertEqual((d / "out" / "sdk" / "lib" / "copy.dylib").read_bytes(), b"lib")
+
+    def test_data_filter_rejects_a_special_member_type(self):
+        d = Path(tempfile.mkdtemp())
+        archive = self._archive(d, [self._link("sdk/dev/fifo", tarfile.FIFOTYPE, "")])
+        (d / "out").mkdir()
+        with self.assertRaisesRegex(vsc.ResolveError, "archive extraction rejected"):
+            vsc._safe_extract(archive, d / "out")
+        self.assertFalse((d / "out" / "sdk" / "dev" / "fifo").exists())
+
+    def test_missing_data_filter_refuses_before_any_write(self):
+        d = Path(tempfile.mkdtemp())
+        archive = self._archive(d, [self._file("sdk/keep.txt", b"keep")])
+        (d / "out").mkdir()
+        with mock.patch.object(vsc.tarfile, "data_filter", None):
+            with self.assertRaisesRegex(vsc.ResolveError, "data filter unavailable"):
+                vsc._safe_extract(archive, d / "out")
+        self.assertFalse((d / "out" / "sdk" / "keep.txt").exists())
 
 
 def _zip(files: dict) -> bytes:

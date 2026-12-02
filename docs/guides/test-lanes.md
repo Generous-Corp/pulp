@@ -295,7 +295,11 @@ stopped compiling and no Pulp check noticed.
   artifact. Any lookup or digest failure fails the step; nothing falls back.
   Extraction refuses a member or link that leaves the destination: a symlink
   is resolved from its own directory, a hard link from the archive root, and
-  tarfile's `data` filter repeats the checks where the interpreter has it.
+  tarfile's `data` filter repeats the checks. The lane refuses to extract when
+  that filter is unavailable, and translates filter rejections into the
+  resolver's normal failure status. A manual `vellum_run_id` pin is accepted
+  only for a successful push run on Vellum `main` that contains the required
+  minimum commit; reuse hops apply the same rule.
 - **Runs without an SDK are passed over.** A green push run whose change the
   classifier skipped (an observatory-only commit, for example) builds and
   uploads nothing. A reused proof names its source run in a "Tree <sha> was
