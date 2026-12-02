@@ -1,6 +1,7 @@
 #include <pulp/inspect/control_host_observability_bundle.hpp>
 
 #include <pulp/inspect/control_manifest.hpp>
+#include <pulp/inspect/control_telemetry_tap.hpp>
 #include <pulp/runtime/crypto.hpp>
 
 #include <choc/text/choc_JSON.h>

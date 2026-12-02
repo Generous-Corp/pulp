@@ -1590,6 +1590,28 @@ add_test(NAME cmake-control-shipping-matrix
 set_tests_properties(cmake-control-shipping-matrix PROPERTIES
     LABELS "cmake;control;ship;matrix" TIMEOUT 180)
 
+add_test(NAME cmake-control-capability-markers
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_capability_markers.cmake)
+set_tests_properties(cmake-control-capability-markers PROPERTIES
+    LABELS "cmake;control;ship" TIMEOUT 60)
+
+add_test(NAME cmake-installed-host-header-closure
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_installed_host_header_closure.cmake)
+set_tests_properties(cmake-installed-host-header-closure PROPERTIES
+    LABELS "cmake;control;inspect" TIMEOUT 60)
+
+add_test(NAME cmake-control-capability-markers-nested
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/control-capability-markers-nested
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_capability_markers_nested.cmake)
+set_tests_properties(cmake-control-capability-markers-nested PROPERTIES
+    LABELS "cmake;control;ship" TIMEOUT 60)
+
 # Every file under share/pulp is installed into each consumer's SDK, so none may
 # name a build host, a local path, a user or a private repository. This scans
 # the source copies of the Pulp-authored files installed there; vendored and
@@ -1875,6 +1897,7 @@ add_test(NAME cmake-vellum-ui-in-tree-real
         -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-ui-in-tree
         -DSCENARIO=real
         ${_vellum_ui_in_tree_args}
+        "-DPULP_CONTROL_DAEMON_TEST=$<$<TARGET_EXISTS:pulp-test-control-broker-daemon>:$<TARGET_FILE:pulp-test-control-broker-daemon>>"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_ui_in_tree.cmake)
 set_tests_properties(cmake-vellum-ui-in-tree-real PROPERTIES
     LABELS "${_vellum_ui_in_tree_labels}" TIMEOUT 120
@@ -1891,6 +1914,18 @@ if(Vellum_DIR)
         LABELS "cmake;sdk;pulp-vellum;slow" TIMEOUT 2700)
 endif()
 unset(_vellum_ui_in_tree_args)
+
+# A tree with the UI from Vellum in tree adds only the examples the manifest
+# classes audio-only; the skip list must equal the manifest's non-retained set
+# (examples/vellum_mode.cmake, test/cmake/test_examples_vellum_mode.cmake).
+add_test(NAME cmake-examples-vellum-mode-selection
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/examples-vellum-mode
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
+set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
 
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
 # opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
@@ -1923,7 +1958,7 @@ unset(_vellum_ui_in_tree_labels)
 
 # The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view
 # never has Pulp's view, render or editor-adapter sources compiled against it.
-foreach(_ui_provider_scenario provider editor no-editor bundle reload objc bytecode standalone)
+foreach(_ui_provider_scenario provider editor no-editor aax bundle script reload objc bytecode standalone)
     add_test(NAME cmake-ui-provider-${_ui_provider_scenario}
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
@@ -1932,7 +1967,7 @@ foreach(_ui_provider_scenario provider editor no-editor bundle reload objc bytec
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ui_provider_consumer_modules.cmake)
     set_tests_properties(cmake-ui-provider-${_ui_provider_scenario} PROPERTIES
         LABELS "cmake;sdk"
-        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only)")
+        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only|AAX builds only on macOS and Windows)")
 endforeach()
 unset(_ui_provider_scenario)
 

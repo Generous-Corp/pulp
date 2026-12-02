@@ -114,6 +114,9 @@ bool standalone_text_input_has_focus();
 /// Open the processor's contract editor in a native window and run until the
 /// window closes (or, headless, until the frame is captured). False when the
 /// editor cannot be opened or, headless, nothing could be captured.
+/// The window is the standalone app's editor host: a processor with no
+/// runtime context is marked standalone first, and one whose context names a
+/// plug-in host is refused.
 bool run_standalone_contract_editor(Processor& processor, state::StateStore& store,
                                     EditorFactory& factory,
                                     const StandaloneContractEditorOptions& options);

@@ -362,7 +362,11 @@ hard error in every wrapper, not a vacuous pass. The per-class scans
 (`release-artifact-scan-sdk-libraries`, `-cli-pulp-cli`,
 `-plugin-bundle-…`, `-standalone-…`) apply the gates the configure derives
 (`pulp_release_artifact_active_gates`) to every installed SDK library, the
-C++ CLI and the fixture plug-in built through `pulp_add_plugin`.
+C++ CLI and the fixture plug-in built through `pulp_add_plugin`. That fixture
+is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
+plug-in-bundle and standalone scans exist only in a build with the scripted
+Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
+neither and says nothing, because the scan helper skips a missing target.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of
@@ -2314,7 +2318,13 @@ mismatched mode metadata fails rather than skipping the Vellum checks. The gate
 refuses such an SDK unless that record says `pinned-release`, `verified: true`, with
 `pulp.lock`'s tag and archive digest. A developer's local Vellum is recorded
 `local` and can never ship. The record rests on a manifest staged beside the
-Vellum, so the gate also takes `--archive` (the pinned archive the release
+Vellum, which anyone who can edit the staging can edit too, so `pulp.lock` pins
+its sha256 as `vellum.sdk_manifest_digest`: the install records `pinned-release`
+only when the manifest it checked the copy against hashes to that value (and
+says which, as `manifest_sha256`), staging and its cache reuse refuse a pinned
+archive whose manifest differs, and the gate requires the record's value and
+re-derives the lock's from the archive. `tools/deps/pulp_lock_update.py` writes
+the field; a change to what the manifest records must regenerate it. The gate also takes `--archive` (the pinned archive the release
 already downloaded), re-hashes it against the lock, hashes and extracts one
 private copy of it and compares the bundled tree with it: paths, directories,
 contents, symlink targets and modes. Every directory down to the pinned version

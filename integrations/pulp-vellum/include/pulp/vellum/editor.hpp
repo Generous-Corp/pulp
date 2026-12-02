@@ -86,6 +86,19 @@ template <typename Options> bool request_offscreen_host(Options& options) {
         return false;
     }
 }
+
+/// Give a standalone editor the whole keyboard. A plug-in host shares it with
+/// the DAW; a standalone app has no DAW to hand keys to, so every
+/// key, its global key hook included, stays with the editor. An older host has
+/// no such option and keeps its own key delivery.
+template <typename Options> bool request_owned_keyboard(Options& options) {
+    if constexpr (requires(Options& o) { o.keyboard = Options::Keyboard::owned; }) {
+        options.keyboard = Options::Keyboard::owned;
+        return true;
+    } else {
+        return false;
+    }
+}
 } // namespace detail
 
 template <typename ViewType>
@@ -154,6 +167,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         // presentable surface; the editor renders for frame capture only.
         if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
             detail::request_offscreen_host(options);
+        if (context.host_kind() == format::EditorHostKind::standalone)
+            detail::request_owned_keyboard(options);
         if constexpr (
             requires(const ViewType& view) {
                 { view.editor_defers_presentation() } -> std::convertible_to<bool>;
@@ -215,6 +230,9 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
             attached_ || closing_)
             return false;
+        // The start of an editor open, for a trace that compares editor stacks;
+        // Vellum's host marks the other end with `editor_first_present`.
+        PULP_TRACE_INSTANT("render", "editor_attach_begin");
         if (!host_->try_attach_to_parent(parent.handle))
             return false;
         if (!env_.lifetime_) {
@@ -228,8 +246,15 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         // the root's open callback and the presentation decision.
         PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
         PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
-        if constexpr (requires(ViewType& view) { view.editor_opened(); })
+        if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
+            // The host presented the tree it had when it parented the view;
+            // present the opened tree too, before attach returns. A Vellum
+            // macOS host that presents its open frames with the Core
+            // Animation transaction then shows the opened editor first.
+            if (!defers_presentation_)
+                host_->present_first_frame();
+        }
         if (defers_presentation_ && !presentation_resumed_) {
             presentation_pending_ = true;
             attached_at_ = std::chrono::steady_clock::now();

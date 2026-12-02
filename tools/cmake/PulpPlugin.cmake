@@ -21,7 +21,7 @@ if(COMMAND pulp_add_plugin)
     return()
 endif()
 
-# Sets `out` to the composition (full or minimal) that the canonical Standalone
+# Sets `out` to the composition (full, contract or minimal) that the canonical Standalone
 # control runtime holds, from its exported PULP_CONTROL_STANDALONE_COMPOSITION
 # (inspect/CMakeLists.txt). An SDK installed before the property existed held
 # the full one exactly on macOS with the GPU on.
@@ -186,6 +186,30 @@ function(pulp_add_plugin target)
             "pulp_add_plugin(${target}): UI needs a UI package target, or none")
     endif()
 
+    # In an SDK that serves its UI from Vellum, Vellum's scripted editor is the
+    # only engine a UI script can run on, so UI_SCRIPT without UI_ENGINE selects
+    # it and the same project configures against either SDK. Its formats are
+    # not narrowed as an explicit UI_ENGINE vellum's are: a format whose adapter
+    # opens no contract editor builds without one, and the UI package step
+    # names it. UI_SCRIPT beside UI, NO_EDITOR or a Pulp view editor keyword is
+    # left to the checks below, which refuse it.
+    set(_pulp_vellum_script_implied FALSE)
+    if(PLUGIN_UI_SCRIPT AND NOT DEFINED PLUGIN_UI_ENGINE
+       AND NOT "UI_ENGINE" IN_LIST PLUGIN_KEYWORDS_MISSING_VALUES
+       AND NOT DEFINED PLUGIN_UI AND NOT PLUGIN_NO_EDITOR AND NOT PLUGIN_NATIVE_UI
+       AND NOT PLUGIN_GPU_UI AND NOT PLUGIN_FULL_EDITOR AND NOT PLUGIN_LITE_EDITOR)
+        _pulp_ui_provider(_pulp_script_ui_provider)
+        if(_pulp_script_ui_provider STREQUAL "vellum")
+            if(NOT COMMAND _pulp_vellum_scripted_package)
+                include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
+            endif()
+            if(COMMAND _pulp_vellum_scripted_package)
+                set(PLUGIN_UI_ENGINE vellum)
+                set(_pulp_vellum_script_implied TRUE)
+            endif()
+        endif()
+    endif()
+
     set(_pulp_vellum_scripted FALSE)
     if(DEFINED PLUGIN_UI_ENGINE OR "UI_ENGINE" IN_LIST PLUGIN_KEYWORDS_MISSING_VALUES)
         if(NOT PLUGIN_UI_ENGINE STREQUAL "vellum")
@@ -195,8 +219,25 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): UI_ENGINE vellum cannot be combined with UI or NO_EDITOR")
         endif()
-        _pulp_reject_unknown_formats("pulp_add_plugin(${target} UI_ENGINE vellum)"
-            "${PLUGIN_FORMATS}" VST3 CLAP AU Standalone)
+        # A macOS AUv3 carries the Vellum editor in its framework. An iOS AUv3
+        # needs a Vellum SDK with an iOS slice and a flat extension bundle that
+        # can carry its runtime libraries, so it stays refused.
+        if(IOS OR PULP_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            if("AUv3" IN_LIST PLUGIN_FORMATS)
+                message(FATAL_ERROR
+                    "pulp_add_plugin(${target} UI_ENGINE vellum): an iOS AUv3 cannot "
+                    "carry a Vellum editor yet; AUv3 with UI_ENGINE vellum is macOS only.")
+            endif()
+            set(_pulp_vellum_engine_formats VST3 CLAP AU Standalone)
+        else()
+            set(_pulp_vellum_engine_formats VST3 CLAP AU AUv3 Standalone)
+        endif()
+        # A UI_SCRIPT that only implies the engine keeps every format it
+        # declares; a format with no contract editor builds without one.
+        if(NOT _pulp_vellum_script_implied)
+            _pulp_reject_unknown_formats("pulp_add_plugin(${target} UI_ENGINE vellum)"
+                "${PLUGIN_FORMATS}" ${_pulp_vellum_engine_formats})
+        endif()
         if(NOT COMMAND _pulp_vellum_scripted_package)
             include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
         endif()
@@ -277,12 +318,13 @@ function(pulp_add_plugin target)
     endif()
 
     # NO_EDITOR: an editor-less plug-in. Its VST3, CLAP, AU v2 and LV2 modules
-    # link pulp::format-core (and the view-free CLAP adapter) instead of the
+    # and its macOS AUv3 framework link pulp::format-core (and the view-free CLAP adapter) instead of the
     # format + view umbrella, so the image carries no view, canvas, render,
     # Skia, Dawn or wgpu code and stages no GPU runtime. The processor must not
     # override create_view(); if it does, the link fails on the view symbols.
-    # Standalone, AUv3 and AAX still link the view stack: a standalone app and
-    # an app-extension host need a window, and the AAX GUI glue is not split.
+    # Standalone, the iOS AUv3 and AAX still link the view stack: a standalone
+    # app and the iOS extension host need a window, and the AAX GUI glue is not
+    # split.
     #
     # UI <package> implies NO_EDITOR: the plug-in's editor is the package's,
     # reached through Processor::editor_factory(), so its modules link no Pulp
@@ -296,6 +338,23 @@ function(pulp_add_plugin target)
     # Read by format helpers that build a contract editor of their own (the AU
     # v2 Cocoa view factory); always refreshed so a removed UI leaves nothing.
     set(PULP_${target}_UI_PACKAGE "" CACHE INTERNAL "")
+    # `UI none` names no package. In an SDK that serves its UI from Vellum
+    # there is no Pulp view editor for it to leave in place, so it is the
+    # view-free editor-less plug-in there, as NO_EDITOR is.
+    # A keyword that asks for Pulp's own view editor still asks for it beside
+    # `UI none`, and that SDK refuses it, as it would without `UI none`.
+    if(PLUGIN_UI STREQUAL "none" AND NOT PLUGIN_NO_EDITOR)
+        _pulp_ui_provider(_pulp_ui_none_provider)
+        if(_pulp_ui_none_provider STREQUAL "vellum")
+            foreach(_kw NATIVE_UI UI_SCRIPT GPU_UI FULL_EDITOR LITE_EDITOR)
+                if(PLUGIN_${_kw})
+                    _pulp_refuse_view_editor_from_vellum("pulp_add_plugin(${target})")
+                endif()
+            endforeach()
+            set(_pulp_no_editor_reason "UI none")
+            set(PLUGIN_NO_EDITOR TRUE)
+        endif()
+    endif()
     if(PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none")
         set(PULP_${target}_UI_PACKAGE "${PLUGIN_UI}" CACHE INTERNAL "")
         set(_pulp_ui_conflicts "")
@@ -382,7 +441,15 @@ function(pulp_add_plugin target)
 
     _pulp_normalize_ui_script_path(_PULP_UI_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}" "${PLUGIN_UI_SCRIPT}")
     set(PULP_${target}_UI_SCRIPT "${_PULP_UI_SCRIPT}" CACHE INTERNAL "")
-    if((PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none") OR _pulp_vellum_default_no_editor)
+    # An SDK that serves its UI from Vellum has no Pulp view standalone to
+    # build, so every editor-less plug-in's standalone is the view-free one
+    # there, an explicit NO_EDITOR included.
+    set(_pulp_view_free_standalone FALSE)
+    if((PLUGIN_UI AND NOT PLUGIN_UI STREQUAL "none") OR _pulp_vellum_default_no_editor OR
+       (PLUGIN_NO_EDITOR AND _PULP_UI_PROVIDER STREQUAL "vellum"))
+        set(_pulp_view_free_standalone TRUE)
+    endif()
+    if(_pulp_view_free_standalone)
         # UI <package> implies a view-free link for the standalone too, and so
         # does an editor from Processor::editor_factory() in an SDK whose UI is
         # Vellum: its editor is the package's (or the processor's), so Pulp's view, render and Dawn stay out of
@@ -401,7 +468,7 @@ function(pulp_add_plugin target)
         set(PULP_${target}_VIEW_TARGET "${_PULP_VIEW_TARGET}" CACHE INTERNAL "")
         set(PULP_${target}_STANDALONE_TARGET "${_PULP_STANDALONE_TARGET}" CACHE INTERNAL "")
     endif()
-    if((NOT PLUGIN_UI OR PLUGIN_UI STREQUAL "none") AND NOT _pulp_vellum_default_no_editor)
+    if(NOT _pulp_view_free_standalone)
         set(PULP_${target}_VIEW_FREE_STANDALONE FALSE CACHE INTERNAL "")
     endif()
     set(PULP_${target}_CONTENT_CAPABILITIES "${PLUGIN_CONTENT_CAPABILITIES}" CACHE INTERNAL "")
@@ -439,8 +506,9 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): CONTROL_CAPABILITIES require the installed canonical Standalone host adapter")
         endif()
-        # The minimal composition (the GPU off, or the UI served from Vellum in
-        # tree) serves instance and state read only.
+        # The contract composition (the UI served from Vellum in tree) serves
+        # everything but Pulp's own editor view; the minimal one (the GPU off)
+        # serves instance and state read only.
         _pulp_control_standalone_composition(_pulp_control_composition)
         if(_pulp_control_composition STREQUAL "full")
             set(_pulp_standalone_control_capabilities
@@ -459,6 +527,25 @@ function(pulp_add_plugin target)
                 dev.pulp.authoring/tweaks@1
                 dev.pulp.telemetry/subscribe@1
                 dev.pulp.runtime/evaluate@1
+                dev.pulp.sequencer/transport.loop.read@1
+                dev.pulp.sequencer/transport.loop.write@1
+                dev.pulp.vendor/read@1
+                dev.pulp.vendor/gesture@1
+                dev.pulp.vendor/render@1
+                dev.pulp.vendor/destructive@1)
+        elseif(_pulp_control_composition STREQUAL "contract")
+            # An editor from the editor-host contract: everything above that
+            # needs no view layer (no editor view, and no Motion trace control).
+            set(_pulp_standalone_control_capabilities
+                dev.pulp.instance/read@1
+                dev.pulp.session/control@1
+                dev.pulp.state/read@1
+                dev.pulp.diagnostics/read@1
+                dev.pulp.trace/session-control@1
+                dev.pulp.state/parameter-gesture@1
+                dev.pulp.test/input@1
+                dev.pulp.authoring/tweaks@1
+                dev.pulp.telemetry/subscribe@1
                 dev.pulp.sequencer/transport.loop.read@1
                 dev.pulp.sequencer/transport.loop.write@1
                 dev.pulp.vendor/read@1
@@ -823,8 +910,6 @@ endfunction()
 #   )
 function(pulp_add_plugin_bundle target)
     _pulp_resolve_consumer_targets()
-    # A bundle's plug-ins share Pulp's view editor host.
-    _pulp_refuse_view_editor_from_vellum("pulp_add_plugin_bundle(${target})")
     cmake_parse_arguments(BUNDLE
         ""
         "BUNDLE_NAME;BUNDLE_ID;VERSION;MANUFACTURER"
@@ -869,11 +954,41 @@ function(pulp_add_plugin_bundle target)
     # reach the binary through the link (target_link_libraries(<fmt> PRIVATE
     # ${target}_Core) in the format functions), so CORE_OBJECTS stays empty —
     # mirroring pulp_add_plugin.
+    #
+    # A bundle's plug-ins share Pulp's view editor host. An SDK that serves its
+    # UI from Vellum has none, so there the bundle builds view-free, as a
+    # pulp_add_plugin() with no editor keyword does: its modules link the
+    # UI-free format core, and each bundled processor opens the generated
+    # parameter editor on Vellum (or its own Processor::editor_factory()).
+    _pulp_ui_provider(_pulp_bundle_ui_provider)
+    set(_pulp_bundle_format_target "${_PULP_FORMAT_TARGET}")
+    set(PULP_${target}_UI_PACKAGE "" CACHE INTERNAL "")
+    set(PULP_${target}_NO_EDITOR FALSE CACHE INTERNAL "")
+    set(PULP_${target}_EDITOR_FROM_FACTORY FALSE CACHE INTERNAL "")
+    if(_pulp_bundle_ui_provider STREQUAL "vellum")
+        if(NOT _PULP_FORMAT_CORE_TARGET OR
+           ("CLAP" IN_LIST BUNDLE_FORMATS AND PULP_HAS_CLAP AND NOT _PULP_FORMAT_CLAP_CORE_TARGET))
+            message(FATAL_ERROR
+                "pulp_add_plugin_bundle(${target}): this Pulp SDK serves Pulp::view from "
+                "Vellum but does not export Pulp::format-core and Pulp::format-clap-core")
+        endif()
+        if(NOT COMMAND _pulp_vellum_auto_ui_package)
+            include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
+        endif()
+        set(_pulp_bundle_ui "")
+        if(COMMAND _pulp_vellum_auto_ui_package)
+            _pulp_vellum_auto_ui_package("pulp_add_plugin_bundle(${target})" _pulp_bundle_ui)
+        endif()
+        set(PULP_${target}_UI_PACKAGE "${_pulp_bundle_ui}" CACHE INTERNAL "")
+        set(PULP_${target}_NO_EDITOR TRUE CACHE INTERNAL "")
+        set(PULP_${target}_EDITOR_FROM_FACTORY TRUE CACHE INTERNAL "")
+        set(_pulp_bundle_format_target "${_PULP_FORMAT_CORE_TARGET}")
+    endif()
     if(BUNDLE_SOURCES)
         add_library(${target}_Core OBJECT ${BUNDLE_SOURCES})
         # Linked into shared modules; see pulp_add_plugin's Core library.
         set_target_properties(${target}_Core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-        target_link_libraries(${target}_Core PUBLIC ${_PULP_FORMAT_TARGET})
+        target_link_libraries(${target}_Core PUBLIC ${_pulp_bundle_format_target})
         target_include_directories(${target}_Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${target}_Core PRIVATE
             PULP_PLUGIN_NAME="${BUNDLE_BUNDLE_NAME}"
@@ -881,7 +996,7 @@ function(pulp_add_plugin_bundle target)
             PULP_PLUGIN_VERSION="${BUNDLE_VERSION}")
     else()
         add_library(${target}_Core INTERFACE)
-        target_link_libraries(${target}_Core INTERFACE ${_PULP_FORMAT_TARGET})
+        target_link_libraries(${target}_Core INTERFACE ${_pulp_bundle_format_target})
         target_include_directories(${target}_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
     set(PULP_${target}_CORE_OBJECTS "" CACHE INTERNAL "")
@@ -902,6 +1017,7 @@ function(pulp_add_plugin_bundle target)
         _pulp_add_clap(${target} "${BUNDLE_BUNDLE_NAME}" "${BUNDLE_BUNDLE_ID}"
                         "${BUNDLE_VERSION}" "${BUNDLE_MANUFACTURER}" "Effect")
     endif()
+    _pulp_attach_ui_package(${target} "${PULP_${target}_UI_PACKAGE}")
 
     set(_built_formats)
     foreach(_fmt VST3 CLAP)

@@ -91,7 +91,7 @@
         },
         {
           "kind": "executor_binding",
-          "path": "inspect/src/control_standalone_host.cpp",
+          "path": "inspect/src/control_standalone_host_core.hpp",
           "needles": [
             "dev.pulp.graph/file.reload@1"
           ]

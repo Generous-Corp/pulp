@@ -1,0 +1,16 @@
+{
+ "name": "daw-smoke-reaper-perf-capture-selftest",
+ "record": {
+  "entry": "tools/testing/daw-smoke/test_reaper_perf_capture.py",
+  "inputs": [
+   "tools/scripts/script_argv.py",
+   "tools/scripts/trace_frame_cost.py",
+   "tools/testing/daw-smoke/perf_metrics.py",
+   "tools/testing/daw-smoke/reaper_host_guard.py",
+   "tools/testing/daw-smoke/reaper_perf_capture.py",
+   "tools/testing/daw-smoke/reaper_smoke.py",
+   "tools/testing/daw-smoke/test_reaper_perf_capture.py"
+  ],
+  "kind": "python"
+ }
+}

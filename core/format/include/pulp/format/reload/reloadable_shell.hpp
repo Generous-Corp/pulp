@@ -9,9 +9,15 @@
 ///
 /// A plug-in whose editor comes from a UI package (for example the Vellum
 /// scripted editor) uses `ReloadableShellCore` directly and needs no Pulp view.
+/// In an SDK built with `PULP_FORMAT_LEGACY_VIEW=0` there is no Pulp view to
+/// forward, so `ReloadableShell` is the core alone there: its editor comes from
+/// `Processor::editor_factory()` and reloads on `editor_reload_generation()`.
 
+#include <pulp/format/legacy_view.hpp>
 #include <pulp/format/reload/reloadable_shell_core.hpp>
+#if PULP_FORMAT_LEGACY_VIEW
 #include <pulp/view/view.hpp> // complete View for create_view() forwarding
+#endif
 
 #include <memory>
 #include <string>
@@ -26,6 +32,7 @@ class ReloadableShell : public ReloadableShellCore {
     explicit ReloadableShell(std::string logic_path = {})
         : ReloadableShellCore(std::move(logic_path)) {}
 
+#if PULP_FORMAT_LEGACY_VIEW
     // Forward the editor to the ACTIVE logic, so a hot reload swaps the UI as
     // well as the DSP. A host that keeps the editor across reloads rebuilds it
     // when editor_reload_generation() changes (or from set_on_reloaded), or the
@@ -34,6 +41,7 @@ class ReloadableShell : public ReloadableShellCore {
     std::unique_ptr<view::View> create_view() override {
         return with_active_logic([](Processor& p) { return p.create_view(); });
     }
+#endif
 };
 
 } // namespace pulp::format::reload

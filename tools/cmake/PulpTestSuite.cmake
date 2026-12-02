@@ -774,6 +774,19 @@ function(pulp_add_test_suite NAME)
     if(PULP_UI_FROM_VELLUM_IN_TREE)
         pulp_vellum_in_tree_test_retired(${NAME} _pulp_suite_retired)
         if(_pulp_suite_retired)
+            # The Vellum suite lane rebuilds some retired suites against the
+            # installed SDK, from exactly this registration (with the default
+            # source below when SOURCES is not given).
+            set(_pulp_recorded_sources ${P_SOURCES})
+            if(NOT _pulp_recorded_sources)
+                string(REGEX REPLACE "^pulp-test-" "" _stem "${NAME}")
+                string(REPLACE "-" "_" _stem "${_stem}")
+                set(_pulp_recorded_sources "test_${_stem}.cpp")
+            endif()
+            pulp_vellum_in_tree_record_suite(${NAME}
+                SOURCES ${_pulp_recorded_sources} LIBRARIES ${P_LIBRARIES}
+                INCLUDE_DIRS ${P_INCLUDE_DIRS} COMPILE_DEFINITIONS ${P_COMPILE_DEFINITIONS}
+                TEST_SPEC "${P_TEST_SPEC}")
             return()
         endif()
     endif()

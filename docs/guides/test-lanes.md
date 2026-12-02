@@ -278,7 +278,13 @@ stopped compiling and no Pulp check noticed.
   ports or adds one must be judged by it before it lands. So do pull requests
   that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
   probe, because with a Vellum SDK `cmake-create-templates-default` opens the
-  `--ui vellum` effect and instrument editors and joins this lane. A nightly run stops after the
+  `--ui vellum` effect and instrument editors and joins this lane. Pull
+  requests that touch the standalone contract window
+  (`core/format/src/standalone_contract_editor*` and its detail header) or its
+  test (`test/test_standalone_contract_editor.mm` and the recording editor it
+  uses) trigger it too: `pulp-test-standalone-vellum-editor` builds that test
+  with a Vellum editor and checks which keys its main and settings windows
+  receive. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
@@ -346,8 +352,11 @@ stopped compiling and no Pulp check noticed.
 - **Every labelled test is built.** The bridge configure does not list targets
   by hand. `tools/ci/vellum_sdk_consumer.py labelled-targets` reads the CMake
   file API (requested with `--prepare` before the configure) and names every
-  executable defined under `integrations/pulp-vellum*/` plus every program a
-  `pulp-vellum*` ctest entry runs; the lane builds exactly that set. A Catch2
+  executable defined under `integrations/pulp-vellum*/`, every program a
+  `pulp-vellum*` ctest entry runs, and every executable such an entry names in
+  its arguments (a `cmake -P` scenario that is handed
+  `-DPULP_CONTROL_DAEMON_TEST=$<TARGET_FILE:...>`, for example); the lane
+  builds exactly that set. A Catch2
   executable that is never built registers no ctest entry at all, so the target
   graph, not `ctest -N`, is the source of truth. After the build, `--verify`
   fails when a selected target or a labelled test's program is absent, and the
@@ -424,6 +433,18 @@ stopped compiling and no Pulp check noticed.
   from `resolve_advisory_macos_runner.py`, so it never claims a runner the
   required `macos` gate needs, and the acceptance runner builds through
   `tools/ci/governed-build.sh`.
+
+### The Vellum suite lane
+
+When `PULP_UI_FROM_VELLUM_IN_TREE` is on, Pulp's own suites for its view, canvas and 2D-renderer code are retired. The code they tested ships from the Vellum the SDK bundles. The Vellum suite lane (`.github/workflows/vellum-suite-lane.yml`) runs those suites against what ships. It installs a mode SDK at `pulp.lock`'s pinned Vellum, then rebuilds the suites that `test/vellum-suite-lane/manifest.json` marks `lane` against that SDK, respelt to Vellum's names.
+
+- **Generated, not checked in.** In the mode, `pulp_add_test_suite()` records each retired suite's registration: sources, libraries, include directories, compile definitions and test spec. It writes them to `pulp-vellum-in-tree-retired-suites.json` in the build directory. `tools/scripts/vellum_suite_lane.py generate` builds the lane project from that file.
+  - Sources, and the test-local headers they include, are copied with `pulp/{view,canvas,render,state,design}` respelt to `vellum/...`.
+  - Each original's directory stays on the include path, so quoted relative includes still resolve.
+- **Not every suite can go in the lane.** The generator refuses a lane suite that includes the render unit's surfaces, which the installed mirror refuses outside a Vellum build. It also refuses one that calls Skia directly, since the SDK keeps Skia inside Vellum's provider. Those suites are `vellum-side-render` or `vellum-side-skia` and are tracked in Vellum.
+- **Accounting.** `vellum_suite_lane.py account` (ctest `vellum-suite-lane-selftest`) checks that every suite the mode retires as Pulp-UI code has exactly one disposition. The dispositions are `lane`, `lane-queued`, `vellum-side-*`, `split-pending`, `covered-elsewhere`, `not-shipping`, `mis-retired` and `triage-pending`. `--gate` also fails while any suite is still waiting, which makes the flip gate mechanical.
+- **Adding suites.** Move a `lane-queued` suite to `lane` once it builds and passes. To try every queued suite at once, run `generate` with a manifest that marks them `lane`, and configure with `-DVELLUM_SUITE_LANE_TRIAL=ON`, which skips a suite whose libraries the SDK does not export instead of failing.
+- **Runner.** Advisory, on the same isolated advisory macOS runner as the consumer lane.
 
 ### Affected slow proofs
 
