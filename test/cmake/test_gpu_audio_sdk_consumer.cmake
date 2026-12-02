@@ -172,22 +172,51 @@ int main() {
 ]=])
 
 # Names both halves of the device layer, a gpu_runtime:: entry point and the
-# wgpu C API, and creates a GpuCompute, which loads the library that owns them.
+# wgpu C API, and reports which image the wgpu entry point resolved to: a second
+# Dawn linked ahead of the provider would win it without defining any
+# gpu_runtime:: symbol. Then creates a GpuCompute and, where the host has a GPU,
+# runs one dispatch on a real device and checks its result.
 file(WRITE "${_root}/src/device_probe.cpp" [=[
+#include <gpu_runtime/dawn_native_bootstrap.hpp>
 #include <gpu_runtime/gpu_compute.hpp>
+#include <dlfcn.h>
+#include <string>
+#include <cmath>
 #include <cstdio>
 #if !defined(PROBE_STATIC_CONTROL)
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #endif
 extern "C" void wgpuAdapterAddRef(void*);
+extern "C" void* wgpuCreateInstance(const void*);
 int main(int argc, char**) {
     if (argc > 99) wgpuAdapterAddRef(nullptr);
 #if !defined(PROBE_STATIC_CONTROL)
     pulp::gpu_audio::GpuAudioTransport transport;
 #endif
+    Dl_info info{};
+    if (!dladdr(reinterpret_cast<const void*>(&wgpuCreateInstance), &info) || !info.dli_fname)
+        return 21;
+    std::printf("wgpuCreateInstance from %s\n", info.dli_fname);
+    // A host registers Dawn's bootstrap before any device exists; a standalone
+    // process does it itself.
+    std::string bootstrap_error;
+    const bool bootstrapped = gpu_runtime::register_native_dawn_bootstrap({}, &bootstrap_error);
+    std::printf("bootstrap=%d %s\n", bootstrapped ? 1 : 0, bootstrap_error.c_str());
     auto compute = gpu_runtime::GpuCompute::create();
     if (!compute) return 20;
     std::puts("gpu-compute created");
+    const bool device = bootstrapped && compute->initialize_standalone();
+    std::printf("standalone device=%d\n", device ? 1 : 0);
+    if (device) {
+        const float pairs[8] = {3, 4, 0, 1, 6, 8, 0, 0};
+        float magnitudes[4] = {};
+        if (!compute->compute_magnitude(pairs, magnitudes, 4)) return 22;
+        std::printf("magnitudes %g %g %g %g\n", magnitudes[0], magnitudes[1],
+                    magnitudes[2], magnitudes[3]);
+        if (std::fabs(magnitudes[0] - 5) > 1e-3f || std::fabs(magnitudes[1] - 1) > 1e-3f ||
+            std::fabs(magnitudes[2] - 10) > 1e-3f || std::fabs(magnitudes[3]) > 1e-3f)
+            return 23;
+    }
     return 0;
 }
 ]=])
@@ -342,8 +371,28 @@ foreach(_binary "${_probe}" "${_clap_binary}")
         message(FATAL_ERROR "${_binary} does not load Vellum's provider library:\n${_libs}")
     endif()
 endforeach()
+# Which image the wgpu entry point resolved to. The control must resolve it in
+# itself (the static device it links), so the probe's answer is a reading,
+# not a default.
+execute_process(COMMAND "${_control}" RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _out MATCHES "wgpuCreateInstance from ([^\n]+)")
+    message(FATAL_ERROR "the static-device control did not report its wgpu entry point (${_rc}):\n${_out}${_err}")
+endif()
+get_filename_component(_control_image "${CMAKE_MATCH_1}" NAME)
+if(NOT _control_image STREQUAL "GpuAudioSdkStaticDeviceControl")
+    message(FATAL_ERROR "the static-device control resolved wgpuCreateInstance from ${CMAKE_MATCH_1}, not itself")
+endif()
 execute_process(COMMAND "${_probe}" RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+message(STATUS "one-device probe:\n${_out}")
 if(NOT _rc EQUAL 0 OR NOT _out MATCHES "gpu-compute created")
-    message(FATAL_ERROR "the probe could not create a GpuCompute through the provider (${_rc}):\n${_out}${_err}")
+    message(FATAL_ERROR "the probe could not create a GpuCompute or run its dispatch through the provider (${_rc}):\n${_out}${_err}")
+endif()
+if(NOT _out MATCHES "wgpuCreateInstance from [^\n]*libvellum-skia-dawn-provider-")
+    message(FATAL_ERROR "the probe's wgpuCreateInstance does not resolve to Vellum's provider library:\n${_out}")
+endif()
+if(_out MATCHES "standalone device=1")
+    message(STATUS "one-device: a dispatch ran on a real device through the provider")
+else()
+    message(STATUS "one-device: no GPU device on this host; the dispatch was not run")
 endif()
 message(STATUS "one-device: the Vellum UI and GPU audio share the provider's device layer")
