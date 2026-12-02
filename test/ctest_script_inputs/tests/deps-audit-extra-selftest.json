@@ -15,7 +15,9 @@
    "tools/deps/pin_transition.json",
    "tools/deps/pulp_lock.py",
    "tools/deps/test_audit_extra.py",
-   "tools/packages/test-stubs"
+   "tools/deps/vellum_release.py",
+   "tools/packages/test-stubs",
+   "tools/scripts/bundle_vellum_sdk.py"
   ],
   "kind": "python"
  }

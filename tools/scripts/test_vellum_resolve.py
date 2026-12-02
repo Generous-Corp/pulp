@@ -319,8 +319,10 @@ class VellumResolveTests(ResolveCase):
         lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
         index = next(i for i, line in enumerate(lines) if line.startswith("file\t"))
         relative = lines[index].rstrip("\n").split("\t")[2]
-        (staged / relative).write_bytes(b"forged\n")
-        lines[index] = f"file\t{hashlib.sha256(b'forged\n').hexdigest()}\t{relative}\n"
+        forged = b"forged\n"
+        (staged / relative).write_bytes(forged)
+        forged_digest = hashlib.sha256(forged).hexdigest()
+        lines[index] = f"file\t{forged_digest}\t{relative}\n"
         manifest.write_text("".join(lines), encoding="utf-8")
         result = self.configure("-DPULP_UI=vellum")
         self.assertNotEqual(result.code, 0, result.output)
