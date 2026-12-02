@@ -538,6 +538,10 @@ runner, and is not a required check.
   retired Pulp-UI suite in `PulpVellumUiInTreeTests.cmake` needs exactly one
   disposition in `test/vellum-suite-lane/manifest.json`. A newly retired or
   un-retired suite changes that set, so update the manifest in the same PR.
+  The step fails its job (no `continue-on-error`), and the
+  `vellum-suite-lane-selftest` ctest runs the same check on the repository
+  manifest. So a PR that makes a suite run in the mode must also delete its
+  row, or the check reports it as a stale entry.
 - **Retired entries come in three spellings:** `name|reason`,
   `name|reason:detail` and `name|reason|OPTION`, the last in force only when
   that option is on. A parser that misses one form reports the suites as stale.
