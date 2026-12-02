@@ -261,6 +261,57 @@ class SafeExtractTests(unittest.TestCase):
         self.assertFalse((d / "escape.txt").exists())
 
 
+    def _archive(self, d: Path, members) -> Path:
+        archive = d / "crafted.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for info, data in members:
+                tar.addfile(info, io.BytesIO(data) if data is not None else None)
+        return archive
+
+    @staticmethod
+    def _file(name: str, data: bytes):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        return info, data
+
+    @staticmethod
+    def _link(name: str, kind: bytes, linkname: str):
+        info = tarfile.TarInfo(name)
+        info.type = kind
+        info.linkname = linkname
+        return info, None
+
+    def test_a_hard_link_is_checked_against_the_archive_root(self):
+        # A hard link's name is root-relative: "../outside.txt" from "a/b/h"
+        # leaves the destination, although "a/b/../outside.txt" would not.
+        d = Path(tempfile.mkdtemp())
+        (d / "outside.txt").write_text("outside\n", encoding="utf-8")
+        archive = self._archive(d, [self._file("a/b/keep.txt", b"k"),
+                                    self._link("a/b/h", tarfile.LNKTYPE, "../outside.txt")])
+        (d / "out").mkdir()
+        with self.assertRaisesRegex(vsc.ResolveError, "link escapes"):
+            vsc._safe_extract(archive, d / "out")
+        self.assertFalse((d / "out" / "a" / "b" / "h").exists())
+
+    def test_a_symlink_out_of_the_destination_refuses(self):
+        d = Path(tempfile.mkdtemp())
+        archive = self._archive(d, [self._link("a/escape", tarfile.SYMTYPE, "../../outside.txt")])
+        (d / "out").mkdir()
+        with self.assertRaisesRegex(vsc.ResolveError, "link escapes"):
+            vsc._safe_extract(archive, d / "out")
+
+    def test_links_inside_the_destination_still_extract(self):
+        # Control: an SDK's own dylib symlink and a root-relative hard link stay.
+        d = Path(tempfile.mkdtemp())
+        archive = self._archive(d, [self._file("sdk/lib/libv.1.dylib", b"lib"),
+                                    self._link("sdk/lib/libv.dylib", tarfile.SYMTYPE, "libv.1.dylib"),
+                                    self._link("sdk/lib/copy.dylib", tarfile.LNKTYPE, "sdk/lib/libv.1.dylib")])
+        (d / "out").mkdir()
+        vsc._safe_extract(archive, d / "out")
+        self.assertTrue((d / "out" / "sdk" / "lib" / "libv.dylib").is_symlink())
+        self.assertEqual((d / "out" / "sdk" / "lib" / "copy.dylib").read_bytes(), b"lib")
+
+
 def _zip(files: dict) -> bytes:
     import zipfile
     buffer = io.BytesIO()

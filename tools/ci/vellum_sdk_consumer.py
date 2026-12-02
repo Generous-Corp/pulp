@@ -268,17 +268,36 @@ def verify_archive(directory: Path) -> tuple[Path, str]:
 
 
 def _safe_extract(archive: Path, destination: Path) -> None:
+    """Extract <archive> into <destination>, refusing any member or link that leaves it.
+
+    A symlink's target is relative to the directory holding it; a hard link's
+    name is relative to the archive root, so each is checked against its own
+    base. Extraction then uses tarfile's "data" filter where the interpreter
+    has it (3.11.4 and later), which repeats those checks at extraction time
+    and drops special mode bits.
+    """
     root = destination.resolve()
+
+    def inside(path: Path) -> bool:
+        return path == root or root in path.parents
+
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
             target = (destination / member.name).resolve()
-            if root != target and root not in target.parents:
+            if not inside(target):
                 raise ResolveError(f"archive member escapes the destination: {member.name}")
-            if member.issym() or member.islnk():
+            if member.issym():
                 link = (target.parent / member.linkname).resolve()
-                if root != link and root not in link.parents:
-                    raise ResolveError(f"archive link escapes the destination: {member.name}")
-        tar.extractall(destination)
+            elif member.islnk():
+                link = (destination / member.linkname).resolve()
+            else:
+                continue
+            if not inside(link):
+                raise ResolveError(f"archive link escapes the destination: {member.name}")
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(destination, filter="data")
+        else:
+            tar.extractall(destination)
 
 
 def previous_head(repository: str, workflow: str, token: str) -> str | None:

@@ -293,6 +293,9 @@ stopped compiling and no Pulp check noticed.
   the artifact's `SHA256SUMS`, and records the run id, head sha, artifact id and
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
   artifact. Any lookup or digest failure fails the step; nothing falls back.
+  Extraction refuses a member or link that leaves the destination: a symlink
+  is resolved from its own directory, a hard link from the archive root, and
+  tarfile's `data` filter repeats the checks where the interpreter has it.
 - **Runs without an SDK are passed over.** A green push run whose change the
   classifier skipped (an observatory-only commit, for example) builds and
   uploads nothing. A reused proof names its source run in a "Tree <sha> was
