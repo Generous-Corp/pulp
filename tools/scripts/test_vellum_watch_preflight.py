@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -815,11 +816,16 @@ class UnitHeaderListTests(unittest.TestCase):
             self.assertGreater(len(listed), 0, msg=directory)
 
 
+NEEDS_REASON = "Fixture edit with no counterpart in Vellum's framework copy."
+
+
 class ExportEventTests(unittest.TestCase):
     """The receipt-mode verdict becomes an event skeleton, and `--fix` writes it."""
 
     REPORT = {
         "status": "fail", "export_id": "20261102-0f616a440cec",
+        # The framework transfer is in effect, so a false decision needs a claim.
+        "transfer": "20261102-0f616a440cec",
         "missing": ["core/platform/src/b.cpp", "core/platform/src/a.cpp"],
         "owed": {"core/platform/src/a.cpp": "exported",
                  "core/platform/src/b.cpp": "added in an exported source directory"},
@@ -865,7 +871,7 @@ class ExportEventTests(unittest.TestCase):
         import json
         now = dt.datetime(2026, 11, 6, 12, 0, tzinfo=dt.timezone.utc)
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261106-example-change", now=now,
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261106-example-change", now=now,
             rationale="Adds a platform helper Vellum's host does not call yet.")
         self.assertEqual(code, 0, msg=output)
         event = json.loads(
@@ -874,9 +880,64 @@ class ExportEventTests(unittest.TestCase):
         self.assertIs(event["vellum_inherits"], False)
         self.assertEqual(event["kind"], "exported-path-change")
         self.assertEqual(event["created_at"], "2026-11-06T12:00:00Z")
-        code, _ = self._run(fix=True, inherits="false", event_id="20261106-example-change",
+        code, _ = self._run(fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261106-example-change",
                             rationale="Adds a platform helper Vellum's host does not call yet.")
         self.assertEqual(code, self.pf.WRITE_REFUSED)
+
+    def test_a_pulp_only_decision_must_say_where_vellum_stands(self) -> None:
+        rationale = "Adds a platform helper Vellum's host does not call yet."
+        for claim in ({}, {"vellum_ref": "Generous-Corp/vellum#905", "needs_reason": NEEDS_REASON},
+                      {"vellum_ref": "vellum#905"}, {"vellum_ref": "Generous-Corp/vellum@abc"},
+                      {"needs_reason": "short"}, {"needs_reason": "<why Vellum needs nothing at all>"}):
+            with self.subTest(claim=claim):
+                code, output = self._run(fix=True, inherits="false", rationale=rationale,
+                                         event_id="20261106-example-change", **claim)
+                self.assertEqual(code, self.pf.WRITE_REFUSED, msg=output)
+        self.assertFalse((self.root / ".github").exists())
+
+    def test_before_the_transfer_a_false_decision_is_written_without_a_claim(self) -> None:
+        import json
+        before = {key: value for key, value in self.REPORT.items() if key != "transfer"}
+        before["transfer"] = None
+        self.pf.export_verdict = lambda *a, **k: (
+            subprocess.CompletedProcess([], 1, "", "owed"), dict(before))
+        code, output = self._run(fix=True, inherits="false", event_id="20261106-example-change",
+                                 rationale="Adds a platform helper Vellum's host does not call yet.")
+        self.assertEqual(code, 0, msg=output)
+        value = json.loads((self.root / ".github/vellum-export-events/20261106-example-change.json")
+                           .read_text(encoding="utf-8"))
+        self.assertFalse(set(value) & {"vellum_needs_basis", "vellum_ref", "vellum_needs_reason"})
+        # Control: the same write after the transfer is refused.
+        self.pf.export_verdict = lambda *a, **k: (
+            subprocess.CompletedProcess([], 1, "", "owed"), dict(self.REPORT))
+        code, _ = self._run(fix=True, inherits="false", event_id="20261106-other-change",
+                            rationale="Adds a platform helper Vellum's host does not call yet.")
+        self.assertEqual(code, self.pf.WRITE_REFUSED)
+
+    def test_a_ref_is_written_into_the_event(self) -> None:
+        import json
+        code, output = self._run(fix=True, inherits="false", event_id="20261106-example-change",
+                                 rationale="Adds a platform helper Vellum's host does not call yet.",
+                                 vellum_ref="Generous-Corp/vellum#905")
+        self.assertEqual(code, 0, msg=output)
+        event = json.loads((self.root / ".github/vellum-export-events/20261106-example-change.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(event["vellum_ref"], "Generous-Corp/vellum#905")
+        self.assertNotIn("vellum_needs", event)
+
+    def test_the_ref_pattern_matches_receipt_mode(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "vellum_receipt_drift_for_pattern", ROOT / "tools/scripts/vellum_receipt_drift.py")
+        drift = importlib.util.module_from_spec(spec)
+        # A dataclass resolves its module through sys.modules while the class
+        # is built, so the module must be registered before it executes.
+        sys.modules[spec.name] = drift
+        try:
+            spec.loader.exec_module(drift)
+        finally:
+            sys.modules.pop(spec.name, None)
+        self.assertEqual(self.pf.VELLUM_REF_PATTERN, drift.VELLUM_REF_RE.pattern)
 
     def test_a_new_event_names_the_receipt_pinned_on_the_base_branch_tip(self) -> None:
         # main re-pinned after this branch forked: the report (read at the fork
@@ -897,7 +958,7 @@ class ExportEventTests(unittest.TestCase):
         self.assertIn(f'"receipt_export_id": "{repinned}"', output)
         self.assertNotIn(self.REPORT["export_id"], output)
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261108-after-repin",
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261108-after-repin",
             rationale="Adds a platform helper Vellum's host does not call yet.")
         self.assertEqual(code, 0, msg=output)
         event = json.loads((self.root / ".github/vellum-export-events/20261108-after-repin.json")
@@ -989,15 +1050,72 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         self.assertIn(self.EXPORTED_PATH, output)
 
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261106-preflight-probe",
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261106-preflight-probe",
             rationale="A probe edit to prove the preflight round trip; not carried.")
         self.assertEqual(code, 0, msg=output)
         event = "20261106-preflight-probe"
+        import json
+        written = json.loads((self.clone / ".github/vellum-export-events" / f"{event}.json")
+                             .read_text(encoding="utf-8"))
+        # The new event is the first look at the edit already on the branch.
+        self.assertEqual(written["covers_commits"], [_git(self.clone, "rev-parse", "HEAD")])
         self._commit({f".github/vellum-export-events/{event}.json":
                       (self.clone / ".github/vellum-export-events" / f"{event}.json")
                       .read_text(encoding="utf-8")}, "add the export event")
         code, output = self._run()
         self.assertEqual(code, 0, msg=output)
+
+    def _write(self, *claim: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["python3", str(PREFLIGHT), "--repo", str(self.clone), "--base", self.base,
+             "--head", "HEAD", "--fix-export-event", "--inherits", "false",
+             "--rationale", "A probe edit to prove the preflight round trip; not carried.",
+             *claim, "--event-id", "20261106-claim-probe"],
+            cwd=self.clone, check=False, capture_output=True, text=True, encoding="utf-8")
+
+    def test_the_cli_writes_the_claim_as_a_basis_and_refuses_none_after_the_transfer(self) -> None:
+        import json
+        original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
+        self._commit({self.EXPORTED_PATH: original + "// claim probe\n"}, "edit an exported path")
+        code, output = self._run()
+        if code == 0:
+            self.skipTest("the pinned receipt no longer exports " + self.EXPORTED_PATH)
+        event = self.clone / ".github/vellum-export-events/20261106-claim-probe.json"
+        for refused_claim in ((), ("--vellum-needs-none", "<why Vellum needs nothing at all here>")):
+            with self.subTest(claim=refused_claim):
+                refused = self._write(*refused_claim)
+                self.assertEqual(refused.returncode, self.pf.WRITE_REFUSED,
+                                 msg=refused.stdout + refused.stderr)
+                self.assertFalse(event.exists())
+        # Control: a reason is written as the not_applicable basis, unparsed.
+        written = self._write("--vellum-needs-none",
+                              "Pulp-only fixture edit. Vellum is unaffected by this change.")
+        self.assertEqual(written.returncode, 0, msg=written.stdout + written.stderr)
+        value = json.loads(event.read_text(encoding="utf-8"))
+        self.assertEqual(value["vellum_needs_basis"], "not_applicable")
+        self.assertNotIn("vellum_ref", value)
+
+    def test_enforce_reports_a_committed_malformed_claim(self) -> None:
+        import json
+        original = (self.clone / self.EXPORTED_PATH).read_text(encoding="utf-8")
+        self._commit({self.EXPORTED_PATH: original + "// malformed claim probe\n"},
+                     "edit an exported path")
+        code, output = self._run()
+        if code == 0:
+            self.skipTest("the pinned receipt no longer exports " + self.EXPORTED_PATH)
+        self.assertEqual(self._write("--vellum-needs-none", NEEDS_REASON).returncode, 0)
+        path = ".github/vellum-export-events/20261106-claim-probe.json"
+        value = json.loads((self.clone / path).read_text(encoding="utf-8"))
+        value["vellum_needs_reason"] = "too short"
+        self._commit({path: json.dumps(value, indent=2) + "\n"}, "a malformed claim")
+        enforced = subprocess.run(
+            ["python3", str(PREFLIGHT), "--repo", str(self.clone), "--base", self.base,
+             "--head", "HEAD", "--enforce"],
+            cwd=self.clone, check=False, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(enforced.returncode, self.pf.EXPORT_OWED,
+                         msg=enforced.stdout + enforced.stderr)
+        self.assertIn("rejected input", enforced.stdout + enforced.stderr)
+        self.assertIn("vellum_needs_reason", enforced.stdout + enforced.stderr)
 
     def test_inheritance_after_transfer_is_refused_and_pulp_only_restores_success(self) -> None:
         import json
@@ -1006,7 +1124,7 @@ class ExportEventRealCheckerTests(unittest.TestCase):
         self._commit({self.EXPORTED_PATH: original + "// receipt preflight probe\n"},
                      "edit an exported path after transfer")
         code, output = self._run(
-            fix=True, inherits="false", event_id="20261110-preflight-transfer-probe",
+            fix=True, inherits="false", needs_reason=NEEDS_REASON, event_id="20261110-preflight-transfer-probe",
             rationale="Pulp-only probe of local receipt failure propagation after transfer.")
         self.assertEqual(code, 0, msg=output)
         event_path = ".github/vellum-export-events/20261110-preflight-transfer-probe.json"

@@ -40,6 +40,8 @@ struct ContractEditorLog {
     /// `editor_offscreen_extension_id`, and editors built with one that did not.
     int offscreen_editors = 0;
     int presentable_editors = 0;
+    /// The host kind each editor's context reported when it was built.
+    std::vector<format::EditorHostKind> host_kinds;
     int idles = 0;
     int editor_idles = 0;
     int settings_idles = 0;
@@ -188,6 +190,7 @@ class RecordingContractEditor final : public format::Editor {
         : role_(role), context_(context) {
         contract_log().context = &context;
         ++contract_log().live;
+        contract_log().host_kinds.push_back(context.host_kind());
         if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
             ++contract_log().offscreen_editors;
         else

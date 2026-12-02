@@ -119,8 +119,10 @@ endwhile()
 # The control for the view-free frameworks above: in the default build an AUv3
 # whose editor is Pulp's own (here a Pulp UI_SCRIPT editor) still links Pulp's
 # view stack, ViewBridge and the scripted editor builder into its framework.
-# The mode has no Pulp editor, so it builds none.
-if(NOT PULP_UI_FROM_VELLUM_IN_TREE AND CMAKE_NM)
+# The in-tree Vellum UI mode refuses Pulp's own editor, so it retires this
+# control by name (PulpVellumUiInTreeTests.cmake).
+pulp_test_retired_in_vellum_mode(vellum-auv3-legacy-editor-route _pulp_auv3_legacy_retired)
+if(NOT _pulp_auv3_legacy_retired AND CMAKE_NM)
     set(PULP_AUV3_ENTRY_SOURCE ${PULP_ROOT_DIR}/examples/pulp-gain/au_v3_entry.cpp)
     pulp_add_plugin(PulpAuv3LegacyEditor
         UI_SCRIPT         ui/main.js
