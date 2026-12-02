@@ -2588,8 +2588,8 @@ Guard each entry with `if(TARGET …)` (the importer target exists only with
 ## `pulp content` copies no links
 
 `copy_declared_content` checks every file it takes with `symlink_status` and
-`hard_link_count` and refuses a symlink or a hard-linked file before writing
-(the vellum#940 ruling); see the `content` skill.
+`hard_link_count` and refuses a symlink or a hard-linked file before writing,
+because a hard link can name bytes outside the pack; see the `content` skill.
 
 ## `$PULP_HOME/cache` holds directories, not only files
 

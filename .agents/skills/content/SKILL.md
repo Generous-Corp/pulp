@@ -112,8 +112,8 @@ separators or colons in file names therefore fails validation everywhere.
 `copy_declared_content` (`pulp content install` / `update` from a directory)
 refuses a symlink and a regular file with more than one hard link, the
 manifest included, before it writes anything. A hard link inside the pack can
-name a file outside it, and no path check can tell the two apart (the vellum#940
-ruling). `.pulpcontent` archives are unpacked by miniz, which writes no links.
+name a file outside it, and no path check can tell the two apart.
+`.pulpcontent` archives are unpacked by miniz, which writes no links.
 
 ## Archives are size-budgeted from the central directory
 
