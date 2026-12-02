@@ -135,7 +135,7 @@ set(PULP_LINK_FLOOR_TIER_sequencer-plugin-editor
 # presents, written down so the gate polices the artifact that exists instead
 # of passing green on a bound the binary never honoured.
 set(PULP_LINK_FLOOR_DEBT_StepSequencer_CLAP
-    canvas editor_bridge events graph native-components sample_bank_manifest signal state view)
+    events graph native-components sample_bank_manifest signal state)
 
 # The loadable editor proof plugin requires its document, editor, and piano-roll
 # modules as direct lower bounds. The tier includes the view and canvas rungs
@@ -170,8 +170,20 @@ set(PULP_LINK_FLOOR_DEBT_TimelinePluginProof_CLAP
 #     (tools/cmake/PulpUtils.cmake), which is the edge the closure report names,
 #     and core/view's `if(TARGET pulp-render)` block. Guarding on either edge
 #     would make the entry unfalsifiable from one side.
-if(PULP_ENABLE_GPU)
+#
+#   canvas, view, editor_bridge: the view stack the format packaging links for
+#     a plug-in with Pulp's default editor (above). A tree with the UI from
+#     Vellum in tree (PULP_UI_FROM_VELLUM_IN_TREE) builds no Pulp view stack
+#     and gives that plug-in the generated Vellum editor, which reaches none of
+#     them, so the entries are charged only where Pulp's view is the editor.
+#     The same holds for render's 2D renderer there.
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+    list(APPEND PULP_LINK_FLOOR_DEBT_StepSequencer_CLAP canvas editor_bridge view)
+endif()
+if(PULP_ENABLE_GPU AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     list(APPEND PULP_LINK_FLOOR_DEBT_StepSequencer_CLAP render)
+endif()
+if(PULP_ENABLE_GPU)
     list(APPEND PULP_LINK_FLOOR_DEBT_TimelinePluginProof_CLAP render)
 endif()
 

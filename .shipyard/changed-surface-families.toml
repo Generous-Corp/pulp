@@ -4482,6 +4482,46 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-ebda63853ca6"
+paths = ["tools/scripts/test_format_header_view_boundary.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "format-header-view-boundary-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-7e0164c1cbf9"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
@@ -10497,6 +10537,7 @@ paths = [
   "tools/scripts/test_fork_pr_runner_routing.py",
   "tools/scripts/test_fork_runner_guard_check.py",
   "tools/scripts/test_format_baseline_diff.py",
+  "tools/scripts/test_format_header_view_boundary.py",
   "tools/scripts/test_foundation_include_lint.py",
   "tools/scripts/test_frontend_ir_codegen_artifact_gate.py",
   "tools/scripts/test_frontend_ir_codegen_artifacts.py",
@@ -11150,6 +11191,7 @@ paths = [
   "tools/scripts/test_fork_pr_runner_routing.py",
   "tools/scripts/test_fork_runner_guard_check.py",
   "tools/scripts/test_format_baseline_diff.py",
+  "tools/scripts/test_format_header_view_boundary.py",
   "tools/scripts/test_foundation_include_lint.py",
   "tools/scripts/test_frontend_ir_codegen_artifact_gate.py",
   "tools/scripts/test_frontend_ir_codegen_artifacts.py",

@@ -515,7 +515,19 @@ bool ViewBridge::notify_owner_released() noexcept {
 }
 
 void ViewBridge::close() {
-    if (!view_raw_) return;
+    close_impl(false);
+}
+
+void ViewBridge::close_before_owner_destroyed() {
+    close_impl(true);
+}
+
+void ViewBridge::close_impl(bool retire_owner) {
+    if (!view_raw_) {
+        if (retire_owner && owner_alive_)
+            owner_alive_->store(false, std::memory_order_release);
+        return;
+    }
     // A tree that outlived its owner hears so before it is torn down.
     notify_owner_released();
     if (attached_) {
@@ -543,6 +555,13 @@ void ViewBridge::close() {
         if (view::ScriptedEditorSession* session = safe_active_scripted_ui(processor_);
             session && session->borrows_root(*view_raw_))
             session->release_root();
+    }
+    // The owner is about to go and a released tree may outlive it: retire the
+    // token, then tell the tree while view_raw_ still reaches it.
+    if (retire_owner) {
+        if (owner_alive_)
+            owner_alive_->store(false, std::memory_order_release);
+        notify_owner_released();
     }
     view_.reset();          // no-op if already released
     host_param_surface_.reset();
