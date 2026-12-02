@@ -63,10 +63,10 @@ PULP_FORMAT_IMAGE_LOCAL inline bool register_editor_dawn_bootstrap(std::string_v
     static std::string failure;
     bool log_failure = false;
     std::call_once(once, [&] {
-        const bool registered =
-            bundle_id.empty()
-                ? ::vellum::app_host::register_native_dawn_bootstrap(&failure)
-                : ::vellum::app_host::register_native_dawn_bootstrap_for_bundle(bundle_id, &failure);
+        const bool registered = bundle_id.empty()
+                                    ? ::vellum::app_host::register_native_dawn_bootstrap(&failure)
+                                    : ::vellum::app_host::register_native_dawn_bootstrap_for_bundle(
+                                          bundle_id, &failure);
         if (registered) {
             failure.clear();
         } else {

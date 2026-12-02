@@ -868,9 +868,7 @@ TEST_CASE("A bare scripted drag in a Vellum editor reaches the host as one gestu
         [&](pulp::state::ParamID id) { edges.push_back("E" + std::to_string(id)); });
     ::vellum::view::View root;
     root.set_bounds({0, 0, 200, 200});
-    ::vellum::view::ScriptedUiSession session(
-        root, *fixture.model,
-        {.script_source = R"JS(
+    ::vellum::view::ScriptedUiSession session(root, *fixture.model, {.script_source = R"JS(
             createPanel('pad', '');
             globalThis.moves = 0;
             on('pad', 'pointerdown', function () {});
