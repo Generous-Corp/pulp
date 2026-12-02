@@ -3,6 +3,7 @@
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/runtime/system.hpp>
 #include <pulp/state/content_registry.hpp>
+#include <pulp/state/content_copy.hpp>
 
 #include <pulp/runtime/safe_relative_path.hpp>
 
@@ -492,78 +493,7 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
 
 bool copy_declared_content(const fs::path& source_root, const fs::path& dest_root,
                            const std::vector<std::string>& declared_paths, std::string& error) {
-    std::vector<std::pair<fs::path, fs::path>> files;
-    auto add_file = [&](const fs::path& source, const fs::path& rel) -> bool {
-        if (!safe_rel_path(rel)) {
-            error = "Unsafe source path while installing content";
-            return false;
-        }
-        if (std::find_if(files.begin(), files.end(),
-                         [&](const auto& entry) { return entry.second == rel; }) == files.end()) {
-            files.push_back({source, rel});
-        }
-        return true;
-    };
-
-    if (!add_file(source_root / "pulp.package.json", fs::path("pulp.package.json")))
-        return false;
-
-    std::error_code ec;
-    for (const auto& declared : declared_paths) {
-        const fs::path rel_root(declared);
-        if (!safe_rel_path(rel_root)) {
-            error = "Unsafe export path while installing content";
-            return false;
-        }
-        const auto source = source_root / rel_root;
-        if (fs::is_symlink(fs::symlink_status(source, ec))) {
-            error = "Symlinks are not allowed in content packs";
-            return false;
-        }
-        if (fs::is_regular_file(source, ec)) {
-            if (!add_file(source, rel_root))
-                return false;
-            continue;
-        }
-        if (!fs::is_directory(source, ec))
-            continue;
-        for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
-             it.increment(ec)) {
-            if (fs::is_symlink(it->symlink_status(ec))) {
-                error = "Symlinks are not allowed in content packs";
-                return false;
-            }
-            if (!it->is_regular_file(ec))
-                continue;
-            auto rel = fs::relative(it->path(), source_root, ec);
-            if (ec || !add_file(it->path(), rel))
-                return false;
-        }
-        if (ec) {
-            error = "Failed to scan content pack export: " + ec.message();
-            return false;
-        }
-    }
-
-    fs::create_directories(dest_root, ec);
-    if (ec) {
-        error = "Failed to create install root: " + ec.message();
-        return false;
-    }
-    for (const auto& [source, rel] : files) {
-        auto dest = dest_root / rel;
-        fs::create_directories(dest.parent_path(), ec);
-        if (ec) {
-            error = "Failed to create " + dest.parent_path().string();
-            return false;
-        }
-        fs::copy_file(source, dest, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            error = "Failed to copy `" + rel.generic_string() + "`: " + ec.message();
-            return false;
-        }
-    }
-    return true;
+    return pulp::state::copy_content_pack_files(source_root, dest_root, declared_paths, error);
 }
 
 std::optional<ContentPackInfo> load_pack(const fs::path& root) {

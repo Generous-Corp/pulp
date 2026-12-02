@@ -3,6 +3,7 @@
 #include <choc/text/choc_JSON.h>
 #include "preset_test_sandbox.hpp"
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/state/content_copy.hpp>
 #include <pulp/state/content_registry.hpp>
 #include <pulp/state/preset_manager.hpp>
 #include "../external/miniz/miniz.h"
@@ -10,10 +11,15 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <string_view>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using namespace pulp::state;
 namespace fs = std::filesystem;
@@ -1927,3 +1933,142 @@ TEST_CASE("PresetManager listing parses each unchanged file once", "[state][pres
     REQUIRE(it->tags == std::vector<std::string>{"edited"});
     REQUIRE(it->author == "X");
 }
+
+static std::string read_whole_file(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+TEST_CASE("runtime content installer refuses a hard-linked file in a directory pack",
+          "[state][preset][content][links]") {
+    // install_content_pack copies through the same checked helper as the CLI,
+    // so a second name for a pack file (which can live outside the pack) is
+    // refused here too.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-hardlink");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.linked-expansion", "0.1.0");
+    const auto preset = source / "presets" / "DropInit.json";
+    const auto outside = sandbox.root / "outside" / "DropInit.json";
+    fs::create_directories(outside.parent_path());
+    fs::rename(preset, outside);
+    std::error_code ec;
+    fs::create_hard_link(outside, preset, ec);
+    if (ec == std::errc::operation_not_supported || ec == std::errc::cross_device_link)
+        SKIP("the temp filesystem does not support hard links here: " + ec.message());
+    INFO("create_hard_link: " << ec.message());
+    REQUIRE_FALSE(ec);
+
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+
+    auto refused = install_content_pack(source, manifest, data_root, true);
+    REQUIRE_FALSE(refused.ok);
+    REQUIRE(std::any_of(refused.issues.begin(), refused.issues.end(), [](const std::string& issue) {
+        return issue.find("more than one hard link") != std::string::npos;
+    }));
+    REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
+                             "dev.pulp.test.linked-expansion"));
+
+    // Control: the same pack with its own copy of the file installs.
+    fs::remove(preset);
+    fs::copy_file(outside, preset);
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+}
+
+#ifndef _WIN32
+TEST_CASE("content copy reads each file from the descriptor it checked",
+          "[state][content][links][security]") {
+    // The scan refuses links up front, but a pack can change between that scan
+    // and the copy. Each case swaps a scanned file for something the scan would
+    // have refused and expects the copy to refuse it without admitting its bytes.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-copy-swap");
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.swapped", "0.1.0");
+    const auto preset = source / "presets" / "DropInit.json";
+    const auto secret = sandbox.root / "outside" / "secret.json";
+    fs::create_directories(secret.parent_path());
+    std::ofstream(secret) << "OUTSIDE-SECRET";
+    const auto dest = sandbox.root / "installed";
+    const std::vector<std::string> exports = {"presets", "themes"};
+
+    auto copy_with_swap = [&](const std::function<void()>& swap, std::string& error) {
+        ContentCopyOptions options;
+        options.after_scan = swap;
+        return copy_content_pack_files(source, dest, exports, error, options);
+    };
+    auto dest_holds_secret = [&] {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(dest, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            if (it->is_regular_file() &&
+                read_whole_file(it->path()).find("OUTSIDE-SECRET") != std::string::npos)
+                return true;
+        }
+        return false;
+    };
+
+    SECTION("control: an unchanged pack copies") {
+        std::string error;
+        REQUIRE(copy_with_swap({}, error));
+        REQUIRE(read_whole_file(dest / "presets" / "DropInit.json").find("Drop Init") !=
+                std::string::npos);
+    }
+
+    SECTION("a file swapped for a symlink") {
+        std::string error;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove(preset);
+                fs::create_symlink(secret, preset);
+            },
+            error));
+        REQUIRE(error.find("Symlinks are not allowed") != std::string::npos);
+        REQUIRE_FALSE(dest_holds_secret());
+    }
+
+    SECTION("a parent directory swapped for a symlink") {
+        const auto decoy = sandbox.root / "outside" / "presets";
+        fs::create_directories(decoy);
+        std::ofstream(decoy / "DropInit.json") << "OUTSIDE-SECRET";
+        std::string error;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove_all(source / "presets");
+                fs::create_directory_symlink(decoy, source / "presets");
+            },
+            error));
+        REQUIRE(error.find("Symlinks are not allowed") != std::string::npos);
+        REQUIRE_FALSE(dest_holds_secret());
+    }
+
+    SECTION("a file swapped for a hard link") {
+        std::string error;
+        bool linked = true;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove(preset);
+                std::error_code ec;
+                fs::create_hard_link(secret, preset, ec);
+                linked = !ec;
+            },
+            error));
+        REQUIRE(linked);
+        REQUIRE(error.find("more than one hard link") != std::string::npos);
+        REQUIRE_FALSE(dest_holds_secret());
+    }
+
+    SECTION("a file swapped for a FIFO is refused without blocking") {
+        std::string error;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove(preset);
+                REQUIRE(::mkfifo(preset.c_str(), 0600) == 0);
+            },
+            error));
+        REQUIRE(error.find("is not a regular file") != std::string::npos);
+    }
+}
+#endif

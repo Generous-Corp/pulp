@@ -109,11 +109,16 @@ separators or colons in file names therefore fails validation everywhere.
 
 ## A directory pack may not hold links
 
-`copy_declared_content` (`pulp content install` / `update` from a directory)
-refuses a symlink and a regular file with more than one hard link, the
-manifest included, before it writes anything. A hard link inside the pack can
-name a file outside it, and no path check can tell the two apart.
-`.pulpcontent` archives are unpacked by miniz, which writes no links.
+`pulp::state::copy_content_pack_files` (behind `pulp content install` /
+`update` from a directory and `install_content_pack`) refuses a symlink and a
+regular file with more than one hard link, the manifest included, before it
+writes anything. A hard link inside the pack can name a file outside it, and
+no path check can tell the two apart. A pack can also change after that scan,
+so on POSIX each file is opened beneath the pack root without following a
+link, and its type and link count are checked on the descriptor the bytes are
+read from. FIFOs, sockets and devices are skipped by the scan and refused if
+they appear under a scanned name. `.pulpcontent` archives are unpacked by
+miniz, which writes no links.
 
 ## Archives are size-budgeted from the central directory
 

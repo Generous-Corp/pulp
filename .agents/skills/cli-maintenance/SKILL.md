@@ -2587,9 +2587,13 @@ Guard each entry with `if(TARGET …)` (the importer target exists only with
 
 ## `pulp content` copies no links
 
-`copy_declared_content` checks every file it takes with `symlink_status` and
-`hard_link_count` and refuses a symlink or a hard-linked file before writing,
-because a hard link can name bytes outside the pack; see the `content` skill.
+`copy_declared_content` forwards to `pulp::state::copy_content_pack_files`
+(`core/content`), the one copy the CLI and `install_content_pack` share. It
+refuses a symlink or a hard-linked file, because a hard link can name bytes
+outside the pack, and reads each file from the descriptor it checked; see the
+`content` skill. Do not reintroduce a path-based `fs::copy_file` beside it.
+`pulp content update` stages the new version before it moves the installed one
+aside, so a pack refused while copying leaves the install and index untouched.
 
 ## `$PULP_HOME/cache` holds directories, not only files
 

@@ -21,6 +21,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -402,10 +403,10 @@ TEST_CASE("pulp content install rejects a hard-linked file before copy",
     fs::remove(target);
     std::error_code ec;
     fs::create_hard_link(outside.path / "init.json", target, ec);
-    if (ec) {
-        SUCCEED("filesystem does not allow hard links across these directories");
-        return;
-    }
+    if (ec == std::errc::operation_not_supported || ec == std::errc::cross_device_link)
+        SKIP("the temp filesystem does not support hard links here: " + ec.message());
+    INFO("create_hard_link: " << ec.message());
+    REQUIRE_FALSE(ec);
     REQUIRE(fs::hard_link_count(target) == 2);
     REQUIRE(
         cmd_content({"install", pack.path.string(), "--plugin", "dev.pulp.fixtures.content-target",
@@ -560,6 +561,63 @@ TEST_CASE("pulp content update rejects invalid packs before replacing installed 
                          "--root", data.path.string(), "--yes"}) == 1);
     REQUIRE(fs::exists(installed / "pulp.package.json"));
     REQUIRE(read_file(installed / "presets" / "init.json") == original);
+}
+
+TEST_CASE("pulp content update refused while copying leaves the install and index untouched",
+          "[cli][content][security][links]") {
+    // The pack passes manifest validation and is refused only while its files
+    // are copied, which is after the old update flow had already moved the
+    // installed version aside and before it could put it back untouched.
+    TempDir data;
+    TempDir pack;
+    TempDir outside;
+    const auto fixture = repo_root() / "fixtures/packages/basic-content-pack";
+    const std::string plugin = "dev.pulp.fixtures.content-target";
+    const std::string pack_id = "dev.pulp.fixtures.basic-content-pack";
+    fs::copy(fixture, pack.path,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    const auto target = pack.path / "presets" / "init.json";
+    fs::copy_file(target, outside.path / "init.json", fs::copy_options::overwrite_existing);
+    fs::remove(target);
+    std::error_code ec;
+    fs::create_hard_link(outside.path / "init.json", target, ec);
+    if (ec == std::errc::operation_not_supported || ec == std::errc::cross_device_link)
+        SKIP("the temp filesystem does not support hard links here: " + ec.message());
+    INFO("create_hard_link: " << ec.message());
+    REQUIRE_FALSE(ec);
+
+    SECTION("an installed pack and its index stay byte-identical") {
+        REQUIRE(cmd_content({"install", fixture.string(), "--plugin", plugin, "--root",
+                             data.path.string(), "--yes"}) == 0);
+        const auto plugin_dir = data.path / "Content" / plugin / pack_id;
+        const auto installed = plugin_dir / "0.1.0";
+        const auto preset_before = read_file(installed / "presets" / "init.json");
+        const auto manifest_before = read_file(installed / "pulp.package.json");
+        const auto index_before = read_file(data.path / "Content" / "index.json");
+        // The index is written by replacing the file, so an unchanged time
+        // shows it was not rewritten, not merely rewritten with the same bytes.
+        const auto index_time_before = fs::last_write_time(data.path / "Content" / "index.json");
+
+        REQUIRE(cmd_content({"update", pack.path.string(), "--plugin", plugin, "--root",
+                             data.path.string(), "--yes"}) == 1);
+        REQUIRE(read_file(installed / "presets" / "init.json") == preset_before);
+        REQUIRE(read_file(installed / "pulp.package.json") == manifest_before);
+        REQUIRE(read_file(data.path / "Content" / "index.json") == index_before);
+        const bool index_time_unchanged =
+            fs::last_write_time(data.path / "Content" / "index.json") == index_time_before;
+        REQUIRE(index_time_unchanged);
+        std::vector<std::string> siblings;
+        for (const auto& entry : fs::directory_iterator(plugin_dir))
+            siblings.push_back(entry.path().filename().string());
+        REQUIRE(siblings == std::vector<std::string>{"0.1.0"});
+    }
+
+    SECTION("a fresh data root gets no Content directory or index") {
+        REQUIRE(cmd_content({"update", pack.path.string(), "--plugin", plugin, "--root",
+                             data.path.string(), "--yes"}) == 1);
+        REQUIRE_FALSE(fs::exists(data.path / "Content"));
+        REQUIRE(fs::is_empty(data.path));
+    }
 }
 
 TEST_CASE("pulp content rescan rebuilds the content index without touching packs",

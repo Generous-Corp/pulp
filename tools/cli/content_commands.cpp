@@ -11,6 +11,7 @@
 
 #include <pulp/audio/sample_bank.hpp>
 #include <pulp/runtime/crypto.hpp>
+#include <pulp/state/content_copy.hpp>
 #include <pulp/state/content_install_limits.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
 
@@ -429,92 +430,9 @@ fs::path temporary_extract_root() {
             std::to_string(seq.fetch_add(1)));
 }
 
-bool copy_declared_content(const fs::path& source_root,
-                           const fs::path& dest_root,
-                           const std::vector<std::string>& declared_paths,
-                           std::string& error) {
-    std::vector<std::pair<fs::path, fs::path>> files;
-    auto add_file = [&](const fs::path& source, const fs::path& rel) -> bool {
-        if (!safe_rel_path(rel)) {
-            error = "Unsafe source path while installing content";
-            return false;
-        }
-        // A file reached through a link may live outside the pack: a symlink
-        // anywhere, or a regular file with more than one hard link (another
-        // name for it can sit outside the pack, and no path check can tell).
-        std::error_code link_ec;
-        const auto status = fs::symlink_status(source, link_ec);
-        if (link_ec || fs::is_symlink(status)) {
-            error = "Symlinks are not allowed in content packs";
-            return false;
-        }
-        if (fs::is_regular_file(status) && fs::hard_link_count(source, link_ec) > 1) {
-            error = "`" + rel.generic_string() +
-                    "` has more than one hard link; content packs may not contain hard links";
-            return false;
-        }
-        if (std::find_if(files.begin(), files.end(), [&](const auto& entry) {
-                return entry.second == rel;
-            }) == files.end()) {
-            files.push_back({source, rel});
-        }
-        return true;
-    };
-
-    if (!add_file(source_root / "pulp.package.json", fs::path("pulp.package.json")))
-        return false;
-
-    std::error_code ec;
-    for (const auto& declared : declared_paths) {
-        const fs::path rel_root(declared);
-        if (!safe_rel_path(rel_root)) {
-            error = "Unsafe export path while installing content";
-            return false;
-        }
-        const auto source = source_root / rel_root;
-        if (fs::is_symlink(fs::symlink_status(source, ec))) {
-            error = "Symlinks are not allowed in content packs";
-            return false;
-        }
-        if (fs::is_regular_file(source, ec)) {
-            if (!add_file(source, rel_root)) return false;
-            continue;
-        }
-        if (!fs::is_directory(source, ec)) continue;
-        for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
-            if (fs::is_symlink(it->symlink_status(ec))) {
-                error = "Symlinks are not allowed in content packs";
-                return false;
-            }
-            if (!it->is_regular_file(ec)) continue;
-            auto rel = fs::relative(it->path(), source_root, ec);
-            if (ec || !add_file(it->path(), rel)) return false;
-        }
-        if (ec) {
-            error = "Failed to scan content pack export: " + ec.message();
-            return false;
-        }
-    }
-
-    fs::create_directories(dest_root, ec);
-    if (ec) {
-        error = "Failed to create install root: " + ec.message();
-        return false;
-    }
-    for (const auto& [source, rel] : files) {
-        auto dest = dest_root / rel;
-        fs::create_directories(dest.parent_path(), ec);
-        if (ec) {
-            error = "Failed to create " + dest.parent_path().string();
-            return false;
-        }
-        fs::copy_file(source, dest, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            error = "Failed to copy `" + rel.generic_string() + "`: " + ec.message();
-            return false;
-        }
-    }
-    return true;
+bool copy_declared_content(const fs::path& source_root, const fs::path& dest_root,
+                           const std::vector<std::string>& declared_paths, std::string& error) {
+    return pulp::state::copy_content_pack_files(source_root, dest_root, declared_paths, error);
 }
 
 bool extract_archive_content(const fs::path& archive, const fs::path& dest_root, std::string& error,
@@ -1050,22 +968,36 @@ int cmd_update(const std::vector<std::string>& args) {
         return 1;
     }
 
+    // Stage the new version before touching the installed one: a pack refused
+    // while copying (a link, an unreadable file, a size cap) must leave the
+    // installed pack, the index and the data root exactly as they were. The
+    // stage sits next to the install when that directory already exists, so
+    // the final move is a rename; otherwise it lives in the temp directory.
+    const auto stage_parent =
+        fs::is_directory(dest.parent_path(), ec) ? dest.parent_path() : fs::temp_directory_path();
+    const auto stage =
+        stage_parent / (".pulp-content-update-stage-" + manifest.id + "-" + manifest.version + "-" +
+                        temporary_extract_root().filename().string());
+    std::string error;
+    if (!install_manifest_content(manifest, path, stage, error, limits)) {
+        fs::remove_all(stage, ec);
+        std::cerr << "Error: " << error << "\n";
+        return 1;
+    }
+
     const bool had_previous = fs::exists(dest, ec);
     const auto backup = dest.parent_path() /
         (".pulp-content-update-backup-" + manifest.id + "-" + manifest.version);
     if (had_previous) {
         fs::remove_all(backup, ec);
         if (ec) {
+            fs::remove_all(stage, ec);
             std::cerr << "Error: failed to clear update backup: " << ec.message() << "\n";
-            return 1;
-        }
-        fs::create_directories(backup.parent_path(), ec);
-        if (ec) {
-            std::cerr << "Error: failed to prepare update backup: " << ec.message() << "\n";
             return 1;
         }
         fs::rename(dest, backup, ec);
         if (ec) {
+            fs::remove_all(stage, ec);
             std::cerr << "Error: failed to back up existing content before update: " << ec.message() << "\n";
             return 1;
         }
@@ -1074,16 +1006,26 @@ int cmd_update(const std::vector<std::string>& args) {
     auto rollback = [&]() {
         std::error_code rollback_ec;
         fs::remove_all(dest, rollback_ec);
+        fs::remove_all(stage, rollback_ec);
         if (had_previous) {
             fs::rename(backup, dest, rollback_ec);
         }
         write_index(data_root);
     };
 
-    std::string error;
-    if (!install_manifest_content(manifest, path, dest, error, limits)) {
+    fs::create_directories(dest.parent_path(), ec);
+    if (!ec)
+        fs::rename(stage, dest, ec);
+    if (ec) {
+        // A stage in the temp directory can sit on another volume; copy it.
+        ec.clear();
+        fs::copy(stage, dest, fs::copy_options::recursive, ec);
+        std::error_code stage_ec;
+        fs::remove_all(stage, stage_ec);
+    }
+    if (ec) {
         rollback();
-        std::cerr << "Error: " << error;
+        std::cerr << "Error: failed to move the staged update into place: " << ec.message();
         if (had_previous) std::cerr << " (rolled back previous content)";
         std::cerr << "\n";
         return 1;
