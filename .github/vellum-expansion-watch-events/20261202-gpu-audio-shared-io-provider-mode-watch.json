@@ -6,16 +6,16 @@
   "acceptance_id": "full-design-import-render-v1-pulp-watch",
   "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
   "capability_families": [
-    "visual-proof-harness"
+    "render-assets-and-backends"
   ],
-  "rationale": "Test infrastructure only. GPU-audio and GPU-compute tests now decide whether they may skip for lack of a GPU from the operating system (test/support/gpu_device_expectation: a non-paravirtual Metal device means a GPU is expected), not from Pulp's own GPU stack, so a stack that fails to start fails the test instead of skipping it. In a Vellum-UI tree, suites that create GpuCompute directly register gpu-runtime's native Dawn bootstrap as their own host (test/harness/provider_dawn_bootstrap.cpp), and gpu-runtime-installer-topology checks the provider layout (no Dawn proc setter or gpu_runtime symbol in the image). Under render-assets-and-backends, pulp-gpu-device in a Vellum-UI tree stops linking Pulp's Skia and wgpu-native, so its binaries reach only the provider library's Dawn. No design-import, Chromium, rendering or packaging authority moves: renders, captures, baselines and import outputs are unchanged, and the paravirtual Tart gate VM and hosted runners still skip as before.",
+  "rationale": "Render-assets-and-backends only. In a Vellum-UI tree pulp-gpu-device stops linking Pulp's Skia and wgpu-native, so its binaries reach only the provider library's Dawn, and it fills gpu-runtime's single Dawn proc-installer slot with Pulp's own installer registry (core/render/src/gpu_provider_dawn_bootstrap.cpp): a host installer registered through pulp::render::set_dawn_proc_installer is the only one that runs, and with none the first GpuSurface or GpuCompute bootstraps gpu-runtime's native procs, so an app or offline render with no editor open gets a device. GPU-audio and GPU-compute tests decide whether they may skip for lack of a GPU from the operating system (test/support/gpu_device_expectation), and gpu-runtime-installer-topology checks the provider layout. No design-import, Chromium, rendering or packaging authority moves: renders, captures, baselines and import outputs are unchanged, and the paravirtual Tart gate VM and hosted runners still skip as before.",
   "tests": [
     "ctest --test-dir build -R pulp-test-gpu-audio-availability",
     "ctest --test-dir build -R pulp-test-gpu-compute",
     "ctest --test-dir build -R pulp-test-gpu-compute-async",
     "ctest --test-dir build -R pulp-test-gpu-compute-kernel-override",
-    "ctest --test-dir build -R pulp-test-gpu-compute-pool",
     "ctest --test-dir build -R pulp-test-gpu-convolver",
+    "ctest --test-dir build -R pulp-test-gpu-proc-installer-host-policy",
     "ctest --test-dir build -R pulp-test-gpu-dawn-shared-io-on-vellum-provider",
     "ctest --test-dir build -R pulp-test-gpu-dawn-shared-io-provider-conformance",
     "ctest --test-dir build -R pulp-test-gpu-device-expectation",

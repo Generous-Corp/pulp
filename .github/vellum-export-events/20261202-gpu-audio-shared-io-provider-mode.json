@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "event_id": "20261202-gpu-audio-shared-io-provider-mode",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-02T22:20:09Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/render/src/gpu_provider_dawn_bootstrap.cpp"
+  ],
+  "vellum_inherits": true,
+  "rationale": "New source in the exported render directory: the device layer's Dawn proc-table policy for a tree whose device layer is Vellum's provider library. It fills gpu-runtime's single installer slot with Pulp's installer registry, so a host's pulp::render::set_dawn_proc_installer works as on a Pulp-built device and, with no host installer, the first GpuSurface or GpuCompute bootstraps gpu-runtime's native procs. Only core/render/CMakeLists.txt's PULP_UI_FROM_VELLUM_IN_TREE branch compiles it, together with the PULP_GPU_DAWN_FROM_PROVIDER branch of gpu_proc_installer.hpp, so it is inert in Vellum's mirror unless a mirror build selects that branch; carrying it keeps the mirrored render directory identical to Pulp's.",
+  "covers_commits": [
+    "a894cd86bee59cce4ceffd894437fc8e8d6b58b1",
+    "e207bb6db754c1c0fe67547deeb37de23c838ec1"
+  ]
+}
