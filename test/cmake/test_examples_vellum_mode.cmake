@@ -13,7 +13,8 @@
 #     status line, a non-retained one is recorded instead of added, and the
 #     closing warning names it with its class.
 #
-# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR.
+# Inputs: PULP_SOURCE_DIR, FIXTURE_DIR; optional GENERATOR and MAKE_PROGRAM, the
+# parent build's generator and build tool for the reconfigure fixture.
 
 cmake_minimum_required(VERSION 3.24)
 foreach(_required PULP_SOURCE_DIR FIXTURE_DIR)
@@ -65,15 +66,17 @@ if(NOT "${_known}" STREQUAL "${_all}")
     _fail("the selection does not know every classified example")
 endif()
 
-# Every example examples/CMakeLists.txt adds goes through the selection: that
-# file calls pulp_examples_check_selection() last, which compares what CMake
-# actually added against what pulp_example_subdirectory() selected. Checked
-# here on a configured fixture, with a direct call as the failing control.
+# Every example examples/CMakeLists.txt adds goes through the selection:
+# including the module defers pulp_examples_check_selection() to the end of
+# that directory, where it compares what CMake actually added against what
+# pulp_example_subdirectory() selected. Checked here on configured fixtures,
+# with a direct add in the middle and one after everything else as the
+# failing controls.
 file(READ "${_examples_cmake}" _text)
-if(NOT _text MATCHES "\npulp_examples_check_selection\\(\\)")
-    _fail("examples/CMakeLists.txt does not call pulp_examples_check_selection()")
+if(NOT _text MATCHES "\ninclude\\(\"\\\${CMAKE_CURRENT_SOURCE_DIR}/vellum_mode.cmake\"\\)")
+    _fail("examples/CMakeLists.txt does not include vellum_mode.cmake, so its examples are unchecked")
 endif()
-foreach(_case selected direct)
+foreach(_case selected direct late)
     set(_src "${FIXTURE_DIR}/bypass-${_case}/examples")
     file(REMOVE_RECURSE "${FIXTURE_DIR}/bypass-${_case}")
     file(MAKE_DIRECTORY "${_src}/kept" "${_src}/bypass")
@@ -87,7 +90,12 @@ foreach(_case selected direct)
         # Quoted and split over lines, the spellings a text scan missed.
         list(APPEND _body "add_subdirectory(\n    \"bypass\"\n)\n")
     endif()
-    list(APPEND _body "pulp_examples_check_selection()\n")
+    list(APPEND _body "message(STATUS \"fixture body done\")\n")
+    if(_case STREQUAL "late")
+        # After everything else in the file: only a check that runs when the
+        # directory finishes can see it.
+        list(APPEND _body "add_subdirectory(bypass)\n")
+    endif()
     string(JOIN "" _body ${_body})
     file(WRITE "${_src}/CMakeLists.txt" "${_body}")
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_src}" -B "${FIXTURE_DIR}/bypass-${_case}/build"
@@ -96,8 +104,8 @@ foreach(_case selected direct)
     if(_case STREQUAL "selected" AND NOT _rc EQUAL 0)
         _fail("a fixture whose examples all go through the selection did not configure: ${_report}")
     endif()
-    if(_case STREQUAL "direct" AND (_rc EQUAL 0 OR NOT _report MATCHES "adds bypass with add_subdirectory"))
-        _fail("a direct add_subdirectory() of an example was not refused: ${_report}")
+    if(NOT _case STREQUAL "selected" AND (_rc EQUAL 0 OR NOT _report MATCHES "adds bypass with add_subdirectory"))
+        _fail("a ${_case} add_subdirectory() of an example was not refused: ${_report}")
     endif()
 endforeach()
 string(REGEX MATCHALL "\n[ \t]*pulp_example_subdirectory\\(([A-Za-z0-9_-]+)" _calls "${_text}")
@@ -200,10 +208,15 @@ endif()
 
 # A manifest-only edit re-runs configure on the next build: the selection
 # registers the manifest as a configure input. A fixture project in the
-# checkout above counts its configures.
-find_program(_ninja ninja)
-if(NOT _ninja)
-    _fail("ninja is required to build the reconfigure fixture")
+# checkout above counts its configures. It is built with the parent build's
+# generator and build tool (GENERATOR, MAKE_PROGRAM), so it runs wherever the
+# parent builds; run by hand without them, it uses CMake's default generator.
+set(_generator_args "")
+if(GENERATOR)
+    list(APPEND _generator_args -G "${GENERATOR}")
+endif()
+if(MAKE_PROGRAM)
+    list(APPEND _generator_args "-DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}")
 endif()
 file(WRITE "${_repo}/CMakeLists.txt"
     "cmake_minimum_required(VERSION 3.24)\nproject(ManifestReconfigure NONE)\n"
@@ -212,12 +225,18 @@ file(WRITE "${_repo}/CMakeLists.txt"
     "file(APPEND \"\${CMAKE_BINARY_DIR}/configures.txt\" \"x\")\n")
 set(_reconf "${FIXTURE_DIR}/reconfigure-build")
 file(REMOVE_RECURSE "${_reconf}")
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_repo}" -B "${_reconf}" -G Ninja
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_repo}" -B "${_reconf}" ${_generator_args}
     RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
 if(NOT _rc EQUAL 0)
     _fail("the reconfigure fixture did not configure: ${_err}")
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_reconf}" RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+# The baseline build must succeed, so the second build measures only the
+# manifest edit.
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_reconf}" RESULT_VARIABLE _rc
+    OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _rc EQUAL 0)
+    _fail("the reconfigure fixture's baseline build failed: ${_out}${_err}")
+endif()
 file(READ "${_reconf}/configures.txt" _before)
 file(APPEND "${_repo}/docs/status/examples-manifest.json" "\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${_reconf}" RESULT_VARIABLE _rc

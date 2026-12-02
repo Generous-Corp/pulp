@@ -373,4 +373,3 @@ if(pulp_example_targets)
 endif()
 
 pulp_examples_report_vellum_mode()
-pulp_examples_check_selection()

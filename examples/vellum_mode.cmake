@@ -97,10 +97,12 @@ macro(pulp_example_subdirectory dir)
     endif()
 endmacro()
 
-# Called once examples/CMakeLists.txt has added everything: every examples/
-# subdirectory CMake actually added here (the directory's own SUBDIRECTORIES
-# property, whatever spelling the call used) must have come through
-# pulp_example_subdirectory(), so no example bypasses the selection.
+# Run when the including directory finishes (deferred below, so an
+# add_subdirectory() anywhere in the file, even after everything else, is
+# seen): every examples/ subdirectory CMake actually added there (the
+# directory's own SUBDIRECTORIES property, whatever spelling the call used)
+# must have come through pulp_example_subdirectory(), so no example bypasses
+# the selection.
 function(pulp_examples_check_selection)
     get_property(_added DIRECTORY PROPERTY SUBDIRECTORIES)
     get_property(_selected DIRECTORY PROPERTY PULP_EXAMPLES_SELECTED)
@@ -136,6 +138,15 @@ function(pulp_examples_report_vellum_mode)
             "not build): ${_text}")
     endif()
 endfunction()
+
+# Scheduled once per including directory; a cmake -P script has no directory
+# to finish, so nothing is deferred there.
+get_property(_pulp_examples_check_deferred DIRECTORY PROPERTY PULP_EXAMPLES_CHECK_DEFERRED)
+if(NOT CMAKE_SCRIPT_MODE_FILE AND NOT _pulp_examples_check_deferred)
+    set_property(DIRECTORY PROPERTY PULP_EXAMPLES_CHECK_DEFERRED TRUE)
+    cmake_language(DEFER CALL pulp_examples_check_selection)
+endif()
+unset(_pulp_examples_check_deferred)
 
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     pulp_examples_vellum_mode_selection(
