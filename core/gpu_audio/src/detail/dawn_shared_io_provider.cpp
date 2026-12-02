@@ -5,6 +5,7 @@
 
 #include "dawn_submission_tracker.hpp"
 #include "gpu_compute_acquisition.hpp"
+#include "provider_dawn_bootstrap.hpp"
 #include "shared_spectral_kernels.hpp"
 #include <cmath>
 #include <pulp/signal/windowing.hpp>
@@ -145,7 +146,7 @@ bool install_exact_proc_table(const std::string& expected, const void* override_
     // The registration runs the native bootstrap and returns true only once
     // the registry holds it as ready, so its result is the registry's state;
     // the provider library does not export gpu-runtime's separate query.
-    registered = gpu_runtime::register_native_dawn_bootstrap({}, &coordinator_error);
+    registered = ensure_provider_dawn_bootstrap(&coordinator_error);
     if (!registered) {
         reason = coordinator_error.empty() ? "dawn_bootstrap_failed" : coordinator_error;
         return false;

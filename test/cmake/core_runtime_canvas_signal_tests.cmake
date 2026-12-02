@@ -1110,15 +1110,17 @@ if(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
         PRIVATE PULP_GPU_AUDIO_WAVENET_RUNTIME=1)
 endif()
 
-# In a Vellum-UI tree the Dawn shared-I/O provider runs on Vellum's provider
-# library: it creates there (or names why the host cannot), and refuses the
-# test proc-table interposer that library does not accept.
+# In a Vellum-UI tree GPU audio runs on Vellum's provider library, which leaves
+# Dawn's proc table to the host: with no editor and no format adapter, GPU audio
+# bootstraps Dawn itself, the GPU path of an offline HeadlessHost render runs,
+# a later bundle registration is still accepted, and the shared-I/O provider
+# refuses the test proc-table interposer that library does not accept.
 if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     pulp_add_test_suite(pulp-test-gpu-dawn-shared-io-on-vellum-provider
         SOURCES test_gpu_dawn_shared_io_on_vellum_provider.cpp
+        LIBRARIES pulp::gpu-audio pulp::format-core pulp::audio
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
         PROPERTIES RESOURCE_LOCK pulp_gpu TIMEOUT 60)
-    target_link_libraries(pulp-test-gpu-dawn-shared-io-on-vellum-provider PRIVATE pulp::gpu-audio)
 endif()
 
 # Private fixed-slot lifecycle used by the shared-memory GPU-audio dispatcher.
