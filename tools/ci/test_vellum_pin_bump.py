@@ -83,9 +83,10 @@ class PlanTests(unittest.TestCase):
 
     def test_body_names_the_pin_and_that_it_does_not_release(self) -> None:
         lock = {"vellum": {"sha": "a" * 40, "sdk_url": "https://x/sdk", "sdk_digest": "b" * 64,
-                           "gpu_runtime_digest": "c" * 64}, "render_toolchain": {"lock_digest": "d" * 64}}
+                           "sdk_manifest_digest": "e" * 64, "gpu_runtime_digest": "c" * 64},
+                "render_toolchain": {"lock_digest": "d" * 64}}
         text = bump.body(TAG, lock)
-        for needle in (TAG, "a" * 40, "b" * 64, "c" * 64, "d" * 64, "does not release", "Close this PR"):
+        for needle in (TAG, "a" * 40, "b" * 64, "e" * 64, "c" * 64, "d" * 64, "does not release", "Close this PR"):
             self.assertIn(needle, text)
 
     def test_commit_trailers_cover_every_skill_the_manifest_maps_to(self) -> None:
@@ -101,7 +102,8 @@ class MainTests(unittest.TestCase):
     """main() with gh and git replaced: the order of effects is the contract."""
 
     LOCK = {"vellum": {"tag": TAG, "sha": "a" * 40, "sdk_url": "u", "sdk_digest": "b" * 64,
-                       "gpu_runtime_digest": "c" * 64}, "render_toolchain": {"lock_digest": "d" * 64}}
+                       "sdk_manifest_digest": "e" * 64, "gpu_runtime_digest": "c" * 64},
+            "render_toolchain": {"lock_digest": "d" * 64}}
 
     def run_main(self, open_prs: list[dict], for_branch: list[dict], *, dry: bool = False,
                  branch_exists: bool = False, matches: str = "a" * 40,
@@ -256,11 +258,26 @@ class WorkflowTests(unittest.TestCase):
     def index(self, fragment: str) -> int:
         return next(i for i, s in enumerate(self.steps) if fragment in (s.get("name", "") + s.get("uses", "")))
 
-    def test_triggers_are_a_slow_schedule_and_an_optional_dispatch(self) -> None:
+    def test_triggers_are_a_push_to_main_a_slow_schedule_and_an_optional_dispatch(self) -> None:
         triggers = self.doc.get("on", self.doc.get(True))
+        # GitHub drops scheduled runs; a push to main is the trigger that reliably notices a release.
+        self.assertEqual(triggers["push"], {"branches": ["main"]})
         minute, hour = triggers["schedule"][0]["cron"].split()[:2]
         self.assertRegex(hour, r"^\*/([6-9]|\d\d)$", "slower than hourly, so it needs no schedule-backstop entry")
         self.assertFalse(triggers["workflow_dispatch"]["inputs"]["tag"]["required"])
+        self.assertEqual(set(triggers), {"push", "schedule", "workflow_dispatch"})
+
+    def test_the_token_step_runs_only_when_the_lock_changed(self) -> None:
+        # A push-triggered run that finds nothing new never reaches RELEASE_BOT_TOKEN.
+        step = self.steps[self.index("Open or leave")]
+        self.assertEqual(step["if"], "steps.update.outputs.changed == 'true'")
+        self.assertIn("secrets.RELEASE_BOT_TOKEN", str(step["env"]))
+
+    def test_a_push_run_does_not_repeat_a_standing_refusal(self) -> None:
+        step = self.steps[self.index("Track a refusal")]
+        self.assertIn("github.event_name == 'push'", step["env"]["QUIET"])
+        self.assertIn("--no-repeat", step["env"]["QUIET"])
+        self.assertIn("$QUIET", step["run"])
 
     def test_least_privilege_and_serialised(self) -> None:
         self.assertEqual(self.doc["permissions"], {"contents": "read", "issues": "write"})
@@ -303,7 +320,7 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(self.run_main("failed", [stranger])[0][2], "create")
         self.assertEqual(self.run_main("ok", [stranger]), [])
 
-    def run_main(self, state: str, existing: list[dict]) -> list[tuple]:
+    def run_main(self, state: str, existing: list[dict], *extra: str) -> list[tuple]:
         import json, tempfile
         calls: list[tuple] = []
 
@@ -314,7 +331,8 @@ class IssueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(issue, "run", fake):
             log = Path(d, "log")
             log.write_text("refused: digest mismatch", encoding="utf-8")
-            self.assertEqual(issue.main(["--state", state, "--log", str(log), "--repo", "o/r", "--run-url", "U"]), 0)
+            self.assertEqual(issue.main(["--state", state, "--log", str(log), "--repo", "o/r", "--run-url", "U",
+                                         *extra]), 0)
         return [c for c in calls if c[:3] != ("gh", "issue", "list")]
 
     def test_failure_opens_one_issue_then_comments_on_it(self) -> None:
@@ -323,6 +341,11 @@ class IssueTests(unittest.TestCase):
         self.assertIn("digest mismatch", " ".join(opened[0]))
         again = self.run_main("failed", [{"number": 9, "title": issue.TITLE, "author": GHA}, {"number": 12, "title": issue.TITLE, "author": GHA}])
         self.assertEqual(again[0][:4], ("gh", "issue", "comment", "9"))
+
+    def test_no_repeat_opens_once_then_leaves_the_open_issue_alone(self) -> None:
+        opened = self.run_main("failed", [], "--no-repeat")
+        self.assertEqual(opened[0][:3], ("gh", "issue", "create"))
+        self.assertEqual(self.run_main("failed", [{"number": 9, "title": issue.TITLE, "author": GHA}], "--no-repeat"), [])
 
     def test_other_issues_are_ignored_and_success_closes(self) -> None:
         self.assertEqual(self.run_main("failed", [{"number": 3, "title": "Vellum pin bump failed later"}])[0][2], "create")

@@ -2,7 +2,6 @@
 
 #include <pulp/inspect/control_execution.hpp>
 #include <pulp/inspect/control_identity.hpp>
-#include <pulp/inspect/control_telemetry_tap.hpp>
 
 #include <chrono>
 #include <functional>
@@ -11,6 +10,11 @@
 #include <string_view>
 
 namespace pulp::inspect {
+
+// Held by shared_ptr only; include control_telemetry_tap.hpp to build or use
+// one. Keeping it a declaration keeps the data-plane headers out of every
+// file that includes this one.
+class ControlTelemetryTap;
 
 struct ControlHostObservabilityBinding {
     ControlRegistrationId registration_id;

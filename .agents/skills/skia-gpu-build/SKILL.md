@@ -531,6 +531,15 @@ and still runs every device rule. A target with no link interface
 reads back as `<name>-NOTFOUND`; the walk skips it rather than queueing it, or
 the queue reads false and the walk ends before a later owner.
 
+The GPU health check splits the same way. Its compute probe, result rules and
+report (`pulp::tool-gpu-health-compute`, `gpu_health/src/health_check.cpp`)
+reach only `pulp::gpu-device`, so the mode builds them into `pulp-cpp`, and
+`pulp doctor gpu` runs the compute probe there. Only the Renderer3D and
+Skia/Graphite probes (`pulp::tool-gpu-health-probes`) stay out of the mode.
+`pulp::gpu-device` keeps `PULP_HAS_DAWN` private, so the compute library defines
+it itself when Skia (and with it Dawn) is present; without that, the probe
+compiles to `gpu_compute_not_built` and reports unavailable on every host.
+
 `PULP_GPU_RUNTIME_PREFIX` (an extracted gpu-runtime archive instead of the
 source build) finds the package from the root `CMakeLists.txt`, after
 `core/platform` and the other subsystems are added. Imported targets are local
