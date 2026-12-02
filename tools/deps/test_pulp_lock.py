@@ -39,6 +39,36 @@ class PulpLockTests(unittest.TestCase):
         del lock["vellum"]["sdk_digest"]
         self.assertTrue(any("exactly tag, sha" in e for e in pulp_lock.validate(lock)))
 
+    def test_a_lock_without_the_manifest_anchor_fails_closed(self) -> None:
+        lock = copy.deepcopy(self.lock)
+        del lock["vellum"]["sdk_manifest_digest"]
+        self.assertTrue(any("sdk_manifest_digest" in e for e in pulp_lock.validate(lock)))
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "pulp.lock"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            result = subprocess.run(["cmake", f"-DPULP_VELLUM_LOCK_FILE={lock_path}", "-P", str(LOCK_READER)],
+                                    capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing vellum.sdk_manifest_digest", result.stderr)
+
+    def test_the_manifest_anchor_must_be_the_archives_staging_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "src"
+            (source / "sdk").mkdir(parents=True)
+            (source / "sdk" / "a.txt").write_text("a\n", encoding="utf-8")
+            archive = root / "sdk.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(source / "sdk", arcname="sdk")
+            lock = copy.deepcopy(self.lock)
+            lock["vellum"]["sdk_digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            from bundle_vellum_sdk import archive_manifest_digest
+            lock["vellum"]["sdk_manifest_digest"] = archive_manifest_digest(archive, lock["vellum"]["sdk_digest"])
+            self.assertEqual(pulp_lock.validate(lock, sdk_archive=archive), [])  # control
+            lock["vellum"]["sdk_manifest_digest"] = "0" * 64
+            self.assertTrue(any("sdk_manifest_digest mismatch" in e
+                                for e in pulp_lock.validate(lock, sdk_archive=archive)))
+
     def test_tag_sha_disagreement_fails_closed(self) -> None:
         sha = self.lock["vellum"]["sha"]
         self.assertTrue(any("tag resolves" in e for e in pulp_lock.validate(self.lock, tag_sha="0" * 40)))

@@ -83,9 +83,10 @@ class PlanTests(unittest.TestCase):
 
     def test_body_names_the_pin_and_that_it_does_not_release(self) -> None:
         lock = {"vellum": {"sha": "a" * 40, "sdk_url": "https://x/sdk", "sdk_digest": "b" * 64,
-                           "gpu_runtime_digest": "c" * 64}, "render_toolchain": {"lock_digest": "d" * 64}}
+                           "sdk_manifest_digest": "e" * 64, "gpu_runtime_digest": "c" * 64},
+                "render_toolchain": {"lock_digest": "d" * 64}}
         text = bump.body(TAG, lock)
-        for needle in (TAG, "a" * 40, "b" * 64, "c" * 64, "d" * 64, "does not release", "Close this PR"):
+        for needle in (TAG, "a" * 40, "b" * 64, "e" * 64, "c" * 64, "d" * 64, "does not release", "Close this PR"):
             self.assertIn(needle, text)
 
     def test_commit_trailers_cover_every_skill_the_manifest_maps_to(self) -> None:
@@ -101,7 +102,8 @@ class MainTests(unittest.TestCase):
     """main() with gh and git replaced: the order of effects is the contract."""
 
     LOCK = {"vellum": {"tag": TAG, "sha": "a" * 40, "sdk_url": "u", "sdk_digest": "b" * 64,
-                       "gpu_runtime_digest": "c" * 64}, "render_toolchain": {"lock_digest": "d" * 64}}
+                       "sdk_manifest_digest": "e" * 64, "gpu_runtime_digest": "c" * 64},
+            "render_toolchain": {"lock_digest": "d" * 64}}
 
     def run_main(self, open_prs: list[dict], for_branch: list[dict], *, dry: bool = False,
                  branch_exists: bool = False, matches: str = "a" * 40,

@@ -87,6 +87,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
     # A Vellum-mode SDK (PULP_SDK_UI_FROM_VELLUM ON) is released only with the
     # verified pinned Vellum.
     DIGEST = "16ccadc10cb464a573e518de7406571da9b46e5cea731dc1c8f3899dd0d47b0a"
+    MANIFEST = "5" * 64
 
     def make_mode_prefix(self, record: dict | None) -> tuple[Path, Path]:
         prefix = self.make_prefix()
@@ -97,6 +98,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             path.write_text(json.dumps(record), encoding="utf-8")
         lock = Path(self.tmp.name) / "pulp.lock"
         lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": self.DIGEST,
+                                               "sdk_manifest_digest": self.MANIFEST,
                                                "sdk_url": "https://example.invalid/v.tar.gz"}}),
                         encoding="utf-8")
         return prefix, lock
@@ -104,7 +106,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
     def pinned(self, **changes) -> dict:
         record = {"schema": "pulp.vellum-sdk-provenance.v1", "version": "0.2.2",
                   "source": "pinned-release", "tag": "v0.2.2", "archive_sha256": self.DIGEST,
-                  "bundled": ".", "verified": True}
+                  "manifest_sha256": self.MANIFEST, "bundled": ".", "verified": True}
         record.update(changes)
         return record
 
@@ -166,10 +168,12 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             tar.add(sdk, arcname="sdk")
             tar.add(cli, arcname="vellum_cli.py")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        manifest = checker.bundle_vellum_sdk.archive_manifest_digest(archive, digest)
         lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest,
+                                               "sdk_manifest_digest": manifest,
                                                "sdk_url": "https://example.invalid/v.tar.gz"}}),
                         encoding="utf-8")
-        record = self.pinned(archive_sha256=digest)
+        record = self.pinned(archive_sha256=digest, manifest_sha256=manifest)
         (prefix / "share/pulp/vellum-sdk/0.2.2/pulp-vellum-provenance.json").write_text(
             json.dumps(record), encoding="utf-8")
         return prefix, lock, archive
@@ -178,6 +182,20 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         prefix, lock, archive = self.make_archived_mode_prefix()
         self.assertEqual(checker.provenance_errors(prefix, lock), [])
         self.assertEqual(checker.bundled_tree_errors(prefix, lock, archive), [])
+
+    def test_release_refuses_a_record_checked_against_another_manifest(self) -> None:
+        errors = self.gate(*self.make_mode_prefix(self.pinned(manifest_sha256="0" * 64)))
+        self.assertTrue(any("not pulp.lock's vellum.sdk_manifest_digest" in e for e in errors), errors)
+
+    def test_release_refuses_a_lock_whose_manifest_anchor_is_not_its_archives(self) -> None:
+        # A lock edited to match a forged manifest: the archive itself says otherwise.
+        prefix, lock, archive = self.make_archived_mode_prefix()
+        data = json.loads(lock.read_text(encoding="utf-8"))
+        data["vellum"]["sdk_manifest_digest"] = "0" * 64
+        lock.write_text(json.dumps(data), encoding="utf-8")
+        errors = checker.bundled_tree_errors(prefix, lock, archive)
+        self.assertTrue(any("is not the staging manifest of its pinned v0.2.2 archive" in e
+                            for e in errors), errors)
 
     def test_release_requires_the_pinned_archive(self) -> None:
         prefix, lock, _ = self.make_archived_mode_prefix()
@@ -424,10 +442,13 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
             tar.add(base / "sdk", arcname="sdk")
             tar.add(base / "vellum_cli.py", arcname="vellum_cli.py")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest}}),
+        manifest = checker.bundle_vellum_sdk.archive_manifest_digest(archive, digest)
+        lock.write_text(json.dumps({"vellum": {"tag": "v0.2.2", "sdk_digest": digest,
+                                               "sdk_manifest_digest": manifest}}),
                         encoding="utf-8")
         record_path = base / "pulp-vellum-provenance.json"
-        record_path.write_text(json.dumps(self.pinned(archive_sha256=digest)), encoding="utf-8")
+        record_path.write_text(json.dumps(self.pinned(archive_sha256=digest, manifest_sha256=manifest)),
+                               encoding="utf-8")
         self.assertEqual(checker.bundled_tree_errors(prefix, lock, archive), [])  # control
         return prefix, lock, archive
 

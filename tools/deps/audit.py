@@ -1358,7 +1358,8 @@ GPU_RUNTIME_ALLOWED_INCLUDES = ("FetchContent",)
 GPU_RUNTIME_PROBE_LOCK = {
     "schema": "pulp.lock.v1",
     "vellum": {"tag": "v9.8.7", "sha": "0123456789abcdef0123456789abcdef01234567",
-               "sdk_digest": "1" * 64, "gpu_runtime_digest": "2" * 64},
+               "sdk_digest": "1" * 64, "sdk_manifest_digest": "4" * 64,
+               "gpu_runtime_digest": "2" * 64},
     "render_toolchain": {"lock_digest": "3" * 64},
 }
 # Set anywhere in the tree, these make FetchContent use a source other than the

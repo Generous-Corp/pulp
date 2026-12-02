@@ -7,10 +7,13 @@ import argparse
 import hashlib
 import json
 import re
+import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "scripts"))
 LOCK = ROOT / "pulp.lock"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -37,9 +40,10 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
     vellum = lock.get("vellum")
     if not isinstance(vellum, dict):
         return [*errors, "vellum must be an object"]
-    required = {"tag", "sha", "sdk_url", "sdk_digest", "gpu_runtime_digest"}
+    required = {"tag", "sha", "sdk_url", "sdk_digest", "sdk_manifest_digest", "gpu_runtime_digest"}
     if set(vellum) != required:
-        errors.append("vellum must contain exactly tag, sha, sdk_url, sdk_digest and gpu_runtime_digest")
+        errors.append("vellum must contain exactly tag, sha, sdk_url, sdk_digest, sdk_manifest_digest "
+                      "and gpu_runtime_digest")
     tag, sha = vellum.get("tag"), vellum.get("sha")
     if not isinstance(tag, str) or not TAG.fullmatch(tag):
         errors.append("vellum.tag must be a release tag such as v0.2.0")
@@ -48,7 +52,7 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
     sdk_url = vellum.get("sdk_url")
     if not isinstance(sdk_url, str) or not sdk_url.startswith("https://"):
         errors.append("vellum.sdk_url must be an https URL")
-    for field in ("sdk_digest", "gpu_runtime_digest"):
+    for field in ("sdk_digest", "sdk_manifest_digest", "gpu_runtime_digest"):
         value = vellum.get(field)
         if not isinstance(value, str) or not HEX64.fullmatch(value):
             errors.append(f"vellum.{field} must be lowercase 64-hex")
@@ -69,6 +73,17 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
             continue
         if digest != vellum.get(field):
             errors.append(f"{field} mismatch: lock {vellum.get(field)}, file {digest}")
+    if sdk_archive is not None and not errors:
+        # The staging manifest the archive produces is what an install checks a
+        # staged copy against; the lock anchors it.
+        from bundle_vellum_sdk import archive_manifest_digest  # noqa: PLC0415
+        try:
+            manifest = archive_manifest_digest(sdk_archive, vellum["sdk_digest"])
+        except (OSError, ValueError, tarfile.TarError) as exc:
+            return [*errors, f"cannot stage {sdk_archive} to hash its manifest: {exc}"]
+        if manifest != vellum.get("sdk_manifest_digest"):
+            errors.append(f"sdk_manifest_digest mismatch: lock {vellum.get('sdk_manifest_digest')}, "
+                          f"archive's staging manifest {manifest}")
     return errors
 
 

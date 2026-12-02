@@ -24,6 +24,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -37,12 +38,28 @@ sys.path.insert(0, str(RELEASE_MODULE.parent))
 import vellum_release  # noqa: E402
 
 SUPPORTED_PLATFORMS = {"darwin-arm64"}
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _lock(path: Path) -> tuple[str, str, str]:
     data = json.loads(path.read_text(encoding="utf-8"))
     vellum = data["vellum"]
     return vellum["tag"], vellum["sdk_digest"], vellum["sdk_url"]
+
+
+def lock_manifest_digest(path: Path) -> str:
+    """pulp.lock's vellum.sdk_manifest_digest: the sha256 of the pinned archive's staging manifest.
+
+    A staging's manifest sits beside the tree it describes, so anyone who can
+    edit one file there can edit the other. The lock is what anchors it: a
+    staged pinned SDK counts only when its manifest hashes to this value.
+    """
+    value = json.loads(path.read_text(encoding="utf-8"))["vellum"].get("sdk_manifest_digest")
+    if not isinstance(value, str) or not HEX64.fullmatch(value):
+        raise vellum_release.Refusal(
+            "pulp.lock has no valid vellum.sdk_manifest_digest, so a staged Vellum SDK's "
+            "manifest cannot be anchored; run tools/deps/pulp_lock_update.py for the pinned tag")
+    return value
 
 
 def archive_name(tag: str, platform: str) -> str:
@@ -191,7 +208,8 @@ def bundle(*, lock_path: Path, prefix: Path, platform: str, archive: Path | None
     resolved, digest = resolve_archive(lock_path, platform, archive, archive_dir, fetch)
     if resolved is None:
         raise FileNotFoundError(digest)
-    return _publish(resolved, digest, _lock(lock_path)[0], prefix, integrations)
+    return _publish(resolved, digest, _lock(lock_path)[0], prefix, integrations,
+                    lock_manifest_digest(lock_path))
 
 
 def staged_sdk_root(prefix: Path, tag: str) -> Path:
@@ -212,6 +230,9 @@ def staged_digest(prefix: Path, tag: str) -> str | None:
 
 
 MANIFEST_NAME = "pulp-sdk-manifest.txt"
+# pulp.lock's vellum.sdk_manifest_digest is the sha256 of this format's bytes
+# for the pinned archive, so any change to what the manifest records (a new
+# schema, file modes) must regenerate that field (tools/deps/pulp_lock_update.py).
 MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v2"
 
 
@@ -244,6 +265,13 @@ def write_sdk_manifest(staged: Path, digest: str) -> Path:
     sorted order. Call it before the digest marker and the manifest itself are
     written into <staged>.
     """
+    manifest = staged.parent / MANIFEST_NAME
+    manifest.write_bytes(manifest_bytes(staged, digest))
+    return manifest
+
+
+def manifest_bytes(staged: Path, digest: str) -> bytes:
+    """The manifest write_sdk_manifest records for the tree at <staged>, as bytes."""
     lines = [f"{MANIFEST_SCHEMA}\t{digest}"]
     for root, dirs, files in os.walk(staged, followlinks=False):
         here = Path(root)
@@ -261,9 +289,33 @@ def write_sdk_manifest(staged: Path, digest: str) -> Path:
                 lines.append(f"link\t{os.readlink(path)}\t{relative}")
             else:
                 lines.append(f"file\t{vellum_release.file_digest(path)}\t{relative}")
-    manifest = staged.parent / MANIFEST_NAME
-    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return manifest
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def archive_manifest_digest(archive: Path, digest: str) -> str:
+    """The sha256 of the manifest a staging of <archive> writes; what pulp.lock pins.
+
+    The archive is hashed against <digest> and extracted the way staging does,
+    so the value matches what bundle_vellum_sdk.py writes on any host.
+    """
+    with tempfile.TemporaryDirectory(prefix="pulp-vellum-manifest-") as raw:
+        unpacked = Path(raw) / "vellum"
+        unpacked.mkdir()
+        _safe_extract(_private_copy(archive, Path(raw) / "archive.tar.gz", digest), unpacked)
+        return hashlib.sha256(manifest_bytes(unpacked, digest)).hexdigest()
+
+
+def manifest_anchor_error(manifest: Path, expected: str) -> str | None:
+    """Why the staged manifest at <manifest> is not pulp.lock's anchored one, or None."""
+    actual = file_sha256(manifest)
+    if actual == expected:
+        return None
+    return (f"its staging manifest hashes to {actual}, not pulp.lock's "
+            f"vellum.sdk_manifest_digest {expected}")
 
 
 def _private_copy(source: Path, destination: Path, digest: str) -> Path:
@@ -283,7 +335,8 @@ def _private_copy(source: Path, destination: Path, digest: str) -> Path:
     return destination
 
 
-def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path) -> Path:
+def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: Path,
+             expected_manifest: str | None = None) -> Path:
     prefix.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pulp-vellum-stage-", dir=prefix.parent) as raw:
         unpacked = Path(raw) / "vellum"
@@ -326,6 +379,12 @@ def _publish(resolved: Path, digest: str, tag: str, prefix: Path, integrations: 
             _merge_notice(staging_root, staged_sdk)
             staged_notice = staging_root / "NOTICE.md"
             staged_manifest = write_sdk_manifest(staged_sdk, digest)
+            if expected_manifest is not None:
+                # The pinned archive must stage to exactly the manifest the lock
+                # names, before anything that means "staged" is written.
+                problem = manifest_anchor_error(staged_manifest, expected_manifest)
+                if problem:
+                    raise ValueError(f"the pinned Vellum SDK {tag}: {problem}")
             staged_digest = staging_root / "pulp-sdk-digest.txt"
             staged_digest.write_text(digest + "\n", encoding="utf-8")
             pending.write_text(sdk_root.name + "\n", encoding="utf-8")
@@ -451,12 +510,19 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
         assert prefix_root is not None
         prefix = prefix_root / tag
     pinned = tag == lock_tag
+    lock_manifest = lock_manifest_digest(lock_path) if pinned else None
     recorded = staged_digest(prefix, tag)
     if recorded is not None:
         if pinned and recorded != lock_digest:
             raise vellum_release.Refusal(
                 f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)} has digest {recorded}, "
                 f"not pulp.lock's {lock_digest}; remove that directory and configure again")
+        if lock_manifest is not None:
+            problem = manifest_anchor_error(staged_sdk_root(prefix, tag) / MANIFEST_NAME, lock_manifest)
+            if problem:
+                raise vellum_release.Refusal(
+                    f"the Vellum SDK staged at {staged_sdk_root(prefix, tag)}: {problem}; "
+                    f"remove that directory and configure again")
         source = "cache"
         digest = recorded
     else:
@@ -474,7 +540,7 @@ def _select(*, selection: str, lock_path: Path, cache_dir: Path, prefix_root: Pa
             if not (archive.is_file() and vellum_release.file_digest(archive) == digest):
                 release.fetch(fetcher, name, archive)
         try:
-            _publish(archive, digest, tag, prefix, integrations)
+            _publish(archive, digest, tag, prefix, integrations, lock_manifest)
         except (OSError, ValueError) as error:
             raise vellum_release.Refusal(f"could not stage Vellum {tag}: {error}") from error
         source = "fetched"
@@ -540,7 +606,7 @@ def main() -> int:
         staged = bundle(lock_path=args.lock, prefix=args.prefix, platform=args.platform,
                         archive=args.archive, archive_dir=args.archive_dir,
                         integrations=args.integrations, fetch=args.fetch)
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (vellum_release.Refusal, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"bundle-vellum-sdk: {exc}", flush=True)
         return 1
     print(f"bundle-vellum-sdk: staged {staged}")

@@ -19,8 +19,12 @@
 #       <installed-root> matches that manifest, which covers the whole release
 #       archive (sdk/ and the CLI and tooling beside it), with nothing added
 #       but the provenance record itself. It is the pinned release when that
-#       digest is <lock-file>'s vellum.sdk_digest and its tag is v<version>.
-#       Anything else is recorded as local, unverified, with the reason.
+#       digest is <lock-file>'s vellum.sdk_digest, its tag is v<version>, and the
+#       manifest hashes to <lock-file>'s vellum.sdk_manifest_digest. The manifest
+#       sits beside the tree it describes, so without that anchor a staging
+#       edited together with its manifest would read as the pinned release; a
+#       pinned archive whose manifest does not match the lock is recorded as
+#       local. Anything else is recorded as local, unverified, with the reason.
 include_guard(GLOBAL)
 
 function(pulp_vellum_sdk_dedicated_root root out)
@@ -117,10 +121,15 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
     get_filename_component(_staging_name "${_staging}" NAME)
     set(_lock_tag "")
     set(_lock_digest "")
+    set(_lock_manifest "")
     if(EXISTS "${lock_file}")
         file(READ "${lock_file}" _lock)
         string(JSON _lock_tag ERROR_VARIABLE _ignored GET "${_lock}" vellum tag)
         string(JSON _lock_digest ERROR_VARIABLE _ignored GET "${_lock}" vellum sdk_digest)
+        string(JSON _lock_manifest ERROR_VARIABLE _lock_manifest_error GET "${_lock}" vellum sdk_manifest_digest)
+        if(_lock_manifest_error)
+            set(_lock_manifest "")
+        endif()
     endif()
 
     set(_reason "")
@@ -150,6 +159,15 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
                 else()
                     _pulp_vellum_sdk_manifest_mismatch("${_manifest}" "${installed}" _reason)
                 endif()
+                file(SHA256 "${_manifest}" _manifest_digest)
+                # The pinned archive's manifest must be the one the lock anchors.
+                if(_reason STREQUAL "" AND _digest STREQUAL _lock_digest AND _lock_tag STREQUAL "v${version}")
+                    if(NOT _lock_manifest MATCHES "^[0-9a-f]+$")
+                        set(_reason "pulp.lock has no vellum.sdk_manifest_digest, so the staging manifest cannot be anchored")
+                    elseif(NOT _manifest_digest STREQUAL _lock_manifest)
+                        set(_reason "its staging manifest hashes to ${_manifest_digest}, not pulp.lock's vellum.sdk_manifest_digest ${_lock_manifest}")
+                    endif()
+                endif()
             endif()
         endif()
     endif()
@@ -168,6 +186,7 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
         # The digest of the release archive; the SDK carries all of it, every
         # file of which matched the manifest staged from it.
         string(JSON _json SET "${_json}" archive_sha256 "\"${_digest}\"")
+        string(JSON _json SET "${_json}" manifest_sha256 "\"${_manifest_digest}\"")
         string(JSON _json SET "${_json}" bundled "\".\"")
         string(JSON _json SET "${_json}" verified "true")
     else()
@@ -180,6 +199,9 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
     if(_lock_tag)
         string(JSON _json SET "${_json}" lock_tag "\"${_lock_tag}\"")
         string(JSON _json SET "${_json}" lock_sdk_digest "\"${_lock_digest}\"")
+        if(NOT _lock_manifest STREQUAL "")
+            string(JSON _json SET "${_json}" lock_sdk_manifest_digest "\"${_lock_manifest}\"")
+        endif()
     endif()
     set(${out} "${_json}" PARENT_SCOPE)
 endfunction()

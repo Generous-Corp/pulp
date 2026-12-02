@@ -11,6 +11,11 @@
 #                       setup.sh or configure (PulpVellumResolve.cmake) stages
 #                       the pinned SDK, and when a caller supplies
 #                       PULP_VELLUM_SDK_ARCHIVE.
+#   sdk_manifest_digest sha256 of the manifest bundle_vellum_sdk.py writes when it
+#                       stages that archive. Staging and its cache reuse refuse a
+#                       manifest that differs, and an install records the bundled
+#                       Vellum as the pinned release only when the manifest it
+#                       checked the copy against hashes to it.
 #   render_toolchain    lock_digest is sha256 of the exact bytes of
 #                       gpu-runtime/renderer-lock.json at vellum.sha. Configure only
 #                       checks its shape; tools/deps/audit.py --strict reads that file
@@ -25,7 +30,7 @@ string(JSON _pulp_lock_schema ERROR_VARIABLE _pulp_lock_error GET "${_pulp_vellu
 if(_pulp_lock_error OR NOT _pulp_lock_schema STREQUAL "pulp.lock.v1")
     message(FATAL_ERROR "Pulp: pulp.lock has an invalid schema")
 endif()
-foreach(_field tag sha sdk_digest gpu_runtime_digest)
+foreach(_field tag sha sdk_digest sdk_manifest_digest gpu_runtime_digest)
     string(JSON _value ERROR_VARIABLE _error GET "${_pulp_vellum_lock}" vellum ${_field})
     if(_error OR _value STREQUAL "")
         message(FATAL_ERROR "Pulp: pulp.lock is missing vellum.${_field}")
@@ -37,7 +42,7 @@ foreach(_field tag sha sdk_digest gpu_runtime_digest)
     endif()
     if(_field STREQUAL "sha" AND (NOT _value_length EQUAL 40 OR NOT _value MATCHES "^[0-9a-f]+$"))
         message(FATAL_ERROR "Pulp: pulp.lock vellum.sha is not a lowercase 40-hex SHA")
-    elseif((_field STREQUAL "sdk_digest" OR _field STREQUAL "gpu_runtime_digest") AND (NOT _value_length EQUAL 64 OR NOT _value MATCHES "^[0-9a-f]+$"))
+    elseif(_field MATCHES "_digest$" AND (NOT _value_length EQUAL 64 OR NOT _value MATCHES "^[0-9a-f]+$"))
         message(FATAL_ERROR "Pulp: pulp.lock vellum.${_field} is not a lowercase 64-hex digest")
     endif()
     set(PULP_VELLUM_${_field} "${_value}")

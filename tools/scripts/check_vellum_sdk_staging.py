@@ -176,6 +176,13 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     archive = record.get("archive_sha256", "")
     if not HEX64_RE.match(str(archive)) or archive != digest:
         errors.append(f"the bundled Vellum's archive digest {archive!r} is not pulp.lock's {digest}")
+    lock_manifest = vellum.get("sdk_manifest_digest")
+    manifest = record.get("manifest_sha256", "")
+    if not isinstance(lock_manifest, str) or not HEX64_RE.match(lock_manifest):
+        errors.append("pulp.lock has no valid vellum.sdk_manifest_digest to anchor the record")
+    elif manifest != lock_manifest:
+        errors.append(f"the bundled Vellum was checked against a staging manifest {manifest!r}, "
+                      f"not pulp.lock's vellum.sdk_manifest_digest {lock_manifest}")
     return errors
 
 
@@ -248,6 +255,12 @@ def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[
             return [f"--archive {archive.name} has digest {actual}, not pulp.lock's {digest}"]
         bundle_vellum_sdk._safe_extract(private, unpacked)
         expected = _tree(unpacked)
+        # The lock's manifest anchor must be the manifest this archive stages
+        # to, so a lock edited to match a forged manifest is caught here.
+        manifest = hashlib.sha256(bundle_vellum_sdk.manifest_bytes(unpacked, digest)).hexdigest()
+        if manifest != vellum.get("sdk_manifest_digest"):
+            return [f"pulp.lock's vellum.sdk_manifest_digest {vellum.get('sdk_manifest_digest')!r} is not "
+                    f"the staging manifest of its pinned {tag} archive ({manifest})"]
     try:
         present = _tree(installed)
     except OSError as exc:

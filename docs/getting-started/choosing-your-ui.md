@@ -70,7 +70,9 @@ than the pinned one, since that pairing has not been tested. `latest` never
 falls back to the pinned release: offline, configure stops and names the
 releases already staged.
 
-A pinned release must match the `sdk_digest` in `pulp.lock`. For `latest` and
+A pinned release must match the `sdk_digest` in `pulp.lock`, and its staged
+copy's manifest must match `sdk_manifest_digest`; configure refuses a staging
+that does not and names the directory to remove. For `latest` and
 an explicit tag the checks are for integrity, not authorship: the release must
 be immutable, and the archive must match both its own `SHA256SUMS` and the
 digest GitHub records for it.

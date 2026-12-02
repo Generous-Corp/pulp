@@ -89,6 +89,7 @@ def body(tag: str, lock: dict) -> str:
         f"- commit `{v['sha']}`\n"
         f"- sdk `{v['sdk_url']}`\n"
         f"- sdk_digest `{v['sdk_digest']}`\n"
+        f"- sdk_manifest_digest `{v['sdk_manifest_digest']}` (the staging manifest of that archive)\n"
         f"- gpu_runtime_digest `{v['gpu_runtime_digest']}`\n"
         f"- renderer lock digest `{lock['render_toolchain']['lock_digest']}`\n\n"
         "Both archives were downloaded and hashed, and the hashes match the checksums "

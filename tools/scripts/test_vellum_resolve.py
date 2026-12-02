@@ -55,6 +55,9 @@ CANONICAL = "https://github.com/Generous-Corp/vellum/releases/download/"
 
 import vellum_release  # noqa: E402
 
+sys.path.insert(0, str(HERE))
+import bundle_vellum_sdk  # noqa: E402
+
 
 class Fetcher(vellum_release.Fetcher):
     """Serves releases from PULP_VELLUM_TEST_FIXTURE, logs requests, goes offline on demand."""
@@ -187,13 +190,16 @@ class ResolveCase(unittest.TestCase):
         publish(self.fixture, NEWER)
         publish(self.fixture, PRERELEASE, prerelease=True)
         publish(self.fixture, DRAFT, draft=True)
+        pinned_archive = self.fixture / "releases" / PINNED / f"vellum-sdk-{PINNED.removeprefix('v')}-darwin-arm64.tar.gz"
+        self.pinned_manifest = bundle_vellum_sdk.archive_manifest_digest(pinned_archive, self.pinned_digest)
         self.lock = self.base / "pulp.lock"
         self.lock.write_text(json.dumps({
             "schema": "pulp.lock.v1",
             "vellum": {
                 "tag": PINNED, "sha": "a" * 40,
                 "sdk_url": f"{CANONICAL}{PINNED}/vellum-sdk-1.0.0-darwin-arm64.tar.gz",
-                "sdk_digest": self.pinned_digest, "gpu_runtime_digest": GPU_DIGEST,
+                "sdk_digest": self.pinned_digest, "sdk_manifest_digest": self.pinned_manifest,
+                "gpu_runtime_digest": GPU_DIGEST,
             },
             "render_toolchain": {"lock_digest": "b" * 64},
         }, indent=2) + "\n", encoding="utf-8")
@@ -302,6 +308,25 @@ class VellumResolveTests(ResolveCase):
         self.assertEqual(manifest.read_text(encoding="utf-8").splitlines(keepends=True)[0],
                          expected_head)
         self.assertFalse((staged / "sdk" / "stale.txt").exists())
+
+    @needs_darwin_arm64
+    def test_a_staging_edited_together_with_its_manifest_is_refused(self) -> None:
+        # The forgery the lock anchor exists for: a staged file and its manifest
+        # line changed together still agree with each other, not with the lock.
+        self.assertConfigured(self.configure("-DPULP_UI=vellum"))
+        staged = self.sdk_root / PINNED / "share/pulp/vellum-sdk" / PINNED.removeprefix("v")
+        manifest = staged / "pulp-sdk-manifest.txt"
+        lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+        index = next(i for i, line in enumerate(lines) if line.startswith("file\t"))
+        relative = lines[index].rstrip("\n").split("\t")[2]
+        (staged / relative).write_bytes(b"forged\n")
+        lines[index] = f"file\t{hashlib.sha256(b'forged\n').hexdigest()}\t{relative}\n"
+        manifest.write_text("".join(lines), encoding="utf-8")
+        result = self.configure("-DPULP_UI=vellum")
+        self.assertNotEqual(result.code, 0, result.output)
+        unwrapped = " ".join(result.output.split())  # CMake wraps the error text
+        self.assertIn("not pulp.lock's vellum.sdk_manifest_digest", unwrapped)
+        self.assertIn("remove that directory", unwrapped)
 
     @needs_darwin_arm64
     def test_option_alone_requests_vellum(self) -> None:

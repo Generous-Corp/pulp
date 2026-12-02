@@ -2318,7 +2318,13 @@ mismatched mode metadata fails rather than skipping the Vellum checks. The gate
 refuses such an SDK unless that record says `pinned-release`, `verified: true`, with
 `pulp.lock`'s tag and archive digest. A developer's local Vellum is recorded
 `local` and can never ship. The record rests on a manifest staged beside the
-Vellum, so the gate also takes `--archive` (the pinned archive the release
+Vellum, which anyone who can edit the staging can edit too, so `pulp.lock` pins
+its sha256 as `vellum.sdk_manifest_digest`: the install records `pinned-release`
+only when the manifest it checked the copy against hashes to that value (and
+says which, as `manifest_sha256`), staging and its cache reuse refuse a pinned
+archive whose manifest differs, and the gate requires the record's value and
+re-derives the lock's from the archive. `tools/deps/pulp_lock_update.py` writes
+the field; a change to what the manifest records must regenerate it. The gate also takes `--archive` (the pinned archive the release
 already downloaded), re-hashes it against the lock, hashes and extracts one
 private copy of it and compares the bundled tree with it: paths, directories,
 contents, symlink targets and modes. Every directory down to the pinned version
