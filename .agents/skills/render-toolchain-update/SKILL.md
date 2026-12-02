@@ -772,9 +772,11 @@ lacks the field. Rules that keep the anchor honest:
 - **Remove the whole tag directory to recover.** A refused staging names
   `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
   leaves integrations that the next staging refuses to overwrite.
-- **Install provenance checks a mode policy, not exec bits.** No entry below
-  the copy's root (the root itself follows the installing user's umask) may be
-  group- or other-writable or carry a setuid, setgid or sticky bit. Owner-execute
+- **Install provenance checks a mode policy, not exec bits.** No file or
+  directory below the copy's root (the root itself follows the installing
+  user's umask) may be group- or other-writable or carry a setuid, setgid or
+  sticky bit. Symlinks are skipped: their own mode means nothing, and the
+  manifest already pins each link's target. Owner-execute
   bits are not checked there: the manifest records no modes, so the only
   baseline at install time is the mutable staging. The release gate's
   `--archive` comparison authenticates them against the pinned archive. The
