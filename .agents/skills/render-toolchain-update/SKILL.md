@@ -772,14 +772,14 @@ lacks the field. Rules that keep the anchor honest:
 - **Remove the whole tag directory to recover.** A refused staging names
   `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
   leaves integrations that the next staging refuses to overwrite.
-- **Install provenance checks modes without the manifest.** No entry below the
-  copy's root (the root itself follows the installing user's umask) may be
-  group- or other-writable or carry a setuid, setgid or sticky bit. Every
-  owner-executable regular file in the copy must be owner-executable in the
-  staging, and the reverse holds for the staging's files the copy has (staging
-  metadata such as the manifest is not executable on either side). The install
-  copies with `USE_SOURCE_PERMISSIONS` and pins directories to 0755, so an
-  honest install passes under any umask. Modes are read with `stat(1)`, not
+- **Install provenance checks a mode policy, not exec bits.** No entry below
+  the copy's root (the root itself follows the installing user's umask) may be
+  group- or other-writable or carry a setuid, setgid or sticky bit. Owner-execute
+  bits are not checked there: the manifest records no modes, so the only
+  baseline at install time is the mutable staging. The release gate's
+  `--archive` comparison authenticates them against the pinned archive. The
+  install copies with `USE_SOURCE_PERMISSIONS` and pins directories to 0755, so
+  an honest install passes under any umask. Modes are read with `stat(1)`, not
   `find -perm`: BSD find ignores setuid and setgid on a nosuid volume
   (`/Volumes/Atelier` is one), so a `-perm -u+s` test passes a setuid file.
 - **Install provenance checks the anchor first.** It checks the anchor before it opens

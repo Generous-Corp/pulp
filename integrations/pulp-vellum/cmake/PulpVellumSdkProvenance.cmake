@@ -18,8 +18,8 @@
 #       directory named <version>) and every file and symlink of
 #       <installed-root> matches that manifest, which covers the whole release
 #       archive (sdk/ and the CLI and tooling beside it), with nothing added
-#       but the provenance record itself, and the copy's permissions agree
-#       with the staging (see _pulp_vellum_sdk_mode_mismatch). It is the pinned release when that
+#       but the provenance record itself, and the copy's permissions keep the
+#       policy in _pulp_vellum_sdk_mode_mismatch. It is the pinned release when that
 #       digest is <lock-file>'s vellum.sdk_digest, its tag is v<version>, and the
 #       manifest hashes to <lock-file>'s vellum.sdk_manifest_digest. The manifest
 #       sits beside the tree it describes, so without that anchor a staging
@@ -177,18 +177,18 @@ function(_pulp_vellum_sdk_modes root out)
     set(${out} "${_entries}" PARENT_SCOPE)
 endfunction()
 
-# Sets `out` to the reason the installed copy's permissions are not the staged
-# release's, or empty. The manifest records no modes (its anchor is computed on
-# Linux, where extracted directory modes follow the umask), so modes are
-# checked here, on this host, against two things that need no stored value:
-#   * a policy: no entry below the copy's root (which the install creates with
-#     the user's umask), other than a symlink, may be writable by group or
-#     others or carry a setuid, setgid or sticky bit (staging extracts without
-#     them, and the install creates directories 0755);
-#   * the staging itself: the regular files executable by their owner are the
-#     same set in the copy as in the staging it was installed from (the install
-#     copies with USE_SOURCE_PERMISSIONS).
-function(_pulp_vellum_sdk_mode_mismatch staging installed out)
+# Sets `out` to the reason the installed copy's permissions break the policy,
+# or empty: no entry below the copy's root (which the install creates with the
+# user's umask), other than a symlink, may be writable by group or others or
+# carry a setuid, setgid or sticky bit. Staging extracts without them and the
+# install creates directories 0755, so an honest copy passes.
+#
+# Owner-execute bits are not checked here. The manifest records no modes (its
+# anchor is computed on Linux, where extracted directory modes follow the
+# umask), so the only baseline at install time is the mutable staging, which
+# cannot authenticate them. The release gate authenticates them: its --archive
+# check compares the bundled tree, modes included, with the pinned archive.
+function(_pulp_vellum_sdk_mode_mismatch installed out)
     set(${out} "" PARENT_SCOPE)
     _pulp_vellum_sdk_modes("${installed}" _entries ! -type l)
     if(_entries MATCHES "^ERROR: ")
@@ -204,40 +204,6 @@ function(_pulp_vellum_sdk_mode_mismatch staging installed out)
         string(SUBSTRING "${_mode}" 3 1 _other)
         if(NOT _special STREQUAL "0" OR _group MATCHES "[2367]" OR _other MATCHES "[2367]")
             set(${out} "${_rel} has a mode the staged release never has (${_mode}: writable by others, or a special bit)" PARENT_SCOPE)
-            return()
-        endif()
-    endforeach()
-    set(_sets "")
-    foreach(_side staged copy)
-        if(_side STREQUAL "staged")
-            set(_tree "${staging}")
-        else()
-            set(_tree "${installed}")
-        endif()
-        _pulp_vellum_sdk_modes("${_tree}" _files -type f)
-        if(_files MATCHES "^ERROR: ")
-            string(REGEX REPLACE "^ERROR: " "" _why "${_files}")
-            set(${out} "its permissions could not be read (${_why})" PARENT_SCOPE)
-            return()
-        endif()
-        set(_exec_${_side} "")
-        foreach(_entry IN LISTS _files)
-            string(SUBSTRING "${_entry}" 1 1 _owner)
-            if(_owner MATCHES "[1357]")
-                string(SUBSTRING "${_entry}" 5 -1 _rel)
-                list(APPEND _exec_${_side} "${_rel}")
-            endif()
-        endforeach()
-    endforeach()
-    foreach(_rel IN LISTS _exec_copy)
-        if(NOT _rel IN_LIST _exec_staged)
-            set(${out} "${_rel} is executable in the copy but not in the staged release" PARENT_SCOPE)
-            return()
-        endif()
-    endforeach()
-    foreach(_rel IN LISTS _exec_staged)
-        if(NOT _rel IN_LIST _exec_copy AND EXISTS "${installed}/${_rel}")
-            set(${out} "${_rel} is executable in the staged release but not in the copy" PARENT_SCOPE)
             return()
         endif()
     endforeach()
@@ -311,7 +277,7 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
                 else()
                     _pulp_vellum_sdk_manifest_mismatch("${_manifest_text}" "${installed}" _reason)
                     if(_reason STREQUAL "")
-                        _pulp_vellum_sdk_mode_mismatch("${_staging}" "${installed}" _reason)
+                        _pulp_vellum_sdk_mode_mismatch("${installed}" _reason)
                     endif()
                 endif()
             endif()

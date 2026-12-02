@@ -1120,7 +1120,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
     # Modes: the manifest records none, so the copy's permissions are checked
-    # against a policy and against the staging it came from.
+    # against a policy.
     # Each forbidden bit on its own, on an entry whose owner-execute bit
     # matches the staging, so only the policy can refuse it. vellum_cli.py is
     # executable in the staging; core.hpp is not; sdk/include is a directory.
@@ -1170,10 +1170,14 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     _provenance_copy("${_staged}" exec-header _copy)
     file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
         OWNER_EXECUTE GROUP_READ WORLD_READ)
-    _provenance_expect("a header made executable" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "core.hpp is executable in the copy")
+    # Owner-execute bits are not provenance's to judge: with no mode in the
+    # manifest, the only baseline here is the mutable staging. The release
+    # gate authenticates them against the pinned archive
+    # (test_check_vellum_sdk_staging.py: test_release_refuses_a_changed_file_mode).
+    _provenance_expect("a header made executable" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
     _provenance_copy("${_staged}" lost-exec _copy)
     file(CHMOD "${_copy}/vellum_cli.py" FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
-    _provenance_expect("a tool that lost its x bit" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "vellum_cli.py is executable in the staged release")
+    _provenance_expect("a tool that lost its x bit" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
 
     # The copy's own root is made by the install with the installing user's
     # umask; it is not part of the release, so a group-writable root is fine.
