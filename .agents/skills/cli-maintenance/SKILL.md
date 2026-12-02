@@ -2585,6 +2585,12 @@ force-loading `pulp-view-core` would no longer pull the importer's objects.
 Guard each entry with `if(TARGET …)` (the importer target exists only with
 `PULP_ENABLE_DESIGN_IMPORT=ON`).
 
+## `pulp content` copies no links
+
+`copy_declared_content` checks every file it takes with `symlink_status` and
+`hard_link_count` and refuses a symlink or a hard-linked file before writing
+(the vellum#940 ruling); see the `content` skill.
+
 ## `$PULP_HOME/cache` holds directories, not only files
 
 Other tools write there too: the browser-capture probe keeps a directory at

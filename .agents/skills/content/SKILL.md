@@ -107,6 +107,14 @@ forms (`/x`, `\x`, `C:x`, `\\server\share`), `.`/`..`/empty components, and any
 Windows is refused on macOS and Linux as well. A pack authored with backslash
 separators or colons in file names therefore fails validation everywhere.
 
+## A directory pack may not hold links
+
+`copy_declared_content` (`pulp content install` / `update` from a directory)
+refuses a symlink and a regular file with more than one hard link, the
+manifest included, before it writes anything. A hard link inside the pack can
+name a file outside it, and no path check can tell the two apart (the vellum#940
+ruling). `.pulpcontent` archives are unpacked by miniz, which writes no links.
+
 ## Archives are size-budgeted from the central directory
 
 A `.pulpcontent` archive declares each entry's decompressed size, so
