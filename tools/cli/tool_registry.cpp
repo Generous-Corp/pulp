@@ -478,7 +478,11 @@ static std::string archive_member_refusal(const fs::path& archive, const std::st
                 name.erase(0, 1);
             if (matched >= names.size() || names[matched] != name)
                 return cannot_list();
-            types.push_back(mode.empty() ? '?' : mode.front());
+            // `?` is a Unix entry with no file-type bits, as Python's
+            // zipfile writes by default; unzip makes it a regular file, and
+            // the walk after extraction checks what it made.
+            const char type = mode.empty() ? '!' : mode.front();
+            types.push_back(type == '?' ? '-' : type);
             ++matched;
         }
         if (matched != names.size())
