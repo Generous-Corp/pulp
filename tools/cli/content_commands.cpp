@@ -11,7 +11,7 @@
 
 #include <pulp/audio/sample_bank.hpp>
 #include <pulp/runtime/crypto.hpp>
-#include <pulp/state/content_copy.hpp>
+#include <pulp/state/content_registry.hpp>
 #include <pulp/state/content_install_limits.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
 

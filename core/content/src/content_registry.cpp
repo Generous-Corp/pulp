@@ -3,7 +3,6 @@
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/runtime/system.hpp>
 #include <pulp/state/content_registry.hpp>
-#include <pulp/state/content_copy.hpp>
 
 #include <pulp/runtime/safe_relative_path.hpp>
 

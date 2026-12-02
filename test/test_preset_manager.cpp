@@ -3,7 +3,6 @@
 #include <choc/text/choc_JSON.h>
 #include "preset_test_sandbox.hpp"
 #include <pulp/runtime/crypto.hpp>
-#include <pulp/state/content_copy.hpp>
 #include <pulp/state/content_registry.hpp>
 #include <pulp/state/preset_manager.hpp>
 #include "../external/miniz/miniz.h"

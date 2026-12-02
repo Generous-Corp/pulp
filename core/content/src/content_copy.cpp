@@ -1,4 +1,4 @@
-#include <pulp/state/content_copy.hpp>
+#include <pulp/state/content_registry.hpp>
 
 #include <pulp/runtime/safe_relative_path.hpp>
 

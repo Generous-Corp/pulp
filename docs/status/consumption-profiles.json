@@ -215,7 +215,6 @@
       "pulp/canvas/view_effect.hpp"
     ],
     "core/content/include": [
-      "pulp/state/content_copy.hpp",
       "pulp/state/content_install_limits.hpp",
       "pulp/state/content_registry.hpp"
     ],
