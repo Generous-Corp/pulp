@@ -15,7 +15,7 @@
 #
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR.
 
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.24)
 foreach(_required PULP_SOURCE_DIR FIXTURE_DIR)
     if(NOT ${_required})
         message(FATAL_ERROR "test_examples_vellum_mode: ${_required} is required")
@@ -138,6 +138,7 @@ endif()
 list(GET _added_skipped 0 _one)
 file(MAKE_DIRECTORY "${FIXTURE_DIR}")
 file(WRITE "${FIXTURE_DIR}/left_out.cmake"
+    "cmake_minimum_required(VERSION 3.24)\n"
     "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
     "set(PROJECT_SOURCE_DIR \"${PULP_SOURCE_DIR}\")\n"
     "include(\"${_module}\")\n"
@@ -175,6 +176,7 @@ foreach(_git_args IN ITEMS "init;-q" "add;docs;examples/tracked-new")
 endforeach()
 function(_run_unclassified name)
     file(WRITE "${FIXTURE_DIR}/${name}.cmake"
+        "cmake_minimum_required(VERSION 3.24)\n"
         "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
         "set(PROJECT_SOURCE_DIR \"${_repo}\")\n"
         "include(\"${_module}\")\n"
