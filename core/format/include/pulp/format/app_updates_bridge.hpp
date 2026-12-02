@@ -13,6 +13,9 @@
 
 namespace pulp::format {
 
-void add_app_update_handlers(view::EditorBridge& bridge);
+// Spelled from the global namespace: in an SDK built without Pulp's view,
+// processor.hpp declares pulp::format::view, and an unqualified view:: inside
+// pulp::format would find that one instead.
+void add_app_update_handlers(::pulp::view::EditorBridge& bridge);
 
 } // namespace pulp::format
