@@ -115,6 +115,7 @@ enum ParamId : pulp::state::ParamID {
     kRaf1 = 2,      ///< the first requestAnimationFrame callback ran
     kRaf2 = 3,      ///< the nested requestAnimationFrame callback ran
     kTimeout = 4,   ///< the setTimeout(0) queued by the nested frame ran
+    kSettleCalled = 5, ///< the document called __pulpRuntimeSettle__
 };
 
 // Four labels in creation order. Both stacks lay them out as a flex column and
@@ -145,7 +146,7 @@ std::string document(Doc d) {
         s += "L('a', 'ALPHA', 16);\n"
              "requestAnimationFrame(function () {\n";
         if (d != Doc::settling_plain)
-            s += "  if (settleApi) __pulpRuntimeSettle__(4);\n";
+            s += "  if (settleApi) { setParam('SettleCalled', 1); __pulpRuntimeSettle__(4); }\n";
         s += "  L('b', 'BRAVO', 80); setParam('Raf1', 1);\n"
              "  requestAnimationFrame(function () {\n"
              "    L('c', 'CHARLIE', 144); setParam('Raf2', 1);\n"
@@ -177,8 +178,10 @@ class FfabProcessor final : public pulp::format::Processor {
         return d;
     }
     void define_parameters(pulp::state::StateStore& s) override {
-        for (const auto& [id, name] : {std::pair{kSettleApi, "SettleApi"}, std::pair{kRaf1, "Raf1"},
-                                       std::pair{kRaf2, "Raf2"}, std::pair{kTimeout, "Timeout"}}) {
+        for (const auto& [id, name] : {std::pair{kSettleApi, "SettleApi"},
+                                       std::pair{kRaf1, "Raf1"}, std::pair{kRaf2, "Raf2"},
+                                       std::pair{kTimeout, "Timeout"},
+                                       std::pair{kSettleCalled, "SettleCalled"}}) {
             pulp::state::ParamInfo info;
             info.id = id;
             info.name = name;
@@ -228,8 +231,12 @@ class FfabProcessor final : public pulp::format::Processor {
         options.script_name = "main.js";
         session_ =
             std::make_unique<pulp::view::ScriptedUiSession>(*root, state(), std::move(options));
-        if (!session_->load_deferrable())
+        if (!session_->load_deferrable()) {
+            // session_ owns callbacks that may refer to root. Drop it while
+            // root is still alive; the processor must not retain a dead view.
+            session_.reset();
             return nullptr;
+        }
         return root;
     }
 #endif
@@ -302,8 +309,21 @@ Frame decode_png(const std::vector<std::uint8_t>& png) {
     f.h = CGImageGetHeight(image);
     f.rgba.assign(f.w * f.h * 4, 0);
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!cs) {
+        f.w = f.h = 0;
+        f.rgba.clear();
+        CGImageRelease(image);
+        return f;
+    }
     CGContextRef ctx = CGBitmapContextCreate(f.rgba.data(), f.w, f.h, 8, f.w * 4, cs,
                                              kCGImageAlphaPremultipliedLast);
+    if (!ctx) {
+        f.w = f.h = 0;
+        f.rgba.clear();
+        CGColorSpaceRelease(cs);
+        CGImageRelease(image);
+        return f;
+    }
     CGContextDrawImage(ctx, CGRectMake(0, 0, f.w, f.h), image);
     CGContextRelease(ctx);
     CGColorSpaceRelease(cs);
@@ -374,13 +394,18 @@ FrameClass classify(const Frame& f, const Refs& r, std::size_t* to_bg = nullptr,
 struct OpenResult {
     bool skipped = false;
     std::string skip_reason;
-    std::string ordering;          ///< which frame is "first" (see each stack)
+    std::string ordering;          ///< requested ordering (see each stack)
+    std::string observed_ordering; ///< event that supplied the first frame
     bool first_presented = false;  ///< Pulp: prepare_first_frame() presented synchronously
+    bool first_frame_available = false;
+    int first_frame_tick = -1;
     long presented_at_attach = -1; ///< Vellum: frames the host presented inside attach
     long presented_in_ticks = -1;  ///< Vellum: frames the host presented over the ticks
     bool settle_api = false;       ///< the document saw __pulpRuntimeSettle__
+    bool settle_called = false;    ///< the document called __pulpRuntimeSettle__
     std::string stages_at_first;   ///< deferred stages run when the first frame was taken
-    std::vector<Frame> frames;     ///< frames[0] is the first presented frame
+    std::vector<Frame> frames;
+    std::vector<int> sample_ticks; ///< each sample's manually driven tick number
     Frame repeat;                  ///< a second capture of the final state
     bool all_stages_done = false;  ///< every deferred callback ran by the last tick
 };
@@ -388,7 +413,7 @@ struct OpenResult {
 int ticks_to_settled(const OpenResult& o, const Refs& r) {
     for (std::size_t i = 0; i < o.frames.size(); ++i)
         if (classify(o.frames[i], r) == FrameClass::settled)
-            return static_cast<int>(i);
+            return i < o.sample_ticks.size() ? o.sample_ticks[i] : static_cast<int>(i);
     return -1;
 }
 
@@ -448,15 +473,28 @@ OpenResult open_editor(Doc d, const char* /*ordering*/, bool design) {
     bridge.notify_attached();
 
     out.first_presented = bridge.prepare_first_frame(*host);
-    out.stages_at_first = stages(store);
     out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
-    out.frames.push_back(decode_png(host->capture_back_buffer_png()));
+    out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+    if (out.first_presented) {
+        out.first_frame_available = true;
+        out.first_frame_tick = 0;
+        out.observed_ordering = "prepare_first_frame";
+        out.stages_at_first = stages(store);
+        out.frames.push_back(decode_png(host->capture_back_buffer_png()));
+        out.sample_ticks.push_back(0);
+    } else {
+        // A false return means no confirmed presentation occurred. Do not
+        // label the backing-store capture as a first frame.
+        out.observed_ordering = "unavailable";
+        out.stages_at_first = "unavailable";
+    }
 
     const auto pump = pulp::format::make_editor_idle_pump(bridge);
     for (int t = 0; t < kTicks; ++t) {
         sleep_tick();
         pump();
         out.frames.push_back(decode_png(host->capture_back_buffer_png()));
+        out.sample_ticks.push_back(t + 1);
     }
     out.repeat = decode_png(host->capture_back_buffer_png());
     out.all_stages_done = all_stages(store);
@@ -528,24 +566,53 @@ OpenResult open_editor(Doc d, const char* ordering, bool design) {
     const auto before_attach = host->presented_frame_count();
     if (!session->attach({.kind = pulp::format::NativeParentKind::cocoa_view,
                           .handle = (__bridge void*)parent})) {
-        out.skipped = true;
-        out.skip_reason = "the Vellum editor did not attach";
-        return out;
+        FAIL("the Vellum editor failed to attach after passing the GPU availability check");
     }
     out.presented_at_attach = static_cast<long>(host->presented_frame_count() - before_attach);
     const auto capture = [&] { return decode_png(host->capture_back_buffer_png()); };
 
-    if (std::string(ordering) == "idle-first")
+    if (out.presented_at_attach > 0) {
+        out.first_frame_available = true;
+        out.first_frame_tick = 0;
+        out.observed_ordering = "attach";
+        out.stages_at_first = stages(store);
+        out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+        out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+        out.frames.push_back(capture());
+        out.sample_ticks.push_back(0);
+    } else if (std::string(ordering) == "idle-first") {
         session->tick();
-    out.stages_at_first = stages(store);
-    out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
-    out.frames.push_back(capture());
-    REQUIRE(out.frames.front().ok());
+        if (host->presented_frame_count() > before_attach) {
+            out.first_frame_available = true;
+            out.first_frame_tick = 0;
+            out.observed_ordering = "idle";
+            out.stages_at_first = stages(store);
+            out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+            out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+            out.frames.push_back(capture());
+            out.sample_ticks.push_back(0);
+        }
+    }
+    if (!out.first_frame_available) {
+        out.observed_ordering = "unavailable";
+        out.stages_at_first = "unavailable";
+        out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+        out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+    }
     const auto before_ticks = host->presented_frame_count();
     for (int t = 0; t < kTicks; ++t) {
         sleep_tick();
         session->tick();
         out.frames.push_back(capture());
+        out.sample_ticks.push_back(t + 1);
+        if (!out.first_frame_available && host->presented_frame_count() > before_ticks) {
+            out.first_frame_available = true;
+            out.first_frame_tick = t + 1;
+            out.observed_ordering = "tick";
+            out.stages_at_first = stages(store);
+            // The corresponding sample was captured above and is the first
+            // confirmed presentation observed after attach.
+        }
     }
     out.presented_in_ticks = static_cast<long>(host->presented_frame_count() - before_ticks);
     out.repeat = capture();
@@ -595,11 +662,11 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
 
     std::printf("\n== editor first frame A/B: %s (%d ticks of %lld ms, channel tolerance %d) ==\n",
                 kStack, kTicks, static_cast<long long>(kTickPeriod.count()), kChannelTolerance);
-    std::printf("columns: viewport | document | ordering | first-frame class | ticks to settled |\n"
+    std::printf("columns: viewport | document | requested/observed ordering | first-frame class | ticks to settled |\n"
                 "         deferred stages run at first frame | settle API | px off background/"
                 "settled at first frame |\n"
                 "         settled vs static-settled px | presented frames attach/ticks (Vellum) "
-                "or sync present (Pulp)\n");
+                "or sync present (Pulp); samples are manual pump ticks\n");
 
     for (const bool design : {true, false}) {
         const char* viewport = design ? "design" : "none";
@@ -617,12 +684,23 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 const auto o = open_editor(d, ordering, design);
                 if (o.skipped)
                     SKIP(o.skip_reason);
-                REQUIRE(o.frames.size() == kTicks + 1);
-                REQUIRE(o.frames.front().ok());
+                REQUIRE(o.frames.size() == o.sample_ticks.size());
+                REQUIRE(o.frames.size() >= static_cast<std::size_t>(kTicks));
+                if (o.first_frame_available)
+                    REQUIRE(o.first_frame_tick >= 0);
 
                 Refs refs;
                 refs.background = background;
-                refs.settled = o.frames.back();
+                // The static document is the only complete, known reference.
+                // A row's last sample is not allowed to define its own
+                // settled state.
+                if (d == Doc::static_doc) {
+                    static_settled = o.frames.back();
+                    refs.settled = static_settled;
+                } else {
+                    REQUIRE(static_settled.ok());
+                    refs.settled = static_settled;
+                }
                 const auto noise = diff_pixels(o.repeat, refs.settled);
                 refs.floor = noise == SIZE_MAX ? 0 : noise;
                 if (d == Doc::static_doc)
@@ -640,9 +718,11 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 CHECK(noise == 0);
 
                 std::size_t db = 0, ds = 0;
-                const auto first = classify(o.frames.front(), refs, &db, &ds);
+                const auto first = o.first_frame_available
+                                       ? classify(o.frames.front(), refs, &db, &ds)
+                                       : FrameClass::invalid;
                 const auto ticks = ticks_to_settled(o, refs);
-                const auto vs_static = diff_pixels(refs.settled, static_settled);
+                const auto vs_static = diff_pixels(o.frames.back(), static_settled);
                 std::string trace;
                 for (std::size_t i = 0; i < o.frames.size() && i < 6; ++i)
                     trace += class_name(classify(o.frames[i], refs))[0];
@@ -652,16 +732,26 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 const std::string presented =
                     count_text(o.presented_at_attach) + "/" + count_text(o.presented_in_ticks);
 #endif
-                std::printf("ROW %s | %s | %s | %s | %s | %s | %s | %zu/%zu | %zu | %s | "
+                std::printf("ROW %s | %s | %s/%s | %s | %s | %s | %s | %zu/%zu | %zu | %s | "
                             "trace %s | sep %zu noise %zu\n",
-                            viewport, doc_name(d), o.ordering.c_str(), class_name(first),
+                            viewport, doc_name(d), o.ordering.c_str(), o.observed_ordering.c_str(),
+                            o.first_frame_available ? class_name(first) : "unavailable",
                             ticks_text(ticks).c_str(), o.stages_at_first.c_str(),
-                            o.settle_api ? "yes" : "no", db, ds, vs_static, presented.c_str(),
+                            o.settle_api ? (o.settle_called ? "yes/called" : "yes/not-called") : "no",
+                            db, ds, vs_static, presented.c_str(),
                             trace.c_str(), separation, noise);
                 const std::string row =
                     std::string(viewport) + "-" + doc_name(d) + "-" + o.ordering;
-                dump(o.frames.front(), row + "-first");
+                if (o.first_frame_available)
+                    dump(o.frames.front(), row + "-first");
                 dump(refs.settled, row + "-settled");
+
+#if defined(PULP_FFAB_STACK_PULP)
+                if (d == Doc::settling_react_import) {
+                    REQUIRE(o.settle_api);
+                    REQUIRE(o.settle_called);
+                }
+#endif
 
                 // Control: the settling document's first commit alone is
                 // partial against the settling document's references, and
@@ -675,6 +765,7 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                                 doc_name(Doc::partial_control), ctl.ordering.c_str(),
                                 class_name(ctl_class), cb, cs);
                     CHECK(ctl_class == FrameClass::partial);
+                    CHECK(ticks_to_settled(ctl, refs) == -1);
                     CHECK(classify(refs.background, refs) == FrameClass::background);
                     CHECK(classify(refs.settled, refs) == FrameClass::settled);
                 }
