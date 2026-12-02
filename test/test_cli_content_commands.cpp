@@ -407,17 +407,17 @@ TEST_CASE("pulp content install rejects a hard-linked file before copy",
         return;
     }
     REQUIRE(fs::hard_link_count(target) == 2);
-    REQUIRE(cmd_content({"install", pack.path.string(),
-                         "--plugin", "dev.pulp.fixtures.content-target",
-                         "--root", data.path.string(), "--yes"}) == 1);
+    REQUIRE(
+        cmd_content({"install", pack.path.string(), "--plugin", "dev.pulp.fixtures.content-target",
+                     "--root", data.path.string(), "--yes"}) == 1);
     REQUIRE_FALSE(fs::exists(data.path / "Content"));
 
     // Control: the same pack with its own copy of the file installs.
     fs::remove(target);
     fs::copy_file(outside.path / "init.json", target);
-    REQUIRE(cmd_content({"install", pack.path.string(),
-                         "--plugin", "dev.pulp.fixtures.content-target",
-                         "--root", data.path.string(), "--yes"}) == 0);
+    REQUIRE(
+        cmd_content({"install", pack.path.string(), "--plugin", "dev.pulp.fixtures.content-target",
+                     "--root", data.path.string(), "--yes"}) == 0);
 }
 
 TEST_CASE("pulp content install and update reject bare manifest files before mutation",
