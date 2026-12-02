@@ -259,10 +259,12 @@ def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False,
     lock_path = root / "pulp.lock"
     lock_text = lock_path.read_text(encoding="utf-8")
     old = pulp_lock.load(lock_path)
-    vellum = old.get("vellum") if isinstance(old.get("vellum"), dict) else {}
+    vellum = old.get("vellum")
+    if not isinstance(vellum, dict):
+        raise Refusal("current pulp.lock is invalid: vellum must be an object")
     # Every field but the anchor must already be valid; the anchor may be missing or wrong.
     probe = json.loads(json.dumps(old))
-    probe.setdefault("vellum", {})["sdk_manifest_digest"] = "0" * 64
+    probe["vellum"]["sdk_manifest_digest"] = "0" * 64
     errors = pulp_lock.validate(probe)
     if errors:
         raise Refusal("current pulp.lock is invalid apart from its manifest anchor: " + "; ".join(errors))
@@ -275,6 +277,10 @@ def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False,
     if (verified.sha, verified.sdk_url, verified.sdk_digest, verified.gpu_digest) != (
             vellum["sha"], vellum["sdk_url"], vellum["sdk_digest"], vellum["gpu_runtime_digest"]):
         raise Refusal(f"{tag} is pinned but the published release no longer matches the lock")
+    renderer = hashlib.sha256(verified.renderer_lock).hexdigest()
+    if renderer != old["render_toolchain"]["lock_digest"]:
+        raise Refusal(f"{tag}'s renderer lock hashes to {renderer}, not pulp.lock's "
+                      f"render_toolchain.lock_digest {old['render_toolchain']['lock_digest']}")
     if vellum.get("sdk_manifest_digest") == verified.sdk_manifest_digest:
         log(f"pulp.lock's manifest anchor for {tag} is current")
         return tag

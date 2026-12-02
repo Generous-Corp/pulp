@@ -141,7 +141,7 @@ class BundleVellumSdkTests(unittest.TestCase):
         prefix = self.root / "prefix-changed"
         root = self.install_vellum(prefix)
         (root / "sdk/lib/libvellum-gpu.dylib").write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "differ from pulp.lock's pinned archive"):
+        with self.assertRaisesRegex(ValueError, "differs from pulp.lock's pinned archive"):
             bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
                           archive=self.archive, archive_dir=None, integrations=self.integration)
         self.assertFalse((prefix / "share/pulp/integrations").exists())
@@ -179,6 +179,87 @@ class BundleVellumSdkTests(unittest.TestCase):
         config.write_bytes(b"changed")
         with self.assertRaisesRegex(bundle.vellum_release.Refusal, "differ from the anchored staging manifest"):
             bundle.select(**args)
+
+    def make_archive(self, name: str, members: dict[str, bytes]) -> tuple[Path, str]:
+        archive = self.root / name
+        with tarfile.open(archive, "w:gz") as tar:
+            for member, data in members.items():
+                info = tarfile.TarInfo(member)
+                info.size, info.mode = len(data), 0o644
+                tar.addfile(info, io.BytesIO(data))
+        return archive, hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    def test_an_archive_shipping_a_reserved_staging_name_is_refused(self):
+        # Staging writes these itself; an archive entry there would be overwritten
+        # on publish and excluded on reuse, so the anchor would not describe it.
+        for reserved in ("pulp-sdk-manifest.txt", "pulp-sdk-digest.txt", "pulp-vellum-provenance.json"):
+            with self.subTest(reserved=reserved):
+                archive, digest = self.make_archive(f"reserved-{reserved}.tar.gz", {
+                    "sdk/share/doc/Vellum/NOTICE.md": b"notice\n", reserved: b"planted\n"})
+                with self.assertRaisesRegex(ValueError, "a name staging reserves"):
+                    bundle.archive_manifest_digest(archive, digest)
+
+    def test_staging_refuses_an_archive_shipping_a_reserved_name(self):
+        archive, digest = self.make_archive("reserved-publish.tar.gz", {
+            "sdk/share/doc/Vellum/NOTICE.md": b"notice\n", "pulp-sdk-manifest.txt": b"planted\n"})
+        self.lock.write_text(json.dumps({"vellum": {"tag": "v0.2.0", "sdk_digest": digest,
+                                                    "sdk_manifest_digest": "0" * 64,
+                                                    "sdk_url": "https://example.invalid/vellum-sdk.tar.gz"}}),
+                             encoding="utf-8")
+        prefix = self.root / "prefix-reserved"
+        with self.assertRaisesRegex(ValueError, "a name staging reserves"):
+            bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                          archive=archive, archive_dir=None, integrations=self.integration)
+        self.assertFalse(bundle.staged_sdk_root(prefix, "v0.2.0").exists())
+
+    def test_an_archive_whose_notice_is_not_utf8_has_no_anchor(self):
+        archive, digest = self.make_archive("latin1.tar.gz", {"sdk/share/doc/Vellum/NOTICE.md": b"caf\xe9\n"})
+        with self.assertRaisesRegex(ValueError, "is not UTF-8"):
+            bundle.archive_manifest_digest(archive, digest)
+
+    def test_an_installed_pinned_vellum_with_a_changed_mode_is_refused(self):
+        prefix = self.root / "prefix-mode"
+        root = self.install_vellum(prefix)
+        os.chmod(root / "sdk/lib/libvellum-gpu.dylib", 0o4777)
+        with self.assertRaisesRegex(ValueError, "libvellum-gpu.dylib differs"):
+            bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                          archive=self.archive, archive_dir=None, integrations=self.integration)
+
+    def test_an_installed_pinned_vellum_with_an_added_empty_directory_is_refused(self):
+        prefix = self.root / "prefix-emptydir"
+        root = self.install_vellum(prefix)
+        (root / "sdk/lib/extra").mkdir()
+        with self.assertRaisesRegex(ValueError, "sdk/lib/extra differs"):
+            bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                          archive=self.archive, archive_dir=None, integrations=self.integration)
+
+    def test_an_installed_pinned_vellum_with_a_symlinked_record_is_refused(self):
+        prefix = self.root / "prefix-linkrecord"
+        root = self.install_vellum(prefix)
+        record = root / "pulp-vellum-provenance.json"
+        outside = self.root / "outside.json"
+        outside.write_bytes(record.read_bytes())
+        record.unlink()
+        os.symlink(outside, record)
+        with self.assertRaisesRegex(ValueError, "is a symlink"):
+            bundle.bundle(lock_path=self.lock, prefix=prefix, platform="darwin-arm64",
+                          archive=self.archive, archive_dir=None, integrations=self.integration)
+
+    def test_a_refused_staging_recovers_by_removing_the_named_directory(self):
+        prefix_root = self.root / "share-vellum-retry"
+        cache = self.root / "cache-retry"
+        cache.mkdir()
+        shutil.copy(self.archive, cache / "vellum-sdk.tar.gz")
+        args = dict(selection="pinned", lock_path=self.lock, cache_dir=cache, prefix_root=prefix_root,
+                    prefix=None, platform="darwin-arm64", integrations=self.integration)
+        bundle.select(**args)
+        (prefix_root / "v0.2.0/share/pulp/vellum-sdk/0.2.0/sdk/lib/libvellum-gpu.dylib").write_bytes(b"changed")
+        with self.assertRaises(bundle.vellum_release.Refusal) as caught:
+            bundle.select(**args)
+        named = str(caught.exception).split("remove ", 1)[1].split(" (", 1)[0]
+        self.assertEqual(Path(named), prefix_root / "v0.2.0")
+        shutil.rmtree(named)  # what the message tells the user to do
+        self.assertEqual(bundle.select(**args)["source"], "fetched")
 
     def test_an_installed_unverified_vellum_is_refused(self):
         for record in ({"source": "local", "verified": False},

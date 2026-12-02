@@ -191,33 +191,8 @@ def provenance_errors(prefix: Path, lock: Path) -> list[str]:
     return errors
 
 
-def _raise(error: OSError) -> None:
-    raise error
-
-
-def _tree(root: Path) -> dict[str, tuple[str, str, int]]:
-    """Every directory, file and symlink under <root>: (kind, sha256 or link target, mode).
-
-    A directory that cannot be read raises rather than reading as empty.
-    """
-    entries: dict[str, tuple[str, str, int]] = {}
-    for here, dirs, files in os.walk(root, followlinks=False, onerror=_raise):
-        base = Path(here)
-        for name in [*dirs, *files]:
-            path = base / name
-            relative = path.relative_to(root).as_posix()
-            info = path.lstat()
-            if stat.S_ISLNK(info.st_mode):
-                entries[relative] = ("link", os.readlink(path), 0)
-            elif stat.S_ISREG(info.st_mode):
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                entries[relative] = ("file", digest, stat.S_IMODE(info.st_mode))
-            elif stat.S_ISDIR(info.st_mode):
-                entries[relative] = ("dir", "", stat.S_IMODE(info.st_mode))
-            else:
-                entries[relative] = ("other", "", stat.S_IMODE(info.st_mode))
-        dirs[:] = [d for d in dirs if not (base / d).is_symlink()]
-    return entries
+# One tree walker for the gate and the stager (bundle_vellum_sdk.tree_entries).
+_tree = bundle_vellum_sdk.tree_entries
 
 
 def bundled_tree_errors(prefix: Path, lock: Path, archive: Path | None) -> list[str]:

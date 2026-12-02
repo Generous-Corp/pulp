@@ -760,4 +760,18 @@ pins the manifest format: a change to what the manifest records (a new schema,
 file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
 for the current pin. It reads the release, requires every other field to match
 it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
-lacks the field.
+lacks the field. Rules that keep the anchor honest:
+- **One layout check.** `staging_layout_error` is shared by the stager, the updater and
+  installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
+  name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,
+  `pulp-vellum-provenance.json`).
+- **Modes stay out of the v2 manifest.** Adding them would change the format and every
+  anchor. Where modes matter, the comparison is made with the archive itself: the
+  release gate does this, and so does installed reuse in `bundle_vellum_sdk.py`
+  (`tree_entries`: paths, empty directories, contents, links and modes).
+- **Remove the whole tag directory to recover.** A refused staging names
+  `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
+  leaves integrations that the next staging refuses to overwrite.
+- **Install provenance checks the anchor first.** It checks the anchor before it opens
+  any manifest path, and every path must stay inside the installed tree: relative, no
+  `.` or `..` segments, and no parent directory that resolves outside the tree.

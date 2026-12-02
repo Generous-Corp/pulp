@@ -248,6 +248,7 @@ class UpdaterTests(unittest.TestCase):
         lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA,
                               sdk_url=f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
                               sdk_digest=sha(SDK_BYTES), gpu_runtime_digest=sha(b"gpu bytes"), **vellum)
+        lock["render_toolchain"]["lock_digest"] = sha(renderer_lock())
         (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
     def test_anchor_only_fills_a_missing_anchor_and_nothing_else(self) -> None:
@@ -280,6 +281,27 @@ class UpdaterTests(unittest.TestCase):
             plu.anchor_only(self.tree.root, FakeFetcher(sdk=other), log=lambda _line: None)
         self.assertIn("no longer matches the lock", str(caught.exception))
         self.assertEqual(self.tree.snapshot(), before)
+
+    def test_anchor_only_refuses_a_renderer_lock_that_no_longer_matches(self) -> None:
+        self.pin_fake_release(sdk_manifest_digest="0" * 64)
+        plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None, dry_run=True)  # control
+        before = self.tree.snapshot()
+        with self.assertRaises(plu.Refusal) as caught:
+            plu.anchor_only(self.tree.root, FakeFetcher(lock_bytes=renderer_lock("f" * 64)), log=lambda _line: None)
+        self.assertIn("render_toolchain.lock_digest", str(caught.exception))
+        self.assertEqual(self.tree.snapshot(), before)
+
+    def test_anchor_only_refuses_a_lock_whose_vellum_is_not_an_object(self) -> None:
+        lock = json.loads(self.tree.read("pulp.lock"))
+        lock["vellum"] = ["not", "an", "object"]
+        (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        with self.assertRaises(plu.Refusal) as caught:
+            plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None)
+        self.assertIn("vellum must be an object", str(caught.exception))
+
+    def test_an_archive_whose_notice_is_not_utf8_leaves_the_pin_unchanged(self) -> None:
+        latin1 = sdk_archive_bytes(tuple((n, b"caf\xe9\n" if n.endswith("NOTICE.md") else d) for n, d in STAGEABLE))
+        self.assertRefused(FakeFetcher(sdk=latin1), "is not UTF-8")
 
     def test_an_sdk_archive_that_cannot_be_staged_refuses(self) -> None:
         # The manifest anchor comes from staging the archive; bytes that are not
