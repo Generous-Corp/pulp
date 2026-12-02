@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261202-gates-selftest-io-qos-watch",
+  "created_at": "2026-12-02T05:33:10Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-ir-contract",
+    "design-source-ingest"
+  ],
+  "rationale": "The design-ir observer boundary selftest now lists core/*/include headers with git ls-files and searches them with git grep instead of reading every header from Python; it checks the same names and strings, and negative controls still fail it. No design-import, Chromium, rendering, or packaging authority moves: only how a test reads files changes.",
+  "tests": [
+    "python3 test/test_design_ir_observe_provider_boundary.py",
+    "python3 tools/scripts/test_gates_gate_host_python.py",
+    "python3 tools/scripts/test_patched_os_name_path_lint.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
