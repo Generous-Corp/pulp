@@ -114,6 +114,12 @@ set(_pulp_gpu_compute_forbidden
     # Threads::Threads is a directory-scoped import of CMake's own FindThreads
     # that the native writer records as an opaque placeholder; named, not wildcarded.
     --external-ok "threads::threads")
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    # The device layer is Vellum's provider library there. Pulp's Skia (and
+    # the Dawn it carries) or wgpu-native beside it would put a second set of
+    # wgpu entry points in every binary, ahead of the provider's.
+    list(APPEND _pulp_gpu_compute_forbidden --forbid "skia::*" --forbid "webgpu")
+endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME gpu-compute-link-closure
         COMMAND ${Python3_EXECUTABLE}

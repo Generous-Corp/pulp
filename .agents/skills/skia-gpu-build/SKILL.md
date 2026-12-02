@@ -559,6 +559,17 @@ the installed-SDK plug-in. Two things follow:
   device is expected but missing.
 - Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
   because the provider installs Vellum's. A Pulp hook would replace them.
+- Neither `pulp-gpu-device` nor `pulp-gpu-compute` links Pulp's Skia, Skia's
+  Dawn or wgpu-native in the mode. They keep `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and
+  compile against the provider's headers. A static Skia beside the provider
+  puts `libdawn_combined.a` in the binary, and its `dawn_proc`
+  `wgpuCreateInstance` (a stub whose table nobody installs) wins over the
+  provider's export, so every Dawn call returns null. Counting definitions does
+  not show it: check which image `wgpuCreateInstance` resolves to (`dladdr`), as
+  `cmake-gpu-audio-sdk-consumer` does.
+- A consumer that links `VellumGpuRuntime::Device` directly beside
+  `Pulp::gpu-audio` or `Pulp::gpu-device` is refused in such an SDK (two device
+  layers). Link the Pulp names only; they are the provider's device there.
 
 Still, the native GPU tools that render are not defined in the mode: the
 health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,

@@ -79,6 +79,7 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
     "control-full|pending|needs the full Standalone control composition (ViewBridge, the inspector overlay, UI capture), which this mode builds minimal; it comes back with the Standalone's view layer"
     "sdk-install|pending|stages a cmake --install of this tree, which needs every installed target to build"
     "native-probe|pending|drives the native GPU probe tools, which this mode does not define yet"
+    "dawn-native|retired|drives Dawn's native API (dawn::native, dawnProcSetProcs) against Pulp's own static Dawn; in this mode the device layer is Vellum's provider library, which keeps Dawn's native API internal, and Pulp builds no Dawn of its own"
 )
 
 # Lift targets the default build defines and this mode does not, so a pending
@@ -111,6 +112,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "cmake-graph-file-reload-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g9-isolated-clap-sdk-consumer|sdk-install:pulp-import-design"
     "release-artifact-scan-sdk-libraries|sdk-install:pulp-standalone"
+    "pulp-test-gpu-compute-pool|dawn-native|PULP_ENABLE_GPU"
     "cli-gpu-probe-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "cli-gpu-clean-agent-preparer-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "pulp-test-control-sample-region-e2e|unbuilt-tool:pulp-standalone"
