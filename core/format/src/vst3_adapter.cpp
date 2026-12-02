@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::vst3 {
 
@@ -927,6 +928,9 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     // Before any call into the processor: define_parameters() below may read it.
     processor_->set_runtime_context(make_runtime_context(WrapperFormat::vst3, Embedding::plugin,
                                                          host_application_name(context)));
+    // Per-plug-in process setup (GPU audio's Dawn bootstrap) before any other
+    // call into the processor can create GPU work.
+    runtime::notify_plugin_instance_created(processor_->descriptor().bundle_id);
     panic_state_ = processor_->panic_state();
     panic_state_->attach(processor_->descriptor().produces_midi);
     sample_accurate_params_ = processor_->wants_sample_accurate_parameters();
