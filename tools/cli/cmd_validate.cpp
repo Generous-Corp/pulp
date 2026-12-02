@@ -24,6 +24,7 @@
 
 namespace {
 
+#if !PULP_CLI_VIEW_CAPTURE
 void print_retired_screenshot_message() {
     std::cerr << "--screenshot is retired in this SDK, which serves its UI from Vellum.\n"
                  "  Capture a Vellum UI offscreen with: vellum screenshot --bundle B "
@@ -31,6 +32,7 @@ void print_retired_screenshot_message() {
                  "  Capturing a built plug-in's editor is tracked in "
                  "https://github.com/Generous-Corp/vellum/issues/894\n";
 }
+#endif
 
 #if PULP_CLI_VIEW_CAPTURE
 const char* validate_capture_backend_name(pulp::view::ScreenshotBackend backend) {

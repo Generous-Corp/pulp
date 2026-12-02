@@ -62,12 +62,7 @@ int cmd_doctor_gpu(const std::vector<std::string>& args) {
         return pulp::tooling::gpu_health::exit_code(result);
     // The result's own verdict is at best unavailable (Pulp checks no
     // rendering here), so the compute probe's verdict is Pulp's half.
-    using pulp::tooling::gpu_health::Verdict;
     const auto compute_verdict = pulp::tooling::gpu_health::compute_probe_verdict(result);
-    const int compute = !compute_verdict                    ? 2
-                        : *compute_verdict == Verdict::pass ? 0
-                        : *compute_verdict == Verdict::fail ? 1
-                                                            : 2;
 
     std::cerr << "\nRendering health (vellum diagnose-gpu):\n";
     std::cerr.flush();
@@ -82,11 +77,7 @@ int cmd_doctor_gpu(const std::vector<std::string>& args) {
     }
     // vellum diagnose-gpu: 0 pass, 4 capability unavailable, 5 probe failed or
     // invalid. 2 here means no Vellum CLI was found.
-    if (compute == 1 || rendering == 5 || rendering == 1)
-        return 1;
-    if (compute == 0 && rendering == 0)
-        return 0;
-    return 2;
+    return pulp::tooling::gpu_health::vellum_mode_doctor_exit(compute_verdict, rendering);
 #else
     auto provider = pulp::tooling::gpu_health::make_default_health_provider();
     auto result = pulp::tooling::gpu_health::run_health_check(*provider, !no_render);

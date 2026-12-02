@@ -750,8 +750,9 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   `--json`. Keep the renderer probes required there: `validate()` passes a
   result only on render, readback and content proof, so a compute-only `pass`
   is invalid; the exit status instead combines `compute_probe_verdict()` with
-  Vellum's, so a Vellum failure or an unavailable Vellum probe never reads as
-  healthy;
+  Vellum's status through `vellum_mode_doctor_exit()` (unit-tested in
+  `test/test_gpu_health_result.cpp`), so a Vellum failure or an unavailable
+  Vellum probe never reads as healthy;
   `PULP_CLI_GPU_HEALTH_COMPUTE=0` only when the GPU is off. A compute failure
   remains exit 1 even when Vellum reports rendering unavailable; otherwise an
   unavailable Vellum probe keeps the combined exit at 2.

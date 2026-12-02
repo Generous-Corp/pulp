@@ -250,4 +250,20 @@ std::string to_json(const HealthResult& result, bool pretty = false);
 std::optional<HealthResult> from_json(std::string_view json,
                                       std::string* error = nullptr);
 
+
+/// The exit status of `pulp doctor gpu` where the UI comes from Vellum: Pulp's
+/// compute probe verdict (`std::nullopt` when it did not run) combined with
+/// the status `vellum diagnose-gpu` returned (0 pass, 4 capability
+/// unavailable, 5 or 1 failed; 2 means no Vellum CLI was found). A failure on
+/// either side is 1, and it outranks an unavailable answer from the other;
+/// 0 needs both sides to pass; anything else is 2.
+constexpr int vellum_mode_doctor_exit(std::optional<Verdict> compute,
+                                      int vellum_status) {
+    if (compute == Verdict::fail || vellum_status == 5 || vellum_status == 1)
+        return 1;
+    if (compute == Verdict::pass && vellum_status == 0)
+        return 0;
+    return 2;
+}
+
 } // namespace pulp::tooling::gpu_health

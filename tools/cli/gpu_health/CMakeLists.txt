@@ -25,10 +25,11 @@ if(PULP_ENABLE_GPU AND NOT ANDROID AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
             pulp::tool-gpu-health-model
         PRIVATE
             pulp::gpu-device)
-    # pulp::gpu-device keeps PULP_HAS_DAWN private. Use the provider decision
-    # that owns the device backend: native Skia carries Dawn when its archive is
-    # present, while a standalone WebGPU provider carries it directly.
-    if(PULP_SKIA_PROVIDES_DAWN OR PULP_HAS_WEBGPU)
+    # pulp::gpu-device keeps PULP_HAS_DAWN private. It defines it exactly when
+    # PULP_HAS_SKIA (core/render/CMakeLists.txt, the PULP_HAS_SKIA provider
+    # loop), because natively Dawn arrives with the Skia slice; mirror that
+    # condition so this library never assumes a backend the device lacks.
+    if(PULP_HAS_SKIA)
         target_compile_definitions(pulp-tool-gpu-health-compute PRIVATE PULP_HAS_DAWN=1)
     endif()
 endif()
