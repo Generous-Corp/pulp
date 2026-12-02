@@ -772,6 +772,12 @@ lacks the field. Rules that keep the anchor honest:
 - **Remove the whole tag directory to recover.** A refused staging names
   `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
   leaves integrations that the next staging refuses to overwrite.
+- **Install provenance checks modes without the manifest.** A copied entry
+  (anything below the copy's root, which the installing user's umask creates)
+  may not be group- or other-writable or carry a setuid, setgid or sticky bit.
+  The copy's owner-executable files must be the same set as the staging's. The
+  install copies with `USE_SOURCE_PERMISSIONS` and creates directories 0755
+  whatever the umask, so an honest install passes; a 4777 dylib records `local`.
 - **Install provenance checks the anchor first.** It checks the anchor before it opens
   any manifest path, and every path must stay inside the installed tree: relative, no
   `.` or `..` segments, and no parent directory that resolves outside the tree.

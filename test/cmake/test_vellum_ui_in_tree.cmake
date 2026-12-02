@@ -991,6 +991,8 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(WRITE "${_src}/sdk/share/doc/Vellum/NOTICE.md" "Vellum notice\n")
     file(WRITE "${_src}/node/LICENSE" "node licence\n")
     file(WRITE "${_src}/vellum_cli.py" "print('vellum')\n")
+    file(CHMOD "${_src}/vellum_cli.py" FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+        GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     set(_archive "${_root}/vellum-sdk-0.9.1-darwin-arm64.tar.gz")
     # Python's tarfile, because `cmake -E tar` on macOS adds AppleDouble ._
     # entries for extended attributes, which no Vellum release carries.
@@ -1116,6 +1118,31 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
     _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
+
+    # Modes: the manifest records none, so the copy's permissions are checked
+    # against a policy and against the staging it came from.
+    _provenance_copy("${_staged}" setuid _copy)
+    file(CHMOD "${_copy}/sdk/lib/libvellum-core.1.dylib" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
+        OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_WRITE WORLD_EXECUTE SETUID)
+    _provenance_expect("a 4777 dylib" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "libvellum-core.1.dylib has a mode")
+    _provenance_copy("${_staged}" writable-dir _copy)
+    file(CHMOD "${_copy}/sdk/include" DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+        GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+    _provenance_expect("a 0777 directory" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "sdk/include has a mode")
+    _provenance_copy("${_staged}" exec-header _copy)
+    file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
+        OWNER_EXECUTE GROUP_READ WORLD_READ)
+    _provenance_expect("a header made executable" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "core.hpp is executable in the copy")
+    _provenance_copy("${_staged}" lost-exec _copy)
+    file(CHMOD "${_copy}/vellum_cli.py" FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    _provenance_expect("a tool that lost its x bit" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "vellum_cli.py is executable in the staged release")
+
+    # The copy's own root is made by the install with the installing user's
+    # umask; it is not part of the release, so a group-writable root is fine.
+    _provenance_copy("${_staged}" loose-root _copy)
+    file(CHMOD "${_copy}" DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+        GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    _provenance_expect("a group-writable install root" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
 
     _provenance_copy("${_staged}" dylib _copy)
     file(APPEND "${_copy}/sdk/lib/libvellum-core.1.dylib" "patched\n")

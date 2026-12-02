@@ -18,7 +18,8 @@
 #       directory named <version>) and every file and symlink of
 #       <installed-root> matches that manifest, which covers the whole release
 #       archive (sdk/ and the CLI and tooling beside it), with nothing added
-#       but the provenance record itself. It is the pinned release when that
+#       but the provenance record itself, and the copy's permissions agree
+#       with the staging (see _pulp_vellum_sdk_mode_mismatch). It is the pinned release when that
 #       digest is <lock-file>'s vellum.sdk_digest, its tag is v<version>, and the
 #       manifest hashes to <lock-file>'s vellum.sdk_manifest_digest. The manifest
 #       sits beside the tree it describes, so without that anchor a staging
@@ -137,6 +138,76 @@ function(_pulp_vellum_sdk_manifest_mismatch text installed out)
     set(${out} "" PARENT_SCOPE)
 endfunction()
 
+# Sets `out` to the reason the installed copy's permissions are not the staged
+# release's, or empty. The manifest records no modes (its anchor is computed on
+# Linux, where extracted directory modes follow the umask), so modes are
+# checked here, on this host, against two things that need no stored value:
+#   * a policy: no entry but a symlink may be writable by group or others or
+#     carry a setuid, setgid or sticky bit (staging extracts without them);
+#   * the staging itself: the regular files executable by their owner are the
+#     same set in the copy as in the staging it was installed from (the install
+#     copies with USE_SOURCE_PERMISSIONS).
+# Uses `find -perm -<symbolic>` (POSIX) and -mindepth, which BSD and GNU find
+# read alike.
+function(_pulp_vellum_sdk_mode_mismatch staging installed out)
+    set(${out} "" PARENT_SCOPE)
+    find_program(_find NAMES find)
+    if(NOT _find)
+        set(${out} "no find(1) to check the copy's permissions" PARENT_SCOPE)
+        return()
+    endif()
+    # -mindepth 1: the copy's own root is created by the install, outside the
+    # release, with the installing user's umask.
+    execute_process(COMMAND "${_find}" . -mindepth 1 ! -type l
+            ( -perm -g+w -o -perm -o+w -o -perm -u+s -o -perm -g+s -o -perm -1000 )
+        WORKING_DIRECTORY "${installed}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _loose ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        set(${out} "its permissions could not be read (${_err})" PARENT_SCOPE)
+        return()
+    endif()
+    string(STRIP "${_loose}" _loose)
+    if(NOT _loose STREQUAL "")
+        string(REGEX REPLACE "\n.*" "" _first "${_loose}")
+        string(REGEX REPLACE "^\./" "" _first "${_first}")
+        set(${out} "${_first} has a mode the staged release never has (writable by others, or a special bit)" PARENT_SCOPE)
+        return()
+    endif()
+    set(_lists "")
+    foreach(_tree IN ITEMS "${staging}" "${installed}")
+        execute_process(COMMAND "${_find}" . -type f -perm -u+x
+            WORKING_DIRECTORY "${_tree}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _exec ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 0)
+            set(${out} "its permissions could not be read (${_err})" PARENT_SCOPE)
+            return()
+        endif()
+        string(REPLACE "\n" ";" _exec "${_exec}")
+        list(FILTER _exec EXCLUDE REGEX "^$")
+        list(TRANSFORM _exec REPLACE "^\\./" "")
+        list(SORT _exec)
+        list(APPEND _lists "${_exec}")
+        list(APPEND _lists "|")
+    endforeach()
+    list(FIND _lists "|" _split)
+    list(SUBLIST _lists 0 ${_split} _staged_exec)
+    math(EXPR _rest "${_split} + 1")
+    list(SUBLIST _lists ${_rest} -1 _installed_exec)
+    list(REMOVE_ITEM _installed_exec "|")
+    foreach(_rel IN LISTS _installed_exec)
+        if(NOT _rel IN_LIST _staged_exec)
+            set(${out} "${_rel} is executable in the copy but not in the staged release" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    foreach(_rel IN LISTS _staged_exec)
+        if(NOT _rel IN_LIST _installed_exec AND EXISTS "${installed}/${_rel}")
+            set(${out} "${_rel} is executable in the staged release but not in the copy" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+endfunction()
+
 function(pulp_vellum_sdk_provenance source installed version lock_file out)
     get_filename_component(_source "${source}" ABSOLUTE)
     get_filename_component(_staging "${_source}/.." ABSOLUTE)
@@ -192,6 +263,9 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
                     set(_reason "its staging manifest hashes to ${_manifest_digest}, not pulp.lock's vellum.sdk_manifest_digest ${_lock_manifest}")
                 else()
                     _pulp_vellum_sdk_manifest_mismatch("${_manifest_text}" "${installed}" _reason)
+                    if(_reason STREQUAL "")
+                        _pulp_vellum_sdk_mode_mismatch("${_staging}" "${installed}" _reason)
+                    endif()
                 endif()
             endif()
         endif()
