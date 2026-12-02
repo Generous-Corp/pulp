@@ -54,9 +54,10 @@ MARKER = "PULP_FRAME_COST"
 STAGES = ("layout", "canvas", "js", "text", "state", "render", "gpu")
 # The scripted UI's requestAnimationFrame pump runs on the UI thread BEFORE the
 # host's frame span opens, so stage attribution inside the frame never sees
-# it: a JS-drawn editor read js p95 = 0 while its rAF draw cost 3.9 ms a
-# frame. Each frame is charged the pump slices that ran on its thread since
-# the previous frame ended (the work that produced it), reported as `raf`.
+# it: a JS-drawn editor can read js p95 = 0 while its rAF draw has real cost.
+# Each frame is charged the pump slices that ran on its thread since the
+# previous frame ended (the work that produced it), reported as `raf`. The
+# first frame on a track has no previous frame, so its `raf` is 0.
 DEFAULT_RAF_SPAN = "frame_callback_pump"
 
 

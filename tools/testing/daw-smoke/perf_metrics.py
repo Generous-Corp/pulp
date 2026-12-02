@@ -104,6 +104,22 @@ DEFAULT_EXPECT = {"clap": ["clap_init", "clap_activate"], "vst3": ["vst3_initial
 # Slices whose counts are quality invariants (how much work was drawn), not
 # costs. A speedup that draws fewer frames is not a speedup.
 QUALITY_SLICES = ("view_repaint_request", "repaint_request", "gpu_present")
+# The present marker stays protected whichever repaint marker is selected.
+PRESENT_QUALITY_SLICES = ("gpu_present",)
+# Frame-derived counts tools/scripts/trace_frame_cost.py takes from the default
+# repaint marker (view_repaint_request). Under a --repaint-slice override they
+# measure the wrong marker, so they are reported but not quality.
+DEFAULT_REPAINT_FRAME_METRICS = ("trace.frames.repaint_frames.count",)
+
+
+def quality_slices(repaint_slice: str = QUALITY_SLICES[0]) -> set[str]:
+    """The protected quality slice family for a selected repaint marker: the
+    default family for the default marker, otherwise the selected marker plus
+    the present marker. A legacy repaint marker never stays protected under an
+    override."""
+    if repaint_slice == QUALITY_SLICES[0]:
+        return set(QUALITY_SLICES)
+    return {repaint_slice, *PRESENT_QUALITY_SLICES}
 
 INTEGRITY_STATS = ("traced_buf_write_wrap_count",
                    "packet_skipped_seq_needs_incremental_state_invalid",
@@ -152,6 +168,15 @@ GATE_RECIPES: dict[str, dict[str, Any]] = {
                    "gpu_present", "gpu_submit"],
         # The quality check's repaint slice; overridable with --repaint-slice.
         "repaint_slice": "view_repaint_request",
+        # The deciding intervals, pinned: a --slice-groups file or --interval
+        # may not redefine their endpoints. Each must be measured in both the
+        # cold and the warm scenario of every traced launch.
+        "intervals": {"editor_open_to_first_present": {
+            "start": "editor_attach_begin", "end": "editor_first_present"}},
+        "require_intervals": ["cold", "warm"],
+        # Pulp-UI diagnostics: their counts are reported, but they are not
+        # part of the recipe's event-driven determinism gate.
+        "diagnostic_slices": ["editor_first_frame", "editor_first_frame_settle"],
         # Other slices differ between the stacks; quality and expected slices
         # are never waived by this list.
         "allow_presence_change": ["trace.*.slice.*"],
@@ -354,6 +379,9 @@ def validate_groups(groups: Any) -> dict[str, dict[str, Any]]:
                     for k in ("name", "start", "end")):
                 raise ConfigError(f"bad interval in group {gname!r}: {item!r} "
                                   "(want {name, start, end} instant names)")
+            if item["start"] == item["end"]:
+                raise ConfigError(f"interval {item['name']!r} needs two different instant "
+                                  "names (each event would pair with itself at 0 ms)")
             if item["name"] in seen_intervals:
                 raise ConfigError(f"interval {item['name']!r} is defined twice")
             seen_intervals.add(item["name"])
@@ -845,7 +873,7 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
             min_runs: int = MIN_RUNS, min_count_runs: int = MIN_COUNT_RUNS,
             decide: Iterable[str] = (), allow_presence_change: Iterable[str] = (),
             expected_slices: Iterable[str] = (), protected_slices: Iterable[str] = (),
-            replace_quality_slices: bool = False,
+            repaint_slice: str = QUALITY_SLICES[0],
             timer_driven=None, permutation_max: int = PERMUTATION_MAX,
             seed: int = PERMUTATION_SEED) -> dict[str, Any]:
     """Decide which metrics moved, with no assumption about the noise.
@@ -888,12 +916,9 @@ def compare(baseline: list[dict[str, float]], candidate: list[dict[str, float]],
     min_runs = max(min_runs, MIN_RUNS)
     decide, allow = list(decide), list(allow_presence_change)
     expected = set(expected_slices)
-    # A custom repaint marker replaces the default repaint quality family. Keep
-    # the historical defaults when callers omit a repaint override or explicitly
-    # select the default marker.
-    protected = set(protected_slices)
-    if not replace_quality_slices:
-        protected |= set(QUALITY_SLICES)
+    # A custom repaint marker replaces the default repaint quality family; the
+    # present marker stays protected either way (see quality_slices).
+    protected = set(protected_slices) | quality_slices(repaint_slice)
     names = sorted(set().union(*baseline, *candidate)) if (baseline or candidate) else []
     metrics: dict[str, Any] = {}
     lists: dict[str, list[str]] = {k: [] for k in (
@@ -1094,7 +1119,8 @@ def quality_report(groups: dict[str, dict[str, Any]],
                    label_rounds: dict[str, list[dict[str, float]]],
                    comparison: dict[str, Any] | None, *, editor_requested: bool = False,
                    frame_span: str = "plugin_editor_frame",
-                   repaint_slice: str = QUALITY_SLICES[0]) -> dict[str, Any]:
+                   repaint_slice: str = QUALITY_SLICES[0],
+                   diagnostic_slices: Iterable[str] = ()) -> dict[str, Any]:
     """Quality invariants, checked rather than merely reported.
 
     * Event-driven slice counts (slices not marked `timer_driven`) must be
@@ -1105,23 +1131,31 @@ def quality_report(groups: dict[str, dict[str, Any]],
     * With the editor requested, frame and repaint counts must be measured in
       every round of every build; otherwise `ok` is null (not checked), which
       the harness turns into an INCONCLUSIVE verdict.
+    * `diagnostic_slices` (a recipe's diagnostics) keep their counts in the
+      report but are left out of the event-driven determinism gate.
+    * Under a repaint override, the frame-derived repaint count (taken from
+      the default marker) is reported but not quality.
     """
-    quality_names = {frame_span, repaint_slice}
-    if repaint_slice == QUALITY_SLICES[0]:
-        quality_names |= set(QUALITY_SLICES)
+    quality_names = {frame_span} | quality_slices(repaint_slice)
+    diagnostics = set(diagnostic_slices)
+    unchecked = (set() if repaint_slice == QUALITY_SLICES[0]
+                 else set(DEFAULT_REPAINT_FRAME_METRICS))
     builds: dict[str, Any] = {}
     ok: bool | None = True
     reasons: list[str] = []
     for label, rounds in label_rounds.items():
         count_keys = sorted({k for r in rounds for k in r if _is_slice_count(k)})
-        event_nd, timer_nd = [], []
+        event_nd, timer_nd, diag_nd = [], [], []
         for key in count_keys:
             # A round that lost the metric (a truncated trace, a failed
             # launch) is already inconclusive; it is not a determinism failure.
             if len({r[key] for r in rounds if key in r}) <= 1:
                 continue
             name = key.split(".slice.", 1)[1][:-len(".count")]
-            (timer_nd if is_timer_driven(groups, name) else event_nd).append(key)
+            if name in diagnostics:
+                diag_nd.append(key)
+            else:
+                (timer_nd if is_timer_driven(groups, name) else event_nd).append(key)
         if event_nd:
             ok = False
             reasons.append(f"{label}: event-driven counts varied across rounds")
@@ -1135,7 +1169,8 @@ def quality_report(groups: dict[str, dict[str, Any]],
         builds[label] = {"frame_counts": frames, "repaint_counts": repaints,
                          "event_driven_counts_deterministic": not event_nd,
                          "event_driven_nondeterministic": event_nd,
-                         "timer_driven_varying": timer_nd}
+                         "timer_driven_varying": timer_nd,
+                         "diagnostic_varying": diag_nd}
         if editor_requested and (not rounds or any(f is None for f in frames)
                                  or any(r is None for r in repaints)):
             reasons.append(f"{label}: editor requested but frame or repaint counts were not "
@@ -1145,7 +1180,8 @@ def quality_report(groups: dict[str, dict[str, Any]],
     moved: list[str] = []
     if comparison:
         for name, m in comparison["metrics"].items():
-            quality_metric = (name.startswith("trace.frames.") and name.endswith("count")) or (
+            quality_metric = (name.startswith("trace.frames.") and name.endswith("count")
+                              and name not in unchecked) or (
                 _is_slice_count(name) and name.split(".slice.", 1)[1][:-len(".count")]
                 in quality_names)
             # Quality is checked whether or not the metric decides.

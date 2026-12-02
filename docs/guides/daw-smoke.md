@@ -160,13 +160,19 @@ each):
 | lognormal | 0.6% | 1.7% | 47% |
 | 10% outlier runs (+10 sigma) | 0.6% | 1.1% | 36% |
 
-Timing, memory and size need 5 runs a side; the gate needs 10, and 20 when the
-A/A shows outlier runs. A `tail_runs` of 2 or more on a deciding metric means
-rerun before sign-off: no distribution-free test can flag 3 bad runs in 10.
+Timing, memory and size need 5 runs a side; the gate needs 10 (`recipe.met`
+checks only that minimum and alpha). Operator sign-off guidance, not enforced
+by the CLI: use 20 runs when the A/A shows outlier runs, and rerun before
+sign-off when a deciding metric has a `tail_runs` of 2 or more (no
+distribution-free test can flag 3 bad runs in 10).
 The row-10 recipe decides on the instant-pair interval from
 `editor_attach_begin` to the first `editor_first_present` after it (cold and
-warm); `--interval NAME:START->END` adds others, and a start with no end is
-not measured, never zero. `--repaint-slice` names the slice the editor quality
+warm), pinned: a `--slice-groups` file that redefines its endpoints is
+refused, and a traced launch that does not measure it in both cold and warm
+(an unsplit trace included) is INCONCLUSIVE. `--interval NAME:START->END` adds
+others, required session-wide; a start with no end is not measured, never
+zero. A default group interval that is not observed (no `--editor`, a plain
+saved trace) is reported but never required. `--repaint-slice` names the slice the editor quality
 check reads (default `view_repaint_request`). Rules it
 enforces: anything requested but not measured, or measured on one side only,
 is never exit 0 (an expected or quality slice that vanished is a FAIL or not

@@ -8,6 +8,8 @@ otherwise; every other test is pure Python.
 """
 from __future__ import annotations
 
+import argparse
+import copy
 import itertools
 import json
 import math
@@ -519,7 +521,7 @@ class QualitySliceProtectionTests(unittest.TestCase):
             pm.compare(
                 [{key: 30.0, old: 10.0}] * 3, [{key: 30.0, old: 0.0}] * 3,
                 allow_presence_change=["trace.*.slice.*"],
-                protected_slices=["ui_repaint"], replace_quality_slices=True),
+                protected_slices=["ui_repaint"], repaint_slice="ui_repaint"),
             editor_requested=False, repaint_slice="ui_repaint")
         self.assertTrue(selected["ok"])
 
@@ -588,7 +590,9 @@ class IntervalTests(unittest.TestCase):
         self.assertNotIn(f"trace.warm.interval.{self.IV}.total_ms", flat)
         run = {"kind": "trace", "status": "ok", "reasons": [],
                "editor": {"status": "ok", "reason": ""},
-               "trace": {**t, "status": "ok"}, "scenarios": {}}
+               "trace": {**t, "status": "ok",
+                         "required_intervals": {"cold": [self.IV], "warm": [self.IV]}},
+               "scenarios": {}}
         rpc.classify_run(run, editor_requested=True)
         self.assertEqual(run["status"], "inconclusive")
 
@@ -997,6 +1001,7 @@ class LaunchClassificationTests(unittest.TestCase):
                "trace": {"status": "ok", "integrity": {"truncated": False},
                          "expectations": {"status": "ok", "missing": [],
                                           "unverifiable": []},
+                         "required_intervals": {"cold": ["open"], "warm": ["open"]},
                          "scenarios": {"cold": {"status": "ok", "intervals": {
                              "open": {"status": "ok"}}},
                                        "warm": {"status": "ok", "intervals": {
@@ -1295,6 +1300,154 @@ class TraceProcessorTests(unittest.TestCase):
         self.assertEqual(out["frames"]["status"], "inconclusive")
 
 
+class HoldRoundTwoTests(unittest.TestCase):
+    """Regression tests for the 13258 round-2 HOLD."""
+    IV = "editor_open_to_first_present"
+
+    def test_startup_aa_without_editor_is_not_blocked_by_the_default_interval(self):
+        # r2-f1: a traced startup launch without --editor gates the default
+        # editor interval; it is not required, so the launch stays ok.
+        rows = [slice_row("clap_init", 1_000_000, 1.0), slice_row("clap_activate", 3_000_000, 0.2),
+                slice_row("clap_init", 50_000_000, 0.5), slice_row("clap_activate", 52_000_000, 0.2)]
+        exp = pm.load_expectations("clap", [], None, True, GROUPS)
+        t = pm.aggregate_trace(GROUPS, rows, [], {}, editor_measured=False,
+                               editor_reason="not requested", expectations=exp)
+        self.assertEqual(t["scenarios"]["cold"]["intervals"][self.IV]["status"], "inconclusive")
+        run = {"kind": "trace", "status": "ok", "reasons": [],
+               "editor": {"status": "not_requested", "reason": ""},
+               "trace": {**t, "status": "ok",
+                         "required_intervals": rpc.required_intervals(
+                             argparse.Namespace(recipe=None, interval=[]))},
+               "scenarios": {}}
+        rpc.classify_run(run, editor_requested=False)
+        self.assertEqual(run["status"], "ok", run["reasons"])
+        # The recipe requires the interval in cold and warm.
+        self.assertEqual(rpc.required_intervals(argparse.Namespace(
+            recipe="row10-editor-ab", interval=["x:a->b"])),
+            {"cold": [self.IV], "warm": [self.IV], "session": ["x"]})
+
+    def test_wrapped_saved_trace_is_inconclusive(self):
+        trace = {"status": "ok", "integrity": {"truncated": True},
+                 "expectations": {"status": "ok"}, "scenarios": {}}
+        self.assertEqual(rpc.trace_measurement_status(trace), "inconclusive")
+        trace["integrity"]["truncated"] = False
+        self.assertEqual(rpc.trace_measurement_status(trace), "ok")
+
+    def test_pinned_interval_conflicts_are_refused(self):
+        # r2-f2: a conflicting definition is refused; a missing one is added.
+        recipe = pm.GATE_RECIPES["row10-editor-ab"]
+        self.assertEqual(rpc.pin_recipe_intervals(GROUPS, recipe), [])
+        groups = copy.deepcopy(pm.DEFAULT_SLICE_GROUPS)
+        groups["render"]["intervals"] = [{"name": self.IV, "start": "editor_attach_begin",
+                                          "end": "plugin_editor_frame"}]
+        with self.assertRaises(pm.ConfigError):
+            rpc.pin_recipe_intervals(pm.validate_groups(groups), recipe)
+        groups["render"]["intervals"] = []
+        self.assertEqual(rpc.pin_recipe_intervals(pm.validate_groups(groups), recipe),
+                         [f"{self.IV}:editor_attach_begin->editor_first_present"])
+
+    def test_interval_with_one_marker_for_both_ends_is_refused(self):
+        with self.assertRaises(pm.ConfigError):
+            pm.load_groups(None, (), ["same:editor_attach_begin->editor_attach_begin"])
+
+    def test_repaint_override_drops_the_legacy_family_and_keeps_gpu_present(self):
+        # r1-f4: both builds emit the selected marker; only the baseline emits
+        # the legacy marker, and the frame-derived repaint count (taken from
+        # the legacy marker) differs. Under the override neither is quality.
+        key = "trace.session.slice.ui_repaint.count"
+        old = "trace.session.slice.view_repaint_request.count"
+        rf = "trace.frames.repaint_frames.count"
+        gp = "trace.session.slice.gpu_present.count"
+        base = [{key: 30.0, old: 10.0, rf: 10.0, gp: 60.0}] * 5
+        cand = [{key: 30.0, rf: 0.0, gp: 60.0}] * 5
+        comp = pm.compare(base, cand, allow_presence_change=["trace.*.slice.*"],
+                          protected_slices=["ui_repaint"], repaint_slice="ui_repaint")
+        self.assertIn("gpu_present", comp["protected_slices"])
+        self.assertNotIn("view_repaint_request", comp["protected_slices"])
+        report = pm.quality_report(GROUPS, {"baseline": base, "candidate": cand}, comp,
+                                   repaint_slice="ui_repaint")
+        self.assertTrue(report["ok"], report["reasons"])
+        # The same rounds with the default marker: the legacy family is quality.
+        comp = pm.compare(base, cand, allow_presence_change=["trace.*.slice.*"])
+        self.assertFalse(pm.quality_report(GROUPS, {"baseline": base, "candidate": cand},
+                                           comp)["ok"])
+        # gpu_present stays protected under the override.
+        cand = [{key: 30.0, rf: 10.0, old: 10.0, gp: 30.0 + i} for i in range(5)]
+        comp = pm.compare(base, cand, allow_presence_change=["trace.*.slice.*"],
+                          protected_slices=["ui_repaint"], repaint_slice="ui_repaint")
+        report = pm.quality_report(GROUPS, {"baseline": base, "candidate": cand}, comp,
+                                   repaint_slice="ui_repaint")
+        self.assertFalse(report["ok"])
+        self.assertIn(gp, report["quality_counts_moved"])
+        cand = [{key: 30.0, rf: 10.0, old: 10.0, gp: 0.0}] * 5
+        comp = pm.compare(base, cand, allow_presence_change=["trace.*.slice.*"],
+                          protected_slices=["ui_repaint"], repaint_slice="ui_repaint")
+        self.assertTrue(comp["metrics"][gp]["protected"])
+        self.assertIn(gp, pm.quality_report(GROUPS, {"baseline": base, "candidate": cand}, comp,
+                                            repaint_slice="ui_repaint")["quality_counts_moved"])
+
+    def test_recipe_diagnostics_are_out_of_the_determinism_gate(self):
+        # r2-f3: editor_first_frame varies within a build; the recipe reports
+        # it but its determinism gate ignores it.
+        key = "trace.session.slice.editor_first_frame.count"
+        other = "trace.session.slice.clap_init.count"
+        rounds_ = [{key: 1.0 + (i % 2), other: 2.0} for i in range(4)]
+        recipe = pm.GATE_RECIPES["row10-editor-ab"]
+        report = pm.quality_report(GROUPS, {"A": rounds_}, None,
+                                   diagnostic_slices=recipe["diagnostic_slices"])
+        self.assertTrue(report["ok"], report["reasons"])
+        self.assertEqual(report["builds"]["A"]["diagnostic_varying"], [key])
+        self.assertFalse(pm.quality_report(GROUPS, {"A": rounds_}, None)["ok"])
+        # A non-diagnostic event-driven count still has to be identical.
+        rounds_ = [{key: 1.0, other: 2.0 + (i % 2)} for i in range(4)]
+        self.assertFalse(pm.quality_report(GROUPS, {"A": rounds_}, None,
+                                           diagnostic_slices=recipe["diagnostic_slices"])["ok"])
+
+    def test_assemble_passes_the_recipe_diagnostics(self):
+        import argparse as ap_
+        runs = []
+        for label in ("A", "A'"):
+            for rnd in range(5):
+                runs.append({"kind": "trace", "label": label, "round": rnd, "status": "ok",
+                             "reasons": [], "host_load": {"before": [1, 1, 1],
+                                                          "after": [1, 1, 1]},
+                             "editor": {"status": "not_requested", "reason": ""},
+                             "process": {"idle": {"status": "ok", "cpu_ms": 100.0 + rnd,
+                                                  "window_s": 30}},
+                             "trace": {"status": "ok", "integrity": {"truncated": False},
+                                       "counters": {}, "expectations": {"status": "ok"},
+                                       "scenarios": {"session": {"status": "ok", "slices": {
+                                           "editor_first_frame": {
+                                               "status": "ok", "count": 1 + rnd % 2,
+                                               "total_wall_ms": 1.0, "self_wall_ms": 1.0}}}}},
+                             "scenarios": {}})
+        base = dict(runs=5, editor=False, idle_seconds=30, settle_seconds=2,
+                    no_empty_baseline=False, frame_span="plugin_editor_frame",
+                    floor_multiplier=1.0, min_runs=5, alpha=0.05, decide=[],
+                    allow_presence_change=[], recipe=None, interval=[],
+                    repaint_slice="view_repaint_request")
+        doc = rpc.assemble("aa", ap_.Namespace(**base), GROUPS, {"A": {}}, runs, ["A", "A'"],
+                           running_pids=lambda: [])
+        self.assertFalse(doc["quality"]["ok"])
+        doc = rpc.assemble("aa", ap_.Namespace(**{**base, "recipe": "row10-editor-ab"}), GROUPS,
+                           {"A": {}}, runs, ["A", "A'"], running_pids=lambda: [])
+        self.assertTrue(doc["quality"]["ok"], doc["quality"]["reasons"])
+        self.assertEqual(doc["config"]["required_intervals"],
+                         {"cold": [self.IV], "warm": [self.IV]})
+
+    def test_flatten_round_carries_raf_and_combined_p95(self):
+        # r2-f5: the flattened rAF and frame+rAF p95 values reach a round.
+        trace = {"status": "ok", "trace": {
+            "status": "ok", "integrity": {"truncated": False}, "scenarios": {}, "counters": {},
+            "frames": {"status": "ok", "frames": 60, "frame_ms": {"p95": 4.0},
+                       "raf_ms": {"p95": 1.5}, "frame_plus_raf_ms": {"p95": 5.25},
+                       "layout_frames": 1, "repaint_frames": 2}}}
+        flat = pm.flatten_round(None, trace)
+        self.assertEqual(flat["trace.frames.raf_p95_ms"], 1.5)
+        self.assertEqual(flat["trace.frames.frame_plus_raf_p95_ms"], 5.25)
+        self.assertEqual(flat["trace.frames.p95_ms"], 4.0)
+
+
 class CliTests(unittest.TestCase):
     def run_cli(self, *args, env=None):
         return subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True, encoding="utf-8",
@@ -1317,28 +1470,131 @@ class CliTests(unittest.TestCase):
         self.assertIn("--baseline", r.stdout)
         self.assertIn("--idle-seconds", r.stdout)
 
-    def test_analyze_trace_missing_interval_end_is_inconclusive(self):
+    def fake_processor(self, root: Path, rows: list[str]) -> Path:
+        """A trace_processor stand-in: prints `rows` for the slice query, one
+        empty frame row for the frame-cost query, and appends every query it
+        was given to root/queries.sql."""
+        processor = root / "processor"
+        body = "\n".join(f"PULP_PERF_CAPTURE|slice|{r}" for r in rows)
+        processor.write_text(f"""#!/bin/sh
+if [ -f "$2" ]; then q=$(cat "$2"); else q="$2"; fi
+printf '%s\n' "$q" >> "{root}/queries.sql"
+if printf '%s' "$q" | grep -q PULP_FRAME_COST; then
+  echo 'PULP_FRAME_COST|frame|-1|1|0|0|0|0|0|0|0|0|0|0|0'
+else
+  cat <<'ROWS'
+{body}
+ROWS
+fi
+""", encoding="utf-8")
+        processor.chmod(0o755)
+        return processor
+
+    def analyze(self, rows, *extra):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             trace = root / "trace.pftrace"
             trace.write_bytes(b"trace")
-            processor = root / "processor"
-            processor.write_text("""#!/bin/sh
-if grep -q PULP_FRAME_COST \"$2\"; then
-  echo 'PULP_FRAME_COST|frame|-1|1|0|0|0|0|0|0|0|0|0|0|0'
-else
-  cat <<'EOF'
-PULP_PERF_CAPTURE|slice|clap_init|1000|0|0
-PULP_PERF_CAPTURE|slice|clap_init|2000|0|0
-PULP_PERF_CAPTURE|slice|editor_attach_begin|1500|0|0
-PULP_PERF_CAPTURE|slice|editor_first_present|1600|0|0
-PULP_PERF_CAPTURE|slice|editor_attach_begin|2500|0|0
-EOF
-fi
-""", encoding="utf-8")
-            processor.chmod(0o755)
-            r = self.run_cli("--analyze-trace", str(trace), "--processor", str(processor))
+            processor = self.fake_processor(root, rows)
+            r = self.run_cli("--analyze-trace", str(trace), "--processor", str(processor),
+                             *extra)
+            log = root / "queries.sql"
+            queries = log.read_text(encoding="utf-8") if log.exists() else ""
+        doc = json.loads(r.stdout) if r.stdout.strip().startswith("{") else None
+        return r, doc, queries
+
+    # The lifecycle span fires twice (cold, then warm); timestamps in ns.
+    SPLIT = ["clap_init|1000000|0|0", "clap_init|50000000|0|0"]
+
+    def test_analyze_trace_custom_interval_duration_and_missing_end(self):
+        # A custom pair through the CLI; nothing relies on the built-in interval.
+        rows = self.SPLIT + ["a_begin|2000000|0|0", "a_done|4500000|0|0",
+                             "a_begin|60000000|0|0", "a_done|61000000|0|0"]
+        r, doc, _ = self.analyze(rows, "--interval", "my_open:a_begin->a_done")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        session = doc["trace"]["scenarios"]["session"]["intervals"]["my_open"]
+        self.assertEqual((session["status"], session["count"], session["total_wall_ms"]),
+                         ("ok", 2, 3.5))
+        self.assertEqual(doc["trace"]["scenarios"]["cold"]["intervals"]["my_open"]
+                         ["total_wall_ms"], 2.5)
+        self.assertEqual(doc["config"]["required_intervals"], {"session": ["my_open"]})
+        # The same trace with the second end dropped: a start with no end.
+        r, _, _ = self.analyze(rows[:-1], "--interval", "my_open:a_begin->a_done")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        # Requested but never observed: not measured.
+        r, _, _ = self.analyze(self.SPLIT, "--interval", "my_open:a_begin->a_done")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+
+    def test_plain_saved_trace_without_editor_markers_is_ok(self):
+        # The default group interval is reported, never required.
+        r, doc, _ = self.analyze(self.SPLIT)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        iv = doc["trace"]["scenarios"]["cold"]["intervals"]["editor_open_to_first_present"]
+        self.assertEqual(iv["status"], "not_observed")
+        # A default-group start with no end is reported but does not block.
+        r, _, _ = self.analyze(self.SPLIT + ["editor_attach_begin|2000000|0|0"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    RECIPE_MARKERS = ["plugin_editor_frame|3000000|1000000|1000000",
+                      "gpu_present|3500000|100000|100000", "gpu_submit|3400000|100000|100000"]
+
+    def test_recipe_unsplit_trace_is_inconclusive(self):
+        # The lifecycle span fires once, so cold/warm are unsplit; every
+        # session expectation is present, but the deciding intervals are not
+        # measured per scenario.
+        rows = ["clap_init|1000000|0|0", "editor_attach_begin|2000000|0|0",
+                "editor_first_present|5000000|0|0"] + self.RECIPE_MARKERS
+        r, doc, _ = self.analyze(rows, "--recipe", "row10-editor-ab")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(doc["trace"]["expectations"]["status"], "ok")
+        self.assertEqual(doc["trace"]["scenarios"]["cold"]["status"], "unsplit")
+        # Split, with both scenario intervals measured: ok.
+        editor = ["editor_attach_begin|2000000|0|0", "editor_first_present|5000000|0|0",
+                  "editor_attach_begin|60000000|0|0", "editor_first_present|61000000|0|0"]
+        r, _, _ = self.analyze(self.SPLIT + editor + self.RECIPE_MARKERS,
+                               "--recipe", "row10-editor-ab")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Split, but the warm editor never presented: not measured.
+        r, _, _ = self.analyze(self.SPLIT + editor[:3] + self.RECIPE_MARKERS,
+                               "--recipe", "row10-editor-ab")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+
+    def test_recipe_refuses_a_group_file_that_redefines_its_interval(self):
+        # The recipe pins the interval's endpoints.
+        groups = copy.deepcopy(pm.DEFAULT_SLICE_GROUPS)
+        groups["render"]["intervals"] = [{"name": "editor_open_to_first_present",
+                                          "start": "editor_attach_begin",
+                                          "end": "gpu_present"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "groups.json"
+            path.write_text(json.dumps(groups), encoding="utf-8")
+            r, _, _ = self.analyze(self.SPLIT, "--recipe", "row10-editor-ab",
+                                   "--slice-groups", str(path))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("pins interval", r.stderr)
+            # The same redefinition without the recipe is allowed.
+            r, _, _ = self.analyze(self.SPLIT, "--slice-groups", str(path))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # A group file that lacks the interval gets the pinned definition.
+            groups["render"]["intervals"] = []
+            path.write_text(json.dumps(groups), encoding="utf-8")
+            _, doc, _ = self.analyze(self.SPLIT, "--recipe", "row10-editor-ab",
+                                     "--slice-groups", str(path))
+        iv = doc["trace"]["scenarios"]["session"]["intervals"]["editor_open_to_first_present"]
+        self.assertEqual((iv["start"], iv["end"]), ("editor_attach_begin", "editor_first_present"))
+
+    def test_recipe_repaint_override_reaches_the_query_and_the_receipt(self):
+        # Through the CLI, an unregistered marker is queried and recorded.
+        _, doc, queries = self.analyze(self.SPLIT, "--recipe", "row10-editor-ab",
+                                       "--repaint-slice", "ui_repaint_marker")
+        self.assertIn("'ui_repaint_marker'", queries)
+        self.assertEqual(doc["config"]["repaint_slice"], "ui_repaint_marker")
+        self.assertEqual(doc["config"]["recipe"], "row10-editor-ab")
+        self.assertIn("ui_repaint_marker", doc["trace"]["scenarios"]["session"]["slices"])
+        # The recipe default applies when no override is given.
+        _, doc, queries = self.analyze(self.SPLIT, "--recipe", "row10-editor-ab")
+        self.assertEqual(doc["config"]["repaint_slice"], "view_repaint_request")
+        self.assertNotIn("ui_repaint_marker", queries)
 
     def test_dry_run_plans_and_redacts_home(self):
         with tempfile.TemporaryDirectory() as tmp:

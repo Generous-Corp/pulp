@@ -240,12 +240,17 @@ What to know before trusting a number:
   `editor_open_to_first_present` interval, the user-visible editor-open
   latency both stacks can be measured on. `editor_first_frame` and
   `editor_first_frame_settle` are Pulp-UI-only diagnostics: reported, never
-  expected or deciding. The quality check reads `--repaint-slice` (default
+  expected or deciding, and left out of the recipe's event-driven
+  determinism gate. The quality check reads `--repaint-slice` (default
   `view_repaint_request`; both stacks must emit it) and that slice is always
-  protected. Other per-slice presence changes are allowed, because the two
+  protected; under an override the legacy repaint markers and the
+  frame-derived `trace.frames.repaint_frames.count` are reported but not
+  quality, and `gpu_present` stays protected. The interval is pinned: a
+  `--slice-groups` file that redefines its endpoints is refused. Other per-slice presence changes are allowed, because the two
   stacks emit different slices. The recipe and `recipe.met` are recorded in
   the JSON; fewer than 10 rounds is not a gate result.
-- **Use N=20 when the A/A shows outliers.** If the recipe's A/A on the gate
+- **Use N=20 when the A/A shows outliers** (operator sign-off guidance; the
+  CLI does not enforce it). If the recipe's A/A on the gate
   host shows outlier runs (`tail_runs` > 0 or a wide spread on any
   deciding metric), run the A/B at `--runs 20`.
 - **`tail_runs` >= 2 on a deciding metric means rerun before sign-off.** A
@@ -259,8 +264,12 @@ What to know before trusting a number:
   instant to the first end instant after it and before the next start, per
   scenario by the start's time, and compares it like any timing metric
   (`trace.<scenario>.interval.<name>.total_ms`). A start with no matching end
-  is not measured (the run is INCONCLUSIVE), never zero, and a deciding
-  metric no round measured makes the verdict INCONCLUSIVE.
+  is not measured, never zero, and a deciding metric no round measured makes
+  the verdict INCONCLUSIVE. Only required intervals gate a launch: the
+  recipe's, in both cold and warm (an unsplit trace is INCONCLUSIVE), and
+  each `--interval`, session-wide. The default group interval is reported
+  but never required, so a startup A/A without `--editor` or a plain saved
+  trace is not blocked by it. Both endpoints must be different instants.
 - **Permutation tests, no noise model.** The shift test is a permutation test
   of the Hodges-Lehmann median difference (the median of all C-minus-B
   differences; the difference of two medians had half the power), exact when
