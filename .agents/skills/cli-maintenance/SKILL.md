@@ -4671,7 +4671,9 @@ SDK's binary as the `vellum-sdk-gpu-adapter-probe` ctests (a pass with exit 0,
 and a fail with exit 1 under `--simulate-empty-adapter`; `run_adapter_probe.cmake`
 checks the exit status, which `PASS_REGULAR_EXPRESSION` alone ignores). A
 0.2.5-or-later SDK without it fails configure (`PulpVellumAdapterProbe.cmake`,
-covered by `cmake-vellum-adapter-probe-guard` on staged SDK trees). Exit 4 from
+called from `tests/adapter_probe_tests.cmake`; `cmake-vellum-adapter-probe-guard`
+configures that registration file against staged SDK trees, so dropping the
+call or the include fails it, not just a broken guard). Exit 4 from
 diagnose-gpu only means the capability was unavailable: the selected Vellum
 (`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
 check is unavailable and leaves the reason to Vellum's report, never claiming
