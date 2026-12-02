@@ -8688,3 +8688,18 @@ file from `pulp_stage_runtime_dependencies()`; a command-line tool or test
 executable that renders text calls `pulp_stage_skia_icu_data(<target>)` itself.
 A hosted Windows run that aborts every import test with that message is this,
 not an importer regression.
+
+## Every DesignIR reader passes a non-empty asset base
+
+An empty asset base means "no containment": the reader resolves whatever local
+path the document names. `std::filesystem::path("ui.json").parent_path()` is
+empty, so a caller that derives its base with a bare `parent_path()` silently
+opts out of containment whenever the user passes a bare file name. Use
+`pulp::import_design::document_asset_base()` (the absolute directory that holds
+the document) instead, as pulp-import-design's asset options, pulp-screenshot
+and the observe tools do. Browser capture validation takes the canonical transient
+capture directory as `asset_base_directory` and refuses to run without one.
+Chromium records canonical asset paths; an aliased base (such as macOS `/var`
+versus `/private/var`) otherwise rejects valid images at the lexical containment
+check. Resolve the capture directory before validation, without relaxing the
+reader's checks for absolute escapes or symlinks that point outside it.
