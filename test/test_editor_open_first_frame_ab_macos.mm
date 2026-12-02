@@ -400,10 +400,12 @@ struct OpenResult {
     int first_frame_tick = -1;
     int first_frame_index = -1;    ///< index in frames captured at the presentation event
     long presented_at_attach = -1; ///< Vellum: frames the host presented inside attach
-    long presented_in_ticks = -1;  ///< Vellum: frames the host presented over the ticks
-    bool settle_api = false;       ///< the document saw __pulpRuntimeSettle__
-    bool settle_called = false;    ///< the document called __pulpRuntimeSettle__
-    std::string stages_at_first;   ///< deferred stages run when the first frame was taken
+    /// Vellum: frames the host presented after attach returned, the
+    /// idle-first tick included (counted from one baseline taken at attach).
+    long presented_in_ticks = -1;
+    bool settle_api = false;     ///< the document saw __pulpRuntimeSettle__
+    bool settle_called = false;  ///< the document called __pulpRuntimeSettle__
+    std::string stages_at_first; ///< deferred stages run when the first frame was taken
     std::vector<Frame> frames;
     std::vector<int> sample_ticks; ///< each sample's manually driven tick number
     Frame repeat;                  ///< a second capture of the final state
@@ -426,11 +428,59 @@ void record_first_presentation(OpenResult& out, const pulp::state::StateStore& s
     out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
 }
 
+/// The manual tick of the first settled sample at or after the first
+/// presentation; -1 when no such sample, -2 when nothing was presented (a
+/// capture taken before any presentation shows the backing store, not a frame).
 int ticks_to_settled(const OpenResult& o, const Refs& r) {
-    for (std::size_t i = 0; i < o.frames.size(); ++i)
+    if (!o.first_frame_available || o.first_frame_index < 0)
+        return -2;
+    for (std::size_t i = static_cast<std::size_t>(o.first_frame_index); i < o.frames.size(); ++i)
         if (classify(o.frames[i], r) == FrameClass::settled)
             return i < o.sample_ticks.size() ? o.sample_ticks[i] : static_cast<int>(i);
     return -1;
+}
+
+/// The samples after attach, shared by the real Vellum host and the tests'
+/// fake one. One presentation baseline is taken when attach has returned,
+/// before the idle-first tick, so a presentation that tick makes is counted
+/// and recorded. Every sample is taken after its tick, and the first one whose
+/// tick raised the count is the first presented frame.
+template <typename Tick, typename Presented, typename Capture, typename Sleep>
+void sample_after_attach(OpenResult& out, const pulp::state::StateStore& store, bool idle_first,
+                         Tick&& tick, Presented&& presented, Capture&& capture, Sleep&& sleep) {
+    const auto after_attach = presented();
+    if (out.presented_at_attach > 0) {
+        out.frames.push_back(capture());
+        out.sample_ticks.push_back(0);
+        record_first_presentation(out, store, "attach", 0, static_cast<int>(out.frames.size() - 1));
+    } else if (idle_first) {
+        tick();
+        if (presented() > after_attach) {
+            out.frames.push_back(capture());
+            out.sample_ticks.push_back(0);
+            record_first_presentation(out, store, "idle", 0,
+                                      static_cast<int>(out.frames.size() - 1));
+        }
+    }
+    if (!out.first_frame_available) {
+        out.observed_ordering = "unavailable";
+        out.stages_at_first = "unavailable";
+        out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
+        out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
+    }
+    for (int t = 0; t < kTicks; ++t) {
+        sleep();
+        tick();
+        out.frames.push_back(capture());
+        out.sample_ticks.push_back(t + 1);
+        if (!out.first_frame_available && presented() > after_attach) {
+            // The sample captured above is the first confirmed presentation
+            // observed after attach; its tick may also have made the settle call.
+            record_first_presentation(out, store, "tick", t + 1,
+                                      static_cast<int>(out.frames.size() - 1));
+        }
+    }
+    out.presented_in_ticks = static_cast<long>(presented() - after_attach);
 }
 
 void sleep_tick() {
@@ -585,39 +635,9 @@ OpenResult open_editor(Doc d, const char* ordering, bool design) {
     out.presented_at_attach = static_cast<long>(host->presented_frame_count() - before_attach);
     const auto capture = [&] { return decode_png(host->capture_back_buffer_png()); };
 
-    if (out.presented_at_attach > 0) {
-        out.frames.push_back(capture());
-        out.sample_ticks.push_back(0);
-        record_first_presentation(out, store, "attach", 0, static_cast<int>(out.frames.size() - 1));
-    } else if (std::string(ordering) == "idle-first") {
-        session->tick();
-        if (host->presented_frame_count() > before_attach) {
-            out.frames.push_back(capture());
-            out.sample_ticks.push_back(0);
-            record_first_presentation(out, store, "idle", 0,
-                                      static_cast<int>(out.frames.size() - 1));
-        }
-    }
-    if (!out.first_frame_available) {
-        out.observed_ordering = "unavailable";
-        out.stages_at_first = "unavailable";
-        out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
-        out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
-    }
-    const auto before_ticks = host->presented_frame_count();
-    for (int t = 0; t < kTicks; ++t) {
-        sleep_tick();
-        session->tick();
-        out.frames.push_back(capture());
-        out.sample_ticks.push_back(t + 1);
-        if (!out.first_frame_available && host->presented_frame_count() > before_ticks) {
-            // The sample captured above is the first confirmed presentation
-            // observed after attach; its tick may also have made the settle call.
-            record_first_presentation(out, store, "tick", t + 1,
-                                      static_cast<int>(out.frames.size() - 1));
-        }
-    }
-    out.presented_in_ticks = static_cast<long>(host->presented_frame_count() - before_ticks);
+    sample_after_attach(
+        out, store, std::string(ordering) == "idle-first", [&] { session->tick(); },
+        [&] { return host->presented_frame_count(); }, capture, [] { sleep_tick(); });
     out.repeat = capture();
     out.all_stages_done = all_stages(store);
     session->detach();
@@ -644,6 +664,8 @@ void dump(const Frame& f, const std::string& name) {
 }
 
 std::string ticks_text(int t) {
+    if (t == -2)
+        return "unavailable";
     return t < 0 ? std::string(">") + std::to_string(kTicks) : std::to_string(t);
 }
 
@@ -680,6 +702,85 @@ TEST_CASE("Editor open: a settle call in the presenting tick is recorded with it
     CHECK(out.stages_at_first == "1--");
 }
 
+namespace {
+
+// A 1x1 frame whose red channel names it, for the fake host below.
+Frame tagged(std::uint8_t tag) {
+    Frame f;
+    f.w = f.h = 1;
+    f.rgba = {tag, 0, 0, 255};
+    return f;
+}
+
+// A host that presents for the first time on tick number `present_on` (0 is
+// the idle-first tick when it runs) and whose backing store, before that,
+// already looks like the settled frame: the worst case for reading a capture
+// taken before any presentation as a frame.
+struct FakeHost {
+    int present_on = 0;
+    int ticks = 0;
+    long presented = 0;
+    void tick() {
+        if (ticks++ == present_on)
+            ++presented;
+    }
+    Frame capture() const {
+        // Tags 10 apart: classify() treats channels within kChannelTolerance as equal.
+        return tagged(presented > 0 ? static_cast<std::uint8_t>(100 + 10 * ticks) : 1);
+    }
+};
+
+OpenResult sample_fake(FakeHost& host, bool idle_first) {
+    pulp::state::StateStore store;
+    FfabProcessor p("dev.pulp.test.ffab.fake");
+    p.define_parameters(store);
+    OpenResult out;
+    out.presented_at_attach = 0;
+    sample_after_attach(
+        out, store, idle_first, [&] { host.tick(); }, [&] { return host.presented; },
+        [&] { return host.capture(); }, [] {});
+    return out;
+}
+
+} // namespace
+
+// The idle-first tick is counted from the baseline taken at attach: a
+// presentation it makes is both the first frame and in the presented count.
+TEST_CASE("Editor open: a presentation on the idle-first tick is counted and recorded",
+          "[editor-open][first-frame][ab][macos]") {
+    FakeHost host;
+    host.present_on = 0; // the idle-first tick
+    const auto out = sample_fake(host, /*idle_first=*/true);
+    CHECK(out.first_frame_available);
+    CHECK(out.observed_ordering == "idle");
+    CHECK(out.first_frame_tick == 0);
+    REQUIRE(out.first_frame_index == 0);
+    CHECK(out.frames[0].rgba[0] == 110); // captured after the presenting tick
+    CHECK(out.presented_in_ticks == 1);
+}
+
+// A presentation on a later tick: the first frame is that tick's sample, and
+// "ticks to settled" never counts a sample taken before any presentation.
+TEST_CASE("Editor open: a presentation on a later tick is the first frame",
+          "[editor-open][first-frame][ab][macos]") {
+    FakeHost host;
+    host.present_on = 3; // the fourth loop tick, manual tick 4
+    const auto out = sample_fake(host, /*idle_first=*/false);
+    CHECK(out.observed_ordering == "tick");
+    CHECK(out.first_frame_tick == 4);
+    REQUIRE(out.first_frame_index == 3);
+    CHECK(out.frames[3].rgba[0] == 140);
+    CHECK(out.presented_in_ticks == 1);
+    // The backing store before presentation (tag 1) is what "settled" looks
+    // like here; it must not be reported as settled before tick 4.
+    Refs refs;
+    refs.background = tagged(0);
+    refs.settled = tagged(1);
+    CHECK(ticks_to_settled(out, refs) == -1);
+    refs.settled = tagged(150);
+    CHECK(ticks_to_settled(out, refs) == 5);
+}
+
 TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement)",
           "[editor-open][first-frame][ab][macos][gpu]") {
     [NSApplication sharedApplication];
@@ -709,6 +810,7 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
         REQUIRE(background.ok());
         dump(background, std::string(viewport) + "-background");
         Frame static_settled;
+        std::size_t static_floor = 0;
 
         for (Doc d : variants) {
             for (const char* ordering : orderings()) {
@@ -736,10 +838,14 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                     REQUIRE(static_settled.ok());
                     refs.settled = static_settled;
                 }
-                const auto noise = diff_pixels(o.repeat, refs.settled);
-                refs.floor = noise == SIZE_MAX ? 0 : noise;
+                // The noise floor is measured once, on the static document:
+                // two captures of the same settled frame. A row's own repeat
+                // is compared with its own last sample, never with the
+                // reference, so an unsettled row cannot widen the floor.
+                const auto noise = diff_pixels(o.repeat, o.frames.back());
                 if (d == Doc::static_doc)
-                    static_settled = refs.settled;
+                    static_floor = noise == SIZE_MAX ? 0 : noise;
+                refs.floor = static_floor;
 
                 // Every deferred callback ran by the end: a stack whose tick
                 // never reached the document would otherwise read as "never
@@ -760,9 +866,12 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                         : FrameClass::invalid;
                 const auto ticks = ticks_to_settled(o, refs);
                 const auto vs_static = diff_pixels(o.frames.back(), static_settled);
+                // The first six samples from the first presentation on.
                 std::string trace;
-                for (std::size_t i = 0; i < o.frames.size() && i < 6; ++i)
-                    trace += class_name(classify(o.frames[i], refs))[0];
+                if (o.first_frame_available)
+                    for (std::size_t i = static_cast<std::size_t>(o.first_frame_index);
+                         i < o.frames.size() && trace.size() < 6; ++i)
+                        trace += class_name(classify(o.frames[i], refs))[0];
 #if defined(PULP_FFAB_STACK_PULP)
                 const std::string presented = o.first_presented ? "sync" : "NOT-sync";
 #else
