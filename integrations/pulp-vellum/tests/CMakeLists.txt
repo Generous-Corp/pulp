@@ -23,8 +23,14 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     # doctor gpu without its rendering check.
     get_filename_component(_vellum_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
     set(_vellum_adapter_probe "${_vellum_sdk_prefix}/bin/vellum-gpu-adapter-probe")
-    if(NOT EXISTS "${_vellum_adapter_probe}" AND Vellum_VERSION VERSION_GREATER_EQUAL 0.2.5)
-        message(FATAL_ERROR "The Vellum ${Vellum_VERSION} SDK at ${_vellum_sdk_prefix} has no "
+    # This directory is added outside pulp-vellum's scope, so Vellum_VERSION is
+    # not visible here; pulp-vellum records the found version globally.
+    get_property(_vellum_sdk_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+    if(_vellum_sdk_version STREQUAL "")
+        message(FATAL_ERROR "pulp-vellum recorded no Vellum SDK version (PULP_VELLUM_SDK_VERSION)")
+    endif()
+    if(NOT EXISTS "${_vellum_adapter_probe}" AND _vellum_sdk_version VERSION_GREATER_EQUAL 0.2.5)
+        message(FATAL_ERROR "The Vellum ${_vellum_sdk_version} SDK at ${_vellum_sdk_prefix} has no "
             "bin/vellum-gpu-adapter-probe, which `pulp doctor gpu` reaches through "
             "`vellum diagnose-gpu`.")
     endif()
