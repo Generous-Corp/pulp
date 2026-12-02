@@ -893,7 +893,8 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
                                                 .height = render_height,
                                                 .fail_below_percent = request.fail_below_percent,
                                                 .require_canvas_ink = request.require_canvas_ink,
-                                                .backend = request.screenshot_backend});
+                                                .backend = request.screenshot_backend,
+                                                .asset_base_directory = transient_capture});
     if (!comparison.valid) {
         std::cerr << "Validation error: " << comparison.error << "\n";
         return BrowserImportFailure{1};
