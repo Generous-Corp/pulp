@@ -398,6 +398,7 @@ struct OpenResult {
     bool first_presented = false;  ///< Pulp: prepare_first_frame() presented synchronously
     bool first_frame_available = false;
     int first_frame_tick = -1;
+    int first_frame_index = -1;    ///< index in frames captured at the presentation event
     long presented_at_attach = -1; ///< Vellum: frames the host presented inside attach
     long presented_in_ticks = -1;  ///< Vellum: frames the host presented over the ticks
     bool settle_api = false;       ///< the document saw __pulpRuntimeSettle__
@@ -415,9 +416,10 @@ struct OpenResult {
 /// observes the first presentation records it through here, so a settle call
 /// made in the presenting tick is never reported as absent.
 void record_first_presentation(OpenResult& out, const pulp::state::StateStore& store,
-                               const char* event, int tick) {
+                               const char* event, int tick, int frame_index = -1) {
     out.first_frame_available = true;
     out.first_frame_tick = tick;
+    out.first_frame_index = frame_index;
     out.observed_ordering = event;
     out.stages_at_first = stages(store);
     out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
@@ -490,9 +492,10 @@ OpenResult open_editor(Doc d, const char* /*ordering*/, bool design) {
     out.settle_api = store.get_normalized(kSettleApi) > 0.5f;
     out.settle_called = store.get_normalized(kSettleCalled) > 0.5f;
     if (out.first_presented) {
-        record_first_presentation(out, store, "prepare_first_frame", 0);
         out.frames.push_back(decode_png(host->capture_back_buffer_png()));
         out.sample_ticks.push_back(0);
+        record_first_presentation(out, store, "prepare_first_frame", 0,
+                                  static_cast<int>(out.frames.size() - 1));
     } else {
         // A false return means no confirmed presentation occurred. Do not
         // label the backing-store capture as a first frame.
@@ -583,15 +586,16 @@ OpenResult open_editor(Doc d, const char* ordering, bool design) {
     const auto capture = [&] { return decode_png(host->capture_back_buffer_png()); };
 
     if (out.presented_at_attach > 0) {
-        record_first_presentation(out, store, "attach", 0);
         out.frames.push_back(capture());
         out.sample_ticks.push_back(0);
+        record_first_presentation(out, store, "attach", 0, static_cast<int>(out.frames.size() - 1));
     } else if (std::string(ordering) == "idle-first") {
         session->tick();
         if (host->presented_frame_count() > before_attach) {
-            record_first_presentation(out, store, "idle", 0);
             out.frames.push_back(capture());
             out.sample_ticks.push_back(0);
+            record_first_presentation(out, store, "idle", 0,
+                                      static_cast<int>(out.frames.size() - 1));
         }
     }
     if (!out.first_frame_available) {
@@ -609,7 +613,8 @@ OpenResult open_editor(Doc d, const char* ordering, bool design) {
         if (!out.first_frame_available && host->presented_frame_count() > before_ticks) {
             // The sample captured above is the first confirmed presentation
             // observed after attach; its tick may also have made the settle call.
-            record_first_presentation(out, store, "tick", t + 1);
+            record_first_presentation(out, store, "tick", t + 1,
+                                      static_cast<int>(out.frames.size() - 1));
         }
     }
     out.presented_in_ticks = static_cast<long>(host->presented_frame_count() - before_ticks);
@@ -714,6 +719,10 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 REQUIRE(o.frames.size() >= static_cast<std::size_t>(kTicks));
                 if (o.first_frame_available)
                     REQUIRE(o.first_frame_tick >= 0);
+                if (o.first_frame_available)
+                    REQUIRE(o.first_frame_index >= 0);
+                if (o.first_frame_available)
+                    REQUIRE(static_cast<std::size_t>(o.first_frame_index) < o.frames.size());
 
                 Refs refs;
                 refs.background = background;
@@ -744,9 +753,11 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 CHECK(noise == 0);
 
                 std::size_t db = 0, ds = 0;
-                const auto first = o.first_frame_available
-                                       ? classify(o.frames.front(), refs, &db, &ds)
-                                       : FrameClass::invalid;
+                const auto first =
+                    o.first_frame_available
+                        ? classify(o.frames[static_cast<std::size_t>(o.first_frame_index)], refs,
+                                   &db, &ds)
+                        : FrameClass::invalid;
                 const auto ticks = ticks_to_settled(o, refs);
                 const auto vs_static = diff_pixels(o.frames.back(), static_settled);
                 std::string trace;
@@ -769,7 +780,7 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 const std::string row =
                     std::string(viewport) + "-" + doc_name(d) + "-" + o.ordering;
                 if (o.first_frame_available)
-                    dump(o.frames.front(), row + "-first");
+                    dump(o.frames[static_cast<std::size_t>(o.first_frame_index)], row + "-first");
                 dump(refs.settled, row + "-settled");
 
 #if defined(PULP_FFAB_STACK_PULP)
