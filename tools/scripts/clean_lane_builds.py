@@ -984,7 +984,7 @@ def main(argv: list[str] | None = None) -> int:
     lock = None
     if args.yes:
         try:
-            lock = open(root / LOCK_NAME, "w")
+            lock = open(root / LOCK_NAME, "w", encoding="utf-8")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("clean_lane_builds: another reaper holds the lock on this root", file=sys.stderr)

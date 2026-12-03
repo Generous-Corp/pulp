@@ -62,6 +62,12 @@ def sh(cwd, *args, env=None):
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8", env=e).stdout.strip()
 
 
+def cutoffs() -> tuple[float, float]:
+    """The idle and lane cutoffs the script derives from its --idle-hours and --lane-idle-days."""
+    now = time.time()  # clock-ok: cutoffs are relative to now by design
+    return now - 12 * 3600, now - 7 * DAY
+
+
 def age(path: pathlib.Path, days: float) -> None:
     """Backdate every file and directory under path, children first."""
     when = time.time() - days * DAY  # clock-ok: ages are relative to now by design
@@ -712,7 +718,7 @@ class Removal(Base):
         live = reaper.LiveFiles.__new__(reaper.LiveFiles)
         live.paths = []
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), reaper.Journal(self.root),
-                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+                             *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         self.assertTrue(item.reclaimable)
         # A different object takes the same name; the old one stays alive so
@@ -729,7 +735,7 @@ class Removal(Base):
         live = reaper.LiveFiles.__new__(reaper.LiveFiles)
         live.paths = []
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), reaper.Journal(self.root),
-                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+                             *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         with mock.patch.object(reaper, "modified_since", return_value=True):
             result = reaper.remove(item, self.root)
@@ -742,14 +748,14 @@ class Removal(Base):
         live = reaper.LiveFiles.__new__(reaper.LiveFiles)
         live.paths = []
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), reaper.Journal(self.root),
-                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+                             *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         real_rename = os.rename
 
         def rename_then_mark(src, dst):
             real_rename(src, dst)
             if os.path.basename(dst).startswith(".reaping-"):
-                open(os.path.join(dst, ".reaper-keep"), "w").close()
+                open(os.path.join(dst, ".reaper-keep"), "w", encoding="utf-8").close()
 
         with mock.patch.object(reaper.os, "rename", rename_then_mark):
             result = reaper.remove(item, self.root)
@@ -862,7 +868,7 @@ class QuarantineGuards(Base):
         live.paths = []
         journal = reaper.Journal(self.root)
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), journal,
-                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+                             *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
             result = reaper.remove(item, self.root, journal)
@@ -884,7 +890,7 @@ class QuarantineGuards(Base):
         live.paths = []
         journal = reaper.Journal(self.root)
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), journal,
-                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+                             *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "lane")
         self.assertTrue(item.reclaimable)
         with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
@@ -901,7 +907,7 @@ class QuarantineGuards(Base):
         live.paths = []
         journal = reaper.Journal(self.root)
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), journal,
-                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+                             *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
             reaper.remove(item, self.root, journal)
@@ -1121,7 +1127,7 @@ class FreshPrState(Base):
         live.paths = []
         journal = reaper.Journal(self.root)
         cached = reaper.PrStates(self.cache, 6)
-        ctx = reaper.Context(self.root, live, cached, journal, time.time() - 12 * 3600, time.time() - 7 * DAY)
+        ctx = reaper.Context(self.root, live, cached, journal, *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         self.assertTrue(item.reclaimable, item.reasons)
         cached.save()
@@ -1140,7 +1146,7 @@ class ArgumentGuards(Base):
                             ("--idle-hours", "nan"), ("--cache-ttl-hours", "-5")):
             with self.subTest(flag=flag, value=value):
                 p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), flag, value],
-                                   capture_output=True, text=True, env={**os.environ, **self.env})
+                                   capture_output=True, text=True, encoding="utf-8", env={**os.environ, **self.env})
                 self.assertEqual(p.returncode, 2, p.stderr)
 
 
@@ -1166,7 +1172,7 @@ class Installer(unittest.TestCase):
 
     def test_acting_is_not_installable(self):
         p = subprocess.run(["bash", str(self.INSTALL), "--print", "--root", "/tmp", "--act"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(p.returncode, 2)
         self.assertIn("plan id", p.stderr)
 
@@ -1205,7 +1211,7 @@ class Installer(unittest.TestCase):
             env = {**os.environ, "HOME": str(td), "PULP_LANE_REAPER_PLIST_DIR": str(plist_dir),
                    "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
             p = subprocess.run(["bash", str(self.INSTALL), "--root", str(root)],
-                               capture_output=True, text=True, env=env)
+                               capture_output=True, text=True, encoding="utf-8", env=env)
             self.assertNotEqual(p.returncode, 0)
             self.assertEqual(installed.read_text(encoding="utf-8"), "previous good plist")
             self.assertEqual([f.name for f in plist_dir.iterdir()], [installed.name])
