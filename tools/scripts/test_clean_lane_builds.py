@@ -169,7 +169,12 @@ class Base(unittest.TestCase):
         # (read for the owner and repository) stays the GitHub one.
         bare = self.tmp / "remotes" / f"{name}.git"
         sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(bare))
-        self.map_remote(remote, bare)
+        # A prefix rewrite (without ".git"), so a clone's own full-URL rewrite
+        # would be the longer, winning match if the reaper ever honoured it.
+        if remote.endswith(".git") and str(bare).endswith(".git"):
+            self.map_remote(remote[:-4], str(bare)[:-4])
+        else:
+            self.map_remote(remote, bare)
         sh(repo, "git", "push", "-q", "origin", "main")
         self.bares[name] = bare
         sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
