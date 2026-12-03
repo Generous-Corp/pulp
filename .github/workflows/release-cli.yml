@@ -1253,12 +1253,16 @@ jobs:
           GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
             -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=OFF)
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON
-              -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
-              # The arm64 SDK is the authenticated Apple-Silicon GPU-audio
-              # consumer SDK. Export the opt-in host realization in its
-              # Forge catalog so downstreams can fail closed on the same
-              # capability they link.
+            # The arm64 SDK serves its UI from Vellum (VELLUM_FLAGS below),
+            # whose Dawn is Vellum's provider library. That mode refuses the
+            # exact-provider proof, which binds to Pulp's own Skia/Dawn, and
+            # the experimental shared-I/O convolver requires the proof, so
+            # both stay off here; build-macos.yml's arm64 leg still builds
+            # the proof in Pulp's own UI mode. Export the opt-in host
+            # realization in the SDK's Forge catalog so downstreams can fail
+            # closed on the same capability they link.
+            GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
+              -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=OFF
               -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
           fi
           INSPECTOR="-DPULP_ENABLE_INSPECTOR=OFF"

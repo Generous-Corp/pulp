@@ -2441,7 +2441,11 @@ own view archives (`libpulp-view.a`, `libpulp-view-core.a`), and the tarball
 step refuses one that does; the view-core symbol scans apply to the other
 platforms only. The mode refuses the exact GPU-audio provider proof (it binds
 to Pulp's own Skia/Dawn), and the experimental shared-I/O convolver requires
-the proof, so a Vellum-mode arm64 leg cannot set either. A new optional package must be listed in the same
+the proof, so the arm64 leg sets both OFF and keeps
+`PULP_HOST_ENABLE_GPU_CONVOLUTION=ON`; `build-macos.yml`'s arm64 leg still
+builds the proof in Pulp's own UI mode. A downstream opt-in that needs the
+shared convolver from the release SDK (Spectr's experimental Tracking GPU)
+reports it unavailable against this SDK. A new optional package must be listed in the same
 flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.

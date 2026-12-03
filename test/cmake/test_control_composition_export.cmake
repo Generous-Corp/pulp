@@ -2,7 +2,7 @@
 # reaches an installed SDK.
 #
 # pulp_add_plugin accepts a Standalone's CONTROL_CAPABILITIES by the composition
-# the canonical Standalone control runtime holds (full, contract or minimal), read from
+# the canonical Standalone control runtime holds (full or minimal), read from
 # PULP_CONTROL_STANDALONE_COMPOSITION on Pulp::inspect-standalone-runtime. In the
 # build tree that is the target's own property; an installed consumer reads it
 # from the exported target, so the export file `cmake --install` copies must
@@ -20,8 +20,8 @@ foreach(_required PULP_BUILD_DIR EXPECTED)
         message(FATAL_ERROR "test_control_composition_export: ${_required} is required")
     endif()
 endforeach()
-if(NOT EXPECTED MATCHES "^(full|contract|minimal)$")
-    message(FATAL_ERROR "the build tree's composition is '${EXPECTED}', not full, contract or minimal")
+if(NOT EXPECTED MATCHES "^(full|minimal)$")
+    message(FATAL_ERROR "the build tree's composition is '${EXPECTED}', not full or minimal")
 endif()
 
 file(GLOB _exports "${PULP_BUILD_DIR}/CMakeFiles/Export/*/PulpTargets.cmake")

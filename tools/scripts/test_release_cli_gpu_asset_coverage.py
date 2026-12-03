@@ -175,10 +175,14 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = capture.read_text().splitlines()
-                state = "ON" if platform == "darwin-arm64" else "OFF"
+                # Off on every leg: the arm64 SDK serves its UI from Vellum,
+                # which refuses the exact-provider proof, and the shared-I/O
+                # convolver requires the proof.
                 for name in ("EXACT_PROVIDER_PROOF", "ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER"):
-                    self.assertIn(f"-DPULP_GPU_AUDIO_{name}={state}", args)
+                    self.assertIn(f"-DPULP_GPU_AUDIO_{name}=OFF", args)
                     self.assertEqual(sum(arg.startswith(f"-DPULP_GPU_AUDIO_{name}=") for arg in args), 1)
+                if platform == "darwin-arm64":
+                    self.assertIn("-DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON", args)
                 self.assertIn("-DPULP_PROFILE=release", args)
                 self.assertNotIn("-DPULP_ENABLE_AUDIO_PROBES=OFF", args)
                 self.assertNotIn("-DPULP_BUILD_TESTS=OFF", args)
