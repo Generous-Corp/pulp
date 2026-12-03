@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <iterator>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -661,10 +662,41 @@ fs::path staging_dir(const fs::path& data_root) {
     return data_root / "Content" / kFixturePlugin / ".pulp-content-staging";
 }
 
+// Marks the central-directory entry `name` as a directory by its DOS attribute
+// alone (no trailing slash), the form `safe_rel_path` admits and the
+// extractors skip.
+void mark_zip_entry_as_directory(const fs::path& archive, const std::string& name) {
+    std::string bytes;
+    {
+        std::ifstream in(archive, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    bool marked = false;
+    for (std::size_t at = bytes.find("PK\x01\x02"); at != std::string::npos;
+         at = bytes.find("PK\x01\x02", at + 4)) {
+        if (at + 46 > bytes.size())
+            break;
+        const auto u16 = [&](std::size_t off) {
+            return static_cast<std::size_t>(static_cast<unsigned char>(bytes[at + off])) |
+                   (static_cast<std::size_t>(static_cast<unsigned char>(bytes[at + off + 1])) << 8);
+        };
+        const auto name_len = u16(28);
+        if (bytes.compare(at + 46, name_len, name) == 0 && name_len == name.size()) {
+            bytes[at + 38] = static_cast<char>(bytes[at + 38] | 0x10);
+            marked = true;
+        }
+    }
+    REQUIRE(marked);
+    std::ofstream out(archive, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
 // Packs the fixture into `archive` with one more payload entry, `extra`, that
 // files.sha256.json lists with its own correct digest.
 void write_fixture_archive_with(const fs::path& archive, const std::string& extra,
-                                const std::string& extra_body) {
+                                const std::string& extra_body,
+                                const std::vector<std::string>& directory_entries = {},
+                                const std::string* manifest_override = nullptr) {
     const auto fixture = repo_root() / "fixtures/packages/basic-content-pack";
     mz_zip_archive zip{};
     REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
@@ -675,14 +707,20 @@ void write_fixture_archive_with(const fs::path& archive, const std::string& extr
         if (!it->is_regular_file(ec))
             continue;
         const auto rel = fs::relative(it->path(), fixture, ec).generic_string();
-        const auto body = read_file(it->path());
+        const auto body = manifest_override && rel == "pulp.package.json" ? *manifest_override
+                                                                          : read_file(it->path());
         REQUIRE(mz_zip_writer_add_mem(&zip, rel.c_str(), body.data(), body.size(),
                                       MZ_DEFAULT_COMPRESSION));
         hashes.push_back({rel, "sha256-" + pulp::runtime::sha256_hex(body)});
     }
-    REQUIRE(mz_zip_writer_add_mem(&zip, extra.c_str(), extra_body.data(), extra_body.size(),
-                                  MZ_DEFAULT_COMPRESSION));
-    hashes.push_back({extra, "sha256-" + pulp::runtime::sha256_hex(extra_body)});
+    if (!extra.empty()) {
+        REQUIRE(mz_zip_writer_add_mem(&zip, extra.c_str(), extra_body.data(), extra_body.size(),
+                                      MZ_DEFAULT_COMPRESSION));
+        hashes.push_back({extra, "sha256-" + pulp::runtime::sha256_hex(extra_body)});
+    }
+    // Directory entries are not payload, so they are not hashed.
+    for (const auto& dir : directory_entries)
+        REQUIRE(mz_zip_writer_add_mem(&zip, dir.c_str(), nullptr, 0, MZ_NO_COMPRESSION));
     std::sort(hashes.begin(), hashes.end());
     std::string sha_manifest = "{\n  \"schema\": \"pulp-files-sha256-v1\",\n  \"files\": {";
     for (std::size_t i = 0; i < hashes.size(); ++i) {
@@ -694,6 +732,8 @@ void write_fixture_archive_with(const fs::path& archive, const std::string& extr
                                   sha_manifest.size(), MZ_DEFAULT_COMPRESSION));
     REQUIRE(mz_zip_writer_finalize_archive(&zip));
     mz_zip_writer_end(&zip);
+    for (const auto& dir : directory_entries)
+        mark_zip_entry_as_directory(archive, dir);
 }
 
 // Whether `dir`'s volume tells file names apart by letter case.
@@ -955,7 +995,9 @@ TEST_CASE("pulp content refuses archive entries the destination folds into one f
         },
         exit_code);
     REQUIRE(exit_code == 1);
-    REQUIRE(err.find("more than one archive entry extracts to") != std::string::npos);
+    // Names that differ only in ASCII case are refused from the entry list;
+    // exclusive creation still refuses any other folding a volume does.
+    REQUIRE(err.find("more than one entry extracts to `presets/INIT.json`") != std::string::npos);
     REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
 }
 
@@ -1481,4 +1523,77 @@ TEST_CASE("pulp content preview rejects a manifest whose string never closes",
         return issue.rfind("invalid-json", 0) == 0;
     }));
     REQUIRE_FALSE(fs::exists(data.path / "Content"));
+}
+
+TEST_CASE("pulp content admits an archive before reading its manifest", "[cli][content][security]") {
+    // An oversized manifest that is not even JSON: admitted from the central
+    // directory first, it is refused by size, never inflated and parsed.
+    TempDir tmp;
+    TempDir data;
+    const auto archive = tmp.path / "big-manifest.pulpcontent";
+    const std::string manifest = std::string(std::size_t{1} << 20, ' ') + "{ not json";
+    write_fixture_archive_with(archive, "", "", {}, &manifest);
+    for (const auto& args : std::vector<std::vector<std::string>>{
+             {"validate", archive.string(), "--max-pack-bytes", "65536"},
+             {"install", archive.string(), "--plugin", kFixturePlugin, "--root",
+              data.path.string(), "--yes", "--max-pack-bytes", "65536"}}) {
+        DYNAMIC_SECTION(args.front()) {
+            int exit_code = -1;
+            std::string out;
+            const auto err = capture_stderr_for(
+                [&] {
+                    int inner = -1;
+                    out = capture_stdout_for([&] { return cmd_content(args); }, inner);
+                    return inner;
+                },
+                exit_code);
+            const auto all = out + err;
+            REQUIRE(exit_code == 1);
+            REQUIRE(all.find("archive-size") != std::string::npos);
+            REQUIRE(all.find("pulp.package.json") != std::string::npos);
+            REQUIRE(all.find("missing-field") == std::string::npos);
+            REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
+        }
+    }
+}
+
+TEST_CASE("pulp content refuses a directory entry that folds onto another path",
+          "[cli][content][security]") {
+    // A `Presets` directory entry (marked by attribute, which the path check
+    // admits) and the fixture's `presets/...` would land in one directory on a
+    // case-insensitive volume; the directory entry is claimed like a file.
+    TempDir tmp;
+    TempDir data;
+    const auto folded = tmp.path / "folded-dir.pulpcontent";
+    write_fixture_archive_with(folded, "", "", {"Presets"});
+    int exit_code = -1;
+    std::string out;
+    const auto err = capture_stderr_for(
+        [&] {
+            int inner = -1;
+            out = capture_stdout_for(
+                [&] {
+                    return cmd_content({"install", folded.string(), "--plugin", kFixturePlugin,
+                                        "--root", data.path.string(), "--yes"});
+                },
+                inner);
+            return inner;
+        },
+        exit_code);
+    REQUIRE(exit_code == 1);
+    REQUIRE((out + err).find("more than one entry extracts to `Presets`") != std::string::npos);
+    REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
+
+    // Positive control: the same directory entry in the same case installs.
+    const auto same = tmp.path / "same-dir.pulpcontent";
+    write_fixture_archive_with(same, "", "", {"presets"});
+    int same_exit = -1;
+    const auto same_err = capture_stderr_for(
+        [&] {
+            return cmd_content({"install", same.string(), "--plugin", kFixturePlugin, "--root",
+                                data.path.string(), "--yes"});
+        },
+        same_exit);
+    INFO(same_err);
+    REQUIRE(same_exit == 0);
 }

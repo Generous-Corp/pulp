@@ -262,7 +262,11 @@ bool zip_read_file(mz_zip_archive& zip, const char* name, std::string& out) {
     return true;
 }
 
-ContentManifest load_manifest(const fs::path& input, std::string& error) {
+bool archive_fits_limits(mz_zip_archive& zip, const pulp::state::ContentInstallLimits& limits,
+                         std::string& error);
+
+ContentManifest load_manifest(const fs::path& input, std::string& error,
+                              const pulp::state::ContentInstallLimits& limits = {}) {
     ContentManifest manifest;
     manifest.source = input;
     std::error_code ec;
@@ -274,6 +278,12 @@ ContentManifest load_manifest(const fs::path& input, std::string& error) {
         mz_zip_archive zip{};
         if (!mz_zip_reader_init_file(&zip, input.string().c_str(), 0)) {
             error = "Failed to open content archive " + input.string();
+            return manifest;
+        }
+        // Every entry, the manifest included, is admitted from the central
+        // directory before anything is inflated onto the heap.
+        if (!archive_fits_limits(zip, limits, error)) {
+            mz_zip_reader_end(&zip);
             return manifest;
         }
         if (!zip_read_file(zip, "pulp.package.json", manifest.json)) {
@@ -418,7 +428,7 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
     // Digests are checked and entries extracted by index, and every entry must
     // have its own output path (an alias the destination volume folds is
     // refused when the extractor creates it exclusively).
-    std::set<std::string> seen_outputs;
+    pulp::state::ArchiveOutputClaims outputs;
     const auto count = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
@@ -428,7 +438,7 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
             continue;
         }
         const fs::path rel(stat.m_filename);
-        if (!seen_outputs.insert(pulp::state::archive_output_key(rel.generic_string())).second) {
+        if (!outputs.claim(rel.generic_string())) {
             ok = false;
             issues.push_back("archive-entry: more than one entry extracts to `" +
                              rel.generic_string() + "`");
@@ -494,11 +504,12 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
     const auto count = mz_zip_reader_get_num_files(&zip);
     auto root_norm = fs::absolute(dest_root, ec).lexically_normal();
     if (ec) root_norm = dest_root.lexically_normal();
-    std::set<std::string> seen_outputs;
+    pulp::state::ArchiveOutputClaims outputs;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&zip, i, &stat)) continue;
-        if (!seen_outputs.insert(pulp::state::archive_output_key(stat.m_filename)).second) {
+        // Directory entries are claimed too, before they are skipped.
+        if (!outputs.claim(stat.m_filename)) {
             mz_zip_reader_end(&zip);
             error = std::string("Refusing archive: more than one entry extracts to `") +
                     stat.m_filename + "`";
@@ -646,7 +657,7 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
                                const fs::path* extract_into = nullptr,
                                std::optional<bool> expect_archive = std::nullopt) {
     std::string error;
-    manifest = load_manifest(input, error);
+    manifest = load_manifest(input, error, limits);
     if (!error.empty()) {
         issues.push_back(error);
         return false;

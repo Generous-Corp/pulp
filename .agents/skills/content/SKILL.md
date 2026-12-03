@@ -148,10 +148,17 @@ once (`ContentSource`): the kind is decided by what was opened, a directory or
 a regular file with an archive extension, and every later read goes through
 that descriptor. A path swapped afterwards (a directory replaced by an archive,
 or a pack root replaced by another) cannot change the kind or anything that is
-read; the bytes installed are the ones the opened input held. An archive with
-two entries for one output path is refused, digests are checked by entry index
-the way entries are extracted, and every entry is created exclusively, so two
-names a case-insensitive volume folds into one file are refused too. The CLI writes
+read; the bytes installed are the ones the opened input held. A missing input,
+or one that is neither a directory nor an archive, is refused from that
+classification alone, without reading the pathname again. An archive with two
+entries for one output path is refused, and so is any entry whose output path,
+or a directory above it, differs only in ASCII case from one already taken
+(`ArchiveOutputClaims`). A directory entry spelled with a trailing `/` is
+refused as an unsafe path; one marked only by its directory attribute is
+claimed the same way as a file, as are the directories a file implies, and it
+is never extracted. Digests are checked by entry index the way
+entries are extracted, and every file entry is created exclusively, so any
+other folding a volume does is refused too. The CLI writes
 `index.json` atomically (exclusive sibling, fsync, rename), and a successful
 install reports the published paths, not the stage.
 
@@ -165,8 +172,9 @@ admits the whole pack from metadata before anything is inflated: 4 GiB total,
 `clamp_content_install_bytes`; it can never raise a default, which is what lets
 the docs state the caps as ceilings. The entry-count cap is what bounds the hash
 check's cross-reference of archived against declared files, so it is not a
-knob. The runtime installer takes the same `ContentInstallLimits`. The budget runs *before* the `files.sha256.json` hash
-check, because that check inflates every declared file onto the heap. A refusal
+knob. The runtime installer takes the same `ContentInstallLimits`. The budget runs
+*before* the manifest is read and before the `files.sha256.json` hash check,
+because both inflate entries onto the heap. A refusal
 names the entry (`archive-size: entry ... above the per-entry cap`); miniz
 enforces the declared size during extraction, so a stream that inflates past its
 own header fails there rather than growing past the budget.

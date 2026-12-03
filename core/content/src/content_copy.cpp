@@ -392,6 +392,22 @@ void run_content_input_checked_for_testing() {
         input_checked_hook()();
 }
 
+namespace {
+std::function<void()>& preview_read_hook() {
+    static std::function<void()> hook;
+    return hook;
+}
+} // namespace
+
+void set_content_preview_read_hook_for_testing(std::function<void()> hook) {
+    preview_read_hook() = std::move(hook);
+}
+
+void run_content_preview_read_for_testing() {
+    if (preview_read_hook())
+        preview_read_hook()();
+}
+
 void run_content_copy_after_scan_for_testing() {
     if (after_scan_for_testing())
         after_scan_for_testing()();

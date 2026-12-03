@@ -363,7 +363,7 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
     // Digests are checked and entries extracted by index, and every entry must
     // have its own output path (an alias the destination volume folds is
     // refused when the extractor creates it exclusively).
-    std::set<std::string> seen_outputs;
+    ArchiveOutputClaims outputs;
     const auto count = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
@@ -373,7 +373,7 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
             continue;
         }
         const fs::path rel(stat.m_filename);
-        if (!seen_outputs.insert(archive_output_key(rel.generic_string())).second) {
+        if (!outputs.claim(rel.generic_string())) {
             issues.push_back("archive-entry: more than one entry extracts to `" +
                              rel.generic_string() + "`");
             ok = false;
@@ -457,12 +457,13 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
     if (ec)
         root_norm = dest_root.lexically_normal();
     const auto count = mz_zip_reader_get_num_files(&zip);
-    std::set<std::string> seen_outputs;
+    ArchiveOutputClaims outputs;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&zip, i, &stat))
             continue;
-        if (!seen_outputs.insert(archive_output_key(stat.m_filename)).second) {
+        // Directory entries are claimed too, before they are skipped.
+        if (!outputs.claim(stat.m_filename)) {
             mz_zip_reader_end(&zip);
             error = std::string("Refusing archive: more than one entry extracts to `") +
                     stat.m_filename + "`";
@@ -592,6 +593,14 @@ std::optional<LocalContentManifest> load_local_content_manifest(
         mz_zip_archive zip{};
         if (!mz_zip_reader_init_file(&zip, input.string().c_str(), 0)) {
             issues.push_back("archive-open: failed to open " + input.string());
+            return std::nullopt;
+        }
+        // Every entry, the manifest included, is admitted from the central
+        // directory before anything is inflated onto the heap.
+        std::string size_error;
+        if (!archive_fits_limits(zip, limits, size_error)) {
+            mz_zip_reader_end(&zip);
+            issues.push_back(size_error);
             return std::nullopt;
         }
         if (!zip_read_file(zip, "pulp.package.json", manifest.json))
@@ -977,6 +986,7 @@ ContentInstallPreview preview_install(const fs::path& input,
     }
 
     std::vector<std::string> issues;
+    run_content_preview_read_for_testing();
     auto local = load_local_content_manifest(input, issues, true, true, limits, extract_into);
     if (!local) {
         preview.issues = std::move(issues);
@@ -1079,14 +1089,24 @@ ContentInstallResult install_content_pack(const fs::path& input,
         result.issues.push_back(error);
         return result;
     }
-    if (source.kind() == Kind::missing || source.kind() == Kind::other ||
-        !safe_id_component(plugin.plugin_id)) {
-        result.preview = preview_content_pack_install(input, plugin, data_root, limits);
-        result.issues = result.preview.issues;
-        if (result.issues.empty())
-            result.issues.push_back("input-kind: content install requires a content-pack "
-                                    "directory or .pulpcontent archive, not a bare manifest "
-                                    "file, and the input must not change kind");
+    // A refusal is decided from the pinned classification alone: the original
+    // pathname is never read again, so nothing that appears there after open
+    // is inspected or extracted.
+    result.preview.source = input;
+    result.preview.plugin = plugin;
+    if (!safe_id_component(plugin.plugin_id)) {
+        result.issues.push_back("invalid-plugin-id: plugin id is not a safe path component");
+        return result;
+    }
+    if (source.kind() == Kind::missing) {
+        result.issues.push_back("missing-input: content pack `" + input.string() +
+                                "` does not exist");
+        return result;
+    }
+    if (source.kind() == Kind::other) {
+        result.issues.push_back("input-kind: content install requires a content-pack "
+                                "directory or .pulpcontent archive, not a bare manifest "
+                                "file, and the input must not change kind");
         return result;
     }
 

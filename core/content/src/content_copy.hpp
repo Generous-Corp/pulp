@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,13 @@ void run_content_copy_after_scan_for_testing();
 /// archive) and before validation reads it. Not thread-safe; tests only.
 void set_content_input_checked_hook_for_testing(std::function<void()> hook);
 void run_content_input_checked_for_testing();
+
+/// Test seam: runs each time the installer's internal preview starts reading an
+/// input (a manifest, an archive or a staged copy), so a test can show that a
+/// refusal returned without reading or extracting anything. Not thread-safe;
+/// tests only.
+void set_content_preview_read_hook_for_testing(std::function<void()> hook);
+void run_content_preview_read_for_testing();
 
 /// Test seam: makes install_content_pack's index write fail after it has
 /// published the pack, so a test can show the rollback leaves the data root as
@@ -170,6 +179,42 @@ inline std::string archive_output_key(const std::string& name) {
         key.pop_back();
     return key;
 }
+
+/// The output paths an archive's entries take, directory entries and the
+/// directories a file entry implies included. A name collides when its output
+/// path is already taken, or when it or any directory above it differs only in
+/// ASCII case from a path already taken: a case-insensitive volume would
+/// write both to one place. Files are still created exclusively, which also
+/// catches any other folding a volume does.
+class ArchiveOutputClaims {
+  public:
+    /// True when `name` takes a new output path; false when it collides.
+    bool claim(const std::string& name) {
+        const auto key = archive_output_key(name);
+        if (!exact_.insert(key).second)
+            return false;
+        for (std::size_t from = 0;;) {
+            const auto slash = key.find('/', from);
+            const auto prefix = key.substr(0, slash);
+            const auto [it, inserted] = by_fold_.emplace(fold(prefix), prefix);
+            if (!inserted && it->second != prefix)
+                return false;
+            if (slash == std::string::npos)
+                return true;
+            from = slash + 1;
+        }
+    }
+
+  private:
+    static std::string fold(std::string text) {
+        for (auto& c : text)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        return text;
+    }
+    std::set<std::string> exact_;
+    std::map<std::string, std::string> by_fold_;
+};
 
 /// The sample paths the sample banks under `bank_paths` (files, or
 /// directories holding `*.bank` / `*.bank.json`) beneath `staged_root`
