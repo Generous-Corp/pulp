@@ -38,6 +38,10 @@ void set_content_copy_after_scan_for_testing(std::function<void()> hook);
 /// snapshot was validated and before it is extracted.
 void run_content_copy_after_scan_for_testing();
 
+/// Test seam: makes the atomic no-replace rename report ENOTSUP, as on a
+/// filesystem without one, so a test can show publication fails closed.
+void set_content_exclusive_rename_unsupported_for_testing(bool unsupported);
+
 /// Copies `pulp.package.json` and every declared export path (a file, or a
 /// directory copied recursively) from `source_root` into `dest_root`.
 /// Returns false with `error` set when the pack holds a link, a source cannot
@@ -90,8 +94,10 @@ class ContentStage {
     bool create(const std::filesystem::path& plugin_root, std::string& error);
     std::filesystem::path pack_dir() const;
     std::filesystem::path snapshot_path(const std::filesystem::path& source) const;
-    /// Moves pack_dir() to `dest` by one exclusive rename on the same volume.
-    /// Any failure is reported; nothing is copied into `dest` piecemeal.
+    /// Moves pack_dir() to `dest` by one atomic no-replace rename on the same
+    /// volume (renamex_np RENAME_EXCL, or renameat2 RENAME_NOREPLACE). Where
+    /// the filesystem has none it fails closed. Any failure is reported;
+    /// nothing is copied into `dest` piecemeal.
     bool publish(const std::filesystem::path& dest, std::string& error);
     const std::filesystem::path& path() const {
         return stage_;

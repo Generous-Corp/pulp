@@ -2072,6 +2072,29 @@ TEST_CASE("content stage lives on the destination's volume", "[state][content][s
     REQUIRE(stage.publish(dest, error));
     REQUIRE(fs::exists(dest / "pulp.package.json"));
 }
+
+TEST_CASE("content publication fails closed without an atomic no-replace rename",
+          "[state][content][security]") {
+    // A check followed by a rename could be raced into replacing a directory
+    // created in between, so a filesystem without an atomic no-replace rename
+    // refuses publication instead.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-stage-no-exclusive");
+    const auto plugin_root = sandbox.root / "user-data" / "Content" / "dev.pulp.test.plugin";
+    const auto dest = plugin_root / "dev.pulp.test.pack" / "1.0.0";
+    std::string error;
+    {
+        ContentStage stage;
+        REQUIRE(stage.create(plugin_root, error));
+        std::ofstream(stage.pack_dir() / "pulp.package.json") << "{}";
+        set_content_exclusive_rename_unsupported_for_testing(true);
+        const bool published = stage.publish(dest, error);
+        set_content_exclusive_rename_unsupported_for_testing(false);
+        REQUIRE_FALSE(published);
+    }
+    CHECK(error.find("Failed to move the staged content") != std::string::npos);
+    REQUIRE_FALSE(fs::exists(dest));
+    REQUIRE_FALSE(fs::exists(plugin_root / kContentStagingDirName));
+}
 #endif
 
 #ifndef _WIN32

@@ -12,6 +12,9 @@
 
 #ifndef _WIN32
 #include <dirent.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -543,27 +546,48 @@ bool create_tracked(const fs::path& dir, std::vector<fs::path>& created, std::st
 }
 
 #ifndef _WIN32
-// Moves `from` to `to` only when `to` does not exist. A plain rename(2) of a
-// directory onto an existing empty directory silently replaces it.
+bool& exclusive_rename_unsupported_for_testing() {
+    static bool unsupported = false;
+    return unsupported;
+}
+
+// Moves `from` to `to` only when `to` does not exist, atomically. A plain
+// rename(2) of a directory onto an existing empty directory silently replaces
+// it, and a check followed by a rename can be raced, so where the platform or
+// filesystem has no atomic no-replace rename this fails closed (ENOTSUP)
+// rather than falling back.
 int rename_exclusive(const fs::path& from, const fs::path& to) {
-#if defined(__APPLE__)
-    return ::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
-#elif defined(__linux__) && defined(RENAME_NOREPLACE)
-    const int rc = ::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE);
-    if (rc == 0 || (errno != EINVAL && errno != ENOSYS))
-        return rc;
-    // The filesystem has no exclusive rename; fall back to check-then-rename.
-#endif
-    struct stat st{};
-    if (::lstat(to.c_str(), &st) == 0) {
-        errno = EEXIST;
+    if (exclusive_rename_unsupported_for_testing()) {
+        errno = ENOTSUP;
         return -1;
     }
-    return ::rename(from.c_str(), to.c_str());
+#if defined(__APPLE__)
+    return ::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
+#elif defined(__linux__) && defined(SYS_renameat2)
+    // renameat2 through syscall(2), so an older C library without the wrapper
+    // still gets the atomic primitive. 1 is RENAME_NOREPLACE.
+    const long rc = ::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u);
+    if (rc != 0 && (errno == EINVAL || errno == ENOSYS))
+        errno = ENOTSUP; // the kernel or filesystem cannot rename without replacing
+    return rc == 0 ? 0 : -1;
+#else
+    (void)from;
+    (void)to;
+    errno = ENOTSUP;
+    return -1;
+#endif
 }
 #endif
 
 } // namespace
+
+void set_content_exclusive_rename_unsupported_for_testing(bool unsupported) {
+#ifndef _WIN32
+    exclusive_rename_unsupported_for_testing() = unsupported;
+#else
+    (void)unsupported;
+#endif
+}
 
 ContentStage::~ContentStage() {
     std::error_code ec;
