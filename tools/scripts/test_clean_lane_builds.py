@@ -1595,6 +1595,23 @@ class TrustedGit(Base):
         age(self.root / "a", 9)
         self.assertHeld(self.run_reaper(), "a", "lane", why="refs/heads/wip")
 
+    def test_the_listing_itself_ignores_a_clone_rewrite(self):
+        """Even past the config gate, the remote listing goes to the canonical URL."""
+        repo = self.lane("a", age_days=3)
+        alt = self.tmp / "alternate.git"
+        sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(alt))
+        sh(repo, "git", "push", "-q", str(alt), "main:refs/heads/only-on-alternate")
+        self.plant(repo, (f"url.{alt}.insteadOf", gh("a")))
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
+        state = reaper.remote_state(repo, ctx)
+        self.assertIsInstance(state, reaper.Remote, state)
+        canonical = sh(self.tmp, "git", "ls-remote", str(self.bares["a"])).split()
+        self.assertEqual(state.tips, {t for t in canonical if len(t) == 40})
+        alternate = sh(self.tmp, "git", "ls-remote", str(alt)).split()
+        self.assertIn("refs/heads/only-on-alternate", alternate)
+
     def test_an_owner_without_a_provider_is_never_listed(self):
         repo = self.lane("a", age_days=9, remote="git@github.com:someone-else/fake-a.git")
         self.assertHeld(self.run_reaper(), "a", "lane", why="no PR provider")
