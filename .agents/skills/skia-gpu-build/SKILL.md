@@ -534,7 +534,9 @@ the installed-SDK plug-in. Two things follow:
   (`proc_override_unsupported_on_provider`), and the native Metal observer
   matches the device by name and PCI identity. `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
   is refused in the mode: its probes need that interposer and Pulp's own Dawn.
-  No `pulp-wgsl-validate` exists in the mode.
+  `pulp-wgsl-validate` keeps validating shaders there on its own static
+  gpu-runtime device and Dawn, linked by the in-tree integration: it is a build
+  tool that links no UI, so it holds one device layer of its own.
 - `pulp-gpu-device` links neither Pulp's Skia nor wgpu-native in the mode; it
   keeps `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and compiles against the provider's
   headers. Linking Skia there carried `libdawn_combined.a` into every binary
@@ -588,9 +590,11 @@ health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,
 with scene3d, the scene layer; the renderer probe recipes and DPR measurement
 (`tools/cli/gpu_probe`) drive the 2D renderer and view widgets. The compute and
 STFT recipes (`pulp::tool-gpu-compute-recipes`) reach only `pulp::gpu-device`
-and `pulp::gpu-audio`, and `pulp-cpp` reaches no Vellum-backed name, so the walk
-passes and the mode runs them. Keep it that way: a Vellum-backed link on
-`pulp-cli` would make the walk refuse it. The probe model's callable flags come
+and `pulp::gpu-audio`, which in the mode are Vellum's provider library, so
+`pulp-cpp` loads that library (one device layer) and the walk passes. The
+installed CLI finds it through an install rpath into the bundled Vellum SDK
+(see the `cli-maintenance` skill). It reaches no Vellum-backed UI name; keep it
+that way, or the CLI starts loading Vellum's view libraries too. The probe model's callable flags come
 from the same predicate as the targets (`PulpGpuProbeCapabilities.cmake`), so
 the mode reports only the renderer recipes unavailable, without changing the
 recipe IDs. With the GPU on, the mode also refuses to

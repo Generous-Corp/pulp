@@ -387,6 +387,25 @@ if(NOT _pulp_cli_install_bindir)
     set(_pulp_cli_install_bindir "bin")
 endif()
 install(TARGETS pulp-cli RUNTIME DESTINATION "${_pulp_cli_install_bindir}")
+# In a tree whose UI comes from Vellum, the GPU device layer the CLI's GPU
+# recipes link is Vellum's provider library (core/render/CMakeLists.txt). The
+# SDK install carries it inside the bundled Vellum SDK
+# (share/pulp/vellum-sdk/<version>/sdk/lib, PulpInstallRules.cmake), not in
+# lib/, so the installed CLI also searches there.
+if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    include(GNUInstallDirs)
+    get_property(_pulp_cli_vellum_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+    if(NOT _pulp_cli_vellum_version)
+        message(FATAL_ERROR "pulp-cli: the Vellum SDK version is unknown, so the installed "
+            "CLI cannot find Vellum's provider library")
+    endif()
+    file(RELATIVE_PATH _pulp_cli_vellum_lib "/prefix/${_pulp_cli_install_bindir}"
+        "/prefix/${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_pulp_cli_vellum_version}/sdk/lib")
+    set_property(TARGET pulp-cli APPEND PROPERTY INSTALL_RPATH
+        "@executable_path/${_pulp_cli_vellum_lib}")
+    unset(_pulp_cli_vellum_lib)
+    unset(_pulp_cli_vellum_version)
+endif()
 
 # A standalone CLI install must carry the same public discovery material as the
 # embedded GPU catalog.  The A5 clean-agent gate derives this tree from the
