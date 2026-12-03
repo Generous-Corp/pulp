@@ -496,11 +496,6 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
     return true;
 }
 
-bool copy_declared_content(const fs::path& source_root, const fs::path& dest_root,
-                           const std::vector<std::string>& declared_paths, std::string& error) {
-    return pulp::state::copy_content_pack_files(source_root, dest_root, declared_paths, error);
-}
-
 std::optional<ContentPackInfo> load_pack(const fs::path& root) {
     const auto manifest_text = read_text(root / "pulp.package.json");
     if (manifest_text.empty())
