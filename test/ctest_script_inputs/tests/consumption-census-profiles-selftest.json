@@ -35,6 +35,7 @@
    "tools/scripts/gate_python_imports_check.py",
    "tools/scripts/gates_script_inputs.py",
    "tools/scripts/json_schema_lite.py",
+   "tools/scripts/process_liveness.py",
    "tools/scripts/script_inputs_store.py",
    "tools/scripts/script_test_inputs.py",
    "tools/scripts/test_census_profiles.py",
