@@ -156,25 +156,18 @@ unset(_pulp_gpu_compute_forbidden)
 # link Pulp's Skia, Dawn or wgpu-native, and the build-time WGSL validator,
 # which keeps Pulp's static device and Dawn (core/render/CMakeLists.txt), must
 # be neither exported nor installed. The export check stands on its own; the
-# cases test proves it refuses every spelling of a forbidden link and passes a
-# clean export.
+# cases test, whose exports are written when it runs, proves it refuses every
+# spelling of a forbidden link and passes a clean export.
 if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
     add_test(NAME sdk-export-single-dawn
         COMMAND ${CMAKE_COMMAND} "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
-    add_test(NAME sdk-export-single-dawn-control
-        COMMAND ${CMAKE_COMMAND} "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
-                "-DEXPORT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixtures/sdk_export_single_dawn/PulpTargets.cmake"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
-    set_tests_properties(sdk-export-single-dawn-control PROPERTIES
-        PASS_REGULAR_EXPRESSION "Pulp::gpu-compute links skia::skia")
     add_test(NAME sdk-export-single-dawn-cases
         COMMAND ${CMAKE_COMMAND}
                 "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake"
                 "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/sdk-export-single-dawn-cases"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_sdk_export_single_dawn_cases.cmake")
-    set_tests_properties(sdk-export-single-dawn sdk-export-single-dawn-control
-        sdk-export-single-dawn-cases
+    set_tests_properties(sdk-export-single-dawn sdk-export-single-dawn-cases
         PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
 endif()
 
