@@ -757,7 +757,7 @@ records `pinned-release` only for that manifest. The updater extracts the SDK
 archive to compute it, so a fake SDK archive in its tests must be a real
 tarball that carries `sdk/share/doc/Vellum/NOTICE.md` (the stager requires
 it, and the updater refuses an archive the stager would reject). The value
-pins the manifest format: a change to what the manifest records (a new schema,
+pins the manifest format (v3 records each file's owner-execute bit): a change to what the manifest records (a new schema,
 file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
 for the current pin. It reads the release, requires every other field to match
 it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
@@ -773,15 +773,17 @@ lacks the field. Rules that keep the anchor honest:
 - **Remove the whole tag directory to recover.** A refused staging names
   `<prefix-root>/<tag>`, which holds the SDK and its integrations. Removing only the SDK
   leaves integrations that the next staging refuses to overwrite.
-- **Install provenance checks a mode policy, not exec bits.** No file or
+- **Install provenance checks a mode policy and the anchored exec bits.** No file or
   directory below the copy's root (the root itself follows the installing
   user's umask) may be group- or other-writable or carry a setuid, setgid or
   sticky bit. Symlinks are skipped: their own mode means nothing, and the
-  manifest already pins each link's target. Owner-execute
-  bits are not checked there: the manifest records no modes, so the only
-  baseline at install time is the mutable staging. The release gate's
-  `--archive` comparison authenticates them against the pinned archive. The
-  install copies with `USE_SOURCE_PERMISSIONS` and pins directories to 0755, so
+  manifest already pins each link's target. The v3 manifest records
+  `exec` or `file` for every regular file (its owner-execute bit), so the
+  anchored manifest authenticates that bit: a tool that lost it and a header
+  that gained it are both recorded `local`, unverified. Directory modes and the
+  other permission bits are policy, not content. The release gate's `--archive`
+  comparison still checks every mode against the pinned archive. A staging made
+  from an older manifest is staged again. The install copies with `USE_SOURCE_PERMISSIONS` and pins directories to 0755, so
   an honest install passes under any umask. Modes are read with `stat(1)`, not
   `find -perm`: BSD find ignores setuid and setgid on a nosuid volume
   (`/Volumes/Atelier` is one), so a `-perm -u+s` test passes a setuid file.
