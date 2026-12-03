@@ -62,6 +62,12 @@ on:
       # The MCP UI tools that run bundles on the SDK's vellum-app-host.
       - 'tools/mcp/mcp_ui_tools.cpp'
       - 'test/test_mcp_ui_tools.cpp'
+      # The standalone contract window, which pulp-test-standalone-vellum-editor
+      # drives with a Vellum editor (its main and settings windows' keys).
+      - 'core/format/src/standalone_contract_editor*'
+      - 'core/format/include/pulp/format/detail/standalone_contract_editor.hpp'
+      - 'test/test_standalone_contract_editor.mm'
+      - 'test/support/recording_contract_editor.hpp'
       # The Vellum-backed UI target names: the package config that defines
       # them, their scenario driver and the installed consumer it builds. The
       # `real` and `wrong-version` scenarios carry the pulp-vellum label.
@@ -105,7 +111,7 @@ on:
   workflow_dispatch:
     inputs:
       vellum_run_id:
-        description: 'A specific Vellum Locked macOS GPU proof run id; empty means the newest green run on main'
+        description: 'A specific successful Vellum-main push run id; empty means the newest green run on main'
         required: false
         type: string
 

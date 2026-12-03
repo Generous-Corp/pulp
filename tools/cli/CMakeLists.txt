@@ -197,10 +197,12 @@ add_executable(pulp-cli
 # unconditionally leaves unresolved design_tweaks symbols at link time.
 #
 # With the UI from Vellum in tree the design authoring library is Vellum's, so
-# the CLI treats design import as off and `pulp design` reports it unavailable.
+# the CLI builds no design import and `pulp design <verb>` forwards to
+# `vellum design` (cmd_design.cpp).
 set(_pulp_cli_design_import "${PULP_ENABLE_DESIGN_IMPORT}")
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_cli_design_import OFF)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_DESIGN_FROM_VELLUM=1)
 endif()
 if(_pulp_cli_design_import)
     target_sources(pulp-cli PRIVATE
@@ -236,7 +238,8 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     # pulp::format-core rather than the pulp::format umbrella, whose
     # pulp::format-view half carries the Vellum editor adapter here; either
     # that or the Vellum-backed UI names would make pulp-cpp load Vellum's
-    # shared libraries for no command.
+    # shared libraries for no command. `pulp doctor gpu` still runs its
+    # view-free compute probe and forwards render health to Vellum.
     target_link_libraries(pulp-cli PRIVATE
         pulp::runtime pulp::tool-audio pulp::audio-analysis
         pulp::ship pulp::format-core pulp::host pulp::content)
@@ -249,8 +252,9 @@ else()
 endif()
 # The renderer GPU probes and health oracles render through Pulp's 2D renderer,
 # so a tree without them (the in-tree Vellum mode) keeps the result models and
-# reports those recipes and `pulp doctor gpu` unavailable. The compute and STFT
-# recipes need only the GPU device layer, so the mode still runs them.
+# reports those recipes unavailable (`pulp doctor gpu` records its renderer
+# probes unavailable and hands rendering to `vellum diagnose-gpu`). The compute
+# and STFT recipes need only the GPU device layer, so the mode still runs them.
 if(NOT TARGET pulp::tool-gpu-probe-recipes)
     target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-probe-model
         $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-compute-recipes>)
@@ -260,8 +264,14 @@ if(NOT TARGET pulp::tool-gpu-compute-recipes)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_COMPUTE_GPU_PROBES=0)
 endif()
 if(NOT TARGET pulp::tool-gpu-health-probes)
-    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model)
+    # The mode keeps the compute probe and forwards rendering health to
+    # `vellum diagnose-gpu` (cmd_doctor_gpu.cpp).
+    target_link_libraries(pulp-cli PRIVATE pulp::tool-gpu-health-model
+        $<TARGET_NAME_IF_EXISTS:pulp::tool-gpu-health-compute>)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_PROBES=0)
+endif()
+if(NOT TARGET pulp::tool-gpu-health-compute)
+    target_compile_definitions(pulp-cli PRIVATE PULP_CLI_GPU_HEALTH_COMPUTE=0)
 endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliForceLoad.cmake)
@@ -377,6 +387,20 @@ if(NOT _pulp_cli_install_bindir)
     set(_pulp_cli_install_bindir "bin")
 endif()
 install(TARGETS pulp-cli RUNTIME DESTINATION "${_pulp_cli_install_bindir}")
+# In a tree whose UI comes from Vellum, the GPU device layer the CLI's GPU
+# recipes link is Vellum's provider library (core/render/CMakeLists.txt), so
+# pulp-cpp loads it and the Vellum libraries it loads in turn. They live in the
+# bundled Vellum SDK (share/pulp/vellum-sdk/<version>/sdk), which the full SDK
+# install copies whole (PulpInstallRules.cmake). The installed CLI gets an
+# rpath to that directory, and this directory's own install script, which
+# stages the CLI on its own (tools/cli/cmake_install.cmake), copies the
+# libraries pulp-cpp needs to the same place when they are not already there,
+# so a CLI-only prefix launches too.
+if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    include(GNUInstallDirs)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliVellumRuntime.cmake)
+    pulp_cli_stage_vellum_provider(pulp-cli "${_pulp_cli_install_bindir}")
+endif()
 
 # A standalone CLI install must carry the same public discovery material as the
 # embedded GPU catalog.  The A5 clean-agent gate derives this tree from the
@@ -478,6 +502,19 @@ if(PULP_BUILD_TESTS)
     # `pulp ui` forwards to `vellum ui` and `pulp import-design` names the
     # `vellum import` spelling when the tool is absent. The script runs a copy
     # of the CLI against a stub `vellum` that records its arguments.
+    # A prefix the CLI's own install script stages, with nothing else in it,
+    # launches pulp-cpp: in a Vellum-UI tree that needs the provider library
+    # and its Vellum dependencies staged beside it.
+    if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+        add_test(NAME cli-only-install-launches
+            COMMAND ${CMAKE_COMMAND}
+                "-DINSTALL_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake"
+                "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/cli-only-install"
+                -P "${CMAKE_SOURCE_DIR}/test/cmake/test_cli_only_install_launches.cmake")
+        set_tests_properties(cli-only-install-launches PROPERTIES
+            LABELS "cli;install" TIMEOUT 120)
+    endif()
+
     if(NOT WIN32)
         add_test(NAME cli-vellum-forward
             COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_forward_test.sh"

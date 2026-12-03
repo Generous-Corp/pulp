@@ -180,6 +180,14 @@ on a real PR. Do them in order.
    header (for example `pulp/host/signal_graph.hpp`) trips the header fan-out
    guard; the package needs a `Fanout-Grow: all reason="..."` trailer naming
    the legacy TU it replaces.
+
+   The lane's `paths:` list must also name any core source or test file that a
+   `pulp-vellum`-labelled test compiles from outside `integrations/`.
+   `pulp-test-standalone-vellum-editor` builds
+   `test/test_standalone_contract_editor.mm` against the standalone contract
+   window. While neither was listed, a change to that window ran the test only
+   in the nightly, and a host-kind regression first showed up there as
+   `0 == 2` hook offers.
 2. **Know the required contexts, and only those.** They come from branch
    protection, not from the check list on the PR page:
 
@@ -530,6 +538,10 @@ runner, and is not a required check.
   retired Pulp-UI suite in `PulpVellumUiInTreeTests.cmake` needs exactly one
   disposition in `test/vellum-suite-lane/manifest.json`. A newly retired or
   un-retired suite changes that set, so update the manifest in the same PR.
+  The step fails its job (no `continue-on-error`), and the
+  `vellum-suite-lane-selftest` ctest runs the same check on the repository
+  manifest. So a PR that makes a suite run in the mode must also delete its
+  row, or the check reports it as a stale entry.
 - **Retired entries come in three spellings:** `name|reason`,
   `name|reason:detail` and `name|reason|OPTION`, the last in force only when
   that option is on. A parser that misses one form reports the suites as stale.
@@ -14038,6 +14050,26 @@ about that path are not obvious:
   Vellum main's head equals the head recorded in the last *successful* run's
   receipt artifact, and it uploads that receipt only when the whole run is
   green, so a red night is retried on the next one rather than forgotten.
+- **A reuse source is usually a merge-queue run.** Vellum's GPU proof skips
+  the build when the tree is unchanged and names the run whose evidence it
+  reuses, and that run is normally the `merge_group` run on
+  `gh-readonly-queue/main/...` that built the same tree. The candidate runs
+  and a manual `vellum_run_id` pin must be main pushes, but each reuse hop
+  accepts a main push or a main merge-queue run (never a pull-request,
+  dispatch or other-branch run). Requiring a main push at every hop made
+  every resolve fail. Each hop must stay on one tree: the notice's tree is the
+  referring run's own, and the source run must have built it.
+- **The proof is the workflow file, not its name.** Runs count only when their
+  `path` is `.github/workflows/gpu-macos.yml` and their `workflow_id` is the
+  one the API lists for it; any workflow can copy the display name.
+- **Extraction requires a patched tarfile `data` filter** (3.9.23, 3.10.18,
+  3.11.13, 3.12.11, 3.13.4, 3.14.0b3 or later; older builds expose the filter
+  but carry CVE-2025-4517) and refuses before writing anything otherwise. Any
+  symlink member is refused (the SDK ships none). The extracted tree is walked
+  again afterwards, and a directory the walk cannot list fails it, so
+  containment does not rest on tarfile alone. A manual `vellum_run_id` pin
+  follows its reuse chain with the same workflow and tree checks.
+
 ### Cutover trial deletion build
 
 `cutover-trial.yml` (manual dispatch only, GitHub-hosted `macos-15`, advisory)
@@ -14175,3 +14207,13 @@ bump failed" issue and the next success closes it, and the run still goes red.
 The workflow never arms or merges, closes a superseded older bump PR, and does
 not reopen a bump PR a human closed. Its cron is slower than hourly on purpose,
 so it needs no `schedule-backstop.json` entry.
+
+GitHub drops scheduled runs: this cron fired three times in its first two and
+a half days, so v0.2.5 sat unpinned until a manual dispatch. The workflow
+therefore also runs on every push to main, which is the trigger that notices a
+release. A run with nothing new costs one API call: `--latest` returns before
+downloading anything, and the token step stays behind `changed == 'true'`. The
+concurrency group keeps at most one pending run, so bursts do not pile up. A
+push-triggered refusal opens the tracking issue but does not comment on it
+again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
+posted on every merge.

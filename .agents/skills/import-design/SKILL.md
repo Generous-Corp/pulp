@@ -1743,6 +1743,10 @@ out-loud degradations as SILENT drops (diagnosed column read 0).
 
 ### Design contract (`pulp design compile`) — the token/widget allowlist
 
+In an SDK whose UI comes from Vellum, the `pulp design` verbs in this section
+forward to `vellum design` (`lint`/`diff` become `md-lint`/`md-diff`), so the
+same commands work; the output follows Vellum's design tool.
+
 Before generating or hand-writing a UI, compile the **design contract**: the
 closed set of tokens and components the UI is allowed to bind to. It is compiled
 from the buildable sources of truth — a `Theme` (the token allowlist) and the
@@ -8684,3 +8688,18 @@ file from `pulp_stage_runtime_dependencies()`; a command-line tool or test
 executable that renders text calls `pulp_stage_skia_icu_data(<target>)` itself.
 A hosted Windows run that aborts every import test with that message is this,
 not an importer regression.
+
+## Every DesignIR reader passes a non-empty asset base
+
+An empty asset base means "no containment": the reader resolves whatever local
+path the document names. `std::filesystem::path("ui.json").parent_path()` is
+empty, so a caller that derives its base with a bare `parent_path()` silently
+opts out of containment whenever the user passes a bare file name. Use
+`pulp::import_design::document_asset_base()` (the absolute directory that holds
+the document) instead, as pulp-import-design's asset options, pulp-screenshot
+and the observe tools do. Browser capture validation takes the canonical transient
+capture directory as `asset_base_directory` and refuses to run without one.
+Chromium records canonical asset paths; an aliased base (such as macOS `/var`
+versus `/private/var`) otherwise rejects valid images at the lexical containment
+check. Resolve the capture directory before validation, without relaxing the
+reader's checks for absolute escapes or symlinks that point outside it.

@@ -42,12 +42,29 @@ if(PULP_HAS_GPU_RUNTIME)
     target_link_libraries(pulp-gpu-device-api INTERFACE VellumGpuRuntime::DeviceApi)
     target_compile_definitions(pulp-gpu-device-api INTERFACE PULP_GPU_RUNTIME=1)
     # render_observer.cpp is the development-only observer design_ir_observe uses.
-    target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp src/render_observer.cpp)
-    target_link_libraries(pulp-gpu-device
-        PUBLIC pulp::gpu-device-api VellumGpuRuntime::Device
-        PRIVATE pulp::runtime VellumGpuRuntime::SkiaLogBridge
-    )
-    target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,_pulp_gpu_runtime_hooks_anchor")
+    target_sources(pulp-gpu-device PRIVATE src/render_observer.cpp)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        # The UI comes from Vellum, whose provider library carries gpu-runtime
+        # and Dawn and exports the gpu_runtime:: API and the wgpu C API. The
+        # device layer is that copy, so a binary with a Vellum editor and GPU
+        # audio holds one device; the integration that serves the UI names
+        # links it here (PulpVellumUiInTree.cmake), since core names no Vellum
+        # target. gpu-runtime is pinned to the same build as the provider's
+        # (pulp.lock), so these headers describe its ABI. The provider installs
+        # its own log, trace and Skia log hooks; Pulp's would replace them, so
+        # they are not built here.
+        target_link_libraries(pulp-gpu-device
+            PUBLIC pulp::gpu-device-api
+            PRIVATE pulp::runtime
+        )
+    else()
+        target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp)
+        target_link_libraries(pulp-gpu-device
+            PUBLIC pulp::gpu-device-api VellumGpuRuntime::Device
+            PRIVATE pulp::runtime VellumGpuRuntime::SkiaLogBridge
+        )
+        target_link_options(pulp-gpu-device INTERFACE "LINKER:-u,_pulp_gpu_runtime_hooks_anchor")
+    endif()
 else()
     target_sources(pulp-gpu-device PRIVATE
         src/gpu_diagnostics.cpp
@@ -121,7 +138,16 @@ if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_C
     if(EXISTS "${SKIA_INCLUDE_DIRS}/dawn")
         target_include_directories(pulp-wgsl-validate PRIVATE "${SKIA_INCLUDE_DIRS}/dawn")
     endif()
-    target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device)
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+        # In a Vellum-UI tree the device layer is Vellum's provider library,
+        # which does not export Dawn's native API. This build tool is never
+        # shipped and links no UI, so it keeps its own static device and Dawn,
+        # isolated from the provider: the in-tree Vellum integration links it
+        # (PulpVellumUiInTree.cmake), since core names no Vellum target.
+        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device-api pulp::runtime)
+    else()
+        target_link_libraries(pulp-wgsl-validate PRIVATE pulp::gpu-device)
+    endif()
 endif()
 
 # pulp-render is the 2D renderer (surfaces, the render loop, GPU passes, the 3D
@@ -265,6 +291,16 @@ endif()
 # consumer of the device layer inherits the provider archives only as link-only
 # dependencies and never their include directories or feature definitions.
 # pulp-render keeps them PUBLIC, unchanged for its existing consumers.
+#
+# In a Vellum-UI tree the device layer is Vellum's provider library, which
+# carries its own Skia and Dawn and their headers. There pulp-gpu-device keeps
+# the definitions but links neither Pulp's Skia (whose Dawn would put a second
+# set of wgpu symbols in every binary linking the device layer, ahead of the
+# provider's) nor wgpu-native, and compiles against the provider's headers.
+set(_pulp_gpu_device_on_provider FALSE)
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    set(_pulp_gpu_device_on_provider TRUE)
+endif()
 set(_pulp_gpu_provider_targets pulp-gpu-device)
 if(TARGET pulp-render)
     list(APPEND _pulp_gpu_provider_targets pulp-render)
@@ -288,7 +324,8 @@ foreach(_pulp_gpu_target IN LISTS _pulp_gpu_provider_targets)
     endif()
     pulp_gpu_links_wgpu_native(_pulp_gpu_links_wgpu
         WEBGPU_TARGET ${_pulp_webgpu_target_exists})
-    if(_pulp_gpu_links_wgpu)
+    if(_pulp_gpu_links_wgpu AND NOT (_pulp_gpu_target STREQUAL "pulp-gpu-device"
+                                     AND _pulp_gpu_device_on_provider))
         target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} webgpu)
     endif()
     if(PULP_HAS_WEBGPU)
@@ -306,9 +343,15 @@ if(PULP_HAS_SKIA)
         set(_pulp_gpu_provider_scope PUBLIC)
         set(_pulp_gpu_provider_def_scope PUBLIC)
     endif()
-    target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::skia)
-    if(TARGET skia::dawn)
-        target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::dawn)
+    set(_pulp_gpu_target_on_provider FALSE)
+    if(_pulp_gpu_target STREQUAL "pulp-gpu-device" AND _pulp_gpu_device_on_provider)
+        set(_pulp_gpu_target_on_provider TRUE)
+    endif()
+    if(NOT _pulp_gpu_target_on_provider)
+        target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::skia)
+        if(TARGET skia::dawn)
+            target_link_libraries(${_pulp_gpu_target} ${_pulp_gpu_provider_scope} skia::dawn)
+        endif()
     endif()
     target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_SKIA=1)
     # The GPU-compute layer (gpu_compute.cpp / gpu_compute_pool.hpp) contains no
@@ -317,6 +360,9 @@ if(PULP_HAS_SKIA)
     # together here; a browser build gets Dawn from Emscripten's emdawnwebgpu
     # port with no Skia at all and defines PULP_HAS_DAWN on its own.
     target_compile_definitions(${_pulp_gpu_target} ${_pulp_gpu_provider_def_scope} PULP_HAS_DAWN=1)
+    if(_pulp_gpu_target_on_provider)
+        continue()
+    endif()
     target_include_directories(${_pulp_gpu_target} PRIVATE ${SKIA_INCLUDE_DIRS})
 
     # Dawn headers from Skia's bundled Dawn
@@ -342,16 +388,21 @@ unset(_pulp_gpu_provider_def_scope)
 add_library(pulp-gpu-compute INTERFACE)
 add_library(pulp::gpu-compute ALIAS pulp-gpu-compute)
 target_link_libraries(pulp-gpu-compute INTERFACE pulp::gpu-device pulp::runtime)
-if(_pulp_gpu_links_wgpu)
+# In a Vellum-UI tree the Skia, Dawn and wgpu a consumer needs come from the
+# provider library behind pulp::gpu-device, for the same reason as above:
+# Pulp's static Skia beside it would be a second Skia and Dawn in the binary.
+if(_pulp_gpu_links_wgpu AND NOT _pulp_gpu_device_on_provider)
     target_link_libraries(pulp-gpu-compute INTERFACE webgpu)
 endif()
 if(PULP_HAS_WEBGPU)
     target_compile_definitions(pulp-gpu-compute INTERFACE PULP_HAS_WEBGPU=1)
 endif()
 if(PULP_HAS_SKIA)
-    target_link_libraries(pulp-gpu-compute INTERFACE skia::skia)
-    if(TARGET skia::dawn)
-        target_link_libraries(pulp-gpu-compute INTERFACE skia::dawn)
+    if(NOT _pulp_gpu_device_on_provider)
+        target_link_libraries(pulp-gpu-compute INTERFACE skia::skia)
+        if(TARGET skia::dawn)
+            target_link_libraries(pulp-gpu-compute INTERFACE skia::dawn)
+        endif()
     endif()
     target_compile_definitions(pulp-gpu-compute INTERFACE PULP_HAS_SKIA=1 PULP_HAS_DAWN=1)
 endif()

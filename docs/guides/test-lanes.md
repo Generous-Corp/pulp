@@ -278,7 +278,13 @@ stopped compiling and no Pulp check noticed.
   ports or adds one must be judged by it before it lands. So do pull requests
   that touch `test/cmake/test_create_templates_default.cmake` or its CLAP host
   probe, because with a Vellum SDK `cmake-create-templates-default` opens the
-  `--ui vellum` effect and instrument editors and joins this lane. A nightly run stops after the
+  `--ui vellum` effect and instrument editors and joins this lane. Pull
+  requests that touch the standalone contract window
+  (`core/format/src/standalone_contract_editor*` and its detail header) or its
+  test (`test/test_standalone_contract_editor.mm` and the recording editor it
+  uses) trigger it too: `pulp-test-standalone-vellum-editor` builds that test
+  with a Vellum editor and checks which keys its main and settings windows
+  receive. A nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
@@ -287,6 +293,21 @@ stopped compiling and no Pulp check noticed.
   the artifact's `SHA256SUMS`, and records the run id, head sha, artifact id and
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
   artifact. Any lookup or digest failure fails the step; nothing falls back.
+  Extraction refuses a member or hard link that leaves the destination (a hard
+  link is resolved from the archive root), and tarfile's `data` filter repeats
+  the checks. The lane refuses to extract when
+  that filter is unavailable or the interpreter predates its CVE-2025-4517
+  fixes, refuses any symlink member (the SDK ships none), and walks the
+  extracted tree afterwards: a symlink resolving outside it, a special file, a
+  hard link with a name outside it, or a directory it cannot list removes the
+  tree and fails. Runs are
+  recognised by the proof's workflow path and id, never its display name, and
+  each reuse hop must name and land on the same git tree. A manual `vellum_run_id` pin is accepted
+  only for a successful push run on Vellum `main` that contains the required
+  minimum commit; when that run reused an earlier proof, its reuse chain is
+  followed with the same checks. A reuse hop (a proof run that names the run whose evidence
+  it reused) may also land on the `merge_group` run Vellum's main merge queue
+  ran for the same tree, but never on a pull-request or other-branch run.
 - **Runs without an SDK are passed over.** A green push run whose change the
   classifier skipped (an observatory-only commit, for example) builds and
   uploads nothing. A reused proof names its source run in a "Tree <sha> was

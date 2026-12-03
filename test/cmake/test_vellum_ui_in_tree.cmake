@@ -269,20 +269,284 @@ function(_vellum_in_tree_control_lease build_dir)
         "a gesture, a sequencer edit and a transport loop write are refused without it and accepted with it")
 endfunction()
 
-# The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
-# no Vellum library is among its load commands; the renderer probe recipes,
-# `pulp doctor gpu` and `pulp design` exit 2 and say they are unavailable (the
-# renderer recipes naming the Vellum issue that tracks them); the compute and
-# STFT recipes, which need only the GPU device layer, run and report a typed
-# result; and the recipe catalog still lists the recipes. A probe that names an
-# unknown recipe is the control: it must still be refused as unknown, so the
-# unavailable message is not a blanket one.
-function(_vellum_in_tree_cli_build build_dir)
-    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
-            "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli
+# `pulp doctor gpu` in the mode runs Pulp's compute probe and hands rendering
+# health to `vellum diagnose-gpu`. A stub Vellum CLI stands in for each answer
+# diagnose-gpu can give, so the exit code and messages are checked whatever this
+# host's GPU is: the compute probe alone decides nothing, and a Vellum failure
+# is never reported as healthy.
+function(_vellum_in_tree_doctor_gpu cli scratch)
+    set(_stub "${scratch}/vellum-stub.sh")
+    file(WRITE "${_stub}" "#!/bin/sh\necho \"stub-vellum $*\" >> \"$VELLUM_STUB_LOG\"\necho STUB-STDOUT\nexit \"$VELLUM_STUB_EXIT\"\n")
+    file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    # Every invocation derives its expected verdict and exit from its OWN
+    # output: the host may legitimately measure compute as pass, fail or
+    # unavailable, and a verdict sampled from another invocation could differ.
+    # Vellum 0 is in the loop so a call site that returns 0 whenever Vellum
+    # succeeds fails here whichever way compute came out.
+    foreach(_case "0|" "4|vellum/issues/891" "5|" "1|")
+        string(REPLACE "|" ";" _f "${_case}")
+        list(GET _f 0 _vellum_exit)
+        list(GET _f 1 _needle)
+        file(REMOVE "${scratch}/vellum-stub.log")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+                VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=${_vellum_exit}
+                "${cli}" doctor gpu --json
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        string(JSON _json_verdict ERROR_VARIABLE _verdict_error GET "${_out}" verdict)
+        if(_verdict_error)
+            message(FATAL_ERROR "real: doctor gpu --json did not print one JSON document: ${_verdict_error}\n${_out}${_err}")
+        endif()
+        string(JSON _probe_count LENGTH "${_out}" probes)
+        math(EXPR _last "${_probe_count} - 1")
+        set(_compute "")
+        foreach(_i RANGE ${_last})
+            string(JSON _id GET "${_out}" probes ${_i} probe_id)
+            if(_id STREQUAL "gpu-compute-magnitude")
+                string(JSON _compute GET "${_out}" probes ${_i} verdict)
+            endif()
+        endforeach()
+        if(_compute STREQUAL "")
+            message(FATAL_ERROR "real: doctor gpu --json has no gpu-compute-magnitude probe:\n${_out}")
+        endif()
+        # The renderer probes are always recorded unavailable in the mode, and
+        # a measured compute failure outranks them: the Pulp-only verdict is
+        # fail then, and unavailable otherwise.
+        if(_compute STREQUAL "fail")
+            set(_expected_verdict fail)
+        else()
+            set(_expected_verdict unavailable)
+        endif()
+        if(NOT _json_verdict STREQUAL _expected_verdict)
+            message(FATAL_ERROR "real: doctor gpu's Pulp-only JSON verdict was '${_json_verdict}', expected '${_expected_verdict}' with compute ${_compute}:\n${_out}")
+        endif()
+        _reject("${_out}${_err}" "unavailable in this SDK|validation failed"
+            "doctor gpu refused, invalid, or built without its compute probe in the mode")
+        file(READ "${scratch}/vellum-stub.log" _log)
+        _expect("${_log}" "stub-vellum diagnose-gpu" "doctor gpu forwarding rendering to vellum diagnose-gpu")
+        # Vellum's answer combines with this invocation's compute verdict. A
+        # failure on either side is 1 and outranks unavailable; 0 needs both
+        # to pass; anything else is 2.
+        if(_compute STREQUAL "fail" OR _vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
+            set(_expected 1)
+        elseif(_compute STREQUAL "pass" AND _vellum_exit EQUAL 0)
+            set(_expected 0)
+        else()
+            set(_expected 2)
+        endif()
+        if(NOT _rc EQUAL _expected)
+            message(FATAL_ERROR "real: doctor gpu exited ${_rc}, expected ${_expected}, with compute ${_compute} and vellum diagnose-gpu ${_vellum_exit}:\n${_out}${_err}")
+        endif()
+        if(_needle)
+            _expect("${_err}" "${_needle}" "doctor gpu naming the Vellum issue for an unavailable probe")
+        endif()
+    endforeach()
+    # --json keeps standard output one document: Vellum's output goes to stderr.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+            VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
+            "${cli}" doctor gpu --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    _reject("${_out}" "STUB-STDOUT" "Vellum's output on doctor gpu --json's standard output")
+    _expect("${_err}" "STUB-STDOUT" "Vellum's output on standard error under --json")
+    if(NOT _rc EQUAL 0 AND NOT _rc EQUAL 1 AND NOT _rc EQUAL 2)
+        message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
+    endif()
+    # --no-render acquires nothing and forwards nothing.
+    file(REMOVE "${scratch}/vellum-stub.log")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+            VELLUM_STUB_LOG=${scratch}/vellum-stub.log VELLUM_STUB_EXIT=0
+            "${cli}" doctor gpu --no-render --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 2)
+        message(FATAL_ERROR "real: doctor gpu --no-render exited ${_rc}, expected 2:\n${_out}${_err}")
+    endif()
+    string(JSON _no_render_verdict GET "${_out}" verdict)
+    if(NOT _no_render_verdict STREQUAL "unverified")
+        message(FATAL_ERROR "real: doctor gpu --no-render reported '${_no_render_verdict}', not unverified:\n${_out}")
+    endif()
+    _reject("${_out}" "gpu-compute-magnitude" "a compute probe entry in the no-render result")
+    if(EXISTS "${scratch}/vellum-stub.log")
+        message(FATAL_ERROR "real: doctor gpu --no-render ran vellum diagnose-gpu")
+    endif()
+    message(STATUS "real: doctor gpu runs the compute probe and forwards rendering health to vellum diagnose-gpu")
+endfunction()
+
+# `pulp validate --screenshot` is retired in the mode and names where capture lives.
+function(_vellum_in_tree_validate_screenshot cli scratch)
+    set(_project "${scratch}/screenshot-project")
+    file(MAKE_DIRECTORY "${_project}/core" "${_project}/build")
+    file(WRITE "${_project}/CMakeLists.txt" "# a Pulp project root for pulp validate\n")
+    # A passing targeted validator is the control: --screenshot must still be
+    # rejected when the target itself reports success.
+    set(_bundle "${scratch}/passing-target.app")
+    file(MAKE_DIRECTORY "${_bundle}/Contents/MacOS")
+    file(WRITE "${_bundle}/Contents/MacOS/passing-target" "#!/bin/sh\nexit 0\n")
+    file(CHMOD "${_bundle}/Contents/MacOS/passing-target"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    execute_process(COMMAND "${cli}" validate --target standalone "${_bundle}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: pulp-cli did not build in the mode:\n${_out}${_err}")
+        message(FATAL_ERROR "real: targeted validator control did not pass (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "standalone.*PASSED|standalone.*SKIPPED" "the passing targeted validator control")
+    execute_process(COMMAND "${cli}" validate --target standalone --screenshot "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: --target standalone --screenshot succeeded despite a passing validator:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "targeted validation's retire message")
+    # The targeted JSON report names the retirement, so a report-only reader
+    # sees the failure's reason and not just a failed count.
+    execute_process(COMMAND "${cli}" validate --target standalone --screenshot --json "${_bundle}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: --target standalone --screenshot --json succeeded:\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"type\": \"screenshot\", \"status\": \"unavailable\"" "the targeted report's retired-flag entry")
+
+    execute_process(COMMAND "${cli}" validate --screenshot WORKING_DIRECTORY "${_project}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: validate --screenshot succeeded in the mode:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "vellum screenshot --bundle B --output editor\\.png" "the retire message naming vellum screenshot")
+    _expect("${_err}" "vellum/issues/894" "the retire message naming the tracking issue")
+    # The human summary counts the retired flag before it prints, so it agrees
+    # with the non-zero exit instead of reporting zero failures.
+    _expect("${_out}" "Validation Summary: [0-9]+ total, [0-9]+ passed, [1-9][0-9]* failed"
+        "the human summary counting the retired --screenshot as a failure")
+    # Under --json the report must agree with the exit: the retired flag is a
+    # failed, unavailable entry, and the bundle set is not install-ready.
+    execute_process(COMMAND "${cli}" validate --screenshot --json WORKING_DIRECTORY "${_project}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: validate --screenshot --json succeeded in the mode:\n${_out}${_err}")
+    endif()
+    string(FIND "${_out}" "{\n  \"version\"" _at)
+    if(_at LESS 0)
+        message(FATAL_ERROR "real: validate --screenshot --json printed no report:\n${_out}${_err}")
+    endif()
+    string(SUBSTRING "${_out}" ${_at} -1 _report)
+    string(JSON _failed GET "${_report}" summary failed)
+    string(JSON _ready GET "${_report}" install_ready)
+    if(_failed LESS 1 OR _ready)
+        message(FATAL_ERROR "real: validate --screenshot --json exited ${_rc} but reported "
+            "failed=${_failed} install_ready=${_ready}:\n${_report}")
+    endif()
+    _expect("${_report}" "\"status\": \"unavailable\"" "the retired flag's report entry")
+    _expect("${_report}" "vellum/issues/894" "the report entry naming the tracking issue")
+endfunction()
+
+# `pulp design <verb>` forwards to `vellum design`, under Vellum's name for
+# the verb and with its arguments unchanged, and returns Vellum's status.
+function(_vellum_in_tree_design_forward cli scratch)
+    set(_stub "${scratch}/vellum-design-stub.sh")
+    file(WRITE "${_stub}" "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$VELLUM_STUB_ARGV\"\nexit 6\n")
+    file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    foreach(_case "lint|md-lint" "diff|md-diff" "compile|compile" "lint-adherence|lint-adherence"
+            "record|record" "gallery|gallery" "tweak|tweak" "handoff|handoff" "variants|variants")
+        string(REPLACE "|" ";" _f "${_case}")
+        list(GET _f 0 _pulp_verb)
+        list(GET _f 1 _vellum_verb)
+        file(REMOVE "${scratch}/design-argv")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+                VELLUM_STUB_ARGV=${scratch}/design-argv
+                "${cli}" design ${_pulp_verb} "a b.md" --json
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(NOT _rc EQUAL 6)
+            message(FATAL_ERROR "real: 'pulp design ${_pulp_verb}' exited ${_rc}, not Vellum's 6:\n${_out}${_err}")
+        endif()
+        file(READ "${scratch}/design-argv" _argv)
+        if(NOT _argv STREQUAL "design\n${_vellum_verb}\na b.md\n--json\n")
+            message(FATAL_ERROR "real: 'pulp design ${_pulp_verb}' forwarded:\n${_argv}")
+        endif()
+    endforeach()
+    message(STATUS "real: pulp design's offline verbs forward to vellum design")
+endfunction()
+
+# `pulp_gpu_doctor` over the installed sibling layout (pulp-mcp beside
+# pulp-cpp) in the mode. The exit can differ from the Pulp-only JSON verdict
+# here, so the tool must return the command's exit, never one derived from the
+# verdict: each answer is judged by the compute probe in its own evidence and
+# the stub's Vellum status, and Vellum's report comes back separately.
+function(_vellum_in_tree_mcp_gpu_doctor build_dir cli scratch)
+    set(_mcp "${build_dir}/tools/mcp/pulp-mcp")
+    if(NOT EXISTS "${_mcp}")
+        message(FATAL_ERROR "real: pulp-mcp built but ${_mcp} is missing")
+    endif()
+    set(_install "${scratch}/mcp-install/bin")
+    file(REMOVE_RECURSE "${scratch}/mcp-install")
+    file(MAKE_DIRECTORY "${_install}")
+    file(COPY "${_mcp}" "${cli}" DESTINATION "${_install}")
+    set(_stub "${scratch}/vellum-mcp-stub.sh")
+    file(WRITE "${_stub}" "#!/bin/sh\necho STUB-REPORT $*\nexit \"$VELLUM_STUB_EXIT\"\n")
+    file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    set(_requests "${scratch}/mcp-requests.jsonl")
+    file(WRITE "${_requests}"
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"in-tree\",\"version\":\"1\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"pulp_gpu_doctor\",\"arguments\":{}}}\n")
+    foreach(_vellum_exit 0 4 5 1)
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+                VELLUM_STUB_EXIT=${_vellum_exit} "${_install}/pulp-mcp"
+            INPUT_FILE "${_requests}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        string(REGEX MATCH "[^\n]*\"id\":2[,}][^\n]*" _line "${_out}")
+        if(_line STREQUAL "")
+            message(FATAL_ERROR "real: pulp_gpu_doctor (vellum ${_vellum_exit}) gave no answer:\n${_out}${_err}")
+        endif()
+        string(JSON _structured ERROR_VARIABLE _parse_error GET "${_line}" result structuredContent)
+        if(_parse_error)
+            message(FATAL_ERROR "real: pulp_gpu_doctor (vellum ${_vellum_exit}) answer has no structuredContent: ${_parse_error}\n${_line}")
+        endif()
+        string(JSON _exit GET "${_structured}" exit_code)
+        string(JSON _count LENGTH "${_structured}" evidence probes)
+        math(EXPR _last "${_count} - 1")
+        set(_compute "")
+        foreach(_i RANGE ${_last})
+            string(JSON _id GET "${_structured}" evidence probes ${_i} probe_id)
+            if(_id STREQUAL "gpu-compute-magnitude")
+                string(JSON _compute GET "${_structured}" evidence probes ${_i} verdict)
+            endif()
+        endforeach()
+        if(_compute STREQUAL "fail" OR _vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
+            set(_expected 1)
+        elseif(_compute STREQUAL "pass" AND _vellum_exit EQUAL 0)
+            set(_expected 0)
+        else()
+            set(_expected 2)
+        endif()
+        if(NOT _exit EQUAL _expected)
+            message(FATAL_ERROR "real: pulp_gpu_doctor returned exit ${_exit}, expected ${_expected}, with compute '${_compute}' and vellum diagnose-gpu ${_vellum_exit}:\n${_line}")
+        endif()
+        string(JSON _report ERROR_VARIABLE _report_error GET "${_structured}" rendering report)
+        if(_report_error)
+            message(FATAL_ERROR "real: pulp_gpu_doctor (vellum ${_vellum_exit}) returned no rendering report: ${_report_error}\n${_line}")
+        endif()
+        _expect("${_report}" "STUB-REPORT diagnose-gpu" "Vellum's diagnose-gpu report in structuredContent.rendering")
+        string(JSON _rendering_compute GET "${_structured}" rendering compute_verdict)
+        if(NOT _rendering_compute STREQUAL _compute)
+            message(FATAL_ERROR "real: pulp_gpu_doctor's rendering.compute_verdict '${_rendering_compute}' differs from its evidence's '${_compute}'")
+        endif()
+    endforeach()
+    message(STATUS "real: pulp_gpu_doctor returns the command's exit and Vellum's report in the mode")
+endfunction()
+
+# The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
+# no Vellum library is among its load commands; the renderer probe recipes and
+# the live `pulp design` tool exit 2 and say they are unavailable (the renderer
+# recipes naming the Vellum issue that tracks them); `pulp design`'s offline
+# verbs forward to `vellum design`; the compute and STFT recipes, which need
+# only the GPU device layer, run and report a typed result; `pulp doctor gpu`
+# runs the compute probe and forwards rendering health to Vellum; and the recipe
+# catalog still lists the recipes. A probe that names an unknown recipe is the
+# control: it must still be refused as unknown, so the unavailable message is
+# not a blanket one.
+function(_vellum_in_tree_cli_build build_dir)
+    execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
+            "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli pulp-mcp
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: pulp-cli or pulp-mcp did not build in the mode:\n${_out}${_err}")
     endif()
     set(_cli "${build_dir}/tools/cli/pulp-cpp")
     if(NOT EXISTS "${_cli}")
@@ -307,8 +571,7 @@ function(_vellum_in_tree_cli_build build_dir)
     foreach(_case
             "gpu probe --recipe renderer3d.hardcoded-cube.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
             "gpu probe --recipe threejs.multi-pass.v1 --artifacts ${_scratch}/gpu|pulp gpu probe: unavailable in this SDK.*vellum/issues/892"
-            "doctor gpu|pulp doctor gpu: unavailable in this SDK"
-            "design lint|pulp design is unavailable in this SDK build")
+            "design|the live design tool is retired.*vellum dev")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _args)
         list(GET _fields 1 _needle)
@@ -335,6 +598,10 @@ function(_vellum_in_tree_cli_build build_dir)
         _reject("${_out}" "gpu_compute_not_compiled|gpu_stft_not_compiled"
             "the ${_recipe} recipe built without its kernel")
     endforeach()
+    _vellum_in_tree_doctor_gpu("${_cli}" "${_scratch}")
+    _vellum_in_tree_mcp_gpu_doctor("${build_dir}" "${_cli}" "${_scratch}")
+    _vellum_in_tree_validate_screenshot("${_cli}" "${_scratch}")
+    _vellum_in_tree_design_forward("${_cli}" "${_scratch}")
     execute_process(COMMAND "${_cli}" gpu probe --recipe no-such-recipe --artifacts "${_scratch}/gpu"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     _expect("${_out}${_err}" "unknown recipe 'no-such-recipe'" "an unknown recipe still refused as unknown")
@@ -345,7 +612,40 @@ function(_vellum_in_tree_cli_build build_dir)
         message(FATAL_ERROR "real: 'pulp-cpp gpu recipes list' did not run in the mode:\n${_out}${_err}")
     endif()
     _expect("${_out}" "gpu-compute.magnitude.v1" "the recipe catalog listing its recipes")
+    _vellum_in_tree_kit_verify_screenshots("${_cli}" "${build_dir}")
     message(STATUS "real: pulp-cpp builds in the mode with no Vellum library, runs the compute and STFT probe recipes, and its UI and renderer-probe commands say they are unavailable")
+endfunction()
+
+# `pulp kit verify --execute-screenshots` cannot render a sized profile in the
+# mode, so each screenshot profile fails with a typed capability-unavailable
+# issue naming `vellum screenshot --bundle` and the Vellum issue for sized
+# capture, and the command exits non-zero. The same verify without the flag is
+# the control: it passes, so the refusal belongs to the flag alone.
+function(_vellum_in_tree_kit_verify_screenshots cli scratch)
+    set(_project "${scratch}/kit-verify-project")
+    file(REMOVE_RECURSE "${_project}")
+    file(MAKE_DIRECTORY "${_project}")
+    file(WRITE "${_project}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(KitVerifyInTree)\n")
+    set(_kit "${PULP_SOURCE_DIR}/fixtures/packages/basic-ui-kit")
+    execute_process(COMMAND "${cli}" kit verify "${_kit}" --project "${_project}" --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "real: control: kit verify without --execute-screenshots failed in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    execute_process(COMMAND "${cli}" kit verify "${_kit}"
+            --execute-screenshots --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
+        WORKING_DIRECTORY "${PULP_SOURCE_DIR}/..")
+    if(NOT _rc EQUAL 1)
+        message(FATAL_ERROR "real: kit verify --execute-screenshots did not return exit 1 in the mode (${_rc}):\n${_out}${_err}")
+    endif()
+    _expect("${_out}" "\"ok\":false" "kit verify's top-level failure")
+    _expect("${_out}" "\"kind\":\"pulp-screenshot-profile\",\"status\":\"fail\"" "kit verify's screenshot profile failure")
+    _expect("${_out}" "\"code\":\"capability-unavailable\"" "kit verify's typed refusal")
+    _expect("${_out}" "vellum screenshot --bundle" "kit verify naming vellum screenshot")
+    _expect("${_out}" "vellum/issues/946" "kit verify naming the sized-capture issue")
+    _reject("${_out}" "missing-screenshot-tool" "kit verify reporting a missing pulp-screenshot")
 endfunction()
 
 # A plug-in shaped like a `pulp create` one, with control capabilities, added to
@@ -771,12 +1071,25 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: could not build the stand-in archive")
     endif()
     file(SHA256 "${_archive}" _archive_digest)
-    function(_provenance_lock path digest)
+    # The sha256 of the manifest a staging of the archive writes, which pulp.lock anchors.
+    execute_process(COMMAND "${_python}" -I -c
+            "import sys; sys.path.insert(0, sys.argv[1]); import bundle_vellum_sdk as b; from pathlib import Path; print(b.archive_manifest_digest(Path(sys.argv[2]), sys.argv[3]))"
+            "${PULP_SOURCE_DIR}/tools/scripts" "${_archive}" "${_archive_digest}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _manifest_digest OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _rc EQUAL 0 OR NOT _manifest_digest MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "sdk-provenance: could not compute the archive's manifest digest")
+    endif()
+    function(_provenance_lock path digest manifest)
+        set(_anchor "")
+        if(manifest)
+            set(_anchor "\"sdk_manifest_digest\": \"${manifest}\", ")
+        endif()
         file(WRITE "${path}" "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", "
-            "\"sdk_digest\": \"${digest}\", \"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
+            "\"sdk_digest\": \"${digest}\", ${_anchor}\"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
     endfunction()
-    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}")
-    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111")
+    _provenance_lock("${_root}/pulp.lock" "${_archive_digest}" "${_manifest_digest}")
+    _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111" "${_manifest_digest}")
+    _provenance_lock("${_root}/unanchored.lock" "${_archive_digest}" "")
     file(MAKE_DIRECTORY "${_root}/integrations")
 
     # Staged by the real stager, as a release would be.
@@ -831,6 +1144,46 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         endif()
     endforeach()
     _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    string(JSON _recorded_manifest GET "${_json}" manifest_sha256)
+    if(NOT _recorded_manifest STREQUAL _manifest_digest)
+        message(FATAL_ERROR "sdk-provenance: the record names manifest ${_recorded_manifest}, not the anchored ${_manifest_digest}")
+    endif()
+    _provenance_expect("a lock without the manifest anchor" "${_staged}" "${_copy}" "${_root}/unanchored.lock" local OFF "no vellum.sdk_manifest_digest")
+    # The forgery the anchor closes: a staging whose file and manifest line were
+    # changed together, so the copy matches the manifest beside it exactly.
+    set(_forged "${_root}/forged-with-manifest/0.9.1")
+    file(COPY "${_staged}" DESTINATION "${_forged}")
+    file(COPY "${_staged}/../pulp-sdk-digest.txt" "${_staged}/../pulp-sdk-manifest.txt" DESTINATION "${_forged}")
+    file(COPY "${_staged}/../vellum_cli.py" "${_staged}/../node" DESTINATION "${_forged}")
+    file(SHA256 "${_staged}/lib/libvellum-core.1.dylib" _honest)
+    file(WRITE "${_forged}/sdk/lib/libvellum-core.1.dylib" "forged core\n")
+    file(SHA256 "${_forged}/sdk/lib/libvellum-core.1.dylib" _forged_digest)
+    file(READ "${_forged}/pulp-sdk-manifest.txt" _forged_manifest)
+    string(REPLACE "${_honest}" "${_forged_digest}" _forged_manifest "${_forged_manifest}")
+    file(WRITE "${_forged}/pulp-sdk-manifest.txt" "${_forged_manifest}")
+    _provenance_copy("${_forged}/sdk" forged-with-manifest _forged_copy)
+    _provenance_expect("a staging forged together with its manifest" "${_forged}/sdk" "${_forged_copy}" "${_root}/pulp.lock" local OFF "not pulp.lock's vellum.sdk_manifest_digest")
+    # Paths in a manifest never reach outside the installed tree, and a pinned
+    # manifest's anchor is checked before any of its paths is opened.
+    file(WRITE "${_root}/outside.txt" "outside\n")
+    file(SHA256 "${_root}/outside.txt" _outside_digest)
+    foreach(_escape "../outside.txt" "/etc/hosts" "sdk/../../outside.txt")
+        set(_escaping "${_root}/escaping/0.9.1")
+        file(REMOVE_RECURSE "${_root}/escaping")
+        file(COPY "${_staged}" DESTINATION "${_escaping}")
+        file(COPY "${_staged}/../pulp-sdk-digest.txt" "${_staged}/../pulp-sdk-manifest.txt" DESTINATION "${_escaping}")
+        file(APPEND "${_escaping}/pulp-sdk-manifest.txt" "file\t${_outside_digest}\t${_escape}\n")
+        _provenance_expect("a manifest naming ${_escape} (release)" "${_escaping}/sdk" "${_copy}" "${_root}/other.lock" local OFF "outside the tree")
+        _provenance_expect("a manifest naming ${_escape} (pinned)" "${_escaping}/sdk" "${_copy}" "${_root}/pulp.lock" local OFF "not pulp.lock's vellum.sdk_manifest_digest")
+    endforeach()
+    # A directory on the way that is a symlink out of the tree.
+    _provenance_copy("${_staged}" linked-parent _linked_copy)
+    file(MAKE_DIRECTORY "${_root}/elsewhere")
+    file(WRITE "${_root}/elsewhere/core.hpp" "#pragma once\n")
+    file(REMOVE_RECURSE "${_linked_copy}/sdk/include/vellum")
+    file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
+    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
     _provenance_copy("${_staged}" dylib _copy)
@@ -1166,7 +1519,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         set(${out_text} "${_out}${_err}" PARENT_SCOPE)
     endfunction()
 
-    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\" \"gone-pending|unbuilt-tool:lift-not-defined\" \"gone-unbuilt-lift|unbuilt-tool:lift-unbuilt\" \"gone-respell|respell:source:spells_view.cpp\" \"gone-group-container|group\")\nset(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS \"lift-unbuilt|stand-in\")\nset(PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS lift-not-defined)\nadd_custom_target(lift-unbuilt)\n")
+    set(_list_ok "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"gone-suite|pulp-ui\" \"gone-group|pulp-ui\" \"gone-member|pulp-ui\" \"gone-raw|design-import\" \"gone-catch|pulp-ui\" \"block-a|pulp-ui\" \"block-b|pulp-ui\" \"gone-pending|unbuilt-tool:lift-not-defined\" \"gone-unbuilt-lift|unbuilt-tool:lift-unbuilt\" \"gone-respell|respell:source:spells_view.cpp\" \"gone-flag|unbuilt-tool:flag:FIXTURE_FLAG\" \"gone-group-container|group\")\nset(FIXTURE_FLAG FALSE)\nset(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS \"lift-unbuilt|stand-in\")\nset(PULP_VELLUM_IN_TREE_DEFAULT_ONLY_TARGETS lift-not-defined)\nadd_custom_target(lift-unbuilt)\n")
     set(_body_ok "${_list_ok}"
         "pulp_add_test_suite(gone-suite SOURCES a.cpp)\n"
         "pulp_add_test_group(gone-group)\n"
@@ -1181,6 +1534,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         "pulp_test_retired_in_vellum_mode(gone-pending _r)\n"
         "pulp_test_retired_in_vellum_mode(gone-unbuilt-lift _r)\n"
         "pulp_test_retired_in_vellum_mode(gone-respell _r)\n"
+        "pulp_test_retired_in_vellum_mode(gone-flag _r)\n"
         "pulp_test_retired_in_vellum_mode(gone-group-container _r)\n"
         "add_executable(gone-catch a.cpp)\n"
         "add_test(NAME kept-plain COMMAND \${CMAKE_COMMAND} -E true)\n"
@@ -1202,6 +1556,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _expect("${_text}" "retired test gone-raw: retired: tests Pulp's design importer" "the design-import reason text")
     _expect("${_text}" "retired test gone-pending: pending: [^\n]*\\(re-enable when lift-not-defined builds in this mode\\)" "the pending report naming its lift target")
     _expect("${_text}" "retired test gone-respell: pending: [^\n]*\\(re-enable when spells_view.cpp no longer includes Pulp's view or canvas headers\\)" "the pending report naming its lift source")
+    _expect("${_text}" "retired test gone-flag: pending: [^\n]*\\(re-enable when FIXTURE_FLAG is true in this mode\\)" "the pending report naming its lift flag")
     _expect("${_text}" "retired test gone-group-container: container: " "the container report")
     _expect("${_text}" "fixture: gone-raw retired=TRUE" "a listed raw registration retired")
     _expect("${_text}" "fixture: kept-raw retired=FALSE" "an unlisted raw registration kept")
@@ -1211,7 +1566,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
     _reject("${_text}" "fixture: target gone-suite" "a target for the retired suite")
     _reject("${_text}" "fixture: target gone-group" "a target for the retired group")
     _reject("${_text}" "retired test kept-" "a report for an unlisted test")
-    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 11 tests retired from this mode \\(7 retired, 3 pending, 0 default-only, 1 containers\\)" "the retired count by class")
+    _expect("${_text}" "Pulp UI from Vellum \\(in tree\\): 12 tests retired from this mode \\(7 retired, 4 pending, 0 default-only, 1 containers\\)" "the retired count by class")
     # What CTest sees: the unlisted tests are registered, the retired suite and
     # the retired catch_discover_tests() target are not.
     # Names come from `ctest -N`, not the generated file's text: how CMake
@@ -1296,6 +1651,8 @@ elseif(SCENARIO STREQUAL "retired-tests")
         "respelled|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|respell:source:respelled.cpp\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: respelled.cpp no longer includes a Pulp view or canvas header"
         "unknown-lift|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:no-such-target\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|waits on no-such-target, which is no target in this mode"
         "lift-builds|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:lift-here\")\nadd_custom_target(lift-here)\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: lift-here now builds in this mode"
+        "flag-true|set(FIXTURE_FLAG TRUE)\nset(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:flag:FIXTURE_FLAG\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|re-enable waiting: FIXTURE_FLAG is now true in this mode"
+        "flag-undefined|set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"waiting|unbuilt-tool:flag:NO_SUCH_FLAG\")\npulp_test_retired_in_vellum_mode(waiting _r)\n|waits on the flag NO_SUCH_FLAG, which this build never defines"
         "option-on-stale|set(FIXTURE_FEATURE ON)\nset(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|FIXTURE_FEATURE\")\n|needs-feature is listed but never asked about"
         "option-off-registered|set(FIXTURE_FEATURE OFF)\nset(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|FIXTURE_FEATURE\")\npulp_test_retired_in_vellum_mode(needs-feature _r)\nif(NOT _r)\n  add_test(NAME needs-feature COMMAND \${CMAKE_COMMAND} -E true)\nendif()\n|needs-feature is listed for FIXTURE_FEATURE builds only, but is registered or defined with FIXTURE_FEATURE off"
         "option-off-defined|set(FIXTURE_FEATURE OFF)\nset(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-feature|pulp-ui|FIXTURE_FEATURE\")\npulp_add_test_suite(needs-feature SOURCES a.cpp)\n|needs-feature is listed for FIXTURE_FEATURE builds only, but is registered or defined with FIXTURE_FEATURE off"
@@ -1312,7 +1669,7 @@ elseif(SCENARIO STREQUAL "retired-tests")
         _expect("${_text}" "${_pattern}" "the ${_name} refusal")
     endforeach()
 
-    message(STATUS "retired-tests: listed tests retired and reported by class, unlisted kept, mode off inert, option-conditioned entries held only with the option on, 14 refusals")
+    message(STATUS "retired-tests: listed tests retired and reported by class, unlisted kept, mode off inert, option-conditioned entries held only with the option on, 16 refusals")
 
 elseif(SCENARIO STREQUAL "cli-force-load")
     # pulp-cli force-loads Pulp's own UI archives on macOS. With the mode off it

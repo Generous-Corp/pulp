@@ -2,8 +2,10 @@
 """Keep one tracking issue for a failing Vellum pin bump.
 
 ``--state failed`` opens (or comments on) the single open issue titled
-"Vellum pin bump failed" with the updater's refusal; ``--state ok`` closes it
-with a comment. The scheduled workflow calls this so a refusal, such as a
+"Vellum pin bump failed" with the updater's refusal; with ``--no-repeat`` it
+opens the issue but leaves an open one alone, which the push-triggered runs
+use so one standing refusal is not posted on every merge. ``--state ok`` closes
+it with a comment. The scheduled workflow calls this so a refusal, such as a
 renderer-lock change or a digest mismatch, is a visible issue and not only a red run.
 """
 
@@ -37,7 +39,7 @@ def find_open(repo: str) -> int | None:
 
 
 def comment_text(log: str, run_url: str) -> str:
-    return (f"The scheduled pin bump was refused or failed ({run_url}).\n\n```\n"
+    return (f"The pin bump was refused or failed ({run_url}).\n\n```\n"
             f"{log.strip()[-MAX_LOG:]}\n```\n\nNo pull request was opened. A refusal about the "
             "renderer lock means Vellum's renderer pin moved: advance Pulp's Skia pin first "
             "(render-toolchain-update skill). This issue closes itself when a later run succeeds.")
@@ -49,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log", type=Path)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     parser.add_argument("--run-url", default="")
+    parser.add_argument("--no-repeat", action="store_true",
+                        help="open the issue if none is open, but do not comment on an open one")
     args = parser.parse_args(argv)
     existing = find_open(args.repo)
     if args.state == "ok":
@@ -62,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
     if existing is None:
         run("gh", "issue", "create", "--repo", args.repo, "--title", TITLE, "--body", text)
         print("opened the tracking issue")
+    elif args.no_repeat:
+        print(f"#{existing} is already open; not repeating the refusal")
     else:
         run("gh", "issue", "comment", str(existing), "--repo", args.repo, "--body", text)
         print(f"commented on #{existing}")

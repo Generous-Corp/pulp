@@ -511,14 +511,45 @@ artifact brings that second Dawn back.
 The in-tree Vellum UI mode (`PULP_UI_FROM_VELLUM_IN_TREE`) has the same hazard
 at configure time. Its owner walk (`_pulp_vellum_check_gpu_runtime_owners`)
 refuses a binary that reaches both Pulp's static device layer and a Vellum-backed
-name, so the native GPU tools that render are not defined in the mode: the
+name. In the mode `pulp-gpu-device` is not that static layer: core leaves the
+device out and the in-tree integration links it to `Vellum::SkiaDawnProvider`,
+which exports the gpu_runtime:: API and the wgpu C API from the same pinned
+gpu-runtime build. The walk classifies `Pulp::gpu-device` and `Pulp::gpu-audio`
+by what their link closure reaches, so a plug-in with the Vellum editor and GPU
+audio has one device, and `cmake-gpu-audio-sdk-consumer` proves it with `nm` on
+the installed-SDK plug-in. Two things follow:
+- The provider keeps gpu-runtime's Dawn bootstrap registry and Dawn's native
+  API internal. So GPU audio in the mode has no Dawn shared-I/O provider
+  (`PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO` is FALSE), and everything built on it
+  reports the provider unavailable. That covers `GpuSpectralMaskSession`, the
+  shared-I/O convolver and the WaveNet session. Only the `GpuCompute` paths
+  run there. `pulp-wgsl-validate` keeps validating shaders there on its own
+  static gpu-runtime device and Dawn, linked by the in-tree integration: it is a
+  build tool that links no UI, so it holds one device layer of its own.
+- Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
+  because the provider installs Vellum's. A Pulp hook would replace them.
+- Neither `pulp-gpu-device` nor `pulp-gpu-compute` links Pulp's Skia, Skia's
+  Dawn or wgpu-native in the mode. They keep `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and
+  compile against the provider's headers. A static Skia beside the provider
+  puts `libdawn_combined.a` in the binary, and its `dawn_proc`
+  `wgpuCreateInstance` (a stub whose table nobody installs) wins over the
+  provider's export, so every Dawn call returns null. Counting definitions does
+  not show it: check which image `wgpuCreateInstance` resolves to (`dladdr`), as
+  `cmake-gpu-audio-sdk-consumer` does.
+- A consumer that links `VellumGpuRuntime::Device` directly beside
+  `Pulp::gpu-audio` or `Pulp::gpu-device` is refused in such an SDK (two device
+  layers). Link the Pulp names only; they are the provider's device there.
+
+Still, the native GPU tools that render are not defined in the mode: the
 health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,
 with scene3d, the scene layer; the renderer probe recipes and DPR measurement
 (`tools/cli/gpu_probe`) drive the 2D renderer and view widgets. The compute and
 STFT recipes (`pulp::tool-gpu-compute-recipes`) reach only `pulp::gpu-device`
-and `pulp::gpu-audio`, and `pulp-cpp` reaches no Vellum-backed name, so the walk
-passes and the mode runs them. Keep it that way: a Vellum-backed link on
-`pulp-cli` would make the walk refuse it. The probe model's callable flags come
+and `pulp::gpu-audio`, which in the mode are Vellum's provider library, so
+`pulp-cpp` loads that library (one device layer) and the walk passes. The
+installed CLI finds it through an install rpath into the bundled Vellum SDK
+(see the `cli-maintenance` skill). It reaches no Vellum-backed UI name; keep it
+that way, or the CLI starts loading Vellum's view libraries too. The probe model's callable flags come
 from the same predicate as the targets (`PulpGpuProbeCapabilities.cmake`), so
 the mode reports only the renderer recipes unavailable, without changing the
 recipe IDs. With the GPU on, the mode also refuses to
@@ -530,6 +561,15 @@ are set EXCLUDE_FROM_ALL; a target that starts building must leave that list, or
 and still runs every device rule. A target with no link interface
 reads back as `<name>-NOTFOUND`; the walk skips it rather than queueing it, or
 the queue reads false and the walk ends before a later owner.
+
+The GPU health check splits the same way. Its compute probe, result rules and
+report (`pulp::tool-gpu-health-compute`, `gpu_health/src/health_check.cpp`)
+reach only `pulp::gpu-device`, so the mode builds them into `pulp-cpp`, and
+`pulp doctor gpu` runs the compute probe there. Only the Renderer3D and
+Skia/Graphite probes (`pulp::tool-gpu-health-probes`) stay out of the mode.
+`pulp::gpu-device` keeps `PULP_HAS_DAWN` private, so the compute library defines
+it itself when Skia (and with it Dawn) is present; without that, the probe
+compiles to `gpu_compute_not_built` and reports unavailable on every host.
 
 `PULP_GPU_RUNTIME_PREFIX` (an extracted gpu-runtime archive instead of the
 source build) finds the package from the root `CMakeLists.txt`, after

@@ -311,6 +311,12 @@ screenshot content floor. This flag is best for validation artifacts; use
 `pulp run --headless --screenshot <file>` when you need a one-shot standalone
 capture.
 
+In an SDK whose UI comes from Vellum, `--screenshot` is retired and counts as a
+failed check. The editor is a Vellum view, so capture its UI with
+`vellum screenshot --bundle B --output editor.png`. Capturing a built plug-in's
+editor is tracked in
+[vellum#894](https://github.com/Generous-Corp/vellum/issues/894).
+
 Prints a summary with pass/fail/skip counts.
 
 ### run
@@ -578,11 +584,39 @@ Exit status is part of the result contract:
 | `1` | The requested work completed and a measured assertion failed. |
 | `2` | A requested stage was unavailable or its evidence could not be verified. |
 
+In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), Pulp's
+own check is the compute probe. The Renderer3D and Skia/Graphite probes are
+recorded as unavailable, so the JSON result's own verdict is `unavailable`
+(Pulp proves no rendering there) unless the compute probe measured a failure,
+which outranks them and makes the verdict `fail`; rendering health is handed to
+`vellum diagnose-gpu`, found the way [`pulp ui`](#ui) finds the Vellum CLI.
+Under `--json` Vellum's output goes to standard error, so standard output stays
+one document. The exit status combines the compute probe's verdict with
+Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
+passes, `1` when either fails, and `2` otherwise. A compute failure therefore
+still produces exit `1` even when Vellum reports its rendering probe
+unavailable. While the Vellum SDK has no GPU adapter probe, a passing or
+unverified compute probe plus an unavailable `vellum diagnose-gpu` reports the
+check unavailable, so the command exits `2`.
+`--no-render` runs neither.
+
+In this mode the printed verdict and the exit status are separate answers, so
+don't treat them as equal. The verdict covers only evidence Pulp measured; the
+exit status also carries the floor `vellum diagnose-gpu` reported; and Vellum's
+own report is surfaced separately, never folded into the verdict.
+
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source
-checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and exit
-meaning through the installed sibling binaries; an MCP client receives the
-evidence even when the status is 1 or 2.
+checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and the
+command's exit status through the installed sibling binaries; an MCP client
+receives the evidence even when the status is 1 or 2. In the Vellum mode, where
+the exit status can differ from the JSON verdict, the tool does not hold the
+exit to the verdict: it requires the `gpu-compute-magnitude` probe, accepts an
+exit no better than that probe's verdict allows (a failing compute probe exits
+`1`; only a passing one may exit `0`), and returns Vellum's diagnose-gpu report
+separately as `structuredContent.rendering`. The in-tree Vellum-mode test
+drives the installed `pulp-mcp` beside `pulp-cpp` for each `vellum
+diagnose-gpu` answer.
 
 `pulp doctor --host-quirks` reports whether Pulp is enforcing DAW
 host-quirk accommodations and under which policy. It prints the effective
@@ -1433,6 +1467,14 @@ layouts where the project repo and the Pulp SDK live in different directories.
 
 The selected build environment is the authority for supported behavior. `pulp design` prints the
 chosen root, build dir, and script path so the provenance is explicit.
+
+In an SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), the offline verbs forward
+their arguments and exit status to `vellum design`, found the way [`pulp ui`](#ui) finds the Vellum
+CLI: `lint` and `diff` become `md-lint` and `md-diff`, and `compile`, `lint-adherence`, `record`,
+`gallery`, `tweak`, `handoff` and `variants` keep their names. Vellum's `gallery` lists cards
+(with `--no-render` or `--json`) but does not render them yet, so the card images `pulp design
+gallery` drew are not there. The live design tool is retired there; `pulp design` with no verb exits
+2 and points to `vellum dev`.
 
 The design tool chat now supports provider/model-aware local execution in the UI.
 The current app exposes a provider selector (`Claude`, `Codex`), a model selector,
@@ -3533,7 +3575,7 @@ Subcommands:
 | `validate <path>` | Validate a kit directory, content-pack directory, `pulp.package.json`, `.pulpkit`, or `.pulpcontent` archive without executing package code |
 | `inspect <path>` | Print the manifest summary, capabilities, dependency package ids, and validation issues |
 | `plan <path>` | Produce a reviewable project-mutation plan from a kit directory, manifest, or `.pulpkit` archive without writing files; rejects `content-pack` manifests, and dependency packages are resolved only by curated `pulp add <id>` ids |
-| `verify <path>` | Run declared validation-profile checks after plan review; default mode is metadata-only, and `--execute-screenshots` explicitly renders Pulp screenshot profiles through the project screenshot tool and compares `expectedImage` baselines when declared, honoring optional `visualToleranceBytes` |
+| `verify <path>` | Run declared validation-profile checks after plan review; default mode is metadata-only, and `--execute-screenshots` explicitly renders Pulp screenshot profiles through the project screenshot tool and compares `expectedImage` baselines when declared, honoring optional `visualToleranceBytes`. In an SDK whose UI comes from Vellum there is no screenshot tool: each screenshot profile fails with `capability-unavailable`, naming `vellum screenshot --bundle <prepared Vellum authoring bundle>` for an unsized capture |
 | `apply <path> --yes` | Apply a reviewed local kit plan from a kit directory, manifest, or `.pulpkit` archive: rejects `content-pack` manifests, writes `.pulp/kits.lock.json` with `manifest_sha256`, generated `cmake/pulp-kits.cmake`, declared copied files, and UI-kit interface metadata |
 | `remove <kit-id> --yes` | Remove an installed kit using only `.pulp/kits.lock.json` ownership records |
 | `pack <path>` | Create a `.pulpkit` or `.pulpcontent` archive with `files.sha256.json` |

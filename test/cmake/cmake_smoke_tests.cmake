@@ -513,6 +513,16 @@ if(PULP_BUILD_WEBVIEW)
         LABELS "cmake;sdk;install")
 endif()
 
+# GPU-audio option combinations that cannot build are refused at configure
+# (tools/cmake/PulpGpuAudioProviderIdentity.cmake), and only those.
+add_test(NAME cmake-gpu-audio-option-combinations
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-option-combinations
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_option_combinations.cmake)
+set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
 add_test(NAME cmake-gpu-audio-sdk-consumer
@@ -1597,6 +1607,13 @@ add_test(NAME cmake-control-capability-markers
 set_tests_properties(cmake-control-capability-markers PROPERTIES
     LABELS "cmake;control;ship" TIMEOUT 60)
 
+add_test(NAME cmake-installed-host-header-closure
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_installed_host_header_closure.cmake)
+set_tests_properties(cmake-installed-host-header-closure PROPERTIES
+    LABELS "cmake;control;inspect" TIMEOUT 60)
+
 add_test(NAME cmake-control-capability-markers-nested
     COMMAND ${CMAKE_COMMAND}
         -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
@@ -1908,6 +1925,18 @@ if(Vellum_DIR)
 endif()
 unset(_vellum_ui_in_tree_args)
 
+# A tree with the UI from Vellum in tree adds only the examples the manifest
+# classes audio-only; the skip list must equal the manifest's non-retained set
+# (examples/vellum_mode.cmake, test/cmake/test_examples_vellum_mode.cmake).
+add_test(NAME cmake-examples-vellum-mode-selection
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/examples-vellum-mode
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
+set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
+
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
 # opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
 # built, and run headless in the default SDK; a blank capture fails
@@ -1939,7 +1968,7 @@ unset(_vellum_ui_in_tree_labels)
 
 # The consumer modules read PULP_UI_PROVIDER, so a Vellum-backed Pulp::view
 # never has Pulp's view, render or editor-adapter sources compiled against it.
-foreach(_ui_provider_scenario provider editor no-editor bundle reload objc bytecode standalone)
+foreach(_ui_provider_scenario provider editor no-editor aax bundle script reload objc bytecode standalone)
     add_test(NAME cmake-ui-provider-${_ui_provider_scenario}
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
@@ -1948,7 +1977,7 @@ foreach(_ui_provider_scenario provider editor no-editor bundle reload objc bytec
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ui_provider_consumer_modules.cmake)
     set_tests_properties(cmake-ui-provider-${_ui_provider_scenario} PROPERTIES
         LABELS "cmake;sdk"
-        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only)")
+        SKIP_REGULAR_EXPRESSION "SKIP: (thin reload logic is not supported on Windows|the view ObjC cluster is macOS-only|AAX builds only on macOS and Windows)")
 endforeach()
 unset(_ui_provider_scenario)
 

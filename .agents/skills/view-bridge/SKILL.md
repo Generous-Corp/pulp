@@ -851,6 +851,16 @@ call `notify_processor_destroyed()`. Between the retire and the next idle
 tick an AppKit-driven repaint can still reach a view, so a view that reads the
 instance from `paint()` keeps its own guard as well.
 
+**`close()` then `notify_processor_destroyed()` delivers nothing to a released
+tree.** `close()` notifies only after the owner retired, and it forgets the
+tree (`view_raw_`) either way, so the later call has no tree to reach. The
+standalone app did exactly that: its window keeps the released editor and its
+display link can paint one more frame after `stop()` destroys the processor,
+and an editor that locked a processor mutex in `paint()` aborted on `EINVAL`.
+An adapter that keeps painting a released tree past the processor's death uses
+`close_before_owner_destroyed()`: `on_view_closed` first, while the owner
+lives, then the retire and `on_owner_released()`, then the rest of `close()`.
+
 AU v2 scripted editors have one intentionally narrower owner-dead rule. Their
 bridge-owned `ScriptedUiSession` destructor flushes deferred gesture releases
 through `StateStore`, so `PulpAUEditorOwnership` must first try an
@@ -2550,6 +2560,15 @@ construct, so the slot can only return null or do nothing. Gotchas:
   gets it), and the macOS AU v3 controller compiles its ViewBridge path under
   `PULP_FORMAT_LEGACY_VIEW` only, so its framework links format-core alone.
   The iOS controller still has the ViewBridge path unconditionally.
+- **AAX takes the same switch, and so do the packaging routes.** The AAX
+  editor glue compiles its ViewBridge half under `PULP_FORMAT_LEGACY_VIEW` and
+  its module links format-core in a Vellum-UI SDK. There `pulp_add_plugin`
+  reads a bare `UI_SCRIPT` as `UI_ENGINE vellum` (without narrowing FORMATS),
+  and `pulp_add_plugin_bundle` builds view-free with the generated Vellum
+  editor as each bundled processor's default, instead of refusing. Only the
+  Pulp view editor keywords are still refused. The proofs are
+  `cmake-ui-provider-script` and `cmake-ui-provider-bundle`, each run in both
+  modes.
 - **Any format header that names a view type takes the same switch.**
   `legacy_view.hpp` defaults the macro; `standalone.hpp` and
   `standalone_control_host.hpp` declare their view types in `pulp::format::view`
