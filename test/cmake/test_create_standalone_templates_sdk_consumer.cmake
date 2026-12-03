@@ -24,7 +24,22 @@ if(NOT EXISTS "${PULP_CLI}")
     message(FATAL_ERROR "test_create_standalone_templates_sdk_consumer: PULP_CLI '${PULP_CLI}' does not exist")
 endif()
 
+# A failure keeps its diagnostics in the build tree (the message and the
+# scratch projects' logs) and then removes the private scratch directory, so
+# nothing is left in the shared temporary root.
 function(_fail what)
+    if(_projects AND IS_DIRECTORY "${_projects}")
+        if(_root)
+            file(WRITE "${_root}/failure.log" "${what}\n")
+            file(GLOB_RECURSE _logs "${_projects}/*.log")
+            foreach(_log IN LISTS _logs)
+                file(RELATIVE_PATH _rel "${_projects}" "${_log}")
+                string(REPLACE "/" "_" _rel "${_rel}")
+                file(COPY_FILE "${_log}" "${_root}/scratch-${_rel}")
+            endforeach()
+        endif()
+        file(REMOVE_RECURSE "${_projects}")
+    endif()
     message(FATAL_ERROR "create standalone templates (installed SDK): ${what}")
 endfunction()
 
@@ -36,7 +51,19 @@ endif()
 set(_root "${PULP_BUILD_DIR}/create-standalone-templates-sdk-consumer")
 set(_prefix "${_root}/prefix")
 file(REMOVE_RECURSE "${_root}")
-file(MAKE_DIRECTORY "${_root}/projects")
+file(MAKE_DIRECTORY "${_root}")
+# `pulp create` keeps a standalone product project out of the Pulp checkout it
+# finds, and a build directory is often inside it, so the projects go to a new
+# private directory in the system temporary root (mode 0700, created under a
+# random name, checked to be this user's), and are built and run only there.
+include("${CMAKE_CURRENT_LIST_DIR}/pulp_scratch_temp_dir.cmake")
+set(_projects "")
+pulp_scratch_temp_dir(_projects "${PULP_SOURCE_DIR}")
+message(STATUS "create standalone templates: scratch projects in ${_projects}")
+if(PULP_TEST_FAIL_AFTER_SCRATCH)
+    file(WRITE "${_projects}/marker.log" "a scratch file\n")
+    _fail("forced failure after creating the scratch directory (PULP_TEST_FAIL_AFTER_SCRATCH)")
+endif()
 
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${PULP_BUILD_DIR}"
         --prefix "${_prefix}" --config "${_config}"
@@ -64,10 +91,10 @@ foreach(_variant "AppConsumer|app" "BareConsumer|bare")
     string(REPLACE "|" ";" _fields "${_variant}")
     list(GET _fields 0 _name)
     list(GET _fields 1 _type)
-    set(_dir "${_root}/projects/${_name}")
+    set(_dir "${_projects}/${_name}")
     execute_process(COMMAND "${PULP_CLI}" create "${_name}" --type "${_type}" --ci --no-build
             --manufacturer Pulp --output "${_dir}"
-        WORKING_DIRECTORY "${_root}/projects"
+        WORKING_DIRECTORY "${_projects}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0 OR NOT EXISTS "${_dir}/CMakeLists.txt")
         _fail("pulp create ${_name} --type ${_type} failed (${_rc}):\n${_out}${_err}")
@@ -120,4 +147,5 @@ foreach(_variant "AppConsumer|app" "BareConsumer|bare")
     string(STRIP "${_colors}" _colors)
     message(STATUS "create standalone templates: ${_name}: builds and runs headless (${_ui} SDK), capture ${_colors}")
 endforeach()
+file(REMOVE_RECURSE "${_projects}")
 message(STATUS "create standalone templates (${_ui} SDK): ok")
