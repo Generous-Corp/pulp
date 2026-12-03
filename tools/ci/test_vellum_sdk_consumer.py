@@ -71,6 +71,57 @@ class ManualRunTests(unittest.TestCase):
             vsc._api = saved
 
 
+class ManualPinReuseTests(unittest.TestCase):
+    """A pinned main push that reused a queue proof resolves through its chain."""
+
+    def setUp(self):
+        self.saved = vsc._api
+        self.paths = []
+
+    def tearDown(self):
+        vsc._api = self.saved
+
+    def _resolve(self, queue):
+        import argparse
+        import os
+        notice = f"Tree {TREE} was proven by https://github.com/{vsc.VELLUM_REPO}/actions/runs/20"
+        runs = {"repos/Generous-Corp/vellum/actions/runs/30": _run(30), "repos/Generous-Corp/vellum/actions/runs/20": queue}
+
+        def fake(path, token, raw=False):
+            self.paths.append(path)
+            if path in runs:
+                return runs[path]
+            if path == f"repos/{vsc.VELLUM_REPO}/actions/runs/30/artifacts":
+                return {"artifacts": []}
+            if path == f"repos/{vsc.VELLUM_REPO}/actions/runs/20/artifacts":
+                return {"artifacts": [{"id": 9, "name": vsc.EVIDENCE_ARTIFACT, "expired": False}]}
+            if path.startswith(f"repos/{vsc.VELLUM_REPO}/actions/runs/30/jobs"):
+                return {"jobs": [{"id": 5, "name": vsc.GPU_JOB_NAME}]}
+            if path.startswith(f"repos/{vsc.VELLUM_REPO}/check-runs/5/annotations"):
+                return [{"message": notice}]
+            raise vsc.ResolveError(f"unexpected {path}")
+
+        vsc._api = fake
+        os.environ["GH_TOKEN"] = "t"
+        args = argparse.Namespace(out_dir=tempfile.mkdtemp(), run_id="30", previous_receipt=None,
+                                  skip_if_unchanged=None, github_output=None, min_vellum_sha=None)
+        return vsc.resolve(args)
+
+    def test_pinned_reuse_follows_the_chain_to_the_queue_artifact(self):
+        queue = _run(20, event="merge_group", branch="gh-readonly-queue/main/pr-1-abc")
+        # The fake serves no archive, so reaching the download proves the chain resolved.
+        self.assertEqual(self._resolve(queue), vsc.INCONCLUSIVE)
+        self.assertIn(f"repos/{vsc.VELLUM_REPO}/actions/artifacts/9/zip", self.paths)
+
+    def test_pinned_reuse_still_checks_the_source_tree_and_workflow(self):
+        for queue in (_run(20, event="merge_group", branch="gh-readonly-queue/main/pr-1-abc", tree=OTHER_TREE),
+                      _run(20, event="merge_group", branch="gh-readonly-queue/main/pr-1-abc", workflow_id=1)):
+            with self.subTest(queue=queue):
+                self.paths.clear()
+                self.assertEqual(self._resolve(queue), vsc.INCONCLUSIVE)
+                self.assertFalse(any(p.endswith("/zip") for p in self.paths))
+
+
 class SelectRunTests(unittest.TestCase):
     @staticmethod
     def _fetch(having):
@@ -389,18 +440,31 @@ class SafeExtractTests(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         archive = self._archive(d, [self._link("a/escape", tarfile.SYMTYPE, "../../outside.txt")])
         (d / "out").mkdir()
-        with self.assertRaisesRegex(vsc.ResolveError, "link escapes"):
+        with self.assertRaisesRegex(vsc.ResolveError, "archive holds a symlink"):
             vsc._safe_extract(archive, d / "out")
 
+    def test_any_symlink_refuses_before_any_write(self):
+        # The SDK ships none, so a symlink inside the root is refused too: no
+        # later member can then be written through it, whatever it is called.
+        d = Path(tempfile.mkdtemp())
+        for members in ([self._file("sdk/real/x.txt", b"x"), self._link("sdk/alias", tarfile.SYMTYPE, "real")],
+                        [self._link("sdk/alias", tarfile.SYMTYPE, "real"), self._file("sdk/alias", b"over")],
+                        [self._link("sdk/Alias", tarfile.SYMTYPE, "real"), self._file("sdk/alias/x.txt", b"x")]):
+            with self.subTest(members=[m[0].name for m in members]):
+                out = d / f"out{len(list(d.iterdir()))}"
+                out.mkdir()
+                archive = self._archive(out.parent, members)
+                with self.assertRaisesRegex(vsc.ResolveError, "archive holds a symlink"):
+                    vsc._safe_extract(archive, out)
+                self.assertEqual(list(out.iterdir()), [])
+
     def test_links_inside_the_destination_still_extract(self):
-        # Control: an SDK's own dylib symlink and a root-relative hard link stay.
+        # Control: a root-relative hard link inside the SDK stays.
         d = Path(tempfile.mkdtemp())
         archive = self._archive(d, [self._file("sdk/lib/libv.1.dylib", b"lib"),
-                                    self._link("sdk/lib/libv.dylib", tarfile.SYMTYPE, "libv.1.dylib"),
                                     self._link("sdk/lib/copy.dylib", tarfile.LNKTYPE, "sdk/lib/libv.1.dylib")])
         (d / "out").mkdir()
         vsc._safe_extract(archive, d / "out")
-        self.assertTrue((d / "out" / "sdk" / "lib" / "libv.dylib").is_symlink())
         self.assertEqual((d / "out" / "sdk" / "lib" / "copy.dylib").read_bytes(), b"lib")
 
     def test_data_filter_rejects_a_special_member_type(self):
@@ -473,6 +537,36 @@ class ExtractedTreeTests(unittest.TestCase):
         with self.assertRaisesRegex(vsc.ResolveError, "has a hard link outside the destination"):
             vsc._check_extracted(self.root)
 
+    def test_a_directory_that_cannot_be_listed_refuses(self):
+        locked = self.root / "sdk" / "locked"
+        locked.mkdir()
+        (locked / "hidden.txt").write_bytes(b"x")
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o700)
+        if os.access(locked, os.R_OK):
+            self.skipTest("running with privileges that can list any directory")
+        with self.assertRaises(OSError):
+            vsc._check_extracted(self.root)
+
+    def test_an_unwalkable_tree_refuses_and_is_removed(self):
+        archive = self.d / "c.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("sdk/locked/x.txt")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+        dest = self.d / "dest3"
+        dest.mkdir()
+        real = vsc.tarfile.TarFile.extractall
+
+        def extract_then_lock(self_tar, path, *args, **kwargs):
+            real(self_tar, path, *args, **kwargs)
+            os.chmod(Path(path) / "sdk" / "locked", 0)
+
+        with mock.patch.object(vsc.tarfile.TarFile, "extractall", extract_then_lock), \
+                self.assertRaisesRegex(vsc.ResolveError, "extracted tree could not be walked"):
+            vsc._safe_extract(archive, dest)
+        self.assertEqual(list(dest.iterdir()), [], "an unwalkable tree is removed too")
+
     def test_special_file_refuses(self):
         os.mkfifo(self.root / "sdk" / "fifo")
         with self.assertRaisesRegex(vsc.ResolveError, "extracted special file"):
@@ -512,7 +606,7 @@ class ExtractedTreeTests(unittest.TestCase):
             tar.addfile(info, io.BytesIO(b"x"))
         dest = self.d / "dest2"
         dest.mkdir()
-        with self.assertRaisesRegex(vsc.ResolveError, "written through a symlink"):
+        with self.assertRaisesRegex(vsc.ResolveError, "archive holds a symlink"):
             vsc._safe_extract(archive, dest)
         self.assertEqual(list(dest.iterdir()), [])
 

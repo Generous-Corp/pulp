@@ -352,7 +352,10 @@ def _check_extracted(root: Path) -> None:
     root = root.resolve()
     names: dict[tuple[int, int], int] = {}
     nlinks: dict[tuple[int, int], tuple[int, str]] = {}
-    for directory, dirs, files in os.walk(root):
+    def refuse(error: OSError) -> None:
+        raise error  # a directory that cannot be listed is not inspected, so it is not passed
+
+    for directory, dirs, files in os.walk(root, onerror=refuse):
         for name in dirs + files:
             path = Path(directory) / name
             info = path.lstat()
@@ -374,16 +377,38 @@ def _check_extracted(root: Path) -> None:
             raise ResolveError(f"extracted file {shown} has a hard link outside the destination")
 
 
+def _clear(destination: Path) -> None:
+    """Remove everything under <destination> without following links, making
+    each directory listable and writable first so an unreadable one goes too."""
+    def unlock(path: Path) -> None:
+        if path.is_dir() and not path.is_symlink():
+            try:
+                os.chmod(path, 0o700)
+                children = list(path.iterdir())
+            except OSError:
+                return
+            for child in children:
+                unlock(child)
+
+    for entry in list(destination.iterdir()):
+        unlock(entry)
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
+
+
 def _safe_extract(archive: Path, destination: Path) -> None:
     """Extract <archive> into <destination>, refusing any member or link that leaves it.
 
-    A symlink's target is relative to the directory holding it; a hard link's
-    name is relative to the archive root, so each is checked against its own
-    base, and no member may be written through a symlink the archive creates.
-    Extraction uses tarfile's "data" filter, and only on an interpreter whose
-    filter carries the CVE-2025-4517 fixes. The extracted tree is then walked
-    again (`_check_extracted`), so containment does not rest on tarfile alone;
-    a tree that fails the walk is removed.
+    The SDK archive holds only directories, regular files and hard links, so a
+    symlink member is refused outright: no member can then be written through
+    a link the archive creates, under any spelling or case. A hard link's name
+    is relative to the archive root and must stay inside it. Extraction uses
+    tarfile's "data" filter, and only on an interpreter whose filter carries
+    the CVE-2025-4517 fixes. The extracted tree is then walked again
+    (`_check_extracted`), so containment does not rest on tarfile alone; a tree
+    that fails the walk, or cannot be walked, is removed.
     """
     root = destination.resolve()
 
@@ -397,37 +422,26 @@ def _safe_extract(archive: Path, destination: Path) -> None:
                            "refusing archive extraction (use 3.9.23, 3.10.18, 3.11.13, 3.12.11, 3.13.4 "
                            "or later)")
     with tarfile.open(archive) as tar:
-        symlinks: list[str] = []
         for member in tar.getmembers():
+            if member.issym():
+                raise ResolveError(f"archive holds a symlink, which the SDK never ships: {member.name}")
             target = (destination / member.name).resolve()
             if not inside(target):
                 raise ResolveError(f"archive member escapes the destination: {member.name}")
-            parts = Path(member.name).parts
-            for link in symlinks:
-                if tuple(Path(link).parts) == parts[:len(Path(link).parts)] and len(parts) > len(Path(link).parts):
-                    raise ResolveError(f"archive member is written through a symlink: {member.name}")
-            if member.issym():
-                link = (target.parent / member.linkname).resolve()
-                symlinks.append(member.name)
-            elif member.islnk():
-                link = (destination / member.linkname).resolve()
-            else:
-                continue
-            if not inside(link):
+            if member.islnk() and not inside((destination / member.linkname).resolve()):
                 raise ResolveError(f"archive link escapes the destination: {member.name}")
         try:
             tar.extractall(destination, filter="data")
         except (tarfile.FilterError, tarfile.ExtractError, OSError) as error:
+            _clear(destination)
             raise ResolveError(f"archive extraction rejected: {error}") from error
     try:
         _check_extracted(destination)
     except (ResolveError, OSError) as error:
-        for entry in list(destination.iterdir()):
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry, ignore_errors=True)
-            else:
-                entry.unlink(missing_ok=True)
-        raise error if isinstance(error, ResolveError) else ResolveError(f"extracted tree unreadable: {error}")
+        _clear(destination)
+        if isinstance(error, ResolveError):
+            raise
+        raise ResolveError(f"extracted tree could not be walked: {error}") from error
 
 
 def previous_head(repository: str, workflow: str, token: str) -> str | None:
@@ -456,37 +470,41 @@ def resolve(args: argparse.Namespace) -> int:
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     try:
+        def fetch_artifacts(candidate):
+            return _api(f"repos/{VELLUM_REPO}/actions/runs/{candidate['id']}/artifacts", token).get("artifacts", [])
+
+        def fetch_run(run_id):
+            return _api(f"repos/{VELLUM_REPO}/actions/runs/{run_id}", token)
+
+        def fetch_tree(sha):
+            return (_api(f"repos/{VELLUM_REPO}/git/commits/{sha}", token).get("tree") or {}).get("sha")
+
+        def fetch_reuse_source(candidate):
+            jobs = _api(f"repos/{VELLUM_REPO}/actions/runs/{candidate['id']}/jobs?per_page=100",
+                        token).get("jobs", [])
+            return run_reuse_source(
+                jobs,
+                lambda job: _api(f"repos/{VELLUM_REPO}/check-runs/{job['id']}/annotations?per_page=100", token),
+                lambda job: _api(f"repos/{VELLUM_REPO}/actions/jobs/{job['id']}/logs", token, raw=True))
+
         if args.run_id:
-            run = _api(f"repos/{VELLUM_REPO}/actions/runs/{args.run_id}", token)
-            if not _is_usable_run(run):
+            # A pinned main push that reused a queue proof has no artifact of
+            # its own; its reuse chain is followed with the same workflow and
+            # tree checks as automatic selection.
+            pinned = fetch_run(args.run_id)
+            if not _is_usable_run(pinned):
                 raise ResolveError(f"run {args.run_id} is not a successful '{GPU_WORKFLOW_NAME}' push on main")
+            candidates = [pinned]
         else:
-            listing = _api(f"repos/{VELLUM_REPO}/actions/workflows/{GPU_WORKFLOW_ID}/runs"
-                           "?branch=main&event=push&status=success&per_page=50", token)
-            def fetch_artifacts(candidate):
-                return _api(f"repos/{VELLUM_REPO}/actions/runs/{candidate['id']}/artifacts", token).get("artifacts", [])
-
-            def fetch_run(run_id):
-                return _api(f"repos/{VELLUM_REPO}/actions/runs/{run_id}", token)
-
-            def fetch_tree(sha):
-                return (_api(f"repos/{VELLUM_REPO}/git/commits/{sha}", token).get("tree") or {}).get("sha")
-
-            def fetch_reuse_source(candidate):
-                jobs = _api(f"repos/{VELLUM_REPO}/actions/runs/{candidate['id']}/jobs?per_page=100",
-                            token).get("jobs", [])
-                return run_reuse_source(
-                    jobs,
-                    lambda job: _api(f"repos/{VELLUM_REPO}/check-runs/{job['id']}/annotations?per_page=100", token),
-                    lambda job: _api(f"repos/{VELLUM_REPO}/actions/jobs/{job['id']}/logs", token, raw=True))
-
-            run, artifact = select_run(
-                listing.get("workflow_runs", []),
-                fetch_artifacts,
-                fetch_reuse_source=fetch_reuse_source,
-                fetch_run=fetch_run,
-                fetch_tree=fetch_tree,
-            )
+            candidates = _api(f"repos/{VELLUM_REPO}/actions/workflows/{GPU_WORKFLOW_ID}/runs"
+                              "?branch=main&event=push&status=success&per_page=50", token).get("workflow_runs", [])
+        run, artifact = select_run(
+            candidates,
+            fetch_artifacts,
+            fetch_reuse_source=fetch_reuse_source,
+            fetch_run=fetch_run,
+            fetch_tree=fetch_tree,
+        )
         head = run["head_sha"]
         minimum = getattr(args, "min_vellum_sha", None)
         if minimum and not run_contains_commit(token, minimum, head):
@@ -501,9 +519,6 @@ def resolve(args: argparse.Namespace) -> int:
             print(f"vellum-sdk-consumer: unchanged; Vellum main {head} was already checked")
             _write_outputs(args.github_output, {"unchanged": "true", "vellum_head_sha": head})
             return 0
-        if args.run_id:
-            artifact = pick_artifact(_api(f"repos/{VELLUM_REPO}/actions/runs/{run['id']}/artifacts", token)
-                                     .get("artifacts", []))
         payload = _api(f"repos/{VELLUM_REPO}/actions/artifacts/{artifact['id']}/zip", token, raw=True)
         evidence = out / "evidence"
         if evidence.exists():
