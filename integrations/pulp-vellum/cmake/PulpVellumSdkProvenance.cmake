@@ -14,12 +14,13 @@
 #       share/pulp/vellum-sdk/<version> in the install. The Vellum is recorded
 #       as a release only when <source-sdk> sits in a staging written by
 #       bundle_vellum_sdk.py (a 64-hex pulp-sdk-digest.txt and a
-#       pulp.vellum-sdk-manifest.v2 pulp-sdk-manifest.txt beside it, under a
+#       pulp.vellum-sdk-manifest.v3 pulp-sdk-manifest.txt beside it, under a
 #       directory named <version>) and every file and symlink of
 #       <installed-root> matches that manifest, which covers the whole release
 #       archive (sdk/ and the CLI and tooling beside it), with nothing added
-#       but the provenance record itself, and the copy's permissions keep the
-#       policy in _pulp_vellum_sdk_mode_mismatch. It is the pinned release when that
+#       but the provenance record itself, the owner-execute bit of every file
+#       is the one the manifest records (`exec` or `file`), and the copy's
+#       other permissions keep the policy in _pulp_vellum_sdk_mode_mismatch. It is the pinned release when that
 #       digest is <lock-file>'s vellum.sdk_digest, its tag is v<version>, and the
 #       manifest hashes to <lock-file>'s vellum.sdk_manifest_digest. The manifest
 #       sits beside the tree it describes, so without that anchor a staging
@@ -102,6 +103,12 @@ function(_pulp_vellum_sdk_manifest_mismatch text installed out)
             endif()
         endif()
         list(APPEND _expected "${_rel}")
+        # What the manifest says about the file's owner-execute bit, kept for
+        # the permission scan under a key that is safe for any path.
+        if(_kind STREQUAL "exec" OR _kind STREQUAL "file")
+            string(MD5 _key "${_rel}")
+            set(_pulp_vellum_xbit_${_key} "${_kind}" PARENT_SCOPE)
+        endif()
         if(_kind STREQUAL "link")
             if(NOT IS_SYMLINK "${_path}")
                 set(${out} "${_rel} is not the symlink the manifest records" PARENT_SCOPE)
@@ -112,7 +119,7 @@ function(_pulp_vellum_sdk_manifest_mismatch text installed out)
                 set(${out} "${_rel} links to ${_target}, not ${_value}" PARENT_SCOPE)
                 return()
             endif()
-        elseif(_kind STREQUAL "file")
+        elseif(_kind STREQUAL "file" OR _kind STREQUAL "exec")
             if(IS_SYMLINK "${_path}" OR NOT EXISTS "${_path}" OR IS_DIRECTORY "${_path}")
                 set(${out} "${_rel} is missing or not a regular file" PARENT_SCOPE)
                 return()
@@ -208,8 +215,9 @@ endfunction()
 # Sets `out` to the reason the installed copy's permissions break the policy,
 # or empty: no entry below the copy's root (which the install creates with the
 # user's umask), other than a symlink, may be writable by group or others or
-# carry a setuid, setgid or sticky bit. Staging extracts without them and the
-# install creates directories 0755, so an honest copy passes.
+# carry a setuid, setgid or sticky bit, and each file's owner-execute bit must
+# be the one the anchored manifest records. Staging extracts without those
+# bits and the install creates directories 0755, so an honest copy passes.
 function(_pulp_vellum_sdk_mode_mismatch installed out)
     set(${out} "" PARENT_SCOPE)
     _pulp_vellum_sdk_modes("${installed}" _modes ! -type l)
@@ -228,6 +236,21 @@ function(_pulp_vellum_sdk_mode_mismatch installed out)
         if(NOT _special STREQUAL "0" OR _group MATCHES "[2367]" OR _other MATCHES "[2367]")
             set(${out} "${_rel} has a mode the staged release never has (${_mode}: writable by others, or a special bit)" PARENT_SCOPE)
             return()
+        endif()
+        # The owner-execute bit of a file is the one the anchored manifest
+        # records, in both directions: a tool that lost it and a header that
+        # gained it are both not the pinned release.
+        string(MD5 _key "${_rel}")
+        if(DEFINED _pulp_vellum_xbit_${_key})
+            string(SUBSTRING "${_mode}" 1 1 _owner)
+            if(_pulp_vellum_xbit_${_key} STREQUAL "exec" AND NOT _owner MATCHES "[1357]")
+                set(${out} "${_rel} is executable in the staged release but its owner-execute bit is missing (${_mode})" PARENT_SCOPE)
+                return()
+            endif()
+            if(_pulp_vellum_xbit_${_key} STREQUAL "file" AND _owner MATCHES "[1357]")
+                set(${out} "${_rel} is not executable in the staged release but has an owner-execute bit (${_mode})" PARENT_SCOPE)
+                return()
+            endif()
         endif()
         math(EXPR _i "${_i} + 1")
     endwhile()
@@ -299,9 +322,9 @@ function(pulp_vellum_sdk_provenance source installed version lock_file out)
                 string(SHA256 _manifest_digest "${_manifest_text}")
                 string(FIND "${_manifest_text}" "\n" _newline)
                 string(SUBSTRING "${_manifest_text}" 0 ${_newline} _head)
-                if(_head MATCHES "^pulp\\.vellum-sdk-manifest\\.v1\t")
-                    set(_reason "its manifest predates the whole-archive manifest; stage it again")
-                elseif(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v2\t${_digest}")
+                if(_head MATCHES "^pulp\\.vellum-sdk-manifest\\.v[12]\t")
+                    set(_reason "its manifest predates the manifest that records executable modes; stage it again")
+                elseif(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v3\t${_digest}")
                     set(_reason "its manifest does not describe archive ${_digest}")
                 elseif(_digest STREQUAL _lock_digest AND _lock_tag STREQUAL "v${version}"
                        AND NOT _lock_manifest MATCHES "^[0-9a-f]+$")

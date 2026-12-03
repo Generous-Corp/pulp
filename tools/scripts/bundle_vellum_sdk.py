@@ -271,7 +271,11 @@ MANIFEST_NAME = "pulp-sdk-manifest.txt"
 # pulp.lock's vellum.sdk_manifest_digest is the sha256 of this format's bytes
 # for the pinned archive, so any change to what the manifest records (a new
 # schema, file modes) must regenerate that field (tools/deps/pulp_lock_update.py).
-MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v2"
+# v3 records the owner-execute bit of every regular file (`exec` against
+# `file`), so the anchor authenticates it. Directory modes are not recorded:
+# extracted ones follow the extractor's umask, and file permissions beyond
+# owner-execute are policy, not content (see PulpVellumSdkProvenance.cmake).
+MANIFEST_SCHEMA = "pulp.vellum-sdk-manifest.v3"
 
 
 def current_manifest(staged: Path) -> bool:
@@ -302,7 +306,8 @@ def write_sdk_manifest(staged: Path, digest: str) -> Path:
     a Pulp SDK re-hashes the copy against this manifest before it records the
     Vellum as verified (PulpVellumSdkProvenance.cmake). Lines are tab-separated:
     the schema and archive digest, then one ``file<TAB>sha256<TAB>path`` or
-    ``link<TAB>target<TAB>path`` per entry, with paths relative to <staged> in
+    ``link<TAB>target<TAB>path`` per entry (``exec`` in place of ``file`` when
+    the file's owner-execute bit is set), with paths relative to <staged> in
     sorted order. Call it before the digest marker and the manifest itself are
     written into <staged>.
     """
@@ -349,7 +354,8 @@ def manifest_bytes(staged: Path, digest: str, exclude: frozenset[str] = frozense
             if stat.S_ISLNK(mode):
                 lines.append(f"link\t{_recordable(os.readlink(path))}\t{relative}")
             elif stat.S_ISREG(mode):
-                lines.append(f"file\t{vellum_release.file_digest(path)}\t{relative}")
+                kind = "exec" if mode & stat.S_IXUSR else "file"
+                lines.append(f"{kind}\t{vellum_release.file_digest(path)}\t{relative}")
             else:
                 # Never opened: a FIFO or device would block or read something else.
                 raise ValueError(f"Vellum SDK path is not a file, directory or link: {relative!r}")
@@ -437,8 +443,8 @@ def tree_entries(root: Path) -> dict[str, tuple[str, str, int]]:
 def unsafe_entry(root: Path) -> str | None:
     """The first entry under <root> another user could swap or that staging never writes, or None.
 
-    The manifest does not record modes, so reuse checks them here: no entry
-    writable by group or others, no setuid, setgid or sticky bit, and nothing
+    The manifest records only the owner-execute bit, so reuse checks the rest
+    here: no entry writable by group or others, no setuid, setgid or sticky bit, and nothing
     but regular files, directories and symlinks. Staging normalises extracted
     modes the same way (_safe_extract), so a staging it wrote always passes.
     """
