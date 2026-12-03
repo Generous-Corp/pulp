@@ -36,7 +36,26 @@ endif()
 set(_root "${PULP_BUILD_DIR}/create-standalone-templates-sdk-consumer")
 set(_prefix "${_root}/prefix")
 file(REMOVE_RECURSE "${_root}")
-file(MAKE_DIRECTORY "${_root}/projects")
+file(MAKE_DIRECTORY "${_root}")
+# `pulp create` keeps a standalone product project out of the Pulp checkout it
+# finds, and a build directory is often inside it, so the projects go to the
+# system temporary directory, keyed by this build so parallel builds do not
+# share them.
+set(_tmp "$ENV{TMPDIR}")
+if(NOT _tmp)
+    set(_tmp "/tmp")
+endif()
+string(SHA1 _key "${PULP_BUILD_DIR}")
+string(SUBSTRING "${_key}" 0 12 _key)
+file(REAL_PATH "${_tmp}" _tmp)
+set(_projects "${_tmp}/pulp-create-standalone-${_key}")
+file(REMOVE_RECURSE "${_projects}")
+file(MAKE_DIRECTORY "${_projects}")
+file(REAL_PATH "${PULP_SOURCE_DIR}" _source_real)
+string(FIND "${_projects}/" "${_source_real}/" _inside)
+if(_inside EQUAL 0)
+    _fail("the scratch project directory ${_projects} is inside the source tree")
+endif()
 
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${PULP_BUILD_DIR}"
         --prefix "${_prefix}" --config "${_config}"
@@ -64,10 +83,10 @@ foreach(_variant "AppConsumer|app" "BareConsumer|bare")
     string(REPLACE "|" ";" _fields "${_variant}")
     list(GET _fields 0 _name)
     list(GET _fields 1 _type)
-    set(_dir "${_root}/projects/${_name}")
+    set(_dir "${_projects}/${_name}")
     execute_process(COMMAND "${PULP_CLI}" create "${_name}" --type "${_type}" --ci --no-build
             --manufacturer Pulp --output "${_dir}"
-        WORKING_DIRECTORY "${_root}/projects"
+        WORKING_DIRECTORY "${_projects}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0 OR NOT EXISTS "${_dir}/CMakeLists.txt")
         _fail("pulp create ${_name} --type ${_type} failed (${_rc}):\n${_out}${_err}")
@@ -120,4 +139,5 @@ foreach(_variant "AppConsumer|app" "BareConsumer|bare")
     string(STRIP "${_colors}" _colors)
     message(STATUS "create standalone templates: ${_name}: builds and runs headless (${_ui} SDK), capture ${_colors}")
 endforeach()
+file(REMOVE_RECURSE "${_projects}")
 message(STATUS "create standalone templates (${_ui} SDK): ok")
