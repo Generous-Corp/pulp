@@ -1557,8 +1557,11 @@ class TrustedGit(Base):
         repo = self.lane("a", age_days=3)
         marker = self.tmp / "ran-env"
         script = self.hook_script(marker)
+        # A caller's GIT_DIR would point every git run elsewhere; its config
+        # variables would add settings. None of them reaches the reaper's git.
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": str(script),
-               "GIT_EXTERNAL_DIFF": str(script)}
+               "GIT_EXTERNAL_DIFF": str(script), "GIT_DIR": str(self.tmp / "not-a-repository"),
+               "GIT_WORK_TREE": str(self.tmp)}
         self.assertReclaim(self.run_reaper(env_extra=env), "a", "build", "build")
         self.assertFalse(marker.exists())
 
