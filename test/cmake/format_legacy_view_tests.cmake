@@ -175,6 +175,15 @@ endif()
 if(CMAKE_CXX_COMPILER_TARGET)
     list(APPEND _ui_free_closure_flags "--flag=--target=${CMAKE_CXX_COMPILER_TARGET}")
 endif()
+set(_ui_free_shell_system_include_args "")
+get_target_property(_ui_free_shell_system_include_dirs
+    pulp-format-core INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+if(_ui_free_shell_system_include_dirs
+   AND NOT _ui_free_shell_system_include_dirs MATCHES "-NOTFOUND$")
+    foreach(_dir IN LISTS _ui_free_shell_system_include_dirs)
+        list(APPEND _ui_free_shell_system_include_args "--system-include-dir=${_dir}")
+    endforeach()
+endif()
 add_test(NAME format-reloadable-shell-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
         --compiler "${CMAKE_CXX_COMPILER}"
@@ -184,7 +193,7 @@ add_test(NAME format-reloadable-shell-ui-free-closure
         ${_ui_free_closure_flags}
         ${_ui_free_closure_arch_args}
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_OPTIONS>,;--flag=>"
-        "--system-include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>,;--system-include-dir;>"
+        ${_ui_free_shell_system_include_args}
     COMMAND_EXPAND_LISTS)
 set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
     LABELS "format;reload" TIMEOUT 60)
@@ -476,6 +485,8 @@ foreach(_header_dep IN ITEMS clap pulp::playback pulp-aax-sdk-interface)
     endif()
 endforeach()
 target_compile_features(pulp-test-format-core-ui-free-headers PRIVATE cxx_std_20)
+set_target_properties(pulp-test-format-core-ui-free-headers PROPERTIES
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_definitions(pulp-test-format-core-ui-free-headers PRIVATE
     PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
 target_compile_options(pulp-test-format-core-ui-free-headers PRIVATE
@@ -489,9 +500,10 @@ endif()
 # closure as the preprocessor reads it at macro 0 must reach no pulp/view,
 # pulp/canvas, pulp/render or vellum header. The compile above catches a
 # header that names pulp::view; this catches one that includes the UI layer
-# or Vellum without naming it. It reads the headers with the include path and
-# definitions those compiles use (their linked dependencies included), and
-# the same flags as the hot-reload shell's closure above.
+# or Vellum without naming it. Each header is preprocessed in an isolated
+# translation unit that includes it with the same angle-bracket spelling as
+# the per-header compile. It uses the effective language mode, include path,
+# definitions and options of the header target (including linked dependencies).
 # The headers are named by their source paths, so a change to any of them
 # selects the test.
 set(_ui_free_header_args "")
@@ -499,8 +511,40 @@ foreach(_header IN LISTS _ui_free_public_headers)
     list(APPEND _ui_free_header_args --header "${CMAKE_SOURCE_DIR}/core/format/include/${_header}")
 endforeach()
 set(_ui_free_header_flags ${_ui_free_closure_flags})
+list(REMOVE_ITEM _ui_free_header_flags "--flag=${_ui_free_closure_std_flag}")
+get_target_property(_ui_free_header_std pulp-test-format-core-ui-free-headers CXX_STANDARD)
+if(NOT _ui_free_header_std)
+    set(_ui_free_header_std "${CMAKE_CXX_STANDARD}")
+endif()
+get_target_property(_ui_free_header_features pulp-test-format-core-ui-free-headers COMPILE_FEATURES)
+foreach(_feature IN LISTS _ui_free_header_features)
+    if(_feature MATCHES "^cxx_std_([0-9]+)$" AND CMAKE_MATCH_1 GREATER _ui_free_header_std)
+        set(_ui_free_header_std "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+get_target_property(_ui_free_header_ext pulp-test-format-core-ui-free-headers CXX_EXTENSIONS)
+if(_ui_free_header_ext MATCHES "-NOTFOUND$" OR NOT DEFINED _ui_free_header_ext)
+    set(_ui_free_header_ext "${CMAKE_CXX_EXTENSIONS}")
+endif()
+if(_ui_free_header_ext AND CMAKE_CXX${_ui_free_header_std}_EXTENSION_COMPILE_OPTION)
+    set(_ui_free_header_std_flag "${CMAKE_CXX${_ui_free_header_std}_EXTENSION_COMPILE_OPTION}")
+else()
+    set(_ui_free_header_std_flag "${CMAKE_CXX${_ui_free_header_std}_STANDARD_COMPILE_OPTION}")
+endif()
+if(_ui_free_header_std_flag)
+    list(APPEND _ui_free_header_flags "--flag=${_ui_free_header_std_flag}")
+endif()
 if(APPLE)
     list(APPEND _ui_free_header_flags "--flag=-xobjective-c++")
+endif()
+set(_ui_free_header_system_include_args "")
+get_target_property(_ui_free_header_system_include_dirs
+    pulp-test-format-core-ui-free-headers INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+if(_ui_free_header_system_include_dirs
+   AND NOT _ui_free_header_system_include_dirs MATCHES "-NOTFOUND$")
+    foreach(_dir IN LISTS _ui_free_header_system_include_dirs)
+        list(APPEND _ui_free_header_system_include_args "--system-include-dir=${_dir}")
+    endforeach()
 endif()
 add_test(NAME format-core-public-headers-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
@@ -508,7 +552,7 @@ add_test(NAME format-core-public-headers-ui-free-closure
         ${_ui_free_header_args}
         "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INCLUDE_DIRECTORIES>,;--include-dir;>"
         "--define=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_DEFINITIONS>,;--define=>"
-        "--system-include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>,;--system-include-dir;>"
+        ${_ui_free_header_system_include_args}
         ${_ui_free_header_flags}
         ${_ui_free_closure_arch_args}
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
@@ -524,6 +568,11 @@ unset(_ui_free_closure_cxx_flags)
 unset(_ui_free_closure_std)
 unset(_ui_free_closure_std_flag)
 unset(_ui_free_closure_arch_args)
+unset(_ui_free_shell_system_include_args)
+unset(_ui_free_header_system_include_args)
+unset(_ui_free_header_std)
+unset(_ui_free_header_std_flag)
+unset(_ui_free_header_system_include_dirs)
 
 # ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
 # two generations at mode 0 (a swap rebuilds the editor and never calls the

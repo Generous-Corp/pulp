@@ -97,6 +97,33 @@ class ParseTests(unittest.TestCase):
                 "vellum/view.hpp",
             )
 
+    def test_classify_checks_canonical_forbidden_path_outside_search_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "outside" / "pulp" / "view" / "view.hpp"
+            target.parent.mkdir(parents=True)
+            target.write_text("", encoding="utf-8")
+            exposed = root / "Headers" / "pulp" / "format" / "alias.hpp"
+            exposed.parent.mkdir(parents=True)
+            exposed.symlink_to(target)
+            self.assertEqual(
+                closure.classify(str(exposed), [(str(root / "Headers"), False)]),
+                "pulp/view/view.hpp",
+            )
+
+    def test_search_roots_rejects_end_before_opening(self) -> None:
+        roots, complete = closure._search_roots(
+            "End of search list.\n"
+            "#include <...> search starts here:\n"
+            " /include\n"
+            "End of search list.\n"
+        )
+        self.assertEqual(roots, [("/include", False)])
+        self.assertFalse(complete)
+
+    def test_dependency_rule_rejects_trailing_escape(self) -> None:
+        self.assertIsNone(closure.dependency_rule("x: /a/valid.hpp " + "\\"))
+
 
 @unittest.skipIf(COMPILER is None, "no C++ compiler on PATH or in PULP_TEST_CXX")
 class ClosureTests(unittest.TestCase):
@@ -130,9 +157,9 @@ class ClosureTests(unittest.TestCase):
         files.update(extra or {})
         return self.tree(files)
 
-    def test_several_headers_are_read_together_and_each_must_be_clean(self) -> None:
-        # Two headers in one run: clean together, and a UI include in the
-        # second alone fails the run and is named.
+    def test_several_headers_are_isolated_and_each_must_be_clean(self) -> None:
+        # Two headers are checked in separate translation units, and a UI
+        # include in the second alone fails the run and is named.
         root = self.ui_tree("#pragma once\n", {
             "pulp/format/other.hpp": "#pragma once\n",
             "pulp/format/leaks.hpp": "#pragma once\n#include <pulp/canvas/canvas.hpp>\n",
@@ -159,6 +186,16 @@ class ClosureTests(unittest.TestCase):
         )
         leaking = ["--header", str(root / "include" / "pulp/format/leaks.hpp")]
         result = self.run_check(root, "pulp/format/shell.hpp", extra=leaking)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pulp/view/view.hpp", result.stderr)
+
+    def test_header_is_preprocessed_as_an_angle_include(self) -> None:
+        root = self.ui_tree(
+            "#if __INCLUDE_LEVEL__ == 1\n"
+            "#include <pulp/view/view.hpp>\n"
+            "#endif\n"
+        )
+        result = self.run_check(root, "pulp/format/shell.hpp")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pulp/view/view.hpp", result.stderr)
 

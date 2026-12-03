@@ -47,6 +47,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 UI_PREFIXES = ("pulp/view/", "pulp/canvas/", "pulp/render/")
 VELLUM_PREFIX = "vellum/"
@@ -61,20 +62,29 @@ def _search_roots(verbose: str) -> tuple[list[tuple[str, bool]], bool]:
     reading = False
     started = False
     ended = False
+    malformed = False
     for line in verbose.splitlines():
         if line.startswith("#include ") and line.endswith("search starts here:"):
+            if ended:
+                malformed = True
             reading = True
             started = True
         elif line.startswith("End of search list."):
+            if not started or ended:
+                malformed = True
             reading = False
             ended = True
+        elif line.startswith("#include ") and "search starts here" in line:
+            # A diagnostic that resembles a search-list marker but is not the
+            # compiler's complete marker must not be accepted as a list.
+            malformed = True
         elif reading and line.startswith(" "):
             entry = line.strip()
             framework = entry.endswith(FRAMEWORK_SUFFIX)
             if framework:
                 entry = entry[: -len(FRAMEWORK_SUFFIX)]
             roots.append((entry, framework))
-    return roots, started and ended
+    return roots, started and ended and not malformed
 
 
 def search_roots(verbose: str) -> list[tuple[str, bool]]:
@@ -82,8 +92,10 @@ def search_roots(verbose: str) -> list[tuple[str, bool]]:
     return _search_roots(verbose)[0]
 
 
-def dependencies(make_rule: str) -> list[str]:
-    """The prerequisites of the one make rule `-M -MT x` prints."""
+def _dependency_tokens(make_rule: str) -> list[str] | None:
+    """Parse the prerequisites, or return None for an unfinished rule."""
+    if make_rule.rstrip().endswith("\\"):
+        return None
     joined = make_rule.replace("\\\n", " ")
     _target, _sep, prereqs = joined.partition(":")
     out = []
@@ -101,13 +113,23 @@ def dependencies(make_rule: str) -> list[str]:
             token = ""
         else:
             token += ch
+    if escaped:
+        return None
     if token:
         out.append(token)
     return out
 
 
+def dependencies(make_rule: str) -> list[str]:
+    """The prerequisites of the one make rule `-M -MT x` prints."""
+    return _dependency_tokens(make_rule) or []
+
+
 def dependency_rule(make_rule: str) -> tuple[str, list[str]] | None:
     """Parse the complete make rule and retain its dependency target."""
+    parsed_dependencies = _dependency_tokens(make_rule)
+    if parsed_dependencies is None:
+        return None
     joined = make_rule.replace("\\\n", " ")
     target, sep, prereqs = joined.partition(":")
     if not sep:
@@ -115,7 +137,7 @@ def dependency_rule(make_rule: str) -> tuple[str, list[str]] | None:
     target = target.strip()
     if not target:
         return None
-    return target, dependencies(joined)
+    return target, parsed_dependencies
 
 
 def _relative(path: str, root: str) -> str | None:
@@ -146,9 +168,9 @@ def _framework_spelling(rel: str) -> str:
 def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
     """`dep` as written, then as named under each search root holding it; a
     framework's Name.framework/Headers/x.h is named Name/x.h."""
+    real = os.path.realpath(dep).replace(os.sep, "/")
     candidates = [os.path.abspath(os.path.normpath(dep)).replace(os.sep, "/"),
-                  dep.replace(os.sep, "/")]
-    real = os.path.realpath(dep)
+                  real, dep.replace(os.sep, "/")]
     for root, framework in roots:
         for candidate, candidate_root in (
             (dep, root),
@@ -220,18 +242,28 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
     include_dirs = [d for d in args.include_dir if d]
     flags = [f for f in args.flag if f]
 
-    command = [compiler, "-x", "c++"]
-    if not any(f.startswith(("-std=", "/std:")) for f in flags):
-        command.append("-std=c++20")
-    command += [f"-I{d}" for d in include_dirs]
-    command += [f"-isystem{d}" for d in args.system_include_dir if d]
-    command += [f"-D{d}" for d in args.define if d]
-    command += flags
-    if arch:
-        command += ["-arch", arch]
-    command += LEGACY_VIEW_OVERRIDE
-    command += ["-E", "-M", "-MT", "x", "-v", header]
-    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False)
+    header_name = next(
+        (relative for root in include_dirs
+         if (relative := _relative(header, root)) is not None and relative != "."),
+        os.path.basename(header),
+    )
+    with tempfile.TemporaryDirectory(prefix="ui-free-header-closure-") as temp_dir:
+        source = os.path.join(temp_dir, "header_closure.cpp")
+        with open(source, "w", encoding="utf-8") as source_file:
+            source_file.write(f"#include <{header_name}>\n")
+        command = [compiler, "-x", "c++"]
+        if not any(f.startswith(("-std=", "/std:")) for f in flags):
+            command.append("-std=c++20")
+        command += [f"-I{d}" for d in include_dirs]
+        command += [f"-isystem{d}" for d in args.system_include_dir if d]
+        command += [f"-D{d}" for d in args.define if d]
+        command += flags
+        if arch:
+            command += ["-arch", arch]
+        command += LEGACY_VIEW_OVERRIDE
+        command += ["-E", "-M", "-MT", "x", "-v", source]
+        result = subprocess.run(command, capture_output=True, text=True,
+                                encoding="utf-8", check=False)
     if result.returncode != 0:
         missing = re.findall(r"'([^']+)' file not found|fatal error: ([^:\n]+): No such file",
                              result.stderr)
@@ -265,7 +297,9 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
     # -M without -MG lists only files the preprocessor opened. Every entry must
     # name a file that exists: one that does not was never read, so the graph
     # behind it is unknown.
-    unresolved = sorted(d for d in deps if not os.path.isfile(d))
+    source_path = os.path.realpath(source)
+    unresolved = sorted(d for d in deps
+                        if os.path.realpath(d) != source_path and not os.path.isfile(d))
     if unresolved:
         print(f"INCONCLUSIVE: {header}: unresolved dependencies {', '.join(unresolved)}; "
               "no verdict", file=sys.stderr)
