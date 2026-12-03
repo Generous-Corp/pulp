@@ -5111,9 +5111,19 @@ a variable edit alone.
 
 ## Whether the gate has a GPU is observed, not assumed
 
-Every GPU case in the suite skips when no adapter is present, which is the right
-behavior on a developer laptop and on the GitHub-hosted runners that carry no
-representative GPU. It also means a green `macos` check reads the same whether
+The GPU-audio and GPU-compute cases decide whether they may skip from the
+operating system, not from Pulp's own GPU stack
+(`test/support/gpu_device_expectation.hpp`): on macOS, when Metal reports a
+non-paravirtual device, a case that cannot get a GPU device fails with its
+reason instead of skipping, so a GPU stack that fails to start cannot pass as
+"no GPU". Each binary prints its decision once, `GPU expected=true (<device>)`
+or `GPU expected=false (<why>)`. A virtual machine's paravirtual device reads
+`GPU expected=false (paravirtual, unmeasured)`, so in the Tart gate VM and on
+the hosted runners those cases still skip until the lane is measured;
+`PULP_GPU_SOFTWARE_ADAPTER` and `PULP_GPU_AUDIO_FORCE` also make a run
+explicitly GPU-free. Other GPU cases skip when no adapter is present, which is
+the right behavior on a developer laptop and on the GitHub-hosted runners that
+carry no representative GPU. It also means a green `macos` check reads the same whether
 the self-hosted runner has a working adapter or quietly lost one: the skipped
 cases are the only difference, and nothing fails.
 

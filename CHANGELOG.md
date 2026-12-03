@@ -9,6 +9,22 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12752"></a>
+## [1.275.2] - 2026-12-03
+
+- release/version bump ([#13316](https://github.com/Generous-Corp/pulp/pull/13316))
+- fix/extraction refuses links ([#13294](https://github.com/Generous-Corp/pulp/pull/13294))
+- feature/perf capture common editor open ([#13258](https://github.com/Generous-Corp/pulp/pull/13258))
+- feature/c4a gpu audio provider ([#13283](https://github.com/Generous-Corp/pulp/pull/13283))
+- test/midi learn windowless checks ([#13303](https://github.com/Generous-Corp/pulp/pull/13303))
+
+<a id="v12751"></a>
+## [1.275.1] - 2026-12-03
+
+- release/version bump ([#13305](https://github.com/Generous-Corp/pulp/pull/13305))
+- fix/claim refusal names own claim fix ([#13239](https://github.com/Generous-Corp/pulp/pull/13239))
+- feature/mcp gpu doctor reads vellum floor ([#13289](https://github.com/Generous-Corp/pulp/pull/13289))
+
 <a id="v12750"></a>
 ## [1.275.0] - 2026-12-02
 
@@ -14313,6 +14329,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.275.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.2
+[1.275.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.1
 [1.275.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.0
 [1.274.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.274.0
 [1.273.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.273.0

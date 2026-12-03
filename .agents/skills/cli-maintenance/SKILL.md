@@ -2612,6 +2612,45 @@ force-loading `pulp-view-core` would no longer pull the importer's objects.
 Guard each entry with `if(TARGET …)` (the importer target exists only with
 `PULP_ENABLE_DESIGN_IMPORT=ON`).
 
+## Downloaded archives may not carry links
+
+`extract_archive` (tool_registry.cpp) refuses a downloaded tool or importer
+archive that holds anything but regular files and directories, or a member name
+that is absolute or climbs out with `..` (the vellum#940 ruling: a later read of
+a path inside the tree must not reach a file outside it). It checks twice:
+
+- Before writing anything it lists the members (`tar -tf` / `tar -tvf`, or
+  `unzip -Z1` / `unzip -Z`) and reads each type from the mode string's first
+  character (`l` symlink, `h` hard link). A walk after extraction alone is too
+  late: a link followed by a member beneath its name writes through the link
+  while extracting. Both tars escape control characters, so one member is one
+  line; zipinfo's two listings are matched name by name and a mismatch refuses.
+- It then extracts into an owner-only `mkdtemp` sibling and walks the result
+  without following links, refusing links, hard-linked files, FIFOs and
+  devices.
+
+The archive is snapshotted into the private staging directory first, so the
+checksum, the member list and the extraction read the same bytes. An absent
+destination takes the extracted tree by one exclusive rename; an existing one
+is merged the way tar writes into a tree (directories merged and keep their
+mode, files replaced, unnamed entries kept). The merge works only relative to
+descriptors opened with `O_DIRECTORY|O_NOFOLLOW` (`fstatat`, `openat`,
+`unlinkat`, and an atomic no-replace `renameat`: `renameatx_np(RENAME_EXCL)`
+on macOS, `renameat2(RENAME_NOREPLACE)` through `syscall` on Linux, failing
+closed where neither exists), so renaming a destination directory or swapping
+one for a link mid-merge cannot redirect a write outside the tree. Windows
+merges by path, best-effort against a concurrent writer. Pass `&error`
+to get the reason. Report a path with `lexically_relative`: `fs::relative`
+resolves the link being reported. The extractors run with argument vectors,
+never through `/bin/sh -c`, and a relative zip path gets `./` so `unzip` cannot
+read it as an option. macOS `unzip` and bsdtar refuse some escapes by
+themselves, so a test must assert the member-list reason, not only that the
+archive was refused. `importer_install` reads `skill_source` only as a relative
+path with no root name, no root directory and no `..`, through
+`read_regular_file_beneath`: every component is opened beneath the package
+root without following a link, and the type, link count and bytes all come
+from the one opened descriptor.
+
 ## `$PULP_HOME/cache` holds directories, not only files
 
 Other tools write there too: the browser-capture probe keeps a directory at

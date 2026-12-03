@@ -19,6 +19,7 @@ if(PULP_ENABLE_GPU AND TARGET pulp::render)
     pulp_add_test_suite(pulp-test-web-gpu-convolver
         SOURCES test_web_gpu_convolver.cpp harness/rt_allocation_probe.cpp
         LIBRARIES pulp::gpu-audio ${_pulp_web_gpu_convolver_device} pulp::audio
+                  pulp-test-gpu-expectation
         DISCOVERY_ARGS ${PULP_GPU_TEST_DISCOVERY_ARGS})
 endif()
 

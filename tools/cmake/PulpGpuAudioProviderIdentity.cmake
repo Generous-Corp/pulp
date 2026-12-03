@@ -119,10 +119,14 @@ endfunction()
 # onto Vellum's provider library, so the proof cannot link there: refuse the
 # combination rather than register probes that fail at link time.
 function(pulp_gpu_audio_check_option_combinations)
-    if(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND PULP_UI_FROM_VELLUM_IN_TREE
-       AND NOT PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    # The proof binds GPU audio to the Skia/Dawn archive linked into it, and its
+    # probes count Dawn transfers through a test proc-table interposer. In a
+    # Vellum-UI tree Dawn is Vellum's provider library, which installs its own
+    # proc table and refuses an interposer, so neither applies there, whether or
+    # not the Dawn shared-I/O provider is built.
+    if(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND PULP_UI_FROM_VELLUM_IN_TREE)
         message(FATAL_ERROR
-            "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs the Dawn shared-I/O provider, which "
-            "PULP_UI_FROM_VELLUM_IN_TREE does not build; turn one of them off")
+            "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs Pulp's own Skia/Dawn, which a "
+            "PULP_UI_FROM_VELLUM_IN_TREE build does not link; run the proof in a default build")
     endif()
 endfunction()

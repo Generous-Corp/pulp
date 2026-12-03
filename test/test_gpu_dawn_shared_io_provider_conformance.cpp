@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include "support/gpu_device_expectation.hpp"
 
 #ifndef PULP_GPU_AUDIO_EXPECTED_DAWN_SHA
 #define PULP_GPU_AUDIO_EXPECTED_DAWN_SHA ""
@@ -100,7 +101,8 @@ TEST_CASE("Dawn shared IO provider passes the provider conformance kit",
     const auto imported =
         dawn_provider(DawnSharedIoProvider::StorageKind::ImportedHostPointer, "dawn");
     if (auto probe = imported.make(Fault::None); !probe.provider)
-        SKIP("Dawn shared-I/O provider unavailable: " << probe.unavailable_reason);
+        pulp::test::gpu_unavailable("Dawn shared-I/O provider unavailable: " +
+                                    probe.unavailable_reason);
 
     const conformance::ProgramSpec spec;
     auto receipt = conformance::run_suite(imported, spec);

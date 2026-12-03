@@ -153,6 +153,38 @@ endif()
 unset(_pulp_gpu_compute_forbidden)
 unset(_pulp_link_closure_checker)
 
+# On Vellum's provider library (a Vellum-UI tree) the device layer registers the
+# provider's Dawn bootstrap as each image loads. Two consumers prove it holds
+# where a plug-in or product actually meets it.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND APPLE)
+    # A GPU consumer that links Pulp::render alone still gets a device.
+    add_executable(pulp-test-gpu-render-only-consumer test_gpu_render_only_consumer.cpp)
+    target_link_libraries(pulp-test-gpu-render-only-consumer PRIVATE
+        pulp::render pulp::runtime Catch2::Catch2WithMain pulp-test-gpu-expectation)
+    catch_discover_tests(pulp-test-gpu-render-only-consumer ${PULP_GPU_TEST_DISCOVERY_ARGS})
+
+    # Two plug-in images on one provider: the first is unloaded before any
+    # device exists, and the second must still get one without calling into
+    # it. The host executable links the provider but not the device layer.
+    foreach(_pulp_image IN ITEMS a b)
+        add_library(pulp-test-gpu-provider-image-${_pulp_image} MODULE
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/gpu_provider_images/plugin_image.cpp)
+        target_link_libraries(pulp-test-gpu-provider-image-${_pulp_image} PRIVATE pulp::gpu-device)
+        set_target_properties(pulp-test-gpu-provider-image-${_pulp_image} PROPERTIES
+            CXX_VISIBILITY_PRESET hidden)
+    endforeach()
+    unset(_pulp_image)
+    add_executable(pulp-test-gpu-provider-image-unload test_gpu_provider_image_unload.cpp)
+    target_link_libraries(pulp-test-gpu-provider-image-unload PRIVATE
+        Vellum::SkiaDawnProvider Catch2::Catch2WithMain pulp-test-gpu-expectation)
+    target_compile_definitions(pulp-test-gpu-provider-image-unload PRIVATE
+        PULP_TEST_PROVIDER_IMAGE_A="$<TARGET_FILE:pulp-test-gpu-provider-image-a>"
+        PULP_TEST_PROVIDER_IMAGE_B="$<TARGET_FILE:pulp-test-gpu-provider-image-b>")
+    add_dependencies(pulp-test-gpu-provider-image-unload
+        pulp-test-gpu-provider-image-a pulp-test-gpu-provider-image-b)
+    catch_discover_tests(pulp-test-gpu-provider-image-unload ${PULP_GPU_TEST_DISCOVERY_ARGS})
+endif()
+
 # The device-layer mode is one fact for every consumer: PULP_GPU_RUNTIME sits
 # on pulp::platform and pulp::gpu-device-api exactly when this build forwards to
 # gpu-runtime, and a PULP_USE_GPU_RUNTIME=OFF build leaks it nowhere.
@@ -188,23 +220,18 @@ add_test(NAME gpu-runtime-mode-consistency
 unset(_pulp_gpu_runtime_carriers_file)
 set_tests_properties(gpu-runtime-mode-consistency
     PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 20)
-# One Dawn proc-table installer per process: in each image for the static
-# device layers (the device-only consumer always, and the GPU-audio provider
-# probe where it is configured), or in Vellum's provider dylib alone in the
-# Vellum UI mode.
+# One Dawn proc-table installer per image: the device-only consumer always, and
+# the GPU-audio provider probe (render plus gpu_audio) where it is configured.
 if(APPLE AND Python3_Interpreter_FOUND)
-    set(_pulp_gpu_topology_binaries "$<TARGET_FILE:pulp-test-gpu-device-only-consumer>")
-    if(PULP_UI_FROM_VELLUM_IN_TREE AND TARGET Vellum::SkiaDawnProvider)
-        # The device layer is Vellum's provider dylib, which owns the one
-        # installer; the consumer must carry none of its own.
-        set(_pulp_gpu_topology_mode vellum)
-        list(PREPEND _pulp_gpu_topology_binaries
-            --provider-dylib "$<TARGET_FILE:Vellum::SkiaDawnProvider>")
+    if(PULP_HAS_GPU_RUNTIME AND PULP_UI_FROM_VELLUM_IN_TREE)
+        # The device layer is Vellum's provider library, which owns Dawn.
+        set(_pulp_gpu_topology_mode vellum-provider)
     elseif(PULP_HAS_GPU_RUNTIME)
         set(_pulp_gpu_topology_mode gpu-runtime)
     else()
         set(_pulp_gpu_topology_mode pulp)
     endif()
+    set(_pulp_gpu_topology_binaries "$<TARGET_FILE:pulp-test-gpu-device-only-consumer>")
     if(TARGET pulp-gpu-dawn-shared-io-provider-probe)
         list(APPEND _pulp_gpu_topology_binaries --provider
             "$<TARGET_FILE:pulp-gpu-dawn-shared-io-provider-probe>")

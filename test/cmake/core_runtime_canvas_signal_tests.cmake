@@ -3,6 +3,21 @@
 
 include(${CMAKE_SOURCE_DIR}/tools/cmake/PulpControlShipping.cmake)
 
+# Whether a GPU test may skip for lack of a GPU, from the operating system rather
+# than Pulp's own GPU stack (support/gpu_device_expectation.hpp). Every GPU-audio
+# and GPU-compute suite that would otherwise skip on a failed device links it.
+add_library(pulp-test-gpu-expectation STATIC support/gpu_device_expectation.cpp)
+if(APPLE)
+    target_sources(pulp-test-gpu-expectation PRIVATE support/gpu_device_expectation_mac.mm)
+    target_link_libraries(pulp-test-gpu-expectation PRIVATE "-framework Metal" "-framework Foundation")
+endif()
+target_include_directories(pulp-test-gpu-expectation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(pulp-test-gpu-expectation PUBLIC Catch2::Catch2)
+set_target_properties(pulp-test-gpu-expectation PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+pulp_add_test_suite(pulp-test-gpu-device-expectation
+    SOURCES test_gpu_device_expectation.cpp
+    LIBRARIES pulp-test-gpu-expectation)
+
 # GPU-audio hardware-evidence targets (PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF). The
 # required macOS gate compiles them but never runs them: their tests carry the
 # gpu-proof label, which every CI ctest selection excludes
@@ -108,9 +123,9 @@ pulp_add_test_group(pulp-test-group-core-events LIBRARIES pulp::events pulp::run
 pulp_add_test_group(pulp-test-group-core-platform LIBRARIES pulp::platform)
 pulp_add_test_group(pulp-test-group-core-canvas LIBRARIES pulp::canvas)
 pulp_add_test_group(pulp-test-group-core-gpu-audio-signal
-    LIBRARIES pulp::gpu-audio pulp::audio pulp::signal)
+    LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation)
 pulp_add_test_group(pulp-test-group-core-gpu-audio-private
-    LIBRARIES pulp::gpu-audio pulp::audio
+    LIBRARIES pulp::gpu-audio pulp::audio pulp-test-gpu-expectation
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 pulp_add_test_group(pulp-test-group-core-gpu-shared-io-private
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
@@ -1003,7 +1018,7 @@ if(TARGET pulp::gpu-device AND PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF)
         test_graph_gpu_resource_admission.cpp harness/rt_allocation_probe.cpp)
     target_link_libraries(pulp-test-graph-gpu-resource-admission PRIVATE
         pulp::gpu-audio pulp::audio pulp::host pulp::format pulp::runtime
-        Threads::Threads Catch2::Catch2WithMain)
+        Threads::Threads Catch2::Catch2WithMain pulp-test-gpu-expectation)
     target_include_directories(pulp-test-graph-gpu-resource-admission PRIVATE
         ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
     add_test(NAME pulp-test-graph-gpu-resource-admission
@@ -1030,7 +1045,7 @@ if(TARGET pulp::gpu-device AND PULP_MACOS)
     pulp_add_test_suite(pulp-test-graph-gpu-resource-admission-policy
         SOURCES test_graph_gpu_resource_admission.cpp harness/rt_allocation_probe.cpp
         LIBRARIES pulp::gpu-audio pulp::audio pulp::host ${_pulp_gpu_boundary_format_core} pulp::runtime
-                  Threads::Threads
+                  Threads::Threads pulp-test-gpu-expectation
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
         TEST_SPEC "[device-free]"
         TEST_PREFIX "device-free: ")
@@ -1062,11 +1077,19 @@ else()
     set(_pulp_gpu_boundary_format pulp::format)
 endif()
 if(PULP_HAS_CLAP)
+    # In a Vellum-UI tree the suite also renders offline through HeadlessHost
+    # on Vellum's provider library, with nothing having bootstrapped Dawn.
+    set(_pulp_gpu_boundary_defs ${PULP_TEST_CLAP_GUI_DEFINITIONS})
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+        list(APPEND _pulp_gpu_boundary_defs PULP_TEST_DAWN_FROM_PROVIDER=1)
+    endif()
     pulp_add_test_suite(pulp-test-gpu-audio-plugin-boundary-continuity
         SOURCES test_gpu_audio_plugin_boundary_continuity.cpp harness/rt_allocation_probe.cpp
         LIBRARIES pulp::gpu-audio ${_pulp_gpu_boundary_format} pulp::audio-analysis clap
-        COMPILE_DEFINITIONS ${PULP_TEST_CLAP_GUI_DEFINITIONS}
-        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+                  pulp-test-gpu-expectation
+        COMPILE_DEFINITIONS ${_pulp_gpu_boundary_defs}
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+        PROPERTIES RESOURCE_LOCK pulp_gpu)
     # The same boundary for the architecture-neutral neural node, over a
     # GPU-backed (fake provider) family and CPU-only families.
     pulp_add_test_suite(pulp-test-gpu-neural-plugin-boundary-continuity
@@ -1108,6 +1131,19 @@ target_link_libraries(pulp-test-gpu-shared-io-wavenet-spec PRIVATE pulp::gpu-aud
 if(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     target_compile_definitions(pulp-test-gpu-shared-io-wavenet-spec
         PRIVATE PULP_GPU_AUDIO_WAVENET_RUNTIME=1)
+endif()
+
+# In a Vellum-UI tree GPU audio runs on Vellum's provider library, which leaves
+# Dawn's proc table to the host: with no editor and no format adapter, GPU audio
+# bootstraps Dawn itself, a later bundle registration is still accepted, and the
+# shared-I/O provider refuses the test proc-table interposer that library does
+# not accept. (The offline HeadlessHost render is in the plug-in boundary suite.)
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    pulp_add_test_suite(pulp-test-gpu-dawn-shared-io-on-vellum-provider
+        SOURCES test_gpu_dawn_shared_io_on_vellum_provider.cpp
+        LIBRARIES pulp::gpu-audio pulp-test-gpu-expectation
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+        PROPERTIES RESOURCE_LOCK pulp_gpu TIMEOUT 60)
 endif()
 
 # Private fixed-slot lifecycle used by the shared-memory GPU-audio dispatcher.
@@ -1244,7 +1280,7 @@ if(_pulp_gpu_convolver_def_list)
 endif()
 pulp_add_test_suite(pulp-test-gpu-convolver GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_convolver.cpp harness/rt_allocation_probe.cpp
-    LIBRARIES pulp::gpu-audio pulp::audio
+    LIBRARIES pulp::gpu-audio pulp::audio pulp-test-gpu-expectation
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
     ${_pulp_gpu_convolver_defs}
     PROPERTIES RESOURCE_LOCK pulp_gpu)
@@ -1265,7 +1301,7 @@ if(_pulp_gpu_audio_availability_def_list)
 endif()
 pulp_add_test_suite(pulp-test-gpu-audio-availability
     SOURCES test_gpu_audio_availability.cpp
-    LIBRARIES pulp::gpu-audio pulp::audio
+    LIBRARIES pulp::gpu-audio pulp::audio pulp-test-gpu-expectation
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
     ${_pulp_gpu_audio_availability_defs}
     PROPERTIES RESOURCE_LOCK pulp_gpu)
@@ -1288,23 +1324,23 @@ if(PULP_HAS_SKIA)
     # and COLA overlap-add reconstruction.
     pulp_add_test_suite(pulp-test-gpu-stft GROUP pulp-test-group-core-gpu-audio-signal
         SOURCES test_gpu_stft.cpp
-        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal
+        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation
         PROPERTIES RESOURCE_LOCK pulp_gpu)
     # Spectral freeze: capture and sustain a spectral frame.
     pulp_add_test_suite(pulp-test-gpu-spectral-freeze GROUP pulp-test-group-core-gpu-audio-signal
         SOURCES test_gpu_spectral_freeze.cpp
-        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal
+        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation
         PROPERTIES RESOURCE_LOCK pulp_gpu)
     # Spectral morph: blend between two captured spectra.
     pulp_add_test_suite(pulp-test-gpu-spectral-morph GROUP pulp-test-group-core-gpu-audio-signal
         SOURCES test_gpu_spectral_morph.cpp
-        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal
+        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation
         PROPERTIES RESOURCE_LOCK pulp_gpu)
     # Spectral stack: multi-layer frozen stack, weighted morph, and spectral
     # smear — the batched engine that superseded the retired GpuHyperFreeze.
     pulp_add_test_suite(pulp-test-gpu-spectral-stack GROUP pulp-test-group-core-gpu-audio-signal
         SOURCES test_gpu_spectral_stack.cpp
-        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal
+        LIBRARIES pulp::gpu-audio pulp::audio pulp::signal pulp-test-gpu-expectation
         PROPERTIES RESOURCE_LOCK pulp_gpu)
 endif()
 

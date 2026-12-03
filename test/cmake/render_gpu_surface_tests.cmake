@@ -249,84 +249,86 @@
         # Test-only; never runs from an audio callback. The ctest is a short
         # smoke plus the planted unmatched-kernel negative; the campaign runs
         # through tools/scripts/gpu_audio_comparator_v2.py run.
-        # It drives Pulp's Dawn shared-I/O provider, which a Vellum-UI tree does
-        # not build (core/gpu_audio/CMakeLists.txt).
-        pulp_test_retired_in_vellum_mode(pulp-test-native-metal-audio-comparator _pulp_retired)
-        if(NOT _pulp_retired)
-            add_executable(pulp-test-native-metal-audio-comparator
-                test_metal_native_audio_comparator.mm)
-            target_link_libraries(pulp-test-native-metal-audio-comparator PRIVATE
-                "-framework Metal" "-framework Foundation" pulp::gpu-audio)
-            target_compile_options(pulp-test-native-metal-audio-comparator PRIVATE -fobjc-arc)
-            target_include_directories(pulp-test-native-metal-audio-comparator PRIVATE
-                "${PROJECT_SOURCE_DIR}/core/gpu_audio/src")
-            set(_pulp_comparator_dawn_sha "")
-            if(TARGET pulp-gpu-audio)
-                get_target_property(_pulp_comparator_dawn_sha pulp-gpu-audio
-                    PULP_PROVIDER_expected_dawn_sha)
-                if(NOT _pulp_comparator_dawn_sha)
-                    set(_pulp_comparator_dawn_sha "")
-                endif()
+        add_executable(pulp-test-native-metal-audio-comparator
+            test_metal_native_audio_comparator.mm)
+        target_link_libraries(pulp-test-native-metal-audio-comparator PRIVATE
+            "-framework Metal" "-framework Foundation" pulp::gpu-audio)
+        target_compile_options(pulp-test-native-metal-audio-comparator PRIVATE -fobjc-arc)
+        target_include_directories(pulp-test-native-metal-audio-comparator PRIVATE
+            "${PROJECT_SOURCE_DIR}/core/gpu_audio/src")
+        set(_pulp_comparator_dawn_sha "")
+        if(TARGET pulp-gpu-audio)
+            get_target_property(_pulp_comparator_dawn_sha pulp-gpu-audio
+                PULP_PROVIDER_expected_dawn_sha)
+            if(NOT _pulp_comparator_dawn_sha)
+                set(_pulp_comparator_dawn_sha "")
             endif()
-            # Hash the provider WGSL at configure time: that is the WGSL compiled into
-            # pulp-gpu-audio, and the comparator refuses a run whose source tree
-            # disagrees with it.
-            set(_pulp_comparator_provider
-                "${PROJECT_SOURCE_DIR}/core/gpu_audio/src/detail/dawn_shared_io_provider.cpp")
-            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-                "${_pulp_comparator_provider}")
-            file(READ "${_pulp_comparator_provider}" _pulp_comparator_src)
-            foreach(_kernel Fft Mul)
-                string(TOUPPER "${_kernel}" _kernel_upper)
-                set(_pulp_comparator_${_kernel_upper} "")
-                set(_marker "constexpr auto kSharedIo${_kernel}Wgsl = R\"wgsl(")
-                string(FIND "${_pulp_comparator_src}" "${_marker}" _begin)
-                if(_begin GREATER -1)
-                    string(LENGTH "${_marker}" _marker_length)
-                    math(EXPR _begin "${_begin} + ${_marker_length}")
-                    string(SUBSTRING "${_pulp_comparator_src}" ${_begin} -1 _rest)
-                    string(FIND "${_rest}" ")wgsl\"" _end)
-                    if(_end GREATER -1)
-                        string(SUBSTRING "${_rest}" 0 ${_end} _body)
-                        string(SHA256 _pulp_comparator_${_kernel_upper} "${_body}")
-                    endif()
-                endif()
-            endforeach()
-            target_compile_definitions(pulp-test-native-metal-audio-comparator PRIVATE
-                PULP_GPU_AUDIO_EXPECTED_DAWN_SHA="${_pulp_comparator_dawn_sha}"
-                PULP_GPU_AUDIO_PROVIDER_SOURCE="${_pulp_comparator_provider}"
-                PULP_COMPARATOR_BUILD_FFT_WGSL_SHA256="${_pulp_comparator_FFT}"
-                PULP_COMPARATOR_BUILD_MUL_WGSL_SHA256="${_pulp_comparator_MUL}")
-            unset(_pulp_comparator_dawn_sha)
-            unset(_pulp_comparator_src)
-            # The kernel digest reads the WGSL the provider compiles from its source.
-            pulp_test_data(pulp-test-native-metal-audio-comparator NO_DEFINE
-                PATHS core/gpu_audio/src/detail/dawn_shared_io_provider.cpp)
-            # The render load uses Pulp's 2D renderer; in the in-tree Vellum UI mode
-            # pulp::render and pulp::canvas name Vellum's, so the load is left out.
-            if(PULP_HAS_SKIA AND TARGET pulp::render AND TARGET pulp::canvas
-                    AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
-                target_link_libraries(pulp-test-native-metal-audio-comparator PRIVATE
-                    pulp::render pulp::canvas)
-                target_compile_definitions(pulp-test-native-metal-audio-comparator PRIVATE
-                    PULP_COMPARATOR_HAS_RENDER_LOAD=1)
-            endif()
-            find_package(Python3 REQUIRED COMPONENTS Interpreter)
-            add_test(NAME pulp-test-native-metal-audio-comparator
-                COMMAND "${Python3_EXECUTABLE}"
-                    "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_comparator_v2.py" smoke
-                    --binary "$<TARGET_FILE:pulp-test-native-metal-audio-comparator>"
-                    --out-dir "${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-comparator-smoke")
-            set_tests_properties(pulp-test-native-metal-audio-comparator PROPERTIES
-                RESOURCE_LOCK pulp_gpu
-                SKIP_RETURN_CODE 77
-                TIMEOUT 300)
         endif()
+        # Hash the provider WGSL at configure time: that is the WGSL compiled into
+        # pulp-gpu-audio, and the comparator refuses a run whose source tree
+        # disagrees with it.
+        set(_pulp_comparator_provider
+            "${PROJECT_SOURCE_DIR}/core/gpu_audio/src/detail/dawn_shared_io_provider.cpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${_pulp_comparator_provider}")
+        file(READ "${_pulp_comparator_provider}" _pulp_comparator_src)
+        foreach(_kernel Fft Mul)
+            string(TOUPPER "${_kernel}" _kernel_upper)
+            set(_pulp_comparator_${_kernel_upper} "")
+            set(_marker "constexpr auto kSharedIo${_kernel}Wgsl = R\"wgsl(")
+            string(FIND "${_pulp_comparator_src}" "${_marker}" _begin)
+            if(_begin GREATER -1)
+                string(LENGTH "${_marker}" _marker_length)
+                math(EXPR _begin "${_begin} + ${_marker_length}")
+                string(SUBSTRING "${_pulp_comparator_src}" ${_begin} -1 _rest)
+                string(FIND "${_rest}" ")wgsl\"" _end)
+                if(_end GREATER -1)
+                    string(SUBSTRING "${_rest}" 0 ${_end} _body)
+                    string(SHA256 _pulp_comparator_${_kernel_upper} "${_body}")
+                endif()
+            endif()
+        endforeach()
+        target_compile_definitions(pulp-test-native-metal-audio-comparator PRIVATE
+            PULP_GPU_AUDIO_EXPECTED_DAWN_SHA="${_pulp_comparator_dawn_sha}"
+            PULP_GPU_AUDIO_PROVIDER_SOURCE="${_pulp_comparator_provider}"
+            PULP_COMPARATOR_BUILD_FFT_WGSL_SHA256="${_pulp_comparator_FFT}"
+            PULP_COMPARATOR_BUILD_MUL_WGSL_SHA256="${_pulp_comparator_MUL}")
+        unset(_pulp_comparator_dawn_sha)
+        unset(_pulp_comparator_src)
+        # The kernel digest reads the WGSL the provider compiles from its source.
+        pulp_test_data(pulp-test-native-metal-audio-comparator NO_DEFINE
+            PATHS core/gpu_audio/src/detail/dawn_shared_io_provider.cpp)
+        # The render load uses Pulp's 2D renderer; in the in-tree Vellum UI mode
+        # pulp::render and pulp::canvas name Vellum's, so the load is left out.
+        if(PULP_HAS_SKIA AND TARGET pulp::render AND TARGET pulp::canvas
+                AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
+            target_link_libraries(pulp-test-native-metal-audio-comparator PRIVATE
+                pulp::render pulp::canvas)
+            target_compile_definitions(pulp-test-native-metal-audio-comparator PRIVATE
+                PULP_COMPARATOR_HAS_RENDER_LOAD=1)
+        endif()
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME pulp-test-native-metal-audio-comparator
+            COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_comparator_v2.py" smoke
+                --binary "$<TARGET_FILE:pulp-test-native-metal-audio-comparator>"
+                --out-dir "${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-comparator-smoke")
+        set_tests_properties(pulp-test-native-metal-audio-comparator PROPERTIES
+            RESOURCE_LOCK pulp_gpu
+            SKIP_RETURN_CODE 77
+            TIMEOUT 300)
     endif()
 
     # GPU compute tests.
     add_executable(pulp-test-gpu-compute test_gpu_compute.cpp)
-    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain)
+    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain
+        pulp-test-gpu-expectation)
+    # On Vellum's provider library the suite is a plain consumer of the public
+    # GpuCompute API, with nothing registering Dawn's bootstrap but the device
+    # layer itself, which does it as the image loads.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        target_compile_definitions(pulp-test-gpu-compute PRIVATE PULP_TEST_DAWN_FROM_PROVIDER=1)
+    endif()
     catch_discover_tests(pulp-test-gpu-compute ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
     # Read the production library identity; probes do not initialize it.
@@ -774,7 +776,7 @@
             add_executable(pulp-test-gpu-dawn-shared-io-provider-conformance
                 test_gpu_dawn_shared_io_provider_conformance.cpp)
             target_link_libraries(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
-                pulp::gpu-audio Catch2::Catch2WithMain)
+                pulp::gpu-audio Catch2::Catch2WithMain pulp-test-gpu-expectation)
             target_include_directories(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
                 ../core/gpu_audio/src)
             target_compile_definitions(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
