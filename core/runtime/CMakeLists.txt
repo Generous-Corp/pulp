@@ -344,6 +344,7 @@ set(PULP_RUNTIME_UNIT_HEADERS
     include/pulp/runtime/named_pipe.hpp
     include/pulp/runtime/network_stream.hpp
     include/pulp/runtime/node_abi.hpp
+    include/pulp/runtime/plugin_instance_hooks.hpp
     include/pulp/runtime/primes.hpp
     include/pulp/runtime/range.hpp
     include/pulp/runtime/reload_autocaps.hpp
