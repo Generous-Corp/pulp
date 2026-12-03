@@ -15,22 +15,40 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     include(Catch)
     catch_discover_tests(pulp-test-pulp-vellum PROPERTIES LABELS pulp-vellum)
 
-    # The adapter probe against the real GPU runtime: it must pass, and with the
-    # adapter name dropped it must fail for that reason.
-    if(TARGET pulp-vellum-gpu-adapter-probe)
-        add_test(NAME pulp-vellum-gpu-adapter-probe
-            COMMAND pulp-vellum-gpu-adapter-probe)
-        set_tests_properties(pulp-vellum-gpu-adapter-probe PROPERTIES
-            LABELS pulp-vellum TIMEOUT 60
-            ENVIRONMENT "MTL_DEBUG_LAYER=0"
-            PASS_REGULAR_EXPRESSION "\"verdict\":\"pass\".*\"swatches_mismatched\":0")
-        add_test(NAME pulp-vellum-gpu-adapter-probe-empty-adapter
-            COMMAND pulp-vellum-gpu-adapter-probe --simulate-empty-adapter)
-        set_tests_properties(pulp-vellum-gpu-adapter-probe-empty-adapter PROPERTIES
-            LABELS pulp-vellum TIMEOUT 60
-            ENVIRONMENT "MTL_DEBUG_LAYER=0"
-            PASS_REGULAR_EXPRESSION "\"verdict\":\"fail\",\"reason\":\"empty-adapter\"")
+    # The SDK's GPU adapter probe, which `pulp doctor gpu` reaches through
+    # `vellum diagnose-gpu`.
+    include(${CMAKE_CURRENT_LIST_DIR}/adapter_probe_tests.cmake)
+    # That registration, exercised through this production configure: the
+    # whole project is configured against the found SDK staged intact (both
+    # probe tests registered) and with only its probe left out (configure
+    # fails with the guard's message). Registered here, not in the included
+    # file, so dropping the include fails it rather than removing it.
+    # Only an SDK that must ship the probe (0.2.5 and later) gets this test,
+    # decided by the recorded version and not by whether the probe tests
+    # registered; the test itself also configures a pre-0.2.5 SDK without the
+    # probe and requires that to pass.
+    get_filename_component(_bridge_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
+    get_property(_bridge_sdk_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+    if(_bridge_sdk_version VERSION_GREATER_EQUAL 0.2.5)
+        add_test(NAME pulp-vellum-adapter-probe-configure
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_SOURCE_DIR=${PULP_ROOT_DIR}
+                -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/adapter-probe-configure
+                -DVELLUM_SDK=${_bridge_sdk_prefix}
+                "-DPULP_GENERATOR=${CMAKE_GENERATOR}"
+                -P ${CMAKE_CURRENT_LIST_DIR}/check_adapter_probe_configure.cmake)
+        set_tests_properties(pulp-vellum-adapter-probe-configure PROPERTIES
+            LABELS pulp-vellum TIMEOUT 900)
     endif()
+    # The result parser refuses malformed probe output (the control for the
+    # two probe tests above).
+    add_test(NAME pulp-vellum-adapter-probe-result-parser
+        COMMAND ${CMAKE_COMMAND}
+            -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/run_adapter_probe.cmake
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/adapter-probe-result-parser
+            -P ${CMAKE_CURRENT_LIST_DIR}/check_adapter_probe_result.cmake)
+    set_tests_properties(pulp-vellum-adapter-probe-result-parser PROPERTIES
+        LABELS pulp-vellum TIMEOUT 60)
 
     # The SDK's imported targets can be scoped to the integration directory.
     get_property(_has_swift_motion TARGET pulp-vellum PROPERTY PULP_VELLUM_HAS_SWIFT_MOTION)

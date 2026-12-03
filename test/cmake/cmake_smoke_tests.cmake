@@ -138,6 +138,15 @@ add_test(NAME cmake-standalone-panel-registrar
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_standalone_panel_registrar.cmake)
 set_tests_properties(cmake-standalone-panel-registrar PROPERTIES TIMEOUT 120)
 
+# The Vellum SDK adapter-probe guard against staged SDK trees: a 0.2.5 SDK
+# without bin/vellum-gpu-adapter-probe must fail configure.
+add_test(NAME cmake-vellum-adapter-probe-guard
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-adapter-probe-guard
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_adapter_probe_guard.cmake)
+set_tests_properties(cmake-vellum-adapter-probe-guard PROPERTIES TIMEOUT 60)
+
 add_test(NAME cmake-plugin-bundle-icon
     COMMAND ${CMAKE_COMMAND}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_bundle_icon.cmake)
