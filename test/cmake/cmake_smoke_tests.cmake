@@ -1938,6 +1938,22 @@ add_test(NAME cmake-examples-vellum-mode-selection
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
 set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
 
+# `pulp create --type app` and `--type bare` as standalone projects against the
+# installed SDK, whichever UI it serves: they configure, build and, on macOS,
+# run headless with a drawn capture
+# (test/cmake/test_create_standalone_templates_sdk_consumer.cmake).
+if(PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL AND NOT ANDROID AND NOT IOS)
+    add_test(NAME cmake-create-standalone-templates-sdk-consumer
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_standalone_templates_sdk_consumer.cmake)
+    set_tests_properties(cmake-create-standalone-templates-sdk-consumer PROPERTIES
+        LABELS "cli;create-template;sdk;slow" TIMEOUT 1800)
+endif()
+
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
 # opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
 # built, and run headless in the default SDK; a blank capture fails
@@ -1950,6 +1966,13 @@ if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
     if(Vellum_DIR)
         set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
         list(APPEND _create_templates_default_labels pulp-vellum)
+    endif()
+    # The scratch tree takes this build's UI mode, so a Vellum-mode build checks
+    # the templates in that mode.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=ON)
+    else()
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=OFF)
     endif()
     add_test(NAME cmake-create-templates-default
         COMMAND ${CMAKE_COMMAND}
