@@ -3025,7 +3025,13 @@ jobs:
           set -euo pipefail
           names() { sed -n 's/^ *Test *#[0-9]*: //p' | LC_ALL=C sort; }
           labelled="$(ctest --test-dir "$PULP_BUILD_DIR" -N -L '^gpu-proof$' | names)"
-          if ! diff -u tools/ci/gpu_proof_tests.txt <(printf '%s\n' "$labelled"); then
+          # The Vellum UI mode builds no exact-provider proof, so it must
+          # configure none of the gpu-proof tests rather than the reviewed set.
+          expected=tools/ci/gpu_proof_tests.txt
+          if grep -q '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON$' "$PULP_BUILD_DIR/CMakeCache.txt"; then
+            expected=/dev/null
+          fi
+          if ! diff -u "$expected" <([ -z "$labelled" ] || printf '%s\n' "$labelled"); then
             echo "::error title=gpu-audio-proof::the configured gpu-proof tests differ from tools/ci/gpu_proof_tests.txt"
             exit 1
           fi

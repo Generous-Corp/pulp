@@ -144,15 +144,15 @@ class WorkflowBuildDirTests(unittest.TestCase):
             text,
         )
         # The one addition is keyed on the runner, not the event: the arm64
-        # macOS gate compiles the GPU-audio proof targets on every event alike.
+        # macOS gate builds in the Vellum UI mode on every event alike.
         # Control: the assembly line above is present, so this count is the
         # absence of per-event divergence and not a missed search.
         runner_gated = (
             'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
-            "            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)\n"
-            "          fi"
+            "            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF\n"
         )
         self.assertIn(runner_gated, text)
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON)", text)
         self.assertEqual(text.count("cmake_args+="), 1)
 
     def test_build_workflow_fetches_event_pinned_capability_base(self) -> None:
