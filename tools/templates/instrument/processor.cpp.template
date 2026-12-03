@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace {{NAMESPACE}} {
 
@@ -15,8 +16,22 @@ void {{CLASS_NAME}}::process(
     const pulp::format::ProcessContext& /*ctx*/)
 {
     const float gain = std::pow(10.0f, gain_db_.get() / 20.0f);
+    const std::size_t n = output.num_samples();
+    if (output.num_channels() == 0) return;
 
+    // Render the mono voice into the first channel, then copy it to the
+    // others; raw channel pointers keep member access out of the loop. Each
+    // event takes effect at its own sample offset (the adapters deliver them
+    // sorted), so a note that starts and ends inside one block still sounds.
+    float* first = output.channel_ptr(0);
+    std::size_t pos = 0;
+    const auto render_until = [&](std::size_t end) {
+        for (; pos < end; ++pos)
+            first[pos] = osc_.next() * env_.next() * gain;
+    };
     for (const auto& event : midi_in) {
+        const auto offset = static_cast<std::size_t>(std::max<std::int32_t>(event.sample_offset, 0));
+        render_until(std::min(offset, n));
         if (event.is_note_on()) {
             const float freq = 440.0f * std::pow(2.0f, (static_cast<float>(event.note()) - 69.0f) / 12.0f);
             osc_.set_frequency(freq);
@@ -25,14 +40,7 @@ void {{CLASS_NAME}}::process(
             env_.note_off();
         }
     }
-
-    // Render the mono voice into the first channel, then copy it to the
-    // others; raw channel pointers keep member access out of the loop.
-    const std::size_t n = output.num_samples();
-    if (output.num_channels() == 0) return;
-    float* first = output.channel_ptr(0);
-    for (std::size_t i = 0; i < n; ++i)
-        first[i] = osc_.next() * env_.next() * gain;
+    render_until(n);
     for (std::size_t ch = 1; ch < output.num_channels(); ++ch)
         std::copy_n(first, n, output.channel_ptr(ch));
 }
