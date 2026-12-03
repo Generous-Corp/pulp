@@ -4730,7 +4730,7 @@ skipped.
 ## The GPU adapter probe is Vellum's
 
 Pulp no longer builds its own adapter probe. Vellum ships
-`vellum-gpu-adapter-probe` in the SDK's `bin/` from 0.2.5, and
+`vellum-gpu-adapter-probe` in the SDK's `bin/` in SDK releases that provide it, and
 `vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
 rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
 `PULP_BUILD_TESTS` and Catch2 (the only one that adds the bridge's tests),
@@ -4739,8 +4739,8 @@ rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
 exit 1 under `--simulate-empty-adapter`. `run_adapter_probe.cmake` checks the
 exit status and parses the one JSON result exactly (schema, verdict, reason,
 and the swatch counts as numbers); `PASS_REGULAR_EXPRESSION` alone ignored the
-exit status and matched substrings. In that same configure, a 0.2.5-or-later
-SDK without the probe fails configure (`PulpVellumAdapterProbe.cmake`, called
+exit status and matched substrings. In that same configure, an SDK new enough
+to require the probe but without it fails configure (`PulpVellumAdapterProbe.cmake`, called
 from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
 the guard. `pulp-vellum-adapter-probe-configure` configures the whole project
 against the found SDK staged intact and with only its probe left out, so
