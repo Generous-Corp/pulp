@@ -27,7 +27,8 @@ endif()
 # skia::skia, dawn::webgpu_dawn), any target in such a vendor's namespace
 # (wgpu::native), a library path of any kind (libdawn_proc_compat.a,
 # libwgpu_native.dylib, wgpu_native.dll.lib), or either wrapped in generator
-# expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>). The items are
+# expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>), or a linker
+# flag (-lwgpu_native, -Wl,-lwebgpu, -l:libwgpu_native.so). The items are
 # the pieces left after splitting on the genex punctuation, keeping "::" and
 # a Windows drive's colon (C:/sdk/lib/wgpu_native.dll.lib stays one item).
 function(_pulp_forbidden_links links out)
@@ -47,6 +48,7 @@ function(_pulp_forbidden_links links out)
         string(REPLACE "\\" "/" _path "${_lower}")
         get_filename_component(_base "${_path}" NAME)
         if(_lower MATCHES "^skia::"
+           OR _lower MATCHES "^-l(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*$"
            OR _lower MATCHES "^(skia|dawn|webgpu|wgpu)[a-z0-9_-]*::"
            OR _lower MATCHES "^([a-z0-9_]+::)?(skia|(dawn|webgpu|wgpu)[a-z0-9_-]*)$"
            OR _base MATCHES "^(lib)?(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*\\.(a|lib|dylib|so|dll)(\\.[0-9.]+)?$")
@@ -86,21 +88,46 @@ if(NOT _device_links MATCHES "Vellum::SkiaDawnProvider")
         "Vellum::SkiaDawnProvider (links: '${_device_links}'); this is not a Vellum-UI SDK export")
 endif()
 
+# The install scripts are the ones `cmake --install` runs: the tree's root
+# cmake_install.cmake and every script it includes, at any depth. Following
+# the includes rather than globbing the tree keeps a stray script under the
+# build directory (a test's own fixture tree) from being read as installed.
 if(NOT EXPORT_FILE)
-    file(GLOB_RECURSE _install_scripts "${BUILD_DIR}/cmake_install.cmake")
-    if(NOT _install_scripts)
-        message(FATAL_ERROR "no cmake_install.cmake under ${BUILD_DIR}")
+    set(_root_script "${BUILD_DIR}/cmake_install.cmake")
+    if(NOT EXISTS "${_root_script}")
+        message(FATAL_ERROR "no cmake_install.cmake at the root of ${BUILD_DIR}")
     endif()
-    foreach(_script IN LISTS _install_scripts)
+    set(_queue "${_root_script}")
+    set(_read "")
+    while(_queue)
+        list(POP_FRONT _queue _script)
+        if(_script IN_LIST _read)
+            continue()
+        endif()
+        if(NOT EXISTS "${_script}")
+            message(FATAL_ERROR "an install script includes ${_script}, which does not exist; "
+                "the installed set cannot be read")
+        endif()
+        list(APPEND _read "${_script}")
         file(STRINGS "${_script}" _hits REGEX "pulp-wgsl-validate")
         if(_hits)
             list(APPEND _failures "${_script} installs pulp-wgsl-validate")
         endif()
-    endforeach()
+        file(STRINGS "${_script}" _includes REGEX "include\\(\"[^\"]*cmake_install\\.cmake\"\\)")
+        foreach(_line IN LISTS _includes)
+            if(_line MATCHES "include\\(\"([^\"]*cmake_install\\.cmake)\"\\)")
+                list(APPEND _queue "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+    endwhile()
+    list(LENGTH _read _scripts_read)
 endif()
 
 if(_failures)
     list(JOIN _failures "\n  " _text)
     message(FATAL_ERROR "sdk-export-single-dawn: more than one Dawn could ship:\n  ${_text}")
 endif()
-message(STATUS "sdk-export-single-dawn: ok (Pulp::gpu-device links the provider; no exported target links Pulp's Skia, Dawn or wgpu-native; pulp-wgsl-validate is neither exported nor installed)")
+if(NOT EXPORT_FILE)
+    set(_install_note " by any of ${_scripts_read} install script(s)")
+endif()
+message(STATUS "sdk-export-single-dawn: ok (Pulp::gpu-device links the provider; no exported target links Pulp's Skia, Dawn or wgpu-native; pulp-wgsl-validate is neither exported nor installed${_install_note})")
