@@ -1196,9 +1196,8 @@ TEST_CASE("A CLAP instance announces its bundle before its Processor is construc
     std::string error;
     const vellum::graphics::DawnBootstrap probe{
         .abi_version = vellum::graphics::kDawnBootstrapAbiVersion,
-        .callback = [](const vellum::graphics::DawnBootstrapRequest&, void*, std::string*) {
-            return vellum::graphics::DawnBootstrapResult::failed;
-        },
+        .callback = [](const vellum::graphics::DawnBootstrapRequest&, void*,
+                       std::string*) { return vellum::graphics::DawnBootstrapResult::failed; },
         .context = nullptr};
     CHECK_FALSE(vellum::graphics::register_dawn_bootstrap_for_bundle(
         "com.pulp.test.other-bundle", probe, "not-this-process-revision", &error));

@@ -70,7 +70,8 @@ void register_plugin_bundle(std::string_view bundle_id) noexcept {
     }
 }
 
-const bool instance_hook_installed = pulp::runtime::add_plugin_instance_hook(&register_plugin_bundle);
+const bool instance_hook_installed =
+    pulp::runtime::add_plugin_instance_hook(&register_plugin_bundle);
 
 } // namespace
 
