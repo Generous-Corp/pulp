@@ -108,8 +108,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/cli/gpu_probe",
           "state": "pulp-owned-retained",
-          "revision": "c127bf410263b7d1621fced70cb19e35e057c5e6",
-          "object_id": "13aaf0b2df63652611a0355c304fc7050fdb44d7",
+          "revision": "8233f5ebbbd65f4497ea053bbbebf16bf23ddf85",
+          "object_id": "023fb62495d121f957bf7891c9634ec67f4ee829",
           "object_type": "tree"
         },
         {
@@ -1658,8 +1658,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/cli/gpu_probe",
           "state": "pulp-owned-retained",
-          "revision": "c127bf410263b7d1621fced70cb19e35e057c5e6",
-          "object_id": "13aaf0b2df63652611a0355c304fc7050fdb44d7",
+          "revision": "8233f5ebbbd65f4497ea053bbbebf16bf23ddf85",
+          "object_id": "023fb62495d121f957bf7891c9634ec67f4ee829",
           "object_type": "tree"
         },
         {
