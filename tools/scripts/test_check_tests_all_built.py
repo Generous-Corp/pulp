@@ -38,6 +38,9 @@ class CheckTests(unittest.TestCase):
         result = run([SELF, {"name": "pulp-test-broken_NOT_BUILT-0123abcd"}], [])
         self.assertEqual(result.returncode, 1)
         self.assertIn("pulp-test-broken (never built)", result.stderr)
+        # A focused build leaves targets unbuilt too; the message says how to tell.
+        self.assertIn("1 registered tests have no executable", result.stderr)
+        self.assertIn("run `pulp build --all` first", result.stderr)
 
     def test_stale_discovered_case_fails_and_is_named(self) -> None:
         # Cases discovered from an earlier build keep their names when the

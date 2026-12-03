@@ -71,8 +71,9 @@ def main(argv: list[str]) -> int:
         return 2
     missing = missing_tests(listing, excluded)
     if missing:
-        print("tests-all-built: these tests have no executable, so ctest runs none of them "
-              "(did the target fail to compile or link?):", file=sys.stderr)
+        print(f"tests-all-built: {len(missing)} registered tests have no executable, so ctest "
+              "runs none of them. If this was a focused build, run `pulp build --all` first; "
+              "otherwise the target failed to compile or link:", file=sys.stderr)
         for line in missing:
             print(f"  {line}", file=sys.stderr)
         return 1
