@@ -540,6 +540,14 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
     else()
         set(_pulp_installed_control_gpu_health 0)
     endif()
+    # Where the UI comes from Vellum the runtime holds the contract composition,
+    # and the installed host also declares session control and a parameter
+    # gesture (root CMakeLists.txt).
+    if(_pulp_installed_control_composition STREQUAL "contract")
+        set(_pulp_installed_control_contract 1)
+    else()
+        set(_pulp_installed_control_contract 0)
+    endif()
     add_executable(pulp-test-control-broker-daemon
         test_control_broker_daemon.cpp
         ${CMAKE_SOURCE_DIR}/inspect/src/control_broker_daemon.cpp)
@@ -552,6 +560,7 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS)
         PULP_CONTROL_TRUSTED_HOST_E2E_FIXTURE="$<TARGET_FILE:pulp-control-trusted-host-e2e-fixture>"
         PULP_CONTROL_BROKER_DAEMON="$<TARGET_FILE:pulp-control-broker>"
         PULP_TEST_INSTALLED_CONTROL_GPU_HEALTH=${_pulp_installed_control_gpu_health}
+        PULP_TEST_INSTALLED_CONTROL_CONTRACT=${_pulp_installed_control_contract}
         $<$<BOOL:${PULP_SANITIZER}>:PULP_TEST_WITH_SANITIZER=1>
         PULP_CONTROL_BROKER_CRASH_FIXTURE="$<TARGET_FILE:pulp-control-broker-crash-fixture>")
     add_dependencies(pulp-test-control-broker-daemon
