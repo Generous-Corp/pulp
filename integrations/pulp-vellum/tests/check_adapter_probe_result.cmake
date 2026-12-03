@@ -2,7 +2,7 @@
 # and empty-adapter fail are accepted, and output that only resembles one
 # (a count that merely starts with 0, a string where a number belongs, two
 # result lines, a wrong verdict or reason, no JSON at all) is refused.
-#   cmake -DRUNNER=<run_adapter_probe.cmake> -DFIXTURE_DIR=<scratch> -P test_vellum_adapter_probe_result.cmake
+#   cmake -DRUNNER=<run_adapter_probe.cmake> -DFIXTURE_DIR=<scratch> -P check_adapter_probe_result.cmake
 foreach(_required RUNNER FIXTURE_DIR)
     if(NOT DEFINED ${_required})
         message(FATAL_ERROR "${_required} is required")

@@ -30,7 +30,7 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/adapter-probe-configure
             -DVELLUM_SDK=${_bridge_sdk_prefix}
             "-DPULP_GENERATOR=${CMAKE_GENERATOR}"
-            -P ${PULP_ROOT_DIR}/test/cmake/test_vellum_adapter_probe_bridge.cmake)
+            -P ${CMAKE_CURRENT_LIST_DIR}/check_adapter_probe_configure.cmake)
     set_tests_properties(pulp-vellum-adapter-probe-configure PROPERTIES
         LABELS pulp-vellum TIMEOUT 900)
     # The result parser refuses malformed probe output (the control for the
@@ -39,7 +39,7 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         COMMAND ${CMAKE_COMMAND}
             -DRUNNER=${CMAKE_CURRENT_LIST_DIR}/run_adapter_probe.cmake
             -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/adapter-probe-result-parser
-            -P ${PULP_ROOT_DIR}/test/cmake/test_vellum_adapter_probe_result.cmake)
+            -P ${CMAKE_CURRENT_LIST_DIR}/check_adapter_probe_result.cmake)
     set_tests_properties(pulp-vellum-adapter-probe-result-parser PROPERTIES
         LABELS pulp-vellum TIMEOUT 60)
 

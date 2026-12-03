@@ -10,7 +10,7 @@
 # Nothing here seeds the recorded SDK version or includes the registration
 # file: removing the tests directory's include, or the guard call, fails it.
 #   cmake -DPULP_SOURCE_DIR=<repo> -DFIXTURE_DIR=<scratch> -DVELLUM_SDK=<sdk prefix>
-#         [-DPULP_GENERATOR=<generator>] -P test_vellum_adapter_probe_bridge.cmake
+#         [-DPULP_GENERATOR=<generator>] -P check_adapter_probe_configure.cmake
 foreach(_required PULP_SOURCE_DIR FIXTURE_DIR VELLUM_SDK)
     if(NOT DEFINED ${_required})
         message(FATAL_ERROR "${_required} is required")
