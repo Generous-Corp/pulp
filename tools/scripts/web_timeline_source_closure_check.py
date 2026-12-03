@@ -38,7 +38,8 @@ LANES = {
                     "_PULP_WCLAP_ROOT", "_PULP_WCLAP_TIMELINE_SOURCES",
                     "_PULP_WCLAP_PLAYBACK_SOURCES",
                     "pulp-wclap-dsp",
-                    ("core/format/src/host_parameter_edit.cpp",)),
+                    ("core/format/src/host_parameter_edit.cpp",
+                     "core/runtime/src/plugin_instance_hooks.cpp")),
 }
 
 
