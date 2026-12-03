@@ -1935,4 +1935,4 @@ The AU v3 init calls `pulp::runtime::notify_plugin_instance_created(...descripto
 right after `set_runtime_context()`, before any other call into the processor.
 There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
-GPU audio's hook registers Dawn's native bootstrap with that bundle.
+the GPU device layer's hook registers Dawn's native bootstrap with that bundle.

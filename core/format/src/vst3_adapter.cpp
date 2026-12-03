@@ -928,7 +928,7 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
     // Before any call into the processor: define_parameters() below may read it.
     processor_->set_runtime_context(make_runtime_context(WrapperFormat::vst3, Embedding::plugin,
                                                          host_application_name(context)));
-    // Per-plug-in process setup (GPU audio's Dawn bootstrap) before any other
+    // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) before any other
     // call into the processor can create GPU work.
     runtime::notify_plugin_instance_created(processor_->descriptor().bundle_id);
     panic_state_ = processor_->panic_state();

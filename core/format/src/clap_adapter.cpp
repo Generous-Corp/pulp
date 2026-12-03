@@ -269,8 +269,8 @@ bool clap_init(const clap_plugin_t* plugin) {
     auto* self = get_self(plugin);
     self->main_thread_id = std::this_thread::get_id();
     self->owner_alive.reset();
-    // Libraries that set up per-plug-in process state (GPU audio's Dawn
-    // bootstrap) do it now, before the Processor exists.
+    // Libraries that set up per-plug-in process state (the GPU device layer's
+    // Dawn bootstrap) do it now, before the Processor exists.
     runtime::notify_plugin_instance_created(self->descriptor_snapshot.bundle_id);
     self->processor = self->factory();
     if (!self->processor) return false;

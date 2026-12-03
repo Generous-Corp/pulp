@@ -534,7 +534,9 @@ the installed-SDK plug-in. Two things follow:
   (`proc_override_unsupported_on_provider`), and the native Metal observer
   matches the device by name and PCI identity. `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
   is refused in the mode: its probes need that interposer and Pulp's own Dawn.
-  No `pulp-wgsl-validate` exists in the mode.
+  `pulp-wgsl-validate` keeps validating shaders there on its own static
+  gpu-runtime device and Dawn, linked by the in-tree integration: it is a build
+  tool that links no UI, so it holds one device layer of its own.
 - `pulp-gpu-device` links neither Pulp's Skia nor wgpu-native in the mode; it
   keeps `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and compiles against the provider's
   headers. Linking Skia there carried `libdawn_combined.a` into every binary
@@ -543,27 +545,56 @@ the installed-SDK plug-in. Two things follow:
   Dawn calls returned null. `nm -gU <binary> | grep _wgpu` must be empty.
   `gpu-runtime-installer-topology` checks it (`--mode vellum-provider`).
 - The provider leaves Dawn's proc table to the host: nothing GPU initializes
-  until someone registers gpu-runtime's native bootstrap. GPU audio registers
-  it lazily without a bundle (`ensure_provider_dawn_bootstrap`, at the
-  acquisition seam and in shared-I/O), so offline renders, tests and
-  standalone apps work with no editor; the registry accepts a later bundle
-  registration of the same revision. A test that creates `GpuCompute`
-  directly is its own host in the mode and links
-  `test/harness/provider_dawn_bootstrap.cpp`. Before this, every such test
-  read the uninitialized stack as "no GPU" and skipped green; GPU tests now
-  ask the OS (`test/support/gpu_device_expectation.hpp`) and fail on real
-  hardware instead.
+  until someone registers gpu-runtime's native bootstrap or an installer. In
+  the mode `pulp-gpu-device` registers the provider's native bootstrap
+  (`gpu_runtime::register_native_dawn_bootstrap({})`) as each image loads
+  (`core/render/src/gpu_provider_dawn_bootstrap.cpp`, kept on the link line by
+  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option). GpuSurface and
+  GpuCompute are the provider's classes there, so no Pulp code runs on their
+  create path and nothing lazier is possible without a hook. The Vellum-backed
+  `Pulp::render` carries the device layer, so a consumer linking only
+  `Pulp::render` gets it too (`pulp-test-gpu-render-only-consumer`).
+- **Never store a Pulp code address in gpu-runtime's proc-installer slot from
+  library code.** Pulp plug-ins built against one SDK share one provider image
+  (same `@rpath` install name), so the slot is process-wide and a plug-in image
+  can unload before any device exists (a DAW scan, a reload); an installer
+  pointing into it then crashes the next plug-in. The load-time registration is
+  provider code acting on provider data. `pulp-test-gpu-provider-image-unload`
+  loads, unloads and loads two images to prove it. A host's own installer
+  (`pulp::render::set_dawn_proc_installer`, the gpu-runtime setter) still decides
+  for every Dawn object even though the bootstrap registered first
+  (`pulp-test-gpu-proc-installer-host-policy`).
+- GPU audio's shared-I/O provider, which creates its Dawn instance directly,
+  goes through `ensure_dawn_procs()` like everything else. The registry accepts
+  a later bundle registration of the same revision. Never give a test its own
+  static-init bootstrap: that is what hid the missing bootstrap, since GPU NAM calls the
+  public API, not GPU audio's seam. GPU tests ask the OS
+  (`test/support/gpu_device_expectation.hpp`) and fail on real hardware when a
+  device is expected but missing.
 - Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
   because the provider installs Vellum's. A Pulp hook would replace them.
+- Neither `pulp-gpu-device` nor `pulp-gpu-compute` links Pulp's Skia, Skia's
+  Dawn or wgpu-native in the mode. They keep `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and
+  compile against the provider's headers. A static Skia beside the provider
+  puts `libdawn_combined.a` in the binary, and its `dawn_proc`
+  `wgpuCreateInstance` (a stub whose table nobody installs) wins over the
+  provider's export, so every Dawn call returns null. Counting definitions does
+  not show it: check which image `wgpuCreateInstance` resolves to (`dladdr`), as
+  `cmake-gpu-audio-sdk-consumer` does.
+- A consumer that links `VellumGpuRuntime::Device` directly beside
+  `Pulp::gpu-audio` or `Pulp::gpu-device` is refused in such an SDK (two device
+  layers). Link the Pulp names only; they are the provider's device there.
 
 Still, the native GPU tools that render are not defined in the mode: the
 health probes (`tools/cli/gpu_health`) render through Pulp's 2D renderer and,
 with scene3d, the scene layer; the renderer probe recipes and DPR measurement
 (`tools/cli/gpu_probe`) drive the 2D renderer and view widgets. The compute and
 STFT recipes (`pulp::tool-gpu-compute-recipes`) reach only `pulp::gpu-device`
-and `pulp::gpu-audio`, and `pulp-cpp` reaches no Vellum-backed name, so the walk
-passes and the mode runs them. Keep it that way: a Vellum-backed link on
-`pulp-cli` would make the walk refuse it. The probe model's callable flags come
+and `pulp::gpu-audio`, which in the mode are Vellum's provider library, so
+`pulp-cpp` loads that library (one device layer) and the walk passes. The
+installed CLI finds it through an install rpath into the bundled Vellum SDK
+(see the `cli-maintenance` skill). It reaches no Vellum-backed UI name; keep it
+that way, or the CLI starts loading Vellum's view libraries too. The probe model's callable flags come
 from the same predicate as the targets (`PulpGpuProbeCapabilities.cmake`), so
 the mode reports only the renderer recipes unavailable, without changing the
 recipe IDs. With the GPU on, the mode also refuses to

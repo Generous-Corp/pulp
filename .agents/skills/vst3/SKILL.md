@@ -1725,5 +1725,5 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 `set_runtime_context()`, before any other call into the processor. VST3 has no
 bundle id before the Processor exists, so the announcement follows construction.
 That is safe because no GPU-audio work happens in a constructor: devices are
-created in `prepare()`. In a Vellum-UI tree GPU audio's hook registers Dawn's
+created in `prepare()`. In a Vellum-UI tree the GPU device layer's hook registers Dawn's
 native bootstrap with that bundle.

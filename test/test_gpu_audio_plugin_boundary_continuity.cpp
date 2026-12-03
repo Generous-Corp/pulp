@@ -1122,7 +1122,7 @@ TEST_CASE("GPU-audio plug-in returns to the GPU after a provider fault with Auto
 
 // A CLAP instance announces its plug-in's bundle to the runtime's plug-in
 // instance hooks before its Processor is constructed, so a library that sets up
-// per-plug-in process state (GPU audio's Dawn bootstrap) does it first.
+// per-plug-in process state (the GPU device layer's Dawn bootstrap) does it first.
 namespace instance_hook {
 
 constexpr const char* kHookBundle = "com.pulp.test.clap-instance-hook";
@@ -1190,7 +1190,7 @@ TEST_CASE("A CLAP instance announces its bundle before its Processor is construc
     REQUIRE(g_announced_at_construction.size() == 1);
     CHECK(g_announced_at_construction.front() == std::vector<std::string>{kHookBundle});
 #if defined(PULP_TEST_DAWN_FROM_PROVIDER)
-    // On Vellum's provider library GPU audio's hook registered Dawn's bootstrap
+    // On Vellum's provider library the GPU device layer's hook registered Dawn's bootstrap
     // for that bundle. A registration that names another Dawn revision is
     // refused, and the refusal names the bundle that owns the proc table.
     std::string error;
@@ -1211,13 +1211,12 @@ TEST_CASE("A CLAP instance announces its bundle before its Processor is construc
 #include "support/gpu_device_expectation.hpp"
 
 #include <pulp/gpu_audio/gpu_convolver.hpp>
-#include <pulp/render/gpu_compute.hpp>
+#include <vellum/graphics/dawn_bootstrap.hpp>
 
-// On Vellum's provider library (a Vellum-UI tree) nothing has bootstrapped
-// Dawn when no editor is open. An offline render through HeadlessHost of an
-// effect that convolves through a GpuConvolver still takes the GPU path: GPU
-// audio bootstraps Dawn itself the first time it needs a device. The case runs
-// in its own process, which nothing has bootstrapped before it.
+// On Vellum's provider library (a Vellum-UI tree) no editor bootstraps Dawn
+// when none is open. An offline render through HeadlessHost of an effect that
+// convolves through a GpuConvolver still takes the GPU path: the device layer
+// registered the provider's bootstrap as the image loaded.
 namespace provider_offline_render {
 
 constexpr const char* kProviderBundle = "com.pulp.test.gpu-audio-provider-offline-render";
@@ -1227,10 +1226,11 @@ bool no_gpu(GpuAudioUnavailableReason reason) {
            reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
 }
 
-void require_no_bootstrap_yet() {
-    auto direct = pulp::render::GpuCompute::create();
-    REQUIRE(direct != nullptr);
-    REQUIRE_FALSE(direct->initialize_standalone());
+// The device layer registered Dawn's bootstrap as this process loaded, before
+// any test code ran. Asked of the bootstrap registry itself.
+void require_bootstrap_registered_at_load() {
+    std::string error;
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
 }
 
 // An effect that convolves through a GpuConvolver, as a plug-in would.
@@ -1282,7 +1282,7 @@ class GpuConvolverEffect final : public pulp::format::Processor {
 
 TEST_CASE("An offline render through HeadlessHost takes the GPU path on Vellum's provider library",
           "[gpu-audio][vellum-provider][headless]") {
-    provider_offline_render::require_no_bootstrap_yet();
+    provider_offline_render::require_bootstrap_registered_at_load();
 
     pulp::format::HeadlessHost host([] {
         return std::unique_ptr<pulp::format::Processor>(

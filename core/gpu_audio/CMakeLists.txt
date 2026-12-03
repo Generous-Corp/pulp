@@ -50,9 +50,6 @@ target_sources(pulp-gpu-audio
         src/detail/shared_io_trace.cpp
         # Host-memory shared-I/O provider; Dawn-free, built on every platform.
         src/detail/cpu_shared_io_provider.cpp
-        # Bootstraps Dawn on a device layer that leaves it to the host; a no-op
-        # elsewhere.
-        src/detail/provider_dawn_bootstrap.cpp
 )
 
 # In a Vellum-UI tree the GPU device layer is Vellum's provider library, which

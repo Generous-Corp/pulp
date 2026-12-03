@@ -6,9 +6,9 @@
 // A library that needs per-plug-in process setup before the instance can do any
 // work registers a hook at static initialization; the format adapters (CLAP,
 // VST3, AU v2 and v3) call notify_plugin_instance_created() as the host creates
-// each instance. GPU audio uses it to bootstrap Dawn for the plug-in's bundle on
-// a GPU device layer that leaves Dawn to its host. The runtime itself knows
-// nothing about either side.
+// each instance. In a tree whose GPU device layer is Vellum's provider library,
+// that layer uses it to register Dawn's bootstrap with the plug-in's bundle. The
+// runtime itself knows nothing about either side.
 
 #include <string_view>
 

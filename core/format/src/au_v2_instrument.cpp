@@ -69,7 +69,7 @@ std::unique_ptr<Processor> create_au_v2_processor(ProcessorFactory factory) {
     if (processor) {
         processor->set_runtime_context(
             make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
-        // Per-plug-in process setup (GPU audio's Dawn bootstrap) first.
+        // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) first.
         runtime::notify_plugin_instance_created(processor->descriptor().bundle_id);
     }
     return processor;

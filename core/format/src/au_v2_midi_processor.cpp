@@ -47,7 +47,7 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     if (!processor_) return;
     // Before any call into the processor.
     processor_->set_runtime_context(make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
-    // Per-plug-in process setup (GPU audio's Dawn bootstrap) first.
+    // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) first.
     runtime::notify_plugin_instance_created(processor_->descriptor().bundle_id);
 
     processor_->set_state_store(&store_);

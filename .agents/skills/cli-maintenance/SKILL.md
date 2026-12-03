@@ -393,6 +393,17 @@ the target that brings it back (`cli-gpu-probe-contract` waits on
 `pulp-tool-gpu-probe-recipes`). Configure fails when that target builds and the
 entry is still listed, so the test comes back with its target.
 
+In that mode `pulp-cpp` loads a Vellum dylib: its GPU recipes link
+`pulp::gpu-device`, which there is Vellum's provider library. The SDK install
+keeps that library inside the bundled Vellum SDK
+(`share/pulp/vellum-sdk/<version>/sdk/lib`), not in `lib/`, so `pulp-cli`
+carries a second install rpath to that directory (`tools/cli/CMakeLists.txt`).
+Without it the installed CLI aborts at launch ("Library not loaded:
+@rpath/libvellum-skia-dawn-provider-...dylib"), which the Vellum-mode installed
+SDK lane sees as `cmake-graph-edge-probe-sdk-consumer` failing. Any other
+installed executable that comes to link the device layer in that mode needs the
+same rpath; `otool -L` over `bin/` and `libexec/` finds them.
+
 ### A shell-out test's data includes what the spawned CLI reads
 
 A test selector reuses a test's result when none of its inputs changed, and

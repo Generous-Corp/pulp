@@ -1635,7 +1635,7 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 before the factory constructs the Processor. The snapshot comes from the plug-in
 record, so the bundle id is known before construction. Libraries that need
 per-plug-in process setup register a hook (`pulp/runtime/plugin_instance_hooks.hpp`).
-In a Vellum-UI tree GPU audio's hook registers Dawn's native bootstrap with that
+In a Vellum-UI tree the GPU device layer's hook registers Dawn's native bootstrap with that
 bundle; a refusal is logged, never fatal. A test that drives the adapter through
 `PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
 `create_plugin()` would.
