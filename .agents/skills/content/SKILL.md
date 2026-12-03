@@ -130,8 +130,11 @@ bytes only they can write. A `ContentStage` lives in
 `Content/<plugin>/.pulp-content-staging` (created 0700; refused if it exists
 with another owner or any group or other write bit), on the destination's
 volume. An archive is snapshotted there through one descriptor before it is
-validated, and only the snapshot is extracted, so every payload digest checked
-is a digest of the bytes installed. A directory pack is copied there and checked
+validated; the snapshot is extracted once, into the stage, and its manifest and
+sample banks are checked there, so every byte checked is a byte installed and
+no shared directory (`$TMPDIR`) sits between a check and the install. Only
+`validate` and `preview`, which install nothing, extract into a temporary
+directory. A directory pack is copied there and checked
 again; its manifest must equal the validated one byte for byte, and the runtime
 takes its compatibility decision and destination from the staged copy.
 Publication is one exclusive rename (a plain rename would replace an empty
