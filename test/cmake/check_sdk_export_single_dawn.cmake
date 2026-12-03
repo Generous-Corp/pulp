@@ -28,11 +28,15 @@ endif()
 # (wgpu::native), a library path of any kind (libdawn_proc_compat.a,
 # libwgpu_native.dylib, wgpu_native.dll.lib), or either wrapped in generator
 # expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>). The items are
-# the pieces left after splitting on the genex punctuation, keeping "::".
+# the pieces left after splitting on the genex punctuation, keeping "::" and
+# a Windows drive's colon (C:/sdk/lib/wgpu_native.dll.lib stays one item).
 function(_pulp_forbidden_links links out)
     string(REPLACE "::" "@PULP_NS@" _flat "${links}")
+    string(REGEX REPLACE "(^|[;<>,:])([A-Za-z]):([/\\])" "\\1\\2@PULP_DRIVE@\\3"
+        _flat "${_flat}")
     string(REGEX REPLACE "[$<>,:]" ";" _flat "${_flat}")
     string(REPLACE "@PULP_NS@" "::" _flat "${_flat}")
+    string(REPLACE "@PULP_DRIVE@" ":" _flat "${_flat}")
     set(_bad "")
     foreach(_item IN LISTS _flat)
         string(STRIP "${_item}" _item)
@@ -40,7 +44,8 @@ function(_pulp_forbidden_links links out)
             continue()
         endif()
         string(TOLOWER "${_item}" _lower)
-        get_filename_component(_base "${_lower}" NAME)
+        string(REPLACE "\\" "/" _path "${_lower}")
+        get_filename_component(_base "${_path}" NAME)
         if(_lower MATCHES "^skia::"
            OR _lower MATCHES "^(skia|dawn|webgpu|wgpu)[a-z0-9_-]*::"
            OR _lower MATCHES "^([a-z0-9_]+::)?(skia|(dawn|webgpu|wgpu)[a-z0-9_-]*)$"
