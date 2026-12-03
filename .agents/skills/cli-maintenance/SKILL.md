@@ -395,7 +395,8 @@ retired (exit 1, naming `vellum screenshot`), `pulp design` forwards to
 to `vellum diagnose-gpu` (exit 2 when unavailable), and `pulp gpu probe` has
 nothing callable. A CLI test that drives one of those either expects the
 refusal there (the shellout lifecycle suite's design case does, under
-`PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
+`PULP_TEST_CLI_DESIGN_UNAVAILABLE`: the live design tool "is retired in this
+SDK" and the message names `vellum dev`) or is listed in
 `integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
 the target that brings it back (`cli-gpu-probe-contract` waits on
 `pulp-tool-gpu-probe-recipes`). Configure fails when that target builds and the

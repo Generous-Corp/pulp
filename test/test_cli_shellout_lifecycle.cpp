@@ -310,10 +310,12 @@ TEST_CASE("pulp design validates owned option values before autobind",
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code == 2);
 #if defined(PULP_TEST_CLI_DESIGN_UNAVAILABLE)
-        // A CLI built without its design commands refuses each of them as
-        // unavailable before reading any option.
-        REQUIRE(r.stderr_output.find("pulp design is unavailable in this SDK build") !=
+        // A CLI whose UI comes from Vellum has no live design tool: it
+        // refuses before reading any option and points at the Vellum
+        // replacements.
+        REQUIRE(r.stderr_output.find("the live design tool is retired in this SDK") !=
                 std::string::npos);
+        REQUIRE(r.stderr_output.find("vellum dev") != std::string::npos);
         continue;
 #endif
         REQUIRE(r.stderr_output.find(c.needle) != std::string::npos);

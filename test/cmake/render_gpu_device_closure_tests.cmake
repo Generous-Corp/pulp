@@ -188,15 +188,23 @@ add_test(NAME gpu-runtime-mode-consistency
 unset(_pulp_gpu_runtime_carriers_file)
 set_tests_properties(gpu-runtime-mode-consistency
     PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 20)
-# One Dawn proc-table installer per image: the device-only consumer always, and
-# the GPU-audio provider probe (render plus gpu_audio) where it is configured.
+# One Dawn proc-table installer per process: in each image for the static
+# device layers (the device-only consumer always, and the GPU-audio provider
+# probe where it is configured), or in Vellum's provider dylib alone in the
+# Vellum UI mode.
 if(APPLE AND Python3_Interpreter_FOUND)
-    if(PULP_HAS_GPU_RUNTIME)
+    set(_pulp_gpu_topology_binaries "$<TARGET_FILE:pulp-test-gpu-device-only-consumer>")
+    if(PULP_UI_FROM_VELLUM_IN_TREE AND TARGET Vellum::SkiaDawnProvider)
+        # The device layer is Vellum's provider dylib, which owns the one
+        # installer; the consumer must carry none of its own.
+        set(_pulp_gpu_topology_mode vellum)
+        list(PREPEND _pulp_gpu_topology_binaries
+            --provider-dylib "$<TARGET_FILE:Vellum::SkiaDawnProvider>")
+    elseif(PULP_HAS_GPU_RUNTIME)
         set(_pulp_gpu_topology_mode gpu-runtime)
     else()
         set(_pulp_gpu_topology_mode pulp)
     endif()
-    set(_pulp_gpu_topology_binaries "$<TARGET_FILE:pulp-test-gpu-device-only-consumer>")
     if(TARGET pulp-gpu-dawn-shared-io-provider-probe)
         list(APPEND _pulp_gpu_topology_binaries --provider
             "$<TARGET_FILE:pulp-gpu-dawn-shared-io-provider-probe>")

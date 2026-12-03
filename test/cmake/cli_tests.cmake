@@ -341,8 +341,8 @@ else()
     target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
         PULP_TEST_CONTROL_HEALTH_ENABLED=0)
 endif()
-# The in-tree Vellum UI mode builds pulp without its design commands, which then
-# refuse as unavailable; the design case checks that refusal there.
+# The in-tree Vellum UI mode builds pulp without its live design tool, which
+# then refuses and points at Vellum; the design case checks that refusal there.
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     target_compile_definitions(pulp-test-cli-shellout-lifecycle PRIVATE
         PULP_TEST_CLI_DESIGN_UNAVAILABLE=1)

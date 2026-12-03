@@ -664,6 +664,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-yoga-layout-bench|pulp-ui"
     "pulp-test-yoga-tree-reuse|pulp-ui"
     "pulp-view-tooling-symbol-floor|pulp-ui"
+    "pulp.vellum-closure-export-units|extraction-graph"
     "pulp.vellum-closure-gate|extraction-graph"
     "pulp.vellum-view-core-pulp-kept|extraction-graph"
     "renderer3d-probe-tests|renderer3d|PULP_ENABLE_GPU"

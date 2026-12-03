@@ -14,7 +14,13 @@ exactly one installer of it:
       gpu_audio's own exact-provider bootstrap instead, so in Pulp mode it
       carries neither Pulp's render installer nor any gpu_runtime symbol.
 
-In both, _dawnProcSetProcs is defined exactly once. Symbols are read with
+  Vellum mode (--mode vellum): the device layer is Vellum's provider dylib
+      (--provider-dylib). A consumer image defines no Dawn setter, no
+      coordinator and no Pulp installer, and loads exactly that dylib; the
+      dylib defines the setter and the coordinator once each, so the process
+      still has one installer.
+
+In the static modes, _dawnProcSetProcs is defined exactly once. Symbols are read with
 `nm -U -C` (defined only, demangled), which lists local symbols too, since a
 static link with hidden visibility makes the coordinator local.
 """
@@ -38,6 +44,30 @@ def count(symbols: list[str], needle: str) -> int:
     # The compiler may split a function's cold path into a second local
     # symbol (`... (.cold.1)`); that is the same definition, not a second one.
     return sum(1 for symbol in symbols if symbol.startswith(needle) and "(.cold." not in symbol)
+
+
+def loaded_dylibs(path: Path) -> list[str]:
+    result = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True,
+                            encoding="utf-8", check=False)
+    if result.returncode != 0:
+        raise SystemExit(f"otool failed on {path}: {result.stderr.strip()}")
+    return [line.strip().split(" (", 1)[0] for line in result.stdout.splitlines()[1:] if line.strip()]
+
+
+def check_vellum(symbols: list[str], loads: list[str], dylib_name: str) -> list[str]:
+    """A consumer of Vellum's provider: nothing Dawn-owning linked in, the dylib loaded."""
+    problems = []
+    setters = sum(1 for symbol in symbols if symbol == "_dawnProcSetProcs")
+    if setters:
+        problems.append(f"_dawnProcSetProcs is defined {setters} times beside Vellum's provider")
+    if count(symbols, "gpu_runtime::register_dawn_bootstrap("):
+        problems.append("gpu-runtime's coordinator is linked beside Vellum's provider")
+    if count(symbols, "pulp::render::ensure_dawn_procs("):
+        problems.append("Pulp's own installer is linked beside Vellum's provider")
+    hits = [load for load in loads if Path(load).name == dylib_name]
+    if len(hits) != 1:
+        problems.append(f"loads {dylib_name} {len(hits)} times, not once")
+    return problems
 
 
 def check(symbols: list[str], mode: str, provider: bool = False) -> list[str]:
@@ -67,7 +97,9 @@ def check(symbols: list[str], mode: str, provider: bool = False) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--mode", choices=("gpu-runtime", "pulp"), required=True)
+    parser.add_argument("--mode", choices=("gpu-runtime", "pulp", "vellum"), required=True)
+    parser.add_argument("--provider-dylib", type=Path,
+                        help="Vellum's provider dylib (--mode vellum)")
     parser.add_argument("--provider", type=Path, action="append", default=[],
                         help="a provider image: gpu_audio without the render device layer")
     parser.add_argument("binary", type=Path, nargs="*")
@@ -75,6 +107,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.binary and not args.provider:
         parser.error("no binaries to check")
     failed = False
+    if args.mode == "vellum":
+        if not args.provider_dylib:
+            parser.error("--mode vellum needs --provider-dylib")
+        dylib = args.provider_dylib
+        problems = check(defined(dylib), "gpu-runtime")
+        for problem in problems:
+            print(f"{dylib.name}: {problem}", file=sys.stderr)
+        failed |= bool(problems)
+        for binary in args.binary + args.provider:
+            problems = check_vellum(defined(binary), loaded_dylibs(binary), dylib.name)
+            for problem in problems:
+                print(f"{binary.name}: {problem}", file=sys.stderr)
+            failed |= bool(problems)
+            if not problems:
+                print(f"{binary.name}: no Dawn installer of its own; loads {dylib.name}")
+        return 1 if failed else 0
     images = [(binary, False) for binary in args.binary] + [(b, True) for b in args.provider]
     for binary, provider in images:
         problems = check(defined(binary), args.mode, provider)
