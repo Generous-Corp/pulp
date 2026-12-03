@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_clean_lane_builds.py",
   "inputs": [
+   "tools/ci/install-lane-reaper-launchagent.sh",
    "tools/scripts/clean_lane_builds.py",
    "tools/scripts/test_clean_lane_builds.py"
   ],

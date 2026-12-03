@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / "clean_lane_builds.py"
@@ -50,6 +51,7 @@ if [ -n "$STUB_LSOF_COUNT" ]; then
   echo x >> "$STUB_LSOF_COUNT"
   if [ "$(wc -l < "$STUB_LSOF_COUNT")" -ge 2 ] && [ -f "$STUB_LSOF_SECOND" ]; then cat "$STUB_LSOF_SECOND"; fi
 fi
+exit "${STUB_LSOF_RC:-0}"
 """
 
 
@@ -98,6 +100,7 @@ class Base(unittest.TestCase):
             "STUB_LSOF_EXTRA": str(self.lsof_extra),
         }
         self.cache = self.tmp / "cache.json"
+        self.bares = {}
 
     def tearDown(self):
         self._td.cleanup()
@@ -117,6 +120,14 @@ class Base(unittest.TestCase):
         sh(repo, "git", "add", "-A")
         sh(repo, "git", "commit", "-q", "-m", f"base {name}")
         sh(repo, "git", "remote", "add", "origin", remote)
+        # The remote is a local bare repository that stands in for the GitHub
+        # URL: `git ls-remote` and `git push` reach it, the configured URL
+        # (read for the owner and repository) stays the GitHub one.
+        bare = self.tmp / "remotes" / f"{name}.git"
+        sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(bare))
+        sh(repo, "git", "config", f"url.{bare}.insteadOf", remote)
+        sh(repo, "git", "push", "-q", "origin", "main")
+        self.bares[name] = bare
         sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
         sh(repo, "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         if not merged:
@@ -138,17 +149,24 @@ class Base(unittest.TestCase):
     def pr(self, repo, *states):
         prs = []
         for st in states:
-            prs.append({"state": "open" if st == "open" else "closed",
-                        "merged_at": "2026-11-01T00:00:00Z" if st == "merged" else None})
+            base = "topic" if st == "merged-topic" else "main"
+            prs.append({"state": "open" if st == "open" else "closed", "base": {"ref": base},
+                        "merged_at": "2026-11-01T00:00:00Z" if st in ("merged", "merged-topic") else None})
         (self.prdir / f"{self.head(repo)}.json").write_text(json.dumps(prs), encoding="utf-8")
 
     def run_reaper(self, *extra, expect_rc=0, env_extra=None):
         env = {**os.environ, **self.env, **(env_extra or {})}
         p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "--json",
-                            "--cache-file", str(self.cache), "--min-artifact-mb", "0.1", *extra],
+                            "--cache-file", str(self.cache), *extra],
                            capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(p.returncode, expect_rc, p.stdout + p.stderr)
         return json.loads(p.stdout) if expect_rc == 0 else p
+
+    def act(self, *extra, env_extra=None, expect_rc=0, plan=None):
+        """A dry run to get the plan id, then `--yes --plan-id` with it."""
+        dry = self.run_reaper(*extra, env_extra=env_extra)
+        pid = plan or dry["plan_id"]
+        return self.run_reaper("--yes", "--plan-id", pid, *extra, env_extra=env_extra, expect_rc=expect_rc)
 
     def entry(self, report, lane, kind, name=None):
         rows = report["lanes"].get(lane, {"entries": []})["entries"]
@@ -302,13 +320,13 @@ class BuildGuards(Base):
 
     def test_build_name_patterns(self):
         repo = self.lane("a", build=False)
-        for n in ("build", "build-host", "build_x", "_build", "builder", "rebuild", "src"):
+        for n in ("build", "build-host", "build_x", "_build", ".build", "DerivedData", "builder", "rebuild", "src"):
             (repo / n).mkdir()
             (repo / n / "f").write_text("x", encoding="utf-8")
         age(repo, 3)
         r = self.run_reaper()
         names = {pathlib.Path(e["path"]).name for e in r["lanes"]["a"]["entries"] if e["kind"] == "build"}
-        self.assertEqual(names, {"build", "build-host", "build_x", "_build"})
+        self.assertEqual(names, {"build", "build-host", "build_x", "_build", ".build", "DerivedData"})
 
     def test_nested_build_dirs_are_never_touched(self):
         repo = self.lane("a", build=False)
@@ -326,40 +344,71 @@ class BuildGuards(Base):
         os.symlink(outside, repo / "build")
         os.symlink(outside, repo / "sdk-link")
         age(repo, 3)
-        r = self.run_reaper("--yes", "--min-artifact-mb", "0")
+        r = self.act()
         self.assertIsNone(self.entry(r, "a", "build"))
         self.assertIsNone(self.entry(r, "a", "artifact"))
         self.assertTrue((outside / "precious").exists())
 
 
 class ArtifactGuards(Base):
-    def test_large_untracked_pkg_is_reclaimable_small_is_not(self):
-        repo = self.lane("a", build=False, artifact=True)
-        (repo / "tiny.pkg").write_text("x", encoding="utf-8")
+    """Only a build directory or a directory a person enrolled counts as disposable."""
+
+    def enrolled(self, repo, name="pkgroot", size=300_000):
+        d = repo / name
+        d.mkdir()
+        (d / "payload.bin").write_text("z" * size, encoding="utf-8")
+        (d / ".reaper-disposable").write_text("", encoding="utf-8")
+        return d
+
+    def test_enrolled_directory_is_reclaimable_control(self):
+        repo = self.lane("a", build=False)
+        self.enrolled(repo)
+        age(repo, 3)
+        self.assertReclaim(self.run_reaper(), "a", "artifact", "pkgroot")
+
+    def test_large_directories_that_only_look_like_artifacts_are_data(self):
+        repo = self.lane("a", build=False)
+        for name in ("sdk-experiment", "out", "dist", "artifacts", "nodal-native-x"):
+            (repo / name).mkdir()
+            (repo / name / "retained.dat").write_text("r" * 600_000, encoding="utf-8")
+        (repo / "Foo.pkg").write_text("p" * 600_000, encoding="utf-8")
+        self.enrolled(repo)
         age(repo, 3)
         r = self.run_reaper()
-        self.assertReclaim(r, "a", "artifact", "Foo.pkg")
-        self.assertIsNone(self.entry(r, "a", "artifact", "tiny.pkg"))
+        offered = {pathlib.Path(e["path"]).name for e in r["lanes"]["a"]["entries"] if e["kind"] != "lane"}
+        self.assertEqual(offered, {"pkgroot"})
 
-    def test_extracted_sdk_dir_is_an_artifact(self):
+    def test_lookalike_data_holds_the_whole_lane_and_survives_acting(self):
+        repo = self.lane("a", build=False, age_days=9)
+        (repo / "sdk-experiment").mkdir()
+        (repo / "sdk-experiment" / "retained.dat").write_text("r" * 600_000, encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="untracked files")
+        self.act()
+        self.assertTrue((repo / "sdk-experiment" / "retained.dat").exists())
+
+    def test_keep_marker_beats_enrolment(self):
         repo = self.lane("a", build=False)
-        (repo / "sdk-copy").mkdir()
-        (repo / "sdk-copy" / "lib.a").write_text("z" * 300_000, encoding="utf-8")
+        d = self.enrolled(repo)
+        (d / ".reaper-keep").write_text("", encoding="utf-8")
         age(repo, 3)
-        self.assertReclaim(self.run_reaper(), "a", "artifact", "sdk-copy")
+        self.assertHeld(self.run_reaper(), "a", "artifact", "pkgroot", why="reaper-keep")
 
-    def test_tracked_artifact_is_held(self):
+    def test_tracked_enrolled_directory_is_held(self):
         repo = self.lane("a", build=False)
-        (repo / "Foo.pkg").write_text("p" * 200_000, encoding="utf-8")
-        sh(repo, "git", "add", "Foo.pkg")
-        sh(repo, "git", "commit", "-q", "-m", "track pkg")
+        d = self.enrolled(repo)
+        sh(repo, "git", "add", "-f", "pkgroot")
+        sh(repo, "git", "commit", "-q", "-m", "track")
+        sh(repo, "git", "push", "-q", "origin", "main")
         sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
         age(repo, 3)
-        self.assertHeld(self.run_reaper(), "a", "artifact", "Foo.pkg", why="tracked")
+        self.assertHeld(self.run_reaper(), "a", "artifact", "pkgroot", why="tracked")
 
-    def test_artifact_obeys_merged_guard(self):
-        self.lane("a", build=False, artifact=True, merged=False)
-        self.assertHeld(self.run_reaper(), "a", "artifact", "Foo.pkg", why="no PR")
+    def test_enrolled_directory_obeys_merged_guard(self):
+        repo = self.lane("a", build=False, merged=False)
+        self.enrolled(repo)
+        age(repo, 3)
+        self.assertHeld(self.run_reaper(), "a", "artifact", "pkgroot", why="no PR")
 
 
 class LaneGuards(Base):
@@ -383,7 +432,7 @@ class LaneGuards(Base):
         sh(repo, "git", "commit", "-q", "-m", "wip")
         sh(repo, "git", "checkout", "-q", "main")
         age(repo, 9)
-        self.assertHeld(self.run_reaper(), "a", "lane", why="unpushed")
+        self.assertHeld(self.run_reaper(), "a", "lane", why="no durable copy")
 
     def test_stash_holds_the_lane(self):
         repo = self.lane("a", age_days=9)
@@ -461,7 +510,7 @@ class LaneGuards(Base):
         self.assertHeld(self.run_reaper(), "a", "lane", why="linked worktree")
 
     def test_reclaimable_lane_masks_its_inner_entries(self):
-        self.lane("a", age_days=9, artifact=True)
+        self.lane("a", age_days=9)
         r = self.run_reaper()
         self.assertEqual([e["kind"] for e in r["lanes"]["a"]["entries"]], ["lane"])
         self.assertEqual(len(r["lanes"]), 1)
@@ -504,6 +553,7 @@ class LaneRetentionGuards(Base):
         (repo / ".gitignore").write_text("secret.env\n", encoding="utf-8")
         sh(repo, "git", "add", ".gitignore")
         sh(repo, "git", "commit", "-q", "-m", "ignore")
+        sh(repo, "git", "push", "-q", "origin", "main")
         sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
         (repo / "secret.env").write_text("TOKEN=1\n", encoding="utf-8")
         age(self.root / "a", 9)
@@ -568,7 +618,7 @@ class RootGuard(Base):
 class Instruments(Base):
     def test_blind_lsof_refuses_to_run_even_with_yes(self):
         repo = self.lane("a", age_days=3)
-        p = self.run_reaper("--yes", expect_rc=3, env_extra={"STUB_LSOF_BLIND": "1"})
+        p = self.run_reaper("--yes", "--plan-id", "0" * 16, expect_rc=3, env_extra={"STUB_LSOF_BLIND": "1"})
         self.assertIn("process listing unavailable", p.stderr)
         self.assertTrue((repo / "build" / "obj.o").exists())
 
@@ -593,10 +643,20 @@ class Instruments(Base):
 
 
 class Removal(Base):
+    def test_yes_needs_a_plan_id(self):
+        repo = self.lane("a", age_days=3)
+        p = self.run_reaper("--yes", expect_rc=2)
+        self.assertIn("--plan-id", p.stderr)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_a_plan_id_without_yes_is_refused(self):
+        self.lane("a")
+        self.run_reaper("--plan-id", "abc", expect_rc=2)
+
     def test_yes_removes_only_the_build_dir(self):
         repo = self.lane("a", age_days=3)
         sibling = self.lane("keepme", merged=False)
-        r = self.run_reaper("--yes")
+        r = self.act()
         self.assertEqual(r["results"][str(repo / "build")], "removed")
         self.assertFalse((repo / "build").exists())
         self.assertTrue((repo / "src.txt").exists())
@@ -607,37 +667,94 @@ class Removal(Base):
     def test_yes_removes_a_whole_finished_lane(self):
         self.lane("a", age_days=9)
         other = self.lane("b", age_days=9, merged=False)
-        r = self.run_reaper("--yes")
+        r = self.act()
         self.assertEqual(r["results"][str(self.root / "a")], "removed")
         self.assertFalse((self.root / "a").exists())
         self.assertTrue(other.exists())
         self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".reaping-")], [])
 
-    def test_yes_rechecks_with_a_fresh_process_listing(self):
+    def test_stale_plan_id_refuses_everything(self):
+        repo = self.lane("a", age_days=3)
+        pid = self.run_reaper()["plan_id"]
+        (repo / "build" / "fresh.o").write_text("late", encoding="utf-8")
+        age(repo / "build", 3)
+        os.utime(repo / "build", None)  # the directory itself changed after the dry run
+        p = self.run_reaper("--yes", "--plan-id", pid, expect_rc=2)
+        self.assertIn("plan changed", p.stderr)
+        self.assertTrue((repo / "build" / "fresh.o").exists())
+
+    def test_wrong_plan_id_refuses(self):
+        repo = self.lane("a", age_days=3)
+        self.run_reaper("--yes", "--plan-id", "0" * 16, expect_rc=2)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_yes_rechecks_each_target_with_a_fresh_process_listing(self):
         repo = self.lane("a", age_days=3)
         second = self.tmp / "lsof-second"
         second.write_text(f"n{repo}/build/obj.o\n", encoding="utf-8")
         env = {"STUB_LSOF_COUNT": str(self.tmp / "lsof-count"), "STUB_LSOF_SECOND": str(second)}
-        r = self.run_reaper("--yes", env_extra=env)
+        pid = self.run_reaper()["plan_id"]
+        # The plan was made with a clean listing; the act pass's own listing
+        # is the first one counted, the per-target listing the second.
+        r = self.run_reaper("--yes", "--plan-id", pid, env_extra=env)
         self.assertIn("no longer reclaimable", r["results"][str(repo / "build")])
         self.assertTrue((repo / "build" / "obj.o").exists())
 
     def test_yes_does_not_touch_held_entries(self):
         repo = self.lane("a", age_days=3)
         self.lsof_extra.write_text(f"n{repo}\n", encoding="utf-8")
-        r = self.run_reaper("--yes")
+        r = self.act()
         self.assertEqual(r["results"], {})
         self.assertTrue((repo / "build" / "obj.o").exists())
 
-    def test_leftover_from_an_interrupted_removal_is_finished(self):
-        repo = self.lane("a", build=False)
-        left = repo / ".reaping-build-1-2"
-        left.mkdir()
-        (left / "f").write_text("x" * 10, encoding="utf-8")
-        age(repo, 3)
-        r = self.run_reaper("--yes")
-        self.assertEqual(r["results"][str(left)], "removed")
-        self.assertFalse(left.exists())
+    def test_object_replaced_after_assessment_is_not_removed(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), reaper.Journal(self.root),
+                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        self.assertTrue(item.reclaimable)
+        # A different object takes the same name; the old one stays alive so
+        # the inode cannot be reused.
+        keep_old = repo / "elsewhere"
+        (repo / "build").rename(keep_old)
+        (repo / "build").mkdir()
+        (repo / "build" / "new-data").write_text("not what was assessed", encoding="utf-8")
+        self.assertIn("changed since it was assessed", reaper.remove(item, self.root))
+        self.assertTrue((repo / "build" / "new-data").exists())
+
+    def test_change_during_removal_puts_the_object_back(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), reaper.Journal(self.root),
+                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        with mock.patch.object(reaper, "modified_since", return_value=True):
+            result = reaper.remove(item, self.root)
+        self.assertIn("changed while it was being removed", result)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+        self.assertEqual(reaper.Journal(self.root).pending(), [])
+
+    def test_keep_marker_added_during_removal_puts_the_object_back(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), reaper.Journal(self.root),
+                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        real_rename = os.rename
+
+        def rename_then_mark(src, dst):
+            real_rename(src, dst)
+            if os.path.basename(dst).startswith(".reaping-"):
+                open(os.path.join(dst, ".reaper-keep"), "w").close()
+
+        with mock.patch.object(reaper.os, "rename", rename_then_mark):
+            result = reaper.remove(item, self.root)
+        self.assertIn("changed while it was being removed", result)
+        self.assertTrue((repo / "build" / ".reaper-keep").exists())
 
     def test_remove_refuses_symlink_outside_root_and_git(self):
         outside = self.tmp / "outside"
@@ -670,7 +787,7 @@ class Removal(Base):
                       reaper.remove(reaper.Item("lane", nested, "a"), self.root))
         self.assertTrue(nested.exists())
 
-    def test_pr_cache_survives_across_runs_but_open_is_not_cached(self):
+    def test_pr_cache_survives_across_dry_runs_but_open_is_not_cached(self):
         repo = self.lane("a", merged=False)
         self.pr(repo, "open")
         self.run_reaper()
@@ -678,13 +795,363 @@ class Removal(Base):
         self.assertReclaim(self.run_reaper(), "a", "build", "build")
 
 
+class QuarantineGuards(Base):
+    """`.reaping-*` names are trusted only when this tool's journal vouches for them."""
+
+    def test_unrecorded_reaping_directory_in_a_checkout_is_data(self):
+        repo = self.lane("a", age_days=9)
+        data = repo / ".reaping-user-notes"
+        data.mkdir()
+        (data / "notes.md").write_text("mine", encoding="utf-8")
+        age(self.root / "a", 9)
+        r = self.run_reaper()
+        self.assertIsNone(self.entry(r, "a", "leftover"))
+        self.assertHeld(r, "a", "lane", why="untracked files")
+        self.act()
+        self.assertTrue((data / "notes.md").exists())
+
+    def test_unrecorded_reaping_entry_at_lane_level_holds_the_lane_and_survives(self):
+        self.lane("a", age_days=9)
+        data = self.root / "a" / ".reaping-user-notes"
+        data.mkdir()
+        (data / "notes.md").write_text("mine", encoding="utf-8")
+        age(self.root / "a", 9)
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "lane", why="outside any checkout")
+        self.act()
+        self.assertTrue((data / "notes.md").exists())
+
+    def test_unrecorded_reaping_directory_at_the_root_is_never_touched(self):
+        self.lane("a", age_days=9)
+        data = self.root / ".reaping-lane-a-1-2"
+        data.mkdir()
+        (data / "f").write_text("x", encoding="utf-8")
+        age(data, 30)
+        r = self.act()
+        self.assertTrue((data / "f").exists())
+        self.assertNotIn(str(data), r["results"])
+
+    def test_tracked_reaping_directory_is_never_removed(self):
+        repo = self.lane("a", build=False)
+        (repo / ".reaping-tracked").mkdir()
+        (repo / ".reaping-tracked" / "f").write_text("kept in git", encoding="utf-8")
+        sh(repo, "git", "add", ".reaping-tracked/f")
+        sh(repo, "git", "commit", "-q", "-m", "tracked")
+        sh(repo, "git", "push", "-q", "origin", "main")
+        sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        age(repo, 3)
+        r = self.act()
+        self.assertIsNone(self.entry(r, "a", "leftover"))
+        self.assertTrue((repo / ".reaping-tracked" / "f").exists())
+
+    def test_journal_entry_with_a_different_inode_does_not_vouch(self):
+        repo = self.lane("a", build=False)
+        forged = repo / ".reaping-forged"
+        forged.mkdir()
+        (forged / "f").write_text("x", encoding="utf-8")
+        age(repo, 3)
+        reaper.Journal(self.root).record(forged, 1, 1, "build", repo / "build")
+        self.assertFalse(reaper.Journal(self.root).verified(forged))
+        r = self.act()
+        self.assertIsNone(self.entry(r, "a", "leftover"))
+        self.assertTrue((forged / "f").exists())
+
+    def test_interrupted_deletion_is_finished_on_retry(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        journal = reaper.Journal(self.root)
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), journal,
+                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
+            result = reaper.remove(item, self.root, journal)
+        self.assertIn("delete incomplete", result)
+        left = [p for p in repo.iterdir() if p.name.startswith(".reaping-")]
+        self.assertEqual(len(left), 1)
+        self.assertTrue((left[0] / "obj.o").exists())
+        # The next dry run offers it, the act pass finishes it.
+        r = self.run_reaper()
+        self.assertReclaim(r, "a", "leftover", left[0].name)
+        r = self.act()
+        self.assertEqual(r["results"][str(left[0])], "removed")
+        self.assertFalse(left[0].exists())
+        self.assertEqual(reaper.Journal(self.root).pending(), [])
+
+    def test_interrupted_whole_lane_deletion_at_the_root_is_recovered(self):
+        self.lane("a", age_days=9)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        journal = reaper.Journal(self.root)
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), journal,
+                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "lane")
+        self.assertTrue(item.reclaimable)
+        with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
+            self.assertIn("delete incomplete", reaper.remove(item, self.root, journal))
+        left = [p for p in self.root.iterdir() if p.name.startswith(".reaping-")]
+        self.assertEqual(len(left), 1)
+        r = self.act()
+        self.assertEqual(r["results"][str(left[0])], "removed")
+        self.assertFalse(left[0].exists())
+
+    def test_a_busy_quarantine_is_not_finished(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        journal = reaper.Journal(self.root)
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), journal,
+                             time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
+            reaper.remove(item, self.root, journal)
+        left = next(p for p in repo.iterdir() if p.name.startswith(".reaping-"))
+        self.lsof_extra.write_text(f"n{left}/obj.o\n", encoding="utf-8")
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "leftover", left.name, why="live process")
+
+
+class OptOutGuards(Base):
+    """A keep marker above an entry holds everything beneath it."""
+
+    def wrapper_lane(self, name="a", age_days=3):
+        repo = self.lane(name, age_days=age_days)
+        wrap = self.root / name / "wrap"
+        wrap.mkdir()
+        repo.rename(wrap / "repo")
+        age(self.root / name, age_days)
+        return wrap / "repo"
+
+    def test_control_wrapper_lane_build_is_reclaimable(self):
+        self.wrapper_lane()
+        self.assertReclaim(self.run_reaper(), "a", "build", "build")
+
+    def test_lane_level_keep_marker_vetoes_builds_artifacts_and_leftovers(self):
+        repo = self.wrapper_lane()
+        d = repo / "pkgroot"
+        d.mkdir()
+        (d / ".reaper-disposable").write_text("", encoding="utf-8")
+        (d / "f").write_text("x", encoding="utf-8")
+        (self.root / "a" / ".reaper-keep").write_text("", encoding="utf-8")
+        age(self.root / "a", 3)
+        r = self.run_reaper()
+        self.assertEqual([e for e in r["lanes"]["a"]["entries"] if e["reclaimable"]], [])
+        self.assertIsNone(self.entry(r, "a", "build"))
+        self.act()
+        self.assertTrue((repo / "build" / "obj.o").exists())
+        self.assertTrue((d / "f").exists())
+
+    def test_wrapper_level_keep_marker_vetoes_the_checkout_beneath(self):
+        repo = self.wrapper_lane()
+        (repo.parent / ".reaper-keep").write_text("", encoding="utf-8")
+        age(self.root / "a", 3)
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "build", "build", why="reaper-keep present on wrap")
+        self.act()
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_root_level_keep_marker_vetoes_everything(self):
+        repo = self.lane("a", age_days=9)
+        (self.root / ".reaper-keep").write_text("", encoding="utf-8")
+        r = self.act()
+        self.assertEqual(r["results"], {})
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+
+class NestedRepositoryGuards(Base):
+    def nested(self, parent, name="dep"):
+        d = parent / name
+        d.mkdir(parents=True)
+        sh(d, "git", "init", "-q", "-b", "main")
+        (d / "unpublished.txt").write_text("only copy", encoding="utf-8")
+        sh(d, "git", "add", "unpublished.txt")
+        sh(d, "git", "commit", "-q", "-m", "unpublished")
+        return d
+
+    def test_clone_inside_a_build_dir_holds_the_entry_and_survives(self):
+        repo = self.lane("a")
+        d = self.nested(repo / "build")
+        age(repo, 3)
+        self.assertHeld(self.run_reaper(), "a", "build", "build", why="holds a git repository")
+        self.act()
+        self.assertTrue((d / "unpublished.txt").exists())
+
+    def test_clone_inside_an_enrolled_entry_holds_it(self):
+        repo = self.lane("a", build=False)
+        (repo / "pkgroot").mkdir()
+        (repo / "pkgroot" / ".reaper-disposable").write_text("", encoding="utf-8")
+        self.nested(repo / "pkgroot")
+        age(repo, 3)
+        self.assertHeld(self.run_reaper(), "a", "artifact", "pkgroot", why="holds a git repository")
+
+    def test_worktree_metadata_file_inside_an_entry_holds_it(self):
+        repo = self.lane("a")
+        (repo / "build" / "wt").mkdir()
+        (repo / "build" / "wt" / ".git").write_text("gitdir: /elsewhere/.git/worktrees/x\n", encoding="utf-8")
+        age(repo, 3)
+        self.assertHeld(self.run_reaper(), "a", "build", "build", why="holds a git repository")
+
+    def test_bare_repository_inside_an_entry_holds_it(self):
+        repo = self.lane("a")
+        bare = repo / "build" / "mirror.git"
+        sh(repo, "git", "init", "-q", "--bare", str(bare))
+        age(repo, 3)
+        self.assertHeld(self.run_reaper(), "a", "build", "build", why="holds a git repository")
+
+    def test_unreadable_directory_inside_an_entry_fails_closed(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every directory")
+        repo = self.lane("a")
+        locked = repo / "build" / "locked"
+        locked.mkdir()
+        age(repo, 3)
+        os.chmod(locked, 0)
+        try:
+            self.assertHeld(self.run_reaper(), "a", "build", "build", why="unreadable")
+        finally:
+            os.chmod(locked, 0o755)
+
+    def test_clone_inside_a_checkout_entry_holds_the_whole_lane(self):
+        repo = self.lane("a", age_days=9)
+        self.nested(repo / "build")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="unassessed git repository")
+
+    def test_clone_deeper_than_any_scan_cap_holds_the_whole_lane(self):
+        self.lane("a", age_days=9)
+        deep = self.root / "a"
+        for part in "abcdefghijkl":
+            deep = deep / part
+        self.nested(deep.parent, deep.name)
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="unassessed git repository")
+
+
+class DurabilityGuards(Base):
+    """A whole lane goes only when everything it holds is on the remote right now."""
+
+    def commit(self, repo, name):
+        (repo / name).write_text(name, encoding="utf-8")
+        sh(repo, "git", "add", name)
+        sh(repo, "git", "commit", "-q", "-m", name)
+
+    def test_control_everything_pushed_frees_the_lane(self):
+        self.lane("a", age_days=9)
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+    def test_stale_remote_tracking_ref_is_not_a_durable_copy(self):
+        repo = self.lane("a", age_days=9)
+        self.commit(repo, "only-local.txt")
+        # The tracking ref claims origin/main has it; the remote does not.
+        sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="no durable copy")
+
+    def test_commit_reachable_only_from_a_local_tag_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        self.commit(repo, "tagged.txt")
+        sh(repo, "git", "tag", "keep-me")
+        sh(repo, "git", "reset", "-q", "--hard", "HEAD~1")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="refs/tags/keep-me")
+
+    def test_pushed_tag_is_durable(self):
+        repo = self.lane("a", age_days=9)
+        self.commit(repo, "tagged.txt")
+        sh(repo, "git", "tag", "keep-me")
+        sh(repo, "git", "push", "-q", "origin", "main", "keep-me")
+        sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        age(self.root / "a", 9)
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+    def test_local_branch_with_work_only_here_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "checkout", "-q", "-b", "wip")
+        self.commit(repo, "wip.txt")
+        sh(repo, "git", "checkout", "-q", "main")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="refs/heads/wip")
+
+    def test_merged_pr_head_is_durable(self):
+        repo = self.lane("a", merged=False, age_days=9)
+        self.pr(repo, "merged")
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+    def test_pr_merged_into_a_topic_branch_is_not_in_the_default_branch(self):
+        repo = self.lane("a", merged=False, age_days=9)
+        self.pr(repo, "merged-topic")
+        self.assertHeld(self.run_reaper(), "a", "lane", why="closed without a merge")
+
+    def test_unlistable_remote_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "config", f"url.{self.tmp}/missing.git.insteadOf", GH)
+        sh(repo, "git", "config", "--unset-all", f"url.{self.bares['a']}.insteadOf")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="could not be listed")
+
+
+class FreshPrState(Base):
+    def test_a_cached_closed_answer_does_not_survive_a_reopened_pr(self):
+        repo = self.lane("a", merged=False, age_days=3)
+        self.pr(repo, "closed")
+        dry = self.run_reaper()  # caches `closed` on disk
+        self.assertReclaim(dry, "a", "build", "build")
+        self.pr(repo, "open")
+        p = self.run_reaper("--yes", "--plan-id", dry["plan_id"], expect_rc=2)
+        self.assertIn("plan changed", p.stderr)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_the_acting_pass_never_reads_or_writes_the_cache(self):
+        repo = self.lane("a", merged=False, age_days=3)
+        self.pr(repo, "closed")
+        dry = self.run_reaper()
+        before = self.cache.read_text(encoding="utf-8")
+        calls = len(self.log.read_text(encoding="utf-8").splitlines())
+        self.run_reaper("--yes", "--plan-id", dry["plan_id"])
+        self.assertGreater(len(self.log.read_text(encoding="utf-8").splitlines()), calls)
+        self.assertEqual(self.cache.read_text(encoding="utf-8"), before)
+
+    def test_reassessment_sees_a_pr_reopened_after_the_plan(self):
+        repo = self.lane("a", merged=False, age_days=3)
+        self.pr(repo, "closed")
+        patcher = mock.patch.dict(os.environ, self.env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        journal = reaper.Journal(self.root)
+        cached = reaper.PrStates(self.cache, 6)
+        ctx = reaper.Context(self.root, live, cached, journal, time.time() - 12 * 3600, time.time() - 7 * DAY)
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        self.assertTrue(item.reclaimable, item.reasons)
+        cached.save()
+        self.pr(repo, "open")
+        args = mock.Mock(idle_hours=12, lane_idle_days=7, cache_file=str(self.cache), cache_ttl_hours=6)
+        with mock.patch.object(reaper, "LiveFiles", return_value=live):
+            fresh, why = reaper.reassess(item, args, self.root, journal)
+        self.assertIsNone(fresh)
+        self.assertIn("open", why)
+
+
+class ArgumentGuards(Base):
+    def test_negative_and_nonfinite_thresholds_are_rejected(self):
+        self.lane("a")
+        for flag, value in (("--idle-hours", "-1"), ("--lane-idle-days", "-1"),
+                            ("--idle-hours", "nan"), ("--cache-ttl-hours", "-5")):
+            with self.subTest(flag=flag, value=value):
+                p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), flag, value],
+                                   capture_output=True, text=True, env={**os.environ, **self.env})
+                self.assertEqual(p.returncode, 2, p.stderr)
+
+
 class Installer(unittest.TestCase):
     INSTALL = HERE.parent / "ci" / "install-lane-reaper-launchagent.sh"
 
-    def render(self, *args):
+    def render(self, *args, home=None, root="/tmp"):
         import plistlib
-        out = subprocess.run(["bash", str(self.INSTALL), "--print", "--root", "/tmp", *args],
-                             capture_output=True, check=True).stdout
+        env = {**os.environ, **({"HOME": home} if home else {})}
+        out = subprocess.run(["bash", str(self.INSTALL), "--print", "--root", root, *args],
+                             capture_output=True, check=True, env=env).stdout
         return plistlib.loads(out)
 
     def test_default_render_is_a_dry_run(self):
@@ -697,12 +1164,63 @@ class Installer(unittest.TestCase):
         self.assertTrue(plist["LowPriorityIO"])
         self.assertNotIn("$", json.dumps(plist))
 
-    def test_act_render_passes_yes(self):
-        self.assertIn("--yes", self.render("--act")["ProgramArguments"])
+    def test_acting_is_not_installable(self):
+        p = subprocess.run(["bash", str(self.INSTALL), "--print", "--root", "/tmp", "--act"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("plan id", p.stderr)
 
     def test_root_is_required(self):
         p = subprocess.run(["bash", str(self.INSTALL), "--print"], capture_output=True)
         self.assertEqual(p.returncode, 2)
+
+    def test_paths_with_xml_and_sed_metacharacters_round_trip(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("a&b", "a<b>c", "it's \"q\"", "x|y", "back\\slash &amp; z"):
+                with self.subTest(name=name):
+                    root = pathlib.Path(td) / name
+                    root.mkdir()
+                    home = pathlib.Path(td) / f"home {name}"
+                    home.mkdir()
+                    plist = self.render(home=str(home), root=str(root))
+                    argv = plist["ProgramArguments"]
+                    self.assertEqual(argv[argv.index("--root") + 1], str(root))
+                    self.assertEqual(plist["StandardOutPath"], f"{home}/Library/Logs/pulp-lane-reaper.log")
+                    self.assertIn(f"{home}/.local/bin", plist["EnvironmentVariables"]["PATH"])
+
+    def test_a_failed_lint_leaves_the_installed_plist_untouched(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            plist_dir = td / "agents"
+            plist_dir.mkdir()
+            installed = plist_dir / "com.danielraffel.pulp.lane-reaper.plist"
+            installed.write_text("previous good plist", encoding="utf-8")
+            fake = td / "bin"
+            fake.mkdir()
+            for tool, body in (("plutil", "#!/bin/sh\nexit 1\n"), ("launchctl", "#!/bin/sh\nexit 0\n")):
+                (fake / tool).write_text(body, encoding="utf-8")
+                (fake / tool).chmod(0o755)
+            root = td / "lanes"
+            root.mkdir()
+            env = {**os.environ, "HOME": str(td), "PULP_LANE_REAPER_PLIST_DIR": str(plist_dir),
+                   "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+            p = subprocess.run(["bash", str(self.INSTALL), "--root", str(root)],
+                               capture_output=True, text=True, env=env)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(installed.read_text(encoding="utf-8"), "previous good plist")
+            self.assertEqual([f.name for f in plist_dir.iterdir()], [installed.name])
+
+
+class InstrumentFailures(Base):
+    def test_unsuccessful_lsof_that_lists_this_process_still_refuses(self):
+        repo = self.lane("a", age_days=3)
+        p = self.run_reaper(expect_rc=3, env_extra={"STUB_LSOF_RC": "1"})
+        self.assertIn("lsof exited 1", p.stderr)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_control_successful_lsof_with_the_same_listing_runs(self):
+        self.lane("a", age_days=3)
+        self.assertReclaim(self.run_reaper(env_extra={"STUB_LSOF_RC": "0"}), "a", "build", "build")
 
 
 if __name__ == "__main__":

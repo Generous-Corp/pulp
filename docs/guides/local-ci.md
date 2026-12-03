@@ -9175,74 +9175,94 @@ workflow download should use the helper rather than a bare `curl -fsSL`.
 Agent lanes live in plain clones under `<worktrees>/lanes/<lane>/<clone>`, which
 `clean_worktree_builds.sh` and `clean_build_cov.sh` never see because they only
 walk `git worktree list`. `tools/scripts/clean_lane_builds.py` covers those
-clones. It is a dry run unless `--yes` is passed.
+clones. It is a dry run by default and prints a plan id; acting needs
+`--yes --plan-id <id>` with the id a person reviewed.
 
 ```bash
-python3 tools/scripts/clean_lane_builds.py --root /Volumes/Atelier/Code/agent-worktrees/lanes            # report
-python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --verbose                                    # explain every held entry
-python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes                           # act on one lane
+python3 tools/scripts/clean_lane_builds.py --root /Volumes/Atelier/Code/agent-worktrees/lanes             # report + plan id
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --verbose                                     # explain every held entry
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes --plan-id <id>             # act on that plan
 ```
 
 What it considers, per git checkout found up to three levels below the root:
 
-- top-level build directories (`build`, `build-*`, `build_*`, `_build`);
-- large untracked artifact entries (package outputs, extracted SDK copies;
-  the name patterns are `ARTIFACT_PATTERNS` in the script, the size floor is
-  `--min-artifact-mb`, default 100);
+- top-level build output directories (`build`, `build-*`, `build_*`, `_build`,
+  `.build`, `DerivedData`);
+- directories a person enrolled by putting a `.reaper-disposable` file in them
+  (an extracted SDK copy, a package staging tree). A directory is never guessed
+  to be disposable from its name or size: anything else is data;
 - the whole lane directory.
 
-A build or artifact entry is reclaimable only when all of these hold:
+A build or enrolled entry is reclaimable only when all of these hold:
 
 1. HEAD is an ancestor of the remote default branch, or a pull request that
    contains HEAD is merged or closed and none is open. `ghread` answers for
    Generous-Corp repositories and `ghapp` for danielraffel repositories; a
-   commit with no PR, an unknown owner or a failed call blocks. Merged and
-   closed answers are cached for six hours in
-   `~/.cache/pulp/lane-reaper/pr-states.json`, so a repeat run makes no calls.
+   commit with no PR, an unknown owner or a failed call blocks. A dry run
+   caches merged and closed answers for six hours in
+   `~/.cache/pulp/lane-reaper/pr-states.json`; the acting pass never uses it.
 2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`).
 3. No live process has a cwd or open file under the checkout. One `lsof`
    snapshot is taken per run and, as a control, must list the reaper itself;
-   a listing without it, or no `lsof`, stops the run with exit 3.
+   a listing without it, an `lsof` that exits nonzero, or no `lsof` stops the
+   run with exit 3.
 4. The tracked tree is clean.
-5. The entry holds no tracked file and has no `.reaper-keep` marker.
+5. The entry holds no tracked file, no `.reaper-keep` marker, and no git
+   repository, worktree file or bare repository anywhere inside it (an
+   unreadable directory counts as a hit).
+6. No `.reaper-keep` marker sits on the entry, its checkout, a wrapper
+   directory above it, its lane or the root; a marker holds everything beneath it.
 
 A whole lane is reclaimable only when every checkout in it:
 
-- has a head in the default branch or in a merged PR (a closed, unmerged PR frees
-  builds, never the lane);
+- has a head in the default branch or in a PR merged into the default branch (a
+  closed, unmerged PR frees builds, never the lane);
 - has a clean tracked tree and no untracked or git-ignored files outside build
-  and large artifact entries (a small `*sdk*` directory counts as ordinary data);
-- has no unpushed commit and no stash, owns no linked worktree under
-  `.git/worktrees`, and records no active worktree lineage.
+  and enrolled entries;
+- has no stash, owns no linked worktree under `.git/worktrees`, and records no
+  active worktree lineage;
+- has a durable copy of every local branch, tag and ref: each tip must be, or
+  be an ancestor of, a tip `git ls-remote` reports at that moment, or be the head
+  of a merged PR. Local remote-tracking refs are never trusted.
 
-The lane itself must also hold no file or directory outside its checkouts, no
-`.reaper-keep` inside any build or artifact entry, and no unassessed git
-repository; it must have been idle for 7 days (`--lane-idle-days`) with nothing
-open under it. A lane with no checkout is never reclaimed. Put an empty
-`.reaper-keep` file in a lane, checkout or entry to opt it out.
+The lane itself must also hold no file or directory outside its checkouts, and
+no git repository other than its checkouts anywhere inside it (including inside
+their build entries). It must have been idle for 7 days (`--lane-idle-days`)
+with nothing open under it. A lane with no checkout is never reclaimed. Put an
+empty `.reaper-keep` file in a root, lane, wrapper directory, checkout or entry
+to opt it out.
 
 `--root` must be a directory named `lanes` or hold a `.lane-reaper-root` file; any
 other root is refused with exit 2, so a directory of primary checkouts is never
 treated as a lane root.
 
-`--yes` re-measures with a fresh process listing, acts only on entries that are
-still reclaimable, renames each path to a `.reaping-*` sibling and removes only
-that renamed path. An interrupted removal leaves the `.reaping-*` directory,
-which the next run finishes once it is idle. Symlinks are never followed.
+Acting. The plan id covers the root and, per reclaimable target, its path,
+device, inode and modification time, so any change since the dry run refuses the
+whole pass (exit 2). Before each removal the target is assessed again from
+scratch with a fresh process listing and no cached PR answers, and must still be
+the same object. It is then renamed to a `.reaping-*` sibling, recorded first in
+`<root>/.lane-reaper-journal.json`; the renamed object is checked against the
+keep marker and the idle window once more (a change renames it back); and only
+that renamed path is deleted. A `.reaping-*` name the journal does not vouch for
+(same path, same inode) is ordinary data and is never touched. A journaled
+quarantine left by an interrupted deletion is offered again as a `leftover` and
+finished by the next acting pass once nothing has it open. Symlinks are never
+followed. A lock file in the root stops two acting passes at once.
 
 Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
 
 ### Scheduling it
 
-`tools/ci/install-lane-reaper-launchagent.sh` renders
-`tools/ci/com.danielraffel.pulp.lane-reaper.plist.template` into a daily 04:30
-LaunchAgent (nice 19, low-priority IO, log at `~/Library/Logs/pulp-lane-reaper.log`).
-Installing is an operator decision. Without `--act` the job only logs what it
-would reclaim; with `--act` it passes `--yes`. Install from a checkout that
-tracks main, because the job runs the script from that checkout.
+`tools/ci/install-lane-reaper-launchagent.sh` builds a daily 04:30 LaunchAgent
+(nice 19, low-priority IO, log at `~/Library/Logs/pulp-lane-reaper.log`) with
+python3's `plistlib`, lints the staged file and only then replaces the installed
+one. Installing is an operator decision. The job is always a dry run that logs
+what it would reclaim with the plan id; there is no unattended acting mode,
+because acting needs a reviewed plan id. Install from a checkout that tracks
+main, because the job runs the script from that checkout.
 
 ```bash
-tools/ci/install-lane-reaper-launchagent.sh --root /Volumes/Atelier/Code/agent-worktrees/lanes --act
+tools/ci/install-lane-reaper-launchagent.sh --root /Volumes/Atelier/Code/agent-worktrees/lanes
 tools/ci/install-lane-reaper-launchagent.sh --uninstall
 ```
 
