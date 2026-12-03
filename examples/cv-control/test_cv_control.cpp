@@ -71,7 +71,7 @@ TEST_CASE("a note that starts and ends inside one block still sounds") {
     off.sample_offset = 400;
     input.add(on);
     input.add(off);
-    REQUIRE(fixture.render(input) > 1e-3);  // about -60 dBFS; the note is far louder
+    REQUIRE(fixture.render(input) > 1e-3); // about -60 dBFS; the note is far louder
 
     // Negative control: a fresh processor given no MIDI stays silent.
     ProcessorFixture quiet;

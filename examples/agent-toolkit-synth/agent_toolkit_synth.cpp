@@ -46,8 +46,7 @@ void Synth::process(pulp::audio::BufferView<float>& output,
         if (!note_)
             return 0.0;
         const auto pitch = static_cast<double>(*note_) + detune;
-        return 2.0 * std::numbers::pi * 440.0 * std::pow(2.0, (pitch - 69.0) / 12.0) /
-               sample_rate_;
+        return 2.0 * std::numbers::pi * 440.0 * std::pow(2.0, (pitch - 69.0) / 12.0) / sample_rate_;
     };
     const auto apply = [&](const pulp::midi::MidiEvent& event) {
         if (event.is_note_on() && event.velocity() > 0)

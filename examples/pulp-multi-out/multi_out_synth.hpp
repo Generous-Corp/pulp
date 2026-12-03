@@ -134,7 +134,8 @@ class Processor : public format::Processor {
         const float gain = master_gain();
         const std::size_t ns = output.num_samples();
         render_with_events(midi_in, ns, [&](std::size_t start, std::size_t count) {
-            for (auto& v : voices_) v.render(output, start, count);
+            for (auto& v : voices_)
+                v.render(output, start, count);
         });
         apply_gain(output, gain, ns);
     }
@@ -150,10 +151,12 @@ class Processor : public format::Processor {
         };
         std::size_t ns = 0;
         for (std::size_t b = 0; b < audio.outputs.size(); ++b)
-            if (live(b)) ns = std::max(ns, audio.outputs[b].buffer.num_samples());
+            if (live(b))
+                ns = std::max(ns, audio.outputs[b].buffer.num_samples());
         render_with_events(midi_in, ns, [&](std::size_t start, std::size_t count) {
             for (std::size_t b = 0; b < audio.outputs.size() && b < voices_.size(); ++b) {
-                if (!live(b)) continue;
+                if (!live(b))
+                    continue;
                 auto& bus = audio.outputs[b];
                 const std::size_t bus_ns = bus.buffer.num_samples();
                 if (start < bus_ns)
@@ -161,7 +164,8 @@ class Processor : public format::Processor {
             }
         });
         for (std::size_t b = 0; b < audio.outputs.size(); ++b)
-            if (live(b)) apply_gain(audio.outputs[b].buffer, gain, audio.outputs[b].buffer.num_samples());
+            if (live(b))
+                apply_gain(audio.outputs[b].buffer, gain, audio.outputs[b].buffer.num_samples());
     }
 
     // Exposed for the headless routing test.
@@ -195,7 +199,8 @@ private:
             }
             handle_event(ev);
         }
-        if (pos < ns) render(pos, ns - pos);
+        if (pos < ns)
+            render(pos, ns - pos);
     }
 
     void handle_event(const midi::MidiEvent& ev) {
@@ -203,7 +208,8 @@ private:
             voices_[next_voice_].note_on(ev.note(), ev.velocity());
             next_voice_ = (next_voice_ + 1) % kNumVoices;
         } else if (ev.is_note_off() || (ev.is_note_on() && ev.velocity() == 0)) {
-            for (auto& v : voices_) v.note_off(ev.note());
+            for (auto& v : voices_)
+                v.note_off(ev.note());
         }
     }
 

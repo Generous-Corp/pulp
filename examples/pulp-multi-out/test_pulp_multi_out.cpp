@@ -269,7 +269,7 @@ TEST_CASE("multi-out: a note that starts and ends inside one block still sounds"
         proc.process(buffers, midi_in, midi_out, pctx);
         return bus_rms(harness.out_views[0].buffer);
     };
-    REQUIRE(render(true) > 1e-3f);  // about -60 dBFS; the note is far louder
+    REQUIRE(render(true) > 1e-3f); // about -60 dBFS; the note is far louder
     // Negative control: the same block with no MIDI stays silent.
     REQUIRE(render(false) == 0.0f);
 }
