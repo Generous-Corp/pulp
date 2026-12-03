@@ -1950,6 +1950,13 @@ if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
         set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
         list(APPEND _create_templates_default_labels pulp-vellum)
     endif()
+    # The scratch tree takes this build's UI mode, so a Vellum-mode build checks
+    # the templates in that mode.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=ON)
+    else()
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=OFF)
+    endif()
     add_test(NAME cmake-create-templates-default
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
