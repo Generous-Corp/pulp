@@ -5,7 +5,9 @@
 # pulp_vellum_sdk_adapter_probe(<out_var> SDK_PREFIX <dir> VERSION <version>)
 # sets <out_var> to the probe's path, or to "" for an SDK older than 0.2.5
 # that has none. An SDK of 0.2.5 or later without it is a configure error, so
-# doctor gpu never loses its rendering check silently.
+# doctor gpu never loses its rendering check silently. It is called only where
+# the bridge's tests are registered (a configure with PULP_BUILD_TESTS and
+# Catch2), so a configure without tests does not check for the probe.
 function(pulp_vellum_sdk_adapter_probe out_var)
     cmake_policy(PUSH)
     if(POLICY CMP0174)

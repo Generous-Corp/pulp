@@ -4666,14 +4666,21 @@ skipped.
 Pulp no longer builds its own adapter probe. Vellum ships
 `vellum-gpu-adapter-probe` in the SDK's `bin/` from 0.2.5, and
 `vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
-rendering health has one owner. `integrations/pulp-vellum/tests` registers the
-SDK's binary as the `vellum-sdk-gpu-adapter-probe` ctests (a pass with exit 0,
-and a fail with exit 1 under `--simulate-empty-adapter`; `run_adapter_probe.cmake`
-checks the exit status, which `PASS_REGULAR_EXPRESSION` alone ignores). A
-0.2.5-or-later SDK without it fails configure (`PulpVellumAdapterProbe.cmake`,
-called from `tests/adapter_probe_tests.cmake`; `cmake-vellum-adapter-probe-guard`
-configures that registration file against staged SDK trees, so dropping the
-call or the include fails it, not just a broken guard). Exit 4 from
+rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
+`PULP_BUILD_TESTS` and Catch2 (the only one that adds the bridge's tests),
+`integrations/pulp-vellum/tests` registers the SDK's binary as the
+`vellum-sdk-gpu-adapter-probe` ctests: a pass with exit 0, and a fail with
+exit 1 under `--simulate-empty-adapter`. `run_adapter_probe.cmake` checks the
+exit status and parses the one JSON result exactly (schema, verdict, reason,
+and the swatch counts as numbers); `PASS_REGULAR_EXPRESSION` alone ignored the
+exit status and matched substrings. In that same configure, a 0.2.5-or-later
+SDK without the probe fails configure (`PulpVellumAdapterProbe.cmake`, called
+from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
+the guard. `pulp-vellum-adapter-probe-configure` configures the whole project
+against the found SDK staged intact and with only its probe left out, so
+dropping the call or the include fails it, and
+`pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
+Exit 4 from
 diagnose-gpu only means the capability was unavailable: the selected Vellum
 (`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
 check is unavailable and leaves the reason to Vellum's report, never claiming

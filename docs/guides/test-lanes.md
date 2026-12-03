@@ -317,8 +317,11 @@ stopped compiling and no Pulp check noticed.
   `pulp doctor gpu`. It renders a fixed scene on the SDK's GPU runtime and
   judges the adapter identity and three sampled pixels. Its `pulp-vellum` ctest
   entries require a pass, and require that the same run with the adapter name
-  dropped fails with reason `empty-adapter`. From Vellum 0.2.5 a missing probe
-  fails the configure.
+  dropped fails with reason `empty-adapter`; the probe's exit status and its one
+  JSON result are both checked exactly. In that configure (tests on), a Vellum
+  0.2.5 or later SDK without the probe fails it, which
+  `pulp-vellum-adapter-probe-configure` proves by configuring the project
+  against the SDK with only the probe left out.
 - **MCP UI tools.** After the bridge, the lane builds `pulp-test-mcp-server` in
   the same configure and runs its `[ui]` cases with
   `PULP_TEST_VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`. The live

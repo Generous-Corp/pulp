@@ -1,18 +1,72 @@
-# Runs the Vellum SDK's GPU adapter probe and checks both its exit status and
-# its one-line JSON result, since a ctest PASS_REGULAR_EXPRESSION alone ignores
-# the exit status callers rely on.
-#   cmake -DPROBE=<path> -DEXPECT_RC=<n> -DEXPECT_REGEX=<regex> [-DARGS=<arg>] -P run_adapter_probe.cmake
-foreach(_required PROBE EXPECT_RC EXPECT_REGEX)
+# Runs the Vellum SDK's GPU adapter probe and checks its exit status and its
+# one-line JSON result exactly: the output must be one JSON object with schema
+# `pulp.gpu-adapter-probe.v1`, the expected `verdict` and `reason`, and the
+# swatch counts as numbers (`swatches_mismatched` exactly 0 for a pass).
+# A ctest PASS_REGULAR_EXPRESSION alone would ignore the exit status and accept
+# any output that merely contained the expected text.
+#   cmake -DPROBE=<path> -DEXPECT_RC=<n> -DEXPECT_VERDICT=<pass|fail>
+#         [-DEXPECT_REASON=<reason>] [-DARGS=<arg>] -P run_adapter_probe.cmake
+# With -DOUTPUT_FILE=<file> (and no PROBE) it checks that file as the probe's
+# output instead, which is how the malformed-output control runs it.
+foreach(_required EXPECT_RC EXPECT_VERDICT)
     if(NOT DEFINED ${_required})
         message(FATAL_ERROR "run_adapter_probe: ${_required} is required")
     endif()
 endforeach()
-execute_process(COMMAND "${PROBE}" ${ARGS}
-    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(DEFINED OUTPUT_FILE)
+    file(READ "${OUTPUT_FILE}" _out)
+    set(_rc "${EXPECT_RC}")
+    set(_err "")
+    set(_what "${OUTPUT_FILE}")
+else()
+    execute_process(COMMAND "${PROBE}" ${ARGS}
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    set(_what "${PROBE} ${ARGS}")
+endif()
 if(NOT _rc STREQUAL "${EXPECT_RC}")
-    message(FATAL_ERROR "${PROBE} ${ARGS} exited ${_rc}, expected ${EXPECT_RC}:\n${_out}${_err}")
+    message(FATAL_ERROR "${_what} exited ${_rc}, expected ${EXPECT_RC}:\n${_out}${_err}")
 endif()
-if(NOT _out MATCHES "${EXPECT_REGEX}")
-    message(FATAL_ERROR "${PROBE} ${ARGS} printed no /${EXPECT_REGEX}/:\n${_out}${_err}")
+string(STRIP "${_out}" _line)
+if(_line STREQUAL "" OR _line MATCHES "\n")
+    message(FATAL_ERROR "${_what} must print exactly one JSON line:\n${_out}${_err}")
 endif()
-message(STATUS "${PROBE} ${ARGS}: exit ${_rc}, ${_out}")
+string(JSON _type ERROR_VARIABLE _json_error TYPE "${_line}")
+if(_json_error OR NOT _type STREQUAL "OBJECT")
+    message(FATAL_ERROR "${_what} did not print a JSON object (${_json_error}):\n${_line}")
+endif()
+function(_field out_value out_type)
+    string(JSON _value ERROR_VARIABLE _error GET "${_line}" ${ARGN})
+    string(JSON _kind ERROR_VARIABLE _kind_error TYPE "${_line}" ${ARGN})
+    if(_error OR _kind_error)
+        message(FATAL_ERROR "${_what}: result has no `${ARGN}` (${_error}):\n${_line}")
+    endif()
+    set(${out_value} "${_value}" PARENT_SCOPE)
+    set(${out_type} "${_kind}" PARENT_SCOPE)
+endfunction()
+_field(_schema _schema_type schema)
+if(NOT _schema_type STREQUAL "STRING" OR NOT _schema STREQUAL "pulp.gpu-adapter-probe.v1")
+    message(FATAL_ERROR "${_what}: schema is `${_schema}`, not pulp.gpu-adapter-probe.v1:\n${_line}")
+endif()
+_field(_verdict _verdict_type verdict)
+if(NOT _verdict_type STREQUAL "STRING" OR NOT _verdict STREQUAL "${EXPECT_VERDICT}")
+    message(FATAL_ERROR "${_what}: verdict is `${_verdict}`, expected ${EXPECT_VERDICT}:\n${_line}")
+endif()
+if(DEFINED EXPECT_REASON)
+    _field(_reason _reason_type reason)
+    if(NOT _reason_type STREQUAL "STRING" OR NOT _reason STREQUAL "${EXPECT_REASON}")
+        message(FATAL_ERROR "${_what}: reason is `${_reason}`, expected ${EXPECT_REASON}:\n${_line}")
+    endif()
+endif()
+foreach(_count swatches_checked swatches_mismatched)
+    _field(_value _value_type ${_count})
+    if(NOT _value_type STREQUAL "NUMBER" OR NOT _value MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "${_what}: `${_count}` must be a non-negative integer, got `${_value}` (${_value_type}):\n${_line}")
+    endif()
+    set(_${_count} "${_value}")
+endforeach()
+if(EXPECT_VERDICT STREQUAL "pass")
+    if(NOT _swatches_mismatched EQUAL 0 OR _swatches_checked EQUAL 0)
+        message(FATAL_ERROR "${_what}: a pass needs checked swatches and none mismatched:\n${_line}")
+    endif()
+endif()
+message(STATUS "${_what}: exit ${_rc}, ${_line}")
