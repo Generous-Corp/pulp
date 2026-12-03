@@ -65,11 +65,31 @@ foreach(_name IN LISTS _names)
     endforeach()
 endforeach()
 string(APPEND _export
+    "add_library(Pulp::provider-case INTERFACE IMPORTED)\n"
+    "set_target_properties(Pulp::provider-case PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"Vellum::skiadawnprovider\"\n)\n"
+    "add_library(Pulp::config-prefix INTERFACE IMPORTED)\n"
+    "set_target_properties(Pulp::config-prefix PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"$<$<CONFIG:SkiaDebug>:Threads::Threads>\"\n)\n"
+    "add_library(Pulp::config-nested INTERFACE IMPORTED)\n"
+    "set_target_properties(Pulp::config-nested PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"$<$<AND:$<CONFIG:SkiaDebug>,$<PLATFORM_ID:Darwin>>:Threads::Threads>;"
+    "$<$<OR:$<CONFIG:DawnRelease>,$<CONFIG:WebGPU>>:-lm;-framework Metal>;"
+    "$<$<CONFIG:Release>:-lm;$<$<CONFIG:SkiaDebug>:Threads::Threads;-framework QuartzCore>>\"\n)\n"
+    "add_library(Pulp::nested-skia INTERFACE IMPORTED)\n"
+    "set_target_properties(Pulp::nested-skia PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"$<$<AND:$<CONFIG:Release>,$<PLATFORM_ID:Darwin>>:Threads::Threads;skia>\"\n)\n"
+    "add_library(Pulp::deep-dawn INTERFACE IMPORTED)\n"
+    "set_target_properties(Pulp::deep-dawn PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"$<$<CONFIG:Release>:-lm;$<$<CONFIG:SkiaDebug>:Threads::Threads;dawn_native>>\"\n)\n")
+set(_allowed_links
+    "Pulp::gpu-device;$<LINK_ONLY:pulp::runtime>;Vellum::SkiaDawnProvider;"
+    "/sdk/lib/libvellum-skia-dawn-provider-58490c5d53ce.dylib;Threads::Threads;"
+    "$<$<PLATFORM_ID:Darwin>:-framework Metal>;-framework QuartzCore;-lm;C:/sdk/lib/pulp-runtime.lib")
+string(APPEND _export
     "add_library(Pulp::allowed INTERFACE IMPORTED)\n"
     "set_target_properties(Pulp::allowed PROPERTIES\n"
-    "  INTERFACE_LINK_LIBRARIES \"Pulp::gpu-device;$<LINK_ONLY:pulp::runtime>;Vellum::SkiaDawnProvider;"
-    "/sdk/lib/libvellum-skia-dawn-provider-58490c5d53ce.dylib;Threads::Threads;"
-    "$<$<PLATFORM_ID:Darwin>:-framework Metal>;-framework QuartzCore;-lm;C:/sdk/lib/pulp-runtime.lib\"\n)\n")
+    "  INTERFACE_LINK_LIBRARIES \"${_allowed_links}\"\n)\n")
 file(WRITE "${WORK_DIR}/cross.cmake" "${_export}")
 execute_process(
     COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${WORK_DIR}" "-DEXPORT_FILE=${WORK_DIR}/cross.cmake"
@@ -90,11 +110,46 @@ string(FIND "${_text}" "Pulp::allowed links" _allowed_at)
 if(NOT _allowed_at EQUAL -1)
     list(APPEND _failures "an allowed link was refused: ${_text}")
 endif()
+string(FIND "${_text}" "Pulp::provider-case links Vellum::skiadawnprovider" _case_provider_at)
+if(_case_provider_at EQUAL -1)
+    list(APPEND _failures "case-distinct provider target was not refused: ${_text}")
+endif()
+string(FIND "${_text}" "Pulp::config-prefix links" _config_prefix_at)
+if(NOT _config_prefix_at EQUAL -1)
+    list(APPEND _failures "condition operand was treated as a link: ${_text}")
+endif()
+string(FIND "${_text}" "Pulp::config-nested links" _config_nested_at)
+if(NOT _config_nested_at EQUAL -1)
+    list(APPEND _failures "a nested condition operand was treated as a link: ${_text}")
+endif()
+string(FIND "${_text}" "Pulp::nested-skia links" _nested_skia_at)
+if(_nested_skia_at EQUAL -1)
+    list(APPEND _failures "skia inside a nested condition's list value was not refused: ${_text}")
+endif()
+string(FIND "${_text}" "Pulp::deep-dawn links" _deep_dawn_at)
+if(_deep_dawn_at EQUAL -1)
+    list(APPEND _failures "dawn inside a conditional nested in a list value was not refused: ${_text}")
+endif()
+
+# A provider lookalike must not satisfy the device control. This is a separate
+# export because the cross-product export intentionally has the exact provider.
+set(_bad_control "${WORK_DIR}/bad-control.cmake")
+file(WRITE "${_bad_control}"
+    "add_library(Pulp::gpu-device STATIC IMPORTED)\n"
+    "set_target_properties(Pulp::gpu-device PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"Vellum::SkiaDawnProviderLookalike\"\n)\n")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${WORK_DIR}" "-DEXPORT_FILE=${_bad_control}"
+            -P "${CHECKER}"
+    RESULT_VARIABLE _control_rc OUTPUT_VARIABLE _control_out ERROR_VARIABLE _control_err)
+if(_control_rc EQUAL 0 OR NOT "${_control_out}${_control_err}" MATCHES "does not link")
+    list(APPEND _failures "provider lookalike satisfied the device control: ${_control_out}${_control_err}")
+endif()
 
 # The same allowed links alone pass, so the refusal above is not the export
 # failing as a whole.
 _run_case(clean
-    "Pulp::gpu-device^$<LINK_ONLY:pulp::runtime>^Vellum::SkiaDawnProvider^/sdk/lib/libvellum-skia-dawn-provider-58490c5d53ce.dylib^$<$<PLATFORM_ID:Darwin>:-framework Metal>^-lm"
+    "${_allowed_links}"
     _rc _text)
 if(NOT _rc EQUAL 0)
     list(APPEND _failures "clean: an export linking only the provider was refused: ${_text}")
