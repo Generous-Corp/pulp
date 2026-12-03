@@ -653,6 +653,35 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
     return ok;
 }
 
+// The pack actually staged must be the pack that was validated: the source
+// can change after validation (a writable directory, a replaced archive). The
+// staged copy, which only this process can write, must carry byte-for-byte the
+// manifest that was validated, and its sample banks are checked again because
+// the bank files themselves are copied after validation. (Only the manifest
+// and the declared exports are staged, so the source-only checks, such as the
+// manifest's report paths, are not repeated here.)
+bool verify_staged_content(const fs::path& stage, const ContentManifest& validated,
+                           std::string& error) {
+    std::string load_error;
+    auto staged = load_manifest(stage, load_error);
+    if (!load_error.empty()) {
+        error = "the staged content pack is invalid: " + load_error;
+        return false;
+    }
+    if (staged.manifest_sha256 != validated.manifest_sha256) {
+        error = "the content pack changed while it was being copied; nothing was installed";
+        return false;
+    }
+    std::vector<std::string> issues;
+    if (!validate_sample_banks(stage, staged, issues)) {
+        error = "the staged content pack is invalid";
+        for (const auto& issue : issues)
+            error += "; " + issue;
+        return false;
+    }
+    return true;
+}
+
 void print_usage() {
     std::cout << "pulp content — validate and install data-only content packs\n\n"
               << "Usage:\n"
@@ -877,10 +906,13 @@ int cmd_install(const std::vector<std::string>& args) {
         std::cerr << "Error: content pack already installed; use `pulp content update` to replace it\n";
         return 1;
     }
+    // Copy into a private stage, validate what landed there, then publish it
+    // with one rename: no reader ever sees a partial or unvalidated pack.
     std::string error;
-    const bool copied = install_manifest_content(manifest, path, dest, error, limits);
-    if (!copied) {
-        fs::remove_all(dest, ec);
+    pulp::state::ContentStage stage;
+    if (!stage.create(data_root, error) ||
+        !install_manifest_content(manifest, path, stage.path(), error, limits) ||
+        !verify_staged_content(stage.path(), manifest, error) || !stage.publish(dest, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
@@ -968,19 +1000,17 @@ int cmd_update(const std::vector<std::string>& args) {
         return 1;
     }
 
-    // Stage the new version before touching the installed one: a pack refused
-    // while copying (a link, an unreadable file, a size cap) must leave the
-    // installed pack, the index and the data root exactly as they were. The
-    // stage sits next to the install when that directory already exists, so
-    // the final move is a rename; otherwise it lives in the temp directory.
-    const auto stage_parent =
-        fs::is_directory(dest.parent_path(), ec) ? dest.parent_path() : fs::temp_directory_path();
-    const auto stage =
-        stage_parent / (".pulp-content-update-stage-" + manifest.id + "-" + manifest.version + "-" +
-                        temporary_extract_root().filename().string());
+    // Stage and validate the new version before touching the installed one: a
+    // pack refused while copying or re-validating (a link, an unreadable file,
+    // a size cap, a source that changed) leaves the installed pack, the index
+    // and the data root exactly as they were. The stage is private and outside
+    // the Content tree, and on the install's volume, so publishing it is one
+    // rename.
     std::string error;
-    if (!install_manifest_content(manifest, path, stage, error, limits)) {
-        fs::remove_all(stage, ec);
+    pulp::state::ContentStage stage;
+    if (!stage.create(data_root, error) ||
+        !install_manifest_content(manifest, path, stage.path(), error, limits) ||
+        !verify_staged_content(stage.path(), manifest, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
@@ -991,13 +1021,11 @@ int cmd_update(const std::vector<std::string>& args) {
     if (had_previous) {
         fs::remove_all(backup, ec);
         if (ec) {
-            fs::remove_all(stage, ec);
             std::cerr << "Error: failed to clear update backup: " << ec.message() << "\n";
             return 1;
         }
         fs::rename(dest, backup, ec);
         if (ec) {
-            fs::remove_all(stage, ec);
             std::cerr << "Error: failed to back up existing content before update: " << ec.message() << "\n";
             return 1;
         }
@@ -1006,26 +1034,15 @@ int cmd_update(const std::vector<std::string>& args) {
     auto rollback = [&]() {
         std::error_code rollback_ec;
         fs::remove_all(dest, rollback_ec);
-        fs::remove_all(stage, rollback_ec);
         if (had_previous) {
             fs::rename(backup, dest, rollback_ec);
         }
         write_index(data_root);
     };
 
-    fs::create_directories(dest.parent_path(), ec);
-    if (!ec)
-        fs::rename(stage, dest, ec);
-    if (ec) {
-        // A stage in the temp directory can sit on another volume; copy it.
-        ec.clear();
-        fs::copy(stage, dest, fs::copy_options::recursive, ec);
-        std::error_code stage_ec;
-        fs::remove_all(stage, stage_ec);
-    }
-    if (ec) {
+    if (!stage.publish(dest, error)) {
         rollback();
-        std::cerr << "Error: failed to move the staged update into place: " << ec.message();
+        std::cerr << "Error: " << error;
         if (had_previous) std::cerr << " (rolled back previous content)";
         std::cerr << "\n";
         return 1;

@@ -1978,6 +1978,59 @@ TEST_CASE("runtime content installer refuses a hard-linked file in a directory p
     REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
 }
 
+TEST_CASE("runtime content installer publishes only the pack it validated",
+          "[state][preset][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-identity");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.changed-expansion", "0.1.0");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto install_root = data_root / "Content" / "dev.pulp.test.plugin" /
+                              "dev.pulp.test.changed-expansion" / "0.1.0";
+
+    // The preview validated one manifest; the copy then reads a changed one.
+    set_content_copy_after_scan_for_testing(
+        [&] { std::ofstream(source / "pulp.package.json", std::ios::app) << "\n"; });
+    auto refused = install_content_pack(source, manifest, data_root, true);
+    set_content_copy_after_scan_for_testing({});
+    REQUIRE_FALSE(refused.ok);
+    REQUIRE(std::any_of(refused.issues.begin(), refused.issues.end(), [](const std::string& issue) {
+        return issue.find("source-changed") != std::string::npos;
+    }));
+    REQUIRE_FALSE(fs::exists(install_root));
+    REQUIRE_FALSE(fs::exists(data_root / ".pulp-content-staging"));
+
+    // Control: the unchanged pack installs, and no stage is left behind.
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+    REQUIRE(fs::exists(install_root / "pulp.package.json"));
+    REQUIRE_FALSE(fs::exists(data_root / ".pulp-content-staging"));
+}
+
+TEST_CASE("runtime content inventory never sees a stage", "[state][preset][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-stage-hidden");
+    const auto data_root = sandbox.root / "user-data";
+    write_source_content_pack(data_root / ".pulp-content-staging" / "stage-inflight",
+                              "dev.pulp.test.staged-expansion", "0.1.0");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.real-expansion", "0.1.0");
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+    ContentRegistry registry(data_root);
+    const auto packs = registry.packs_for_plugin(manifest);
+    REQUIRE(packs.size() == 1);
+    REQUIRE(packs.front().id == "dev.pulp.test.real-expansion");
+    std::ifstream index_file(data_root / "Content" / "index.json");
+    const std::string index((std::istreambuf_iterator<char>(index_file)),
+                            std::istreambuf_iterator<char>());
+    REQUIRE(index.find("dev.pulp.test.staged-expansion") == std::string::npos);
+}
+
 #ifndef _WIN32
 TEST_CASE("content copy reads each file from the descriptor it checked",
           "[state][content][links][security]") {
@@ -2045,17 +2098,28 @@ TEST_CASE("content copy reads each file from the descriptor it checked",
     }
 
     SECTION("a file swapped for a hard link") {
+        // Probe first: skip only a filesystem that cannot hard-link here.
+        {
+            std::error_code probe_ec;
+            const auto probe = sandbox.root / "outside" / "probe-link";
+            fs::create_hard_link(secret, probe, probe_ec);
+            if (probe_ec == std::errc::operation_not_supported ||
+                probe_ec == std::errc::cross_device_link)
+                SKIP("the temp filesystem does not support hard links here: " + probe_ec.message());
+            INFO("create_hard_link probe: " << probe_ec.message());
+            REQUIRE_FALSE(probe_ec);
+            fs::remove(probe);
+        }
         std::string error;
-        bool linked = true;
+        std::error_code link_ec;
         REQUIRE_FALSE(copy_with_swap(
             [&] {
                 fs::remove(preset);
-                std::error_code ec;
-                fs::create_hard_link(secret, preset, ec);
-                linked = !ec;
+                fs::create_hard_link(secret, preset, link_ec);
             },
             error));
-        REQUIRE(linked);
+        INFO("create_hard_link: " << link_ec.message());
+        REQUIRE_FALSE(link_ec);
         REQUIRE(error.find("more than one hard link") != std::string::npos);
         REQUIRE_FALSE(dest_holds_secret());
     }

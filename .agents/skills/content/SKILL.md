@@ -116,9 +116,15 @@ writes anything. A hard link inside the pack can name a file outside it, and
 no path check can tell the two apart. A pack can also change after that scan,
 so on POSIX each file is opened beneath the pack root without following a
 link, and its type and link count are checked on the descriptor the bytes are
-read from. FIFOs, sockets and devices are skipped by the scan and refused if
-they appear under a scanned name. `.pulpcontent` archives are unpacked by
-miniz, which writes no links.
+read from; the Windows branch still checks and copies by path. Discovered
+file names must pass `is_safe_relative_path`. FIFOs, sockets and devices are
+skipped by the scan and refused if they appear under a scanned name.
+`.pulpcontent` archives are unpacked by miniz, which writes no links.
+
+Install and update (CLI and `install_content_pack`) stage the pack privately
+under `<data root>/.pulp-content-staging`, validate the staged copy, compare its
+manifest SHA-256 with the one validated, and publish by one rename: a source
+that changes after validation is refused, not installed.
 
 ## Archives are size-budgeted from the central directory
 

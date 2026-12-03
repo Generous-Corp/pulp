@@ -5,6 +5,7 @@
 #include "../tools/cli/content_commands.hpp"
 #include "../tools/cli/kit_commands.hpp"
 
+#include "../core/content/src/content_copy.hpp"
 #include "../external/miniz/miniz.h"
 
 #include <pulp/runtime/crypto.hpp>
@@ -619,6 +620,124 @@ TEST_CASE("pulp content update refused while copying leaves the install and inde
         REQUIRE(fs::is_empty(data.path));
     }
 }
+
+namespace {
+// Clears the content-copy test seam however the test case exits.
+struct AfterScanHook {
+    explicit AfterScanHook(std::function<void()> hook) {
+        pulp::state::set_content_copy_after_scan_for_testing(std::move(hook));
+    }
+    ~AfterScanHook() {
+        pulp::state::set_content_copy_after_scan_for_testing({});
+    }
+};
+
+const std::string kFixturePlugin = "dev.pulp.fixtures.content-target";
+const std::string kFixturePackId = "dev.pulp.fixtures.basic-content-pack";
+
+fs::path copy_fixture_pack(const fs::path& to) {
+    fs::create_directories(to);
+    fs::copy(repo_root() / "fixtures/packages/basic-content-pack", to,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    return to;
+}
+} // namespace
+
+TEST_CASE("pulp content install publishes only the pack it validated", "[cli][content][security]") {
+    // The source changes after validation (a writable pack directory): the
+    // staged copy is validated again, and a manifest that differs from the one
+    // validated is refused before anything is published.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    const auto manifest = pack.path / "pulp.package.json";
+    {
+        AfterScanHook hook([&] { std::ofstream(manifest, std::ios::app) << "\n"; });
+        REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 1);
+    }
+    REQUIRE(fs::is_empty(data.path));
+
+    // Control: the unchanged pack installs.
+    REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                         data.path.string(), "--yes"}) == 0);
+    REQUIRE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0" /
+                       "pulp.package.json"));
+    REQUIRE_FALSE(fs::exists(data.path / ".pulp-content-staging"));
+}
+
+#ifndef _WIN32
+TEST_CASE("pulp content stages in a private directory it creates itself",
+          "[cli][content][security]") {
+    TempDir data;
+    TempDir pack;
+    TempDir outside;
+    copy_fixture_pack(pack.path);
+    const auto staging_parent = data.path / ".pulp-content-staging";
+
+    SECTION("an entry already in the staging directory is neither reused nor removed") {
+        write_file(staging_parent / "stage-AAAAAA" / "sentinel.txt", "left alone\n");
+        REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 0);
+        REQUIRE(cmd_content({"update", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 0);
+        REQUIRE(read_file(staging_parent / "stage-AAAAAA" / "sentinel.txt") == "left alone\n");
+        std::vector<std::string> entries;
+        for (const auto& entry : fs::directory_iterator(staging_parent))
+            entries.push_back(entry.path().filename().string());
+        REQUIRE(entries == std::vector<std::string>{"stage-AAAAAA"});
+    }
+
+    SECTION("a staging directory that is a symlink is refused") {
+        fs::create_directory_symlink(outside.path, staging_parent);
+        REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 1);
+        REQUIRE(fs::is_empty(outside.path));
+        REQUIRE_FALSE(fs::exists(data.path / "Content"));
+    }
+}
+
+TEST_CASE("pulp content never lists or indexes a stage", "[cli][content][security]") {
+    // A stage holds a complete, valid pack until it is published; it lives
+    // outside the Content tree, so no reader can see it in that window.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    copy_fixture_pack(data.path / ".pulp-content-staging" / "stage-inflight");
+    REQUIRE(cmd_content({"rescan", "--root", data.path.string()}) == 0);
+    int exit_code = -1;
+    const auto listed = capture_stdout_for(
+        [&] { return cmd_content({"list", "--json", "--root", data.path.string()}); }, exit_code);
+    REQUIRE(exit_code == 0);
+    REQUIRE(listed.find(kFixturePackId) == std::string::npos);
+    REQUIRE(read_file(data.path / "Content" / "index.json").find(kFixturePackId) ==
+            std::string::npos);
+    // Control: once installed, the same pack is listed.
+    REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                         data.path.string(), "--yes"}) == 0);
+    const auto after = capture_stdout_for(
+        [&] { return cmd_content({"list", "--json", "--root", data.path.string()}); }, exit_code);
+    REQUIRE(after.find(kFixturePackId) != std::string::npos);
+}
+
+TEST_CASE("pulp content reports a failed publish and writes nothing piecemeal",
+          "[cli][content][security]") {
+    // Publication is one rename; when it cannot happen the error is reported
+    // and no file is copied into the public destination instead.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    const auto plugin_dir = data.path / "Content" / kFixturePlugin;
+    fs::create_directories(plugin_dir);
+    fs::permissions(plugin_dir, fs::perms::owner_read | fs::perms::owner_exec);
+    const int rc = cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                                data.path.string(), "--yes"});
+    fs::permissions(plugin_dir, fs::perms::owner_all);
+    REQUIRE(rc == 1);
+    REQUIRE(fs::is_empty(plugin_dir));
+    REQUIRE_FALSE(fs::exists(data.path / ".pulp-content-staging"));
+}
+#endif
 
 TEST_CASE("pulp content rescan rebuilds the content index without touching packs",
           "[cli][content]") {

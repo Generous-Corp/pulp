@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <system_error>
@@ -12,6 +13,7 @@
 #ifndef _WIN32
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -189,6 +191,11 @@ bool scan_directory(int dir_fd, const fs::path& rel_dir, std::vector<fs::path>& 
         if (name == "." || name == "..")
             continue;
         const fs::path rel = rel_dir / name;
+        if (!pulp::runtime::is_safe_relative_path(rel)) {
+            error = "Unsafe file name in content pack: `" + rel.generic_string() + "`";
+            ok = false;
+            break;
+        }
         struct stat st{};
         if (::fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
             error = metadata_failure(rel, errno);
@@ -324,7 +331,16 @@ bool check_path_file(const fs::path& source, const fs::path& rel, std::string& e
 
 #endif
 
+std::function<void()>& after_scan_for_testing() {
+    static std::function<void()> hook;
+    return hook;
+}
+
 } // namespace
+
+void set_content_copy_after_scan_for_testing(std::function<void()> hook) {
+    after_scan_for_testing() = std::move(hook);
+}
 
 bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_root,
                              const std::vector<std::string>& declared_paths, std::string& error,
@@ -378,6 +394,10 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
         for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
              it.increment(ec)) {
             const auto rel = it->path().lexically_relative(source_root);
+            if (!pulp::runtime::is_safe_relative_path(rel)) {
+                error = "Unsafe file name in content pack: `" + rel.generic_string() + "`";
+                return false;
+            }
             if (fs::is_symlink(it->symlink_status(ec))) {
                 error = kSymlinkRefusal;
                 return false;
@@ -397,6 +417,8 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
 
     if (options.after_scan)
         options.after_scan();
+    else if (after_scan_for_testing())
+        after_scan_for_testing()();
 
     std::error_code create_ec;
     fs::create_directories(dest_root, create_ec);
@@ -428,6 +450,90 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
         }
 #endif
     }
+    return true;
+}
+
+ContentStage::~ContentStage() {
+    std::error_code ec;
+    if (!published_ && !stage_.empty())
+        fs::remove_all(stage_, ec);
+    // Innermost first; fs::remove leaves a directory that is not empty.
+    for (auto it = created_.rbegin(); it != created_.rend(); ++it)
+        fs::remove(*it, ec);
+}
+
+bool ContentStage::create(const fs::path& data_root, std::string& error) {
+    const auto parent = data_root / ".pulp-content-staging";
+    std::vector<fs::path> missing;
+    std::error_code ec;
+    for (auto p = parent; !p.empty() && !fs::exists(fs::symlink_status(p, ec));
+         p = p.parent_path()) {
+        missing.push_back(p);
+        if (p == p.parent_path())
+            break;
+    }
+    for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+        if (fs::create_directory(*it, ec))
+            created_.push_back(*it);
+        if (ec) {
+            error = "Failed to create " + it->string() + ": " + ec.message();
+            return false;
+        }
+    }
+    const auto status = fs::symlink_status(parent, ec);
+    if (ec || !fs::is_directory(status)) {
+        error = "Refusing content staging directory " + parent.string() +
+                ": it is not a plain directory";
+        return false;
+    }
+#ifndef _WIN32
+    std::string pattern = (parent / "stage-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        error = "Failed to create a content stage in " + parent.string() + ": " +
+                std::generic_category().message(errno);
+        return false;
+    }
+    stage_ = pattern;
+    return true;
+#else
+    // LCOV_EXCL_START
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const auto candidate =
+            parent / ("stage-" +
+                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                      "-" + std::to_string(attempt));
+        if (fs::create_directory(candidate, ec)) {
+            stage_ = candidate;
+            return true;
+        }
+        if (ec)
+            break;
+    }
+    error = "Failed to create a content stage in " + parent.string() + ": " + ec.message();
+    return false;
+    // LCOV_EXCL_STOP
+#endif
+}
+
+bool ContentStage::publish(const fs::path& dest, std::string& error) {
+    std::error_code ec;
+    if (fs::exists(fs::symlink_status(dest, ec))) {
+        error = "Refusing to publish content over existing " + dest.string();
+        return false;
+    }
+    fs::create_directories(dest.parent_path(), ec);
+    if (!ec)
+        fs::rename(stage_, dest, ec);
+    if (ec) {
+        error = "Failed to move the staged content into " + dest.string() + ": " + ec.message();
+        return false;
+    }
+    published_ = true;
+    // mkdtemp made the stage owner-only; give it the mode a new directory gets.
+    fs::permissions(dest,
+                    fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                        fs::perms::others_read | fs::perms::others_exec,
+                    fs::perm_options::replace, ec);
     return true;
 }
 

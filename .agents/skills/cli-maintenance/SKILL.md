@@ -2591,10 +2591,17 @@ Guard each entry with `if(TARGET …)` (the importer target exists only with
 (`core/content/src/content_copy.hpp`, included by relative path so it adds
 no public header), the one copy the CLI and `install_content_pack` share. It
 refuses a symlink or a hard-linked file, because a hard link can name bytes
-outside the pack, and reads each file from the descriptor it checked; see the
-`content` skill. Do not reintroduce a path-based `fs::copy_file` beside it.
-`pulp content update` stages the new version before it moves the installed one
-aside, so a pack refused while copying leaves the install and index untouched.
+outside the pack, and on POSIX reads each file from the descriptor it checked
+(the Windows branch still checks and copies by path); see the `content` skill.
+Do not reintroduce a path-based `fs::copy_file` beside it.
+`pulp content install` and `update` copy into a `pulp::state::ContentStage`
+(an owner-only `mkdtemp` under `<data root>/.pulp-content-staging`, outside the
+`Content` tree every inventory reader walks), validate the staged copy again,
+require its manifest SHA-256 to equal the one validated, and publish it with one
+rename. A pack refused at any step leaves the install, the index and a fresh
+data root untouched, and no reader ever sees a partial pack. Never stage inside
+`Content/`, and never fall back to copying into the public destination when the
+rename fails.
 
 ## `$PULP_HOME/cache` holds directories, not only files
 

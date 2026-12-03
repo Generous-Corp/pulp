@@ -1030,14 +1030,36 @@ ContentInstallResult install_content_pack(const fs::path& input,
                                 "explicit update flow to replace it");
         return result;
     }
-    fs::remove_all(result.preview.install_root, ec);
+    // Copy into a private stage, validate the staged copy (the source can
+    // change after the preview), and publish it with one rename, so no reader
+    // ever sees a partial or unvalidated pack.
     std::string error;
-    const bool copied =
-        local->archive ? extract_archive_content(input, result.preview.install_root, error, limits)
-                       : copy_declared_content(local->root, result.preview.install_root,
-                                               local->exported_paths, error);
+    ContentStage stage;
+    if (!stage.create(data_root, error)) {
+        result.issues.push_back(error);
+        return result;
+    }
+    const bool copied = local->archive ? extract_archive_content(input, stage.path(), error, limits)
+                                       : copy_declared_content(local->root, stage.path(),
+                                                               local->exported_paths, error);
     if (!copied) {
-        fs::remove_all(result.preview.install_root, ec);
+        result.issues.push_back(error);
+        return result;
+    }
+    std::vector<std::string> staged_issues;
+    const auto staged =
+        load_local_content_manifest(stage.path(), staged_issues, false, true, limits);
+    if (!staged || !staged_issues.empty()) {
+        result.issues.push_back("staged-invalid: the staged content pack is invalid");
+        result.issues.insert(result.issues.end(), staged_issues.begin(), staged_issues.end());
+        return result;
+    }
+    if (staged->manifest_sha256 != local->manifest_sha256) {
+        result.issues.push_back(
+            "source-changed: the content pack changed while it was being copied");
+        return result;
+    }
+    if (!stage.publish(result.preview.install_root, error)) {
         result.issues.push_back(error);
         return result;
     }
