@@ -104,6 +104,89 @@ set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
     LABELS "format"
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
+# The hot-reload shell's header is view-coupled with the macro 1, so the
+# per-header compile above leaves it out; with the macro 0 it is the view-free
+# ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
+# from Vellum. Its include closure, as the compiler's own preprocessor reads it
+# with the macro 0 (`-E -M`, which compiles nothing), must reach no pulp/view,
+# pulp/canvas, pulp/render or vellum header. It preprocesses with what
+# format-core builds with in this configuration: its include directories and
+# definitions, the toolchain and configuration flags (CMAKE_CXX_FLAGS and the
+# build type's), its compile options, its language standard and the macOS
+# sysroot, deployment target and architecture; the checker applies the
+# legacy-view override after all of them. The include directories on the
+# command line are also the test's recorded inputs, so a change to any header
+# in the closure selects it.
+set(_ui_free_closure_flags "")
+set(_ui_free_closure_cxx_flags "${CMAKE_CXX_FLAGS}")
+if(CMAKE_BUILD_TYPE)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _ui_free_closure_config)
+    string(APPEND _ui_free_closure_cxx_flags " ${CMAKE_CXX_FLAGS_${_ui_free_closure_config}}")
+endif()
+separate_arguments(_ui_free_closure_cxx_flags NATIVE_COMMAND "${_ui_free_closure_cxx_flags}")
+foreach(_flag IN LISTS _ui_free_closure_cxx_flags)
+    list(APPEND _ui_free_closure_flags "--flag=${_flag}")
+endforeach()
+get_property(_ui_free_closure_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_ui_free_closure_multi)
+    foreach(_config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        string(TOUPPER "${_config}" _config_upper)
+        separate_arguments(_config_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS_${_config_upper}}")
+        foreach(_flag IN LISTS _config_flags)
+            list(APPEND _ui_free_closure_flags "$<$<CONFIG:${_config}>:--flag=${_flag}>")
+        endforeach()
+    endforeach()
+endif()
+# The language standard: the target's CXX_STANDARD raised by any cxx_std_NN
+# compile feature it requires, spelled the way CMake spells it for this compiler.
+get_target_property(_ui_free_closure_std pulp-format-core CXX_STANDARD)
+if(NOT _ui_free_closure_std)
+    set(_ui_free_closure_std "${CMAKE_CXX_STANDARD}")
+endif()
+get_target_property(_ui_free_closure_features pulp-format-core COMPILE_FEATURES)
+foreach(_feature IN LISTS _ui_free_closure_features)
+    if(_feature MATCHES "^cxx_std_([0-9]+)$" AND CMAKE_MATCH_1 GREATER _ui_free_closure_std)
+        set(_ui_free_closure_std "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+get_target_property(_ui_free_closure_ext pulp-format-core CXX_EXTENSIONS)
+if(_ui_free_closure_ext AND CMAKE_CXX${_ui_free_closure_std}_EXTENSION_COMPILE_OPTION)
+    set(_ui_free_closure_std_flag "${CMAKE_CXX${_ui_free_closure_std}_EXTENSION_COMPILE_OPTION}")
+else()
+    set(_ui_free_closure_std_flag "${CMAKE_CXX${_ui_free_closure_std}_STANDARD_COMPILE_OPTION}")
+endif()
+if(_ui_free_closure_std_flag)
+    list(APPEND _ui_free_closure_flags "--flag=${_ui_free_closure_std_flag}")
+endif()
+if(APPLE AND CMAKE_OSX_SYSROOT)
+    list(APPEND _ui_free_closure_flags "--flag=-isysroot" "--flag=${CMAKE_OSX_SYSROOT}")
+endif()
+if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND _ui_free_closure_flags "--flag=-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    # -M takes one architecture; the closure does not depend on which.
+    list(GET CMAKE_OSX_ARCHITECTURES 0 _ui_free_closure_arch)
+    list(APPEND _ui_free_closure_flags "--flag=-arch" "--flag=${_ui_free_closure_arch}")
+endif()
+if(CMAKE_CXX_COMPILER_TARGET)
+    list(APPEND _ui_free_closure_flags "--flag=--target=${CMAKE_CXX_COMPILER_TARGET}")
+endif()
+add_test(NAME format-reloadable-shell-ui-free-closure
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        --header "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/reload/reloadable_shell.hpp"
+        "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INCLUDE_DIRECTORIES>,;--include-dir;>"
+        "--define=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_DEFINITIONS>,;--define=>"
+        ${_ui_free_closure_flags}
+        "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_OPTIONS>,;--flag=>"
+    COMMAND_EXPAND_LISTS)
+set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
+    LABELS "format;reload" TIMEOUT 60)
+add_test(NAME ui-free-header-closure-selftest
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_ui_free_header_closure.py")
+set_tests_properties(ui-free-header-closure-selftest PROPERTIES
+    LABELS "format" TIMEOUT 60)
 add_test(NAME format-header-view-boundary-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
 set_tests_properties(format-header-view-boundary-selftest PROPERTIES
@@ -344,6 +427,7 @@ foreach(_header IN LISTS _format_macro_zero_view_free_headers)
 endforeach()
 set(_header_tu_dir "${CMAKE_CURRENT_BINARY_DIR}/format_core_ui_free_headers")
 set(_header_tus "")
+set(_ui_free_public_headers "")
 foreach(_header IN LISTS _format_public_headers)
     if(_header IN_LIST _format_view_headers)
         continue()
@@ -358,6 +442,7 @@ foreach(_header IN LISTS _format_public_headers)
     set(_tu "${_header_tu_dir}/${_id}.cpp")
     file(CONFIGURE OUTPUT "${_tu}" CONTENT "#include <${_header}>\n")
     list(APPEND _header_tus "${_tu}")
+    list(APPEND _ui_free_public_headers "${_header}")
 endforeach()
 list(LENGTH _header_tus _header_tu_count)
 list(LENGTH _format_view_headers _format_view_header_count)
@@ -393,6 +478,43 @@ if(APPLE)
     # Some format headers declare Objective-C classes for the AU adapters.
     set_source_files_properties(${_header_tus} PROPERTIES COMPILE_OPTIONS "-xobjective-c++")
 endif()
+
+# Every header above, and the macro-0 view-free ones, together: their include
+# closure as the preprocessor reads it at macro 0 must reach no pulp/view,
+# pulp/canvas, pulp/render or vellum header. The compile above catches a
+# header that names pulp::view; this catches one that includes the UI layer
+# or Vellum without naming it. It reads the headers with the include path and
+# definitions those compiles use (their linked dependencies included), and
+# the same flags as the hot-reload shell's closure above.
+set(_ui_free_aggregate "${_header_tu_dir}/all_ui_free_headers.hpp")
+set(_ui_free_aggregate_text "")
+foreach(_header IN LISTS _ui_free_public_headers _format_macro_zero_view_free_headers)
+    string(APPEND _ui_free_aggregate_text "#include <${_header}>\n")
+endforeach()
+file(CONFIGURE OUTPUT "${_ui_free_aggregate}" CONTENT "${_ui_free_aggregate_text}")
+set(_ui_free_aggregate_flags ${_ui_free_closure_flags})
+if(APPLE)
+    list(APPEND _ui_free_aggregate_flags "--flag=-xobjective-c++")
+endif()
+add_test(NAME format-core-public-headers-ui-free-closure
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        --header "${_ui_free_aggregate}"
+        "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INCLUDE_DIRECTORIES>,;--include-dir;>"
+        "--define=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_DEFINITIONS>,;--define=>"
+        ${_ui_free_aggregate_flags}
+    COMMAND_EXPAND_LISTS)
+set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
+    LABELS "format" TIMEOUT 120
+    PULP_SELECT_WITH_TARGETS "pulp-format-core")
+unset(_ui_free_aggregate)
+unset(_ui_free_aggregate_text)
+unset(_ui_free_aggregate_flags)
+unset(_ui_free_public_headers)
+unset(_ui_free_closure_flags)
+unset(_ui_free_closure_cxx_flags)
+unset(_ui_free_closure_std)
+unset(_ui_free_closure_std_flag)
 
 # ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
 # two generations at mode 0 (a swap rebuilds the editor and never calls the
