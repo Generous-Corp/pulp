@@ -693,7 +693,8 @@ CLAP wiring (the most involved of the four adapters):
 CLAP permits a latency update during activation. Initial activation
 prepares the processor, drains pending latency changes, and snapshots
 the latency for both `clap_plugin_latency->get()` and bypass. The host
-can query this value during activation or while active.
+can query this value during activation or while active. Before the first
+activation, an early query returns the processor estimate.
 
 While active, a different processor latency causes one
 `clap_host->request_restart()` on the main thread. The outstanding

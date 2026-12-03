@@ -2462,8 +2462,9 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
     const bool tail_changed =
         self->processor->consume_tail_changed_flag();
 
-    // Inactive changes settle at activation. Set the restart latch before
-    // calling the host because it may immediately deactivate and reactivate.
+    // Inactive changes settle at activation. Drain active changes even with
+    // a restart pending so processing stops asking for main-thread callbacks.
+    // The host may deactivate and reactivate from inside request_restart().
     if (self->is_active && self->processor->consume_latency_changed_flag() &&
         !self->latency_restart_pending &&
         reported_latency_samples(self->processor->latency_samples(), self->host_quirks) !=

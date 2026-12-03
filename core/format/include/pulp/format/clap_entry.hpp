@@ -545,7 +545,12 @@ inline const clap_plugin_voice_info_t voice_info_ext = {.get = voice_info_get};
 // ── Latency extension ───────────────────────────────────────────────────
 inline uint32_t latency_get(const clap_plugin_t* plugin) {
     auto* self = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
-    return static_cast<uint32_t>(self->activated_latency.value_or(0));
+    if (self->activated_latency)
+        return static_cast<uint32_t>(*self->activated_latency);
+    // Some hosts query before activation even though CLAP specifies a later
+    // window. Keep the pre-activation estimate until the first snapshot.
+    return self->processor ? static_cast<uint32_t>(reported_latency_samples(
+        self->processor->latency_samples(), self->host_quirks)) : 0;
 }
 
 inline const clap_plugin_latency_t latency_ext = { .get = latency_get };
