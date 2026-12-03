@@ -9,6 +9,7 @@
 #include <pulp/osc/osc.hpp>
 #endif
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <numbers>
 #include <pulp/audio/buffer.hpp>
@@ -103,12 +104,6 @@ class FaceToneProcessor final : public format::Processor {
                     continue;
                 }
             }
-            if (event.is_note_on()) {
-                frequency_ = 440.0 * std::pow(2.0, (event.note() - 69) / 12.0);
-                gate_ = event.velocity() / 127.0f;
-            } else if (event.is_note_off()) {
-                gate_ = 0.0f;
-            }
         }
 
         if (newest) {
@@ -126,7 +121,14 @@ class FaceToneProcessor final : public format::Processor {
         state().set_display_modulation(kBrightness, effective);
         auto left = output.channel(0);
         auto right = output.channel(output.num_channels() > 1 ? 1 : 0);
+        // Notes take effect at their own sample offsets (the adapters deliver
+        // them sorted), so a note that starts and ends inside one block still
+        // sounds; control packets were applied above, for the whole block.
+        auto event = midi_in.begin();
+        const auto end = midi_in.end();
         for (std::size_t i = 0; i < left.size(); ++i) {
+            for (; event != end && event->sample_offset <= static_cast<std::int32_t>(i); ++event)
+                apply_note(*event);
             const float wave = static_cast<float>(std::sin(phase_ * 2.0 * std::numbers::pi));
             const float sample = wave * gate_ * volume * (0.25f + effective * 0.75f);
             left[i] = sample;
@@ -135,6 +137,8 @@ class FaceToneProcessor final : public format::Processor {
             if (phase_ >= 1.0)
                 phase_ -= 1.0;
         }
+        for (; event != end; ++event)
+            apply_note(*event);
     }
 
     void submit_face_frame(FaceFrame frame) noexcept {
@@ -155,6 +159,15 @@ class FaceToneProcessor final : public format::Processor {
     }
 
   private:
+    void apply_note(const midi::MidiEvent& event) noexcept {
+        if (event.is_note_on()) {
+            frequency_ = 440.0 * std::pow(2.0, (event.note() - 69) / 12.0);
+            gate_ = event.velocity() / 127.0f;
+        } else if (event.is_note_off()) {
+            gate_ = 0.0f;
+        }
+    }
+
     // Exactly one selected native provider owns this writer role. The audio
     // callback is the only reader and owns all mapping and timeout state.
     void publish_control(ControlSample sample) noexcept {

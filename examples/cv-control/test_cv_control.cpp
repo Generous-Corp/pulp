@@ -2,6 +2,7 @@
 #include "cv_control_processor.hpp"
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <limits>
@@ -42,7 +43,8 @@ struct ProcessorFixture {
         processor.release();
     }
 
-    void render(pulp::midi::MidiBuffer& input, int samples = 512) {
+    // Renders one block and returns the left channel's RMS.
+    double render(pulp::midi::MidiBuffer& input, int samples = 512) {
         pulp::audio::Buffer<float> output(2, samples);
         auto view = output.view();
         pulp::audio::BufferView<const float> empty;
@@ -51,8 +53,31 @@ struct ProcessorFixture {
         context.sample_rate = 48000.0;
         context.num_samples = samples;
         processor.process(view, empty, input, midi_out, context);
+        double sum = 0.0;
+        for (float s : output.channel(0))
+            sum += static_cast<double>(s) * s;
+        return std::sqrt(sum / samples);
     }
 };
+
+TEST_CASE("a note that starts and ends inside one block still sounds") {
+    // A host can deliver a note-on and its note-off in the same block, each
+    // at its own sample offset; the note must sound between them.
+    ProcessorFixture fixture;
+    pulp::midi::MidiBuffer input;
+    auto on = pulp::midi::MidiEvent::note_on(0, 60, 100);
+    on.sample_offset = 0;
+    auto off = pulp::midi::MidiEvent::note_off(0, 60);
+    off.sample_offset = 400;
+    input.add(on);
+    input.add(off);
+    REQUIRE(fixture.render(input) > 1e-3);  // about -60 dBFS; the note is far louder
+
+    // Negative control: a fresh processor given no MIDI stays silent.
+    ProcessorFixture quiet;
+    pulp::midi::MidiBuffer none;
+    REQUIRE(quiet.render(none) == 0.0);
+}
 
 TEST_CASE("processor combines host and face modulation without changing automation base") {
     ProcessorFixture fixture;

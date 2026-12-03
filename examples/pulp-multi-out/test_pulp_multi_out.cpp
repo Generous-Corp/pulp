@@ -237,3 +237,39 @@ TEST_CASE("multi-out: reusable instances keep parameter state independent",
     REQUIRE(half > 1e-4f);
     REQUIRE(std::abs(half / unity - 0.5f) < 0.03f);
 }
+
+TEST_CASE("multi-out: a note that starts and ends inside one block still sounds",
+          "[multi-out][midi]") {
+    // A host can deliver a note-on and its note-off in the same block, each
+    // at its own sample offset; the note must sound between them.
+    const auto render = [](bool with_note) {
+        state::StateStore store;
+        Processor proc;
+        proc.set_state_store(&store);
+        proc.define_parameters(store);
+        format::PrepareContext ctx;
+        ctx.sample_rate = 48000;
+        ctx.max_buffer_size = 512;
+        proc.prepare(ctx);
+
+        MultiOutHarness harness(512);
+        midi::MidiBuffer midi_in, midi_out;
+        if (with_note) {
+            auto on = midi::MidiEvent::note_on(0, 60, 100);
+            on.sample_offset = 0;
+            auto off = midi::MidiEvent::note_off(0, 60);
+            off.sample_offset = 400;
+            midi_in.add(on);
+            midi_in.add(off);
+        }
+        format::ProcessContext pctx;
+        pctx.sample_rate = 48000;
+        pctx.num_samples = 512;
+        auto buffers = harness.buffers();
+        proc.process(buffers, midi_in, midi_out, pctx);
+        return bus_rms(harness.out_views[0].buffer);
+    };
+    REQUIRE(render(true) > 1e-3f);  // about -60 dBFS; the note is far louder
+    // Negative control: the same block with no MIDI stays silent.
+    REQUIRE(render(false) == 0.0f);
+}
