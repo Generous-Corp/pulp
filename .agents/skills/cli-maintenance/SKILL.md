@@ -4737,14 +4737,19 @@ rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
 `integrations/pulp-vellum/tests` registers the SDK's binary as the
 `vellum-sdk-gpu-adapter-probe` ctests: a pass with exit 0, and a fail with
 exit 1 under `--simulate-empty-adapter`. `run_adapter_probe.cmake` checks the
-exit status and parses the one JSON result exactly (schema, verdict, reason,
-and the swatch counts as numbers); `PASS_REGULAR_EXPRESSION` alone ignored the
+exit status and parses the one JSON result exactly: schema, verdict, reason,
+and the swatch counts as numbers, with a pass needing all three swatches checked
+and none mismatched. CMake's JSON reader stops after the first value and keeps
+the last of two equal keys, so the line is also parsed as the sole element of an
+array and every key must occur once. `PASS_REGULAR_EXPRESSION` alone ignored the
 exit status and matched substrings. In that same configure, an SDK new enough
 to require the probe but without it fails configure (`PulpVellumAdapterProbe.cmake`, called
 from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
-the guard. `pulp-vellum-adapter-probe-configure` configures the whole project
-against the found SDK staged intact and with only its probe left out, so
-dropping the call or the include fails it, and
+the guard. `pulp-vellum-adapter-probe-configure` (registered only for an SDK of 0.2.5 or
+later) configures the whole project against the found SDK staged intact, with
+only its probe left out, and restated as 0.2.4 without the probe (which must
+configure and register no probe test), so dropping the call or the include
+fails it, and
 `pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
 Exit 4 from
 diagnose-gpu only means the capability was unavailable: the selected Vellum

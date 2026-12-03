@@ -42,6 +42,23 @@ string(REPLACE [=["swatches_mismatched":0]=] [=["swatches_mismatched":2]=] _bad 
 _check(FALSE pass ok "${_bad}")
 string(REPLACE [=["swatches_checked":3]=] [=["swatches_checked":0]=] _bad "${_pass}")
 _check(FALSE pass ok "${_bad}")
+# A pass that checked fewer than the probe's three swatches is incomplete.
+string(REPLACE [=["swatches_checked":3]=] [=["swatches_checked":1]=] _bad "${_pass}")
+_check(FALSE pass ok "${_bad}")
+string(REPLACE [=["swatches_checked":3]=] [=["swatches_checked":4]=] _bad "${_pass}")
+_check(FALSE pass ok "${_bad}")
+# The whole line must be the one object: no trailing tokens or second object.
+_check(FALSE pass ok "${_pass} trailing")
+_check(FALSE pass ok "${_pass}${_pass}")
+_check(FALSE pass ok "${_pass},{}")
+# A key may occur once; CMake's reader would keep the last of two.
+string(REPLACE [=["verdict":"pass"]=] [=["verdict":"fail","verdict":"pass"]=] _bad "${_pass}")
+_check(FALSE pass ok "${_bad}")
+string(REPLACE [=["swatches_mismatched":0]=] [=["swatches_mismatched":2,"swatches_mismatched":0]=]
+    _bad "${_pass}")
+_check(FALSE pass ok "${_bad}")
+string(REPLACE [=["adapter":"GPU"]=] [=["adapter":"","adapter":"GPU"]=] _bad "${_pass}")
+_check(FALSE pass ok "${_bad}")
 _check(FALSE pass ok "${_pass}\n${_pass}\n")
 _check(FALSE pass ok "${_fail}")
 _check(FALSE fail empty-adapter "${_pass}")

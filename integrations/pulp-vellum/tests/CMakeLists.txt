@@ -23,16 +23,23 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     # probe tests registered) and with only its probe left out (configure
     # fails with the guard's message). Registered here, not in the included
     # file, so dropping the include fails it rather than removing it.
+    # Only an SDK that must ship the probe (0.2.5 and later) gets this test,
+    # decided by the recorded version and not by whether the probe tests
+    # registered; the test itself also configures a pre-0.2.5 SDK without the
+    # probe and requires that to pass.
     get_filename_component(_bridge_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
-    add_test(NAME pulp-vellum-adapter-probe-configure
-        COMMAND ${CMAKE_COMMAND}
-            -DPULP_SOURCE_DIR=${PULP_ROOT_DIR}
-            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/adapter-probe-configure
-            -DVELLUM_SDK=${_bridge_sdk_prefix}
-            "-DPULP_GENERATOR=${CMAKE_GENERATOR}"
-            -P ${CMAKE_CURRENT_LIST_DIR}/check_adapter_probe_configure.cmake)
-    set_tests_properties(pulp-vellum-adapter-probe-configure PROPERTIES
-        LABELS pulp-vellum TIMEOUT 900)
+    get_property(_bridge_sdk_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+    if(_bridge_sdk_version VERSION_GREATER_EQUAL 0.2.5)
+        add_test(NAME pulp-vellum-adapter-probe-configure
+            COMMAND ${CMAKE_COMMAND}
+                -DPULP_SOURCE_DIR=${PULP_ROOT_DIR}
+                -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/adapter-probe-configure
+                -DVELLUM_SDK=${_bridge_sdk_prefix}
+                "-DPULP_GENERATOR=${CMAKE_GENERATOR}"
+                -P ${CMAKE_CURRENT_LIST_DIR}/check_adapter_probe_configure.cmake)
+        set_tests_properties(pulp-vellum-adapter-probe-configure PROPERTIES
+            LABELS pulp-vellum TIMEOUT 900)
+    endif()
     # The result parser refuses malformed probe output (the control for the
     # two probe tests above).
     add_test(NAME pulp-vellum-adapter-probe-result-parser
