@@ -136,6 +136,11 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     endif()
 endif()
 
+# Option combinations GPU audio cannot build, refused at configure
+# (PulpGpuAudioProviderIdentity.cmake).
+include("${PROJECT_SOURCE_DIR}/tools/cmake/PulpGpuAudioProviderIdentity.cmake")
+pulp_gpu_audio_check_option_combinations()
+
 # GPU-agnostic real-time transport: depends only on the audio buffer/ring
 # primitives and the lock-free runtime. The public convolver classes are also
 # defined in GPU-off builds so examples and SDK consumers can compile the same
