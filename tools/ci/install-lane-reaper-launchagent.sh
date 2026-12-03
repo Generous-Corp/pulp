@@ -81,12 +81,33 @@ fi
 
 mkdir -p "$DEST_DIR" "$HOME/Library/Logs"
 staged="$(mktemp "$DEST_DIR/.$LABEL.XXXXXX")"
-trap 'rm -f "$staged"' EXIT
+previous=""
+trap 'rm -f "$staged" ${previous:+"$previous"}' EXIT
 render > "$staged"
 # Lint the staged file; the installed one is untouched when this fails.
 plutil -lint "$staged" >/dev/null
+# Keep the installed job, so a replacement that fails to load can be undone.
+if [ -f "$DEST" ]; then
+  previous="$(mktemp "$DEST_DIR/.$LABEL.previous.XXXXXX")"
+  cp -p "$DEST" "$previous"
+fi
 mv -f "$staged" "$DEST"
-trap - EXIT
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$DEST"
+if ! launchctl bootstrap "gui/$(id -u)" "$DEST"; then
+  # Put the prior installation back as it was: its plist, loaded. With no
+  # prior installation, nothing is left behind.
+  if [ -n "$previous" ]; then
+    mv -f "$previous" "$DEST"
+    previous=""
+    if launchctl bootstrap "gui/$(id -u)" "$DEST"; then
+      echo "the new $LABEL job failed to load; the previous job is restored" >&2
+    else
+      echo "the new $LABEL job failed to load, and the restored previous job did not load either" >&2
+    fi
+  else
+    rm -f "$DEST"
+    echo "the new $LABEL job failed to load; nothing is installed" >&2
+  fi
+  exit 1
+fi
 echo "installed $LABEL for $root, daily 04:30, dry run (logs only)"

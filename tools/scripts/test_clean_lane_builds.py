@@ -22,6 +22,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -54,13 +55,21 @@ if [ -f "$STUB_PR_DIR/$sha.fail" ]; then exit 1; fi
 if [ -f "$STUB_PR_DIR/$sha.json" ]; then cat "$STUB_PR_DIR/$sha.json"; else echo '[]'; fi
 """
 
+# STUB_LSOF_SELF appends the real lsof listing of the reaper's own process, so
+# the reaper's real descriptors (the parent it holds open while removing) are
+# in it. STUB_LSOF_THIRD is printed from the third listing on, with SELFPID
+# replaced by the reaper's pid.
 LSOF_STUB = """#!/bin/sh
 if [ -z "$STUB_LSOF_BLIND" ]; then echo "p$PPID"; fi
 echo "n/"
 if [ -f "$STUB_LSOF_EXTRA" ]; then cat "$STUB_LSOF_EXTRA"; fi
+if [ -n "$STUB_LSOF_SELF" ]; then /usr/sbin/lsof -nP -w -F pfn -p "$PPID"; fi
 if [ -n "$STUB_LSOF_COUNT" ]; then
   echo x >> "$STUB_LSOF_COUNT"
   if [ "$(wc -l < "$STUB_LSOF_COUNT")" -ge 2 ] && [ -f "$STUB_LSOF_SECOND" ]; then cat "$STUB_LSOF_SECOND"; fi
+  if [ "$(wc -l < "$STUB_LSOF_COUNT")" -ge 3 ] && [ -f "$STUB_LSOF_THIRD" ]; then
+    sed "s/SELFPID/$PPID/" "$STUB_LSOF_THIRD"
+  fi
 fi
 exit "${STUB_LSOF_RC:-0}"
 """
@@ -1607,6 +1616,9 @@ class TrustedGit(Base):
         sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(alt))
         sh(repo, "git", "push", "-q", str(alt), "main:refs/heads/only-on-alternate")
         self.plant(repo, (f"url.{alt}.insteadOf", gh("a")))
+        # Past the gate: the snapshot is taken with every key allowed.
+        with mock.patch.object(reaper, "LOCAL_KEY_ALLOW", re.compile(".*")):
+            self.assertIsNone(reaper.snapshot_clone(repo))
         live = reaper.LiveFiles.__new__(reaper.LiveFiles)
         live.paths = []
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
@@ -1812,8 +1824,272 @@ class ReportHygiene(Base):
         self.assertIn("a\\x1bb", p.stdout)
 
 
+class ExecutionBoundary(Base):
+    """No git command reads a clone's own config after its snapshot was taken."""
+
+    def plant_filter_before_status(self, repo, marker):
+        """Wrap tracked_clean so the clone gains a filter driver just before status reads it.
+
+        That is after the clone's last snapshot, the window between the config
+        check and status. Every planted file, and the tracked file, is left old,
+        so the idle gate stays passed; the tracked file is stat-dirty, so status
+        must rehash it, which is when a clean filter runs.
+        """
+        real = reaper.tracked_clean
+        planted = []
+
+        def before(co):
+            if os.path.realpath(co) == os.path.realpath(repo) and not planted:
+                gitdir = repo / ".git"
+                with open(gitdir / "config", "a", encoding="utf-8") as f:
+                    f.write(f'[filter "evil"]\n\tclean = touch {marker}; cat\n\tsmudge = cat\n')
+                (gitdir / "info").mkdir(exist_ok=True)
+                (gitdir / "info" / "attributes").write_text("* filter=evil\n", encoding="utf-8")
+                when = time.time() - 4 * DAY  # clock-ok: ages are relative to now by design
+                for path in (gitdir / "config", gitdir / "info" / "attributes", gitdir / "info",
+                             gitdir, repo / "src.txt"):
+                    os.utime(path, (when, when))
+                planted.append(co)
+            return real(co)
+
+        return mock.patch.object(reaper, "tracked_clean", before), planted
+
+    def dry_run_in_process(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = reaper.main(["--root", str(self.root), "--json", "--cache-file", str(self.cache)])
+        self.assertEqual(rc, 0, out.getvalue())
+        return json.loads(out.getvalue())
+
+    def test_a_config_changed_after_the_snapshot_never_runs(self):
+        repo = self.lane("a", age_days=3)
+        marker = self.tmp / "ran-filter-after-snapshot"
+        patch, planted = self.plant_filter_before_status(repo, marker)
+        with patch:
+            report = self.dry_run_in_process()
+        self.assertTrue(planted, "the config was never changed before status")
+        self.assertFalse(marker.exists(), "a driver planted after the snapshot ran")
+        # Status ran and judged the tree clean without the planted driver.
+        self.assertReclaim(report, "a", "build", "build")
+
+    def test_a_clone_with_initialized_submodules_is_held_and_its_driver_never_runs(self):
+        repo = self.lane("a", age_days=3)
+        src = self.tmp / "subsrc"
+        src.mkdir()
+        sh(src, "git", "init", "-q", "-b", "main")
+        (src / "s.txt").write_text("s\n", encoding="utf-8")
+        sh(src, "git", "add", "s.txt")
+        sh(src, "git", "commit", "-q", "-m", "sub")
+        sh(repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(src), "sub")
+        sh(repo, "git", "commit", "-q", "-m", "add sub")
+        sh(repo, "git", "push", "-q", "origin", "main")
+        sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        marker = self.tmp / "ran-submodule-filter"
+        modules = repo / ".git" / "modules" / "sub"
+        with open(modules / "config", "a", encoding="utf-8") as f:
+            f.write(f'[filter "evil"]\n\tclean = touch {marker}; cat\n')
+        (modules / "info").mkdir(exist_ok=True)
+        (modules / "info" / "attributes").write_text("* filter=evil\n", encoding="utf-8")
+        age(self.root / "a", 3)
+        report = self.run_reaper()
+        self.assertHeld(report, "a", "build", "build", why="initialized submodules")
+        self.assertFalse(marker.exists())
+
+
+class AncestryOverrides(Base):
+    """Local metadata that rewrites ancestry never stands in for the live remote."""
+
+    def commit(self, repo, name):
+        (repo / name).write_text(name, encoding="utf-8")
+        sh(repo, "git", "add", name)
+        sh(repo, "git", "commit", "-q", "-m", name)
+
+    def unpushed_work(self, repo):
+        sh(repo, "git", "checkout", "-q", "-b", "wip")
+        self.commit(repo, "wip.txt")
+        work = self.head(repo)
+        sh(repo, "git", "checkout", "-q", "main")
+        return work
+
+    def test_a_graft_that_makes_unpushed_work_look_reachable_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        tip = self.head(repo)
+        work = self.unpushed_work(repo)
+        # The live remote does not hold the work.
+        self.assertNotIn(work, sh(self.tmp, "git", "ls-remote", str(self.bares["a"])))
+        (repo / ".git" / "info" / "grafts").write_text(f"{tip} {work}\n", encoding="utf-8")
+        # The graft really does make it look reachable from the remote tip locally.
+        e = {"GIT_NO_REPLACE_OBJECTS": "1"}
+        self.assertEqual(sh(repo, "git", "rev-list", work, f"^{tip}", env=e), "")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="legacy grafts")
+
+    def test_a_shallow_boundary_or_replace_ref_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        (repo / ".git" / "shallow").write_text(self.head(repo) + "\n", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="shallow boundary")
+        repo_b = self.lane("b", age_days=9)
+        tip = self.head(repo_b)
+        sh(repo_b, "git", "update-ref", f"refs/replace/{tip}", tip)
+        age(self.root / "b", 9)
+        self.assertHeld(self.run_reaper(), "b", "lane", why="replace ref")
+
+    def test_a_custom_ref_under_refs_stash_needs_a_durable_copy(self):
+        repo = self.lane("a", age_days=9)
+        work = self.unpushed_work(repo)
+        sh(repo, "git", "update-ref", "refs/stash-backup", work)
+        sh(repo, "git", "branch", "-q", "-D", "wip")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="refs/stash-backup")
+
+
+class IndexFlags(Base):
+    """Index flags that hide edits from status hold the checkout."""
+
+    def test_an_aged_edit_hidden_by_assume_unchanged_survives_acting(self):
+        repo = self.lane("a", age_days=9)
+        (repo / "src.txt").write_text("edited and never committed\n", encoding="utf-8")
+        sh(repo, "git", "update-index", "--assume-unchanged", "src.txt")
+        # Status alone would call this tree clean.
+        self.assertEqual(sh(repo, "git", "status", "--porcelain", "--untracked-files=no"), "")
+        age(self.root / "a", 9)
+        report = self.run_reaper()
+        self.assertHeld(report, "a", "lane", why="assume-unchanged")
+        self.assertHeld(report, "a", "build", "build", why="assume-unchanged")
+        self.act()
+        self.assertEqual((repo / "src.txt").read_text(encoding="utf-8"), "edited and never committed\n")
+
+    def test_skip_worktree_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "update-index", "--skip-worktree", "src.txt")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="skip-worktree")
+
+
+class NestedLeftovers(Base):
+    """A `.reaping-*` entry at any depth is a person's job, never removed with its tree."""
+
+    def test_a_leftover_deep_inside_a_build_holds_it_and_survives_acting(self):
+        repo = self.lane("a", age_days=3)
+        nested = repo / "build" / "sub" / ".reaping-old-1-2" / "data.txt"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("someone's interrupted removal\n", encoding="utf-8")
+        age(self.root / "a", 3)
+        report = self.run_reaper()
+        self.assertHeld(report, "a", "build", "build", why="leftover of an interrupted removal")
+        self.act()
+        self.assertTrue(nested.exists())
+
+    def test_a_leftover_deep_inside_a_checkout_holds_the_whole_lane(self):
+        repo = self.lane("a", age_days=9)
+        nested = repo / "build" / "deep" / ".reaping-x"
+        nested.mkdir(parents=True)
+        age(self.root / "a", 9)
+        report = self.run_reaper()
+        self.assertHeld(report, "a", "lane", why="leftover of an interrupted removal")
+        self.act()
+        self.assertTrue(nested.exists())
+
+
+class DescriptorLiveness(Base):
+    """Only the reaper's own handle on the parent is left out of the liveness check."""
+
+    def test_only_the_reapers_own_handle_on_the_checkout_lets_it_proceed(self):
+        repo = self.lane("a", age_days=3)
+        r = self.act(env_extra={"STUB_LSOF_SELF": "1"})
+        self.assertEqual(r["results"].get(str(repo / "build")), "removed", r["results"])
+        self.assertFalse((repo / "build").exists())
+
+    def another_holder_after_reassessment(self, record):
+        repo = self.lane("a", age_days=3)
+        third = self.tmp / "lsof-third"
+        third.write_text(record.format(co=repo), encoding="utf-8")
+        count = self.tmp / "lsof-count"
+        env = {"STUB_LSOF_SELF": "1", "STUB_LSOF_COUNT": str(count), "STUB_LSOF_THIRD": str(third)}
+        dry = self.run_reaper(env_extra=env)
+        count.unlink()
+        # Listing 1 is the pass, 2 the reassessment, 3 the check after the rename.
+        r = self.run_reaper("--yes", "--plan-id", dry["plan_id"], env_extra=env, expect_rc=1)
+        return repo, r
+
+    def test_another_process_holding_the_checkout_puts_it_back(self):
+        repo, r = self.another_holder_after_reassessment("p999999\nf7\nn{co}/src.txt\n")
+        self.assertIn("live process appeared", r.stdout)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_another_descriptor_of_the_reaper_itself_still_holds(self):
+        repo, r = self.another_holder_after_reassessment("pSELFPID\nf999\nn{co}\n")
+        self.assertIn("live process appeared", r.stdout)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+
+class ContentBinding(Base):
+    def test_a_same_length_rewrite_with_its_old_mtime_is_refused(self):
+        repo = self.lane("a", age_days=3)
+        pid = self.run_reaper()["plan_id"]
+        obj = repo / "build" / "obj.o"
+        st = os.stat(obj)
+        original = obj.read_text(encoding="utf-8")
+        obj.write_text("y" * len(original), encoding="utf-8")
+        os.utime(obj, ns=(st.st_atime_ns, st.st_mtime_ns))
+        after = os.stat(obj)
+        self.assertEqual((after.st_size, after.st_mtime_ns, after.st_ino),
+                         (st.st_size, st.st_mtime_ns, st.st_ino))
+        p = self.run_reaper("--yes", "--plan-id", pid, expect_rc=2)
+        self.assertIn("plan changed", p.stderr)
+        self.assertEqual(obj.read_text(encoding="utf-8"), "y" * len(original))
+
+
+class RootMarkerAndEscaping(Base):
+    def test_a_malformed_root_sentinel_is_refused(self):
+        for kind in ("directory", "symlink"):
+            with self.subTest(kind=kind):
+                other = self.tmp / f"other-{kind}"
+                other.mkdir()
+                if kind == "directory":
+                    (other / reaper.ROOT_MARKER).mkdir()
+                else:
+                    real = self.tmp / "real-marker"
+                    real.write_text("", encoding="utf-8")
+                    (other / reaper.ROOT_MARKER).symlink_to(real)
+                p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(other)],
+                                   capture_output=True, text=True, encoding="utf-8",
+                                   env={**os.environ, **self.env})
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("refusing root", p.stderr)
+
+    def test_a_regular_root_sentinel_authorises_control(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        (other / reaper.ROOT_MARKER).write_text("", encoding="utf-8")
+        p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(other)],
+                           capture_output=True, text=True, encoding="utf-8", env={**os.environ, **self.env})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_a_backslash_escape_and_the_character_it_names_print_differently(self):
+        self.assertNotEqual(reaper.shown("a\\x0ab"), reaper.shown("a\nb"))
+        self.assertEqual(reaper.shown("a\\x0ab"), "a\\\\x0ab")
+        self.assertEqual(reaper.shown("a\nb"), "a\\x0ab")
+
+    def test_the_plan_header_escapes_the_root(self):
+        root = self.tmp / "odd\nroot"
+        root.mkdir()
+        (root / reaper.ROOT_MARKER).write_text("", encoding="utf-8")
+        p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(root)],
+                           capture_output=True, text=True, encoding="utf-8", env={**os.environ, **self.env})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        header = p.stdout.splitlines()[0]
+        self.assertIn("odd\\x0aroot", header)
+
+
+# Repository files this suite runs beyond the module it tests, named literally so
+# the declared-inputs generator records them for this ctest.
+DECLARED_SCRIPT_INPUTS = ("tools/ci/install-lane-reaper-launchagent.sh",)
+
+
 class Installer(unittest.TestCase):
-    INSTALL = HERE.parent / "ci" / "install-lane-reaper-launchagent.sh"
+    INSTALL = HERE.parents[1] / DECLARED_SCRIPT_INPUTS[0]
 
     def render(self, *args, home=None, root="/tmp"):
         import plistlib
@@ -1877,6 +2153,60 @@ class Installer(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
             self.assertEqual(installed.read_text(encoding="utf-8"), "previous good plist")
             self.assertEqual([f.name for f in plist_dir.iterdir()], [installed.name])
+
+
+    def test_a_failed_bootstrap_restores_the_previous_job(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            plist_dir = td / "agents"
+            plist_dir.mkdir()
+            installed = plist_dir / "com.danielraffel.pulp.lane-reaper.plist"
+            installed.write_text("previous good plist", encoding="utf-8")
+            calls = td / "launchctl.log"
+            fake = td / "bin"
+            fake.mkdir()
+            # bootstrap fails while the new plist is installed and succeeds
+            # for the restored one.
+            launchctl = ("#!/bin/sh\n"
+                         f"echo \"$* $(cat \"$3\" 2>/dev/null | head -c 19)\" >> '{calls}'\n"
+                         "if [ \"$1\" = bootstrap ] && ! grep -q 'previous good plist' \"$3\"; then exit 5; fi\n"
+                         "exit 0\n")
+            for tool, body in (("plutil", "#!/bin/sh\nexit 0\n"), ("launchctl", launchctl)):
+                (fake / tool).write_text(body, encoding="utf-8")
+                (fake / tool).chmod(0o755)
+            root = td / "lanes"
+            root.mkdir()
+            env = {**os.environ, "HOME": str(td), "PULP_LANE_REAPER_PLIST_DIR": str(plist_dir),
+                   "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+            p = subprocess.run(["bash", str(self.INSTALL), "--root", str(root)],
+                               capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("previous job is restored", p.stderr)
+            self.assertEqual(installed.read_text(encoding="utf-8"), "previous good plist")
+            self.assertEqual([f.name for f in plist_dir.iterdir()], [installed.name])
+            bootstraps = [l for l in calls.read_text(encoding="utf-8").splitlines() if l.startswith("bootstrap")]
+            self.assertEqual(len(bootstraps), 2)
+            self.assertIn("previous good plist", bootstraps[-1])
+
+    def test_a_failed_first_bootstrap_leaves_nothing_installed(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = pathlib.Path(td)
+            plist_dir = td / "agents"
+            plist_dir.mkdir()
+            fake = td / "bin"
+            fake.mkdir()
+            for tool, body in (("plutil", "#!/bin/sh\nexit 0\n"),
+                               ("launchctl", "#!/bin/sh\n[ \"$1\" = bootstrap ] && exit 5\nexit 0\n")):
+                (fake / tool).write_text(body, encoding="utf-8")
+                (fake / tool).chmod(0o755)
+            root = td / "lanes"
+            root.mkdir()
+            env = {**os.environ, "HOME": str(td), "PULP_LANE_REAPER_PLIST_DIR": str(plist_dir),
+                   "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+            p = subprocess.run(["bash", str(self.INSTALL), "--root", str(root)],
+                               capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(list(plist_dir.iterdir()), [])
 
 
 class InstrumentFailures(Base):

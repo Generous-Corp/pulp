@@ -28,9 +28,12 @@ A build or enrolled entry is reclaimable only when ALL of these hold:
   2. nothing in the checkout was modified in the last `--idle-hours` (48),
      apart from this pass's own removals;
   3. no live process has a cwd or open file under the checkout;
-  4. the tracked tree is clean;
-  5. the entry holds no tracked file, no `.reaper-keep` marker, and no git
-     repository or worktree metadata anywhere inside it;
+  4. the tracked tree is clean, no tracked path is marked assume-unchanged or
+     skip-worktree, and no graft, shallow boundary or replace ref changes the
+     clone's ancestry;
+  5. the entry holds no tracked file, no `.reaper-keep` marker, no
+     `.reaping-*` entry at any depth, and no git repository or worktree
+     metadata anywhere inside it;
   6. no `.reaper-keep` marker sits on the entry, its checkout, any wrapper
      directory above it, its lane or the root.
 
@@ -70,16 +73,19 @@ cannot remove a tree through an open directory without following links.
 
 Git runs only under trusted configuration: no system config, the operator's
 `PULP_REAPER_GIT_CONFIG` file (or none) as global config, overrides for every
-core setting that can run a program, and no inherited GIT_* variables. A clone
-whose own config sets any key outside a fixed allowlist (a filter or diff
-driver, a URL rewrite, an include, an ssh or credential helper) is not
-inspected and is held. The remote is listed live at the canonical GitHub URL
+core setting that can run a program, and no inherited GIT_* variables. No git
+process reads a clone's own config file: it is read once as text, a clone that
+sets any key outside a fixed allowlist (a filter or diff driver, a URL rewrite,
+an include, an ssh or credential helper) is held, and every later git command
+runs against a private gitdir whose config is that snapshot. A clone with
+initialized submodules is held. The remote is listed live at the canonical GitHub URL
 built from origin's owner and repository, outside the clone, and only for an
 owner with a PR provider; its default branch and tip come from that listing,
 never from local tracking refs.
 
 Acting binds each target to the plan by its identity, its modification time
-and a digest of every descendant, and refuses on any difference.
+and a digest of every descendant (identity, modification and change times, and
+the contents of files up to 64 KiB), and refuses on any difference.
 
 Retention boundary: a whole lane is judged by its refs, working tree, stash and
 any unfinished merge, rebase, cherry-pick, revert or bisect (which holds it).
@@ -139,12 +145,13 @@ class InstrumentUnavailable(RuntimeError):
 TRUSTED_CONFIG_ENV = "PULP_REAPER_GIT_CONFIG"
 
 # Overrides for every core setting that can run a program or redirect what git
-# reads. They take precedence over a clone's own config.
+# reads. They take precedence over any config git reads.
 GIT_OVERRIDES = (
     "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.untrackedCache=false",
     "core.sshCommand=ssh", "core.askPass=", "core.pager=cat", "core.editor=true",
     "core.alternateRefsCommand=", "credential.helper=", "protocol.allow=never",
     "protocol.ssh.allow=always", "protocol.https.allow=always", "protocol.file.allow=always",
+    "submodule.recurse=false", "diff.ignoreSubmodules=all", "status.submoduleSummary=false",
 )
 
 # Clone-local config keys the reaper trusts. Anything else (a filter or diff
@@ -196,32 +203,174 @@ def git_argv(*args: str) -> list[str]:
 
 
 def run(cmd: list[str], cwd: str | Path | None = None, timeout: float = 600,
-        stdin: str | None = None) -> tuple[int, str]:
+        stdin: str | None = None, env_extra: dict[str, str] | None = None) -> tuple[int, str]:
+    env = git_env()
+    env.update(env_extra or {})
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                           timeout=timeout, env=git_env(), input=stdin)
+                           timeout=timeout, env=env, input=stdin)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, str(exc)
     return p.returncode, p.stdout
 
 
+# ---------------------------------------------------------------------------
+# The git execution boundary
+# ---------------------------------------------------------------------------
+#
+# No git process the reaper starts in a clone ever reads the clone's own config
+# file. The config is read once, as text (reading runs nothing), and checked
+# against LOCAL_KEY_ALLOW. Every later git command runs with GIT_DIR set to a
+# private directory whose `config` is written from that snapshot, and whose
+# objects, refs, logs, index and info are links into the clone. A config
+# changed after the snapshot, a filter driver named by any attributes file
+# included, is never seen, so nothing it names can run. A clone with
+# initialized submodules is held: their config never passed the check.
+
+# Entries of a clone's `.git` the private gitdir reaches through links. HEAD is
+# copied instead: git reads a linked HEAD as a legacy symbolic ref.
+GITDIR_LINKS = ("objects", "refs", "packed-refs", "logs", "info", "index", "reftable")
+
+
+@dataclass
+class Snapshot:
+    """A clone's config as read once, and the private gitdir built from it."""
+    keys: list[tuple[str, str | None]]
+    gitdir: Path
+    holder: tempfile.TemporaryDirectory
+
+
+# Clone (real path) -> its snapshot. git() refuses a clone without one.
+_SNAPSHOTS: dict[str, Snapshot] = {}
+# Why the last snapshot of a clone was refused, by real path.
+_REFUSED: dict[str, str] = {}
+
+
+def read_config(co: Path) -> list[tuple[str, str | None]] | str:
+    """The clone's own config file as (key, value) pairs, includes not followed; or why not."""
+    gitdir = co / ".git"
+    try:
+        if not stat.S_ISDIR(os.lstat(gitdir).st_mode):
+            return "its .git is not a directory (a linked worktree or submodule checkout)"
+    except OSError:
+        return "its .git cannot be read"
+    rc, out = run(["git", "config", "--file", str(gitdir / "config"), "--no-includes",
+                   "--null", "--list"], cwd=tempfile.gettempdir())
+    if rc != 0:
+        return "the clone's config cannot be read"
+    keys = []
+    for record in (r for r in out.split("\0") if r):
+        key, newline, value = record.partition("\n")
+        # A key with no value at all (an implicit boolean) stays valueless.
+        keys.append((key, value if newline else None))
+    return keys
+
+
+def _config_text(keys: list[tuple[str, str | None]]) -> str:
+    """Git config file text holding exactly `keys`, values and subsections quoted."""
+    def quote(text: str) -> str:
+        return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") \
+            .replace("\t", "\\t") + '"'
+
+    lines: list[str] = []
+    for key, value in keys:
+        section, _, rest = key.partition(".")
+        sub, _, name = rest.rpartition(".")
+        lines.append(f"[{section} {quote(sub)}]" if sub else f"[{section}]")
+        lines.append(f"\t{name}" if value is None else f"\t{name} = {quote(value)}")
+    return "\n".join(lines) + "\n"
+
+
+def submodules_initialized(co: Path) -> bool:
+    """True when the clone has initialized submodules (anything under `.git/modules`)."""
+    modules = co / ".git" / "modules"
+    try:
+        st = os.lstat(modules)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        return True
+    try:
+        with os.scandir(modules) as it:
+            return any(True for _ in it)
+    except OSError:
+        return True
+
+
+def snapshot_clone(co: Path) -> str | None:
+    """Take the clone's config snapshot and build its private gitdir; or say why it is held."""
+    key = os.path.realpath(co)
+    old = _SNAPSHOTS.pop(key, None)
+    if old is not None:
+        old.holder.cleanup()
+    _REFUSED.pop(key, None)
+    keys = read_config(co)
+    if isinstance(keys, str):
+        _REFUSED[key] = keys
+        return keys
+    for name, _ in keys:
+        if not LOCAL_KEY_ALLOW.match(name.lower()):
+            why = f"the clone's config sets {name}, which the reaper does not run git under"
+            _REFUSED[key] = why
+            return why
+    if submodules_initialized(co):
+        why = "it has initialized submodules, whose config the reaper does not run git under"
+        _REFUSED[key] = why
+        return why
+    holder = tempfile.TemporaryDirectory(prefix="lane-reaper-git-")
+    gitdir = Path(holder.name)
+    real = co / ".git"
+    try:
+        (gitdir / "config").write_text(_config_text([*keys, ("core.bare", "false")]),
+                                       encoding="utf-8")
+        head = os.open(real / "HEAD", os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            data = os.read(head, 4096)
+        finally:
+            os.close(head)
+        (gitdir / "HEAD").write_bytes(data)
+        for name in GITDIR_LINKS:
+            if os.path.lexists(real / name):
+                os.symlink(real / name, gitdir / name)
+    except OSError as exc:
+        holder.cleanup()
+        why = f"its git state cannot be read ({exc})"
+        _REFUSED[key] = why
+        return why
+    _SNAPSHOTS[key] = Snapshot(keys, gitdir, holder)
+    return None
+
+
+def snapshot_value(co: Path, name: str) -> str | None:
+    """The last value the clone's snapshot sets for `name`, or None."""
+    snap = _SNAPSHOTS.get(os.path.realpath(co))
+    if snap is None:
+        return None
+    found = None
+    for key, value in snap.keys:
+        if key.lower() == name.lower():
+            found = value
+    return found
+
+
 def git(path: Path, *args: str, timeout: float = 600, stdin: str | None = None) -> tuple[int, str]:
-    return run(git_argv("-C", str(path), *args), timeout=timeout, stdin=stdin)
+    """Git in a clone, through its private gitdir. A clone without a snapshot is refused."""
+    snap = _SNAPSHOTS.get(os.path.realpath(path))
+    if snap is None:
+        return 125, ""
+    return run(git_argv("-C", str(path), *args), timeout=timeout, stdin=stdin,
+               env_extra={"GIT_DIR": str(snap.gitdir), "GIT_WORK_TREE": str(path)})
 
 
 def untrusted_config(co: Path) -> str | None:
-    """The first clone-local config key outside the allowlist, or why it cannot be read.
+    """Why git must not run in this clone, or None after taking its snapshot.
 
     Reading config runs nothing; only the keys decide whether git may then be
-    run in this clone at all.
+    run in this clone at all, and every later git command reads the snapshot.
     """
-    rc, out = git(co, "config", "--local", "--null", "--list", "--name-only")
-    if rc != 0:
-        return "the clone's config cannot be read"
-    for key in (k for k in out.split("\0") if k):
-        if not LOCAL_KEY_ALLOW.match(key.lower()):
-            return f"the clone's config sets {key}, which the reaper does not run git under"
-    return None
+    return snapshot_clone(co)
 
 
 def ident(path: Path) -> tuple[int, int, int] | None:
@@ -238,14 +387,18 @@ def ident(path: Path) -> tuple[int, int, int] | None:
 # ---------------------------------------------------------------------------
 
 class LiveFiles:
-    """One system-wide `lsof` snapshot, queried by path prefix."""
+    """One system-wide `lsof` snapshot, queried by path prefix.
+
+    Each open file keeps the process and descriptor that hold it, so a check
+    can leave out exactly one descriptor of its own and nothing else.
+    """
 
     def __init__(self) -> None:
         exe = os.environ.get("PULP_REAPER_LSOF", "lsof")
         if shutil.which(exe) is None and not os.path.isfile(exe):
             raise InstrumentUnavailable(f"{exe} not found")
         try:
-            p = subprocess.run([exe, "-nP", "-w", "-F", "pn"], capture_output=True,
+            p = subprocess.run([exe, "-nP", "-w", "-F", "pfn"], capture_output=True,
                                text=True, encoding="utf-8", timeout=600)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise InstrumentUnavailable(f"lsof failed: {exc}") from exc
@@ -254,25 +407,42 @@ class LiveFiles:
         if p.returncode != 0:
             raise InstrumentUnavailable(f"lsof exited {p.returncode}")
         pids: set[int] = set()
-        paths: list[str] = []
+        records: list[tuple[str, int | None, str | None]] = []
+        pid: int | None = None
+        fd: str | None = None
         for line in p.stdout.splitlines():
             if line.startswith("p") and line[1:].isdigit():
-                pids.add(int(line[1:]))
+                pid, fd = int(line[1:]), None
+                pids.add(pid)
+            elif line.startswith("f"):
+                fd = line[1:]
             elif line.startswith("n/"):
-                paths.append(line[1:])
+                # A name with no descriptor before it is never anyone's own handle.
+                records.append((line[1:], pid, fd))
+                fd = None
         # Control: lsof must list this very process. A listing that omits it
         # is blind (permissions, a stub, a truncated run), and an empty answer
         # from a blind instrument must not read as "nothing is running".
         if os.getpid() not in pids:
             raise InstrumentUnavailable("lsof output does not include this process")
-        self.paths = sorted(set(paths))
+        self.records = sorted(records, key=lambda r: r[0])
+        self.paths = [r[0] for r in self.records]
 
-    def busy(self, target: Path) -> bool:
+    def busy(self, target: Path, ignore: frozenset = frozenset()) -> bool:
+        """True when any open file lies at or under target.
+
+        `ignore` holds (pid, fd) pairs that are left out: only a caller's own
+        descriptor, never a whole process.
+        """
+        records = getattr(self, "records", None)
+        if records is None:
+            records = [(path, None, None) for path in sorted(self.paths)]
+        names = [r[0] for r in records]
         for t in {str(target), os.path.realpath(target)}:
-            i = bisect.bisect_left(self.paths, t)
-            while i < len(self.paths) and self.paths[i].startswith(t):
-                s = self.paths[i]
-                if s == t or s[len(t)] == "/":
+            i = bisect.bisect_left(names, t)
+            while i < len(names) and names[i].startswith(t):
+                path, pid, fd = records[i]
+                if (path == t or path[len(t)] == "/") and (pid, fd) not in ignore:
                     return True
                 i += 1
         return False
@@ -410,10 +580,21 @@ def listing(d: "Path | int") -> frozenset | None:
         return None
 
 
-def tree_digest(path: Path) -> str | None:
-    """A digest of every descendant (name, type, size, inode, mtime), links not followed.
+# Files up to this size have their contents hashed into a target's digest.
+DIGEST_CONTENT_BYTES = 64 * 1024
 
-    None when any part cannot be read, so an unreadable tree never matches.
+
+def tree_digest(path: Path) -> str | None:
+    """A digest binding every descendant, links not followed.
+
+    Each entry contributes its name, type, size, inode, modification time and
+    change time. Every write, and every attempt to put a modification time
+    back, sets the change time, which no user can set, so a same-length
+    rewrite with its old modification time restored still changes the digest.
+    Regular files up to DIGEST_CONTENT_BYTES also contribute their contents.
+    The walk root's own times are not part of it, so renaming the root leaves
+    the digest unchanged. None when any part cannot be read, so an unreadable
+    tree never matches.
     """
     h = hashlib.sha256()
     problems: list[OSError] = []
@@ -426,7 +607,18 @@ def tree_digest(path: Path) -> str | None:
             except OSError:
                 return None
             rel = os.path.relpath(full, path)
-            h.update(f"{rel}\0{st.st_mode}\0{st.st_size}\0{st.st_ino}\0{st.st_mtime_ns}\n".encode())
+            h.update(f"{rel}\0{st.st_mode}\0{st.st_size}\0{st.st_ino}\0{st.st_mtime_ns}"
+                     f"\0{st.st_ctime_ns}\n".encode())
+            if stat.S_ISREG(st.st_mode) and st.st_size <= DIGEST_CONTENT_BYTES:
+                try:
+                    fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+                    try:
+                        data = os.read(fd, DIGEST_CONTENT_BYTES + 1)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    return None
+                h.update(hashlib.sha256(data).digest())
     return None if problems else h.hexdigest()
 
 
@@ -553,7 +745,7 @@ class Item:
     ident: tuple[int, int, int] | None = None
     cutoff: float = 0.0   # the idle cutoff its gate used; checked again after the rename
     parent_ident: tuple[int, int, int] | None = None
-    digest: str | None = None   # every descendant's name, type, size, inode and time
+    digest: str | None = None   # tree_digest(): every descendant's identity, times and small contents
 
 
 @dataclass
@@ -595,7 +787,7 @@ def keep_above(path: Path, ctx: Context) -> str | None:
 
 
 def tracked_clean(co: Path) -> bool:
-    rc, out = git(co, "status", "--porcelain", "--untracked-files=no")
+    rc, out = git(co, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
     return rc == 0 and not out.strip()
 
 
@@ -605,9 +797,10 @@ def is_tracked(co: Path, name: str) -> bool:
 
 
 def origin_url(co: Path) -> str | None:
-    # The configured value, not `git remote get-url`, which applies insteadOf.
-    rc, url = git(co, "config", "--local", "--get", "remote.origin.url")
-    return url.strip() if rc == 0 and url.strip() else None
+    # The configured value from the snapshot, never `git remote get-url`,
+    # which applies insteadOf.
+    url = snapshot_value(co, "remote.origin.url")
+    return url.strip() if url and url.strip() else None
 
 
 @dataclass
@@ -712,7 +905,9 @@ def durable_copies(co: Path, ctx: Context) -> tuple[bool, str]:
     commits: dict[str, str] = {}
     for line in refs.splitlines():
         sha, kind, name = (line.split(" ", 2) + ["", ""])[:3]
-        if not name or name.startswith("refs/stash"):
+        # Only git's own stash is exempt (stash_present() holds the lane for
+        # it); any other ref in that namespace needs a durable copy.
+        if not name or name == "refs/stash":
             continue
         if kind == "tag":
             if sha not in remote:
@@ -757,6 +952,60 @@ def unfinished_operation(co: Path) -> str | None:
     return None
 
 
+def ancestry_override(co: Path) -> str | None:
+    """Local metadata that changes which commits git calls ancestors, or None.
+
+    Legacy grafts and a shallow boundary rewrite parentage, and replace refs
+    can substitute commits, so a reachability proof made from this clone could
+    count work as pushed that the remote does not hold. Such a clone is held.
+    """
+    gitdir = co / ".git"
+    for name, what in (("info/grafts", "legacy grafts"), ("shallow", "a shallow boundary")):
+        if os.path.lexists(gitdir / name):
+            return f"{what} ({name}) changes local ancestry"
+    rc, out = git(co, "for-each-ref", "--format=%(refname)", "refs/replace/")
+    if rc != 0:
+        return "replace refs cannot be listed"
+    if out.strip():
+        return f"a replace ref ({out.split()[0]}) changes local ancestry"
+    return None
+
+
+def index_hides_edits(co: Path) -> str | None:
+    """A tracked path whose index flags stop status from looking at it, or None.
+
+    `assume-unchanged` (a lowercase tag in `git ls-files -v`) and
+    `skip-worktree` (`S`) make status report an edited file as clean, so a
+    clean status proves nothing about such a checkout. A sparse checkout sets
+    skip-worktree too, and is held the same way.
+    """
+    rc, out = git(co, "ls-files", "-v", "-z")
+    if rc != 0:
+        return "the index flags cannot be read"
+    for record in (r for r in out.split("\0") if r):
+        tag, _, name = record.partition(" ")
+        if tag.islower() or tag == "S":
+            kind = "skip-worktree" if tag == "S" else "assume-unchanged"
+            return f"{name} is marked {kind}, so status cannot see its edits"
+    return None
+
+
+def reserved_inside(path: Path) -> str | None:
+    """The first `.reaping-*` entry at any depth under path, links not followed.
+
+    Only an interrupted removal makes such an entry, and only a person may
+    delete it, so a tree holding one is never removed. An unreadable directory
+    could hide one, so it counts too. `.git` directories are not entered.
+    """
+    problems: list[OSError] = []
+    for dirpath, dirs, files in os.walk(path, followlinks=False, onerror=problems.append):
+        for name in sorted(dirs + files):
+            if name.startswith(REAPING_PREFIX):
+                return os.path.relpath(os.path.join(dirpath, name), path)
+        dirs[:] = [d for d in dirs if d != ".git"]
+    return f"unreadable: {problems[0].filename}" if problems else None
+
+
 def stash_present(co: Path) -> bool:
     rc, stash = git(co, "stash", "list")
     return rc != 0 or bool(stash.strip())
@@ -780,11 +1029,12 @@ def owns_linked_worktrees(co: Path) -> bool:
 
 
 def lineage_active(co: Path) -> bool:
-    """True when the worktree lineage registry records an active branch."""
-    rc, out = git(co, "config", "--local", "--get-regexp", r"^branch\..*\.pulpworktreestatus$")
-    if rc not in (0, 1):
+    """True when the worktree lineage registry records an active branch (or it is unknown)."""
+    snap = _SNAPSHOTS.get(os.path.realpath(co))
+    if snap is None:
         return True
-    return any(line.split()[-1:] == ["active"] for line in out.splitlines())
+    return any(re.fullmatch(r"branch\..*\.pulpworktreestatus", key.lower()) and value is not None
+               and value.split()[-1:] == ["active"] for key, value in snap.keys)
 
 
 def cmake_build(path: Path) -> bool:
@@ -824,7 +1074,8 @@ def candidates(co: Path) -> list[tuple[str, Path]]:
 
 
 def status_strays(co: Path, ignored: bool) -> list[str]:
-    args = ["status", "--porcelain", "--untracked-files=normal"] + (["--ignored"] if ignored else [])
+    args = ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all"] + \
+        (["--ignored"] if ignored else [])
     rc, out = git(co, *args)
     if rc != 0:
         return ["status failed"]
@@ -874,8 +1125,12 @@ def checkout_gate(co: Path, ctx: Context) -> str | None:
         return "modified within the idle window"
     if ctx.live.busy(co):
         return "live process under the checkout"
+    if hidden := index_hides_edits(co):
+        return hidden
     if not tracked_clean(co):
         return "tracked tree is dirty"
+    if override := ancestry_override(co):
+        return override
     ok, why = merged_state(co, ctx)
     if not ok:
         return why
@@ -906,6 +1161,8 @@ def assess_checkout(co: Path, lane: str, lane_dir: Path, ctx: Context) -> list[I
             item.reasons.append(f"{KEEP_MARKER} present")
         elif (nested := contains_git(p)) is not None:
             item.reasons.append(f"holds a git repository ({nested})")
+        elif (left := reserved_inside(p)) is not None:
+            item.reasons.append(f"holds a leftover of an interrupted removal ({left})")
         else:
             if block is None:
                 block = checkout_gate(co, ctx) or ""
@@ -941,6 +1198,9 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
     if left := leftovers(sorted({lane_dir, *checkouts}), lane_dir.name):
         item.reasons.append(f"holds a leftover ({os.path.relpath(left[0].path, lane_dir)})")
         return item
+    if (nested := reserved_inside(lane_dir)) is not None:
+        item.reasons.append(f"holds a leftover of an interrupted removal ({nested})")
+        return item
     ckset = {str(c) for c in checkouts}
     hit = contains_git(lane_dir, skip_git_in=ckset)
     if hit is not None:
@@ -974,6 +1234,9 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
         if lineage_active(co):
             item.reasons.append(f"{co.name}: worktree lineage records an active branch")
             return item
+        if hidden := index_hides_edits(co):
+            item.reasons.append(f"{co.name}: {hidden}")
+            return item
         if not tracked_clean(co):
             item.reasons.append(f"{co.name}: tracked tree is dirty")
             return item
@@ -990,6 +1253,9 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
             return item
         if stash_present(co):
             item.reasons.append(f"{co.name}: a stash holds changes")
+            return item
+        if override := ancestry_override(co):
+            item.reasons.append(f"{co.name}: {override}")
             return item
         ok, why = merged_state(co, ctx, allow_closed=False)
         if not ok:
@@ -1195,7 +1461,9 @@ def _doubt_after_rename(item: Item, root: Path, pfd: int, tname: str, target: Pa
         live = LiveFiles()
     except InstrumentUnavailable as exc:
         return f"refused: process listing unavailable after the rename ({exc})"
-    if live.busy(scope) or live.busy(target) or live.busy(item.path):
+    # The reaper's own handle on the parent is the only descriptor left out.
+    mine = frozenset({(os.getpid(), str(pfd))})
+    if live.busy(scope, mine) or live.busy(target, mine) or live.busy(item.path, mine):
         return "refused: a live process appeared while it was being removed"
     # Last, immediately before deletion: the same parent, holding exactly what it should.
     if not _parent_unchanged(item, pfd) or listing(pfd) != renamed:
@@ -1226,9 +1494,21 @@ def _put_back(item: Item, pfd: int, tname: str, message: str,
 # ---------------------------------------------------------------------------
 
 def shown(text: object) -> str:
-    """A path for a terminal or log: control characters are escaped, never printed raw."""
-    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}"
-                   for c in str(text))
+    """A path for a terminal or log, escaped so it reads back unambiguously.
+
+    Control and other unprintable characters become `\\xNN` or `\\uNNNN`, and a
+    backslash itself becomes `\\\\`, so a name that holds the text `\\x0a` never
+    prints the same as one holding a newline.
+    """
+    out = []
+    for c in str(text):
+        if c == "\\":
+            out.append("\\\\")
+        elif c.isprintable():
+            out.append(c)
+        else:
+            out.append(f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}")
+    return "".join(out)
 
 
 def human(n: int) -> str:
@@ -1330,6 +1610,14 @@ def open_lock(root: Path) -> int:
     return fd
 
 
+def root_marked(root: Path) -> bool:
+    """True only for a regular `.lane-reaper-root` file, never a directory or a link."""
+    try:
+        return stat.S_ISREG(os.lstat(root / ROOT_MARKER).st_mode)
+    except OSError:
+        return False
+
+
 def nonneg(text: str) -> float:
     value = float(text)
     if not math.isfinite(value) or value < 0:
@@ -1355,7 +1643,7 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         print(f"clean_lane_builds: root {root} is not a directory", file=sys.stderr)
         return EXIT_REFUSED
-    if root.resolve().name != ROOT_NAME and not (root / ROOT_MARKER).exists():
+    if root.resolve().name != ROOT_NAME and not root_marked(root):
         print(f"clean_lane_builds: refusing root {root}: it must be a directory named "
               f"'{ROOT_NAME}' or hold a {ROOT_MARKER} file, so a checkout directory is "
               "never mistaken for a lane root", file=sys.stderr)
@@ -1418,7 +1706,7 @@ def main(argv: list[str] | None = None) -> int:
                           "api_calls": prs.calls, "results": results}, indent=2))
         return 1 if failed else 0
     mode = "ACTING" if args.yes else "DRY RUN (nothing is deleted)"
-    print(f"clean_lane_builds: {mode}; root {root}; plan-id {pid}")
+    print(f"clean_lane_builds: {mode}; root {shown(root)}; plan-id {pid}")
     print(f"{'lane':44} {'reclaimable':>12} {'held':>12}")
     for lane, row in sorted(lanes.items(), key=lambda kv: -kv[1]["reclaimable"]):
         if row["reclaimable"] == 0 and row["held"] == 0 and not args.verbose:
