@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.275.3
+    VERSION 1.278.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -872,6 +872,13 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         pulp_vellum_in_tree_test_retired(pulp.vellum-closure-gate _pulp_closure_retired)
         pulp_vellum_in_tree_test_retired(pulp.vellum-view-core-pulp-kept _pulp_closure_retired)
     endif()
+    # Retired on its own: each name's verdict is its own, so one entry being
+    # listed (or not) never decides another's registration.
+    set(_pulp_closure_export_units_retired FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_test_retired(pulp.vellum-closure-export-units
+            _pulp_closure_export_units_retired)
+    endif()
     if(PULP_ENABLE_GPU)
         add_test(NAME pulp.vellum-closure-boundary
             COMMAND "${Python3_EXECUTABLE}"
@@ -925,20 +932,22 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         set_tests_properties(pulp.vellum-closure-export-mentions PROPERTIES
             DEPENDS pulp.vellum-closure-boundary
             LABELS "pr")
-        # The units the first export carries, checked exactly as export checks
-        # them: provenance, configure, generated-input digests, Skia link
-        # inputs, owned files, mirrored links and Pulp-owned mentions.
-        add_test(NAME pulp.vellum-closure-export-units
-            COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_closure.py"
-                export-check
-                --source-root "${CMAKE_CURRENT_SOURCE_DIR}"
-                --build-dir "${CMAKE_BINARY_DIR}"
-                --unit-manifest "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json"
-                --unit foundation --unit gpu-device-api --unit canvas --unit render-2d --unit state-core)
-        set_tests_properties(pulp.vellum-closure-export-units PROPERTIES
-            DEPENDS pulp.vellum-closure-boundary
-            LABELS "pr")
+        if(NOT _pulp_closure_export_units_retired)
+            # The units the first export carries, checked exactly as export checks
+            # them: provenance, configure, generated-input digests, Skia link
+            # inputs, owned files, mirrored links and Pulp-owned mentions.
+            add_test(NAME pulp.vellum-closure-export-units
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_closure.py"
+                    export-check
+                    --source-root "${CMAKE_CURRENT_SOURCE_DIR}"
+                    --build-dir "${CMAKE_BINARY_DIR}"
+                    --unit-manifest "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/vellum_d3_units.json"
+                    --unit foundation --unit gpu-device-api --unit canvas --unit render-2d --unit state-core)
+            set_tests_properties(pulp.vellum-closure-export-units PROPERTIES
+                DEPENDS pulp.vellum-closure-boundary
+                LABELS "pr")
+        endif()
     else()
         # Register the gate as an explicit skip so a CPU-only configuration
         # reports it as not run rather than dropping it silently.
@@ -969,12 +978,14 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         set_tests_properties(pulp.vellum-closure-export-mentions PROPERTIES
             SKIP_RETURN_CODE 77
             LABELS "pr")
-        add_test(NAME pulp.vellum-closure-export-units
-            COMMAND "${Python3_EXECUTABLE}" -c
-                "import sys; print('SKIP: Vellum export-unit check needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
-        set_tests_properties(pulp.vellum-closure-export-units PROPERTIES
-            SKIP_RETURN_CODE 77
-            LABELS "pr")
+        if(NOT _pulp_closure_export_units_retired)
+            add_test(NAME pulp.vellum-closure-export-units
+                COMMAND "${Python3_EXECUTABLE}" -c
+                    "import sys; print('SKIP: Vellum export-unit check needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
+            set_tests_properties(pulp.vellum-closure-export-units PROPERTIES
+                SKIP_RETURN_CODE 77
+                LABELS "pr")
+        endif()
     endif()
     add_test(NAME pulp.vellum-closure-gate-negative
         COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tools/scripts/confirm_failure.sh"

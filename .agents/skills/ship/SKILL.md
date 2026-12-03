@@ -2320,7 +2320,8 @@ refuses such an SDK unless that record says `pinned-release`, `verified: true`, 
 `local` and can never ship. The record rests on a manifest staged beside the
 Vellum, which anyone who can edit the staging can edit too, so `pulp.lock` pins
 its sha256 as `vellum.sdk_manifest_digest`: the install records `pinned-release`
-only when the manifest it checked the copy against hashes to that value (and
+only when the manifest it checked the copy against hashes to that value, and each
+file's owner-execute bit is the one that manifest records (and
 says which, as `manifest_sha256`), staging and its cache reuse refuse a pinned
 archive whose manifest differs, and the gate requires the record's value and
 re-derives the lock's from the archive. `tools/deps/pulp_lock_update.py` writes

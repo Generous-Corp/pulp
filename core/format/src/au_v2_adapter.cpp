@@ -29,6 +29,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -46,6 +47,8 @@ PulpAUEffect::PulpAUEffect(AudioComponentInstance ci, ProcessorFactory factory)
             // Before any call into the processor.
             processor_->set_runtime_context(
                 make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
+            // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) first.
+            runtime::notify_plugin_instance_created(processor_->descriptor().bundle_id);
             sample_accurate_params_ = processor_->wants_sample_accurate_parameters();
             param_events_monitor_.arm(!sample_accurate_params_, &param_events_);
             slice_scheduled_params_ =

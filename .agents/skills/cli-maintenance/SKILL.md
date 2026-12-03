@@ -395,7 +395,8 @@ retired (exit 1, naming `vellum screenshot`), `pulp design` forwards to
 to `vellum diagnose-gpu` (exit 2 when unavailable), and `pulp gpu probe` has
 nothing callable. A CLI test that drives one of those either expects the
 refusal there (the shellout lifecycle suite's design case does, under
-`PULP_TEST_CLI_DESIGN_UNAVAILABLE`) or is listed in
+`PULP_TEST_CLI_DESIGN_FROM_VELLUM`: the live tool's "retired in this SDK"
+refusal naming `vellum dev`, not the plain "unavailable" one) or is listed in
 `integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake` as pending on
 the target that brings it back (`cli-gpu-probe-contract` waits on
 `pulp-tool-gpu-probe-recipes`). Configure fails when that target builds and the
@@ -2611,6 +2612,27 @@ force-loading `pulp-view-core` would no longer pull the importer's objects.
 Guard each entry with `if(TARGET …)` (the importer target exists only with
 `PULP_ENABLE_DESIGN_IMPORT=ON`).
 
+## `pulp content` copies no links
+
+`pulp::state::copy_content_pack_files` and `ContentSource`
+(`core/content/src/content_copy.hpp`, included by relative path so it adds
+no public header) are the one copy the CLI and `install_content_pack` share. It
+refuses a symlink or a hard-linked file, because a hard link can name bytes
+outside the pack, and on POSIX reads each file from the descriptor it checked
+(the Windows branch still checks and copies by path); see the `content` skill.
+Do not reintroduce a path-based `fs::copy_file` beside it.
+`pulp content install` and `update` validate and publish through a
+`pulp::state::ContentStage` in `Content/<plugin>/.pulp-content-staging` (see the
+`content` skill): an archive is snapshotted before validation and only the
+snapshot is extracted; a directory pack is copied and checked again; publication
+is one exclusive rename on the destination's volume. A refused install or update
+leaves the install, the index and a fresh data root untouched. A failed update
+removes only a destination it published, restores only a version it moved
+aside, and never rewrites the index. Never stage in another volume or directly
+in the version tree, never fall back to copying into the public destination
+when the rename fails, and keep every inventory reader skipping
+`.pulp-content-*` entries at every level.
+
 ## Downloaded archives may not carry links
 
 `extract_archive` (tool_registry.cpp) refuses a downloaded tool or importer
@@ -4726,14 +4748,35 @@ before building and refuses the install when the lock is missing or malformed.
 A snapshot without `tools/deps/pulp_lock.py` is treated as a failure, not
 skipped.
 
-## The GPU adapter probe's verdict rules have no GPU dependency
+## The GPU adapter probe is Vellum's
 
-`tools/cli/gpu_probe/src/adapter_probe.cpp` judges adapter evidence and sampled
-pixels with plain structs, so its unit test runs in the default build. The
-probe executable that fills the structs from Vellum's GPU runtime lives in
-`integrations/pulp-vellum` and compiles that source directly; it is not part of
-the `pulp doctor gpu` or `pulp gpu probe` recipe registry. `unavailable` (no
-device) and `fail` (device came up wrong) stay distinct exit codes (2 and 1).
+Pulp no longer builds its own adapter probe. Vellum ships
+`vellum-gpu-adapter-probe` in the SDK's `bin/` in SDK releases that provide it, and
+`vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
+rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
+`PULP_BUILD_TESTS` and Catch2 (the only one that adds the bridge's tests),
+`integrations/pulp-vellum/tests` registers the SDK's binary as the
+`vellum-sdk-gpu-adapter-probe` ctests: a pass with exit 0, and a fail with
+exit 1 under `--simulate-empty-adapter`. `run_adapter_probe.cmake` checks the
+exit status and parses the one JSON result exactly: schema, verdict, reason,
+and the swatch counts as numbers, with a pass needing all three swatches checked
+and none mismatched. CMake's JSON reader stops after the first value and keeps
+the last of two equal keys, so the line is also parsed as the sole element of an
+array and every key must occur once. `PASS_REGULAR_EXPRESSION` alone ignored the
+exit status and matched substrings. In that same configure, an SDK new enough
+to require the probe but without it fails configure (`PulpVellumAdapterProbe.cmake`, called
+from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
+the guard. `pulp-vellum-adapter-probe-configure` (registered only for an SDK
+new enough to require the probe) configures the whole project against the found
+SDK staged intact, with only its probe left out, and restated as an older
+version without the probe (which must configure and register no probe test), so
+dropping the call or the include fails it, and
+`pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
+Exit 4 from
+diagnose-gpu only means the capability was unavailable: the selected Vellum
+(`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
+check is unavailable and leaves the reason to Vellum's report, never claiming
+the probe ran.
 
 ## `pulp audio` image PNGs are encoded without the render layer
 

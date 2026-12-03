@@ -200,11 +200,18 @@ die_inconclusive() { say "INCONCLUSIVE — $1"; show_test_log; exit 2; }
 
 [ -f "$FILE" ] || die_inconclusive "no such file: $FILE"
 
+# Git runs in the file's own repository, never the caller's working directory:
+# ctest starts a test in its build directory, which need not be inside the
+# checkout, and git run there would find no repository (or a different one).
+FILE_DIR="$(cd "$(dirname "$FILE")" && pwd -P)"
+FILE="$FILE_DIR/$(basename "$FILE")"
+fgit() { git -C "$FILE_DIR" "$@"; }
+
 # Restoring through git is exact, where a hand-kept .bak can silently drift.
-if ! git ls-files --error-unmatch "$FILE" >/dev/null 2>&1; then
+if ! fgit ls-files --error-unmatch "$FILE" >/dev/null 2>&1; then
     die_inconclusive "$FILE is not tracked by git, so it cannot be restored exactly"
 fi
-if ! git diff --quiet -- "$FILE"; then
+if ! fgit diff --quiet -- "$FILE"; then
     die_inconclusive "$FILE has uncommitted changes; commit or stash them so the
     restore is exact"
 fi
@@ -531,7 +538,7 @@ restore() {
     # .git/index.lock and fails while any other git process holds it; the
     # git diff below (no lock needed) proves the result matches the index.
     cp -p "$PRISTINE" "$FILE" || return 1
-    git diff --quiet -- "$FILE" || return 1
+    fgit diff --quiet -- "$FILE" || return 1
     [ "$PYTHON_MODE" -eq 0 ] || purge_pycache
     bump_mtime
     invalidate
@@ -600,12 +607,12 @@ esac
 
 # ── 2. Break the fix ─────────────────────────────────────────────────────────
 say "breaking the fix in $FILE"
-BEFORE_HASH="$(git hash-object "$FILE")"
+BEFORE_HASH="$(fgit hash-object "$FILE")"
 if ! eval "$BREAK_CMD \"$FILE\""; then
     restore
     die_inconclusive "the break command failed to run"
 fi
-if [ "$(git hash-object "$FILE")" = "$BEFORE_HASH" ]; then
+if [ "$(fgit hash-object "$FILE")" = "$BEFORE_HASH" ]; then
     restore
     die_inconclusive "the break command changed nothing — check the pattern matches"
 fi

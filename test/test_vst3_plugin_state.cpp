@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/plugin_state_io.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
@@ -31,6 +32,7 @@
 #include "harness/rt_allocation_probe.hpp"
 
 #include <algorithm>
+#include <string_view>
 #include <array>
 #include "../examples/pulp-gain/pulp_gain.hpp"
 #include "support/step_gain_fixture.hpp"
@@ -7527,9 +7529,20 @@ TEST_CASE("VST3 instrument input buses follow the declared optional flag",
 }
 
 namespace {
+// Every bundle the format adapter announced to the runtime's plug-in instance
+// hooks in this process.
+std::vector<std::string> g_vst3_announced;
+void record_vst3_announcement(std::string_view bundle_id) noexcept {
+    g_vst3_announced.emplace_back(bundle_id);
+}
+long vst3_announcements_of(std::string_view bundle_id) {
+    return std::count(g_vst3_announced.begin(), g_vst3_announced.end(), bundle_id);
+}
+
 struct Vst3FirstCallbackSeen {
     bool had_context = false;
     pulp::format::RuntimeContext context;
+    long announced_at_define_parameters = -1;
 };
 Vst3FirstCallbackSeen g_vst3_seen;
 
@@ -7547,6 +7560,8 @@ class Vst3RuntimeContextProbe final : public pulp::format::Processor {
     void define_parameters(pulp::state::StateStore&) override {
         g_vst3_seen.had_context = has_runtime_context();
         g_vst3_seen.context = runtime_context();
+        g_vst3_seen.announced_at_define_parameters =
+            vst3_announcements_of("com.pulp.test.vst3-runtime-context");
     }
     void prepare(const pulp::format::PrepareContext&) override {}
     void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
@@ -7573,5 +7588,18 @@ TEST_CASE("VST3 adapter publishes the runtime context before the first callback"
     // type comes from the process classification.
     CHECK(g_vst3_seen.context.host_reported_name == "PulpTest");
     CHECK(g_vst3_seen.context.host.type == pulp::format::detect_host_info().type);
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 adapter announces the plug-in's bundle once, before define_parameters()",
+          "[vst3][instance-hook]") {
+    REQUIRE(pulp::runtime::add_plugin_instance_hook(&record_vst3_announcement));
+    g_vst3_announced.clear();
+    g_vst3_seen = {};
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(make_vst3_runtime_context_probe);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+    CHECK(g_vst3_seen.announced_at_define_parameters == 1);
+    CHECK(vst3_announcements_of("com.pulp.test.vst3-runtime-context") == 1);
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }

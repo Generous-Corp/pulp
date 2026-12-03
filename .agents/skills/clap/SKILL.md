@@ -684,72 +684,38 @@ CLAP wiring (the most involved of the four adapters):
    `tail_change_pending()` (non-mutating — does NOT drain the edge)
    and, if either is set, calls `host->request_callback()` to ask
    the host for a main-thread callback.
-3. `clap_on_main_thread()` then drains via
-   `consume_latency_changed_flag()` / `consume_tail_changed_flag()`.
-   Tail publishes straight away as `clap_host_tail->changed()`.
-   **Latency does not** — see below.
+3. `clap_on_main_thread()` drains the tail flag and publishes
+   `clap_host_tail->changed()`. It drains the latency flag while the
+   plug-in is active and compares the current value with the last activation.
 
-The peek-vs-consume split exists specifically for CLAP — VST3 / AU
-v3 / AU v2 drain in-line because their host APIs are safe from the
-audio callback path. Don't collapse the two helpers into one if you
-add another adapter that needs the same edge.
+#### Latency across activation
 
-#### Latency needs a RESTART, not just `changed()`
+CLAP permits a latency update during activation. Initial activation
+prepares the processor, drains pending latency changes, and snapshots
+the latency for both `clap_plugin_latency->get()` and bypass. The host
+can query this value during activation or while active. Before the first
+activation, an early query returns the processor estimate.
 
-`clap/ext/latency.h` carries two requirements, and only reading the
-first line of the comment gets you one of them:
+While active, a different processor latency causes one
+`clap_host->request_restart()` on the main thread. The outstanding
+request survives deactivation. Each activation clears the request
+before notifying the host, which lets a host restart synchronously
+and lets `changed()` reenter `get()` safely.
 
-```c
-// Tell the host that the latency changed.
-// The latency is only allowed to change during plugin->activate.
-// If the plugin is activated, call host->request_restart()
-// [main-thread & being-activated]
-void(CLAP_ABI *changed)(const clap_host_t *host);
-```
+A successful active state load runs the same restart check before
+returning to the host. The restore gate is released and processor and
+parameter state are reconciled first, so a synchronous host restart can
+prepare the restored state safely.
 
-So `changed()` is **not** a general-purpose "my latency moved" push.
-It is annotated `[main-thread & being-activated]` — legal only from
-inside `clap_activate()` — and the reported latency may only move in
-that same window. An **active** plugin that merely calls `changed()`
-is telling the host a number the host is not sanctioned to act on: a
-strict host ignores it and stays on the stale value forever, a lenient
-one re-compensates mid-session against a latency the plugin is not yet
-allowed to have. Both misalign plugin-delay compensation silently.
+When the host loads state while inactive, the next activation accounts
+for the new latency before the host resumes processing. If a subsequent
+activation changes the snapshot, `clap_host_latency->changed()` runs
+inside that activation with the new value visible to the host.
 
-The adapter therefore branches on activation state:
-
-| State | What happens |
-|---|---|
-| **Active** | `clap_host->request_restart()`, then publish `changed()` from inside the `clap_activate()` that results |
-| **Inactive** | Publish `changed()` immediately — nothing is rendering, no compensation is in force, and the next activate re-reads `get()` regardless |
-
-Three invariants that are easy to break:
-
-- **`is_active` is adapter state, not processor state.** `PulpClapPlugin::is_active`
-  is set at the end of `clap_activate()` and cleared first thing in
-  `clap_deactivate()`. There is no processor-side equivalent.
-- **`latency_restart_pending` coalesces AND defers, and must survive
-  `clap_deactivate()`** — the deactivate it lives across is the one it
-  asked for. A host may take arbitrarily long to honour a restart or
-  decline it entirely, so one outstanding request has to cover any
-  number of further edges; re-asking per edge is a request storm.
-- **Publish after `prepare()`, at the END of `clap_activate()`.** The
-  host answers `changed()` by calling `clap_plugin_latency->get()`;
-  publish before the processor is prepared and it reads the stale value
-  back, which is the original bug wearing a restart.
-
-`clap_host->request_restart` is `[thread-safe]` per `clap/host.h`, so a
-direct audio-thread call would be legal — but the edge is routed through
-the existing `request_callback` → `clap_on_main_thread()` hand-off anyway,
-because `changed()` is *not* thread-safe and keeping both halves on one
-path keeps the ordering obvious.
-
-**The other three formats have no equivalent gap.** VST3 already calls
-`restartComponent(kLatencyChanged)`, which is that API's deactivate/
-reactivate request. AU v2 (`PropertyChanged(kAudioUnitProperty_Latency)`)
-and AU v3 (KVO on `latency`) expose latency as an observable property
-with no restart precondition, so an in-line notification is complete
-there. CLAP is the only one of the four whose spec names a restart.
+The adapter keeps the host's reported latency stable between
+activations. A processor that changes its actual delay while active
+must coordinate its DSP transition with the host restart if it needs
+the output timing to stay aligned during that interval.
 
 ### Preset loading
 
@@ -1628,3 +1594,14 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## Plug-in instance hook
+
+`clap_init()` calls `runtime::notify_plugin_instance_created(descriptor_snapshot.bundle_id)`
+before the factory constructs the Processor. The snapshot comes from the plug-in
+record, so the bundle id is known before construction. Libraries that need
+per-plug-in process setup register a hook (`pulp/runtime/plugin_instance_hooks.hpp`).
+In a Vellum-UI tree the GPU device layer's hook registers Dawn's native bootstrap with that
+bundle; a refusal is logged, never fatal. A test that drives the adapter through
+`PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
+`create_plugin()` would.

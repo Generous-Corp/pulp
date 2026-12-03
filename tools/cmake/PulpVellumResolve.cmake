@@ -221,10 +221,10 @@ function(_pulp_vellum_staged prefix tag digest out)
     if(_recorded STREQUAL "" OR (NOT digest STREQUAL "" AND NOT _recorded STREQUAL digest))
         return()
     endif()
-    # A manifest of the whole archive (v2) for the archive the marker names; an
+    # A manifest of the whole archive that records modes (v3) for the archive the marker names; an
     # older one covers only sdk/, and one for another archive lists other files.
     file(STRINGS "${_root}/pulp-sdk-manifest.txt" _head LIMIT_COUNT 1)
-    if(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v2\t${_recorded}")
+    if(NOT _head STREQUAL "pulp.vellum-sdk-manifest.v3\t${_recorded}")
         return()
     endif()
     set(${out} "${_root}/sdk" PARENT_SCOPE)

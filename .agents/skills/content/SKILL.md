@@ -107,6 +107,61 @@ forms (`/x`, `\x`, `C:x`, `\\server\share`), `.`/`..`/empty components, and any
 Windows is refused on macOS and Linux as well. A pack authored with backslash
 separators or colons in file names therefore fails validation everywhere.
 
+## A directory pack may not hold links
+
+`pulp::state::copy_content_pack_files` (behind `pulp content install` /
+`update` from a directory and `install_content_pack`) copies the manifest and
+the declared exports only. Among those paths it refuses a symlink and a regular
+file with more than one hard link before it writes anything: a hard link inside
+the pack can name a file outside it, and no path check can tell the two apart.
+On POSIX the pack root is canonicalised once and opened without following a
+link, each file is opened beneath it the same way, its type and link count are
+checked on that descriptor, and the bytes and permission bits (without setuid,
+setgid or sticky) are copied from it into an exclusively created file. On
+Windows the checks are by path and are best-effort against a concurrent
+writer (the PARKED/windows follow-up). Discovered file names must pass
+`is_safe_relative_path`. A FIFO, socket or device anywhere in the scanned tree
+(beneath a declared directory export, or as a declared export itself) refuses
+the pack; only regular files and directories are content. Declared directory exports are
+kept even when empty. `.pulpcontent` archives are unpacked by miniz, which
+writes no links.
+
+Install and update (CLI and `install_content_pack`) bind what they publish to
+bytes only they can write. A `ContentStage` lives in
+`Content/<plugin>/.pulp-content-staging` (created 0700; refused if it exists
+with another owner or any group or other write bit), on the destination's
+volume. An archive is snapshotted there through one descriptor before it is
+validated; the snapshot is extracted once, into the stage, and its manifest and
+sample banks are checked there, so every byte checked is a byte installed and
+no shared directory (`$TMPDIR`) sits between a check and the install. Only
+`validate` and `preview`, which install nothing, extract into a temporary
+directory. A directory pack's manifest, declared exports and bank-referenced
+audio are copied into the stage beneath its opened root, and validation (CLI)
+and the compatibility decision and destination (runtime) read only that staged
+copy.
+Publication is one exclusive rename (a plain rename would replace an empty
+directory). Every inventory reader skips entries named `.pulp-content-*`, and that
+namespace alone is refused as a plugin, package or version id (other
+dot-prefixed ids stay valid; the prefix is matched in any letter case, and
+`packs_for_plugin` returns nothing for such an id). An install opens its input
+once (`ContentSource`): the kind is decided by what was opened, a directory or
+a regular file with an archive extension, and every later read goes through
+that descriptor. A path swapped afterwards (a directory replaced by an archive,
+or a pack root replaced by another) cannot change the kind or anything that is
+read; the bytes installed are the ones the opened input held. A missing input,
+or one that is neither a directory nor an archive, is refused from that
+classification alone, without reading the pathname again. An archive with two
+entries for one output path is refused, and so is any entry whose output path,
+or a directory above it, differs only in ASCII case from one already taken
+(`ArchiveOutputClaims`). A directory entry spelled with a trailing `/` is
+refused as an unsafe path; one marked only by its directory attribute is
+claimed the same way as a file, as are the directories a file implies, and it
+is never extracted. Digests are checked by entry index the way
+entries are extracted, and every file entry is created exclusively, so any
+other folding a volume does is refused too. The CLI writes
+`index.json` atomically (exclusive sibling, fsync, rename), and a successful
+install reports the published paths, not the stage.
+
 ## Archives are size-budgeted from the central directory
 
 A `.pulpcontent` archive declares each entry's decompressed size, so
@@ -117,8 +172,9 @@ admits the whole pack from metadata before anything is inflated: 4 GiB total,
 `clamp_content_install_bytes`; it can never raise a default, which is what lets
 the docs state the caps as ceilings. The entry-count cap is what bounds the hash
 check's cross-reference of archived against declared files, so it is not a
-knob. The runtime installer takes the same `ContentInstallLimits`. The budget runs *before* the `files.sha256.json` hash
-check, because that check inflates every declared file onto the heap. A refusal
+knob. The runtime installer takes the same `ContentInstallLimits`. The budget runs
+*before* the manifest is read and before the `files.sha256.json` hash check,
+because both inflate entries onto the heap. A refusal
 names the entry (`archive-size: entry ... above the per-entry cap`); miniz
 enforces the declared size during extraction, so a stream that inflates past its
 own header fails there rather than growing past the budget.
