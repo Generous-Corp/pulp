@@ -121,6 +121,31 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(roots, [("/include", False)])
         self.assertFalse(complete)
 
+    def test_search_roots_requires_the_exact_delimiters(self) -> None:
+        for text in (
+            "#include <...> search starts here.\n /include\nEnd of search list.\n",
+            "#include <...> search starts here:\n /include\nEnd of search list. extra\n",
+        ):
+            self.assertFalse(closure._search_roots(text)[1], text)
+        self.assertTrue(closure._search_roots(
+            '#include "..." search starts here:\n /q\n'
+            "#include <...> search starts here:\n /include\nEnd of search list.\n")[1])
+
+    def test_framework_header_without_a_framework_search_root_is_classified(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            direct = root / "Vellum.framework" / "Versions" / "A" / "Headers" / "view.hpp"
+            direct.parent.mkdir(parents=True)
+            direct.write_text("", encoding="utf-8")
+            self.assertEqual(closure.classify(str(direct), []), "vellum/view.hpp")
+            flat = root / "Other" / "Vellum.framework" / "PrivateHeaders" / "x.hpp"
+            flat.parent.mkdir(parents=True)
+            flat.write_text("", encoding="utf-8")
+            alias = root / "Alias" / "pulp" / "format" / "alias.hpp"
+            alias.parent.mkdir(parents=True)
+            alias.symlink_to(flat)
+            self.assertEqual(closure.classify(str(alias), []), "vellum/x.hpp")
+
     def test_dependency_rule_rejects_trailing_escape(self) -> None:
         self.assertIsNone(closure.dependency_rule("x: /a/valid.hpp " + "\\"))
 
@@ -326,7 +351,8 @@ class ClosureTests(unittest.TestCase):
         fake = root / "fake-cxx"
         fake.write_text(
             "#!/bin/sh\n"
-            f"echo 'wrong-target: {header}'\n"
+            'for a; do src=$a; done\n'
+            f"echo \"wrong-target: {header} $src\"\n"
             "printf '#include <...> search starts here:\\n /include\\nEnd of search list.\\n' >&2\n",
             encoding="utf-8",
         )
@@ -341,14 +367,53 @@ class ClosureTests(unittest.TestCase):
         fake = root / "fake-cxx"
         fake.write_text(
             "#!/bin/sh\n"
-            f"echo 'x: {header}'\n"
-            "printf '#include <...> search starts here.\\n /include\\n' >&2\n",
+            'for a; do src=$a; done\n'
+            f"echo \"x: {header} $src\"\n"
+            "printf '#include <...> search starts here:\\n /include\\n' >&2\n",
             encoding="utf-8",
         )
         fake.chmod(0o755)
         result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("search list", result.stderr)
+
+    def test_report_without_the_generated_tu_gives_no_verdict(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        header = root / "include" / "pulp" / "format" / "shell.hpp"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo 'x: {header}'\n"
+            "printf '#include <...> search starts here:\\n /include\\nEnd of search list.\\n' >&2\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("header_closure.cpp", result.stderr)
+        self.assertNotIn("ok:", result.stdout)
+
+    def test_system_directory_is_not_also_passed_as_a_plain_include(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        include = root / "include"
+        header = include / "pulp" / "format" / "shell.hpp"
+        argv_log = root / "argv.txt"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'printf \'%s\\n\' "$@" > "{argv_log}"\n'
+            'for a; do src=$a; done\n'
+            f"echo \"x: {header} $src\"\n"
+            "printf '#include <...> search starts here:\\n /include\\nEnd of search list.\\n' >&2\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake),
+                                ["--system-include-dir", str(include)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        argv = argv_log.read_text(encoding="utf-8").split("\n")
+        self.assertIn(f"-isystem{include}", argv)
+        self.assertNotIn(f"-I{include}", argv)
 
     def test_missing_header_gives_no_verdict(self) -> None:
         root = self.tree({"pulp/format/other.hpp": "#pragma once\n"})

@@ -64,16 +64,20 @@ def _search_roots(verbose: str) -> tuple[list[tuple[str, bool]], bool]:
     ended = False
     malformed = False
     for line in verbose.splitlines():
-        if line.startswith("#include ") and line.endswith("search starts here:"):
-            if ended:
+        if line == "#include <...> search starts here:":
+            if ended or started:
                 malformed = True
             reading = True
             started = True
-        elif line.startswith("End of search list."):
+        elif line == "End of search list.":
             if not started or ended:
                 malformed = True
             reading = False
             ended = True
+        elif line == '#include "..." search starts here:':
+            if started or ended:
+                malformed = True
+            reading = True
         elif line.startswith("#include ") and "search starts here" in line:
             # A diagnostic that resembles a search-list marker but is not the
             # compiler's complete marker must not be accepted as a list.
@@ -165,12 +169,33 @@ def _framework_spelling(rel: str) -> str:
     return rel
 
 
+_FRAMEWORK_ANYWHERE = re.compile(
+    r"(?:^|/)(?P<name>[^/]+)\.framework/(?:Versions/[^/]+/)?"
+    r"(?:Headers|PrivateHeaders)/(?P<rest>.+)$",
+    re.IGNORECASE,
+)
+
+
+def _framework_in_path(path: str) -> str | None:
+    """Name a header under any Name.framework/(Versions/V/)Headers/ directory,
+    wherever that directory sits, as Name/rest."""
+    match = _FRAMEWORK_ANYWHERE.search(path)
+    return f"{match.group('name')}/{match.group('rest')}" if match else None
+
+
 def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
     """`dep` as written, then as named under each search root holding it; a
     framework's Name.framework/Headers/x.h is named Name/x.h."""
     real = os.path.realpath(dep).replace(os.sep, "/")
     candidates = [os.path.abspath(os.path.normpath(dep)).replace(os.sep, "/"),
                   real, dep.replace(os.sep, "/")]
+    # A framework header reached by a direct path or an alias, with no
+    # framework search root reported for it, still names its layer.
+    for candidate in list(candidates):
+        framework_name = _framework_in_path(candidate)
+        if framework_name:
+            candidates.append(framework_name)
+            candidates.append(framework_name.lower())
     for root, framework in roots:
         for candidate, candidate_root in (
             (dep, root),
@@ -239,11 +264,17 @@ def main(argv: list[str]) -> int:
 def check(compiler: str, header: str, requested: list[str], args: argparse.Namespace,
           arch: str | None = None) -> int:
     """Read `header`'s closure; every path in `requested` must be in it."""
-    include_dirs = [d for d in args.include_dir if d]
+    system_dirs = [d for d in args.system_include_dir if d]
+    # A directory that is also a system directory is searched as one, as CMake
+    # emits it: a plain -I for it would change header lookup order.
+    system_real = {os.path.realpath(d) for d in system_dirs}
+    include_dirs = [d for d in args.include_dir
+                    if d and os.path.realpath(d) not in system_real]
     flags = [f for f in args.flag if f]
 
     header_name = next(
-        (relative for root in include_dirs
+        (relative for root in [*args.include_dir, *system_dirs]
+         if root
          if (relative := _relative(header, root)) is not None and relative != "."),
         os.path.basename(header),
     )
@@ -255,7 +286,7 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
         if not any(f.startswith(("-std=", "/std:")) for f in flags):
             command.append("-std=c++20")
         command += [f"-I{d}" for d in include_dirs]
-        command += [f"-isystem{d}" for d in args.system_include_dir if d]
+        command += [f"-isystem{d}" for d in dict.fromkeys(system_dirs)]
         command += [f"-D{d}" for d in args.define if d]
         command += flags
         if arch:
@@ -289,7 +320,9 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
               f"cannot be classified, so there is no verdict\n{result.stderr}", file=sys.stderr)
         return 2
     read = {os.path.realpath(d) for d in deps if os.path.isabs(d)}
-    absent = [h for h in [header, *requested] if os.path.realpath(h) not in read]
+    # The generated translation unit must be listed too: a report naming only
+    # the header was not produced from the source this check preprocessed.
+    absent = [h for h in [header, *requested, source] if os.path.realpath(h) not in read]
     if absent:
         print(f"FAIL: the dependency list does not name {', '.join(absent)}; the output is not "
               f"what this check reads, so there is no verdict:\n{result.stdout}", file=sys.stderr)

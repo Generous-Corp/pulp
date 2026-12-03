@@ -105,7 +105,8 @@ set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
 # The hot-reload shell's header is view-coupled with the macro 1, so the
-# per-header compile above leaves it out; with the macro 0 it is the view-free
+# per-header compile above leaves it out; it is checked here with the macro 0
+# (and is also in the macro-0 public header list). With the macro 0 it is the view-free
 # ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
 # from Vellum. Its include closure, as the compiler's own preprocessor reads it
 # with the macro 0 (`-E -M`, which compiles nothing), must reach no pulp/view,
@@ -496,8 +497,8 @@ if(APPLE)
     set_source_files_properties(${_header_tus} PROPERTIES COMPILE_OPTIONS "-xobjective-c++")
 endif()
 
-# Every header above, and the macro-0 view-free ones, together: their include
-# closure as the preprocessor reads it at macro 0 must reach no pulp/view,
+# Every header above, and the shell header in the macro-0 header list: each
+# one's include closure as the preprocessor reads it at macro 0 must reach no pulp/view,
 # pulp/canvas, pulp/render or vellum header. The compile above catches a
 # header that names pulp::view; this catches one that includes the UI layer
 # or Vellum without naming it. Each header is preprocessed in an isolated
@@ -537,15 +538,29 @@ endif()
 if(APPLE)
     list(APPEND _ui_free_header_flags "--flag=-xobjective-c++")
 endif()
-set(_ui_free_header_system_include_args "")
-get_target_property(_ui_free_header_system_include_dirs
-    pulp-test-format-core-ui-free-headers INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
-if(_ui_free_header_system_include_dirs
-   AND NOT _ui_free_header_system_include_dirs MATCHES "-NOTFOUND$")
-    foreach(_dir IN LISTS _ui_free_header_system_include_dirs)
-        list(APPEND _ui_free_header_system_include_args "--system-include-dir=${_dir}")
-    endforeach()
-endif()
+# System include directories as the compiler sees them for the header target:
+# its own, and every linked dependency's, including the transitive ones the
+# dependency re-exports and an imported dependency's interface includes, which
+# CMake passes as -isystem. They must reach the checker as system directories:
+# as plain -I they would be searched ahead of the system directories that
+# precede them, changing header lookup. The checker drops a -I directory that
+# is also a system directory, as CMake does.
+set(_ui_free_header_system_include_args
+    "--system-include-dir=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>,;--system-include-dir=>")
+get_target_property(_ui_free_header_linked
+    pulp-test-format-core-ui-free-headers LINK_LIBRARIES)
+foreach(_dep IN LISTS _ui_free_header_linked)
+    if(NOT TARGET "${_dep}")
+        continue()
+    endif()
+    list(APPEND _ui_free_header_system_include_args
+        "--system-include-dir=$<JOIN:$<TARGET_PROPERTY:${_dep},INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>,;--system-include-dir=>")
+    get_target_property(_dep_imported "${_dep}" IMPORTED)
+    if(_dep_imported)
+        list(APPEND _ui_free_header_system_include_args
+            "--system-include-dir=$<JOIN:$<TARGET_PROPERTY:${_dep},INTERFACE_INCLUDE_DIRECTORIES>,;--system-include-dir=>")
+    endif()
+endforeach()
 add_test(NAME format-core-public-headers-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
         --compiler "${CMAKE_CXX_COMPILER}"
@@ -572,7 +587,8 @@ unset(_ui_free_shell_system_include_args)
 unset(_ui_free_header_system_include_args)
 unset(_ui_free_header_std)
 unset(_ui_free_header_std_flag)
-unset(_ui_free_header_system_include_dirs)
+unset(_ui_free_header_linked)
+unset(_dep_imported)
 
 # ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
 # two generations at mode 0 (a swap rebuilds the editor and never calls the
