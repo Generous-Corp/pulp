@@ -9184,22 +9184,24 @@ python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --verbose         
 python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes --plan-id <id>             # act on that plan
 ```
 
-What it considers, per git checkout found up to three levels below the root:
+What it considers, per git checkout found up to three levels below each lane
+directory:
 
 - top-level build output directories (`build`, `build-*`, `build_*`, `_build`,
   `.build`, `DerivedData`) that prove they are CMake build trees: a regular
   `CMakeCache.txt` whose `CMAKE_CACHEFILE_DIR` is the directory itself. A
   build-named directory without that proof is data;
-- directories a person enrolled by putting a `.reaper-disposable` file in them
-  (an extracted SDK copy, a package staging tree). A directory is never guessed
+- directories a person enrolled by putting a regular `.reaper-disposable` file
+  (not a link) in them (an extracted SDK copy, a package staging tree). A
+  directory is never guessed
   to be disposable from its name or size: anything else is data;
 - the whole lane directory.
 
 A build or enrolled entry is reclaimable only when all of these hold:
 
-1. HEAD is an ancestor of the remote default branch, or a pull request that
-   contains HEAD is merged into the default branch or closed, and none is open.
-   A merge into a default branch the clone cannot name never counts. `ghread` answers for
+1. HEAD is an ancestor of the remote's live default branch (from `git ls-remote`,
+   never a local tracking ref), or a pull request that contains HEAD is merged
+   into that branch or closed, and none is open. `ghread` answers for
    Generous-Corp repositories and `ghapp` for danielraffel repositories; a
    commit with no PR, an unknown owner or a failed call blocks. A dry run
    caches merged and closed answers for six hours in
@@ -9207,10 +9209,11 @@ A build or enrolled entry is reclaimable only when all of these hold:
 2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`). The
    acting pass's own earlier removals in the same checkout do not count; any
    other change does.
-3. No live process has a cwd or open file under the checkout. One `lsof`
-   snapshot is taken per run and, as a control, must list the reaper itself;
-   a listing without it, an `lsof` that exits nonzero, or no `lsof` stops the
-   run with exit 3.
+3. No live process has a cwd or open file under the checkout. The dry run takes
+   one `lsof` snapshot; an acting pass takes a fresh one per target and another
+   after each rename. Each must list the reaper itself as a control; a listing
+   without it, an `lsof` that exits nonzero, or no `lsof` stops the run with
+   exit 3 or puts the entry back.
 4. The tracked tree is clean.
 5. The entry holds no tracked file, no `.reaper-keep` marker, and no git
    repository, worktree file or bare repository anywhere inside it (an
@@ -9224,13 +9227,15 @@ A whole lane is reclaimable only when every checkout in it:
   closed, unmerged PR frees builds, never the lane);
 - has a clean tracked tree and no untracked or git-ignored files outside build
   and enrolled entries;
-- has no stash, owns no linked worktree under `.git/worktrees`, and records no
-  active worktree lineage;
+- has no stash and no unfinished merge, rebase, cherry-pick, revert or bisect,
+  owns no linked worktree under `.git/worktrees`, and records no active
+  worktree lineage;
 - has a durable copy of every ref it holds, remote-tracking refs included (a
   stale one can be the last copy of history the server deleted). Each commit
   must be reachable from a tip `git ls-remote` reports at that moment, or be
   exactly the head of a PR merged into the known default branch. An annotated
-  tag counts only when the remote reports that exact tag object.
+  tag counts only when the remote reports that exact tag object. Commits that
+  only a reflog still reaches are not retained.
 
 The lane itself must also hold no file or directory outside its checkouts, and
 no git repository other than its checkouts anywhere inside it (including inside
@@ -9239,30 +9244,48 @@ with nothing open under it. A lane with no checkout is never reclaimed. Put an
 empty `.reaper-keep` file in a root, lane, wrapper directory, checkout or entry
 to opt it out.
 
+Git runs only under trusted configuration. Inherited `GIT_*` variables are
+dropped, no system config is read, and the global config is the operator's
+`PULP_REAPER_GIT_CONFIG` file (for example an SSH rewrite for github.com) or
+nothing. Every core setting that can run a program is overridden. A clone whose
+own `.git/config` sets a key outside a fixed allowlist (a filter or diff driver,
+a URL rewrite, an include, an ssh or credential helper, a worktree config
+extension) is held and no other git command runs in it. The remote is listed at
+the canonical `git@github.com:<owner>/<repo>.git` built from origin, from outside
+the clone and only for an owner with a PR provider.
+
 `--root` must be a directory named `lanes` or hold a `.lane-reaper-root` file; any
 other root is refused with exit 2, so a directory of primary checkouts is never
 treated as a lane root.
 
 Acting. The plan id covers the root and, per reclaimable target, its path,
-device, inode and modification time, so any change since the dry run refuses the
-whole pass (exit 2); the plain-text plan lists every path the id covers. Before
+device, inode, modification time and a digest of every descendant (name, type,
+size, inode, time), so any change since the dry run refuses the whole pass
+(exit 2); the plain-text plan lists every path the id covers, with control
+characters escaped. Before
 each removal the target is assessed again from scratch with a fresh process
 listing and no cached PR answers, and must still be the same object. The parent
 directory is then opened without following links and checked against the one
 that was assessed, and the entry is renamed to a `.reaping-*` name and deleted
-through that open directory. After the rename a fresh process listing, keep
-markers on the entry and every directory up to the root, and the idle window
-are checked again, and any doubt renames it back. `--yes` needs Python 3.11 or
+through that open directory. After the rename, keep markers on the entry and
+every directory up to the root, the descendant digest, activity across the whole
+checkout, a fresh process listing across the checkout, and finally the parent's
+identity and exact entries are checked, and any doubt renames it back. The pass
+records the entries each parent must hold after its own removals, so an outside
+change in between is never mistaken for its own. `--yes` needs Python 3.11 or
 newer, for `shutil.rmtree(dir_fd=)`, and refuses otherwise.
 
 A `.reaping-*` entry, whether left by an interrupted removal, one that could not
-be renamed back, or anyone else, is never deleted by the tool. It is reported as
-a `leftover` for a person to check and remove, in scoped passes too, and it holds
-its lane. The root lock file is opened without following links or truncating and
+be renamed back, or anyone else, is never deleted by the tool and never a
+candidate, even with a disposable marker inside. It is reported as a `leftover`
+for a person to check and remove, in scoped passes too, and it holds its lane. The root lock file is opened without following links or truncating and
 must be a single-link regular file the user owns; it stops two acting passes at
 once.
 
 Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
+The fixtures use their own git config, so a user's commit signing never runs.
+Dry-run tests run on any Python 3.9 or newer; acting tests skip, by name, on an
+interpreter that cannot act.
 
 ### Scheduling it
 
