@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using namespace pulp::gpu_audio;
 using pulp::audio::BufferView;
@@ -164,7 +165,8 @@ TEST_CASE("Unforced GPU convolver reports a GPU kernel and no reason",
         CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::None);
         CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::ForcedUnavailable);
         CHECK(node.gpu_unavailable_reason() != GpuAudioUnavailableReason::NotPrepared);
-        SKIP("no GPU compute device available (Skia/Dawn not built, or no adapter)");
+        pulp::test::gpu_unavailable(
+            "no GPU compute device available (Skia/Dawn not built, or no adapter)");
     }
     CHECK(node.gpu_unavailable_reason() == GpuAudioUnavailableReason::None);
     const auto report = hosted_report(node);
@@ -239,7 +241,7 @@ TEST_CASE("Adapter facts describe the adapter without creating a device",
     if (!facts.queried)
         SKIP("this build cannot query an adapter without a device");
     if (!facts.adapter_found)
-        SKIP("no WebGPU adapter on this host");
+        pulp::test::gpu_unavailable("no WebGPU adapter on this host");
     WARN("adapter_facts: backend="
          << facts.backend << " type=" << facts.adapter_type
          << " fallback=" << facts.is_fallback_adapter

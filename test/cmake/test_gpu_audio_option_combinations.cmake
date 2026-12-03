@@ -1,5 +1,5 @@
 # pulp_gpu_audio_check_option_combinations() refuses the exact-provider proof in
-# a Vellum-UI tree without the Dawn shared-I/O provider, and only there. Each
+# a Vellum-UI tree, with or without the Dawn shared-I/O provider, and only there. Each
 # case runs the check in its own cmake -P, since a refusal ends the process.
 #   -DPULP_SOURCE_DIR  the source tree
 #   -DFIXTURE_DIR      a scratch directory
@@ -12,7 +12,7 @@ file(MAKE_DIRECTORY "${FIXTURE_DIR}")
 # proof|vellum-ui|shared-io|expected
 set(_cases
     "ON|ON|OFF|refused"
-    "ON|ON|ON|accepted"
+    "ON|ON|ON|refused"
     "ON|OFF|OFF|accepted"
     "OFF|ON|OFF|accepted")
 foreach(_case IN LISTS _cases)
@@ -32,7 +32,7 @@ foreach(_case IN LISTS _cases)
     execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_script}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(_want STREQUAL "refused")
-        if(_rc EQUAL 0 OR NOT _err MATCHES "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs the Dawn shared-I/O provider")
+        if(_rc EQUAL 0 OR NOT _err MATCHES "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs Pulp's own Skia/Dawn")
             message(FATAL_ERROR "proof=${_proof} vellum-ui=${_mode} shared-io=${_shared}: not refused:\n${_out}${_err}")
         endif()
     elseif(NOT _rc EQUAL 0 OR NOT _out MATCHES "combination accepted")

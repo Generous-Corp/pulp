@@ -133,32 +133,15 @@ struct PulpClapPlugin {
     // identical by construction.
     boundary::LatencyCompensatedBypassT<static_cast<std::size_t>(kMaxChannels)> bypass;
 
-    // Stored at create_plugin() time so the adapter can publish
-    // latency / tail change notifications back to the
-    // host. `clap_on_main_thread()` consumes the processor's pending
-    // flags and calls `clap_host_latency->changed()` /
-    // `clap_host_tail->changed()` — never from process() itself.
+    // Used by the adapter to notify the host of parameter, latency and tail
+    // changes on the main thread.
     const clap_host_t* host = nullptr;
     const clap_host_params_t* host_params = nullptr;
 
-    // True between a successful clap_activate() and the matching
-    // clap_deactivate(). `clap.latency` only permits the reported latency to
-    // move during plugin->activate, so an ACTIVE plugin whose latency changed
-    // must ask the host for a deactivate / reactivate cycle
-    // (`clap_host->request_restart()`) instead of publishing the new value
-    // where the host is not allowed to act on it. An inactive plugin has no
-    // such window to protect and simply reports the new value.
+    // Main-thread state. The latency extension and bypass share the last
+    // activation's latency. An active change requires a new activation.
     bool is_active = false;
-
-    // Latched when an active plugin has asked the host to restart because its
-    // latency moved, and cleared once the new value is published inside the
-    // reactivating clap_activate(). Two jobs:
-    //   * Coalescing. A host may take arbitrarily long to honour a restart (or
-    //     decline it); latency can move many times meanwhile. One outstanding
-    //     request is the whole contract, so further edges must not re-ask.
-    //   * Deferral. `clap_host_latency->changed()` is `[main-thread &
-    //     being-activated]`, so the push waits for the activate this latch
-    //     survives a deactivate to reach.
+    std::optional<int> activated_latency;
     bool latency_restart_pending = false;
 
     // Host render mode from the `clap.render` extension. A host doing an
@@ -398,5 +381,6 @@ bool clap_param_modulation_lane(const PulpClapPlugin& self,
                                 state::ModulationLane& lane);
 const void* clap_get_extension(const clap_plugin_t* plugin, const char* id);
 void clap_on_main_thread(const clap_plugin_t* plugin);
+void request_latency_restart(PulpClapPlugin& self);
 
 } // namespace pulp::format::clap_adapter
