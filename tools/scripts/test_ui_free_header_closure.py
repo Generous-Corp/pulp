@@ -113,6 +113,29 @@ class ClosureTests(unittest.TestCase):
         files.update(extra or {})
         return self.tree(files)
 
+    def test_several_headers_are_read_together_and_each_must_be_clean(self) -> None:
+        # Two headers in one run: clean together, and a UI include in the
+        # second alone fails the run and is named.
+        root = self.ui_tree("#pragma once\n", {
+            "pulp/format/other.hpp": "#pragma once\n",
+            "pulp/format/leaks.hpp": "#pragma once\n#include <pulp/canvas/canvas.hpp>\n",
+        })
+        second = ["--header", str(root / "include" / "pulp/format/other.hpp")]
+        result = self.run_check(root, "pulp/format/shell.hpp", extra=second)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: 2 headers reach no UI header", result.stdout)
+        leaking = ["--header", str(root / "include" / "pulp/format/leaks.hpp")]
+        result = self.run_check(root, "pulp/format/shell.hpp", extra=leaking)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pulp/canvas/canvas.hpp", result.stderr)
+
+    def test_a_missing_one_of_several_headers_gives_no_verdict(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        absent = ["--header", str(root / "include" / "pulp/format/absent.hpp")]
+        result = self.run_check(root, "pulp/format/shell.hpp", extra=absent)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("absent.hpp", result.stderr)
+
     def test_legacy_block_is_out_of_the_closure(self) -> None:
         root = self.ui_tree("#if PULP_FORMAT_LEGACY_VIEW\n#include <pulp/view/view.hpp>\n#endif\n")
         result = self.run_check(root, "pulp/format/shell.hpp")

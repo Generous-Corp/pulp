@@ -486,12 +486,12 @@ endif()
 # or Vellum without naming it. It reads the headers with the include path and
 # definitions those compiles use (their linked dependencies included), and
 # the same flags as the hot-reload shell's closure above.
-set(_ui_free_aggregate "${_header_tu_dir}/all_ui_free_headers.hpp")
-set(_ui_free_aggregate_text "")
+# The headers are named by their source paths, so a change to any of them
+# selects the test.
+set(_ui_free_header_args "")
 foreach(_header IN LISTS _ui_free_public_headers _format_macro_zero_view_free_headers)
-    string(APPEND _ui_free_aggregate_text "#include <${_header}>\n")
+    list(APPEND _ui_free_header_args --header "${CMAKE_SOURCE_DIR}/core/format/include/${_header}")
 endforeach()
-file(CONFIGURE OUTPUT "${_ui_free_aggregate}" CONTENT "${_ui_free_aggregate_text}")
 set(_ui_free_aggregate_flags ${_ui_free_closure_flags})
 if(APPLE)
     list(APPEND _ui_free_aggregate_flags "--flag=-xobjective-c++")
@@ -499,7 +499,7 @@ endif()
 add_test(NAME format-core-public-headers-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
         --compiler "${CMAKE_CXX_COMPILER}"
-        --header "${_ui_free_aggregate}"
+        ${_ui_free_header_args}
         "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INCLUDE_DIRECTORIES>,;--include-dir;>"
         "--define=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_DEFINITIONS>,;--define=>"
         ${_ui_free_aggregate_flags}
@@ -507,8 +507,7 @@ add_test(NAME format-core-public-headers-ui-free-closure
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
     LABELS "format" TIMEOUT 120
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
-unset(_ui_free_aggregate)
-unset(_ui_free_aggregate_text)
+unset(_ui_free_header_args)
 unset(_ui_free_aggregate_flags)
 unset(_ui_free_public_headers)
 unset(_ui_free_closure_flags)

@@ -23,8 +23,13 @@ it was found in, as the compiler reports its search list (`-v`): every -I,
 -isystem, sysroot and framework directory, wherever it lives and whatever it is
 called. A header named by its path (.../pulp/view/...) is caught as well.
 
-    ui_free_header_closure.py --compiler <c++> --header <path>
+    ui_free_header_closure.py --compiler <c++> --header <path> [--header <path>]...
         [--include-dir <dir>]... [--define NAME[=VALUE]]... [--flag <arg>]...
+
+With more than one --header the closure is read once, through a temporary
+header that includes each of them; every one must appear in the dependency
+list, or there is no verdict. Naming the headers rather than a generated
+aggregate keeps the check's inputs in the source tree.
 
 Exit codes: 0 the closure is UI-free; 1 it reaches a UI or Vellum header
 (each is named); 2 the check could not read the whole closure (no compiler,
@@ -40,6 +45,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 import sys
 
 UI_PREFIXES = ("pulp/view/", "pulp/canvas/", "pulp/render/")
@@ -130,7 +136,7 @@ def classify(dep: str, roots: list[tuple[str, bool]] | list[str]) -> str | None:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True)
-    parser.add_argument("--header", required=True)
+    parser.add_argument("--header", action="append", required=True)
     parser.add_argument("--include-dir", action="append", default=[])
     parser.add_argument("--define", action="append", default=[])
     parser.add_argument("--flag", action="append", default=[])
@@ -140,10 +146,23 @@ def main(argv: list[str]) -> int:
     if compiler is None:
         print(f"FAIL: compiler not found: {args.compiler}; no verdict", file=sys.stderr)
         return 2
-    header = os.path.abspath(args.header)
-    if not os.path.isfile(header):
-        print(f"FAIL: header not found: {header}; no verdict", file=sys.stderr)
+    headers = [os.path.abspath(h) for h in args.header if h]
+    missing_headers = [h for h in headers if not os.path.isfile(h)]
+    if not headers or missing_headers:
+        print(f"FAIL: header not found: {', '.join(missing_headers) or '(none given)'}; no verdict",
+              file=sys.stderr)
         return 2
+    if len(headers) == 1:
+        return check(compiler, headers[0], headers, args)
+    with tempfile.TemporaryDirectory(prefix="ui-free-closure-") as temp:
+        aggregate = os.path.join(temp, f"{len(headers)}_headers.hpp")
+        with open(aggregate, "w", encoding="utf-8") as out:
+            out.writelines(f'#include "{h}"\n' for h in headers)
+        return check(compiler, aggregate, headers, args)
+
+
+def check(compiler: str, header: str, requested: list[str], args: argparse.Namespace) -> int:
+    """Read `header`'s closure; every path in `requested` must be in it."""
     include_dirs = [d for d in args.include_dir if d]
     flags = [f for f in args.flag if f]
 
@@ -174,8 +193,10 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: the preprocessor reported no search list (-v); the dependencies "
               f"cannot be classified, so there is no verdict\n{result.stderr}", file=sys.stderr)
         return 2
-    if os.path.realpath(header) not in {os.path.realpath(d) for d in deps if os.path.isabs(d)}:
-        print(f"FAIL: the dependency list does not name {header}; the output is not "
+    read = {os.path.realpath(d) for d in deps if os.path.isabs(d)}
+    absent = [h for h in [header, *requested] if os.path.realpath(h) not in read]
+    if absent:
+        print(f"FAIL: the dependency list does not name {', '.join(absent)}; the output is not "
               f"what this check reads, so there is no verdict:\n{result.stdout}", file=sys.stderr)
         return 2
     # -M without -MG lists only files the preprocessor opened. Every entry must
@@ -191,8 +212,9 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: {header} reaches {', '.join(reached)} with PULP_FORMAT_LEGACY_VIEW=0",
               file=sys.stderr)
         return 1
-    print(f"ok: {header} reaches no UI header with PULP_FORMAT_LEGACY_VIEW=0 "
-          f"({len(deps)} files in its closure)")
+    subject = header if len(requested) == 1 else f"{len(requested)} headers"
+    print(f"ok: {subject} reach{'es' if len(requested) == 1 else ''} no UI header with "
+          f"PULP_FORMAT_LEGACY_VIEW=0 ({len(deps)} files in the closure)")
     return 0
 
 
