@@ -549,6 +549,15 @@ add_test(NAME cmake-gpu-audio-option-combinations
 set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
     LABELS "cmake;gpu-audio" TIMEOUT 60)
 
+# The GPU-audio boundary suite compiles its provider cases and registers their
+# ownership ctest under one condition (gpu_boundary_provider_cases.cmake).
+add_test(NAME cmake-gpu-boundary-provider-cases
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_boundary_provider_cases.cmake)
+set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
 add_test(NAME cmake-gpu-audio-sdk-consumer

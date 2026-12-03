@@ -34,7 +34,11 @@ bool add_plugin_instance_hook(PluginInstanceHook hook) noexcept;
 
 /// Runs every registered hook, in registration order, with the bundle
 /// identifier of the plug-in whose instance the host is creating. Called by a
-/// format adapter on the host's thread, before the instance does any work.
+/// format adapter on the host's thread, before the instance does any work. It
+/// marks an initialization attempt, not a success: an instance whose
+/// initialization then fails (a CLAP factory that returns no processor, for
+/// one) has still been announced, so a hook must not assume a live instance
+/// follows.
 void notify_plugin_instance_created(std::string_view bundle_id) noexcept;
 
 } // namespace pulp::runtime
