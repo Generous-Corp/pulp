@@ -9187,7 +9187,9 @@ python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes
 What it considers, per git checkout found up to three levels below the root:
 
 - top-level build output directories (`build`, `build-*`, `build_*`, `_build`,
-  `.build`, `DerivedData`);
+  `.build`, `DerivedData`) that prove they are CMake build trees: a regular
+  `CMakeCache.txt` whose `CMAKE_CACHEFILE_DIR` is the directory itself. A
+  build-named directory without that proof is data;
 - directories a person enrolled by putting a `.reaper-disposable` file in them
   (an extracted SDK copy, a package staging tree). A directory is never guessed
   to be disposable from its name or size: anything else is data;
@@ -9196,12 +9198,15 @@ What it considers, per git checkout found up to three levels below the root:
 A build or enrolled entry is reclaimable only when all of these hold:
 
 1. HEAD is an ancestor of the remote default branch, or a pull request that
-   contains HEAD is merged or closed and none is open. `ghread` answers for
+   contains HEAD is merged into the default branch or closed, and none is open.
+   A merge into a default branch the clone cannot name never counts. `ghread` answers for
    Generous-Corp repositories and `ghapp` for danielraffel repositories; a
    commit with no PR, an unknown owner or a failed call blocks. A dry run
    caches merged and closed answers for six hours in
    `~/.cache/pulp/lane-reaper/pr-states.json`; the acting pass never uses it.
-2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`).
+2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`). The
+   acting pass's own earlier removals in the same checkout do not count; any
+   other change does.
 3. No live process has a cwd or open file under the checkout. One `lsof`
    snapshot is taken per run and, as a control, must list the reaper itself;
    a listing without it, an `lsof` that exits nonzero, or no `lsof` stops the
@@ -9221,9 +9226,11 @@ A whole lane is reclaimable only when every checkout in it:
   and enrolled entries;
 - has no stash, owns no linked worktree under `.git/worktrees`, and records no
   active worktree lineage;
-- has a durable copy of every local branch, tag and ref: each tip must be, or
-  be an ancestor of, a tip `git ls-remote` reports at that moment, or be the head
-  of a merged PR. Local remote-tracking refs are never trusted.
+- has a durable copy of every ref it holds, remote-tracking refs included (a
+  stale one can be the last copy of history the server deleted). Each commit
+  must be reachable from a tip `git ls-remote` reports at that moment, or be
+  exactly the head of a PR merged into the known default branch. An annotated
+  tag counts only when the remote reports that exact tag object.
 
 The lane itself must also hold no file or directory outside its checkouts, and
 no git repository other than its checkouts anywhere inside it (including inside
@@ -9238,16 +9245,22 @@ treated as a lane root.
 
 Acting. The plan id covers the root and, per reclaimable target, its path,
 device, inode and modification time, so any change since the dry run refuses the
-whole pass (exit 2). Before each removal the target is assessed again from
-scratch with a fresh process listing and no cached PR answers, and must still be
-the same object. It is then renamed to a `.reaping-*` sibling, recorded first in
-`<root>/.lane-reaper-journal.json`; the renamed object is checked against the
-keep marker and the idle window once more (a change renames it back); and only
-that renamed path is deleted. A `.reaping-*` name the journal does not vouch for
-(same path, same inode) is ordinary data and is never touched. A journaled
-quarantine left by an interrupted deletion is offered again as a `leftover` and
-finished by the next acting pass once nothing has it open. Symlinks are never
-followed. A lock file in the root stops two acting passes at once.
+whole pass (exit 2); the plain-text plan lists every path the id covers. Before
+each removal the target is assessed again from scratch with a fresh process
+listing and no cached PR answers, and must still be the same object. The parent
+directory is then opened without following links and checked against the one
+that was assessed, and the entry is renamed to a `.reaping-*` name and deleted
+through that open directory. After the rename a fresh process listing, keep
+markers on the entry and every directory up to the root, and the idle window
+are checked again, and any doubt renames it back. `--yes` needs Python 3.11 or
+newer, for `shutil.rmtree(dir_fd=)`, and refuses otherwise.
+
+A `.reaping-*` entry, whether left by an interrupted removal, one that could not
+be renamed back, or anyone else, is never deleted by the tool. It is reported as
+a `leftover` for a person to check and remove, in scoped passes too, and it holds
+its lane. The root lock file is opened without following links or truncating and
+must be a single-link regular file the user owns; it stops two acting passes at
+once.
 
 Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
 
