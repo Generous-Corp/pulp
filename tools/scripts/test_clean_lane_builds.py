@@ -1233,10 +1233,12 @@ class BuildProvenance(Base):
 
     def test_a_linked_cmake_cache_is_not_proof(self):
         repo = self.lane("a", age_days=3, build=False)
-        real = cmake_tree(self.tmp / "realbuild")
         d = repo / "build"
         d.mkdir()
-        os.symlink(real / "CMakeCache.txt", d / "CMakeCache.txt")
+        # The linked file even names this directory; a link is still not proof.
+        elsewhere = self.tmp / "planted-cache.txt"
+        elsewhere.write_text(f"CMAKE_CACHEFILE_DIR:INTERNAL={os.path.realpath(d)}\n", encoding="utf-8")
+        os.symlink(elsewhere, d / "CMakeCache.txt")
         age(repo, 3)
         self.assertIsNone(self.entry(self.run_reaper(), "a", "build", "build"))
 
