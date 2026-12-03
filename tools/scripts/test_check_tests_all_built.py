@@ -39,7 +39,7 @@ class CheckTestsAllBuilt(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--build-dir", str(self.build),
              "--list", str(list_file), *extra],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, encoding="utf-8", check=False)
 
     def header(self) -> str:
         return f"build-dir\t{self.build}"
@@ -112,7 +112,7 @@ class CheckTestsAllBuilt(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--build-dir", str(self.build),
              "--list", str(self.root / "absent.txt")],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, encoding="utf-8", check=False)
         self.assertEqual(result.returncode, 2)
 
 
