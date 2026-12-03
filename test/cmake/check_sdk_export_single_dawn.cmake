@@ -23,8 +23,9 @@ if(NOT _n EQUAL 1)
 endif()
 
 # Every link item that names Pulp's Skia, a Dawn or wgpu-native, in any form an
-# export can spell it: a bare or namespaced target (webgpu, skia::skia,
-# dawn::webgpu_dawn), a library path of any kind (libdawn_proc_compat.a,
+# export can spell it: a bare or namespaced target (webgpu, wgpu-native,
+# skia::skia, dawn::webgpu_dawn), any target in such a vendor's namespace
+# (wgpu::native), a library path of any kind (libdawn_proc_compat.a,
 # libwgpu_native.dylib, wgpu_native.dll.lib), or either wrapped in generator
 # expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>). The items are
 # the pieces left after splitting on the genex punctuation, keeping "::".
@@ -41,7 +42,8 @@ function(_pulp_forbidden_links links out)
         string(TOLOWER "${_item}" _lower)
         get_filename_component(_base "${_lower}" NAME)
         if(_lower MATCHES "^skia::"
-           OR _lower MATCHES "^([a-z0-9_]+::)?(skia|dawn[a-z0-9_]*|webgpu[a-z0-9_]*|wgpu[a-z0-9_]*)$"
+           OR _lower MATCHES "^(skia|dawn|webgpu|wgpu)[a-z0-9_-]*::"
+           OR _lower MATCHES "^([a-z0-9_]+::)?(skia|(dawn|webgpu|wgpu)[a-z0-9_-]*)$"
            OR _base MATCHES "^(lib)?(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*\\.(a|lib|dylib|so|dll)(\\.[0-9.]+)?$")
             list(APPEND _bad "${_item}")
         endif()

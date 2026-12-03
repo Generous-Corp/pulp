@@ -40,6 +40,9 @@ set(_refused
     "wgpu-implib|Pulp::gpu-device^C:/sdk/lib/wgpu_native.dll.lib|/sdk/lib/wgpu_native.dll.lib"
     "wgpu-so|/sdk/lib/libwgpu_native.so|/sdk/lib/libwgpu_native.so"
     "dawn-archive|Pulp::gpu-device^/sdk/lib/libdawn_proc_compat.a|/sdk/lib/libdawn_proc_compat.a"
+    "wgpu-hyphenated-target|Pulp::gpu-device^wgpu-native|wgpu-native"
+    "wgpu-namespaced-target|Pulp::gpu-device^$<LINK_ONLY:wgpu::native>|wgpu::native"
+    "dawn-namespace|Pulp::gpu-device^Dawn::dawn_native|Dawn::dawn_native"
     "skia-target|Pulp::gpu-device^skia::skia|skia::skia"
     "skia-archive|$<LINK_ONLY:/sdk/lib/libskia.a>|/sdk/lib/libskia.a")
 
