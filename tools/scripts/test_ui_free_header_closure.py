@@ -71,14 +71,31 @@ class ParseTests(unittest.TestCase):
             root = Path(temp)
             headers = root / "Headers" / "vellum" / "view.hpp"
             framework = root / "fw" / "Vellum.framework" / "Headers" / "view.hpp"
+            versioned = (root / "fw" / "Vellum.framework" / "Versions" / "A" /
+                         "Headers" / "view2.hpp")
             plain = root / "Headers" / "pulp" / "format" / "f.hpp"
-            for path in (headers, framework, plain):
+            for path in (headers, framework, versioned, plain):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("", encoding="utf-8")
             roots = [(str(root / "Headers"), False), (str(root / "fw"), True)]
             self.assertEqual(closure.classify(str(headers), roots), "vellum/view.hpp")
             self.assertEqual(closure.classify(str(framework), roots), "vellum/view.hpp")
+            self.assertEqual(closure.classify(str(versioned), roots), "vellum/view2.hpp")
             self.assertIsNone(closure.classify(str(plain), roots))
+
+    def test_classify_checks_lexical_path_before_symlink_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exposed = root / "Headers" / "vellum" / "view.hpp"
+            target = root / "outside" / "view.hpp"
+            target.parent.mkdir(parents=True)
+            target.write_text("", encoding="utf-8")
+            exposed.parent.mkdir(parents=True)
+            exposed.symlink_to(target)
+            self.assertEqual(
+                closure.classify(str(exposed), [(str(root / "Headers"), False)]),
+                "vellum/view.hpp",
+            )
 
 
 @unittest.skipIf(COMPILER is None, "no C++ compiler on PATH or in PULP_TEST_CXX")
@@ -123,11 +140,27 @@ class ClosureTests(unittest.TestCase):
         second = ["--header", str(root / "include" / "pulp/format/other.hpp")]
         result = self.run_check(root, "pulp/format/shell.hpp", extra=second)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ok: 2 headers reach no UI header", result.stdout)
+        self.assertEqual(result.stdout.count("no UI header"), 2)
         leaking = ["--header", str(root / "include" / "pulp/format/leaks.hpp")]
         result = self.run_check(root, "pulp/format/shell.hpp", extra=leaking)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pulp/canvas/canvas.hpp", result.stderr)
+
+    def test_each_header_gets_an_isolated_preprocessor_state(self) -> None:
+        # The aggregate implementation let the first header's macro suppress
+        # the second header's include. Standalone translation units must catch
+        # the UI edge even when the headers share an include guard name.
+        root = self.ui_tree(
+            "#define SHARED_HEADER_GUARD 1\n",
+            {"pulp/format/leaks.hpp":
+             "#ifndef SHARED_HEADER_GUARD\n"
+             "#include <pulp/view/view.hpp>\n"
+             "#endif\n"},
+        )
+        leaking = ["--header", str(root / "include" / "pulp/format/leaks.hpp")]
+        result = self.run_check(root, "pulp/format/shell.hpp", extra=leaking)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pulp/view/view.hpp", result.stderr)
 
     def test_a_missing_one_of_several_headers_gives_no_verdict(self) -> None:
         root = self.ui_tree("#pragma once\n")
@@ -249,6 +282,36 @@ class ClosureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("/no/such/dir/pulp_format_ghost.hpp", result.stderr)
         self.assertNotIn("ok:", result.stdout)
+
+    def test_malformed_dependency_target_gives_no_verdict(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        header = root / "include" / "pulp" / "format" / "shell.hpp"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo 'wrong-target: {header}'\n"
+            "printf '#include <...> search starts here:\\n /include\\nEnd of search list.\\n' >&2\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("expected dependency target", result.stderr)
+
+    def test_incomplete_search_list_gives_no_verdict(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        header = root / "include" / "pulp" / "format" / "shell.hpp"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo 'x: {header}'\n"
+            "printf '#include <...> search starts here.\\n /include\\n' >&2\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("search list", result.stderr)
 
     def test_missing_header_gives_no_verdict(self) -> None:
         root = self.tree({"pulp/format/other.hpp": "#pragma once\n"})

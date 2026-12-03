@@ -164,10 +164,13 @@ endif()
 if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
     list(APPEND _ui_free_closure_flags "--flag=-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
-if(APPLE AND CMAKE_OSX_ARCHITECTURES)
-    # -M takes one architecture; the closure does not depend on which.
-    list(GET CMAKE_OSX_ARCHITECTURES 0 _ui_free_closure_arch)
-    list(APPEND _ui_free_closure_flags "--flag=-arch" "--flag=${_ui_free_closure_arch}")
+set(_ui_free_closure_arch_args "")
+if(APPLE)
+    # Run the preprocessor once for every configured architecture; a universal
+    # target must not silently validate only its first slice.
+    foreach(_ui_free_closure_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+        list(APPEND _ui_free_closure_arch_args "--arch=${_ui_free_closure_arch}")
+    endforeach()
 endif()
 if(CMAKE_CXX_COMPILER_TARGET)
     list(APPEND _ui_free_closure_flags "--flag=--target=${CMAKE_CXX_COMPILER_TARGET}")
@@ -179,14 +182,17 @@ add_test(NAME format-reloadable-shell-ui-free-closure
         "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INCLUDE_DIRECTORIES>,;--include-dir;>"
         "--define=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_DEFINITIONS>,;--define=>"
         ${_ui_free_closure_flags}
+        ${_ui_free_closure_arch_args}
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_OPTIONS>,;--flag=>"
+        "--system-include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>,;--system-include-dir;>"
     COMMAND_EXPAND_LISTS)
 set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
     LABELS "format;reload" TIMEOUT 60)
 add_test(NAME ui-free-header-closure-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_ui_free_header_closure.py")
 set_tests_properties(ui-free-header-closure-selftest PROPERTIES
-    LABELS "format" TIMEOUT 60)
+    LABELS "format" TIMEOUT 60
+    ENVIRONMENT "PULP_TEST_CXX=${CMAKE_CXX_COMPILER}")
 add_test(NAME format-header-view-boundary-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
 set_tests_properties(format-header-view-boundary-selftest PROPERTIES
@@ -489,12 +495,12 @@ endif()
 # The headers are named by their source paths, so a change to any of them
 # selects the test.
 set(_ui_free_header_args "")
-foreach(_header IN LISTS _ui_free_public_headers _format_macro_zero_view_free_headers)
+foreach(_header IN LISTS _ui_free_public_headers)
     list(APPEND _ui_free_header_args --header "${CMAKE_SOURCE_DIR}/core/format/include/${_header}")
 endforeach()
-set(_ui_free_aggregate_flags ${_ui_free_closure_flags})
+set(_ui_free_header_flags ${_ui_free_closure_flags})
 if(APPLE)
-    list(APPEND _ui_free_aggregate_flags "--flag=-xobjective-c++")
+    list(APPEND _ui_free_header_flags "--flag=-xobjective-c++")
 endif()
 add_test(NAME format-core-public-headers-ui-free-closure
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
@@ -502,18 +508,22 @@ add_test(NAME format-core-public-headers-ui-free-closure
         ${_ui_free_header_args}
         "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INCLUDE_DIRECTORIES>,;--include-dir;>"
         "--define=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_DEFINITIONS>,;--define=>"
-        ${_ui_free_aggregate_flags}
+        "--system-include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>,;--system-include-dir;>"
+        ${_ui_free_header_flags}
+        ${_ui_free_closure_arch_args}
+        "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
     COMMAND_EXPAND_LISTS)
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
     LABELS "format" TIMEOUT 120
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 unset(_ui_free_header_args)
-unset(_ui_free_aggregate_flags)
+unset(_ui_free_header_flags)
 unset(_ui_free_public_headers)
 unset(_ui_free_closure_flags)
 unset(_ui_free_closure_cxx_flags)
 unset(_ui_free_closure_std)
 unset(_ui_free_closure_std_flag)
+unset(_ui_free_closure_arch_args)
 
 # ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
 # two generations at mode 0 (a swap rebuilds the editor and never calls the

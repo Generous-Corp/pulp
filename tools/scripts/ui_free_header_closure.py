@@ -24,12 +24,13 @@ it was found in, as the compiler reports its search list (`-v`): every -I,
 called. A header named by its path (.../pulp/view/...) is caught as well.
 
     ui_free_header_closure.py --compiler <c++> --header <path> [--header <path>]...
-        [--include-dir <dir>]... [--define NAME[=VALUE]]... [--flag <arg>]...
+        [--include-dir <dir>]... [--define NAME[=VALUE]]... [--flag=<arg>]...
 
-With more than one --header the closure is read once, through a temporary
-header that includes each of them; every one must appear in the dependency
-list, or there is no verdict. Naming the headers rather than a generated
-aggregate keeps the check's inputs in the source tree.
+    With more than one --header each header is read in its own translation
+    unit; this prevents macros and include guards from one header hiding the
+    closure of another. Every requested header must appear in its own
+    dependency list, or there is no verdict. Naming the headers rather than a
+    generated aggregate keeps the check's inputs in the source tree.
 
 Exit codes: 0 the closure is UI-free; 1 it reaches a UI or Vellum header
 (each is named); 2 the check could not read the whole closure (no compiler,
@@ -45,7 +46,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import tempfile
 import sys
 
 UI_PREFIXES = ("pulp/view/", "pulp/canvas/", "pulp/render/")
@@ -54,27 +54,36 @@ FRAMEWORK_SUFFIX = " (framework directory)"
 LEGACY_VIEW_OVERRIDE = ["-UPULP_FORMAT_LEGACY_VIEW", "-DPULP_FORMAT_LEGACY_VIEW=0"]
 
 
-def search_roots(verbose: str) -> list[tuple[str, bool]]:
+def _search_roots(verbose: str) -> tuple[list[tuple[str, bool]], bool]:
     """The search directories a `-v` run reports, each with whether it is a
     framework directory, in search order."""
     roots: list[tuple[str, bool]] = []
     reading = False
+    started = False
+    ended = False
     for line in verbose.splitlines():
         if line.startswith("#include ") and line.endswith("search starts here:"):
             reading = True
+            started = True
         elif line.startswith("End of search list."):
             reading = False
+            ended = True
         elif reading and line.startswith(" "):
             entry = line.strip()
             framework = entry.endswith(FRAMEWORK_SUFFIX)
             if framework:
                 entry = entry[: -len(FRAMEWORK_SUFFIX)]
             roots.append((entry, framework))
-    return roots
+    return roots, started and ended
+
+
+def search_roots(verbose: str) -> list[tuple[str, bool]]:
+    """The search roots, retained as a small parsing helper for self-tests."""
+    return _search_roots(verbose)[0]
 
 
 def dependencies(make_rule: str) -> list[str]:
-    """The prerequisites of the one make rule `-MM -MT x` prints."""
+    """The prerequisites of the one make rule `-M -MT x` prints."""
     joined = make_rule.replace("\\\n", " ")
     _target, _sep, prereqs = joined.partition(":")
     out = []
@@ -97,22 +106,63 @@ def dependencies(make_rule: str) -> list[str]:
     return out
 
 
+def dependency_rule(make_rule: str) -> tuple[str, list[str]] | None:
+    """Parse the complete make rule and retain its dependency target."""
+    joined = make_rule.replace("\\\n", " ")
+    target, sep, prereqs = joined.partition(":")
+    if not sep:
+        return None
+    target = target.strip()
+    if not target:
+        return None
+    return target, dependencies(joined)
+
+
+def _relative(path: str, root: str) -> str | None:
+    """Return a lexical relative path, without following symlinks."""
+    path = os.path.abspath(os.path.normpath(path))
+    root = os.path.abspath(os.path.normpath(root)).rstrip(os.sep)
+    try:
+        if os.path.commonpath((path, root)) != root:
+            return None
+    except ValueError:
+        return None
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def _framework_spelling(rel: str) -> str:
+    """Collapse both flat and versioned Apple framework header layouts."""
+    match = re.match(
+        r"^(?P<name>[^/]+\.framework)/(?:Versions/[^/]+/)?"
+        r"(?:Headers|PrivateHeaders)/(?P<rest>.+)$",
+        rel,
+        re.IGNORECASE,
+    )
+    if match:
+        return f"{match.group('name')[:-len('.framework')]}/{match.group('rest')}"
+    return rel
+
+
 def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
     """`dep` as written, then as named under each search root holding it; a
     framework's Name.framework/Headers/x.h is named Name/x.h."""
-    candidates = [dep.replace(os.sep, "/")]
+    candidates = [os.path.abspath(os.path.normpath(dep)).replace(os.sep, "/"),
+                  dep.replace(os.sep, "/")]
     real = os.path.realpath(dep)
     for root, framework in roots:
-        root_real = os.path.realpath(root).rstrip("/")
-        if not real.startswith(root_real + "/"):
-            continue
-        rel = real[len(root_real) + 1:].replace(os.sep, "/")
-        if framework:
-            name, sep, rest = rel.partition("/")
-            if sep and name.endswith(".framework") and rest.startswith(("Headers/", "PrivateHeaders/")):
-                rel = name[: -len(".framework")] + "/" + rest.partition("/")[2]
-        candidates.append(rel)
-        candidates.append(rel.lower())
+        for candidate, candidate_root in (
+            (dep, root),
+            (real, os.path.realpath(root)),
+            (dep, os.path.realpath(root)),
+            (real, root),
+        ):
+            rel = _relative(candidate, candidate_root)
+            if rel is None:
+                continue
+            if framework:
+                rel = _framework_spelling(rel)
+            candidates.append(rel)
+            candidates.append(rel.lower())
     return candidates
 
 
@@ -140,6 +190,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--include-dir", action="append", default=[])
     parser.add_argument("--define", action="append", default=[])
     parser.add_argument("--flag", action="append", default=[])
+    parser.add_argument("--system-include-dir", action="append", default=[])
+    parser.add_argument("--arch", action="append", default=[])
     args = parser.parse_args(argv[1:])
 
     compiler = shutil.which(args.compiler) or (args.compiler if os.path.isfile(args.compiler) else None)
@@ -152,16 +204,18 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: header not found: {', '.join(missing_headers) or '(none given)'}; no verdict",
               file=sys.stderr)
         return 2
-    if len(headers) == 1:
-        return check(compiler, headers[0], headers, args)
-    with tempfile.TemporaryDirectory(prefix="ui-free-closure-") as temp:
-        aggregate = os.path.join(temp, f"{len(headers)}_headers.hpp")
-        with open(aggregate, "w", encoding="utf-8") as out:
-            out.writelines(f'#include "{h}"\n' for h in headers)
-        return check(compiler, aggregate, headers, args)
+    results = []
+    for arch in args.arch or [None]:
+        results.extend(check(compiler, header, [header], args, arch) for header in headers)
+    if any(result == 1 for result in results):
+        return 1
+    if any(result == 2 for result in results):
+        return 2
+    return 0
 
 
-def check(compiler: str, header: str, requested: list[str], args: argparse.Namespace) -> int:
+def check(compiler: str, header: str, requested: list[str], args: argparse.Namespace,
+          arch: str | None = None) -> int:
     """Read `header`'s closure; every path in `requested` must be in it."""
     include_dirs = [d for d in args.include_dir if d]
     flags = [f for f in args.flag if f]
@@ -170,8 +224,11 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
     if not any(f.startswith(("-std=", "/std:")) for f in flags):
         command.append("-std=c++20")
     command += [f"-I{d}" for d in include_dirs]
+    command += [f"-isystem{d}" for d in args.system_include_dir if d]
     command += [f"-D{d}" for d in args.define if d]
     command += flags
+    if arch:
+        command += ["-arch", arch]
     command += LEGACY_VIEW_OVERRIDE
     command += ["-E", "-M", "-MT", "x", "-v", header]
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False)
@@ -187,9 +244,15 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
             print(f"FAIL: the preprocessor failed ({result.returncode}); no verdict\n"
                   f"  {shlex.join(command)}\n{result.stderr}", file=sys.stderr)
         return 2
-    deps = dependencies(result.stdout)
-    roots = search_roots(result.stderr)
-    if not roots:
+    parsed = dependency_rule(result.stdout)
+    roots, search_list_complete = _search_roots(result.stderr)
+    if parsed is None or parsed[0] != "x":
+        print("FAIL: the preprocessor did not report the expected dependency target x; "
+              "the output is not a complete closure, so there is no verdict:\n"
+              f"{result.stdout}", file=sys.stderr)
+        return 2
+    deps = parsed[1]
+    if not search_list_complete or not roots:
         print(f"FAIL: the preprocessor reported no search list (-v); the dependencies "
               f"cannot be classified, so there is no verdict\n{result.stderr}", file=sys.stderr)
         return 2
