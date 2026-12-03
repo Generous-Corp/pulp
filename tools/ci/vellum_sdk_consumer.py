@@ -41,6 +41,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -54,6 +55,11 @@ from pathlib import Path, PureWindowsPath
 
 VELLUM_REPO = "Generous-Corp/vellum"
 GPU_WORKFLOW_NAME = "Locked macOS GPU proof"
+# The proof is identified by its workflow file and id, never by its display
+# name, which any other workflow in the repository can copy. The id is the one
+# the API lists for this path (`repos/Generous-Corp/vellum/actions/workflows`).
+GPU_WORKFLOW_PATH = ".github/workflows/gpu-macos.yml"
+GPU_WORKFLOW_ID = 318592245
 EVIDENCE_ARTIFACT = "vellum-gpu-macos-arm64-evidence"
 ARCHIVE_PREFIX = "vellum-sdk-"
 ARCHIVE_SUFFIX = "-darwin-arm64.tar.gz"
@@ -127,18 +133,24 @@ def pick_run(runs: list[dict]) -> dict:
 # earlier proof and therefore have no evidence artifact, so inspect the whole
 # page before declaring that no usable SDK exists.
 RUN_SEARCH_LIMIT = 50
-# The reuse step annotates the gpu job with "Tree <sha> was proven by <run URL>"
-# (a ::notice::, readable as a check-run annotation) when it skips the build.
+# The reuse step annotates the gpu job with "Tree <tree id> was proven by <run
+# URL>" (a ::notice::, readable as a check-run annotation) when it skips the
+# build. The tree id is the git tree of the run's own commit.
 REUSE_SOURCE_RE = re.compile(
-    r"Tree [0-9a-f]+ was proven by "
+    r"Tree ([0-9a-f]{40}(?:[0-9a-f]{24})?) was proven by "
     + re.escape(f"https://github.com/{VELLUM_REPO}/actions/runs/") + r"([1-9][0-9]*)")
 GPU_JOB_NAME = "gpu-macos-arm64"
 REUSE_CHAIN_MAX_DEPTH = 20
 
 
+def _is_gpu_workflow(run: dict) -> bool:
+    """Whether a run belongs to the canonical GPU proof workflow."""
+    return run.get("path") == GPU_WORKFLOW_PATH and run.get("workflow_id") == GPU_WORKFLOW_ID
+
+
 def _is_usable_run(run: dict) -> bool:
     """Whether a run is an eligible Vellum-main proof source."""
-    return (run.get("name") == GPU_WORKFLOW_NAME
+    return (_is_gpu_workflow(run)
             and run.get("event") == "push"
             and run.get("head_branch") == "main"
             and run.get("conclusion") == "success")
@@ -153,7 +165,7 @@ def _is_usable_reuse_source(run: dict) -> bool:
     Vellum's proof reuses a queue run's evidence when the tree is unchanged,
     so the queue run is the usual source. A pull-request or branch run never
     is: its tree was not admitted to main."""
-    if run.get("name") != GPU_WORKFLOW_NAME or run.get("conclusion") != "success":
+    if not _is_gpu_workflow(run) or run.get("conclusion") != "success":
         return False
     if run.get("event") == "push":
         return run.get("head_branch") == "main"
@@ -161,17 +173,32 @@ def _is_usable_reuse_source(run: dict) -> bool:
             and str(run.get("head_branch") or "").startswith(MAIN_QUEUE_BRANCH_PREFIX))
 
 
-def reuse_source_run(text: bytes | str) -> int | None:
-    """The source run id named by a reuse notice in annotation or log text.
-    Only a run of this repository counts."""
+def reuse_source_run(text: bytes | str) -> tuple[str, int] | None:
+    """The (tree id, source run id) a reuse notice in annotation or log text
+    names. Only a run of this repository counts."""
     payload = text.decode("utf-8", "replace") if isinstance(text, bytes) else text
     match = REUSE_SOURCE_RE.search(payload)
-    return int(match.group(1)) if match else None
+    return (match.group(1), int(match.group(2))) if match else None
+
+
+def run_tree(run: dict, fetch_tree=None) -> str:
+    """The git tree id of a run's head commit: the one the run payload records,
+    else the commit's own tree. Unknown refuses."""
+    tree = (run.get("head_commit") or {}).get("tree_id")
+    if not tree and fetch_tree is not None and run.get("head_sha"):
+        tree = fetch_tree(run["head_sha"])
+    if not tree:
+        raise ResolveError(f"run {run.get('id')}: the tree it built is unknown")
+    return str(tree).lower()
 
 
 def _reuse_chain(run: dict, fetch_artifacts, fetch_run, fetch_reuse_source,
-                 *, max_depth: int = REUSE_CHAIN_MAX_DEPTH) -> tuple[dict, dict]:
-    """Follow recorded reuse pointers from `run` to a run with a live evidence artifact."""
+                 *, max_depth: int = REUSE_CHAIN_MAX_DEPTH, fetch_tree=None) -> tuple[dict, dict]:
+    """Follow recorded reuse pointers from `run` to a run with a live evidence artifact.
+
+    Every hop must stay on one tree: the notice names the tree of the run that
+    reused, and the run it names must have built that same tree. A source that
+    built anything else, or whose tree is unknown, is refused."""
     chain = [run["id"]]
     current = run
     for _ in range(max_depth):
@@ -180,11 +207,17 @@ def _reuse_chain(run: dict, fetch_artifacts, fetch_run, fetch_reuse_source,
         if len(live) == 1:
             return current, live[0]
         trail = " -> ".join(map(str, chain))
-        source_id = fetch_reuse_source(current)
-        if source_id is None:
+        notice = fetch_reuse_source(current)
+        if notice is None:
             state = "has expired" if matches else "is absent"
             raise ResolveError(f"reuse chain {trail} ends at run {current['id']}, "
                                f"whose '{EVIDENCE_ARTIFACT}' artifact {state}")
+        tree, source_id = notice
+        tree = tree.lower()
+        own = run_tree(current, fetch_tree)
+        if own != tree:
+            raise ResolveError(f"reuse chain {trail}: run {current['id']} built tree {own}, "
+                               f"but its reuse notice names tree {tree}")
         if source_id in chain:
             raise ResolveError(f"reuse chain {trail} -> {source_id} loops")
         chain.append(source_id)
@@ -193,10 +226,14 @@ def _reuse_chain(run: dict, fetch_artifacts, fetch_run, fetch_reuse_source,
             raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))}: run {source_id} "
                                f"is not a successful '{GPU_WORKFLOW_NAME}' main push or "
                                f"main merge-queue run")
+        source_tree = run_tree(current, fetch_tree)
+        if source_tree != tree:
+            raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))}: run {source_id} built tree "
+                               f"{source_tree}, not the reused tree {tree}")
     raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))} exceeds {max_depth} runs")
 
 
-def run_reuse_source(jobs: list[dict], fetch_annotations, fetch_logs) -> int | None:
+def run_reuse_source(jobs: list[dict], fetch_annotations, fetch_logs) -> tuple[str, int] | None:
     """The source run a reused proof names. The check-run annotations are the
     structured record; the job log is read only when a job has no annotations
     (or they cannot be fetched)."""
@@ -219,7 +256,7 @@ def run_reuse_source(jobs: list[dict], fetch_annotations, fetch_logs) -> int | N
 
 
 def select_run(runs: list[dict], fetch_artifacts, limit: int = RUN_SEARCH_LIMIT,
-               fetch_reuse_source=None, fetch_run=None) -> tuple[dict, dict]:
+               fetch_reuse_source=None, fetch_run=None, fetch_tree=None) -> tuple[dict, dict]:
     """The newest successful push run on main that still carries the evidence
     artifact, looking at no more than `limit` runs. A run whose change the
     classifier skipped (for example an observatory-only push) is green but
@@ -239,7 +276,8 @@ def select_run(runs: list[dict], fetch_artifacts, limit: int = RUN_SEARCH_LIMIT,
         if fetch_reuse_source is not None and fetch_run is not None:
             try:
                 if fetch_reuse_source(run) is not None:
-                    return _reuse_chain(run, fetch_artifacts, fetch_run, fetch_reuse_source)
+                    return _reuse_chain(run, fetch_artifacts, fetch_run, fetch_reuse_source,
+                                        fetch_tree=fetch_tree)
             except ResolveError as error:
                 chain_errors.append(str(error))
     detail = f"; first reuse failure: {chain_errors[0]}" if chain_errors else ""
@@ -285,13 +323,67 @@ def verify_archive(directory: Path) -> tuple[Path, str]:
     return archive, actual
 
 
+# The first CPython releases whose tarfile "data" filter resolves links the way
+# the OS does (CVE-2025-4517 and its siblings, fixed together in June 2025).
+# Older releases expose the same filter, so its presence proves nothing.
+PATCHED_TARFILE = {(3, 9): (3, 9, 23), (3, 10): (3, 10, 18), (3, 11): (3, 11, 13),
+                   (3, 12): (3, 12, 11), (3, 13): (3, 13, 4)}
+
+
+def tarfile_filter_patched(version=None) -> bool:
+    """Whether this interpreter's tarfile filters carry the CVE-2025-4517 fixes."""
+    v = tuple(version or sys.version_info)
+    if (v[0], v[1]) > (3, 14):
+        return True
+    if (v[0], v[1]) == (3, 14):
+        # 3.14.0 took the fixes in beta 3; an earlier pre-release is refused.
+        level, serial = v[3], v[4]
+        return v[2] > 0 or level in ("candidate", "final") or (level == "beta" and serial >= 3)
+    minimum = PATCHED_TARFILE.get((v[0], v[1]))
+    return minimum is not None and (v[0], v[1], v[2]) >= minimum
+
+
+def _check_extracted(root: Path) -> None:
+    """Refuse an extracted tree that reaches outside <root>, whatever tarfile did.
+
+    Every symlink must resolve inside the root, every entry must be a directory,
+    a regular file or a symlink, and every link of a hard-linked file must be
+    inside the root (its link count equals the names it has here)."""
+    root = root.resolve()
+    names: dict[tuple[int, int], int] = {}
+    nlinks: dict[tuple[int, int], tuple[int, str]] = {}
+    for directory, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(directory) / name
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                target = path.resolve()
+                if target != root and root not in target.parents:
+                    raise ResolveError(f"extracted symlink leaves the destination: {path.relative_to(root)}")
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ResolveError(f"extracted special file: {path.relative_to(root)}")
+            key = (info.st_dev, info.st_ino)
+            names[key] = names.get(key, 0) + 1
+            nlinks[key] = (info.st_nlink, str(path.relative_to(root)))
+    for key, count in names.items():
+        nlink, shown = nlinks[key]
+        if nlink != count:
+            raise ResolveError(f"extracted file {shown} has a hard link outside the destination")
+
+
 def _safe_extract(archive: Path, destination: Path) -> None:
     """Extract <archive> into <destination>, refusing any member or link that leaves it.
 
     A symlink's target is relative to the directory holding it; a hard link's
     name is relative to the archive root, so each is checked against its own
-    base. Extraction requires tarfile's "data" filter, which repeats those
-    checks at extraction time and drops special mode bits.
+    base, and no member may be written through a symlink the archive creates.
+    Extraction uses tarfile's "data" filter, and only on an interpreter whose
+    filter carries the CVE-2025-4517 fixes. The extracted tree is then walked
+    again (`_check_extracted`), so containment does not rest on tarfile alone;
+    a tree that fails the walk is removed.
     """
     root = destination.resolve()
 
@@ -300,13 +392,23 @@ def _safe_extract(archive: Path, destination: Path) -> None:
 
     if not callable(getattr(tarfile, "data_filter", None)):
         raise ResolveError("tarfile data filter unavailable; refusing archive extraction")
+    if not tarfile_filter_patched():
+        raise ResolveError(f"Python {sys.version.split()[0]} predates the tarfile fixes for CVE-2025-4517; "
+                           "refusing archive extraction (use 3.9.23, 3.10.18, 3.11.13, 3.12.11, 3.13.4 "
+                           "or later)")
     with tarfile.open(archive) as tar:
+        symlinks: list[str] = []
         for member in tar.getmembers():
             target = (destination / member.name).resolve()
             if not inside(target):
                 raise ResolveError(f"archive member escapes the destination: {member.name}")
+            parts = Path(member.name).parts
+            for link in symlinks:
+                if tuple(Path(link).parts) == parts[:len(Path(link).parts)] and len(parts) > len(Path(link).parts):
+                    raise ResolveError(f"archive member is written through a symlink: {member.name}")
             if member.issym():
                 link = (target.parent / member.linkname).resolve()
+                symlinks.append(member.name)
             elif member.islnk():
                 link = (destination / member.linkname).resolve()
             else:
@@ -317,6 +419,15 @@ def _safe_extract(archive: Path, destination: Path) -> None:
             tar.extractall(destination, filter="data")
         except (tarfile.FilterError, tarfile.ExtractError, OSError) as error:
             raise ResolveError(f"archive extraction rejected: {error}") from error
+    try:
+        _check_extracted(destination)
+    except (ResolveError, OSError) as error:
+        for entry in list(destination.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+        raise error if isinstance(error, ResolveError) else ResolveError(f"extracted tree unreadable: {error}")
 
 
 def previous_head(repository: str, workflow: str, token: str) -> str | None:
@@ -350,13 +461,16 @@ def resolve(args: argparse.Namespace) -> int:
             if not _is_usable_run(run):
                 raise ResolveError(f"run {args.run_id} is not a successful '{GPU_WORKFLOW_NAME}' push on main")
         else:
-            listing = _api(f"repos/{VELLUM_REPO}/actions/runs?branch=main&event=push&status=success&per_page=50",
-                           token)
+            listing = _api(f"repos/{VELLUM_REPO}/actions/workflows/{GPU_WORKFLOW_ID}/runs"
+                           "?branch=main&event=push&status=success&per_page=50", token)
             def fetch_artifacts(candidate):
                 return _api(f"repos/{VELLUM_REPO}/actions/runs/{candidate['id']}/artifacts", token).get("artifacts", [])
 
             def fetch_run(run_id):
                 return _api(f"repos/{VELLUM_REPO}/actions/runs/{run_id}", token)
+
+            def fetch_tree(sha):
+                return (_api(f"repos/{VELLUM_REPO}/git/commits/{sha}", token).get("tree") or {}).get("sha")
 
             def fetch_reuse_source(candidate):
                 jobs = _api(f"repos/{VELLUM_REPO}/actions/runs/{candidate['id']}/jobs?per_page=100",
@@ -371,6 +485,7 @@ def resolve(args: argparse.Namespace) -> int:
                 fetch_artifacts,
                 fetch_reuse_source=fetch_reuse_source,
                 fetch_run=fetch_run,
+                fetch_tree=fetch_tree,
             )
         head = run["head_sha"]
         minimum = getattr(args, "min_vellum_sha", None)

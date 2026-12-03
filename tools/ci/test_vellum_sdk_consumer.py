@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import sys
 import tarfile
 import tempfile
@@ -18,10 +19,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vellum_sdk_consumer as vsc  # noqa: E402
 
 
+TREE = "2a1e70e3ee93" + "0" * 28
+OTHER_TREE = "e0b6320a5e46" + "0" * 28
+
+
 def _run(run_id, *, name=vsc.GPU_WORKFLOW_NAME, event="push", branch="main",
-         conclusion="success", created="2026-11-11T10:00:00Z"):
-    return {"id": run_id, "name": name, "event": event, "head_branch": branch,
-            "conclusion": conclusion, "created_at": created, "head_sha": f"sha{run_id}"}
+         conclusion="success", created="2026-11-11T10:00:00Z", path=vsc.GPU_WORKFLOW_PATH,
+         workflow_id=vsc.GPU_WORKFLOW_ID, tree=TREE):
+    run = {"id": run_id, "name": name, "event": event, "head_branch": branch,
+           "conclusion": conclusion, "created_at": created, "head_sha": f"sha{run_id}",
+           "path": path, "workflow_id": workflow_id}
+    if tree is not None:
+        run["head_commit"] = {"id": f"sha{run_id}", "tree_id": tree}
+    return run
 
 
 class PickRunTests(unittest.TestCase):
@@ -29,7 +39,8 @@ class PickRunTests(unittest.TestCase):
         runs = [_run(1, created="2026-11-11T09:00:00Z"), _run(2, created="2026-11-11T11:00:00Z"),
                 _run(3, created="2026-11-11T12:00:00Z", conclusion="failure"),
                 _run(4, created="2026-11-11T13:00:00Z", branch="feature/x"),
-                _run(5, created="2026-11-11T14:00:00Z", name="Other workflow"),
+                _run(5, created="2026-11-11T14:00:00Z", name="Other workflow",
+                     path=".github/workflows/other.yml", workflow_id=1),
                 _run(6, created="2026-11-11T15:00:00Z", event="pull_request")]
         self.assertEqual(vsc.pick_run(runs)["id"], 2)
 
@@ -97,13 +108,19 @@ class SelectRunTests(unittest.TestCase):
         self.assertEqual((run["id"], artifact["id"]), (1, 1))
 
     @staticmethod
-    def _reuse(runs, artifacts, sources, source_runs=None):
+    def _reuse(runs, artifacts, sources, source_runs=None, fetch_tree=None):
+        # A source given as a bare run id is a notice naming the default tree.
         source_runs = source_runs or {}
+
+        def notice(run):
+            source = sources.get(run["id"])
+            return (TREE, source) if isinstance(source, int) else source
         return vsc.select_run(
             runs,
             lambda run: artifacts.get(run["id"], []),
-            fetch_reuse_source=lambda run: sources.get(run["id"]),
-            fetch_run=lambda run_id: source_runs.get(run_id) or _run(run_id))
+            fetch_reuse_source=notice,
+            fetch_run=lambda run_id: source_runs.get(run_id) or _run(run_id),
+            fetch_tree=fetch_tree)
 
     LIVE = [{"id": 20, "name": vsc.EVIDENCE_ARTIFACT, "expired": False}]
     EXPIRED = [{"id": 20, "name": vsc.EVIDENCE_ARTIFACT, "expired": True}]
@@ -159,6 +176,36 @@ class SelectRunTests(unittest.TestCase):
         run, artifact = self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: queue})
         self.assertEqual((run["id"], artifact["id"]), (20, 20))
 
+    def test_source_that_built_a_different_tree_is_refused(self):
+        # A green main queue run is not enough: it must have built the tree the
+        # referring run reused.
+        queue = _run(20, event="merge_group", branch="gh-readonly-queue/main/pr-1-abc", tree=OTHER_TREE)
+        with self.assertRaisesRegex(vsc.ResolveError, f"run 20 built tree {OTHER_TREE}, not the reused tree"):
+            self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: queue})
+
+    def test_notice_naming_another_tree_than_the_run_built_is_refused(self):
+        with self.assertRaisesRegex(vsc.ResolveError, "run 30 built tree .* but its reuse notice names tree"):
+            self._reuse([_run(30)], {20: self.LIVE}, {30: (OTHER_TREE, 20)},
+                        {20: _run(20, tree=OTHER_TREE)})
+
+    def test_source_whose_tree_is_unknown_is_refused(self):
+        with self.assertRaisesRegex(vsc.ResolveError, "run 20: the tree it built is unknown"):
+            self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, tree=None)})
+
+    def test_tree_is_read_from_the_commit_when_the_run_omits_it(self):
+        run, _ = self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, tree=None)},
+                             fetch_tree=lambda sha: TREE if sha == "sha20" else None)
+        self.assertEqual(run["id"], 20)
+
+    def test_same_name_wrong_workflow_is_never_selected(self):
+        for impostor in (dict(path=".github/workflows/copy.yml"), dict(workflow_id=1),
+                         dict(path=".github/workflows/copy.yml", workflow_id=1)):
+            with self.subTest(impostor=impostor):
+                with self.assertRaisesRegex(vsc.ResolveError, "no successful"):
+                    vsc.select_run([_run(1, **impostor)], self._fetch({1}))
+                with self.assertRaisesRegex(vsc.ResolveError, "not a successful"):
+                    self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, **impostor)})
+
     def test_zero_artifact_without_reuse_pointer_still_fails(self):
         with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
             self._reuse([_run(30)], {}, {})
@@ -166,11 +213,16 @@ class SelectRunTests(unittest.TestCase):
 
 class ReuseSourceTests(unittest.TestCase):
     URL = f"https://github.com/{vsc.VELLUM_REPO}/actions/runs/45766542596"
-    NOTICE = f"Tree fce3f962210c689fa704061e734330dfd749faff was proven by {URL}"
+    TREE = "fce3f962210c689fa704061e734330dfd749faff"
+    NOTICE = f"Tree {TREE} was proven by {URL}"
 
     def test_notice_text_names_source_run(self):
-        self.assertEqual(vsc.reuse_source_run(self.NOTICE), 45766542596)
-        self.assertEqual(vsc.reuse_source_run(("##[notice]" + self.NOTICE + "\n").encode()), 45766542596)
+        expected = (self.TREE, 45766542596)
+        self.assertEqual(vsc.reuse_source_run(self.NOTICE), expected)
+        self.assertEqual(vsc.reuse_source_run(("##[notice]" + self.NOTICE + "\n").encode()), expected)
+
+    def test_notice_without_a_full_tree_id_names_nothing(self):
+        self.assertIsNone(vsc.reuse_source_run(f"Tree fce3f96 was proven by {self.URL}"))
 
     def test_unrelated_text_has_no_source(self):
         self.assertIsNone(vsc.reuse_source_run("Running the full proof"))
@@ -186,17 +238,17 @@ class ReuseSourceTests(unittest.TestCase):
         def logs(_job):
             raise AssertionError("log fetched although an annotation named the source")
         found = vsc.run_reuse_source(self._jobs(), lambda job: [{"message": self.NOTICE}], logs)
-        self.assertEqual(found, 45766542596)
+        self.assertEqual(found, (self.TREE, 45766542596))
 
     def test_log_fallback_when_job_has_no_annotations(self):
         found = vsc.run_reuse_source(self._jobs(), lambda job: [], lambda job: self.NOTICE.encode())
-        self.assertEqual(found, 45766542596)
+        self.assertEqual(found, (self.TREE, 45766542596))
 
     def test_log_fallback_when_annotations_cannot_be_fetched(self):
         def broken(_job):
             raise vsc.ResolveError("HTTP 500")
         found = vsc.run_reuse_source(self._jobs(), broken, lambda job: self.NOTICE.encode())
-        self.assertEqual(found, 45766542596)
+        self.assertEqual(found, (self.TREE, 45766542596))
 
     def test_annotations_without_a_pointer_do_not_read_logs(self):
         def logs(_job):
@@ -222,7 +274,7 @@ class MinimumCommitTests(unittest.TestCase):
 
         def fake(path, token, raw=False):
             self.paths.append(path)
-            if path.startswith(f"repos/{vsc.VELLUM_REPO}/actions/runs?"):
+            if path.startswith(f"repos/{vsc.VELLUM_REPO}/actions/workflows/{vsc.GPU_WORKFLOW_ID}/runs?"):
                 return {"workflow_runs": [_run(1)]}
             if path == f"repos/{vsc.VELLUM_REPO}/actions/runs/1/artifacts":
                 return {"artifacts": [{"id": 9, "name": vsc.EVIDENCE_ARTIFACT, "expired": False}]}
@@ -369,6 +421,102 @@ class SafeExtractTests(unittest.TestCase):
         self.assertFalse((d / "out" / "sdk" / "keep.txt").exists())
 
 
+class PatchedInterpreterTests(unittest.TestCase):
+    def test_each_series_needs_its_cve_2025_4517_release(self):
+        for version, ok in (((3, 9, 22, "final", 0), False), ((3, 9, 23, "final", 0), True),
+                            ((3, 10, 17, "final", 0), False), ((3, 10, 18, "final", 0), True),
+                            ((3, 11, 12, "final", 0), False), ((3, 11, 13, "final", 0), True),
+                            ((3, 12, 10, "final", 0), False), ((3, 12, 11, "final", 0), True),
+                            ((3, 13, 3, "final", 0), False), ((3, 13, 4, "final", 0), True),
+                            ((3, 14, 0, "beta", 2), False), ((3, 14, 0, "beta", 3), True),
+                            ((3, 14, 0, "final", 0), True), ((3, 15, 0, "final", 0), True),
+                            ((3, 8, 20, "final", 0), False)):
+            with self.subTest(version=version):
+                self.assertEqual(vsc.tarfile_filter_patched(version), ok)
+
+    def test_unpatched_interpreter_refuses_before_any_write(self):
+        d = Path(tempfile.mkdtemp())
+        archive = d / "a.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("sdk/keep.txt")
+            info.size = 4
+            tar.addfile(info, io.BytesIO(b"keep"))
+        (d / "out").mkdir()
+        with mock.patch.object(vsc.sys, "version_info", (3, 12, 3, "final", 0)), \
+                self.assertRaisesRegex(vsc.ResolveError, "predates the tarfile fixes for CVE-2025-4517"):
+            vsc._safe_extract(archive, d / "out")
+        self.assertFalse((d / "out" / "sdk" / "keep.txt").exists())
+
+
+class ExtractedTreeTests(unittest.TestCase):
+    """The walk after extraction holds whatever tarfile did."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.root = self.d / "out"
+        (self.root / "sdk").mkdir(parents=True)
+        (self.root / "sdk" / "lib.dylib").write_bytes(b"lib")
+        (self.d / "outside.txt").write_text("outside\n", encoding="utf-8")
+
+    def test_control_links_inside_the_root_pass(self):
+        os.symlink("lib.dylib", self.root / "sdk" / "lib.1.dylib")
+        os.link(self.root / "sdk" / "lib.dylib", self.root / "sdk" / "copy.dylib")
+        vsc._check_extracted(self.root)
+
+    def test_symlink_resolving_outside_refuses(self):
+        os.symlink("../../outside.txt", self.root / "sdk" / "out.txt")
+        with self.assertRaisesRegex(vsc.ResolveError, "extracted symlink leaves the destination"):
+            vsc._check_extracted(self.root)
+
+    def test_hard_link_to_a_file_outside_refuses(self):
+        os.link(self.d / "outside.txt", self.root / "sdk" / "inside.txt")
+        with self.assertRaisesRegex(vsc.ResolveError, "has a hard link outside the destination"):
+            vsc._check_extracted(self.root)
+
+    def test_special_file_refuses(self):
+        os.mkfifo(self.root / "sdk" / "fifo")
+        with self.assertRaisesRegex(vsc.ResolveError, "extracted special file"):
+            vsc._check_extracted(self.root)
+
+    def test_a_filter_that_lets_a_link_out_is_caught_and_the_tree_removed(self):
+        # Stands in for an unpatched or bypassed filter: extraction itself
+        # plants a symlink out of the root.
+        archive = self.d / "a.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("sdk/keep.txt")
+            info.size = 4
+            tar.addfile(info, io.BytesIO(b"keep"))
+        dest = self.d / "dest"
+        dest.mkdir()
+
+        def leaky(self_tar, path, *args, **kwargs):
+            (Path(path) / "sdk").mkdir(parents=True, exist_ok=True)
+            (Path(path) / "sdk" / "keep.txt").write_bytes(b"keep")
+            os.symlink(str(self.d / "outside.txt"), Path(path) / "sdk" / "leak")
+
+        with mock.patch.object(vsc.tarfile.TarFile, "extractall", leaky), \
+                self.assertRaisesRegex(vsc.ResolveError, "extracted symlink leaves the destination"):
+            vsc._safe_extract(archive, dest)
+        self.assertEqual(list(dest.iterdir()), [], "a refused tree is removed")
+        self.assertTrue((self.d / "outside.txt").is_file(), "removal never follows the link")
+
+    def test_a_member_written_through_an_archive_symlink_refuses(self):
+        archive = self.d / "b.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            link = tarfile.TarInfo("sdk/alias")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "real"
+            tar.addfile(link)
+            info = tarfile.TarInfo("sdk/alias/x.txt")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+        dest = self.d / "dest2"
+        dest.mkdir()
+        with self.assertRaisesRegex(vsc.ResolveError, "written through a symlink"):
+            vsc._safe_extract(archive, dest)
+        self.assertEqual(list(dest.iterdir()), [])
+
+
 def _zip(files: dict) -> bytes:
     import zipfile
     buffer = io.BytesIO()
@@ -397,7 +545,7 @@ class SkipIfUnchangedTests(unittest.TestCase):
             return {"artifacts": [{"id": 5, "name": vsc.RECEIPT_ARTIFACT, "expired": False}]}
         if path == "repos/Generous-Corp/pulp/actions/artifacts/5/zip":
             return _zip({"receipt.json": '{"vellum_head_sha": "%s"}' % self.recorded})
-        if path.startswith(f"repos/{vsc.VELLUM_REPO}/actions/runs?"):
+        if path.startswith(f"repos/{vsc.VELLUM_REPO}/actions/workflows/{vsc.GPU_WORKFLOW_ID}/runs?"):
             return {"workflow_runs": [_run(1)]}
         if path == f"repos/{vsc.VELLUM_REPO}/actions/runs/1/artifacts":
             return {"artifacts": [{"id": 9, "name": vsc.EVIDENCE_ARTIFACT, "expired": False}]}
