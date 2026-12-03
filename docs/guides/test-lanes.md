@@ -296,8 +296,12 @@ stopped compiling and no Pulp check noticed.
   Extraction refuses a member or link that leaves the destination: a symlink
   is resolved from its own directory, a hard link from the archive root, and
   tarfile's `data` filter repeats the checks. The lane refuses to extract when
-  that filter is unavailable, and translates filter rejections into the
-  resolver's normal failure status. A manual `vellum_run_id` pin is accepted
+  that filter is unavailable or the interpreter predates its CVE-2025-4517
+  fixes, refuses a member written through an archive symlink, and walks the
+  extracted tree afterwards: a symlink resolving outside it, a special file, or
+  a hard link with a name outside it removes the tree and fails. Runs are
+  recognised by the proof's workflow path and id, never its display name, and
+  each reuse hop must name and land on the same git tree. A manual `vellum_run_id` pin is accepted
   only for a successful push run on Vellum `main` that contains the required
   minimum commit. A reuse hop (a proof run that names the run whose evidence
   it reused) may also land on the `merge_group` run Vellum's main merge queue

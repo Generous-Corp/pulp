@@ -14057,9 +14057,16 @@ about that path are not obvious:
   and a manual `vellum_run_id` pin must be main pushes, but each reuse hop
   accepts a main push or a main merge-queue run (never a pull-request,
   dispatch or other-branch run). Requiring a main push at every hop made
-  every resolve fail.
-- **Extraction requires tarfile's `data` filter** and refuses before writing
-  anything when the runner's Python lacks it (3.12 has it).
+  every resolve fail. Each hop must stay on one tree: the notice's tree is the
+  referring run's own, and the source run must have built it.
+- **The proof is the workflow file, not its name.** Runs count only when their
+  `path` is `.github/workflows/gpu-macos.yml` and their `workflow_id` is the
+  one the API lists for it; any workflow can copy the display name.
+- **Extraction requires a patched tarfile `data` filter** (3.9.23, 3.10.18,
+  3.11.13, 3.12.11, 3.13.4, 3.14.0b3 or later; older builds expose the filter
+  but carry CVE-2025-4517) and refuses before writing anything otherwise. The
+  extracted tree is walked again afterwards, so containment does not rest on
+  tarfile alone.
 
 ### Cutover trial deletion build
 
