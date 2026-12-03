@@ -1,6 +1,5 @@
 #include "content_copy.hpp"
 
-#include <pulp/audio/sample_bank.hpp>
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
 
@@ -699,51 +698,6 @@ bool ContentSource::copy_paths_to(const fs::path& dest_root, const std::vector<s
 #else
     return copy_pack_by_path(path_, dest_root, rels, true, error, {}); // LCOV_EXCL_LINE
 #endif
-}
-
-std::vector<std::string> referenced_bank_samples(const fs::path& staged_root,
-                                                 const std::vector<std::string>& bank_paths) {
-    std::vector<std::string> samples;
-    const auto is_bank = [](const fs::path& path) {
-        const auto name = path.filename().string();
-        const auto ends = [&](std::string_view suffix) {
-            return name.size() > suffix.size() &&
-                   std::string_view(name).substr(name.size() - suffix.size()) == suffix;
-        };
-        return ends(".bank") || ends(".bank.json");
-    };
-    std::vector<fs::path> banks;
-    std::error_code ec;
-    for (const auto& exported : bank_paths) {
-        if (!pulp::runtime::is_safe_relative_path(fs::path(exported)))
-            continue;
-        const auto path = staged_root / exported;
-        if (fs::is_symlink(fs::symlink_status(path, ec)))
-            continue;
-        if (fs::is_directory(path, ec)) {
-            for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end;
-                 it.increment(ec)) {
-                if (!it->is_symlink(ec) && it->is_regular_file(ec) && is_bank(it->path()))
-                    banks.push_back(it->path());
-            }
-            ec.clear();
-        } else if (fs::is_regular_file(path, ec)) {
-            banks.push_back(path);
-        }
-    }
-    for (const auto& bank : banks) {
-        std::ifstream in(bank, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>(in),
-                               std::istreambuf_iterator<char>()};
-        const auto parsed = pulp::audio::parse_sample_bank_json(text);
-        if (!parsed.valid())
-            continue;
-        for (const auto& sample : parsed.manifest.samples) {
-            if (std::find(samples.begin(), samples.end(), sample.path) == samples.end())
-                samples.push_back(sample.path);
-        }
-    }
-    return samples;
 }
 
 bool extract_archive_entry_exclusive(void* zip_handle, unsigned index, const fs::path& dest,
