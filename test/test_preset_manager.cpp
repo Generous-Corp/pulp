@@ -5,15 +5,21 @@
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/state/content_registry.hpp>
 #include <pulp/state/preset_manager.hpp>
+#include "../core/content/src/content_copy.hpp"
 #include "../external/miniz/miniz.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <string_view>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using namespace pulp::state;
 namespace fs = std::filesystem;
@@ -80,6 +86,11 @@ static fs::path write_content_pack(const fs::path& data_root,
     return root;
 }
 
+static std::string read_text_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
 static fs::path write_source_content_pack(const fs::path& root,
                                           const std::string& package_id,
                                           const std::string& version,
@@ -106,12 +117,43 @@ static fs::path write_source_content_pack(const fs::path& root,
     return root;
 }
 
+// Marks the central-directory entry `name` as a directory by its DOS attribute
+// alone (no trailing slash), the form `safe_rel_path` admits and the
+// extractors skip.
+static void mark_zip_entry_as_directory(const fs::path& archive, const std::string& name) {
+    std::string bytes;
+    {
+        std::ifstream in(archive, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    bool marked = false;
+    for (std::size_t at = bytes.find("PK\x01\x02"); at != std::string::npos;
+         at = bytes.find("PK\x01\x02", at + 4)) {
+        if (at + 46 > bytes.size())
+            break;
+        const auto u16 = [&](std::size_t off) {
+            return static_cast<std::size_t>(static_cast<unsigned char>(bytes[at + off])) |
+                   (static_cast<std::size_t>(static_cast<unsigned char>(bytes[at + off + 1])) << 8);
+        };
+        const auto name_len = u16(28);
+        if (bytes.compare(at + 46, name_len, name) == 0 && name_len == name.size()) {
+            bytes[at + 38] = static_cast<char>(bytes[at + 38] | 0x10);
+            marked = true;
+        }
+    }
+    REQUIRE(marked);
+    std::ofstream out(archive, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
 // `extra_files` are (archive path, body) pairs added and hashed like the
 // source tree's own files, so a test can shape an entry the directory fixture
 // never writes (for instance a large, highly compressible payload).
-static fs::path write_content_pack_archive(
-    const fs::path& archive, const fs::path& source_root, bool add_unlisted_payload = false,
-    const std::vector<std::pair<std::string, std::string>>& extra_files = {}) {
+static fs::path
+write_content_pack_archive(const fs::path& archive, const fs::path& source_root,
+                           bool add_unlisted_payload = false,
+                           const std::vector<std::pair<std::string, std::string>>& extra_files = {},
+                           const std::vector<std::string>& directory_entries = {}) {
     mz_zip_archive zip{};
     REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
     std::error_code ec;
@@ -140,6 +182,9 @@ static fs::path write_content_pack_archive(
     REQUIRE(mz_zip_writer_add_mem(&zip, "files.sha256.json",
                                   sha_manifest.data(), sha_manifest.size(),
                                   MZ_DEFAULT_COMPRESSION));
+    // Directory entries are not payload, so they are not hashed.
+    for (const auto& dir : directory_entries)
+        REQUIRE(mz_zip_writer_add_mem(&zip, dir.c_str(), nullptr, 0, MZ_NO_COMPRESSION));
     if (add_unlisted_payload) {
         const std::string extra = "not declared in files.sha256.json";
         REQUIRE(mz_zip_writer_add_mem(&zip, "extras/unlisted.txt",
@@ -148,6 +193,8 @@ static fs::path write_content_pack_archive(
     }
     REQUIRE(mz_zip_writer_finalize_archive(&zip));
     mz_zip_writer_end(&zip);
+    for (const auto& dir : directory_entries)
+        mark_zip_entry_as_directory(archive, dir);
     return archive;
 }
 
@@ -1926,4 +1973,762 @@ TEST_CASE("PresetManager listing parses each unchanged file once", "[state][pres
     REQUIRE(it != presets.end());
     REQUIRE(it->tags == std::vector<std::string>{"edited"});
     REQUIRE(it->author == "X");
+}
+
+static std::string read_whole_file(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+TEST_CASE("runtime content installer refuses a hard-linked file in a directory pack",
+          "[state][preset][content][links]") {
+    // install_content_pack copies through the same checked helper as the CLI,
+    // so a second name for a pack file (which can live outside the pack) is
+    // refused here too.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-hardlink");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.linked-expansion", "0.1.0");
+    const auto preset = source / "presets" / "DropInit.json";
+    const auto outside = sandbox.root / "outside" / "DropInit.json";
+    fs::create_directories(outside.parent_path());
+    fs::rename(preset, outside);
+    std::error_code ec;
+    fs::create_hard_link(outside, preset, ec);
+    if (ec == std::errc::operation_not_supported || ec == std::errc::cross_device_link)
+        SKIP("the temp filesystem does not support hard links here: " + ec.message());
+    INFO("create_hard_link: " << ec.message());
+    REQUIRE_FALSE(ec);
+
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+
+    auto refused = install_content_pack(source, manifest, data_root, true);
+    REQUIRE_FALSE(refused.ok);
+    REQUIRE(std::any_of(refused.issues.begin(), refused.issues.end(), [](const std::string& issue) {
+        return issue.find("more than one hard link") != std::string::npos;
+    }));
+    REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
+                             "dev.pulp.test.linked-expansion"));
+
+    // Control: the same pack with its own copy of the file installs.
+    fs::remove(preset);
+    fs::copy_file(outside, preset);
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+}
+
+TEST_CASE("runtime content installer publishes only the pack it validated",
+          "[state][preset][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-identity");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.changed-expansion", "0.1.0");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto install_root = data_root / "Content" / "dev.pulp.test.plugin" /
+                              "dev.pulp.test.changed-expansion" / "0.1.0";
+
+    // The manifest is read once, into the stage, and the install decision is
+    // taken from the staged copy: a change to the source after that read
+    // never reaches the install.
+    const auto original = read_text_file(source / "pulp.package.json");
+    set_content_copy_after_scan_for_testing(
+        [&] { std::ofstream(source / "pulp.package.json", std::ios::app) << "\n"; });
+    auto installed = install_content_pack(source, manifest, data_root, true);
+    set_content_copy_after_scan_for_testing({});
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(read_text_file(install_root / "pulp.package.json") == original);
+    REQUIRE(read_text_file(source / "pulp.package.json") != original);
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / kContentStagingDirName));
+}
+
+TEST_CASE("runtime content installer reads a directory pack through the root it opened",
+          "[state][preset][content][security]") {
+    // After the input was opened, its root is replaced by a directory with the
+    // same manifest bytes and a different export. Every read goes through the
+    // root that was opened, so the original export is installed.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-root-swap");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.root-swap", "0.1.0");
+    const auto swapped =
+        write_source_content_pack(sandbox.root / "swapped", "dev.pulp.test.root-swap", "0.1.0");
+    write_text_file(swapped / "presets" / "DropInit.json", R"json({"name":"SWAPPED"})json");
+    const auto original = read_text_file(source / "presets" / "DropInit.json");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    set_content_input_checked_hook_for_testing([&] {
+        fs::rename(source, sandbox.root / "moved-away");
+        fs::rename(swapped, source);
+    });
+    auto installed = install_content_pack(source, manifest, data_root, true);
+    set_content_input_checked_hook_for_testing({});
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(read_text_file(installed.preview.install_root / "presets" / "DropInit.json") ==
+            original);
+}
+
+TEST_CASE("runtime content inventory never sees a stage", "[state][preset][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-stage-hidden");
+    const auto data_root = sandbox.root / "user-data";
+    write_source_content_pack(data_root / "Content" / "dev.pulp.test.plugin" /
+                                  kContentStagingDirName / "stage-inflight",
+                              "dev.pulp.test.staged-expansion", "0.1.0");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.real-expansion", "0.1.0");
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+    ContentRegistry registry(data_root);
+    const auto packs = registry.packs_for_plugin(manifest);
+    REQUIRE(packs.size() == 1);
+    REQUIRE(packs.front().id == "dev.pulp.test.real-expansion");
+    std::ifstream index_file(data_root / "Content" / "index.json");
+    const std::string index((std::istreambuf_iterator<char>(index_file)),
+                            std::istreambuf_iterator<char>());
+    REQUIRE(index.find("dev.pulp.test.staged-expansion") == std::string::npos);
+}
+
+namespace {
+fs::path write_sample_bank_source(const fs::path& source) {
+    write_text_file(source / "audio" / "kick.wav", "fixture sample bytes\n");
+    const auto audio_hash = pulp::runtime::sha256_hex(std::string_view("fixture sample bytes\n"));
+    write_text_file(source / "sample-banks" / "only.bank", std::string(R"json({
+  "schema":"pulp.sample-bank.v1",
+  "id":"only",
+  "name":"Only",
+  "samples":[{"id":1,"path":"audio/kick.wav","sha256":")json") +
+                                                               audio_hash + R"json("}],
+  "zones":[{"sample_id":1}]
+})json");
+    write_text_file(source / "pulp.package.json", R"json({
+  "schema":"pulp-package-v1",
+  "id":"dev.pulp.test.staged-bank",
+  "name":"Staged Bank",
+  "version":"0.1.0",
+  "kind":["content-pack"],
+  "capabilities":["content.sample-banks.v1"],
+  "exports":{"sampleBanks":["sample-banks"]}
+})json");
+    return source;
+}
+} // namespace
+
+#ifndef _WIN32
+TEST_CASE("runtime content installer checks an archive without the shared temp directory",
+          "[state][content][security]") {
+    // An archive's sample banks are extracted and checked inside the private
+    // stage, so an unusable $TMPDIR (a shared location a lower-trust writer
+    // could reach) plays no part in the install.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-no-tmp");
+    const auto data_root = sandbox.root / "user-data";
+    const auto archive = write_content_pack_archive(
+        sandbox.root / "bank.pulpcontent", write_sample_bank_source(sandbox.root / "incoming"));
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.sample-banks.v1"};
+    manifest.content_kinds = {"sample-banks"};
+
+    const auto shared = sandbox.root / "shared-tmp";
+    fs::create_directories(shared);
+    fs::permissions(shared, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    const char* old_tmpdir = std::getenv("TMPDIR");
+    const std::string saved = old_tmpdir ? old_tmpdir : "";
+    ::setenv("TMPDIR", shared.c_str(), 1);
+    auto installed = install_content_pack(archive, manifest, data_root, true);
+    if (old_tmpdir)
+        ::setenv("TMPDIR", saved.c_str(), 1);
+    else
+        ::unsetenv("TMPDIR");
+    fs::permissions(shared, fs::perms::owner_all, fs::perm_options::replace);
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(fs::exists(installed.preview.install_root / "audio" / "kick.wav"));
+    REQUIRE(fs::is_empty(shared));
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("runtime content installer never reads an archive swapped in for a directory",
+          "[state][content][security]") {
+    // The input is a directory pack when it is opened and an unreadable
+    // sample-bank archive afterwards. No preview or loader classifies the path
+    // again: the directory it opened is copied, the archive is never opened
+    // (it has no read permission), and the shared $TMPDIR is not used.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-kind-swap");
+    const auto data_root = sandbox.root / "user-data";
+    const auto archive = write_content_pack_archive(
+        sandbox.root / "bank.pulpcontent", write_sample_bank_source(sandbox.root / "archived"));
+    const auto input = write_sample_bank_source(sandbox.root / "input.pulpcontent");
+    write_text_file(input / "audio" / "kick.wav", "directory sample bytes\n");
+    const auto bank_path = input / "sample-banks" / "only.bank";
+    auto bank = read_text_file(bank_path);
+    const auto old_hash = pulp::runtime::sha256_hex(std::string_view("fixture sample bytes\n"));
+    bank.replace(bank.find(old_hash), old_hash.size(),
+                 pulp::runtime::sha256_hex(std::string_view("directory sample bytes\n")));
+    write_text_file(bank_path, bank);
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.sample-banks.v1"};
+    manifest.content_kinds = {"sample-banks"};
+
+    const auto shared = sandbox.root / "shared-tmp";
+    fs::create_directories(shared);
+    fs::permissions(shared, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    const char* old_tmpdir = std::getenv("TMPDIR");
+    const std::string saved = old_tmpdir ? old_tmpdir : "";
+    ::setenv("TMPDIR", shared.c_str(), 1);
+    set_content_input_checked_hook_for_testing([&] {
+        fs::rename(input, sandbox.root / "moved-away");
+        fs::copy_file(archive, input);
+        fs::permissions(input, fs::perms::none, fs::perm_options::replace);
+    });
+    auto installed = install_content_pack(input, manifest, data_root, true);
+    set_content_input_checked_hook_for_testing({});
+    if (old_tmpdir)
+        ::setenv("TMPDIR", saved.c_str(), 1);
+    else
+        ::unsetenv("TMPDIR");
+    fs::permissions(shared, fs::perms::owner_all, fs::perm_options::replace);
+    fs::permissions(input, fs::perms::owner_all, fs::perm_options::replace);
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(read_text_file(installed.preview.install_root / "audio" / "kick.wav") ==
+            "directory sample bytes\n");
+    REQUIRE(fs::is_empty(shared));
+}
+
+TEST_CASE("runtime content installer refuses archive entries the destination folds into one file",
+          "[state][content][security]") {
+    // `presets/DROPINIT.json` is a distinct name with its own correct digest,
+    // but a case-insensitive volume writes it over `presets/DropInit.json`.
+    // Each entry is created exclusively, so the second is refused instead of
+    // replacing checked bytes.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-folded");
+    const auto data_root = sandbox.root / "user-data";
+    {
+        fs::create_directories(sandbox.root / "probe");
+        write_text_file(sandbox.root / "probe" / "case-probe", "x");
+        const bool sensitive = !fs::exists(sandbox.root / "probe" / "CASE-PROBE");
+        fs::remove_all(sandbox.root / "probe");
+        if (sensitive)
+            SKIP("the data root's volume is case-sensitive, so these names cannot collide here");
+    }
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.folded", "0.1.0");
+    const auto archive =
+        write_content_pack_archive(sandbox.root / "folded.pulpcontent", source, false,
+                                   {{"presets/DROPINIT.json", R"json({"name":"FOLDED"})json"}});
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    auto installed = install_content_pack(archive, manifest, data_root, true);
+    REQUIRE_FALSE(installed.ok);
+    // Names that differ only in ASCII case are refused from the entry list;
+    // exclusive creation still refuses any other folding a volume does.
+    REQUIRE(std::any_of(installed.issues.begin(), installed.issues.end(), [](const auto& issue) {
+        return issue.find("more than one entry extracts to `presets/DROPINIT.json`") !=
+               std::string::npos;
+    }));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.folded"));
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("runtime content installer refuses a FIFO in a directory pack",
+          "[state][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-fifo");
+    const auto data_root = sandbox.root / "user-data";
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.fifo", "0.1.0");
+    REQUIRE(::mkfifo((source / "themes" / "pipe").c_str(), 0600) == 0);
+    auto refused = install_content_pack(source, manifest, data_root, true);
+    REQUIRE_FALSE(refused.ok);
+    REQUIRE(std::any_of(refused.issues.begin(), refused.issues.end(), [](const auto& issue) {
+        return issue.find("`themes/pipe` is a FIFO, socket or device") != std::string::npos;
+    }));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.fifo"));
+
+    // Control: without the FIFO the same pack installs.
+    fs::remove(source / "themes" / "pipe");
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+}
+#endif
+
+TEST_CASE("runtime content inventory names no plugin in the reserved namespace",
+          "[state][content][security]") {
+    // A pack planted under a reserved plugin directory (a stage or an update
+    // backup) is never listed, whatever the letter case of the id asked for.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-reserved-plugin");
+    const auto data_root = sandbox.root / "user-data";
+    const auto content = data_root / "Content";
+    write_source_content_pack(content / ".pulp-content-staging" / "dev.pulp.test.planted" / "0.1.0",
+                              "dev.pulp.test.planted", "0.1.0");
+    write_source_content_pack(content / "dev.pulp.test.plugin" / "dev.pulp.test.real" / "0.1.0",
+                              "dev.pulp.test.real", "0.1.0");
+    ContentRegistry registry(data_root);
+    CHECK(registry.packs_for_plugin(".pulp-content-staging").empty());
+    CHECK(registry.packs_for_plugin(".Pulp-Content-Staging").empty());
+    CHECK(registry.packs_for_plugin("../dev.pulp.test.plugin").empty());
+    // Control: an ordinary plugin id lists its pack.
+    const auto real = registry.packs_for_plugin("dev.pulp.test.plugin");
+    REQUIRE(real.size() == 1);
+    CHECK(real.front().id == "dev.pulp.test.real");
+}
+
+TEST_CASE("runtime content installer reserves the installer namespace in any letter case",
+          "[state][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-reserved-case");
+    const auto data_root = sandbox.root / "user-data";
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = ".Pulp-Content-Staging";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.reserved", "0.1.0");
+    REQUIRE_FALSE(install_content_pack(source, manifest, data_root, true).ok);
+
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    const auto reserved =
+        write_source_content_pack(sandbox.root / "reserved-id", ".PULP-CONTENT-STAGING", "0.1.0");
+    REQUIRE_FALSE(install_content_pack(reserved, manifest, data_root, true).ok);
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / ".PULP-CONTENT-STAGING"));
+
+    // Control: another dot-prefixed package id installs.
+    const auto legacy = write_source_content_pack(sandbox.root / "legacy", ".legacy-pack", "0.1.0");
+    REQUIRE(install_content_pack(legacy, manifest, data_root, true).ok);
+}
+
+TEST_CASE("runtime content installer leaves a fresh data root as it was when the index write fails",
+          "[state][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-fresh-index-fault");
+    const auto data_root = sandbox.root / "user-data";
+    REQUIRE_FALSE(fs::exists(data_root));
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.fresh", "0.1.0");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    set_content_index_write_fault_for_testing(true);
+    auto installed = install_content_pack(source, manifest, data_root, true);
+    set_content_index_write_fault_for_testing(false);
+    REQUIRE_FALSE(installed.ok);
+    REQUIRE(std::any_of(installed.issues.begin(), installed.issues.end(), [](const auto& issue) {
+        return issue.find("index-write") != std::string::npos;
+    }));
+    std::vector<std::string> left;
+    std::error_code ec;
+    if (fs::exists(data_root))
+        for (const auto& entry : fs::recursive_directory_iterator(data_root, ec))
+            left.push_back(entry.path().lexically_relative(data_root).generic_string());
+    for (const auto& entry : left)
+        UNSCOPED_INFO(entry);
+    REQUIRE(left.empty());
+}
+
+TEST_CASE("runtime content installer refuses an archive with two entries for one path",
+          "[state][content][security]") {
+    // The digest of `presets/DropInit.json` is checked on the first entry of
+    // that name, while extraction writes every entry in order: a second entry
+    // under the same name would replace the checked bytes unchecked.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-duplicate");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.duplicate", "0.1.0");
+    const auto archive = sandbox.root / "duplicate.pulpcontent";
+    mz_zip_archive zip{};
+    REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
+    std::vector<std::pair<std::string, std::string>> hashes;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec))
+            continue;
+        const auto rel = fs::relative(it->path(), source, ec).generic_string();
+        std::ifstream file(it->path(), std::ios::binary);
+        std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        REQUIRE(mz_zip_writer_add_mem(&zip, rel.c_str(), body.data(), body.size(),
+                                      MZ_DEFAULT_COMPRESSION));
+        hashes.push_back({rel, "sha256-" + pulp::runtime::sha256_hex(body)});
+    }
+    const std::string unchecked = R"json({"name":"UNCHECKED"})json";
+    REQUIRE(mz_zip_writer_add_mem(&zip, "presets/DropInit.json", unchecked.data(), unchecked.size(),
+                                  MZ_DEFAULT_COMPRESSION));
+    std::sort(hashes.begin(), hashes.end());
+    std::string sha_manifest = "{\n  \"schema\": \"pulp-files-sha256-v1\",\n  \"files\": {";
+    for (std::size_t i = 0; i < hashes.size(); ++i) {
+        sha_manifest += i == 0 ? "\n" : ",\n";
+        sha_manifest += "    \"" + hashes[i].first + "\": \"" + hashes[i].second + "\"";
+    }
+    sha_manifest += "\n  }\n}\n";
+    REQUIRE(mz_zip_writer_add_mem(&zip, "files.sha256.json", sha_manifest.data(),
+                                  sha_manifest.size(), MZ_DEFAULT_COMPRESSION));
+    REQUIRE(mz_zip_writer_finalize_archive(&zip));
+    mz_zip_writer_end(&zip);
+
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    auto installed = install_content_pack(archive, manifest, data_root, true);
+    REQUIRE_FALSE(installed.ok);
+    REQUIRE(std::any_of(installed.issues.begin(), installed.issues.end(), [](const auto& issue) {
+        return issue.find("more than one entry") != std::string::npos;
+    }));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.duplicate"));
+}
+
+TEST_CASE("runtime content installer reports the installed paths", "[state][content]") {
+    // The returned pack root and file lists name the published pack, not the
+    // stage it was built in (which is gone once the install returns).
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-paths");
+    const auto data_root = sandbox.root / "user-data";
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.paths", "0.1.0");
+    const auto archive = write_content_pack_archive(
+        sandbox.root / "paths.pulpcontent",
+        write_source_content_pack(sandbox.root / "incoming-archive", "dev.pulp.test.archive-paths",
+                                  "0.1.0"));
+    for (const auto& input : {source, archive}) {
+        INFO(input.string());
+        auto installed = install_content_pack(input, manifest, data_root, true);
+        for (const auto& issue : installed.issues)
+            UNSCOPED_INFO(issue);
+        REQUIRE(installed.ok);
+        const auto& pack = installed.preview.pack;
+        CHECK(pack.root == installed.preview.install_root);
+        REQUIRE_FALSE(pack.presets.empty());
+        for (const auto* list : {&pack.presets, &pack.themes})
+            for (const auto& path : *list) {
+                INFO(path.string());
+                CHECK(fs::exists(path));
+            }
+    }
+}
+
+TEST_CASE("runtime content installer keeps an empty declared directory export",
+          "[state][preset][content]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-empty-export");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.empty-themes", "0.1.0");
+    fs::remove(source / "themes" / "DropDark.json");
+    REQUIRE(fs::is_empty(source / "themes"));
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    REQUIRE(preview_content_pack_install(source, manifest, data_root).ok);
+    auto installed = install_content_pack(source, manifest, data_root, true);
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(fs::is_directory(installed.preview.install_root / "themes"));
+    REQUIRE(fs::exists(installed.preview.install_root / "presets" / "DropInit.json"));
+}
+
+#ifndef _WIN32
+TEST_CASE("content stage lives on the destination's volume", "[state][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-stage-volume");
+    const auto plugin_root = sandbox.root / "user-data" / "Content" / "dev.pulp.test.plugin";
+    ContentStage stage;
+    std::string error;
+    REQUIRE(stage.create(plugin_root, error));
+    REQUIRE(stage.path().parent_path() == plugin_root / kContentStagingDirName);
+    struct stat stage_st{}, plugin_st{};
+    REQUIRE(::stat(stage.pack_dir().c_str(), &stage_st) == 0);
+    REQUIRE(::stat(plugin_root.c_str(), &plugin_st) == 0);
+    REQUIRE(stage_st.st_dev == plugin_st.st_dev);
+    std::ofstream(stage.pack_dir() / "pulp.package.json") << "{}";
+    const auto dest = plugin_root / "dev.pulp.test.pack" / "1.0.0";
+    REQUIRE(stage.publish(dest, error));
+    REQUIRE(fs::exists(dest / "pulp.package.json"));
+}
+
+TEST_CASE("content publication fails closed without an atomic no-replace rename",
+          "[state][content][security]") {
+    // The kernel or filesystem reports that it has no atomic no-replace
+    // rename. A check followed by a rename could be raced into replacing a
+    // directory created in between, so publication is refused instead.
+    for (const int fault : {ENOSYS, EINVAL}) {
+        INFO("fault " << fault);
+        pulp::test::PresetTestSandbox sandbox("pulp-content-stage-no-exclusive");
+        const auto plugin_root = sandbox.root / "user-data" / "Content" / "dev.pulp.test.plugin";
+        const auto dest = plugin_root / "dev.pulp.test.pack" / "1.0.0";
+        std::string error;
+        {
+            ContentStage stage;
+            REQUIRE(stage.create(plugin_root, error));
+            std::ofstream(stage.pack_dir() / "pulp.package.json") << "{}";
+            set_content_exclusive_rename_fault_for_testing(fault);
+            const bool published = stage.publish(dest, error);
+            set_content_exclusive_rename_fault_for_testing(0);
+            REQUIRE_FALSE(published);
+        }
+        CHECK(error.find("can't publish content atomically") != std::string::npos);
+        REQUIRE_FALSE(fs::exists(dest));
+        REQUIRE_FALSE(fs::exists(plugin_root / kContentStagingDirName));
+    }
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("content copy reads each file from the descriptor it checked",
+          "[state][content][links][security]") {
+    // The scan refuses links up front, but a pack can change between that scan
+    // and the copy. Each case swaps a scanned file for something the scan would
+    // have refused and expects the copy to refuse it without admitting its bytes.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-copy-swap");
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.swapped", "0.1.0");
+    const auto preset = source / "presets" / "DropInit.json";
+    const auto secret = sandbox.root / "outside" / "secret.json";
+    fs::create_directories(secret.parent_path());
+    std::ofstream(secret) << "OUTSIDE-SECRET";
+    const auto dest = sandbox.root / "installed";
+    const std::vector<std::string> exports = {"presets", "themes"};
+
+    auto copy_with_swap = [&](const std::function<void()>& swap, std::string& error) {
+        ContentCopyOptions options;
+        options.after_scan = swap;
+        return copy_content_pack_files(source, dest, exports, error, options);
+    };
+    auto dest_holds_secret = [&] {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(dest, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            if (it->is_regular_file() &&
+                read_whole_file(it->path()).find("OUTSIDE-SECRET") != std::string::npos)
+                return true;
+        }
+        return false;
+    };
+
+    SECTION("control: an unchanged pack copies") {
+        std::string error;
+        REQUIRE(copy_with_swap({}, error));
+        REQUIRE(read_whole_file(dest / "presets" / "DropInit.json").find("Drop Init") !=
+                std::string::npos);
+    }
+
+    SECTION("a file swapped for a symlink") {
+        std::string error;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove(preset);
+                fs::create_symlink(secret, preset);
+            },
+            error));
+        REQUIRE(error.find("Symlinks are not allowed") != std::string::npos);
+        REQUIRE_FALSE(dest_holds_secret());
+    }
+
+    SECTION("a parent directory swapped for a symlink") {
+        const auto decoy = sandbox.root / "outside" / "presets";
+        fs::create_directories(decoy);
+        std::ofstream(decoy / "DropInit.json") << "OUTSIDE-SECRET";
+        std::string error;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove_all(source / "presets");
+                fs::create_directory_symlink(decoy, source / "presets");
+            },
+            error));
+        REQUIRE(error.find("Symlinks are not allowed") != std::string::npos);
+        REQUIRE_FALSE(dest_holds_secret());
+    }
+
+    SECTION("a file swapped for a hard link") {
+        // Probe first: skip only a filesystem that cannot hard-link here.
+        {
+            std::error_code probe_ec;
+            const auto probe = sandbox.root / "outside" / "probe-link";
+            fs::create_hard_link(secret, probe, probe_ec);
+            if (probe_ec == std::errc::operation_not_supported ||
+                probe_ec == std::errc::cross_device_link)
+                SKIP("the temp filesystem does not support hard links here: " + probe_ec.message());
+            INFO("create_hard_link probe: " << probe_ec.message());
+            REQUIRE_FALSE(probe_ec);
+            fs::remove(probe);
+        }
+        std::string error;
+        std::error_code link_ec;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove(preset);
+                fs::create_hard_link(secret, preset, link_ec);
+            },
+            error));
+        INFO("create_hard_link: " << link_ec.message());
+        REQUIRE_FALSE(link_ec);
+        REQUIRE(error.find("more than one hard link") != std::string::npos);
+        REQUIRE_FALSE(dest_holds_secret());
+    }
+
+    SECTION("a file swapped for a FIFO is refused without blocking") {
+        std::string error;
+        REQUIRE_FALSE(copy_with_swap(
+            [&] {
+                fs::remove(preset);
+                REQUIRE(::mkfifo(preset.c_str(), 0600) == 0);
+            },
+            error));
+        REQUIRE(error.find("is not a regular file") != std::string::npos);
+    }
+}
+#endif
+
+TEST_CASE("runtime content installer refuses a missing or unsupported input without reading it",
+          "[state][preset][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-pinned-refusal");
+    const auto data_root = sandbox.root / "user-data";
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+
+    int reads = 0;
+    set_content_preview_read_hook_for_testing([&] { ++reads; });
+    const auto has = [](const std::vector<std::string>& issues, std::string_view text) {
+        return std::any_of(issues.begin(), issues.end(), [&](const std::string& issue) {
+            return issue.find(text) != std::string::npos;
+        });
+    };
+
+    SECTION("a missing input is refused from its classification") {
+        const auto installed =
+            install_content_pack(sandbox.root / "absent.pulpcontent", manifest, data_root, true);
+        REQUIRE_FALSE(installed.ok);
+        REQUIRE(has(installed.issues, "missing-input"));
+        REQUIRE(reads == 0);
+    }
+    SECTION("a bare manifest file is refused without reading it") {
+        const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                      "dev.pulp.test.bare-manifest", "0.1.0");
+        const auto installed =
+            install_content_pack(source / "pulp.package.json", manifest, data_root, true);
+        REQUIRE_FALSE(installed.ok);
+        REQUIRE(has(installed.issues, "input-kind"));
+        REQUIRE(reads == 0);
+    }
+    SECTION("an unsafe plugin id is refused before the archive is read") {
+        const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                      "dev.pulp.test.unsafe-plugin", "0.1.0");
+        const auto archive = write_content_pack_archive(sandbox.root / "p.pulpcontent", source);
+        auto unsafe = manifest;
+        unsafe.plugin_id = "../plugin";
+        const auto installed = install_content_pack(archive, unsafe, data_root, true);
+        REQUIRE_FALSE(installed.ok);
+        REQUIRE(has(installed.issues, "invalid-plugin-id"));
+        REQUIRE(reads == 0);
+    }
+    SECTION("positive control: an approved install of a real pack does read it") {
+        const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                      "dev.pulp.test.read-control", "0.1.0");
+        const auto installed = install_content_pack(source, manifest, data_root, true);
+        REQUIRE(installed.ok);
+        REQUIRE(reads >= 1);
+    }
+    set_content_preview_read_hook_for_testing({});
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.bare-manifest"));
+}
+
+TEST_CASE("runtime content installer admits an archive before reading its manifest",
+          "[state][preset][content][security]") {
+    // An oversized manifest that is not even JSON: admitted from the central
+    // directory first, it is refused by size, never inflated and parsed.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-manifest-size");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.manifest-size", "0.1.0");
+    write_text_file(source / "pulp.package.json",
+                    std::string(std::size_t{1} << 20, ' ') + "{ not json");
+    const auto archive = write_content_pack_archive(sandbox.root / "big.pulpcontent", source);
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1"};
+    ContentInstallLimits limits;
+    limits.max_entry_bytes = std::uint64_t{64} << 10;
+    const auto refused_by_size = [](const std::vector<std::string>& issues) {
+        const bool sized = std::any_of(issues.begin(), issues.end(), [](const std::string& i) {
+            return i.rfind("archive-size:", 0) == 0 &&
+                   i.find("pulp.package.json") != std::string::npos;
+        });
+        const bool parsed = std::any_of(issues.begin(), issues.end(), [](const std::string& i) {
+            return i.find("invalid-json") != std::string::npos;
+        });
+        return sized && !parsed;
+    };
+    const auto preview = preview_content_pack_install(archive, manifest, data_root, limits);
+    REQUIRE_FALSE(preview.ok);
+    REQUIRE(refused_by_size(preview.issues));
+    const auto installed = install_content_pack(archive, manifest, data_root, true, limits);
+    REQUIRE_FALSE(installed.ok);
+    REQUIRE(refused_by_size(installed.issues));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.manifest-size"));
+}
+
+TEST_CASE("runtime content installer refuses a directory entry that folds onto another path",
+          "[state][preset][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-folded-directory");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.folded-dir", "0.1.0");
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+
+    SECTION("a `Presets` directory entry beside `presets/...` is refused") {
+        const auto archive = write_content_pack_archive(sandbox.root / "folded.pulpcontent", source,
+                                                        false, {}, {"Presets"});
+        const auto installed = install_content_pack(archive, manifest, data_root, true);
+        REQUIRE_FALSE(installed.ok);
+        REQUIRE(
+            std::any_of(installed.issues.begin(), installed.issues.end(), [](const std::string& i) {
+                return i.find("more than one entry extracts to `Presets`") != std::string::npos;
+            }));
+        REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
+                                 "dev.pulp.test.folded-dir"));
+    }
+    SECTION("positive control: a directory entry in the same case installs") {
+        const auto archive = write_content_pack_archive(sandbox.root / "same.pulpcontent", source,
+                                                        false, {}, {"presets"});
+        const auto installed = install_content_pack(archive, manifest, data_root, true);
+        for (const auto& issue : installed.issues)
+            UNSCOPED_INFO(issue);
+        REQUIRE(installed.ok);
+    }
 }

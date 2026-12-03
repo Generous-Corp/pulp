@@ -14,22 +14,30 @@
 #include <pulp/state/content_install_limits.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
 
+#include "../../core/content/src/content_copy.hpp"
 #include "../../external/miniz/miniz.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace pulp::cli::content {
 
@@ -66,18 +74,62 @@ struct RuntimeManifest {
 };
 
 std::string read_text(const fs::path& path) {
-    std::ifstream f(path);
+    std::ifstream f(path, std::ios::binary);
     if (!f.is_open()) return {};
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 
+// Replaces `path` atomically: the body goes to an exclusive sibling, which is
+// written, synced and closed with every result checked, then renamed over
+// `path`. A failure at any step leaves the previous file untouched.
 bool write_text(const fs::path& path, const std::string& body) {
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
-    std::ofstream f(path);
-    if (!f.is_open()) return false;
-    f << body;
-    return f.good();
+#ifndef _WIN32
+    std::string temp =
+        (path.parent_path() / ("." + path.filename().string() + ".tmp-XXXXXX")).string();
+    const int fd = ::mkstemp(temp.data());
+    if (fd < 0)
+        return false;
+    bool ok = true;
+    for (std::size_t done = 0; ok && done < body.size();) {
+        const auto wrote = ::write(fd, body.data() + done, body.size() - done);
+        if (wrote < 0 && errno == EINTR)
+            continue;
+        if (wrote <= 0)
+            ok = false;
+        else
+            done += static_cast<std::size_t>(wrote);
+    }
+    if (ok && ::fsync(fd) != 0)
+        ok = false;
+    if (::close(fd) != 0)
+        ok = false;
+    if (ok && ::rename(temp.c_str(), path.c_str()) != 0)
+        ok = false;
+    if (!ok)
+        ::unlink(temp.c_str());
+    return ok;
+#else
+    // LCOV_EXCL_START
+    const auto temp = path.parent_path() / ("." + path.filename().string() + ".tmp");
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        if (!f.is_open())
+            return false;
+        f << body;
+        f.close();
+        if (!f) {
+            fs::remove(temp, ec);
+            return false;
+        }
+    }
+    fs::rename(temp, path, ec);
+    if (ec)
+        fs::remove(temp, ec);
+    return !ec;
+    // LCOV_EXCL_STOP
+#endif
 }
 
 std::string strings_json(const std::vector<std::string>& values) {
@@ -126,7 +178,11 @@ bool safe_rel_path(const fs::path& rel) {
 }
 
 bool safe_content_component(const std::string& value) {
-    if (value.empty() || value == "." || value == "..") return false;
+    if (value.empty() || value == "." || value == "..")
+        return false;
+    // The installer's stages and backups own this namespace.
+    if (pulp::state::is_reserved_content_name(value))
+        return false;
     for (const unsigned char c : value) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
             || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')
@@ -199,14 +255,18 @@ std::string now_string() {
 
 bool zip_read_file(mz_zip_archive& zip, const char* name, std::string& out) {
     size_t size = 0;
-    void* data = mz_zip_reader_extract_file_to_heap(&zip, name, &size, 0);
+    void* data = mz_zip_reader_extract_file_to_heap(&zip, name, &size, MZ_ZIP_FLAG_CASE_SENSITIVE);
     if (!data) return false;
     out.assign(static_cast<const char*>(data), size);
     mz_free(data);
     return true;
 }
 
-ContentManifest load_manifest(const fs::path& input, std::string& error) {
+bool archive_fits_limits(mz_zip_archive& zip, const pulp::state::ContentInstallLimits& limits,
+                         std::string& error);
+
+ContentManifest load_manifest(const fs::path& input, std::string& error,
+                              const pulp::state::ContentInstallLimits& limits = {}) {
     ContentManifest manifest;
     manifest.source = input;
     std::error_code ec;
@@ -218,6 +278,12 @@ ContentManifest load_manifest(const fs::path& input, std::string& error) {
         mz_zip_archive zip{};
         if (!mz_zip_reader_init_file(&zip, input.string().c_str(), 0)) {
             error = "Failed to open content archive " + input.string();
+            return manifest;
+        }
+        // Every entry, the manifest included, is admitted from the central
+        // directory before anything is inflated onto the heap.
+        if (!archive_fits_limits(zip, limits, error)) {
+            mz_zip_reader_end(&zip);
             return manifest;
         }
         if (!zip_read_file(zip, "pulp.package.json", manifest.json)) {
@@ -359,7 +425,10 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
         return false;
     }
     bool ok = true;
-    std::vector<std::string> archived_payloads;
+    // Digests are checked and entries extracted by index, and every entry must
+    // have its own output path (an alias the destination volume folds is
+    // refused when the extractor creates it exclusively).
+    pulp::state::ArchiveOutputClaims outputs;
     const auto count = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
@@ -369,12 +438,14 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
             continue;
         }
         const fs::path rel(stat.m_filename);
+        if (!outputs.claim(rel.generic_string())) {
+            ok = false;
+            issues.push_back("archive-entry: more than one entry extracts to `" +
+                             rel.generic_string() + "`");
+        }
         if (!safe_rel_path(rel)) {
             ok = false;
             issues.push_back("archive-entry: unsafe path `" + rel.generic_string() + "`");
-        }
-        if (!stat.m_is_directory && rel.generic_string() != "files.sha256.json") {
-            archived_payloads.push_back(rel.generic_string());
         }
     }
     std::string sha_json;
@@ -384,34 +455,17 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
     } else {
         auto sha_root = parse_json(sha_json);
         if (auto* files = object_field(sha_root, "files")) {
-            std::vector<std::string> declared_files;
+            std::vector<std::pair<std::string, std::string>> digests;
             for (const auto& [name, value] : files->obj()) {
                 if (value.type != JsonValue::String || !safe_rel_path(fs::path(name))) {
                     ok = false;
                     issues.push_back("sha256: invalid entry `" + name + "`");
                     continue;
                 }
-                declared_files.push_back(name);
-                size_t size = 0;
-                void* data = mz_zip_reader_extract_file_to_heap(&zip, name.c_str(), &size, 0);
-                if (!data) {
-                    ok = false;
-                    issues.push_back("sha256: missing archived file `" + name + "`");
-                    continue;
-                }
-                const auto hash = pulp::runtime::sha256_hex(static_cast<const unsigned char*>(data), size);
-                mz_free(data);
-                if (value.str_val != "sha256-" + hash) {
-                    ok = false;
-                    issues.push_back("sha256: digest mismatch for `" + name + "`");
-                }
+                digests.emplace_back(name, value.str_val);
             }
-            for (const auto& name : archived_payloads) {
-                if (std::find(declared_files.begin(), declared_files.end(), name) == declared_files.end()) {
-                    ok = false;
-                    issues.push_back("sha256: unlisted archived file `" + name + "`");
-                }
-            }
+            // By index, the way extract_archive_content writes them.
+            ok = pulp::state::verify_archive_entry_digests(&zip, digests, issues) && ok;
         } else {
             ok = false;
             issues.push_back("sha256: invalid files.sha256.json");
@@ -427,80 +481,6 @@ fs::path temporary_extract_root() {
     return fs::temp_directory_path() /
            ("pulp-content-validate-" + std::to_string(ticks) + "-" +
             std::to_string(seq.fetch_add(1)));
-}
-
-bool copy_declared_content(const fs::path& source_root,
-                           const fs::path& dest_root,
-                           const std::vector<std::string>& declared_paths,
-                           std::string& error) {
-    std::vector<std::pair<fs::path, fs::path>> files;
-    auto add_file = [&](const fs::path& source, const fs::path& rel) -> bool {
-        if (!safe_rel_path(rel)) {
-            error = "Unsafe source path while installing content";
-            return false;
-        }
-        if (std::find_if(files.begin(), files.end(), [&](const auto& entry) {
-                return entry.second == rel;
-            }) == files.end()) {
-            files.push_back({source, rel});
-        }
-        return true;
-    };
-
-    if (!add_file(source_root / "pulp.package.json", fs::path("pulp.package.json")))
-        return false;
-
-    std::error_code ec;
-    for (const auto& declared : declared_paths) {
-        const fs::path rel_root(declared);
-        if (!safe_rel_path(rel_root)) {
-            error = "Unsafe export path while installing content";
-            return false;
-        }
-        const auto source = source_root / rel_root;
-        if (fs::is_symlink(fs::symlink_status(source, ec))) {
-            error = "Symlinks are not allowed in content packs";
-            return false;
-        }
-        if (fs::is_regular_file(source, ec)) {
-            if (!add_file(source, rel_root)) return false;
-            continue;
-        }
-        if (!fs::is_directory(source, ec)) continue;
-        for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
-            if (fs::is_symlink(it->symlink_status(ec))) {
-                error = "Symlinks are not allowed in content packs";
-                return false;
-            }
-            if (!it->is_regular_file(ec)) continue;
-            auto rel = fs::relative(it->path(), source_root, ec);
-            if (ec || !add_file(it->path(), rel)) return false;
-        }
-        if (ec) {
-            error = "Failed to scan content pack export: " + ec.message();
-            return false;
-        }
-    }
-
-    fs::create_directories(dest_root, ec);
-    if (ec) {
-        error = "Failed to create install root: " + ec.message();
-        return false;
-    }
-    for (const auto& [source, rel] : files) {
-        auto dest = dest_root / rel;
-        fs::create_directories(dest.parent_path(), ec);
-        if (ec) {
-            error = "Failed to create " + dest.parent_path().string();
-            return false;
-        }
-        fs::copy_file(source, dest, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            error = "Failed to copy `" + rel.generic_string() + "`: " + ec.message();
-            return false;
-        }
-    }
-    return true;
 }
 
 bool extract_archive_content(const fs::path& archive, const fs::path& dest_root, std::string& error,
@@ -524,9 +504,17 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
     const auto count = mz_zip_reader_get_num_files(&zip);
     auto root_norm = fs::absolute(dest_root, ec).lexically_normal();
     if (ec) root_norm = dest_root.lexically_normal();
+    pulp::state::ArchiveOutputClaims outputs;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&zip, i, &stat)) continue;
+        // Directory entries are claimed too, before they are skipped.
+        if (!outputs.claim(stat.m_filename)) {
+            mz_zip_reader_end(&zip);
+            error = std::string("Refusing archive: more than one entry extracts to `") +
+                    stat.m_filename + "`";
+            return false;
+        }
         if (mz_zip_reader_is_file_a_directory(&zip, i)) continue;
         const fs::path rel(stat.m_filename);
         if (!safe_rel_path(rel)) {
@@ -541,10 +529,10 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
             error = "Refusing archive path outside install root `" + rel.generic_string() + "`";
             return false;
         }
-        fs::create_directories(dest.parent_path(), ec);
-        if (ec || !mz_zip_reader_extract_to_file(&zip, i, dest.string().c_str(), 0)) {
+        std::string entry_error;
+        if (!pulp::state::extract_archive_entry_exclusive(&zip, i, dest, entry_error)) {
             mz_zip_reader_end(&zip);
-            error = "Failed to extract `" + rel.generic_string() + "`";
+            error = "Refusing archive: " + entry_error;
             return false;
         }
     }
@@ -559,14 +547,17 @@ std::vector<ContentManifest> installed_content(const fs::path& data_root,
     const auto root = content_root(data_root);
     if (!fs::exists(root, ec)) return entries;
     for (fs::directory_iterator plugins(root, ec), plugins_end; !ec && plugins != plugins_end; plugins.increment(ec)) {
-        if (!plugins->is_directory(ec)) continue;
+        if (!plugins->is_directory(ec) || pulp::state::is_reserved_content_entry(plugins->path()))
+            continue;
         const auto plugin = plugins->path().filename().string();
         if (!plugin_filter.empty() && plugin != plugin_filter) continue;
         for (fs::directory_iterator ids(plugins->path(), ec), ids_end; !ec && ids != ids_end; ids.increment(ec)) {
-            if (!ids->is_directory(ec)) continue;
+            if (!ids->is_directory(ec) || pulp::state::is_reserved_content_entry(ids->path()))
+                continue;
             for (fs::directory_iterator versions(ids->path(), ec), versions_end; !ec && versions != versions_end; versions.increment(ec)) {
                 if (!versions->is_directory(ec)) continue;
-                if (versions->path().filename().string().starts_with(".pulp-content-update-backup-")) continue;
+                if (pulp::state::is_reserved_content_entry(versions->path()))
+                    continue;
                 std::string error;
                 auto manifest = load_manifest(versions->path(), error);
                 if (error.empty()) entries.push_back(std::move(manifest));
@@ -602,18 +593,6 @@ bool write_index(const fs::path& data_root, std::size_t* entry_count = nullptr) 
     }
     out += entries.empty() ? "\n  ]\n}\n" : "\n  ]\n}\n";
     return write_text(content_root(data_root) / "index.json", out);
-}
-
-bool install_manifest_content(const ContentManifest& manifest, const fs::path& input,
-                              const fs::path& dest, std::string& error,
-                              const pulp::state::ContentInstallLimits& limits) {
-    if (manifest.manifest_file) {
-        error = "content install/update requires a content-pack directory or .pulpcontent archive, not a bare manifest file";
-        return false;
-    }
-    return manifest.archive ? extract_archive_content(input, dest, error, limits)
-                            : copy_declared_content(manifest.directory_root, dest,
-                                                    manifest.exported_paths, error);
 }
 
 std::string manifest_json(const ContentManifest& manifest) {
@@ -667,13 +646,28 @@ std::string install_policy_json(const ContentManifest& content,
     return out;
 }
 
+// Validates a pack. An archive's payload is extracted for the manifest and
+// sample-bank checks: into `extract_into` when given (the install's private
+// stage, which keeps it, so the bytes checked are the bytes installed), else
+// into a temporary directory that is removed (validate and preview only, which
+// install nothing).
 bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
                                std::vector<std::string>& issues,
-                               const pulp::state::ContentInstallLimits& limits = {}) {
+                               const pulp::state::ContentInstallLimits& limits = {},
+                               const fs::path* extract_into = nullptr,
+                               std::optional<bool> expect_archive = std::nullopt) {
     std::string error;
-    manifest = load_manifest(input, error);
+    manifest = load_manifest(input, error, limits);
     if (!error.empty()) {
         issues.push_back(error);
+        return false;
+    }
+    // An install reads an archive only through its snapshot: a path that was
+    // a directory when it was checked and reads as an archive now (or the
+    // reverse) is refused before anything is extracted.
+    if (expect_archive && manifest.archive != *expect_archive) {
+        issues.push_back("input-kind: the content pack changed kind while it was being "
+                         "installed");
         return false;
     }
     bool ok = true;
@@ -692,7 +686,9 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
     if (manifest.archive) {
         ok = validate_archive_entries(input, issues, limits) && ok;
         if (ok) {
-            const auto temp_root = temporary_extract_root();
+            const auto temp_root = extract_into ? *extract_into : temporary_extract_root();
+            if (extract_into)
+                pulp::state::run_content_copy_after_scan_for_testing();
             std::string extract_error;
             if (!extract_archive_content(input, temp_root, extract_error, limits)) {
                 ok = false;
@@ -706,8 +702,10 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
                 }
                 ok = validate_sample_banks(temp_root, manifest, issues) && ok;
             }
-            std::error_code ec;
-            fs::remove_all(temp_root, ec);
+            if (!extract_into) {
+                std::error_code ec;
+                fs::remove_all(temp_root, ec);
+            }
         }
     } else {
         auto kit_result = pulp::cli::kit::validate_manifest_path(input, true);
@@ -719,6 +717,142 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
         ok = validate_sample_banks(manifest.directory_root, manifest, issues) && ok;
     }
     return ok;
+}
+
+// The paths a manifest's validation looks for that the install does not
+// publish (reports, evidence, agent guidance), as kit validation reports them
+// missing from a stage that holds only the manifest and its exports.
+std::vector<std::string> unstaged_references(const fs::path& pack) {
+    std::vector<std::string> references;
+    const auto result = pulp::cli::kit::validate_manifest_path(pack, true);
+    for (const auto& issue : result.issues) {
+        if (issue.code != "missing-path")
+            continue;
+        const auto close = issue.message.rfind('`');
+        const auto open = close == std::string::npos || close == 0
+                              ? std::string::npos
+                              : issue.message.rfind('`', close - 1);
+        if (open == std::string::npos)
+            continue;
+        auto rel = issue.message.substr(open + 1, close - open - 1);
+        if (pulp::runtime::is_safe_relative_path(fs::path(rel)) &&
+            std::find(references.begin(), references.end(), rel) == references.end())
+            references.push_back(std::move(rel));
+    }
+    return references;
+}
+
+// Every entry beneath `root`, so the ones added after this point can be found.
+std::set<fs::path> tree_entries(const fs::path& root) {
+    std::set<fs::path> entries;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+        entries.insert(it->path().lexically_relative(root));
+    return entries;
+}
+
+// Opens the install's input once and builds, in `stage`, the exact pack it
+// will publish; only that staged copy is validated. An archive is snapshotted
+// from the opened file and the snapshot is checked and extracted into the
+// stage. A directory pack's manifest and exports are copied beneath its opened
+// root, and the paths validation also reads but the install does not publish
+// are copied in beside them from the same root, checked, then removed. The
+// pathname is read once, by open, so a path that becomes an archive, or a
+// pack root replaced by another, after that changes nothing installed. A bare
+// manifest file or a missing path is refused before anything is created.
+// Prints the reason and returns false on refusal.
+bool stage_install_input(const fs::path& path, const fs::path& plugin_root,
+                         pulp::state::ContentStage& stage, ContentManifest& manifest,
+                         const pulp::state::ContentInstallLimits& limits, const char* verb) {
+    using Kind = pulp::state::ContentSource::Kind;
+    std::string error;
+    pulp::state::ContentSource source;
+    if (!source.open(path, error)) {
+        std::cerr << "Error: " << error << "\n";
+        return false;
+    }
+    if (source.kind() == Kind::missing) {
+        std::cerr << "Error: content pack invalid\n  - " << path.string() << " does not exist\n";
+        return false;
+    }
+    if (source.kind() == Kind::other) {
+        std::cerr << "Error: content " << verb << " requires a content-pack directory or "
+                  << ".pulpcontent archive, not a bare manifest file\n";
+        return false;
+    }
+    if (!stage.create(plugin_root, error)) {
+        std::cerr << "Error: " << error << "\n";
+        return false;
+    }
+    pulp::state::run_content_input_checked_for_testing();
+    std::vector<std::string> issues;
+    const auto pack = stage.pack_dir();
+    bool ok = false;
+    if (source.kind() == Kind::archive) {
+        const auto snapshot = stage.snapshot_path(path);
+        if (!source.snapshot_to(snapshot, error)) {
+            std::cerr << "Error: " << error << "\n";
+            return false;
+        }
+        ok = validate_content_manifest(snapshot, manifest, issues, limits, &pack, true);
+    } else {
+        const auto declared = [](const fs::path& staged_manifest, std::vector<std::string>& out,
+                                 std::string& why) {
+            std::string load_error;
+            auto parsed = load_manifest(staged_manifest.parent_path(), load_error);
+            if (!load_error.empty()) {
+                why = load_error;
+                return false;
+            }
+            out = parsed.exported_paths;
+            return true;
+        };
+        if (!source.copy_pack_to(pack, declared, error)) {
+            std::cerr << "Error: " << error << "\n";
+            return false;
+        }
+        // Audio a sample bank references outside the declared exports is
+        // published too, read from the same opened root.
+        {
+            std::string load_error;
+            const auto staged = load_manifest(pack, load_error);
+            std::vector<std::string> bank_audio;
+            std::error_code ec;
+            for (const auto& sample :
+                 pulp::state::referenced_bank_samples(pack, staged.sample_bank_paths)) {
+                if (!fs::exists(fs::symlink_status(pack / sample, ec)) &&
+                    std::find(bank_audio.begin(), bank_audio.end(), sample) == bank_audio.end())
+                    bank_audio.push_back(sample);
+            }
+            if (!bank_audio.empty() && !source.copy_paths_to(pack, bank_audio, error)) {
+                std::cerr << "Error: " << error << "\n";
+                return false;
+            }
+        }
+        const auto published = tree_entries(pack);
+        const auto references = unstaged_references(pack);
+        if (!references.empty() && !source.copy_paths_to(pack, references, error)) {
+            std::cerr << "Error: " << error << "\n";
+            return false;
+        }
+        ok = validate_content_manifest(pack, manifest, issues, limits, nullptr, false);
+        // Only the manifest and its exports are published.
+        auto added = tree_entries(pack);
+        for (auto it = added.rbegin(); it != added.rend(); ++it) {
+            if (published.count(*it) == 0) {
+                std::error_code ec;
+                fs::remove_all(pack / *it, ec);
+            }
+        }
+        manifest.source = path;
+    }
+    if (!ok) {
+        std::cerr << "Error: content pack invalid\n";
+        for (const auto& issue : issues)
+            std::cerr << "  - " << issue << "\n";
+        return false;
+    }
+    return true;
 }
 
 void print_usage() {
@@ -924,19 +1058,14 @@ int cmd_install(const std::vector<std::string>& args) {
         std::cerr << "Error: --yes is required after reviewing the content install target\n";
         return 2;
     }
+    std::string error;
+    pulp::state::ContentStage stage;
     ContentManifest manifest;
-    std::vector<std::string> issues;
-    if (!validate_content_manifest(path, manifest, issues, limits)) {
-        std::cerr << "Error: content pack invalid\n";
-        for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
+    if (!stage_install_input(path, content_root(data_root) / plugin, stage, manifest, limits,
+                             "install"))
         return 1;
-    }
     if (reject_unsafe_content_component("content package id", manifest.id)
         || reject_unsafe_content_component("content package version", manifest.version)) {
-        return 1;
-    }
-    if (manifest.manifest_file) {
-        std::cerr << "Error: content install requires a content-pack directory or .pulpcontent archive, not a bare manifest file\n";
         return 1;
     }
     const auto dest = install_root(data_root, plugin, manifest.id, manifest.version);
@@ -945,14 +1074,15 @@ int cmd_install(const std::vector<std::string>& args) {
         std::cerr << "Error: content pack already installed; use `pulp content update` to replace it\n";
         return 1;
     }
-    std::string error;
-    const bool copied = install_manifest_content(manifest, path, dest, error, limits);
-    if (!copied) {
-        fs::remove_all(dest, ec);
+    // The stage holds exactly the pack that was validated; publish it with one
+    // rename, so no reader ever sees a partial or unvalidated pack.
+    if (!stage.publish(dest, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
-    if (!write_index(data_root)) {
+    if (pulp::state::content_index_write_fault_for_testing() || !write_index(data_root)) {
+        // Remove the version this install published; the stage removes the
+        // package directories it created once they are empty again.
         fs::remove_all(dest, ec);
         std::cerr << "Error: failed to write content index\n";
         return 1;
@@ -1008,19 +1138,14 @@ int cmd_update(const std::vector<std::string>& args) {
         std::cerr << "Error: --yes is required after reviewing the content update target\n";
         return 2;
     }
+    std::string error;
+    pulp::state::ContentStage stage;
     ContentManifest manifest;
-    std::vector<std::string> issues;
-    if (!validate_content_manifest(path, manifest, issues, limits)) {
-        std::cerr << "Error: content pack invalid\n";
-        for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
+    if (!stage_install_input(path, content_root(data_root) / plugin, stage, manifest, limits,
+                             "update"))
         return 1;
-    }
     if (reject_unsafe_content_component("content package id", manifest.id)
         || reject_unsafe_content_component("content package version", manifest.version)) {
-        return 1;
-    }
-    if (manifest.manifest_file) {
-        std::cerr << "Error: content update requires a content-pack directory or .pulpcontent archive, not a bare manifest file\n";
         return 1;
     }
 
@@ -1036,6 +1161,12 @@ int cmd_update(const std::vector<std::string>& args) {
         return 1;
     }
 
+    // The new version was staged and validated before the installed one is
+    // touched: a pack refused while copying or validating (a link, an
+    // unreadable file, a size cap) leaves the installed pack, the index and
+    // the data root exactly as they were. The stage is private, on the
+    // install's volume, so publishing it is one rename.
+
     const bool had_previous = fs::exists(dest, ec);
     const auto backup = dest.parent_path() /
         (".pulp-content-update-backup-" + manifest.id + "-" + manifest.version);
@@ -1045,11 +1176,6 @@ int cmd_update(const std::vector<std::string>& args) {
             std::cerr << "Error: failed to clear update backup: " << ec.message() << "\n";
             return 1;
         }
-        fs::create_directories(backup.parent_path(), ec);
-        if (ec) {
-            std::cerr << "Error: failed to prepare update backup: " << ec.message() << "\n";
-            return 1;
-        }
         fs::rename(dest, backup, ec);
         if (ec) {
             std::cerr << "Error: failed to back up existing content before update: " << ec.message() << "\n";
@@ -1057,27 +1183,32 @@ int cmd_update(const std::vector<std::string>& args) {
         }
     }
 
+    // Undo only what this invocation did: remove the destination only if it
+    // published it, put back only a version it moved aside, and never write
+    // the index (a failed write leaves the old index, which is atomic).
+    bool published = false;
     auto rollback = [&]() {
         std::error_code rollback_ec;
-        fs::remove_all(dest, rollback_ec);
-        if (had_previous) {
+        if (published)
+            fs::remove_all(dest, rollback_ec);
+        if (had_previous)
             fs::rename(backup, dest, rollback_ec);
-        }
-        write_index(data_root);
     };
 
-    std::string error;
-    if (!install_manifest_content(manifest, path, dest, error, limits)) {
+    if (!stage.publish(dest, error)) {
         rollback();
         std::cerr << "Error: " << error;
-        if (had_previous) std::cerr << " (rolled back previous content)";
+        if (had_previous)
+            std::cerr << " (restored previous content)";
         std::cerr << "\n";
         return 1;
     }
-    if (!write_index(data_root)) {
+    published = true;
+    if (pulp::state::content_index_write_fault_for_testing() || !write_index(data_root)) {
         rollback();
         std::cerr << "Error: failed to write content index";
-        if (had_previous) std::cerr << " (rolled back previous content)";
+        if (had_previous)
+            std::cerr << " (restored previous content)";
         std::cerr << "\n";
         return 1;
     }

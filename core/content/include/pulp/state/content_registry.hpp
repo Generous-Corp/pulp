@@ -68,6 +68,9 @@ class ContentRegistry {
     std::filesystem::path content_root() const;
 
     /// Return all installed packs for a plugin id, without capability filtering.
+    /// An id that is not one safe path component, or that falls in the
+    /// installer's reserved `.pulp-content-*` namespace (in any letter case),
+    /// names no plugin and returns nothing.
     std::vector<ContentPackInfo> packs_for_plugin(const std::string& plugin_id) const;
 
     /// Return installed packs whose capabilities/kinds match the plugin manifest.
