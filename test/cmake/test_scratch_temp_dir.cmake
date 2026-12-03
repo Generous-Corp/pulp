@@ -13,7 +13,10 @@
 #   - A failure in the consumer test removes its scratch directory after
 #     keeping its diagnostics in the build tree.
 #
-# Inputs: PULP_SOURCE_DIR, WORK_DIR (a scratch directory this test owns).
+# Inputs: PULP_SOURCE_DIR, WORK_DIR (a build-tree directory this test owns,
+# which may be inside the checkout). The fixtures that must sit outside the
+# source tree go in a private directory in the system temporary root, removed
+# at the end.
 
 cmake_minimum_required(VERSION 3.25)
 foreach(_required PULP_SOURCE_DIR WORK_DIR)
@@ -24,6 +27,10 @@ endforeach()
 include("${CMAKE_CURRENT_LIST_DIR}/pulp_scratch_temp_dir.cmake")
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
+# WORK_DIR is in the build tree, which can be inside the checkout, so the
+# acceptance and allocation fixtures go in a private directory of their own
+# in the system temporary root. WORK_DIR keeps only build-tree files.
+pulp_scratch_temp_dir(_private "${PULP_SOURCE_DIR}")
 
 # <condition> is if() syntax in one string, evaluated as written.
 function(_check name condition)
@@ -69,25 +76,25 @@ string(FIND "${_why}" "is inside the source tree" _found)
 _check("a root inside the source tree is refused" "NOT _found EQUAL -1")
 file(GLOB _after "${_inside_root}/pulp-create-*")
 _check("nothing was created under a refused root" "\"${_before}\" STREQUAL \"${_after}\"")
-pulp_temp_root_outside(_why "${WORK_DIR}" "${PULP_SOURCE_DIR}")
+pulp_temp_root_outside(_why "${_private}" "${PULP_SOURCE_DIR}")
 _check("a root outside the source tree is accepted" "\"${_why}\" STREQUAL \"\"")
 
 # ── A new private directory, and refusing one that is not ───────────────────
-pulp_make_private_dir(_a _error_a "${WORK_DIR}" "pulp-create-")
-pulp_make_private_dir(_b _error_b "${WORK_DIR}" "pulp-create-")
+pulp_make_private_dir(_a _error_a "${_private}" "pulp-create-")
+pulp_make_private_dir(_b _error_b "${_private}" "pulp-create-")
 _check("a private directory is created" "_a AND NOT _error_a AND IS_DIRECTORY \"${_a}\"")
 _check("each allocation gets a new name" "NOT \"${_a}\" STREQUAL \"${_b}\"")
 pulp_verify_private_dir(_why "${_a}")
 _check("it is this user's, mode 0700" "\"${_why}\" STREQUAL \"\"")
 if(NOT WIN32)
-    set(_open "${WORK_DIR}/open")
+    set(_open "${_private}/open")
     file(MAKE_DIRECTORY "${_open}")
     execute_process(COMMAND chmod 0777 "${_open}")
     pulp_verify_private_dir(_why "${_open}")
     string(FIND "${_why}" "is not private" _found)
     _check("a directory others can write is refused" "NOT _found EQUAL -1")
-    file(CREATE_LINK "${_a}" "${WORK_DIR}/link" SYMBOLIC)
-    pulp_verify_private_dir(_why "${WORK_DIR}/link")
+    file(CREATE_LINK "${_a}" "${_private}/link" SYMBOLIC)
+    pulp_verify_private_dir(_why "${_private}/link")
     string(FIND "${_why}" "is not a real directory" _found)
     _check("a symlink to a private directory is refused" "NOT _found EQUAL -1")
 endif()
@@ -113,5 +120,5 @@ string(FIND "${_failure}" "forced failure" _found)
 _check("the failure message is kept in the build tree" "NOT _found EQUAL -1")
 _check("the scratch logs are kept in the build tree" "EXISTS \"${_kept}/scratch-marker.log\"")
 
-file(REMOVE_RECURSE "${WORK_DIR}")
+file(REMOVE_RECURSE "${WORK_DIR}" "${_private}")
 message(STATUS "scratch temp dir: ok")
