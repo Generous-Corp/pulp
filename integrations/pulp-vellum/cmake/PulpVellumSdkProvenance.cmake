@@ -138,13 +138,17 @@ function(_pulp_vellum_sdk_manifest_mismatch text installed out)
     set(${out} "" PARENT_SCOPE)
 endfunction()
 
-# Lists "<mode> <relative path>" for the entries `find` selects under <root>
-# (relative to it, leading "./" removed), with <mode> as four octal digits
-# (special, owner, group, other). `find -perm` cannot be used for the special
-# bits: BSD find ignores setuid and setgid on a nosuid volume, while stat(1)
-# reports them.
+# Reads the mode of every entry `find` selects under <root> (relative to it).
+# Sets `out` to the entry count, or to "ERROR: <why>". Entry i (1-based) is
+# reported in <out>_MODE_<i> as four octal digits (special, owner, group, other)
+# and <out>_PATH_<i> as its path relative to <root>. Paths never enter a CMake
+# list: a file name may hold ';', '[' or ']', any of which would merge or split
+# records, so the listing is walked by position and every record is held in a
+# variable of its own. `find -perm` cannot be used for the special bits: BSD
+# find ignores setuid and setgid on a nosuid volume, while stat(1) reports
+# them. Every selected entry must yield exactly one record, or the read fails.
 function(_pulp_vellum_sdk_modes root out)
-    set(${out} "" PARENT_SCOPE)
+    set(${out} "ERROR: not read" PARENT_SCOPE)
     if(CMAKE_HOST_APPLE)
         set(_format -f "%Mp%Lp %N")
     else()
@@ -157,24 +161,48 @@ function(_pulp_vellum_sdk_modes root out)
         set(${out} "ERROR: ${_err}" PARENT_SCOPE)
         return()
     endif()
-    string(REPLACE ";" "\;" _listing "${_listing}")
-    string(REPLACE "\n" ";" _lines "${_listing}")
-    set(_entries "")
-    foreach(_line IN LISTS _lines)
+    # One byte per selected entry, independent of any name.
+    execute_process(COMMAND find . -mindepth 1 ${ARGN} -exec sh -c "for _ in \"\$@\"; do printf x; done" sh {} +
+        WORKING_DIRECTORY "${root}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _tally ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        set(${out} "ERROR: ${_err}" PARENT_SCOPE)
+        return()
+    endif()
+    string(LENGTH "${_tally}" _expected)
+    set(_count 0)
+    set(_rest "${_listing}")
+    while(NOT _rest STREQUAL "")
+        string(FIND "${_rest}" "\n" _eol)
+        if(_eol LESS 0)
+            set(_line "${_rest}")
+            set(_rest "")
+        else()
+            string(SUBSTRING "${_rest}" 0 ${_eol} _line)
+            math(EXPR _next "${_eol} + 1")
+            string(SUBSTRING "${_rest}" ${_next} -1 _rest)
+        endif()
         if(_line STREQUAL "")
             continue()
         endif()
         if(NOT _line MATCHES "^([0-7]+) \\./(.*)$")
-            set(${out} "ERROR: unexpected stat line '${_line}'" PARENT_SCOPE)
+            set(${out} "ERROR: unexpected stat line" PARENT_SCOPE)
             return()
         endif()
-        set(_mode "000${CMAKE_MATCH_1}")
-        string(LENGTH "${_mode}" _length)
+        set(_entry_mode "000${CMAKE_MATCH_1}")
+        set(_entry_path "${CMAKE_MATCH_2}")
+        string(LENGTH "${_entry_mode}" _length)
         math(EXPR _from "${_length} - 4")
-        string(SUBSTRING "${_mode}" ${_from} 4 _mode)
-        list(APPEND _entries "${_mode} ${CMAKE_MATCH_2}")
-    endforeach()
-    set(${out} "${_entries}" PARENT_SCOPE)
+        string(SUBSTRING "${_entry_mode}" ${_from} 4 _entry_mode)
+        math(EXPR _count "${_count} + 1")
+        set(${out}_MODE_${_count} "${_entry_mode}" PARENT_SCOPE)
+        set(${out}_PATH_${_count} "${_entry_path}" PARENT_SCOPE)
+    endwhile()
+    if(NOT _count EQUAL _expected)
+        set(${out} "ERROR: read ${_count} mode records for ${_expected} entries" PARENT_SCOPE)
+        return()
+    endif()
+    set(${out} "${_count}" PARENT_SCOPE)
 endfunction()
 
 # Sets `out` to the reason the installed copy's permissions break the policy,
@@ -182,23 +210,18 @@ endfunction()
 # user's umask), other than a symlink, may be writable by group or others or
 # carry a setuid, setgid or sticky bit. Staging extracts without them and the
 # install creates directories 0755, so an honest copy passes.
-#
-# Owner-execute bits are not checked here. The manifest records no modes (its
-# anchor is computed on Linux, where extracted directory modes follow the
-# umask), so the only baseline at install time is the mutable staging, which
-# cannot authenticate them. The release gate authenticates them: its --archive
-# check compares the bundled tree, modes included, with the pinned archive.
 function(_pulp_vellum_sdk_mode_mismatch installed out)
     set(${out} "" PARENT_SCOPE)
-    _pulp_vellum_sdk_modes("${installed}" _entries ! -type l)
-    if(_entries MATCHES "^ERROR: ")
-        string(REGEX REPLACE "^ERROR: " "" _why "${_entries}")
+    _pulp_vellum_sdk_modes("${installed}" _modes ! -type l)
+    if(_modes MATCHES "^ERROR: ")
+        string(REGEX REPLACE "^ERROR: " "" _why "${_modes}")
         set(${out} "its permissions could not be read (${_why})" PARENT_SCOPE)
         return()
     endif()
-    foreach(_entry IN LISTS _entries)
-        string(SUBSTRING "${_entry}" 0 4 _mode)
-        string(SUBSTRING "${_entry}" 5 -1 _rel)
+    set(_i 1)
+    while(_i LESS_EQUAL _modes)
+        set(_mode "${_modes_MODE_${_i}}")
+        set(_rel "${_modes_PATH_${_i}}")
         string(SUBSTRING "${_mode}" 0 1 _special)
         string(SUBSTRING "${_mode}" 2 1 _group)
         string(SUBSTRING "${_mode}" 3 1 _other)
@@ -206,7 +229,8 @@ function(_pulp_vellum_sdk_mode_mismatch installed out)
             set(${out} "${_rel} has a mode the staged release never has (${_mode}: writable by others, or a special bit)" PARENT_SCOPE)
             return()
         endif()
-    endforeach()
+        math(EXPR _i "${_i} + 1")
+    endwhile()
 endfunction()
 
 # Sets `out` to <text> as a JSON string literal (quotes included): backslash,
@@ -218,6 +242,18 @@ function(_pulp_vellum_json_string text out)
     string(REPLACE "\n" "\\n" _t "${_t}")
     string(REPLACE "\r" "\\r" _t "${_t}")
     string(REPLACE "\t" "\\t" _t "${_t}")
+    # Every other control character (U+0000-U+001F) as \u00XX.
+    foreach(_code RANGE 1 31)
+        if(_code EQUAL 9 OR _code EQUAL 10 OR _code EQUAL 13)
+            continue()
+        endif()
+        string(ASCII ${_code} _ch)
+        string(FIND "${_t}" "${_ch}" _at)
+        if(_at GREATER_EQUAL 0)
+            string(HEX "${_ch}" _hex)
+            string(REPLACE "${_ch}" "\\u00${_hex}" _t "${_t}")
+        endif()
+    endforeach()
     set(${out} "\"${_t}\"" PARENT_SCOPE)
 endfunction()
 
