@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261203-trace-through-vellum",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-03T21:46:41Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/src/trace.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "trace.cpp gains a PULP_TRACING_EXTERNAL_RUNTIME branch: when another library linked into the image owns the Perfetto runtime (set by pulp_tracing_set_runtime_provider; the Vellum bridge uses it in a tracing build against a tracing Vellum SDK), Pulp's runtime defines no track-event storage and no session and keeps only the ship sentinel and the reminder. Vellum's framework runtime is that owner, so it does not take the branch.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum's framework/core/runtime owns the one Perfetto runtime and never defers it to another library, so it has no use for an external-runtime branch.",
+  "covers_commits": [
+    "048665f213230fd6a0c8c072ce9e3d6e41fcb4e1",
+    "19119562315d366fe355f5425a21c892966bd56e"
+  ]
+}

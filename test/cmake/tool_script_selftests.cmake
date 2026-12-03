@@ -37,6 +37,19 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gpu-audio-header-vocabulary-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_audio_header_vocabulary_guard.py")
     set_tests_properties(gpu-audio-header-vocabulary-guard-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # trace_categories_check.py: Pulp's trace categories against a Vellum
+    # trace header, by name and order. A reordered, renamed, partial or missing
+    # list fails; the shipped Pulp header must parse.
+    add_test(NAME trace-categories-check-selftest COMMAND ${Python3_EXECUTABLE} -I
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_trace_categories_check.py")
+    set_tests_properties(trace-categories-check-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # check_perfetto_consumer.py: an image that traces through the Vellum
+    # foundation's Perfetto defines no runtime state of its own. A planted
+    # muxer, registry or enable-flag definition fails; the image's own
+    # template instantiations do not; an unreadable image is an error.
+    add_test(NAME perfetto-consumer-check-selftest COMMAND ${Python3_EXECUTABLE} -I
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_perfetto_consumer.py")
+    set_tests_properties(perfetto-consumer-check-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME graph-stall-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/graph/test_graph_stall_guard.py")
     set_tests_properties(graph-stall-guard-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)

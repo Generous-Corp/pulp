@@ -422,7 +422,23 @@ endif()
 # plug-in project — including the Windows plug-in editors we most wanted to
 # profile. Ship the static lib, the amalgamated header, and the interface target
 # so `pulp::tracing` resolves in the install tree exactly as it does in-build.
-if(TARGET pulp-perfetto)
+get_target_property(_pulp_tracing_provider pulp-tracing PULP_TRACING_RUNTIME_PROVIDER)
+if(TARGET pulp-perfetto AND _pulp_tracing_provider)
+    # Another library owns the tracing runtime (pulp_tracing_set_runtime_provider):
+    # there is no Perfetto archive to ship; the provider's archive ships with the
+    # interface target that links it. Tracing builds never release, so neither is
+    # a release product.
+    set_target_properties(pulp-tracing PROPERTIES EXPORT_NAME tracing)
+    install(TARGETS pulp-tracing ${_pulp_tracing_provider}
+        EXPORT PulpTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    if(PULP_PERFETTO_SOURCE_DIR AND EXISTS "${PULP_PERFETTO_SOURCE_DIR}/perfetto.h")
+        install(FILES "${PULP_PERFETTO_SOURCE_DIR}/perfetto.h"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    endif()
+elseif(TARGET pulp-perfetto)
     set_target_properties(pulp-perfetto PROPERTIES EXPORT_NAME perfetto)
     set_target_properties(pulp-tracing PROPERTIES EXPORT_NAME tracing)
     install(TARGETS pulp-perfetto pulp-tracing

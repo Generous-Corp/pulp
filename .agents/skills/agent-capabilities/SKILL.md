@@ -302,6 +302,10 @@ When adding an installed SDK library in `PulpInstallRules.cmake`, register its
 archive stem in `release_product_matrix.json` and classify every newly covered
 public header here in the same change. A successful CMake export alone does not
 prove the release archive or installed agent-capability contract is complete.
+Tracing-only archives are the exception: `pulp-perfetto` and
+`pulp-vellum-tracing` (the bridge's forwarder to the Vellum foundation's
+Perfetto) install only from a `PULP_TRACING=ON` tree, which never produces a
+release, so they stay out of `release_product_matrix.json`.
 
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime
