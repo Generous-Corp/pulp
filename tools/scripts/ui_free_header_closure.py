@@ -26,6 +26,10 @@ called. A header named by its path (.../pulp/view/...) is caught as well.
     ui_free_header_closure.py --compiler <c++> --header <path> [--header <path>]...
         [--include-dir <dir>]... [--define NAME[=VALUE]]... [--flag=<arg>]...
 
+    Each header must be below one of the supplied --include-dir paths (or a
+    matching --include-dir-file entry), so the checker can reproduce its
+    angle-bracket spelling.
+
     With more than one --header each header is read in its own translation
     unit; this prevents macros and include guards from one header hiding the
     closure of another. Every requested header must appear in its own
@@ -64,20 +68,20 @@ def _search_roots(verbose: str) -> tuple[list[tuple[str, bool]], bool]:
     ended = False
     malformed = False
     for line in verbose.splitlines():
-        if line == "#include <...> search starts here:":
-            if ended or started:
+        if line == '#include "..." search starts here:':
+            if started or ended:
+                malformed = True
+            reading = True
+        elif line == "#include <...> search starts here:":
+            if started or ended:
                 malformed = True
             reading = True
             started = True
         elif line == "End of search list.":
-            if not started or ended:
+            if not started or ended or not reading:
                 malformed = True
             reading = False
             ended = True
-        elif line == '#include "..." search starts here:':
-            if started or ended:
-                malformed = True
-            reading = True
         elif line.startswith("#include ") and "search starts here" in line:
             # A diagnostic that resembles a search-list marker but is not the
             # compiler's complete marker must not be accepted as a list.
@@ -88,6 +92,12 @@ def _search_roots(verbose: str) -> tuple[list[tuple[str, bool]], bool]:
             if framework:
                 entry = entry[: -len(FRAMEWORK_SUFFIX)]
             roots.append((entry, framework))
+        elif reading:
+            # Once a marker opens, every line through the closing marker must
+            # be an indented search directory. Silently skipping diagnostics
+            # here could turn a truncated or interleaved report into a clean
+            # verdict.
+            malformed = True
     return roots, started and ended and not malformed
 
 
@@ -131,10 +141,21 @@ def dependencies(make_rule: str) -> list[str]:
 
 def dependency_rule(make_rule: str) -> tuple[str, list[str]] | None:
     """Parse the complete make rule and retain its dependency target."""
+    lines = make_rule.splitlines()
+    if not lines:
+        return None
+    # `-M` may wrap one rule, but every physical line except the last must be
+    # explicitly continued. An uncontinued second line is a second rule or
+    # compiler chatter, never a prerequisite of the first one.
+    for line in lines[:-1]:
+        if not line.rstrip().endswith("\\"):
+            return None
     parsed_dependencies = _dependency_tokens(make_rule)
     if parsed_dependencies is None:
         return None
-    joined = make_rule.replace("\\\n", " ")
+    joined = make_rule.replace("\\\n", " ").rstrip("\r\n")
+    if "\n" in joined or "\r" in joined:
+        return None
     target, sep, prereqs = joined.partition(":")
     if not sep:
         return None
@@ -235,9 +256,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--compiler", required=True)
     parser.add_argument("--header", action="append", required=True)
     parser.add_argument("--include-dir", action="append", default=[])
+    parser.add_argument("--include-dir-file", action="append", default=[])
     parser.add_argument("--define", action="append", default=[])
     parser.add_argument("--flag", action="append", default=[])
     parser.add_argument("--system-include-dir", action="append", default=[])
+    parser.add_argument("--system-include-dir-file", action="append", default=[])
     parser.add_argument("--arch", action="append", default=[])
     args = parser.parse_args(argv[1:])
 
@@ -251,6 +274,26 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: header not found: {', '.join(missing_headers) or '(none given)'}; no verdict",
               file=sys.stderr)
         return 2
+    def file_entries(paths: list[str]) -> list[str] | None:
+        entries: list[str] = []
+        for path in paths:
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    entries.extend(line.strip() for line in stream if line.strip())
+            except OSError as exc:
+                print(f"FAIL: could not read argument file {path}: {exc}; no verdict",
+                      file=sys.stderr)
+                return None
+        return entries
+
+    include_file_entries = file_entries(args.include_dir_file)
+    system_file_entries = file_entries(args.system_include_dir_file)
+    if include_file_entries is None or system_file_entries is None:
+        return 2
+    include_dirs = [*args.include_dir, *include_file_entries]
+    system_dirs = [*args.system_include_dir, *system_file_entries]
+    args.include_dir = include_dirs
+    args.system_include_dir = system_dirs
     results = []
     for arch in args.arch or [None]:
         results.extend(check(compiler, header, [header], args, arch) for header in headers)

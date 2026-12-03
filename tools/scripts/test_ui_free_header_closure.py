@@ -49,6 +49,10 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(closure.dependencies(rule),
                          ["/a/shell.hpp", "/a/with space.hpp", "pulp/view/missing.hpp"])
 
+    def test_dependency_rule_rejects_uncontinued_second_line(self) -> None:
+        self.assertIsNone(closure.dependency_rule(
+            "x: /a/shell.hpp\n/a/second.hpp\n"))
+
     def test_classify_by_include_root_and_written_name(self) -> None:
         self.assertEqual(closure.classify("pulp/canvas/c.hpp", []), "pulp/canvas/c.hpp")
         self.assertEqual(closure.classify("vellum/view/v.hpp", []), "vellum/view/v.hpp")
@@ -130,6 +134,14 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(closure._search_roots(
             '#include "..." search starts here:\n /q\n'
             "#include <...> search starts here:\n /include\nEnd of search list.\n")[1])
+
+    def test_search_roots_rejects_unexpected_text_inside_block(self) -> None:
+        roots, complete = closure._search_roots(
+            "#include <...> search starts here:\n"
+            "warning from compiler\n"
+            "End of search list.\n")
+        self.assertEqual(roots, [])
+        self.assertFalse(complete)
 
     def test_framework_header_without_a_framework_search_root_is_classified(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -260,7 +272,7 @@ class ClosureTests(unittest.TestCase):
             "#elifndef NEVER_SET\n"
             "#include <pulp/canvas/canvas.hpp>\n"
             "#endif\n")
-        result = self.run_check(root, "pulp/format/shell.hpp")
+        result = self.run_check(root, "pulp/format/shell.hpp", extra=["--flag=-std=c++23"])
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pulp/canvas/canvas.hpp", result.stderr)
         self.assertNotIn("pulp/view/view.hpp", result.stderr)
@@ -336,12 +348,14 @@ class ClosureTests(unittest.TestCase):
         fake = root / "fake-cxx"
         fake.write_text(
             "#!/bin/sh\n"
-            f"echo 'x: {header} /no/such/dir/pulp_format_ghost.hpp'\n"
+            'for a; do src=$a; done\n'
+            f"echo \"x: {header} $src /no/such/dir/pulp_format_ghost.hpp\"\n"
             "printf '#include <...> search starts here:\\n /no/such/dir\\nEnd of search list.\\n' >&2\n",
             encoding="utf-8")
         fake.chmod(0o755)
         result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unresolved dependencies", result.stderr)
         self.assertIn("/no/such/dir/pulp_format_ghost.hpp", result.stderr)
         self.assertNotIn("ok:", result.stdout)
 
@@ -383,6 +397,7 @@ class ClosureTests(unittest.TestCase):
         fake = root / "fake-cxx"
         fake.write_text(
             "#!/bin/sh\n"
+            'for a; do src=$a; done\n'
             f"echo 'x: {header}'\n"
             "printf '#include <...> search starts here:\\n /include\\nEnd of search list.\\n' >&2\n",
             encoding="utf-8",
@@ -392,6 +407,22 @@ class ClosureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("header_closure.cpp", result.stderr)
         self.assertNotIn("ok:", result.stdout)
+
+    def test_report_with_uncontinued_dependency_line_gives_no_verdict(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        header = root / "include" / "pulp" / "format" / "shell.hpp"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo 'x: {header}'\n"
+            "echo '/uncontinued/second.hpp'\n"
+            "printf '#include <...> search starts here:\\n /include\\nEnd of search list.\\n' >&2\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("expected dependency target", result.stderr)
 
     def test_system_directory_is_not_also_passed_as_a_plain_include(self) -> None:
         root = self.ui_tree("#pragma once\n")
