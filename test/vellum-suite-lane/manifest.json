@@ -21,6 +21,10 @@
   "pulp-motion-frame-stamp-emit": {
    "disposition": "triage-pending"
   },
+  "pulp-editor-first-frame-ab-pulp": {
+   "disposition": "covered-elsewhere",
+   "note": "the Vellum-side counterpart remains pulp-editor-first-frame-ab-vellum; the Pulp editor stack is absent from the Vellum SDK"
+  },
   "pulp-test-ab-compare": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/ab_compare.hpp"
