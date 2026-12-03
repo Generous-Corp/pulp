@@ -151,6 +151,42 @@ if(Python3_Interpreter_FOUND)
         PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
 endif()
 unset(_pulp_gpu_compute_forbidden)
+
+# One Dawn per shipped binary in a Vellum-UI tree. The build-time WGSL
+# validator is the one target there that keeps Pulp's static device and Dawn
+# (core/render/CMakeLists.txt), so it must never reach the provider or the
+# device layer, and it must be neither exported nor installed; and no target
+# the SDK exports may link Pulp's Skia, Dawn or wgpu-native. The control walks
+# pulp-gpu-device with the validator's rules and must see it reach the
+# provider, so a pass means the validator is clean rather than the walk blind.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND Python3_Interpreter_FOUND
+   AND TARGET pulp-wgsl-validate)
+    set(_pulp_wgsl_validate_forbidden
+        --forbid "pulp-gpu-device" --forbid "vellum::*" --external-ok "threads::threads")
+    add_test(NAME wgsl-validate-link-closure
+        COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
+                --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                --root pulp-wgsl-validate ${_pulp_wgsl_validate_forbidden})
+    add_test(NAME wgsl-validate-link-closure-control
+        COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
+                --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                --root pulp-gpu-device ${_pulp_wgsl_validate_forbidden})
+    set_tests_properties(wgsl-validate-link-closure-control PROPERTIES
+        PASS_REGULAR_EXPRESSION "FAIL pulp-gpu-device reaches vellum::skiadawnprovider")
+    unset(_pulp_wgsl_validate_forbidden)
+    add_test(NAME sdk-export-single-dawn
+        COMMAND ${CMAKE_COMMAND} "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
+    add_test(NAME sdk-export-single-dawn-control
+        COMMAND ${CMAKE_COMMAND} "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+                "-DEXPORT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/fixtures/sdk_export_single_dawn/PulpTargets.cmake"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
+    set_tests_properties(sdk-export-single-dawn-control PROPERTIES
+        PASS_REGULAR_EXPRESSION "Pulp::gpu-compute links skia::skia")
+    set_tests_properties(wgsl-validate-link-closure wgsl-validate-link-closure-control
+        sdk-export-single-dawn sdk-export-single-dawn-control
+        PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+endif()
 unset(_pulp_link_closure_checker)
 
 # The device-layer mode is one fact for every consumer: PULP_GPU_RUNTIME sits
