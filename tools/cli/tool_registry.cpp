@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -18,8 +19,14 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <dirent.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace pulp::cli::tools {
@@ -661,11 +668,146 @@ bool snapshot_file(const fs::path& from, const fs::path& to, std::error_code& ec
 #endif
 }
 
-// Moves the entries of <from> into the existing directory <into>, the way
-// tar writes into an existing tree: a directory present on both sides is
-// merged and keeps its mode, a file or link is replaced, and nothing in
-// <into> that the archive does not name is touched. Returns an error text.
+#ifndef _WIN32
+// An owned directory or file descriptor.
+struct FdGuard {
+    int fd = -1;
+    explicit FdGuard(int f = -1) : fd(f) {}
+    FdGuard(const FdGuard&) = delete;
+    FdGuard& operator=(const FdGuard&) = delete;
+    ~FdGuard() {
+        if (fd >= 0)
+            ::close(fd);
+    }
+};
+
+std::string errno_text(int err) {
+    return std::generic_category().message(err);
+}
+
+std::function<void(const fs::path&)>& merge_hook() {
+    static std::function<void(const fs::path&)> hook;
+    return hook;
+}
+
+// Moves `name` from one held directory to another only when the target does
+// not exist, atomically. Where there is no atomic no-replace rename this
+// fails closed (ENOTSUP): a check followed by a rename could replace an entry
+// created in between.
+int rename_beneath_exclusive(int from_dir, const char* from_name, int into_dir,
+                             const char* to_name) {
+#if defined(__APPLE__)
+    return ::renameatx_np(from_dir, from_name, into_dir, to_name, RENAME_EXCL);
+#elif defined(__linux__) && defined(SYS_renameat2)
+    // 1 is RENAME_NOREPLACE; through syscall(2) so an older C library still
+    // reaches it.
+    const long rc = ::syscall(SYS_renameat2, from_dir, from_name, into_dir, to_name, 1u);
+    if (rc != 0 && (errno == EINVAL || errno == ENOSYS))
+        errno = ENOTSUP;
+    return rc == 0 ? 0 : -1;
+#else
+    (void)from_dir;
+    (void)from_name;
+    (void)into_dir;
+    (void)to_name;
+    errno = ENOTSUP;
+    return -1;
+#endif
+}
+
+// Moves the entries of the held directory `from` into the held directory
+// `into`, the way tar writes into an existing tree: a directory present on
+// both sides is merged and keeps its mode, a file or link is replaced (the
+// link itself, never what it names), and nothing in `into` that the archive
+// does not name is touched. Every step is relative to a descriptor opened
+// without following a link, so renaming or replacing anything under the
+// destination while this runs cannot redirect a write outside the tree that
+// was opened. `shown` names `into` in messages. Returns an error text.
+std::string merge_beneath(int from, int into, const fs::path& shown) {
+    if (merge_hook())
+        merge_hook()(shown);
+    std::vector<std::string> names;
+    {
+        const int listing = ::dup(from);
+        DIR* dir = listing < 0 ? nullptr : ::fdopendir(listing);
+        if (dir == nullptr) {
+            if (listing >= 0)
+                ::close(listing);
+            return "cannot list the extracted tree: " + errno_text(errno);
+        }
+        errno = 0;
+        while (const dirent* entry = ::readdir(dir)) {
+            const std::string name = entry->d_name;
+            if (name != "." && name != "..")
+                names.push_back(name);
+        }
+        const int err = errno;
+        ::closedir(dir);
+        if (err != 0)
+            return "cannot list the extracted tree: " + errno_text(err);
+    }
+    for (const auto& name : names) {
+        const auto target = shown / name;
+        struct stat source{};
+        if (::fstatat(from, name.c_str(), &source, AT_SYMLINK_NOFOLLOW) != 0)
+            return "cannot read " + name + ": " + errno_text(errno);
+        struct stat existing{};
+        const bool target_exists =
+            ::fstatat(into, name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0;
+        if (!target_exists && errno != ENOENT)
+            return "cannot inspect " + target.string() + ": " + errno_text(errno);
+        const bool source_dir = S_ISDIR(source.st_mode);
+        const bool target_dir = target_exists && S_ISDIR(existing.st_mode);
+        if (source_dir && target_dir) {
+            FdGuard child_from(
+                ::openat(from, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            FdGuard child_into(
+                ::openat(into, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            if (child_from.fd < 0 || child_into.fd < 0)
+                return "cannot open " + target.string() +
+                       " without following a link: " + errno_text(errno);
+            if (auto why = merge_beneath(child_from.fd, child_into.fd, target); !why.empty())
+                return why;
+            continue;
+        }
+        if (target_dir)
+            return target.string() + " is a directory and the archive has a file of that name";
+        if (target_exists && ::unlinkat(into, name.c_str(), 0) != 0 && errno != ENOENT)
+            return "cannot replace " + target.string() + ": " + errno_text(errno);
+        // Moving a directory to another parent needs write permission on it;
+        // its own mode is put back afterwards through a descriptor that
+        // follows the directory, not its name.
+        FdGuard moved_dir;
+        if (source_dir) {
+            moved_dir.fd =
+                ::openat(from, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (moved_dir.fd < 0 || ::fchmod(moved_dir.fd, source.st_mode | S_IWUSR) != 0)
+                return "cannot prepare " + name + " for the move: " + errno_text(errno);
+        }
+        if (rename_beneath_exclusive(from, name.c_str(), into, name.c_str()) != 0)
+            return "cannot move " + name + " into " + shown.string() + ": " + errno_text(errno);
+        if (source_dir && ::fchmod(moved_dir.fd, source.st_mode & 07777) != 0)
+            return "cannot restore the mode of " + target.string() + ": " + errno_text(errno);
+    }
+    return {};
+}
+#endif
+
+// Merges the extracted tree into the existing directory <into>; see
+// merge_beneath. Windows merges by path, best-effort against a concurrent
+// writer (the PARKED/windows follow-up).
 std::string merge_into(const fs::path& from, const fs::path& into) {
+#ifndef _WIN32
+    FdGuard from_fd(::open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (from_fd.fd < 0)
+        return "cannot open " + from.string() + ": " + errno_text(errno);
+    FdGuard into_fd(::open(into.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (into_fd.fd < 0)
+        return "cannot open " + into.string() + " without following a link: " + errno_text(errno);
+    return merge_beneath(from_fd.fd, into_fd.fd, into);
+#else
+    // LCOV_EXCL_START
+
     std::error_code ec;
     std::vector<fs::path> entries;
     for (fs::directory_iterator it(from, ec); !ec && it != fs::directory_iterator();
@@ -714,9 +856,109 @@ std::string merge_into(const fs::path& from, const fs::path& into) {
         }
     }
     return {};
+    // LCOV_EXCL_STOP
+#endif
 }
 
 } // namespace
+
+void set_extract_merge_hook_for_testing(std::function<void(const fs::path&)> hook) {
+#ifndef _WIN32
+    merge_hook() = std::move(hook);
+#else
+    (void)hook;
+#endif
+}
+
+namespace {
+std::function<void()>& read_beneath_hook() {
+    static std::function<void()> hook;
+    return hook;
+}
+} // namespace
+
+void set_read_beneath_hook_for_testing(std::function<void()> hook) {
+    read_beneath_hook() = std::move(hook);
+}
+
+bool read_regular_file_beneath(const fs::path& root, const fs::path& rel, std::string& out,
+                               std::string& error) {
+    auto refuse = [&](const std::string& why) {
+        error = rel.generic_string() + " " + why;
+        return false;
+    };
+    std::vector<std::string> parts;
+    for (const auto& part : rel) {
+        const auto text = part.string();
+        if (text.empty() || text == ".")
+            continue;
+        if (text == ".." || part.has_root_name() || part.has_root_directory())
+            return refuse("is not a relative path inside the package");
+        parts.push_back(text);
+    }
+    if (parts.empty())
+        return refuse("names no file");
+#ifndef _WIN32
+    FdGuard dir(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (dir.fd < 0)
+        return refuse("cannot be read: the package root cannot be opened: " + errno_text(errno));
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        FdGuard next(
+            ::openat(dir.fd, parts[i].c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (next.fd < 0)
+            return refuse("is not inside the package without a link: " + errno_text(errno));
+        std::swap(dir.fd, next.fd);
+    }
+    // O_NONBLOCK: a FIFO under the name must not block the open.
+    FdGuard file(
+        ::openat(dir.fd, parts.back().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (file.fd < 0)
+        return refuse(errno == ELOOP ? "is a symbolic link"
+                                     : "cannot be opened: " + errno_text(errno));
+    struct stat st{};
+    if (::fstat(file.fd, &st) != 0)
+        return refuse("cannot be read: " + errno_text(errno));
+    if (!S_ISREG(st.st_mode))
+        return refuse("is not a regular file");
+    if (st.st_nlink != 1)
+        return refuse("is a hard link");
+    if (read_beneath_hook())
+        read_beneath_hook()();
+    std::string bytes;
+    char buffer[1 << 14];
+    for (;;) {
+        const auto got = ::read(file.fd, buffer, sizeof buffer);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got < 0)
+            return refuse("cannot be read: " + errno_text(errno));
+        if (got == 0)
+            break;
+        bytes.append(buffer, static_cast<std::size_t>(got));
+    }
+    out = std::move(bytes);
+    return true;
+#else
+    // LCOV_EXCL_START
+    // Windows checks by path, best-effort against a concurrent writer (the
+    // PARKED/windows follow-up).
+    const auto path = root / rel;
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (ec || !fs::is_regular_file(status))
+        return refuse("is not a regular file");
+    if (fs::hard_link_count(path, ec) != 1 || ec)
+        return refuse("is a hard link");
+    if (read_beneath_hook())
+        read_beneath_hook()();
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return refuse("cannot be opened");
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+    // LCOV_EXCL_STOP
+#endif
+}
 
 bool extract_archive(const fs::path& archive, const fs::path& dest_in, const std::string& format,
                      std::string* error, const std::string& expected_sha256) {
@@ -794,9 +1036,22 @@ bool extract_archive(const fs::path& archive, const fs::path& dest_in, const std
     // parent. An existing one is written into the way tar would: its own
     // mode and every file the archive does not name stay as they are.
     if (dest_absent) {
+#ifndef _WIN32
+        // Exclusive: a destination created since it was found absent is
+        // never replaced.
+        FdGuard staging_fd(
+            ::open(staging.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        FdGuard parent_fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        const auto leaf = dest.filename().string();
+        if (staging_fd.fd < 0 || parent_fd.fd < 0 ||
+            rename_beneath_exclusive(staging_fd.fd, "tree", parent_fd.fd, leaf.c_str()) != 0)
+            return fail("cannot move the extracted tree to " + dest.string() + ": " +
+                        errno_text(errno));
+#else
         fs::rename(tree, dest, ec);
         if (ec)
             return fail("cannot move the extracted tree to " + dest.string() + ": " + ec.message());
+#endif
         return true;
     }
     if (auto why = merge_into(tree, dest); !why.empty())

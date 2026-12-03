@@ -794,6 +794,37 @@ TEST_CASE("tool registry extracts into an existing tree without losing its files
     CHECK((fs::status(dest).permissions() & fs::perms::mask) == fs::perms::owner_all);
 }
 
+TEST_CASE("tool registry merges through the directories it opened",
+          "[cli][tool-registry][archive][links][security]") {
+    // While the merge is inside the destination's `lib`, something renames
+    // that directory away and puts a link to an outside directory in its
+    // place. The merge keeps writing into the directory it opened, so nothing
+    // lands outside.
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "lib" / "new.txt", "from the archive\n");
+    auto archive = tmp.path / "overlay.tar.gz";
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "lib"});
+    auto dest = tmp.path / "occupied";
+    write_file(dest / "lib" / "old.txt", "old\n");
+    auto outside = tmp.path / "outside";
+    fs::create_directories(outside);
+    set_extract_merge_hook_for_testing([&](const fs::path& into) {
+        if (into != dest / "lib")
+            return;
+        fs::rename(dest / "lib", dest / "lib-moved");
+        fs::create_directory_symlink(outside, dest / "lib");
+    });
+    std::string error;
+    const bool extracted = extract_archive(archive, dest, "tar.gz", &error);
+    set_extract_merge_hook_for_testing({});
+    INFO(error);
+    REQUIRE(extracted);
+    CHECK(fs::is_empty(outside));
+    CHECK(read_file(dest / "lib-moved" / "new.txt") == "from the archive\n");
+    CHECK(read_file(dest / "lib-moved" / "old.txt") == "old\n");
+}
+
 TEST_CASE("tool registry gives a new destination the mode its umask allows",
           "[cli][tool-registry][archive][links]") {
     TempDir tmp;

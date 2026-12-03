@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -213,6 +214,22 @@ bool extract_archive(const fs::path& archive, const fs::path& dest, const std::s
 /// file, or neither a regular file nor a directory, as "<relative path> is
 /// ...", or empty. "unreadable: ..." when <root> cannot be walked.
 std::string archive_link_entry(const fs::path& root);
+
+/// Reads <root>/<rel> into `out` only when it is a regular file with one link
+/// reached without following any link: on POSIX every component is opened
+/// relative to the one before it with O_NOFOLLOW, the type and link count are
+/// checked on the opened file, and the bytes come from that same descriptor.
+/// `rel` must be relative with no `..`. On Windows the check is by path and
+/// best-effort against a concurrent writer.
+bool read_regular_file_beneath(const fs::path& root, const fs::path& rel, std::string& out,
+                               std::string& error);
+
+/// Test seams. Not thread-safe; tests only. The merge hook runs as the merge
+/// enters each destination directory (with that directory's path); the read
+/// hook runs after read_regular_file_beneath checked the file and before it
+/// reads it.
+void set_extract_merge_hook_for_testing(std::function<void(const fs::path&)> hook);
+void set_read_beneath_hook_for_testing(std::function<void()> hook);
 
 // ── CLI Command ──
 

@@ -351,6 +351,33 @@ TEST_CASE("install refuses a package that holds a link", "[cli][importer][links]
 }
 #endif // _WIN32
 
+#ifndef _WIN32
+TEST_CASE("install reads the skill from the file it checked", "[cli][importer][links]") {
+    // After the skill passed its checks, it is swapped for a link to a file
+    // outside the package. The read comes from the descriptor that was
+    // checked, so the outside file is never read.
+    TempDir tmp;
+    ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};
+    write_file(tmp.path / "secret.txt", "OUTSIDE SECRET\n");
+    auto pkg = build_mock_package(tmp.path / "staging", tmp.path / "framework-x.tar.gz",
+                                  "# the packaged skill\n");
+    auto tool = make_importer(sha256_file_hex(pkg));
+    set_read_beneath_hook_for_testing([&] {
+        const auto skill = tools_dir() / "framework-x-importer" / "1.4.2" / "SKILL.md";
+        fs::remove(skill);
+        fs::create_symlink(tmp.path / "secret.txt", skill);
+    });
+    ScopedOutput out;
+    auto res = install_importer(tool, "0.350.0", 0, 0, pkg.string(), false);
+    set_read_beneath_hook_for_testing({});
+    INFO(res.error);
+    REQUIRE(res.ok);
+    std::ifstream sk(res.skill_path);
+    const std::string body{std::istreambuf_iterator<char>(sk), std::istreambuf_iterator<char>()};
+    CHECK(body == "# the packaged skill\n");
+}
+#endif // _WIN32
+
 TEST_CASE("install reads the skill only from inside the package", "[cli][importer][links]") {
     TempDir tmp;
     ScopedEnv home{"PULP_HOME", (tmp.path / "home").string()};

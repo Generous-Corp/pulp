@@ -470,13 +470,12 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
             !raw.has_root_directory() &&
             std::none_of(raw.begin(), raw.end(), [](const fs::path& part) { return part == ".."; });
         const fs::path rel = inside ? raw.lexically_normal() : fs::path();
-        auto src_skill = install_dir / rel;
-        std::error_code skill_ec;
-        // Nothing on disk is touched for a path that is not inside.
-        const auto skill_status =
-            inside ? fs::symlink_status(src_skill, skill_ec) : fs::file_status{};
-        if (!inside || skill_ec || !fs::is_regular_file(skill_status) ||
-            fs::hard_link_count(src_skill, skill_ec) != 1 || skill_ec) {
+        // Checked and read through one descriptor opened beneath the package
+        // root without following a link, so swapping the file for a link
+        // after the check cannot redirect the read.
+        std::string skill_text;
+        std::string skill_error;
+        if (!inside || !read_regular_file_beneath(install_dir, rel, skill_text, skill_error)) {
             result.error = "skill source '" + tool.skill_source +
                            "' is not a regular file inside the package for importer '" + tool.id +
                            "'";
@@ -484,7 +483,7 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
         }
         auto skill_name = tool.skill_name.empty() ? tool.id : tool.skill_name;
         auto dest = skills_dir() / skill_name / "SKILL.md";
-        if (!write_text(dest, read_text(src_skill))) {
+        if (!write_text(dest, skill_text)) {
             result.error = "failed to install skill for importer '" + tool.id + "'";
             return result;
         }
