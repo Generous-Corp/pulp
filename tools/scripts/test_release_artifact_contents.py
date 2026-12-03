@@ -467,6 +467,23 @@ def write_archive(
             archive.addfile(info, io.BytesIO(data))
 
 
+def vellum_mode_sdk_overrides(platform: str) -> dict[str, bytes]:
+    """Payloads that turn a fixture SDK into one whose UI comes from Vellum."""
+    provenance = json.loads(member_payload("pulp-sdk/sdk-provenance.json", platform))
+    provenance["ui_from_vellum"] = True
+    handoff = json.loads(
+        member_payload("pulp-sdk/share/pulp/agent-capability-handoff.json", platform)
+    )
+    handoff["importer"] = None
+    return {
+        rac.SDK_PULP_CONFIG_MEMBER: b'set(PULP_SDK_UI_FROM_VELLUM "ON")\n',
+        "pulp-sdk/sdk-provenance.json": (json.dumps(provenance) + "\n").encode(),
+        "pulp-sdk/share/pulp/agent-capability-handoff.json": (
+            json.dumps(handoff) + "\n"
+        ).encode(),
+    }
+
+
 def make_platform(root: Path, platform: str) -> tuple[set[str], set[str]]:
     cli = set(rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION))
     sdk = set(rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION))
@@ -2610,10 +2627,12 @@ class SdkUiSourceDetection(unittest.TestCase):
         )
         write_archive(
             root / rac.sdk_asset_name(platform),
-            set(rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION)),
+            set(rac.required_sdk_members(
+                platform, rac.DEFAULT_MATRIX, VERSION, ui_from_vellum == "ON")),
             as_zip=False,
             platform=platform,
             payload_overrides={
+                **(vellum_mode_sdk_overrides(platform) if ui_from_vellum == "ON" else {}),
                 rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(capabilities),
                 rac.CONTROL_STANDALONE_HOST_SDK_MEMBER: standalone_host_payload(capabilities),
                 rac.SDK_PULP_CONFIG_MEMBER: (
@@ -2654,6 +2673,98 @@ class SdkUiSourceDetection(unittest.TestCase):
         # line in the form it looks for.
         template = (ROOT / "tools/cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
         self.assertIn('set(PULP_SDK_UI_FROM_VELLUM "@PULP_SDK_UI_FROM_VELLUM@")', template)
+
+
+class VellumModeSdkArchive(unittest.TestCase):
+    """An SDK whose UI comes from Vellum drops Pulp's UI and importer, not the handoff."""
+
+    PLATFORM = "darwin-arm64"
+
+    def members(self) -> set[str]:
+        return set(rac.required_sdk_members(self.PLATFORM, rac.DEFAULT_MATRIX, VERSION, True))
+
+    def mode_host(self) -> dict[str, bytes]:
+        # The Standalone host of an SDK whose UI comes from Vellum declares no
+        # GPU capability.
+        capabilities = sorted(
+            STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+        )
+        return {
+            rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(capabilities),
+            rac.CONTROL_STANDALONE_HOST_SDK_MEMBER: standalone_host_payload(capabilities),
+        }
+
+    def verify(self, members: set[str], overrides: dict[str, bytes] | None = None) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / rac.sdk_asset_name(self.PLATFORM)
+            write_archive(
+                path, members, as_zip=False, platform=self.PLATFORM,
+                payload_overrides={**vellum_mode_sdk_overrides(self.PLATFORM),
+                                   **self.mode_host(), **(overrides or {})},
+            )
+            rac.verify_sdk_archive(path, self.PLATFORM, VERSION, SOURCE_SHA)
+
+    def test_mode_sdk_without_pulp_ui_or_importer_passes(self) -> None:
+        members = self.members()
+        self.assertFalse(any("libpulp-view" in name for name in members))
+        self.assertNotIn("pulp-sdk/bin/pulp-import-design", members)
+        self.assertIn("pulp-sdk/share/pulp/agent-capability-handoff.json", members)
+        self.verify(members)
+
+    def test_default_contract_still_requires_pulp_ui_and_importer(self) -> None:
+        # Control: the dropped members are the mode's, not the matrix's.
+        members = set(rac.required_sdk_members(self.PLATFORM, rac.DEFAULT_MATRIX, VERSION))
+        self.assertIn("pulp-sdk/lib/libpulp-view-core.a", members)
+        self.assertIn("pulp-sdk/bin/pulp-import-design", members)
+
+    def test_mode_sdk_shipping_a_pulp_ui_archive_is_rejected(self) -> None:
+        with self.assertRaisesRegex(rac.ContentError, "must not ship Pulp's own UI archives"):
+            self.verify(self.members() | {"pulp-sdk/lib/libpulp-view-core.a"})
+
+    def test_mode_sdk_shipping_the_importer_is_rejected(self) -> None:
+        for extra in ("pulp-sdk/bin/pulp-import-design",
+                      "pulp-sdk/bin/browser_capture-v1/capture.mjs"):
+            with self.subTest(extra=extra):
+                with self.assertRaisesRegex(rac.ContentError, "belongs to Vellum's importer"):
+                    self.verify(self.members() | {extra})
+
+    def test_mode_sdk_still_requires_the_capability_handoff(self) -> None:
+        members = self.members() - {"pulp-sdk/share/pulp/agent-capability-handoff.json"}
+        with self.assertRaisesRegex(rac.ContentError, "agent-capability-handoff.json"):
+            self.verify(members)
+
+    def test_mode_sdk_handoff_must_not_claim_an_importer(self) -> None:
+        handoff = member_payload("pulp-sdk/share/pulp/agent-capability-handoff.json", self.PLATFORM)
+        with self.assertRaisesRegex(rac.ContentError, "records a Pulp design importer"):
+            self.verify(self.members(),
+                        {"pulp-sdk/share/pulp/agent-capability-handoff.json": handoff})
+
+    def test_mode_sdk_marker_must_record_the_mode(self) -> None:
+        marker = member_payload("pulp-sdk/sdk-provenance.json", self.PLATFORM)
+        with self.assertRaisesRegex(rac.ContentError, "ui_from_vellum"):
+            self.verify(self.members(), {"pulp-sdk/sdk-provenance.json": marker})
+
+    def test_default_sdk_marker_claiming_vellum_is_rejected(self) -> None:
+        marker = json.loads(member_payload("pulp-sdk/sdk-provenance.json", self.PLATFORM))
+        marker["ui_from_vellum"] = True
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / rac.sdk_asset_name(self.PLATFORM)
+            write_archive(
+                path,
+                set(rac.required_sdk_members(self.PLATFORM, rac.DEFAULT_MATRIX, VERSION)),
+                as_zip=False, platform=self.PLATFORM,
+                payload_overrides={"pulp-sdk/sdk-provenance.json": json.dumps(marker).encode()},
+            )
+            with self.assertRaisesRegex(rac.ContentError, "ui_from_vellum"):
+                rac.verify_sdk_archive(path, self.PLATFORM, VERSION, SOURCE_SHA)
+
+    def test_absent_stems_are_all_known_library_stems(self) -> None:
+        matrix = rac.DEFAULT_MATRIX
+        known = set(matrix.pulp_library_stems)
+        for stems in matrix.platform_library_stems.values():
+            known |= stems
+        self.assertTrue(matrix.ui_from_vellum_absent_library_stems)
+        self.assertLessEqual(set(matrix.ui_from_vellum_absent_library_stems), known)
 
 
 class StandaloneHostCapabilityMarkers(unittest.TestCase):

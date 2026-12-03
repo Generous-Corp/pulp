@@ -171,6 +171,25 @@
             "pulp-signal-mufft"
         ]
     },
+    "ui_from_vellum_absent_library_stems": [
+        "pulp-bundled-fonts",
+        "pulp-canvas",
+        "pulp-design-import",
+        "pulp-design-import-audio-pack",
+        "pulp-render",
+        "pulp-standalone",
+        "pulp-standalone-native",
+        "pulp-view",
+        "pulp-view-audio",
+        "pulp-view-core",
+        "pulp-view-graph-editor",
+        "pulp-view-native",
+        "pulp-view-platform",
+        "pulp-view-script",
+        "pulp-view-tooling",
+        "pulp-view-webview",
+        "pulp-view-webview-backend"
+    ],
     "common_sdk_members": [
         "pulp-sdk/LICENSE.md",
         "pulp-sdk/NOTICE.md",
