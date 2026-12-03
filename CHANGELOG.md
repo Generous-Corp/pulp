@@ -9,6 +9,25 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12770"></a>
+## [1.277.0] - 2026-12-03
+
+- release/version bump ([#13335](https://github.com/Generous-Corp/pulp/pull/13335))
+- test/broker wait report outcome ([#13333](https://github.com/Generous-Corp/pulp/pull/13333))
+- feature/c4a mode tests all built ([#13310](https://github.com/Generous-Corp/pulp/pull/13310))
+- fix/mode standalone default editor ([#13329](https://github.com/Generous-Corp/pulp/pull/13329))
+- build/first frame ab vellum mode ([#13331](https://github.com/Generous-Corp/pulp/pull/13331))
+- test/control host contract composition ([#13328](https://github.com/Generous-Corp/pulp/pull/13328))
+- test/mcp default mode pins ([#13326](https://github.com/Generous-Corp/pulp/pull/13326))
+
+<a id="v12760"></a>
+## [1.276.0] - 2026-12-03
+
+- release/version bump ([#13325](https://github.com/Generous-Corp/pulp/pull/13325))
+- feature/c4a row10 mode tests ([#13323](https://github.com/Generous-Corp/pulp/pull/13323))
+- fix/vellum provenance modes ([#13277](https://github.com/Generous-Corp/pulp/pull/13277))
+- fix/clap preactivation latency ([#13318](https://github.com/Generous-Corp/pulp/pull/13318))
+
 <a id="v12753"></a>
 ## [1.275.3] - 2026-12-03
 
@@ -14336,6 +14355,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.277.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.277.0
+[1.276.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.276.0
 [1.275.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.3
 [1.275.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.2
 [1.275.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.1

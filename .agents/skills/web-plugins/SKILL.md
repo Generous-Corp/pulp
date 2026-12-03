@@ -31,7 +31,10 @@ use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 
 `PulpWclap.cmake` compiles a curated DSP subset without linking `pulp::format`.
 When the CLAP adapter gains an out-of-line dependency, add its implementation
-there too: `HostWriteEchoGuard` needs `core/format/src/host_parameter_edit.cpp`.
+there too: `HostWriteEchoGuard` needs `core/format/src/host_parameter_edit.cpp`,
+and `clap_init`'s plug-in instance announcement needs
+`core/runtime/src/plugin_instance_hooks.cpp`. A dependency in `pulp::runtime` is
+no exception: the module does not link `pulp::runtime` either.
 Native adapter tests can pass while every WebCLAP plugin fails at wasm-ld.
 `web-timeline-source-closure` checks this adapter dependency as well as the
 shared timeline/playback closure; its selftest rejects comment-only entries

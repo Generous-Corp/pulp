@@ -410,6 +410,14 @@ endfunction()
 # pulp::format::StandaloneApp needs: Pulp's standalone, or the view-free one in
 # an SDK that serves its UI from Vellum, which has no Pulp view standalone.
 # pulp::format alone carries no StandaloneApp.
+#
+# The view-free standalone opens an editor only through
+# Processor::editor_factory(). So in such an SDK the program also gets the
+# default editor a plug-in that names no editor gets there: the generated
+# parameter editor on Vellum views (_pulp_vellum_auto_ui_package), installed
+# as the program's editor factory hook, with its runtime libraries staged
+# beside the program. A processor that overrides editor_factory() still opens
+# its own. Without a Vellum bridge in the SDK the program has no editor.
 function(pulp_link_standalone_host target)
     _pulp_resolve_consumer_targets()
     if(_PULP_UI_PROVIDER STREQUAL "vellum")
@@ -422,6 +430,27 @@ function(pulp_link_standalone_host target)
             "pulp_link_standalone_host(${target}): this Pulp SDK exports no standalone host")
     endif()
     target_link_libraries(${target} PRIVATE ${_host})
+    if(NOT _PULP_UI_PROVIDER STREQUAL "vellum")
+        return()
+    endif()
+    if(NOT COMMAND _pulp_vellum_auto_ui_package)
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpVellumEditorPackage.cmake" OPTIONAL)
+    endif()
+    if(NOT COMMAND _pulp_vellum_auto_ui_package)
+        return()
+    endif()
+    _pulp_vellum_auto_ui_package("pulp_link_standalone_host(${target})" _ui)
+    _pulp_resolve_ui_package("pulp_link_standalone_host(${target})" "${_ui}" _function _header)
+    if(NOT _function)
+        return()
+    endif()
+    _pulp_write_ui_package_hook("${target}" "${_ui}" "${_function}" "${_header}" _source)
+    target_sources(${target} PRIVATE "${_source}")
+    target_link_libraries(${target} PRIVATE "${_ui}")
+    set_property(TARGET ${target} PROPERTY PULP_UI_PACKAGE "${_ui}")
+    # _pulp_stage_ui_package_runtime reads the package per owner.
+    set(PULP_${target}_UI_PACKAGE "${_ui}" CACHE INTERNAL "")
+    _pulp_stage_ui_package_runtime("${target}" "${target}")
 endfunction()
 
 # pulp_declare_standalone_document_type() lives in PulpDocumentTypes.cmake —

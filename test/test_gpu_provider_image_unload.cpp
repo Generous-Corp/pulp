@@ -3,7 +3,10 @@
 // and one proc-installer slot. A host can unload a plug-in image before it ever
 // creates a device (a scan, a reload). Nothing that image registered may point
 // into it afterwards: the next plug-in must still get a device, and must not
-// call into the unloaded image's code.
+// call into the unloaded image's code or read its data. The first image
+// announces an instance, so the provider's bootstrap registry records its
+// bundle identifier, whose characters live in that image; the registry must
+// have copied them.
 //
 // This executable links the provider library but not Pulp's device layer, so
 // it plays a host that keeps the provider loaded while plug-in images come and
@@ -19,6 +22,8 @@
 
 #include "support/gpu_device_expectation.hpp"
 
+#include <vellum/graphics/dawn_bootstrap.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <dlfcn.h>
@@ -28,10 +33,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace {
 
 using ComputeReady = int (*)();
+using AnnounceInstance = void (*)();
 
 const char* image_a = PULP_TEST_PROVIDER_IMAGE_A;
 const char* image_b = PULP_TEST_PROVIDER_IMAGE_B;
@@ -64,6 +71,10 @@ TEST_CASE("A Pulp plug-in image unloaded before any device exists leaves nothing
     void* first = dlopen(image_a, RTLD_NOW | RTLD_LOCAL);
     INFO((first == nullptr ? dlerror() : ""));
     REQUIRE(first != nullptr);
+    const auto announce =
+        reinterpret_cast<AnnounceInstance>(dlsym(first, "pulp_test_image_announce_instance"));
+    REQUIRE(announce != nullptr);
+    announce();
     Dl_info info{};
     REQUIRE(dladdr(dlsym(first, "pulp_test_image_compute_ready"), &info) != 0);
     void* const first_base = info.dli_fbase;
@@ -83,6 +94,20 @@ TEST_CASE("A Pulp plug-in image unloaded before any device exists leaves nothing
         reinterpret_cast<ComputeReady>(dlsym(second, "pulp_test_image_compute_ready"));
     REQUIRE(ready != nullptr);
     const int result = ready();
+
+    // The registry still names the first image's bundle, read from its own
+    // storage: a registration naming another Dawn revision is refused with it.
+    const vellum::graphics::DawnBootstrap other{
+        .abi_version = vellum::graphics::kDawnBootstrapAbiVersion,
+        .callback = [](const vellum::graphics::DawnBootstrapRequest&, void*,
+                       std::string*) { return vellum::graphics::DawnBootstrapResult::failed; },
+        .context = nullptr};
+    std::string error;
+    CHECK_FALSE(vellum::graphics::register_dawn_bootstrap_for_bundle(
+        "com.pulp.test.provider-image-other", other, "not-this-process-revision", &error));
+    INFO("refusal: " << error);
+    CHECK(error.find("bundle com.pulp.test.provider-image-a") != std::string::npos);
+
     dlclose(second);
     munmap(guard, first_span);
     if (result != 1)

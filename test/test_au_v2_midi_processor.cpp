@@ -16,14 +16,17 @@
 #include <pulp/midi/buffer.hpp>
 #include <pulp/midi/message.hpp>
 #include <pulp/midi/panic.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 #include <AudioUnitSDK/AUPlugInDispatch.h>
 #include <AudioToolbox/AudioToolbox.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace pulp;
@@ -759,4 +762,46 @@ TEST_CASE("AU v2 MIDI processor services a panic request onto the host MIDI outp
     g_capture = MidiOutputCapture{};
     REQUIRE(live.render() == noErr);
     CHECK(g_capture.packets.empty());
+}
+
+namespace {
+// Every bundle the format adapter announced to the runtime's plug-in instance
+// hooks in this process, and how many of them had been made when the
+// processor's parameters were defined.
+std::vector<std::string> g_midi_processor_announced;
+long g_midi_processor_announced_at_define_parameters = -1;
+
+void record_midi_processor_announcement(std::string_view bundle_id) noexcept {
+    g_midi_processor_announced.emplace_back(bundle_id);
+}
+
+long midi_processor_announcements_of(std::string_view bundle_id) {
+    return std::count(g_midi_processor_announced.begin(), g_midi_processor_announced.end(),
+                      bundle_id);
+}
+
+class AnnouncementProbe final : public TransposeProcessor {
+  public:
+    void define_parameters(state::StateStore& store) override {
+        g_midi_processor_announced_at_define_parameters =
+            midi_processor_announcements_of("com.pulp.test.au-midi-processor");
+        TransposeProcessor::define_parameters(store);
+    }
+};
+
+std::unique_ptr<format::Processor> make_announcement_probe() {
+    return std::make_unique<AnnouncementProbe>();
+}
+} // namespace
+
+TEST_CASE("AU v2 MIDI processor announces the plug-in's bundle once, before define_parameters()",
+          "[au][au-v2][midi-processor][instance-hook]") {
+    REQUIRE(runtime::add_plugin_instance_hook(&record_midi_processor_announcement));
+    g_midi_processor_announced.clear();
+    g_midi_processor_announced_at_define_parameters = -1;
+    {
+        format::au::PulpAUMidiProcessor unit(nullptr, &make_announcement_probe);
+    }
+    CHECK(g_midi_processor_announced_at_define_parameters == 1);
+    CHECK(midi_processor_announcements_of("com.pulp.test.au-midi-processor") == 1);
 }

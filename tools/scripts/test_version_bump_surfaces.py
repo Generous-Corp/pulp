@@ -558,6 +558,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpCatchAddTests.cmake": "Catch2 test discovery",
     "tools/cmake/PulpCheckForgeCatalog.cmake": "packaging guard comparing the installed Forge catalog",
     "tools/cmake/PulpCheckoutLocation.cmake": "refuses checkouts under a temporary directory",
+    "tools/cmake/PulpTestsAllBuilt.cmake": "registers a test-tree check that every registered test has an executable",
     "tools/cmake/PulpCollectTargets.cmake": "lists configured targets for build tooling",
     "tools/cmake/PulpConfigureCheckCache.cmake": "caches configure-check results",
     "tools/cmake/PulpCppStringChunks.cmake": "string chunking for tools/mcp, which is not on the sdk surface",

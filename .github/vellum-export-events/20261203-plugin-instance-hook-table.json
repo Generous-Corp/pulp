@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261203-plugin-instance-hook-table",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-03T16:46:29Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/src/plugin_instance_hook_table.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "New private header in pulp::runtime's sources: the plug-in instance hook table as a class with a constant-initialized process instance, so a test can fill a table of its own. Behaviour is unchanged. No re-export carries it, since Vellum's framework transfer (export 20261107-f0ac0a4ff392) is in effect; Vellum needs the equivalent per-plug-in bootstrap registration, tracked in Generous-Corp/vellum#962.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#962",
+  "covers_commits": [
+    "236f6b2bc7ef341092b68fa76da8026f047c9e62"
+  ]
+}

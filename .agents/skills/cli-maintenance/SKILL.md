@@ -2612,6 +2612,27 @@ force-loading `pulp-view-core` would no longer pull the importer's objects.
 Guard each entry with `if(TARGET …)` (the importer target exists only with
 `PULP_ENABLE_DESIGN_IMPORT=ON`).
 
+## `pulp content` copies no links
+
+`pulp::state::copy_content_pack_files` and `ContentSource`
+(`core/content/src/content_copy.hpp`, included by relative path so it adds
+no public header) are the one copy the CLI and `install_content_pack` share. It
+refuses a symlink or a hard-linked file, because a hard link can name bytes
+outside the pack, and on POSIX reads each file from the descriptor it checked
+(the Windows branch still checks and copies by path); see the `content` skill.
+Do not reintroduce a path-based `fs::copy_file` beside it.
+`pulp content install` and `update` validate and publish through a
+`pulp::state::ContentStage` in `Content/<plugin>/.pulp-content-staging` (see the
+`content` skill): an archive is snapshotted before validation and only the
+snapshot is extracted; a directory pack is copied and checked again; publication
+is one exclusive rename on the destination's volume. A refused install or update
+leaves the install, the index and a fresh data root untouched. A failed update
+removes only a destination it published, restores only a version it moved
+aside, and never rewrites the index. Never stage in another volume or directly
+in the version tree, never fall back to copying into the public destination
+when the rename fails, and keep every inventory reader skipping
+`.pulp-content-*` entries at every level.
+
 ## Downloaded archives may not carry links
 
 `extract_archive` (tool_registry.cpp) refuses a downloaded tool or importer

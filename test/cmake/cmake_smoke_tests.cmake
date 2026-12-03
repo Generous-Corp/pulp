@@ -522,6 +522,32 @@ if(PULP_BUILD_WEBVIEW)
         LABELS "cmake;sdk;install")
 endif()
 
+# In a tree whose UI comes from Vellum, every catch-discovered test executable
+# `all` builds must have been built: one that fails to compile or link there
+# would otherwise show only as Not Run (tools/cmake/PulpTestsAllBuilt.cmake).
+include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
+pulp_tests_all_built_generate("${PULP_TESTS_ALL_BUILT_LIST}")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_register_tests_all_built()
+endif()
+# End to end on a small project with the real catch_discover_tests(): the list,
+# the verdict before and after building all, and a link that breaks (any mode).
+# Catch.cmake is in the fetched source's extras/, or next to an installed
+# package's config.
+find_file(PULP_CATCH_CMAKE Catch.cmake
+    PATHS "${Catch2_SOURCE_DIR}/extras" "${Catch2_DIR}" NO_DEFAULT_PATH)
+if(Python3_Interpreter_FOUND AND PULP_CATCH_CMAKE)
+    add_test(NAME tests-all-built-collect
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-all-built-collect
+            "-DCATCH_CMAKE=${PULP_CATCH_CMAKE}"
+            "-DPYTHON=${Python3_EXECUTABLE}"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_tests_all_built_collect.cmake)
+    set_tests_properties(tests-all-built-collect PROPERTIES LABELS "cmake" TIMEOUT 120)
+endif()
+
 # GPU-audio option combinations that cannot build are refused at configure
 # (tools/cmake/PulpGpuAudioProviderIdentity.cmake), and only those.
 add_test(NAME cmake-gpu-audio-option-combinations
@@ -530,6 +556,15 @@ add_test(NAME cmake-gpu-audio-option-combinations
         -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-option-combinations
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_option_combinations.cmake)
 set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
+# The GPU-audio boundary suite compiles its provider cases and registers their
+# ownership ctest under one condition (gpu_boundary_provider_cases.cmake).
+add_test(NAME cmake-gpu-boundary-provider-cases
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_boundary_provider_cases.cmake)
+set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
     LABELS "cmake;gpu-audio" TIMEOUT 60)
 
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
@@ -1947,6 +1982,32 @@ add_test(NAME cmake-examples-vellum-mode-selection
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
 set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
 
+# The private scratch directory those projects use: the temporary root choice
+# for both platforms on any host, the source-tree check, private allocation and
+# cleanup after a failure (test/cmake/test_scratch_temp_dir.cmake).
+add_test(NAME cmake-scratch-temp-dir
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/scratch-temp-dir
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_scratch_temp_dir.cmake)
+set_tests_properties(cmake-scratch-temp-dir PROPERTIES LABELS "cmake" TIMEOUT 30)
+
+# `pulp create --type app` and `--type bare` as standalone projects against the
+# installed SDK, whichever UI it serves: they configure, build and, on macOS,
+# run headless with a drawn capture
+# (test/cmake/test_create_standalone_templates_sdk_consumer.cmake).
+if(PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL AND NOT ANDROID AND NOT IOS)
+    add_test(NAME cmake-create-standalone-templates-sdk-consumer
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_standalone_templates_sdk_consumer.cmake)
+    set_tests_properties(cmake-create-standalone-templates-sdk-consumer PROPERTIES
+        LABELS "cli;create-template;sdk;slow" TIMEOUT 1800)
+endif()
+
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
 # opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
 # built, and run headless in the default SDK; a blank capture fails
@@ -1959,6 +2020,13 @@ if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
     if(Vellum_DIR)
         set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
         list(APPEND _create_templates_default_labels pulp-vellum)
+    endif()
+    # The scratch tree takes this build's UI mode, so a Vellum-mode build checks
+    # the templates in that mode.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=ON)
+    else()
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=OFF)
     endif()
     add_test(NAME cmake-create-templates-default
         COMMAND ${CMAKE_COMMAND}

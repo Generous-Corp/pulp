@@ -292,17 +292,26 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         # stacks with the same scripted documents. One source, built once per
         # stack: each process carries one GPU stack and one copy of each
         # statically linked runtime. Measurements only; the table goes to
-        # stdout. The environment keeps format-core's editor gate open.
+        # stdout. The environment keeps format-core's editor gate open. A
+        # tree whose UI comes from Vellum has no Pulp editor stack, so it
+        # builds the Vellum side only and retires the Pulp side by name
+        # (PulpVellumUiInTreeTests.cmake). It asks before the platform
+        # condition, so the name is asked about wherever this block runs.
+        pulp_test_retired_in_vellum_mode(pulp-editor-first-frame-ab-pulp _ffab_pulp_retired)
         if(APPLE AND NOT PULP_IOS AND TARGET pulp-vellum-scripted AND TARGET pulp-format-view)
             set(_ffab_src ${PULP_ROOT_DIR}/test/test_editor_open_first_frame_ab_macos.mm)
             set(_ffab_env CI=0 PULP_HEADLESS=0 PULP_TEST_MODE=0 PULP_DISABLE_PLUGIN_EDITOR=0
                 MTL_DEBUG_LAYER=0)
-            add_executable(pulp-test-editor-first-frame-ab-pulp ${_ffab_src})
-            target_compile_definitions(pulp-test-editor-first-frame-ab-pulp PRIVATE
-                PULP_FFAB_STACK_PULP=1)
-            target_link_libraries(pulp-test-editor-first-frame-ab-pulp PRIVATE
-                pulp::format pulp::view Catch2::Catch2WithMain "-framework AppKit"
-                "-framework ImageIO" "-framework CoreGraphics")
+            set(_ffab_stacks vellum)
+            if(NOT _ffab_pulp_retired)
+                list(PREPEND _ffab_stacks pulp)
+                add_executable(pulp-test-editor-first-frame-ab-pulp ${_ffab_src})
+                target_compile_definitions(pulp-test-editor-first-frame-ab-pulp PRIVATE
+                    PULP_FFAB_STACK_PULP=1)
+                target_link_libraries(pulp-test-editor-first-frame-ab-pulp PRIVATE
+                    pulp::format pulp::view Catch2::Catch2WithMain "-framework AppKit"
+                    "-framework ImageIO" "-framework CoreGraphics")
+            endif()
             add_executable(pulp-test-editor-first-frame-ab-vellum ${_ffab_src})
             target_compile_definitions(pulp-test-editor-first-frame-ab-vellum PRIVATE
                 PULP_FFAB_STACK_VELLUM=1)
@@ -312,7 +321,7 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 "-framework CoreGraphics")
             # A measurement, not a contract: about 40 s across both, so it is
             # `slow` and stays off the required macOS gate.
-            foreach(_ffab_stack pulp vellum)
+            foreach(_ffab_stack IN LISTS _ffab_stacks)
                 add_test(NAME pulp-editor-first-frame-ab-${_ffab_stack}
                     COMMAND ${CMAKE_COMMAND} -E env --unset=PULP_EDITOR_OPEN ${_ffab_env}
                         $<TARGET_FILE:pulp-test-editor-first-frame-ab-${_ffab_stack}>)
