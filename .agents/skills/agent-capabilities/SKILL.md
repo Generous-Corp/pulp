@@ -1668,6 +1668,11 @@ the bypass trailer by reflex:
   A note costs the same as the trailer and leaves the next person something to
   read.
 
+- **Install options on an existing payload** (for example the bundled Vellum
+  SDK's `DIRECTORY_PERMISSIONS`, pinned to 0755 so install provenance's mode
+  policy holds under any umask) change no installed name, so nothing is
+  classified.
+
 - **A new archive over headers that were already installed** — splitting a
   target (for example `pulp-gpu-device` and the INTERFACE `pulp-gpu-device-api`
   carved out of `pulp-render`, over the same `core/render/include`) adds no

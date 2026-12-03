@@ -30,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <optional>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::clap_adapter {
 
@@ -268,6 +269,10 @@ bool clap_init(const clap_plugin_t* plugin) {
     auto* self = get_self(plugin);
     self->main_thread_id = std::this_thread::get_id();
     self->owner_alive.reset();
+    // Libraries that set up per-plug-in process state (the GPU device layer's
+    // Dawn bootstrap) do it now, before the Processor exists. The hooks see the
+    // attempt: a factory that returns no processor below has still announced.
+    runtime::notify_plugin_instance_created(self->descriptor_snapshot.bundle_id);
     self->processor = self->factory();
     if (!self->processor) return false;
     // Before any call into the processor: define_parameters() below may read it.
@@ -430,14 +435,7 @@ void clap_destroy(const clap_plugin_t* plugin) {
     delete self;
 }
 
-// Push `clap_host_latency->changed()`, if the host offers the extension.
-//
-// Deliberately the ONLY place that call is made, because *when* it is made is
-// the whole contract: `clap/ext/latency.h` annotates it `[main-thread &
-// being-activated]`, so the two callers are clap_activate() (republishing a
-// change the host restarted us for) and the inactive branch of
-// clap_on_main_thread(). An active plugin must never reach here — it gets a
-// restart request instead.
+// The host may query the new latency from this callback during activation.
 static void publish_latency_changed(PulpClapPlugin* self) {
     if (!self->host || !self->host->get_extension) return;
     auto* ext = static_cast<const clap_host_latency_t*>(
@@ -605,14 +603,15 @@ bool clap_activate(const clap_plugin_t* plugin, double sr, uint32_t, uint32_t ma
                 : 0;
     }
 
-    // Size the per-channel dry delay used by the bypass pass-through. The host
-    // compensates the plugin path by its reported latency, so the bypassed dry
-    // copy must be delayed by exactly that many samples to stay aligned with
-    // the host's plugin-delay-compensation. Allocate here, never in
-    // clap_process(); a 0 latency leaves the delay lines unused so the bypass
-    // pass-through stays a zero-copy memcpy.
-    self->bypass.prepare(reported_latency_samples(
-        self->processor->latency_samples(), self->host_quirks));
+    // This activation incorporates changes raised before or during prepare.
+    // Drain the flag before sampling the value so a later change stays pending.
+    (void)self->processor->consume_latency_changed_flag();
+    const int latency =
+        reported_latency_samples(self->processor->latency_samples(), self->host_quirks);
+    self->bypass.prepare(latency);
+    const bool latency_changed = self->activated_latency && *self->activated_latency != latency;
+    self->activated_latency = latency;
+    self->latency_restart_pending = false;
 
     // Reset the playhead snapshot — the next process() call is the
     // first block of a fresh activation cycle and must NOT diff against
@@ -626,19 +625,8 @@ bool clap_activate(const clap_plugin_t* plugin, double sr, uint32_t, uint32_t ma
     self->timing_discontinuity_pending = true;
     self->timing_block_skipped = false;
 
-    // This activate IS the window the latency is allowed to move in, and the
-    // only one `clap_host_latency->changed()` may be called from
-    // (`[main-thread & being-activated]`). If an earlier latency change asked
-    // the host to restart us, publish it HERE — after the processor has been
-    // prepared, so the `clap_plugin_latency->get()` the host makes in response
-    // returns the NEW value, and after reactivation rather than before it.
-    if (self->latency_restart_pending) {
-        // Cleared BEFORE the push: a host that re-enters on_main_thread from
-        // inside its own changed() handler must not see a live latch and
-        // re-request a restart for a change already being delivered.
-        self->latency_restart_pending = false;
+    if (latency_changed)
         publish_latency_changed(self);
-    }
 
     self->is_active = true;
     clap_warm_render_path(plugin, self);
@@ -2449,6 +2437,20 @@ const void* clap_get_extension(const clap_plugin_t* plugin, const char* id) {
     return nullptr;
 }
 
+void request_latency_restart(PulpClapPlugin& self) {
+    // Inactive changes settle at activation. Drain active changes even with
+    // a restart pending so processing stops asking for main-thread callbacks.
+    // The host may deactivate and reactivate from inside request_restart().
+    if (self.is_active && self.processor->consume_latency_changed_flag() &&
+        !self.latency_restart_pending &&
+        reported_latency_samples(self.processor->latency_samples(), self.host_quirks) !=
+            self.activated_latency.value_or(0)) {
+        self.latency_restart_pending = true;
+        if (self.host->request_restart)
+            self.host->request_restart(self.host);
+    }
+}
+
 void clap_on_main_thread(const clap_plugin_t* plugin) {
     // Drain RT-safe pending flags the processor may have set during process()
     // and republish to the host on the main thread. CLAP hosts call
@@ -2476,36 +2478,10 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
     }
 #endif
 
-    const bool latency_changed =
-        self->processor->consume_latency_changed_flag();
     const bool tail_changed =
         self->processor->consume_tail_changed_flag();
 
-    if (latency_changed) {
-        // `clap/ext/latency.h`: "The latency is only allowed to change during
-        // plugin->activate. If the plugin is activated, call
-        // host->request_restart()". So the branch is on activation state, not
-        // on the size of the change.
-        if (self->is_active) {
-            // ACTIVE. We are outside the window in which the reported latency
-            // may move, so `changed()` here would tell the host a value it is
-            // not sanctioned to act on. Ask for the deactivate/reactivate
-            // cycle instead and defer the push to the activate it produces.
-            // Coalesced: one outstanding request covers any number of further
-            // latency edges, so a host that is slow to honour it (or declines)
-            // never sees a storm.
-            if (!self->latency_restart_pending) {
-                self->latency_restart_pending = true;
-                if (self->host->request_restart)
-                    self->host->request_restart(self->host);
-            }
-        } else {
-            // INACTIVE. Nothing is rendering and no compensation is in force,
-            // so the value is free to move and no restart is warranted. Report
-            // it; the next activate re-reads `get()` regardless.
-            publish_latency_changed(self);
-        }
-    }
+    request_latency_restart(*self);
     if (tail_changed) {
         auto* ext = static_cast<const clap_host_tail_t*>(
             self->host->get_extension(self->host, CLAP_EXT_TAIL));

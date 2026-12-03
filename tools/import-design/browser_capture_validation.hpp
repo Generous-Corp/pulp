@@ -33,6 +33,10 @@ struct BrowserCaptureValidationOptions {
     int reference_crop_height = 0;
     pulp::view::ScreenshotBackend backend =
         pulp::view::ScreenshotBackend::skia;
+    /// The directory the capture wrote its assets to. Local asset paths in the
+    /// DesignIR are resolved and contained against it; an empty base would
+    /// let the document name any local path, so validation refuses one.
+    std::filesystem::path asset_base_directory;
 };
 
 struct BrowserCaptureValidationResult {

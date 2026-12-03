@@ -114,6 +114,12 @@ set(_pulp_gpu_compute_forbidden
     # Threads::Threads is a directory-scoped import of CMake's own FindThreads
     # that the native writer records as an opaque placeholder; named, not wildcarded.
     --external-ok "threads::threads")
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    # The device layer is Vellum's provider library there. Pulp's Skia (and
+    # the Dawn it carries) or wgpu-native beside it would put a second set of
+    # wgpu entry points in every binary, ahead of the provider's.
+    list(APPEND _pulp_gpu_compute_forbidden --forbid "skia::*" --forbid "webgpu")
+endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME gpu-compute-link-closure
         COMMAND ${Python3_EXECUTABLE}
@@ -145,7 +151,102 @@ if(Python3_Interpreter_FOUND)
         PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
 endif()
 unset(_pulp_gpu_compute_forbidden)
+
+# One Dawn per shipped binary in a Vellum-UI tree. No target the SDK exports may
+# link Pulp's Skia, Dawn or wgpu-native, and the build-time WGSL validator,
+# which keeps Pulp's static device and Dawn (core/render/CMakeLists.txt), must
+# be neither exported nor installed. The export check stands on its own; the
+# cases test, whose exports are written when it runs, proves it refuses every
+# spelling of a forbidden link and passes a clean export.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+    add_test(NAME sdk-export-single-dawn
+        COMMAND ${CMAKE_COMMAND} "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
+    add_test(NAME sdk-export-single-dawn-cases
+        COMMAND ${CMAKE_COMMAND}
+                "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/sdk-export-single-dawn-cases"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_sdk_export_single_dawn_cases.cmake")
+    set_tests_properties(sdk-export-single-dawn sdk-export-single-dawn-cases
+        PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+endif()
+
+# The validator must never reach the provider or the device layer. The control
+# walks pulp-gpu-device with the validator's rules and must see it reach the
+# provider, so a pass means the validator is clean rather than the walk blind.
+# core/render builds the validator under the condition below; when it holds
+# and the target is missing, the closure test fails and says so instead of
+# disappearing.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND Python3_Interpreter_FOUND)
+    if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_CROSSCOMPILING
+       AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT PULP_IOS)
+        set(_pulp_wgsl_validate_expected TRUE)
+    else()
+        set(_pulp_wgsl_validate_expected FALSE)
+    endif()
+    if(TARGET pulp-wgsl-validate)
+        set(_pulp_wgsl_validate_forbidden
+            --forbid "pulp-gpu-device" --forbid "vellum::*" --external-ok "threads::threads")
+        add_test(NAME wgsl-validate-link-closure
+            COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
+                    --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                    --root pulp-wgsl-validate ${_pulp_wgsl_validate_forbidden})
+        add_test(NAME wgsl-validate-link-closure-control
+            COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
+                    --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                    --root pulp-gpu-device ${_pulp_wgsl_validate_forbidden})
+        set_tests_properties(wgsl-validate-link-closure-control PROPERTIES
+            PASS_REGULAR_EXPRESSION "FAIL pulp-gpu-device reaches vellum::skiadawnprovider")
+        set_tests_properties(wgsl-validate-link-closure wgsl-validate-link-closure-control
+            PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+        unset(_pulp_wgsl_validate_forbidden)
+    elseif(_pulp_wgsl_validate_expected)
+        add_test(NAME wgsl-validate-link-closure
+            COMMAND ${CMAKE_COMMAND} -E echo
+                    "FAIL pulp-wgsl-validate is missing although this tree has Skia's static Dawn; its link closure is unchecked")
+        set_tests_properties(wgsl-validate-link-closure PROPERTIES
+            FAIL_REGULAR_EXPRESSION "FAIL pulp-wgsl-validate is missing"
+            LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+    endif()
+    unset(_pulp_wgsl_validate_expected)
+endif()
 unset(_pulp_link_closure_checker)
+
+# On Vellum's provider library (a Vellum-UI tree) the device layer registers the
+# provider's Dawn bootstrap as each image loads. Two consumers prove it holds
+# where a plug-in or product actually meets it.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND APPLE)
+    # A GPU consumer that links Pulp::render alone still gets a device.
+    add_executable(pulp-test-gpu-render-only-consumer test_gpu_render_only_consumer.cpp)
+    target_link_libraries(pulp-test-gpu-render-only-consumer PRIVATE
+        pulp::render pulp::runtime Catch2::Catch2WithMain pulp-test-gpu-expectation)
+    catch_discover_tests(pulp-test-gpu-render-only-consumer ${PULP_GPU_TEST_DISCOVERY_ARGS})
+
+    # Two plug-in images on one provider: the first announces an instance and is
+    # unloaded before any device exists, and the second must still get one
+    # without calling into it or reading its data. The host executable links the
+    # provider but not the device layer.
+    foreach(_pulp_image IN ITEMS a b)
+        add_library(pulp-test-gpu-provider-image-${_pulp_image} MODULE
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/gpu_provider_images/plugin_image.cpp)
+        target_link_libraries(pulp-test-gpu-provider-image-${_pulp_image} PRIVATE
+            pulp::gpu-device pulp::runtime)
+        target_compile_definitions(pulp-test-gpu-provider-image-${_pulp_image} PRIVATE
+            PULP_TEST_IMAGE_BUNDLE="com.pulp.test.provider-image-${_pulp_image}")
+        set_target_properties(pulp-test-gpu-provider-image-${_pulp_image} PROPERTIES
+            CXX_VISIBILITY_PRESET hidden)
+    endforeach()
+    unset(_pulp_image)
+    add_executable(pulp-test-gpu-provider-image-unload test_gpu_provider_image_unload.cpp)
+    target_link_libraries(pulp-test-gpu-provider-image-unload PRIVATE
+        Vellum::SkiaDawnProvider Catch2::Catch2WithMain pulp-test-gpu-expectation)
+    target_compile_definitions(pulp-test-gpu-provider-image-unload PRIVATE
+        PULP_TEST_PROVIDER_IMAGE_A="$<TARGET_FILE:pulp-test-gpu-provider-image-a>"
+        PULP_TEST_PROVIDER_IMAGE_B="$<TARGET_FILE:pulp-test-gpu-provider-image-b>")
+    add_dependencies(pulp-test-gpu-provider-image-unload
+        pulp-test-gpu-provider-image-a pulp-test-gpu-provider-image-b)
+    catch_discover_tests(pulp-test-gpu-provider-image-unload ${PULP_GPU_TEST_DISCOVERY_ARGS})
+endif()
 
 # The device-layer mode is one fact for every consumer: PULP_GPU_RUNTIME sits
 # on pulp::platform and pulp::gpu-device-api exactly when this build forwards to
@@ -185,7 +286,10 @@ set_tests_properties(gpu-runtime-mode-consistency
 # One Dawn proc-table installer per image: the device-only consumer always, and
 # the GPU-audio provider probe (render plus gpu_audio) where it is configured.
 if(APPLE AND Python3_Interpreter_FOUND)
-    if(PULP_HAS_GPU_RUNTIME)
+    if(PULP_HAS_GPU_RUNTIME AND PULP_UI_FROM_VELLUM_IN_TREE)
+        # The device layer is Vellum's provider library, which owns Dawn.
+        set(_pulp_gpu_topology_mode vellum-provider)
+    elseif(PULP_HAS_GPU_RUNTIME)
         set(_pulp_gpu_topology_mode gpu-runtime)
     else()
         set(_pulp_gpu_topology_mode pulp)

@@ -39,6 +39,7 @@
 
 #include <pulp/platform/child_process.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
@@ -447,23 +448,42 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     // 4. Unpack into the managed install dir.
     fs::remove_all(install_dir, ec);
     fs::create_directories(install_dir, ec);
-    if (!extract_archive(archive_path, install_dir, art.archive_format)) {
-        result.error = "failed to extract package for importer '" + tool.id + "'";
+    std::string extract_error;
+    if (!extract_archive(archive_path, install_dir, art.archive_format, &extract_error,
+                         art.sha256)) {
+        result.error = "failed to extract package for importer '" + tool.id + "': " + extract_error;
         return result;
     }
 
     // 5. Install the per-importer SKILL.md, if shipped.
     fs::path installed_skill;
     if (!tool.skill_source.empty()) {
-        auto src_skill = install_dir / tool.skill_source;
-        if (!fs::exists(src_skill)) {
+        // The skill is read from inside the unpacked package only: a relative
+        // path with no root name (`D:x` on Windows), no root directory and no
+        // `..`, naming a regular file that is not a link (the extractor
+        // already refused links, this keeps the read itself honest).
+        // The components are checked as written: lexically_normal would
+        // cancel "a/../b" before a check could see the "..".
+        const fs::path raw(tool.skill_source);
+        const bool inside =
+            !raw.empty() && raw.is_relative() && !raw.has_root_name() &&
+            !raw.has_root_directory() &&
+            std::none_of(raw.begin(), raw.end(), [](const fs::path& part) { return part == ".."; });
+        const fs::path rel = inside ? raw.lexically_normal() : fs::path();
+        // Checked and read through one descriptor opened beneath the package
+        // root without following a link, so swapping the file for a link
+        // after the check cannot redirect the read.
+        std::string skill_text;
+        std::string skill_error;
+        if (!inside || !read_regular_file_beneath(install_dir, rel, skill_text, skill_error)) {
             result.error = "skill source '" + tool.skill_source +
-                           "' not found inside package for importer '" + tool.id + "'";
+                           "' is not a regular file inside the package for importer '" + tool.id +
+                           "'";
             return result;
         }
         auto skill_name = tool.skill_name.empty() ? tool.id : tool.skill_name;
         auto dest = skills_dir() / skill_name / "SKILL.md";
-        if (!write_text(dest, read_text(src_skill))) {
+        if (!write_text(dest, skill_text)) {
             result.error = "failed to install skill for importer '" + tool.id + "'";
             return result;
         }

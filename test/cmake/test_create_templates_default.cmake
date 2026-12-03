@@ -1,7 +1,7 @@
 # test_create_templates_default.cmake: the `pulp create` templates whose
 # generated program runs StandaloneApp (app, bare) or opens a Vellum view
 # editor (effect and instrument with --ui vellum), built and run in the
-# default SDK.
+# parent build's UI mode.
 #
 # Each variant is scaffolded by the real CLI (PULP_CLI, a build of pulp-cpp)
 # as an in-tree example, into a scratch root: each top-level entry of the
@@ -23,10 +23,18 @@
 # processor's editor is only a heading; png_colors.py), so a blank editor
 # fails.
 #
+# The scratch root is configured in the parent build's UI mode: with
+# UI_FROM_VELLUM=ON (the parent's PULP_UI_FROM_VELLUM_IN_TREE) it builds the
+# way a Vellum-mode SDK does, Pulp's UI served by Vellum, so the gate checks
+# what `pulp create` gives a developer after the flip. The scratch cache must
+# record the same mode, or the test fails rather than quietly testing the
+# other one.
+#
 # Inputs: PULP_SOURCE_DIR, FIXTURE_DIR, PULP_CLI (in the configured build tree
 # it came from, which the scratch root names as its build for the CLI's
 # environment check), optional PULP_BUILD_DIR (that build tree, to build
-# pulp-cli in when PULP_CLI is missing), optional VELLUM_DIR.
+# pulp-cli in when PULP_CLI is missing), optional VELLUM_DIR, optional
+# UI_FROM_VELLUM (ON or OFF, default OFF; ON needs VELLUM_DIR).
 
 cmake_minimum_required(VERSION 3.25)
 
@@ -56,7 +64,7 @@ if(NOT _python)
 endif()
 
 function(_fail what)
-    message(FATAL_ERROR "create-templates (default SDK): ${what}")
+    message(FATAL_ERROR "create-templates: ${what}")
 endfunction()
 
 # <class name>|<kind>|<largest share one colour may cover>|<pulp create
@@ -67,14 +75,25 @@ endfunction()
 set(_variants
     "AppProbe|app|0.98|--type,app"
     "BareProbe|app|0.999|--type,bare")
+if(NOT DEFINED UI_FROM_VELLUM OR UI_FROM_VELLUM STREQUAL "")
+    set(UI_FROM_VELLUM OFF)
+endif()
+if(UI_FROM_VELLUM AND NOT (VELLUM_DIR AND EXISTS "${VELLUM_DIR}/VellumConfig.cmake"))
+    _fail("UI_FROM_VELLUM is ON but VELLUM_DIR '${VELLUM_DIR}' names no Vellum SDK")
+endif()
 set(_vellum_args "")
 if(VELLUM_DIR AND EXISTS "${VELLUM_DIR}/VellumConfig.cmake")
     list(APPEND _variants
         "VeffectProbe|editor|0.98|--type,effect,--ui,vellum"
         "VsynthProbe|editor|0.98|--type,instrument,--ui,vellum")
     set(_vellum_args -DPULP_ENABLE_PULP_VELLUM=ON -DVellum_DIR=${VELLUM_DIR})
+    if(UI_FROM_VELLUM)
+        list(APPEND _vellum_args -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+            -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+            -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
+    endif()
 else()
-    message(STATUS "create-templates (default SDK): no VELLUM_DIR, so the --ui vellum editors are not checked")
+    message(STATUS "create-templates: no VELLUM_DIR, so the --ui vellum editors are not checked")
 endif()
 
 # ── Scaffold ────────────────────────────────────────────────────────────────
@@ -156,6 +175,17 @@ file(WRITE "${FIXTURE_DIR}/out/configure.log" "${_out}${_err}")
 if(NOT _rc EQUAL 0)
     _fail("the generated projects did not configure:\n${_out}${_err}")
 endif()
+# The scratch tree must be in the mode this gate was registered for.
+file(STRINGS "${FIXTURE_DIR}/build/CMakeCache.txt" _mode_line
+    REGEX "^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=")
+string(REGEX REPLACE "^[^=]*=" "" _scratch_mode "${_mode_line}")
+if(NOT _scratch_mode)
+    set(_scratch_mode OFF)
+endif()
+if((UI_FROM_VELLUM AND NOT _scratch_mode) OR (NOT UI_FROM_VELLUM AND _scratch_mode))
+    _fail("the scratch tree configured PULP_UI_FROM_VELLUM_IN_TREE=${_scratch_mode}, but the parent build's mode is ${UI_FROM_VELLUM}")
+endif()
+message(STATUS "create-templates: scratch tree UI mode PULP_UI_FROM_VELLUM_IN_TREE=${_scratch_mode}")
 execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
         "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/build" --target ${_targets}
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
@@ -229,4 +259,4 @@ foreach(_variant IN LISTS _variants)
         message(STATUS "create-templates: ${_name}: CLAP loads, editor opens, capture has ${_distinct} colours")
     endif()
 endforeach()
-message(STATUS "create-templates (default SDK): ok")
+message(STATUS "create-templates (PULP_UI_FROM_VELLUM_IN_TREE=${UI_FROM_VELLUM}): ok")

@@ -315,6 +315,18 @@ poison_pycache "$TMP/py-poison"
 check "--python purges and bypasses a planted stale .pyc" 0 \
     "$(run_python_under_test "$TMP/py-poison" --python)"
 
+# ctest runs a test in its build directory, which need not be inside the
+# checkout: git must run in the file's own repository, not the caller's
+# working directory, which here is in no repository at all.
+make_python_project "$TMP/py-outside" meaningful
+mkdir -p "$TMP/outside-cwd"
+OUTSIDE=$( ( cd "$TMP/outside-cwd" && "$UNDER_TEST" \
+    --file "$TMP/py-outside/value.py" \
+    --break "perl -pi -e 's/return 42/return 41/'" \
+    --python \
+    --test "python3 $TMP/py-outside/test_value.py" ) >/dev/null 2>&1; echo $?)
+check "a run from a working directory outside the file's repository is CONFIRMED" 0 "$OUTSIDE"
+
 make_python_project "$TMP/py-conflict" meaningful
 PYCONFLICT=$( ( cd "$TMP/py-conflict" && "$UNDER_TEST" \
     --file value.py --break "perl -pi -e 's/42/41/'" \

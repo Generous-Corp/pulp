@@ -41,14 +41,18 @@
 #
 # One GPU device layer per binary. Vellum's provider library, which every
 # Vellum-backed name links, carries its own gpu_runtime and Dawn and exports
-# both the gpu_runtime:: API and the wgpu C API. Pulp::gpu-device and
-# Pulp::gpu-audio (and Pulp::host through Pulp::gpu-audio) link Pulp's static
-# gpu_runtime instead. A binary that links both holds two device layers with
-# separate device, bootstrap and logging state. The provider keeps its Dawn
-# bootstrap registry and Skia log bridge internal, so the static side cannot be
-# pointed at it; configure refuses such a binary instead. The check runs when
-# the directory that called find_package(Pulp) finishes, over every
-# executable, shared library and module defined in it or below it.
+# both the gpu_runtime:: API and the wgpu C API. In an SDK built with Pulp's
+# own UI, Pulp::gpu-device and Pulp::gpu-audio (and Pulp::host through
+# Pulp::gpu-audio) link Pulp's static gpu_runtime instead. A binary that links
+# both holds two device layers with separate device, bootstrap and logging
+# state. The provider keeps its Dawn bootstrap registry and Skia log bridge
+# internal, so the static side cannot be pointed at it; configure refuses such a
+# binary instead. In an SDK whose UI comes from Vellum, Pulp::gpu-device and
+# Pulp::gpu-audio link the provider itself (core/render, core/gpu_audio), so
+# they are on the provider's side. Each is classified by what its link closure
+# reaches, not by its name. The check runs when the directory that called
+# find_package(Pulp) finishes, over every executable, shared library and
+# module defined in it or below it.
 
 include_guard(GLOBAL)
 
@@ -90,10 +94,28 @@ function(_pulp_vellum_mark_gpu_runtime_owner target owner)
 endfunction()
 
 function(_pulp_vellum_mark_gpu_runtime_owners)
-    foreach(_target IN ITEMS Pulp::gpu-device Pulp::gpu-audio VellumGpuRuntime::Device
-            VellumGpuRuntime::Bootstrap VellumGpuRuntime::SkiaLogBridge)
+    foreach(_target IN ITEMS VellumGpuRuntime::Device VellumGpuRuntime::Bootstrap
+            VellumGpuRuntime::SkiaLogBridge)
         if(TARGET "${_target}")
             _pulp_vellum_mark_gpu_runtime_owner("${_target}" static)
+        endif()
+    endforeach()
+    if(TARGET Vellum::SkiaDawnProvider)
+        _pulp_vellum_mark_gpu_runtime_owner(Vellum::SkiaDawnProvider provider)
+    endif()
+    # Pulp's GPU names take the side their link closure reaches, so a binary
+    # is named by the Pulp target it links. Only a closure that reaches the
+    # provider and nothing static is the provider's; anything else, including a
+    # closure that reaches neither (the device package not loaded), stays
+    # static, as these names always were.
+    foreach(_target IN ITEMS Pulp::gpu-device Pulp::gpu-audio)
+        if(TARGET "${_target}")
+            _pulp_vellum_gpu_owners_of("${_target}" _static _provider)
+            if(_provider AND NOT _static)
+                _pulp_vellum_mark_gpu_runtime_owner("${_target}" provider)
+            else()
+                _pulp_vellum_mark_gpu_runtime_owner("${_target}" static)
+            endif()
         endif()
     endforeach()
     foreach(_name IN LISTS ARGN)
@@ -288,8 +310,27 @@ function(pulp_define_vellum_ui_compat_targets)
     if(NOT TARGET Pulp::view-core)
         _pulp_vellum_ui_compat_define(canvas
             REQUIRES Vellum::MirrorCanvas)
+        # Pulp::render also carries Pulp's GPU device layer when that layer is
+        # Vellum's provider library (plus the Dawn bootstrap Pulp registers as
+        # it loads), so a consumer that reaches GpuCompute or GpuSurface through
+        # Pulp::render alone still gets a device. A device layer that reaches
+        # Pulp's static gpu_runtime would be a second one beside the UI, so it
+        # is left out. An installed SDK exports it as Pulp::gpu-device; a source
+        # tree defines pulp-gpu-device.
+        _pulp_vellum_mark_gpu_runtime_owners()
+        set(_pulp_compat_render_device "")
+        foreach(_pulp_compat_device IN ITEMS Pulp::gpu-device pulp-gpu-device)
+            if(TARGET "${_pulp_compat_device}")
+                _pulp_vellum_gpu_owners_of("${_pulp_compat_device}" _pulp_static _pulp_provider)
+                if(_pulp_provider AND NOT _pulp_static)
+                    set(_pulp_compat_render_device "${_pulp_compat_device}")
+                endif()
+                break()
+            endif()
+        endforeach()
         _pulp_vellum_ui_compat_define(render
-            REQUIRES Vellum::MirrorRender_2d)
+            REQUIRES Vellum::MirrorRender_2d
+            OPTIONAL ${_pulp_compat_render_device})
         _pulp_vellum_ui_compat_define(design-import
             REQUIRES Vellum::MirrorDesign_import)
         _pulp_vellum_ui_compat_define(view-audio

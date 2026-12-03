@@ -14062,6 +14062,26 @@ about that path are not obvious:
   Vellum main's head equals the head recorded in the last *successful* run's
   receipt artifact, and it uploads that receipt only when the whole run is
   green, so a red night is retried on the next one rather than forgotten.
+- **A reuse source is usually a merge-queue run.** Vellum's GPU proof skips
+  the build when the tree is unchanged and names the run whose evidence it
+  reuses, and that run is normally the `merge_group` run on
+  `gh-readonly-queue/main/...` that built the same tree. The candidate runs
+  and a manual `vellum_run_id` pin must be main pushes, but each reuse hop
+  accepts a main push or a main merge-queue run (never a pull-request,
+  dispatch or other-branch run). Requiring a main push at every hop made
+  every resolve fail. Each hop must stay on one tree: the notice's tree is the
+  referring run's own, and the source run must have built it.
+- **The proof is the workflow file, not its name.** Runs count only when their
+  `path` is `.github/workflows/gpu-macos.yml` and their `workflow_id` is the
+  one the API lists for it; any workflow can copy the display name.
+- **Extraction requires a patched tarfile `data` filter** (3.9.23, 3.10.18,
+  3.11.13, 3.12.11, 3.13.4, 3.14.0b3 or later; older builds expose the filter
+  but carry CVE-2025-4517) and refuses before writing anything otherwise. Any
+  symlink member is refused (the SDK ships none). The extracted tree is walked
+  again afterwards, and a directory the walk cannot list fails it, so
+  containment does not rest on tarfile alone. A manual `vellum_run_id` pin
+  follows its reuse chain with the same workflow and tree checks.
+
 ### Cutover trial deletion build
 
 `cutover-trial.yml` (manual dispatch only, GitHub-hosted `macos-15`, advisory)

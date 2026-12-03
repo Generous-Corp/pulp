@@ -49,6 +49,9 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <pulp/gpu_audio/gpu_wavenet_realtime_node.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
+
+#include "plugin_instance_hook_table.hpp"
 
 #include <clap/clap.h>
 
@@ -60,6 +63,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -522,6 +527,15 @@ enum class Fault {
     HangProvider, // the provider accepts work and never completes it
 };
 
+/// Deletes CLAP adapter state through clap_destroy(), as a host's destroy would,
+/// so everything clap_init() registered (the main-thread backend among it) is
+/// released with it.
+struct ClapDestroy {
+    void operator()(format::clap_adapter::PulpClapPlugin* p) const {
+        format::clap_adapter::clap_destroy(&p->plugin);
+    }
+};
+
 /// Drives one plug-in through the real CLAP adapter the way a host would.
 /// The GPU worker is modelled deterministically: after each callback it is
 /// pumped unless a test has starved it.
@@ -736,13 +750,7 @@ class ClapSession {
     }
 
   private:
-    // clap_destroy() deletes the adapter state, as a host's destroy would; the
-    // deleter also runs when a failed clap_init() unwinds the constructor.
-    struct ClapDestroy {
-        void operator()(format::clap_adapter::PulpClapPlugin* p) const {
-            format::clap_adapter::clap_destroy(&p->plugin);
-        }
-    };
+    // The deleter also runs when a failed clap_init() unwinds the constructor.
     std::unique_ptr<format::clap_adapter::PulpClapPlugin, ClapDestroy> plugin_{
         new format::clap_adapter::PulpClapPlugin()};
     bool active_ = false;
@@ -1112,3 +1120,251 @@ TEST_CASE("GPU-audio plug-in returns to the GPU after a provider fault with Auto
     CHECK(gpu.callback_allocations() == 0);
     require_null(gpu, cpu);
 }
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+#include <vellum/graphics/dawn_bootstrap.hpp>
+#endif
+
+// A CLAP instance announces its plug-in's bundle to the runtime's plug-in
+// instance hooks before its Processor is constructed, so a library that sets up
+// per-plug-in process state (the GPU device layer's Dawn bootstrap) does it first.
+namespace instance_hook {
+
+constexpr const char* kHookBundle = "com.pulp.test.clap-instance-hook";
+
+std::vector<std::string> g_announced;
+// What the hooks had been told when each Processor was constructed.
+std::vector<std::vector<std::string>> g_announced_at_construction;
+
+void record_announcement(std::string_view bundle_id) noexcept {
+    g_announced.emplace_back(bundle_id);
+}
+
+class HookProbe final : public format::Processor {
+  public:
+    HookProbe() {
+        g_announced_at_construction.push_back(g_announced);
+    }
+    format::PluginDescriptor descriptor() const override {
+        return continuity_descriptor("InstanceHookProbe");
+    }
+    void define_parameters(state::StateStore&) override {}
+    bool has_editor() const override {
+        return false;
+    }
+    void prepare(const format::PrepareContext&) override {}
+    void process(audio::BufferView<float>&, const audio::BufferView<const float>&,
+                 midi::MidiBuffer&, midi::MidiBuffer&, const format::ProcessContext&) override {}
+};
+
+std::unique_ptr<format::Processor> make_hook_probe() {
+    return std::make_unique<HookProbe>();
+}
+
+std::vector<int> g_order;
+template <int N> void numbered_hook(std::string_view) noexcept {
+    g_order.push_back(N);
+}
+
+} // namespace instance_hook
+
+// The hook table itself, on instances of its own, so nothing here reaches the
+// process table or a real hook.
+TEST_CASE("Plug-in instance hooks run once each, in registration order",
+          "[runtime][instance-hook]") {
+    using namespace instance_hook;
+    runtime::detail::PluginInstanceHookTable table;
+    g_order.clear();
+    REQUIRE(table.add(&numbered_hook<1>));
+    REQUIRE(table.add(&numbered_hook<2>));
+    REQUIRE(table.add(&numbered_hook<1>));
+    CHECK_FALSE(table.add(nullptr));
+    table.notify("com.pulp.test.order");
+    CHECK(g_order == std::vector<int>{1, 2});
+}
+
+TEST_CASE("A full plug-in instance hook table refuses a new hook and keeps its own",
+          "[runtime][instance-hook]") {
+    using namespace instance_hook;
+    static_assert(runtime::kMaxPluginInstanceHooks == 8);
+    runtime::detail::PluginInstanceHookTable table;
+    g_order.clear();
+    REQUIRE(table.add(&numbered_hook<1>));
+    REQUIRE(table.add(&numbered_hook<2>));
+    REQUIRE(table.add(&numbered_hook<3>));
+    REQUIRE(table.add(&numbered_hook<4>));
+    REQUIRE(table.add(&numbered_hook<5>));
+    REQUIRE(table.add(&numbered_hook<6>));
+    REQUIRE(table.add(&numbered_hook<7>));
+    REQUIRE(table.add(&numbered_hook<8>));
+    CHECK_FALSE(table.add(&numbered_hook<9>));
+    // A hook already registered is still accepted, as the same copy.
+    CHECK(table.add(&numbered_hook<4>));
+    table.notify("com.pulp.test.full");
+    CHECK(g_order == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
+}
+
+namespace instance_hook {
+
+// Creates a CLAP instance of the hook probe the way a host would, with the
+// adapter state released through clap_destroy() however the caller leaves.
+std::unique_ptr<format::clap_adapter::PulpClapPlugin, ClapDestroy> create_hook_probe_instance() {
+    std::unique_ptr<format::clap_adapter::PulpClapPlugin, ClapDestroy> plugin{
+        new format::clap_adapter::PulpClapPlugin()};
+    plugin->factory = &make_hook_probe;
+    // What the CLAP factory's create_plugin copies from the plug-in's record.
+    plugin->descriptor_snapshot.bundle_id = kHookBundle;
+    plugin->plugin.plugin_data = plugin.get();
+    REQUIRE(format::clap_adapter::clap_init(&plugin->plugin));
+    return plugin;
+}
+
+} // namespace instance_hook
+
+TEST_CASE("A CLAP instance announces its bundle before its Processor is constructed",
+          "[clap][instance-hook]") {
+    using namespace instance_hook;
+    REQUIRE(runtime::add_plugin_instance_hook(&record_announcement));
+    g_announced.clear();
+    g_announced_at_construction.clear();
+    const auto plugin = create_hook_probe_instance();
+    CHECK(g_announced == std::vector<std::string>{kHookBundle});
+    REQUIRE(g_announced_at_construction.size() == 1);
+    CHECK(g_announced_at_construction.front() == std::vector<std::string>{kHookBundle});
+}
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+// On Vellum's provider library the GPU device layer's hook registers Dawn's
+// bootstrap with the announced bundle, and the provider's registry keeps the
+// first bundle it is given. Every CLAP instance created in a process announces
+// one, so this case is hidden and runs alone in a process of its own
+// (pulp-test-gpu-audio-plugin-boundary-continuity-provider-ownership).
+TEST_CASE("A CLAP instance's bundle owns the provider's Dawn proc table",
+          "[.provider-ownership][clap][instance-hook][vellum-provider]") {
+    using namespace instance_hook;
+    const auto plugin = create_hook_probe_instance();
+    // A registration that names another Dawn revision is refused, and the
+    // refusal names the bundle that owns the proc table.
+    std::string error;
+    const vellum::graphics::DawnBootstrap probe{
+        .abi_version = vellum::graphics::kDawnBootstrapAbiVersion,
+        .callback = [](const vellum::graphics::DawnBootstrapRequest&, void*,
+                       std::string*) { return vellum::graphics::DawnBootstrapResult::failed; },
+        .context = nullptr};
+    CHECK_FALSE(vellum::graphics::register_dawn_bootstrap_for_bundle(
+        "com.pulp.test.other-bundle", probe, "not-this-process-revision", &error));
+    INFO("refusal: " << error);
+    CHECK(error.find(std::string("bundle ") + kHookBundle) != std::string::npos);
+}
+#endif
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+#include "support/gpu_device_expectation.hpp"
+
+#include <pulp/gpu_audio/gpu_convolver.hpp>
+#include <vellum/graphics/dawn_bootstrap.hpp>
+
+// On Vellum's provider library (a Vellum-UI tree) no editor bootstraps Dawn
+// when none is open. An offline render through HeadlessHost of an effect that
+// convolves through a GpuConvolver still takes the GPU path: the device layer
+// registered the provider's bootstrap as the image loaded.
+namespace provider_offline_render {
+
+constexpr const char* kProviderBundle = "com.pulp.test.gpu-audio-provider-offline-render";
+
+bool no_gpu(GpuAudioUnavailableReason reason) {
+    return reason == GpuAudioUnavailableReason::NoAdapter ||
+           reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
+}
+
+// The device layer registered Dawn's bootstrap as this process loaded, before
+// any test code ran. Asked of the bootstrap registry itself.
+void require_bootstrap_registered_at_load() {
+    std::string error;
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+}
+
+// An effect that convolves through a GpuConvolver, as a plug-in would.
+class GpuConvolverEffect final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "GpuConvolverEffect";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = kProviderBundle;
+        d.version = "1.0.0";
+        d.category = pulp::format::PluginCategory::Effect;
+        d.input_buses = {{"In", 2}};
+        d.output_buses = {{"Out", 2}};
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    bool has_editor() const override {
+        return false;
+    }
+    void prepare(const pulp::format::PrepareContext& ctx) override {
+        std::vector<float> ir(128);
+        for (std::size_t i = 0; i < ir.size(); ++i)
+            ir[i] = std::exp(-0.05f * static_cast<float>(i));
+        node_ = std::make_unique<pulp::gpu_audio::GpuConvolver>(
+            2u, static_cast<std::uint32_t>(ctx.max_buffer_size),
+            static_cast<std::uint32_t>(ctx.sample_rate), ir);
+        node_->set_provider_policy(pulp::gpu_audio::GpuConvolver::ProviderPolicy::StagedBlocking);
+        prepared_ = node_->prepare();
+    }
+    void process(pulp::audio::BufferView<float>& out,
+                 const pulp::audio::BufferView<const float>& in, pulp::midi::MidiBuffer&,
+                 pulp::midi::MidiBuffer&, const pulp::format::ProcessContext&) override {
+        node_->process_block(in, out, static_cast<std::uint32_t>(out.num_samples()));
+    }
+    pulp::gpu_audio::GpuConvolver* node() const {
+        return node_.get();
+    }
+    bool prepared() const {
+        return prepared_;
+    }
+
+  private:
+    std::unique_ptr<pulp::gpu_audio::GpuConvolver> node_;
+    bool prepared_ = false;
+};
+
+} // namespace provider_offline_render
+
+TEST_CASE("An offline render through HeadlessHost takes the GPU path on Vellum's provider library",
+          "[gpu-audio][vellum-provider][headless]") {
+    provider_offline_render::require_bootstrap_registered_at_load();
+
+    pulp::format::HeadlessHost host([] {
+        return std::unique_ptr<pulp::format::Processor>(
+            new provider_offline_render::GpuConvolverEffect);
+    });
+    constexpr int kBlock = 64;
+    host.prepare(48000.0, kBlock);
+    auto* effect = host.processor_as<provider_offline_render::GpuConvolverEffect>();
+    REQUIRE(effect != nullptr);
+    REQUIRE(effect->prepared());
+    const auto reason = effect->node()->gpu_unavailable_reason();
+    if (provider_offline_render::no_gpu(reason))
+        pulp::test::gpu_unavailable("no GPU adapter for GPU audio");
+    INFO("reason " << static_cast<int>(reason));
+    REQUIRE(reason == GpuAudioUnavailableReason::None);
+    REQUIRE(effect->node()->gpu_available());
+
+    pulp::audio::Buffer<float> in(2, kBlock), out(2, kBlock);
+    float peak = 0.0f;
+    for (int block = 0; block < 8; ++block) {
+        for (std::uint32_t ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < kBlock; ++i)
+                in.channel(ch)[i] = std::sin(0.07f * static_cast<float>(block * kBlock + i));
+        const auto in_view = std::as_const(in).view();
+        auto out_view = out.view();
+        host.process(out_view, in_view);
+        for (std::uint32_t ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < kBlock; ++i)
+                peak = std::max(peak, std::abs(out.channel(ch)[i]));
+    }
+    CHECK(effect->node()->gpu_available());
+    CHECK(peak > 0.01f);
+}
+#endif

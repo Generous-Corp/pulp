@@ -64,15 +64,24 @@ foreach(_gpu IN ITEMS Pulp::gpu-device Pulp::gpu-audio Pulp::host VellumGpuRunti
         message(FATAL_ERROR "the Vellum integration packages reach ${_gpu}, a second GPU device layer")
     endif()
 endforeach()
-# Control: the same walk over Pulp's GPU device target must reach the static
-# device layer, so an empty result above means the packages are clean rather
-# than that the walk cannot see it.
+# Control: the same walk over Pulp's GPU device target must reach its device
+# layer (Vellum's provider library in an SDK whose UI comes from Vellum, the
+# static gpu-runtime otherwise), so an empty result above means the packages
+# are clean rather than that the walk cannot see it.
 if(TARGET Pulp::gpu-device)
     _closure_names("Pulp::gpu-device" _gpu_closure)
-    if(NOT "VellumGpuRuntime::Device" IN_LIST _gpu_closure)
-        message(FATAL_ERROR "control: the closure walk does not reach VellumGpuRuntime::Device from Pulp::gpu-device: ${_gpu_closure}")
+    if(PULP_SDK_UI_FROM_VELLUM)
+        set(_gpu_layer Vellum::SkiaDawnProvider)
+        if("VellumGpuRuntime::Device" IN_LIST _gpu_closure)
+            message(FATAL_ERROR "Pulp::gpu-device reaches the static VellumGpuRuntime::Device in an SDK whose UI comes from Vellum: ${_gpu_closure}")
+        endif()
+    else()
+        set(_gpu_layer VellumGpuRuntime::Device)
     endif()
-    message(STATUS "control: Pulp::gpu-device reaches VellumGpuRuntime::Device")
+    if(NOT "${_gpu_layer}" IN_LIST _gpu_closure)
+        message(FATAL_ERROR "control: the closure walk does not reach ${_gpu_layer} from Pulp::gpu-device: ${_gpu_closure}")
+    endif()
+    message(STATUS "control: Pulp::gpu-device reaches ${_gpu_layer}")
 else()
     message(STATUS "control skipped: this SDK exports no Pulp::gpu-device")
 endif()

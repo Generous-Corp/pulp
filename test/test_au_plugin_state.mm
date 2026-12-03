@@ -20,11 +20,13 @@
 #include <pulp/format/registry.hpp>
 #include <pulp/midi/ump.hpp>
 #include <pulp/midi/ump_buffer.hpp>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/state/parameter_event_queue.hpp>
 
 #import "../core/format/src/au_audio_unit.h"
 
 #include <algorithm>
+#include <string_view>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -5274,9 +5276,20 @@ TEST_CASE("AU compact state omits the payload for a processor that owns its clas
 }
 
 namespace {
+// Every bundle a format adapter announced to the runtime's plug-in instance
+// hooks in this process.
+std::vector<std::string> g_au_announced;
+void record_au_announcement(std::string_view bundle_id) noexcept {
+    g_au_announced.emplace_back(bundle_id);
+}
+long au_announcements_of(std::string_view bundle_id) {
+    return std::count(g_au_announced.begin(), g_au_announced.end(), bundle_id);
+}
+
 struct AURuntimeContextSeen {
     bool had_context = false;
     pulp::format::RuntimeContext context;
+    long announced_at_define_parameters = -1;
 };
 AURuntimeContextSeen g_au_runtime_seen;
 
@@ -5294,6 +5307,8 @@ class AURuntimeContextProbe final : public pulp::format::Processor {
     void define_parameters(pulp::state::StateStore&) override {
         g_au_runtime_seen.had_context = has_runtime_context();
         g_au_runtime_seen.context = runtime_context();
+        g_au_runtime_seen.announced_at_define_parameters =
+            au_announcements_of("com.pulp.test.au-runtime-context");
     }
     void prepare(const pulp::format::PrepareContext&) override {}
     void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
@@ -5396,6 +5411,7 @@ struct AUInstrumentDescriptorSeen {
     int calls = 0;
     bool first_call_had_context = false;
     pulp::format::WrapperFormat first_call_format = pulp::format::WrapperFormat::none;
+    long announced_at_define_parameters = -1;
 };
 AUInstrumentDescriptorSeen g_au_instrument_descriptor_seen;
 
@@ -5415,7 +5431,10 @@ class AUInstrumentRuntimeContextProbe final : public pulp::format::Processor {
         d.accepts_midi = true;
         return d;
     }
-    void define_parameters(pulp::state::StateStore&) override {}
+    void define_parameters(pulp::state::StateStore&) override {
+        g_au_instrument_descriptor_seen.announced_at_define_parameters =
+            au_announcements_of("com.pulp.test.au-instrument-runtime-context");
+    }
     void prepare(const pulp::format::PrepareContext&) override {}
     void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
                  pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
@@ -5439,4 +5458,40 @@ TEST_CASE("AU v2 instrument publishes the runtime context before its first descr
     REQUIRE(g_au_instrument_descriptor_seen.calls > 0);
     CHECK(g_au_instrument_descriptor_seen.first_call_had_context);
     CHECK(g_au_instrument_descriptor_seen.first_call_format == pulp::format::WrapperFormat::au_v2);
+}
+
+TEST_CASE("AU v2 effect announces the plug-in's bundle once, before define_parameters()",
+          "[au][auv2][instance-hook]") {
+    REQUIRE(pulp::runtime::add_plugin_instance_hook(&record_au_announcement));
+    ScopedFactoryRegistration registration(make_au_runtime_context_probe);
+    g_au_announced.clear();
+    g_au_runtime_seen = {};
+    {
+        pulp::format::au::PulpAUEffect effect(nullptr);
+    }
+    CHECK(g_au_runtime_seen.announced_at_define_parameters == 1);
+    CHECK(au_announcements_of("com.pulp.test.au-runtime-context") == 1);
+}
+
+TEST_CASE("AU v3 adapter announces the plug-in's bundle once, before define_parameters()",
+          "[au][auv3][instance-hook]") {
+    REQUIRE(pulp::runtime::add_plugin_instance_hook(&record_au_announcement));
+    ScopedFactoryRegistration registration(make_au_runtime_context_probe);
+    g_au_announced.clear();
+    (void)auv3_instance_context();
+    CHECK(g_au_runtime_seen.announced_at_define_parameters == 1);
+    CHECK(au_announcements_of("com.pulp.test.au-runtime-context") == 1);
+}
+
+TEST_CASE("AU v2 instrument announces the plug-in's bundle once, before define_parameters()",
+          "[au][auv2][instance-hook]") {
+    REQUIRE(pulp::runtime::add_plugin_instance_hook(&record_au_announcement));
+    ScopedFactoryRegistration registration(make_au_instrument_runtime_context_probe);
+    g_au_announced.clear();
+    g_au_instrument_descriptor_seen = {};
+    {
+        pulp::format::au::PulpAUInstrument instrument(nullptr);
+    }
+    CHECK(g_au_instrument_descriptor_seen.announced_at_define_parameters == 1);
+    CHECK(au_announcements_of("com.pulp.test.au-instrument-runtime-context") == 1);
 }

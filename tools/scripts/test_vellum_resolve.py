@@ -299,7 +299,7 @@ class VellumResolveTests(ResolveCase):
         manifest = staged / "pulp-sdk-manifest.txt"
         lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
         expected_head = lines[0]
-        lines[0] = "pulp.vellum-sdk-manifest.v2\t" + "0" * 64 + "\n"
+        lines[0] = "pulp.vellum-sdk-manifest.v3\t" + "0" * 64 + "\n"
         manifest.write_text("".join(lines), encoding="utf-8")
         (staged / "sdk" / "stale.txt").write_text("from the other archive\n", encoding="utf-8")
         again = self.configure("-DPULP_UI=vellum")

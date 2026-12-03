@@ -848,6 +848,7 @@
       "pulp/runtime/named_pipe.hpp",
       "pulp/runtime/network_stream.hpp",
       "pulp/runtime/node_abi.hpp",
+      "pulp/runtime/plugin_instance_hooks.hpp",
       "pulp/runtime/primes.hpp",
       "pulp/runtime/range.hpp",
       "pulp/runtime/reload_autocaps.hpp",

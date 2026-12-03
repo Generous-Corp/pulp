@@ -18,7 +18,10 @@
 #                 once that has happened. A lift is either a CMake target that
 #                 does not build in this mode yet ("<key>:<target>"; it is
 #                 back once the target is defined and not on
-#                 PULP_VELLUM_IN_TREE_UNBUILT_TARGETS), or the test's own source
+#                 PULP_VELLUM_IN_TREE_UNBUILT_TARGETS), a build flag
+#                 ("<key>:flag:<variable>"; it is back once that variable is
+#                 true in this mode, and the flag must be defined), or the
+#                 test's own source
 #                 ("<key>:source:<path>"; it is back once that source no longer
 #                 includes a Pulp view or canvas header this mode does not
 #                 serve). A lift target must be defined in this mode or be one
@@ -76,6 +79,7 @@ set(PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS
     "control-full|pending|needs the full Standalone control composition (ViewBridge, the inspector overlay, UI capture), which this mode builds minimal; it comes back with the Standalone's view layer"
     "sdk-install|pending|stages a cmake --install of this tree, which needs every installed target to build"
     "native-probe|pending|drives the native GPU probe tools, which this mode does not define yet"
+    "dawn-native|retired|drives Dawn's native API (dawn::native, dawnProcSetProcs) against Pulp's own static Dawn; in this mode the device layer is Vellum's provider library, which keeps Dawn's native API internal, and Pulp builds no Dawn of its own"
 )
 
 # Lift targets the default build defines and this mode does not, so a pending
@@ -108,6 +112,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "cmake-graph-file-reload-sdk-consumer|sdk-install:pulp-import-design"
     "cmake-g9-isolated-clap-sdk-consumer|sdk-install:pulp-import-design"
     "release-artifact-scan-sdk-libraries|sdk-install:pulp-standalone"
+    "pulp-test-gpu-compute-pool|dawn-native|PULP_ENABLE_GPU"
     "cli-gpu-probe-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "cli-gpu-clean-agent-preparer-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "pulp-test-control-sample-region-e2e|unbuilt-tool:pulp-standalone"
@@ -135,6 +140,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-gpu-probe-native-recipes|native-probe:pulp-tool-gpu-probe-recipes"
     "render-provider-floor-plugin-images|pulp-ui"
     "vellum-auv3-legacy-editor-route|plugin-editor"
+    "pulp-editor-first-frame-ab-pulp|pulp-ui"
     "consumption-census-drift|sdk-census"
     "consumption-census-negative-contract|sdk-census"
     "design-unit-boundary|design-import"
@@ -657,6 +663,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-yoga-layout-bench|pulp-ui"
     "pulp-test-yoga-tree-reuse|pulp-ui"
     "pulp-view-tooling-symbol-floor|pulp-ui"
+    "pulp.vellum-closure-export-units|extraction-graph"
     "pulp.vellum-closure-gate|extraction-graph"
     "pulp.vellum-view-core-pulp-kept|extraction-graph"
     "renderer3d-probe-tests|renderer3d|PULP_ENABLE_GPU"
@@ -725,6 +732,8 @@ function(pulp_vellum_in_tree_test_retired name out)
             set(_lift_text "")
             if(_lift MATCHES "^source:(.+)$")
                 set(_lift_text " (re-enable when ${CMAKE_MATCH_1} no longer includes Pulp's view or canvas headers)")
+            elseif(_lift MATCHES "^flag:(.+)$")
+                set(_lift_text " (re-enable when ${CMAKE_MATCH_1} is true in this mode)")
             elseif(_lift)
                 set(_lift_text " (re-enable when ${_lift} builds in this mode)")
             endif()
@@ -863,6 +872,15 @@ function(_pulp_vellum_in_tree_check_retired_tests)
                 _pulp_vellum_in_tree_source_lift("${_name}" "${CMAKE_MATCH_1}" _lift_failure)
                 if(_lift_failure)
                     list(APPEND _failures "${_lift_failure}")
+                endif()
+            elseif(_lift MATCHES "^flag:(.+)$")
+                set(_flag "${CMAKE_MATCH_1}")
+                if(NOT DEFINED ${_flag})
+                    list(APPEND _failures
+                        "${_name} waits on the flag ${_flag}, which this build never defines")
+                elseif(${_flag})
+                    list(APPEND _failures
+                        "re-enable ${_name}: ${_flag} is now true in this mode")
                 endif()
             elseif(TARGET "${_lift}")
                 get_target_property(_real "${_lift}" ALIASED_TARGET)

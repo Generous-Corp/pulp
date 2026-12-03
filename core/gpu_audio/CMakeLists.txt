@@ -52,6 +52,14 @@ target_sources(pulp-gpu-audio
         src/detail/cpu_shared_io_provider.cpp
 )
 
+# In a Vellum-UI tree the GPU device layer is Vellum's provider library, which
+# pulp::gpu-device links there (PulpVellumUiInTree.cmake). It exports the wgpu
+# C API and gpu-runtime's native Dawn bootstrap, and keeps Dawn's native API
+# internal, so the Dawn code here is built against only what it exports.
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_DAWN_FROM_PROVIDER=1)
+endif()
+
 if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     # The native observer is private qualification tooling; keep Objective-C++
     # and Metal linkage out of non-Apple and iOS builds.
@@ -105,15 +113,33 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     # The provider's WaveNet program runs the same layer kernel as GpuCompute;
     # the WGSL source lives with the render module (wavenet_layer_wgsl.hpp).
     target_include_directories(pulp-gpu-audio PRIVATE "${CMAKE_SOURCE_DIR}/core/render/src")
-    target_link_libraries(pulp-gpu-audio PRIVATE skia::skia)
-    target_include_directories(pulp-gpu-audio PRIVATE ${SKIA_INCLUDE_DIRS})
-    if(PULP_HAS_GPU_RUNTIME)
-        # The shared-I/O provider bootstraps Dawn's proc table through
-        # gpu-runtime's coordinator, the image's only installer.
-        # PULP_GPU_RUNTIME itself arrives through pulp::platform.
-        target_link_libraries(pulp-gpu-audio PRIVATE VellumGpuRuntime::Device)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        # Dawn, its headers and gpu-runtime's bootstrap all come from Vellum's
+        # provider library through pulp::gpu-device. Linking Skia's Dawn or
+        # gpu-runtime's static device here would put a second Dawn in the
+        # binary, which the one-device check refuses.
+        if(NOT PULP_HAS_GPU_RUNTIME)
+            message(FATAL_ERROR
+                "PULP_UI_FROM_VELLUM_IN_TREE: the Dawn shared-I/O provider needs "
+                "gpu-runtime's native Dawn bootstrap, which the Vellum provider exports "
+                "only with gpu-runtime")
+        endif()
+    else()
+        target_link_libraries(pulp-gpu-audio PRIVATE skia::skia)
+        target_include_directories(pulp-gpu-audio PRIVATE ${SKIA_INCLUDE_DIRS})
+        if(PULP_HAS_GPU_RUNTIME)
+            # The shared-I/O provider bootstraps Dawn's proc table through
+            # gpu-runtime's coordinator, the image's only installer.
+            # PULP_GPU_RUNTIME itself arrives through pulp::platform.
+            target_link_libraries(pulp-gpu-audio PRIVATE VellumGpuRuntime::Device)
+        endif()
     endif()
 endif()
+
+# Option combinations GPU audio cannot build, refused at configure
+# (PulpGpuAudioProviderIdentity.cmake).
+include("${PROJECT_SOURCE_DIR}/tools/cmake/PulpGpuAudioProviderIdentity.cmake")
+pulp_gpu_audio_check_option_combinations()
 
 # GPU-agnostic real-time transport: depends only on the audio buffer/ring
 # primitives and the lock-free runtime. The public convolver classes are also
