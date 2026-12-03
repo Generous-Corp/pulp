@@ -513,6 +513,14 @@ if(PULP_BUILD_WEBVIEW)
         LABELS "cmake;sdk;install")
 endif()
 
+# In a tree whose UI comes from Vellum, every test executable `all` builds must
+# have been built: one that fails to compile or link there would otherwise show
+# only as a Not Run <target>_NOT_BUILT entry (tools/cmake/PulpTestsAllBuilt.cmake).
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
+    pulp_register_tests_all_built()
+endif()
+
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
 add_test(NAME cmake-gpu-audio-sdk-consumer

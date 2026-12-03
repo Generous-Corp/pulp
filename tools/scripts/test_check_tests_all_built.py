@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Tests for check_tests_all_built.py."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import check_tests_all_built as check  # noqa: E402
+
+SCRIPT = HERE / "check_tests_all_built.py"
+SELF = {"name": "tests-all-built", "command": ["python3", "check"]}
+
+
+def run(tests: list[dict], excluded: list[str]) -> subprocess.CompletedProcess:
+    with tempfile.TemporaryDirectory() as temp:
+        listing = Path(temp) / "listing.json"
+        listing.write_text(json.dumps({"tests": tests}), encoding="utf-8")
+        ex = Path(temp) / "excluded.txt"
+        ex.write_text("\n".join(excluded) + "\n", encoding="utf-8")
+        return subprocess.run([sys.executable, str(SCRIPT), "--build-dir", temp,
+                               "--excluded", str(ex), "--listing", str(listing)],
+                              capture_output=True, text=True, encoding="utf-8", check=False)
+
+
+class CheckTests(unittest.TestCase):
+    def test_all_runnable_passes(self) -> None:
+        result = run([SELF, {"name": "kept", "command": ["/bin/kept"]}], [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_never_built_target_fails_and_is_named(self) -> None:
+        result = run([SELF, {"name": "pulp-test-broken_NOT_BUILT-0123abcd"}], [])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pulp-test-broken (never built)", result.stderr)
+
+    def test_stale_discovered_case_fails_and_is_named(self) -> None:
+        # Cases discovered from an earlier build keep their names when the
+        # executable later fails to link; ctest gives them no command.
+        result = run([SELF, {"name": "CLAP adapter publishes the runtime context"}], [])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CLAP adapter publishes the runtime context (its executable is gone)",
+                      result.stderr)
+
+    def test_target_left_out_of_all_is_ignored(self) -> None:
+        result = run([SELF, {"name": "pulp-test-optional_NOT_BUILT-89abcdef"}],
+                     ["pulp-test-optional"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_listing_without_this_check_gives_no_verdict(self) -> None:
+        result = run([{"name": "kept", "command": ["/bin/kept"]}], [])
+        self.assertEqual(result.returncode, 2)
+
+    def test_missing_tests_sorts_and_dedupes(self) -> None:
+        listing = {"tests": [{"name": "b_NOT_BUILT-1"}, {"name": "b_NOT_BUILT-2"},
+                             {"name": "a_NOT_BUILT"}]}
+        self.assertEqual(check.missing_tests(listing, set()),
+                         ["a (never built)", "b (never built)"])
+
+
+if __name__ == "__main__":
+    unittest.main()
