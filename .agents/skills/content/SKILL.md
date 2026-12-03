@@ -120,8 +120,9 @@ checked on that descriptor, and the bytes and permission bits (without setuid,
 setgid or sticky) are copied from it into an exclusively created file. On
 Windows the checks are by path and are best-effort against a concurrent
 writer (the PARKED/windows follow-up). Discovered file names must pass
-`is_safe_relative_path`. FIFOs, sockets and devices are skipped by the scan and
-refused if they appear under a scanned name. Declared directory exports are
+`is_safe_relative_path`. A FIFO, socket or device anywhere in the scanned tree
+(beneath a declared directory export, or as a declared export itself) refuses
+the pack; only regular files and directories are content. Declared directory exports are
 kept even when empty. `.pulpcontent` archives are unpacked by miniz, which
 writes no links.
 
@@ -134,16 +135,23 @@ validated; the snapshot is extracted once, into the stage, and its manifest and
 sample banks are checked there, so every byte checked is a byte installed and
 no shared directory (`$TMPDIR`) sits between a check and the install. Only
 `validate` and `preview`, which install nothing, extract into a temporary
-directory. A directory pack is copied there and checked
-again; its manifest must equal the validated one byte for byte, and the runtime
-takes its compatibility decision and destination from the staged copy.
+directory. A directory pack's manifest, declared exports and bank-referenced
+audio are copied into the stage beneath its opened root, and validation (CLI)
+and the compatibility decision and destination (runtime) read only that staged
+copy.
 Publication is one exclusive rename (a plain rename would replace an empty
 directory). Every inventory reader skips entries named `.pulp-content-*`, and that
 namespace alone is refused as a plugin, package or version id (other
-dot-prefixed ids stay valid). An install reads an archive only through its
-snapshot, and a path that changes between directory and archive is refused.
-An archive with two entries for one output path is refused, because digests
-are checked by name and entries extracted by index. The CLI writes
+dot-prefixed ids stay valid; the prefix is matched in any letter case, and
+`packs_for_plugin` returns nothing for such an id). An install opens its input
+once (`ContentSource`): the kind is decided by what was opened, a directory or
+a regular file with an archive extension, and every later read goes through
+that descriptor. A path swapped afterwards (a directory replaced by an archive,
+or a pack root replaced by another) cannot change the kind or anything that is
+read; the bytes installed are the ones the opened input held. An archive with
+two entries for one output path is refused, digests are checked by entry index
+the way entries are extracted, and every entry is created exclusively, so two
+names a case-insensitive volume folds into one file are refused too. The CLI writes
 `index.json` atomically (exclusive sibling, fsync, rename), and a successful
 install reports the published paths, not the stage.
 

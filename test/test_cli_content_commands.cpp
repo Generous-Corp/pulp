@@ -1008,6 +1008,51 @@ TEST_CASE("pulp content leaves a fresh data root as it was when the index write 
     REQUIRE(left.empty());
 }
 
+#ifndef _WIN32
+TEST_CASE("pulp content refuses a FIFO in a directory pack", "[cli][content][security]") {
+    // A FIFO, socket or device is not content: one beneath a declared
+    // directory export, or a declared export that is one, refuses the pack.
+    TempDir data;
+    SECTION("beneath a declared directory export") {
+        TempDir pack;
+        copy_fixture_pack(pack.path);
+        REQUIRE(::mkfifo((pack.path / "presets" / "pipe").c_str(), 0600) == 0);
+        int exit_code = -1;
+        const auto err = capture_stderr_for(
+            [&] {
+                return cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin,
+                                    "--root", data.path.string(), "--yes"});
+            },
+            exit_code);
+        REQUIRE(exit_code == 1);
+        REQUIRE(err.find("`presets/pipe` is a FIFO, socket or device") != std::string::npos);
+        REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
+    }
+    SECTION("as a declared export") {
+        TempDir pack;
+        copy_fixture_pack(pack.path);
+        fs::remove_all(pack.path / "presets");
+        REQUIRE(::mkfifo((pack.path / "presets").c_str(), 0600) == 0);
+        int exit_code = -1;
+        const auto err = capture_stderr_for(
+            [&] {
+                return cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin,
+                                    "--root", data.path.string(), "--yes"});
+            },
+            exit_code);
+        REQUIRE(exit_code == 1);
+        REQUIRE(err.find("`presets` is a FIFO, socket or device") != std::string::npos);
+        REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
+    }
+    SECTION("control: the same pack without the FIFO installs") {
+        TempDir pack;
+        copy_fixture_pack(pack.path);
+        REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 0);
+    }
+}
+#endif
+
 TEST_CASE("pulp content keeps the previous index when writing a new one fails",
           "[cli][content][security]") {
     // The write fails after it has started (the file-size limit is hit part

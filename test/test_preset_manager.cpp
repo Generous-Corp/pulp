@@ -2214,6 +2214,53 @@ TEST_CASE("runtime content installer refuses archive entries the destination fol
 }
 #endif
 
+#ifndef _WIN32
+TEST_CASE("runtime content installer refuses a FIFO in a directory pack",
+          "[state][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-fifo");
+    const auto data_root = sandbox.root / "user-data";
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.fifo", "0.1.0");
+    REQUIRE(::mkfifo((source / "themes" / "pipe").c_str(), 0600) == 0);
+    auto refused = install_content_pack(source, manifest, data_root, true);
+    REQUIRE_FALSE(refused.ok);
+    REQUIRE(std::any_of(refused.issues.begin(), refused.issues.end(), [](const auto& issue) {
+        return issue.find("`themes/pipe` is a FIFO, socket or device") != std::string::npos;
+    }));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.fifo"));
+
+    // Control: without the FIFO the same pack installs.
+    fs::remove(source / "themes" / "pipe");
+    REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
+}
+#endif
+
+TEST_CASE("runtime content inventory names no plugin in the reserved namespace",
+          "[state][content][security]") {
+    // A pack planted under a reserved plugin directory (a stage or an update
+    // backup) is never listed, whatever the letter case of the id asked for.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-reserved-plugin");
+    const auto data_root = sandbox.root / "user-data";
+    const auto content = data_root / "Content";
+    write_source_content_pack(content / ".pulp-content-staging" / "dev.pulp.test.planted" / "0.1.0",
+                              "dev.pulp.test.planted", "0.1.0");
+    write_source_content_pack(content / "dev.pulp.test.plugin" / "dev.pulp.test.real" / "0.1.0",
+                              "dev.pulp.test.real", "0.1.0");
+    ContentRegistry registry(data_root);
+    CHECK(registry.packs_for_plugin(".pulp-content-staging").empty());
+    CHECK(registry.packs_for_plugin(".Pulp-Content-Staging").empty());
+    CHECK(registry.packs_for_plugin("../dev.pulp.test.plugin").empty());
+    // Control: an ordinary plugin id lists its pack.
+    const auto real = registry.packs_for_plugin("dev.pulp.test.plugin");
+    REQUIRE(real.size() == 1);
+    CHECK(real.front().id == "dev.pulp.test.real");
+}
+
 TEST_CASE("runtime content installer reserves the installer namespace in any letter case",
           "[state][content][security]") {
     pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-reserved-case");

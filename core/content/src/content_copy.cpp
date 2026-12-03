@@ -39,6 +39,12 @@ std::string hard_link_refusal(const fs::path& rel) {
            "` has more than one hard link; content packs may not contain hard links";
 }
 
+[[maybe_unused]] std::string special_file_refusal(const fs::path& rel) {
+    return "`" + rel.generic_string() +
+           "` is a FIFO, socket or device; content packs may hold only regular files and "
+           "directories";
+}
+
 std::string metadata_failure(const fs::path& rel, const std::error_code& ec) {
     return "Failed to read metadata for `" + rel.generic_string() + "`: " + ec.message();
 }
@@ -213,8 +219,11 @@ bool scan_directory(int dir_fd, const fs::path& rel_dir, std::vector<fs::path>& 
             ok = open_checked_file(dir_fd, name.c_str(), rel, file, error);
             if (ok)
                 add_unique(files, rel);
+        } else {
+            // A FIFO, socket or device is not content, and the pack is refused.
+            error = special_file_refusal(rel);
+            ok = false;
         }
-        // Anything else (a FIFO, socket or device) is not content and is skipped.
         errno = 0;
     }
     ::closedir(dir);
@@ -259,8 +268,10 @@ bool scan_declared(int root, const fs::path& rel_root, std::vector<fs::path>& fi
         add_unique(files, rel_root);
         return true;
     }
-    if (!S_ISDIR(st.st_mode))
-        return true;
+    if (!S_ISDIR(st.st_mode)) {
+        error = special_file_refusal(rel_root);
+        return false;
+    }
     Fd dir(open_dir_at(parent, leaf.c_str()));
     if (!dir.valid()) {
         error = errno == ELOOP || errno == ENOTDIR ? std::string(kSymlinkRefusal)
@@ -491,8 +502,13 @@ bool copy_pack_by_path(const fs::path& source_root, const fs::path& dest_root,
             add_unique(files, rel_root);
             continue;
         }
-        if (!fs::is_directory(source, ec))
+        if (!fs::is_directory(source, ec)) {
+            if (fs::exists(fs::symlink_status(source, ec))) {
+                error = special_file_refusal(rel_root);
+                return false;
+            }
             continue;
+        }
         add_unique(dirs, rel_root);
         for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
              it.increment(ec)) {
@@ -509,8 +525,10 @@ bool copy_pack_by_path(const fs::path& source_root, const fs::path& dest_root,
                 add_unique(dirs, rel);
                 continue;
             }
-            if (!it->is_regular_file(ec))
-                continue;
+            if (!it->is_regular_file(ec)) {
+                error = special_file_refusal(rel);
+                return false;
+            }
             if (!check_path_file(it->path(), rel, error))
                 return false;
             add_unique(files, rel);

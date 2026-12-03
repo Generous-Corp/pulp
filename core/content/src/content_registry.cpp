@@ -885,6 +885,11 @@ fs::path ContentRegistry::content_root() const {
 
 std::vector<ContentPackInfo> ContentRegistry::packs_for_plugin(const std::string& plugin_id) const {
     std::vector<ContentPackInfo> packs;
+    // The id names one directory under the Content root: an id that is not a
+    // safe path component, or one in the installer's reserved namespace (a
+    // stage or an update backup, in any letter case), names no plug-in.
+    if (!safe_id_component(plugin_id))
+        return packs;
     const auto plugin_root = content_root() / plugin_id;
     std::error_code ec;
     if (!fs::is_directory(plugin_root, ec))
