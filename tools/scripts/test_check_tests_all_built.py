@@ -18,8 +18,15 @@ SCRIPT = HERE / "check_tests_all_built.py"
 SELF = {"name": "tests-all-built", "command": ["python3", "check"]}
 
 
-def run(tests: list[dict], excluded: list[str]) -> subprocess.CompletedProcess:
+def run(tests: list[dict], excluded: list[str],
+        discovered: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """`discovered` maps a case name to the executable a *_tests.cmake file runs."""
     with tempfile.TemporaryDirectory() as temp:
+        for case, exe in (discovered or {}).items():
+            tests_file = Path(temp) / "test" / f"{Path(exe).name}-0a1b2c3_tests.cmake"
+            tests_file.parent.mkdir(parents=True, exist_ok=True)
+            with tests_file.open("a", encoding="utf-8") as out:
+                out.write(f"add_test( [==[{case}]==] {exe} [==[{case}]==]  )\n")
         listing = Path(temp) / "listing.json"
         listing.write_text(json.dumps({"tests": tests}), encoding="utf-8")
         ex = Path(temp) / "excluded.txt"
@@ -50,6 +57,21 @@ class CheckTests(unittest.TestCase):
         self.assertIn("CLAP adapter publishes the runtime context (its executable is gone)",
                       result.stderr)
 
+    def test_stale_case_names_its_target(self) -> None:
+        result = run([SELF, {"name": "publishes the context"}], [],
+                     {"publishes the context": "/b/test/pulp-test-clap-runtime-context"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("publishes the context (pulp-test-clap-runtime-context's executable is gone)",
+                      result.stderr)
+
+    def test_stale_case_of_a_target_left_out_of_all_is_ignored(self) -> None:
+        # Cases discovered from an earlier build of an EXCLUDE_FROM_ALL target
+        # keep no command once its executable is gone; the exclusion covers
+        # them through the *_tests.cmake file that names the executable.
+        result = run([SELF, {"name": "optional case"}], ["pulp-test-optional"],
+                     {"optional case": "/b/test/pulp-test-optional"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_target_left_out_of_all_is_ignored(self) -> None:
         result = run([SELF, {"name": "pulp-test-optional_NOT_BUILT-89abcdef"}],
                      ["pulp-test-optional"])
@@ -62,7 +84,7 @@ class CheckTests(unittest.TestCase):
     def test_missing_tests_sorts_and_dedupes(self) -> None:
         listing = {"tests": [{"name": "b_NOT_BUILT-1"}, {"name": "b_NOT_BUILT-2"},
                              {"name": "a_NOT_BUILT"}]}
-        self.assertEqual(check.missing_tests(listing, set()),
+        self.assertEqual(check.missing_tests(listing, set(), {}),
                          ["a (never built)", "b (never built)"])
 
 

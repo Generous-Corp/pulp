@@ -7,7 +7,10 @@ catch_discover_tests() target that never built as ``<target>_NOT_BUILT[-<hash>]`
 and the cases discovered from an earlier build of a target that now fails to
 link keep their names with the executable gone. Either way ctest reports
 "Not Run" and nothing fails. Targets left out of ``all`` (EXCLUDE_FROM_ALL,
-one name per line in --excluded) are expected to be missing and are ignored.
+one name per line in --excluded) are expected to be missing and are ignored,
+whichever way their tests are listed: a discovered case is traced to its
+executable through the ``*_tests.cmake`` file catch_discover_tests() wrote it
+to, since ctest itself gives a command-less test no other link to a target.
 
     check_tests_all_built.py --build-dir <dir> --excluded <file> [--listing <json>]
 
@@ -26,11 +29,26 @@ import sys
 from pathlib import Path
 
 NOT_BUILT = re.compile(r"^(?P<target>.+)_NOT_BUILT(-[0-9a-f]+)?$")
+# add_test( [==[<case>]==] <executable> ...) as catch_discover_tests() writes it.
+DISCOVERED = re.compile(r"^add_test\( \[(=*)\[(?P<name>.*?)\]\1\] (?P<exe>\S+)", re.M)
 SELF = "tests-all-built"
 
 
-def missing_tests(listing: dict, excluded: set[str]) -> list[str]:
-    """Each test with no command, named by its target where ctest names one."""
+def discovered_targets(build_dir: Path) -> dict[str, str]:
+    """Each discovered case's name mapped to the target (executable name) it runs."""
+    owners: dict[str, str] = {}
+    for tests_file in build_dir.rglob("*_tests.cmake"):
+        try:
+            text = tests_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in DISCOVERED.finditer(text):
+            owners[match.group("name")] = Path(match.group("exe")).name
+    return owners
+
+
+def missing_tests(listing: dict, excluded: set[str], owners: dict[str, str]) -> list[str]:
+    """Each test with no command, named with its target where it can be traced."""
     found = []
     for test in listing.get("tests", []):
         if test.get("command"):
@@ -41,8 +59,12 @@ def missing_tests(listing: dict, excluded: set[str]) -> list[str]:
             if match.group("target") in excluded:
                 continue
             found.append(f"{match.group('target')} (never built)")
-        else:
-            found.append(f"{name} (its executable is gone)")
+            continue
+        target = owners.get(name)
+        if target in excluded:
+            continue
+        where = f"{target}'s executable is gone" if target else "its executable is gone"
+        found.append(f"{name} ({where})")
     return sorted(set(found))
 
 
@@ -69,7 +91,7 @@ def main(argv: list[str]) -> int:
         print(f"tests-all-built: control: the listing has no runnable {SELF}, so it is not "
               "this tree's", file=sys.stderr)
         return 2
-    missing = missing_tests(listing, excluded)
+    missing = missing_tests(listing, excluded, discovered_targets(Path(args.build_dir)))
     if missing:
         print(f"tests-all-built: {len(missing)} registered tests have no executable, so ctest "
               "runs none of them. If this was a focused build, run `pulp build --all` first; "
