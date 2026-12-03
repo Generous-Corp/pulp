@@ -14,7 +14,17 @@ exactly one installer of it:
       gpu_audio's own exact-provider bootstrap instead, so in Pulp mode it
       carries neither Pulp's render installer nor any gpu_runtime symbol.
 
-In both, _dawnProcSetProcs is defined exactly once. Symbols are read with
+In both, _dawnProcSetProcs is defined exactly once.
+
+  Vellum-provider mode (--mode vellum-provider): the device layer is Vellum's
+      provider library, a shared library that carries Dawn and gpu-runtime. A
+      consumer image defines no _dawnProcSetProcs, no Dawn native code and no
+      gpu-runtime installer of its own: one it did define would be a second
+      Dawn that the image's own wgpu calls reach instead of the provider's.
+      Inline functions from gpu-runtime's headers (a destructor the image emits
+      locally) are not an installer and are allowed.
+
+Symbols are read with
 `nm -U -C` (defined only, demangled), which lists local symbols too, since a
 static link with hidden visibility makes the coordinator local.
 """
@@ -43,11 +53,26 @@ def count(symbols: list[str], needle: str) -> int:
 def check(symbols: list[str], mode: str, provider: bool = False) -> list[str]:
     problems = []
     setters = sum(1 for symbol in symbols if symbol == "_dawnProcSetProcs")
-    if setters != 1:
-        problems.append(f"_dawnProcSetProcs is defined {setters} times, not once")
     coordinator = count(symbols, "gpu_runtime::register_dawn_bootstrap(")
     pulp_installer = count(symbols, "pulp::render::ensure_dawn_procs(")
     any_runtime = sum(1 for symbol in symbols if symbol.startswith("gpu_runtime::"))
+    if mode == "vellum-provider":
+        if setters:
+            problems.append(f"_dawnProcSetProcs is defined {setters} times in the image; "
+                            "Vellum's provider library owns Dawn")
+        native_bootstrap = count(symbols, "gpu_runtime::register_native_dawn_bootstrap(")
+        if coordinator or native_bootstrap:
+            problems.append("gpu-runtime's Dawn bootstrap is defined in the image; "
+                            "Vellum's provider library owns it")
+        dawn_native = sum(1 for symbol in symbols if symbol.startswith("dawn::native::"))
+        if dawn_native:
+            problems.append(f"{dawn_native} Dawn native symbols are defined in the image; "
+                            "Vellum's provider library owns Dawn")
+        if pulp_installer:
+            problems.append("Pulp's own installer (pulp::render::ensure_dawn_procs) is linked")
+        return problems
+    if setters != 1:
+        problems.append(f"_dawnProcSetProcs is defined {setters} times, not once")
     if mode == "gpu-runtime":
         if coordinator != 1:
             problems.append(f"gpu-runtime's coordinator is defined {coordinator} times, not once")
@@ -67,7 +92,8 @@ def check(symbols: list[str], mode: str, provider: bool = False) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--mode", choices=("gpu-runtime", "pulp"), required=True)
+    parser.add_argument("--mode", choices=("gpu-runtime", "pulp", "vellum-provider"),
+                        required=True)
     parser.add_argument("--provider", type=Path, action="append", default=[],
                         help="a provider image: gpu_audio without the render device layer")
     parser.add_argument("binary", type=Path, nargs="*")

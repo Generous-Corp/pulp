@@ -1060,6 +1060,8 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(WRITE "${_src}/sdk/share/doc/Vellum/NOTICE.md" "Vellum notice\n")
     file(WRITE "${_src}/node/LICENSE" "node licence\n")
     file(WRITE "${_src}/vellum_cli.py" "print('vellum')\n")
+    file(CHMOD "${_src}/vellum_cli.py" FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+        GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     set(_archive "${_root}/vellum-sdk-0.9.1-darwin-arm64.tar.gz")
     # Python's tarfile, because `cmake -E tar` on macOS adds AppleDouble ._
     # entries for extended attributes, which no Vellum release carries.
@@ -1185,6 +1187,138 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
     _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
+
+    # Modes: the manifest records none, so the copy's permissions are checked
+    # against a policy.
+    # Each forbidden bit on its own, on an entry whose owner-execute bit
+    # matches the staging, so only the policy can refuse it. vellum_cli.py is
+    # executable in the staging; core.hpp is not; sdk/include is a directory.
+    # <case>|<path>|<mode bits>
+    foreach(_bit_case
+            "group write on a file|sdk/include/vellum/core.hpp|OWNER_READ OWNER_WRITE GROUP_READ GROUP_WRITE WORLD_READ"
+            "other write on a file|sdk/include/vellum/core.hpp|OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ WORLD_WRITE"
+            "setuid alone|vellum_cli.py|OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE SETUID"
+            "setgid alone|vellum_cli.py|OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE SETGID"
+            "sticky alone on a directory|sdk/include|1755"
+            "group write on a directory|sdk/include|OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE")
+        string(REPLACE "|" ";" _f "${_bit_case}")
+        list(GET _f 0 _what)
+        list(GET _f 1 _path)
+        list(GET _f 2 _bits)
+        separate_arguments(_bits)
+        string(MAKE_C_IDENTIFIER "${_what}" _name)
+        _provenance_copy("${_staged}" "${_name}" _copy)
+        if(_bits MATCHES "^[0-7]+$")
+            # file(CHMOD) has no sticky-bit specifier.
+            execute_process(COMMAND chmod ${_bits} "${_copy}/${_path}" RESULT_VARIABLE _chmod_rc)
+            if(NOT _chmod_rc EQUAL 0)
+                message(FATAL_ERROR "sdk-provenance: chmod ${_bits} ${_path} failed")
+            endif()
+        elseif(IS_DIRECTORY "${_copy}/${_path}")
+            file(CHMOD "${_copy}/${_path}" DIRECTORY_PERMISSIONS ${_bits})
+        else()
+            file(CHMOD "${_copy}/${_path}" FILE_PERMISSIONS ${_bits})
+        endif()
+        _provenance_expect("${_what}" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "${_path} has a mode")
+    endforeach()
+    # A reason naming a path with a backslash and a quote is still one JSON
+    # string that reports that path.
+    _provenance_copy("${_staged}" odd-name _copy)
+    set(_odd "sdk/odd\\na\"me")
+    # mkdir(1): CMake's own file commands turn a backslash into a separator.
+    execute_process(COMMAND mkdir -m 0775 "${_copy}/${_odd}" RESULT_VARIABLE _mkdir_rc)
+    if(NOT _mkdir_rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: could not create '${_odd}'")
+    endif()
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    string(JSON _odd_reason ERROR_VARIABLE _odd_error GET "${_json}" reason)
+    if(_odd_error OR NOT _odd_reason MATCHES "^sdk/odd\\\\na\"me has a mode")
+        message(FATAL_ERROR "sdk-provenance: a reason naming '${_odd}' is not that path in valid JSON (${_odd_error}):\n${_json}")
+    endif()
+    message(STATUS "sdk-provenance: a reason naming an odd path stays valid JSON")
+    # Unbalanced square brackets and semicolons in directory names must not
+    # merge or split the permission records: a group-writable file is still
+    # found, by its own path, with those names around it.
+    _provenance_copy("${_staged}" bracket-names _copy)
+    foreach(_odd_dir "[open" "close]" "mid[dle" "semi;colon" "a]b[c" "z[")
+        execute_process(COMMAND mkdir -m 0755 "${_copy}/sdk/${_odd_dir}" RESULT_VARIABLE _mkdir_rc)
+        if(NOT _mkdir_rc EQUAL 0)
+            message(FATAL_ERROR "sdk-provenance: could not create '${_odd_dir}'")
+        endif()
+        file(WRITE "${_copy}/sdk/${_odd_dir}/f.txt" "x\n")
+        file(CHMOD "${_copy}/sdk/${_odd_dir}/f.txt" FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    endforeach()
+    _provenance_expect("odd directory names around an honest copy" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "is not part of the staged release")
+    file(REMOVE_RECURSE "${_copy}/sdk/[open" "${_copy}/sdk/close]" "${_copy}/sdk/mid[dle" "${_copy}/sdk/semi;colon" "${_copy}/sdk/a]b[c" "${_copy}/sdk/z[")
+    foreach(_odd_dir "[open" "close]" "a]b[c" "z[")
+        execute_process(COMMAND mkdir -m 0755 "${_copy}/sdk/${_odd_dir}" RESULT_VARIABLE _mkdir_rc)
+    endforeach()
+    file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ GROUP_WRITE WORLD_READ)
+    # The empty bracket directories are extra entries of their own, so the
+    # manifest check refuses first; judge the permission scan directly.
+    _pulp_vellum_sdk_mode_mismatch("${_copy}" _bracket_reason)
+    if(NOT _bracket_reason MATCHES "core.hpp has a mode")
+        message(FATAL_ERROR "sdk-provenance: a group-writable file among bracket-named directories was not found (reason '${_bracket_reason}')")
+    endif()
+    message(STATUS "sdk-provenance: bracket-named directories do not hide a later entry's mode")
+    # Every control character in a reason's path stays valid JSON.
+    set(_ctl "")
+    foreach(_code RANGE 1 31)
+        if(NOT _code EQUAL 10)
+            string(ASCII ${_code} _c)
+            string(APPEND _ctl "${_c}")
+        endif()
+    endforeach()
+    _pulp_vellum_json_string("bad${_ctl}end" _ctl_json)
+    string(JSON _ctl_back ERROR_VARIABLE _ctl_error GET "{\"k\": ${_ctl_json}}" k)
+    if(_ctl_error OR NOT _ctl_back STREQUAL "bad${_ctl}end")
+        message(FATAL_ERROR "sdk-provenance: control characters did not round-trip through JSON (${_ctl_error})")
+    endif()
+    message(STATUS "sdk-provenance: every control character round-trips through JSON")
+    _provenance_copy("${_staged}" exec-header _copy)
+    file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
+        OWNER_EXECUTE GROUP_READ WORLD_READ)
+    # The owner-execute bit of every file is the one the anchored manifest
+    # records, so it is authenticated at install: a header that gained it and a
+    # tool that lost it are both refused, and the honest copy above stays the
+    # pinned release.
+    _provenance_expect("a header made executable" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "core.hpp is not executable in the staged release")
+    _provenance_copy("${_staged}" lost-exec _copy)
+    file(CHMOD "${_copy}/vellum_cli.py" FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    _provenance_expect("a tool that lost its x bit" "${_staged}" "${_copy}" "${_root}/pulp.lock" local OFF "vellum_cli.py is executable in the staged release but its owner-execute bit is missing")
+
+    # The copy's own root is made by the install with the installing user's
+    # umask; it is not part of the release, so a group-writable root is fine.
+    _provenance_copy("${_staged}" loose-root _copy)
+    file(CHMOD "${_copy}" DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+        GROUP_READ GROUP_WRITE GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    _provenance_expect("a group-writable install root" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
+
+    # A real `cmake --install` under a group-writable umask, with the install
+    # rule's own arguments: directories are created 0755, so the honest copy
+    # stays the pinned release.
+    set(_dir_perms OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    file(READ "${PULP_SOURCE_DIR}/tools/cmake/PulpInstallRules.cmake" _rules)
+    file(READ "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstallArchive.cmake" _archive_rules)
+    list(JOIN _dir_perms " " _dir_perms_text)
+    if(NOT _rules MATCHES "install\\(DIRECTORY \"\\$\\{_pulp_vellum_sdk_root\\}/\"[^)]*DIRECTORY_PERMISSIONS ${_dir_perms_text}\\)"
+       OR NOT _archive_rules MATCHES "USE_SOURCE_PERMISSIONS DIRECTORY_PERMISSIONS ${_dir_perms_text}\\)")
+        message(FATAL_ERROR "sdk-provenance: the Vellum SDK install rules no longer pin DIRECTORY_PERMISSIONS to ${_dir_perms_text}")
+    endif()
+    set(_umask_proj "${_root}/umask-install")
+    file(REMOVE_RECURSE "${_umask_proj}")
+    file(WRITE "${_umask_proj}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.24)\nproject(umask_install NONE)\n"
+        "install(DIRECTORY \"${_staged}/\" DESTINATION v/0.9.1/sdk USE_SOURCE_PERMISSIONS DIRECTORY_PERMISSIONS ${_dir_perms_text})\n"
+        "install(CODE \"set(PULP_VELLUM_SDK_ROOT [[${_staged}]])\nset(PULP_VELLUM_SDK_DEST \\\"\\\${CMAKE_INSTALL_PREFIX}/v/0.9.1\\\")\")\n"
+        "install(SCRIPT \"${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstallArchive.cmake\")\n")
+    execute_process(COMMAND sh -c "umask 002 && \"$1\" -S \"$2\" -B \"$2/build\" >/dev/null && \"$1\" --install \"$2/build\" --prefix \"$2/prefix\" >/dev/null"
+            sh "${CMAKE_COMMAND}" "${_umask_proj}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: the umask 002 install failed:\n${_out}${_err}")
+    endif()
+    _provenance_expect("an install under umask 002" "${_staged}" "${_umask_proj}/prefix/v/0.9.1" "${_root}/pulp.lock" pinned-release ON)
 
     _provenance_copy("${_staged}" dylib _copy)
     file(APPEND "${_copy}/sdk/lib/libvellum-core.1.dylib" "patched\n")

@@ -25,6 +25,7 @@
 #include <memory>
 #include <thread>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using namespace pulp::render::detail;
 
@@ -123,7 +124,7 @@ TEST_CASE("StagingBufferPool recycles buffers on rapid acquire/release",
           "[render][gpu][pool]") {
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available (headless CI without GPU); skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     std::size_t created = 0;
@@ -156,7 +157,7 @@ TEST_CASE("StagingBufferPool bounds allocation under mixed sizes",
           "[render][gpu][pool]") {
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available; skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     std::size_t created = 0;
@@ -195,7 +196,7 @@ TEST_CASE("StagingBufferPool is safe under concurrent acquire/release",
           "[render][gpu][pool]") {
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available; skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     std::size_t created = 0;
@@ -241,7 +242,7 @@ TEST_CASE("StagingBufferPool destructor releases all buffers",
           "[render][gpu][pool]") {
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available; skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     std::size_t created = 0;
@@ -278,7 +279,7 @@ TEST_CASE("StagingBufferPool clear() drops all tracked buffers",
           "[render][gpu][pool]") {
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available; skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     StagingBufferPool pool(env.device, 4);
@@ -307,7 +308,7 @@ TEST_CASE("StagingBufferPool::discard drops in_flight slot without recycling",
     // without discard(), in_flight_count() would grow linearly.
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available; skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     std::size_t created = 0;
@@ -337,7 +338,7 @@ TEST_CASE("StagingBufferPool separates pools by usage mask",
           "[render][gpu][pool]") {
     auto env = make_dawn_env();
     if (!env.valid()) {
-        SKIP("no Dawn device available; skipping");
+        pulp::test::gpu_unavailable("no Dawn device available");
     }
 
     std::size_t created = 0;

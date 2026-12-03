@@ -518,14 +518,59 @@ gpu-runtime build. The walk classifies `Pulp::gpu-device` and `Pulp::gpu-audio`
 by what their link closure reaches, so a plug-in with the Vellum editor and GPU
 audio has one device, and `cmake-gpu-audio-sdk-consumer` proves it with `nm` on
 the installed-SDK plug-in. Two things follow:
-- The provider keeps gpu-runtime's Dawn bootstrap registry and Dawn's native
-  API internal. So GPU audio in the mode has no Dawn shared-I/O provider
-  (`PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO` is FALSE), and everything built on it
-  reports the provider unavailable. That covers `GpuSpectralMaskSession`, the
-  shared-I/O convolver and the WaveNet session. Only the `GpuCompute` paths
-  run there. `pulp-wgsl-validate` keeps validating shaders there on its own
-  static gpu-runtime device and Dawn, linked by the in-tree integration: it is a
-  build tool that links no UI, so it holds one device layer of its own.
+- The provider exports `gpu_runtime::register_native_dawn_bootstrap`,
+  `gpu_runtime::native_dawn_revision` and
+  `vellum::graphics::dawn_bootstrap_is_registered`, but keeps
+  `gpu_runtime::register_dawn_bootstrap`, `gpu_runtime::dawn_bootstrap_is_registered`
+  and Dawn's native API (`dawn::native::*`, `dawnProcSetProcs`,
+  `dawn::native::metal::GetMTLDevice`) internal. The Dawn shared-I/O provider
+  is built in the mode against only the exported names
+  (`PULP_GPU_AUDIO_DAWN_FROM_PROVIDER`): it installs Dawn through the native
+  bootstrap, whose `true` already means the registry is ready (core may not
+  include `vellum/graphics/dawn_bootstrap.hpp`, so the Vellum query is not
+  used), creates its instance with `wgpu::CreateInstance`, gates readable
+  success on its device-lost flag and the queue and scope results instead of
+  `IsDeviceLost`, refuses `proc_table_override_for_testing`
+  (`proc_override_unsupported_on_provider`), and the native Metal observer
+  matches the device by name and PCI identity. `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
+  is refused in the mode: its probes need that interposer and Pulp's own Dawn.
+  `pulp-wgsl-validate` keeps validating shaders there on its own static
+  gpu-runtime device and Dawn, linked by the in-tree integration: it is a build
+  tool that links no UI, so it holds one device layer of its own.
+- `pulp-gpu-device` links neither Pulp's Skia nor wgpu-native in the mode; it
+  keeps `PULP_HAS_SKIA`/`PULP_HAS_DAWN` and compiles against the provider's
+  headers. Linking Skia there carried `libdawn_combined.a` into every binary
+  linking the device layer, and that archive's `wgpuCreateInstance` (a
+  `dawn_proc` stub whose table nobody installs) won over the provider's, so
+  Dawn calls returned null. `nm -gU <binary> | grep _wgpu` must be empty.
+  `gpu-runtime-installer-topology` checks it (`--mode vellum-provider`).
+- The provider leaves Dawn's proc table to the host: nothing GPU initializes
+  until someone registers gpu-runtime's native bootstrap or an installer. In
+  the mode `pulp-gpu-device` registers the provider's native bootstrap
+  (`gpu_runtime::register_native_dawn_bootstrap({})`) as each image loads
+  (`core/render/src/gpu_provider_dawn_bootstrap.cpp`, kept on the link line by
+  the `_pulp_gpu_provider_dawn_bootstrap_anchor` `-u` option). GpuSurface and
+  GpuCompute are the provider's classes there, so no Pulp code runs on their
+  create path and nothing lazier is possible without a hook. The Vellum-backed
+  `Pulp::render` carries the device layer, so a consumer linking only
+  `Pulp::render` gets it too (`pulp-test-gpu-render-only-consumer`).
+- **Never store a Pulp code address in gpu-runtime's proc-installer slot from
+  library code.** Pulp plug-ins built against one SDK share one provider image
+  (same `@rpath` install name), so the slot is process-wide and a plug-in image
+  can unload before any device exists (a DAW scan, a reload); an installer
+  pointing into it then crashes the next plug-in. The load-time registration is
+  provider code acting on provider data. `pulp-test-gpu-provider-image-unload`
+  loads, unloads and loads two images to prove it. A host's own installer
+  (`pulp::render::set_dawn_proc_installer`, the gpu-runtime setter) still decides
+  for every Dawn object even though the bootstrap registered first
+  (`pulp-test-gpu-proc-installer-host-policy`).
+- GPU audio's shared-I/O provider, which creates its Dawn instance directly,
+  goes through `ensure_dawn_procs()` like everything else. The registry accepts
+  a later bundle registration of the same revision. Never give a test its own
+  static-init bootstrap: that is what hid the missing bootstrap, since GPU NAM calls the
+  public API, not GPU audio's seam. GPU tests ask the OS
+  (`test/support/gpu_device_expectation.hpp`) and fail on real hardware when a
+  device is expected but missing.
 - Pulp's gpu-runtime log, trace and Skia log hooks are not built in the mode,
   because the provider installs Vellum's. A Pulp hook would replace them.
 - Neither `pulp-gpu-device` nor `pulp-gpu-compute` links Pulp's Skia, Skia's
