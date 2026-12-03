@@ -4478,7 +4478,8 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 ## Plug-in instance hook and the editor's Dawn bootstrap
 
 Format adapters announce each instance's bundle to
-`runtime::notify_plugin_instance_created` before any editor exists. In a Vellum-UI tree GPU
-audio's hook then registers Dawn's native bootstrap with that bundle. The
+`runtime::notify_plugin_instance_created` before any editor exists. In a Vellum-UI tree the
+GPU device layer's hook (`core/render/src/gpu_provider_dawn_bootstrap.cpp`) then registers
+Dawn's native bootstrap with that bundle. The
 Vellum editor host's own later registration of the same revision is accepted,
 so an editor opened afterwards finds Dawn already bootstrapped.

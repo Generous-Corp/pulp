@@ -51,6 +51,8 @@
 #include <pulp/gpu_audio/gpu_wavenet_realtime_node.hpp>
 #include <pulp/runtime/plugin_instance_hooks.hpp>
 
+#include "plugin_instance_hook_table.hpp"
+
 #include <clap/clap.h>
 
 #include <algorithm>
@@ -525,6 +527,15 @@ enum class Fault {
     HangProvider, // the provider accepts work and never completes it
 };
 
+/// Deletes CLAP adapter state through clap_destroy(), as a host's destroy would,
+/// so everything clap_init() registered (the main-thread backend among it) is
+/// released with it.
+struct ClapDestroy {
+    void operator()(format::clap_adapter::PulpClapPlugin* p) const {
+        format::clap_adapter::clap_destroy(&p->plugin);
+    }
+};
+
 /// Drives one plug-in through the real CLAP adapter the way a host would.
 /// The GPU worker is modelled deterministically: after each callback it is
 /// pumped unless a test has starved it.
@@ -739,13 +750,7 @@ class ClapSession {
     }
 
   private:
-    // clap_destroy() deletes the adapter state, as a host's destroy would; the
-    // deleter also runs when a failed clap_init() unwinds the constructor.
-    struct ClapDestroy {
-        void operator()(format::clap_adapter::PulpClapPlugin* p) const {
-            format::clap_adapter::clap_destroy(&p->plugin);
-        }
-    };
+    // The deleter also runs when a failed clap_init() unwinds the constructor.
     std::unique_ptr<format::clap_adapter::PulpClapPlugin, ClapDestroy> plugin_{
         new format::clap_adapter::PulpClapPlugin()};
     bool active_ = false;
@@ -1157,42 +1162,89 @@ std::unique_ptr<format::Processor> make_hook_probe() {
 }
 
 std::vector<int> g_order;
-void first_hook(std::string_view) noexcept {
-    g_order.push_back(1);
-}
-void second_hook(std::string_view) noexcept {
-    g_order.push_back(2);
+template <int N> void numbered_hook(std::string_view) noexcept {
+    g_order.push_back(N);
 }
 
 } // namespace instance_hook
 
+// The hook table itself, on instances of its own, so nothing here reaches the
+// process table or a real hook.
 TEST_CASE("Plug-in instance hooks run once each, in registration order",
           "[runtime][instance-hook]") {
-    REQUIRE(runtime::add_plugin_instance_hook(&instance_hook::first_hook));
-    REQUIRE(runtime::add_plugin_instance_hook(&instance_hook::second_hook));
-    REQUIRE(runtime::add_plugin_instance_hook(&instance_hook::first_hook));
-    CHECK_FALSE(runtime::add_plugin_instance_hook(nullptr));
-    runtime::notify_plugin_instance_created("com.pulp.test.order");
-    CHECK(instance_hook::g_order == std::vector<int>{1, 2});
+    using namespace instance_hook;
+    runtime::detail::PluginInstanceHookTable table;
+    g_order.clear();
+    REQUIRE(table.add(&numbered_hook<1>));
+    REQUIRE(table.add(&numbered_hook<2>));
+    REQUIRE(table.add(&numbered_hook<1>));
+    CHECK_FALSE(table.add(nullptr));
+    table.notify("com.pulp.test.order");
+    CHECK(g_order == std::vector<int>{1, 2});
 }
 
-TEST_CASE("A CLAP instance announces its bundle before its Processor is constructed",
-          "[clap][instance-hook]") {
+TEST_CASE("A full plug-in instance hook table refuses a new hook and keeps its own",
+          "[runtime][instance-hook]") {
     using namespace instance_hook;
-    REQUIRE(runtime::add_plugin_instance_hook(&record_announcement));
-    auto plugin = std::make_unique<format::clap_adapter::PulpClapPlugin>();
+    static_assert(runtime::kMaxPluginInstanceHooks == 8);
+    runtime::detail::PluginInstanceHookTable table;
+    g_order.clear();
+    REQUIRE(table.add(&numbered_hook<1>));
+    REQUIRE(table.add(&numbered_hook<2>));
+    REQUIRE(table.add(&numbered_hook<3>));
+    REQUIRE(table.add(&numbered_hook<4>));
+    REQUIRE(table.add(&numbered_hook<5>));
+    REQUIRE(table.add(&numbered_hook<6>));
+    REQUIRE(table.add(&numbered_hook<7>));
+    REQUIRE(table.add(&numbered_hook<8>));
+    CHECK_FALSE(table.add(&numbered_hook<9>));
+    // A hook already registered is still accepted, as the same copy.
+    CHECK(table.add(&numbered_hook<4>));
+    table.notify("com.pulp.test.full");
+    CHECK(g_order == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
+}
+
+namespace instance_hook {
+
+// Creates a CLAP instance of the hook probe the way a host would, with the
+// adapter state released through clap_destroy() however the caller leaves.
+std::unique_ptr<format::clap_adapter::PulpClapPlugin, ClapDestroy> create_hook_probe_instance() {
+    std::unique_ptr<format::clap_adapter::PulpClapPlugin, ClapDestroy> plugin{
+        new format::clap_adapter::PulpClapPlugin()};
     plugin->factory = &make_hook_probe;
     // What the CLAP factory's create_plugin copies from the plug-in's record.
     plugin->descriptor_snapshot.bundle_id = kHookBundle;
     plugin->plugin.plugin_data = plugin.get();
     REQUIRE(format::clap_adapter::clap_init(&plugin->plugin));
+    return plugin;
+}
+
+} // namespace instance_hook
+
+TEST_CASE("A CLAP instance announces its bundle before its Processor is constructed",
+          "[clap][instance-hook]") {
+    using namespace instance_hook;
+    REQUIRE(runtime::add_plugin_instance_hook(&record_announcement));
+    g_announced.clear();
+    g_announced_at_construction.clear();
+    const auto plugin = create_hook_probe_instance();
     CHECK(g_announced == std::vector<std::string>{kHookBundle});
     REQUIRE(g_announced_at_construction.size() == 1);
     CHECK(g_announced_at_construction.front() == std::vector<std::string>{kHookBundle});
+}
+
 #if defined(PULP_TEST_DAWN_FROM_PROVIDER)
-    // On Vellum's provider library the GPU device layer's hook registered Dawn's bootstrap
-    // for that bundle. A registration that names another Dawn revision is
-    // refused, and the refusal names the bundle that owns the proc table.
+// On Vellum's provider library the GPU device layer's hook registers Dawn's
+// bootstrap with the announced bundle, and the provider's registry keeps the
+// first bundle it is given. Every CLAP instance created in a process announces
+// one, so this case is hidden and runs alone in a process of its own
+// (pulp-test-gpu-audio-plugin-boundary-continuity-provider-ownership).
+TEST_CASE("A CLAP instance's bundle owns the provider's Dawn proc table",
+          "[.provider-ownership][clap][instance-hook][vellum-provider]") {
+    using namespace instance_hook;
+    const auto plugin = create_hook_probe_instance();
+    // A registration that names another Dawn revision is refused, and the
+    // refusal names the bundle that owns the proc table.
     std::string error;
     const vellum::graphics::DawnBootstrap probe{
         .abi_version = vellum::graphics::kDawnBootstrapAbiVersion,
@@ -1203,8 +1255,8 @@ TEST_CASE("A CLAP instance announces its bundle before its Processor is construc
         "com.pulp.test.other-bundle", probe, "not-this-process-revision", &error));
     INFO("refusal: " << error);
     CHECK(error.find(std::string("bundle ") + kHookBundle) != std::string::npos);
-#endif
 }
+#endif
 
 #if defined(PULP_TEST_DAWN_FROM_PROVIDER)
 #include "support/gpu_device_expectation.hpp"

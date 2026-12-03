@@ -57,16 +57,18 @@ const bool bootstrap_registered = [] {
 
 // A refusal goes to stderr, as above.
 void register_plugin_bundle(std::string_view bundle_id) noexcept {
-    std::string error;
-    bool registered = false;
+    const auto bundle_length = static_cast<int>(bundle_id.size());
     try {
-        registered = gpu_runtime::register_native_dawn_bootstrap(bundle_id, &error);
-    } catch (...) {
-        error = "the bootstrap threw";
-    }
-    if (!registered) {
+        std::string error;
+        if (gpu_runtime::register_native_dawn_bootstrap(bundle_id, &error))
+            return;
         std::fprintf(stderr, "GPU device layer: Dawn bootstrap for '%.*s' was refused: %s\n",
-                     static_cast<int>(bundle_id.size()), bundle_id.data(), error.c_str());
+                     bundle_length, bundle_id.data(), error.c_str());
+    } catch (...) {
+        // Nothing that can allocate here: the bootstrap may have thrown because
+        // an allocation failed.
+        std::fprintf(stderr, "GPU device layer: Dawn bootstrap for '%.*s' threw\n", bundle_length,
+                     bundle_id.data());
     }
 }
 

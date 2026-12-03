@@ -1088,8 +1088,17 @@ if(PULP_HAS_CLAP)
         LIBRARIES pulp::gpu-audio ${_pulp_gpu_boundary_format} pulp::audio-analysis clap
                   pulp-test-gpu-expectation
         COMPILE_DEFINITIONS ${_pulp_gpu_boundary_defs}
-        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src ${CMAKE_SOURCE_DIR}/core/runtime/src
         PROPERTIES RESOURCE_LOCK pulp_gpu)
+    # The provider's Dawn registry keeps the first bundle a CLAP instance
+    # announces, so the case that checks which bundle owns it is hidden from
+    # the discovered cases and runs alone, in a process of its own.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        add_test(NAME pulp-test-gpu-audio-plugin-boundary-continuity-provider-ownership
+            COMMAND pulp-test-gpu-audio-plugin-boundary-continuity "[.provider-ownership]")
+        set_tests_properties(pulp-test-gpu-audio-plugin-boundary-continuity-provider-ownership
+            PROPERTIES RESOURCE_LOCK pulp_gpu)
+    endif()
     # The same boundary for the architecture-neutral neural node, over a
     # GPU-backed (fake provider) family and CPU-only families.
     pulp_add_test_suite(pulp-test-gpu-neural-plugin-boundary-continuity
