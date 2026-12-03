@@ -124,8 +124,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/mcp/mcp_gpu_tools.cpp",
           "state": "pulp-owned-retained",
-          "revision": "18525d5b75e49617f49d4b4ad842b8da0b249676",
-          "object_id": "b7aeeb320c7164eaac7cd570ca58902888621808",
+          "revision": "0cbde104260b90044021073ee5550ac1852cd6e9",
+          "object_id": "540c1f3906a9fbc45ef60aca8c9f2d506bafa266",
           "object_type": "blob"
         },
         {
@@ -1666,8 +1666,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/mcp/mcp_gpu_tools.cpp",
           "state": "pulp-owned-retained",
-          "revision": "18525d5b75e49617f49d4b4ad842b8da0b249676",
-          "object_id": "b7aeeb320c7164eaac7cd570ca58902888621808",
+          "revision": "0cbde104260b90044021073ee5550ac1852cd6e9",
+          "object_id": "540c1f3906a9fbc45ef60aca8c9f2d506bafa266",
           "object_type": "blob"
         }
       ],

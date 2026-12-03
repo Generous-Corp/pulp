@@ -14,6 +14,7 @@
 #include <pulp/view/widget_bridge.hpp>
 #include <pulp/platform/child_process.hpp>
 #include <pulp/state/store.hpp>
+#include "import_asset_options.hpp"
 #include "import_detect.hpp"
 #include "annotated_capture.hpp"
 #include "import_timing.hpp"
@@ -574,6 +575,7 @@ std::string current_utc_timestamp() {
 // Per-stage timing breakdown printed on a successful import — struct and
 // formatters live in import_timing.hpp; main() only stamps the boundaries.
 using pulp::import_design::format_import_timing_line;
+using pulp::import_design::make_asset_options;
 using pulp::import_design::StageTimings;
 using pulp::import_design::unsafe_zip_entry_reason;
 using pulp::import_design::ZipMemberSet;
@@ -634,29 +636,6 @@ bool has_blocking_asset_diagnostic(const IRAssetManifest& manifest) {
         }
     }
     return false;
-}
-
-DesignIrAssetOptions
-make_asset_options(const std::string& input_file, const std::string& input_url,
-                   bool allow_network_fetch, int asset_timeout_ms,
-                   const std::string& asset_cache_dir,
-                   const std::unordered_map<std::string, std::string>& expected_asset_hashes,
-                   const std::vector<fs::path>& extra_asset_roots = {}) {
-    DesignIrAssetOptions asset_options;
-    asset_options.allow_network_fetch = allow_network_fetch;
-    asset_options.network_timeout_ms = asset_timeout_ms;
-    if (!asset_cache_dir.empty()) asset_options.cache_directory = asset_cache_dir;
-    if (!input_url.empty()) asset_options.base_url = input_url;
-    if (!input_file.empty()) {
-        std::error_code ec;
-        auto input_path = fs::weakly_canonical(fs::path(input_file), ec);
-        if (ec) input_path = fs::absolute(fs::path(input_file), ec);
-        asset_options.base_directory = ec ? fs::path(input_file).parent_path()
-                                          : input_path.parent_path();
-    }
-    asset_options.expected_hash_by_uri = expected_asset_hashes;
-    asset_options.extra_asset_roots = extra_asset_roots;
-    return asset_options;
 }
 
 struct CppOutputPaths {
