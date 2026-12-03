@@ -999,6 +999,17 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
         REQUIRE(instance["capabilities"].size() == 3);
         CHECK(choc::json::toString(instance["capabilities"], false)
                   .find("dev.pulp.gpu/health.read@1") != std::string::npos);
+#elif PULP_TEST_INSTALLED_CONTROL_CONTRACT
+        // The contract composition (the UI comes from Vellum) serves GPU health
+        // through Vellum, and its installed host adds session control and a
+        // parameter gesture to the two reads.
+        REQUIRE(instance["capabilities"].size() == 4);
+        const auto encoded = choc::json::toString(instance["capabilities"], false);
+        for (const auto capability :
+             {"dev.pulp.instance/read@1", "dev.pulp.state/read@1", "dev.pulp.session/control@1",
+              "dev.pulp.state/parameter-gesture@1"})
+            CHECK(encoded.find(capability) != std::string::npos);
+        CHECK(encoded.find("dev.pulp.gpu/health.read@1") == std::string::npos);
 #else
         REQUIRE(instance["capabilities"].size() == 2);
         CHECK(choc::json::toString(instance["capabilities"], false)
