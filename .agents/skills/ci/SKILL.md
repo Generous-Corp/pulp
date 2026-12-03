@@ -14053,6 +14053,26 @@ about that path are not obvious:
   Vellum main's head equals the head recorded in the last *successful* run's
   receipt artifact, and it uploads that receipt only when the whole run is
   green, so a red night is retried on the next one rather than forgotten.
+- **A reuse source is usually a merge-queue run.** Vellum's GPU proof skips
+  the build when the tree is unchanged and names the run whose evidence it
+  reuses, and that run is normally the `merge_group` run on
+  `gh-readonly-queue/main/...` that built the same tree. The candidate runs
+  and a manual `vellum_run_id` pin must be main pushes, but each reuse hop
+  accepts a main push or a main merge-queue run (never a pull-request,
+  dispatch or other-branch run). Requiring a main push at every hop made
+  every resolve fail. Each hop must stay on one tree: the notice's tree is the
+  referring run's own, and the source run must have built it.
+- **The proof is the workflow file, not its name.** Runs count only when their
+  `path` is `.github/workflows/gpu-macos.yml` and their `workflow_id` is the
+  one the API lists for it; any workflow can copy the display name.
+- **Extraction requires a patched tarfile `data` filter** (3.9.23, 3.10.18,
+  3.11.13, 3.12.11, 3.13.4, 3.14.0b3 or later; older builds expose the filter
+  but carry CVE-2025-4517) and refuses before writing anything otherwise. Any
+  symlink member is refused (the SDK ships none). The extracted tree is walked
+  again afterwards, and a directory the walk cannot list fails it, so
+  containment does not rest on tarfile alone. A manual `vellum_run_id` pin
+  follows its reuse chain with the same workflow and tree checks.
+
 ### Cutover trial deletion build
 
 `cutover-trial.yml` (manual dispatch only, GitHub-hosted `macos-15`, advisory)
@@ -14190,3 +14210,13 @@ bump failed" issue and the next success closes it, and the run still goes red.
 The workflow never arms or merges, closes a superseded older bump PR, and does
 not reopen a bump PR a human closed. Its cron is slower than hourly on purpose,
 so it needs no `schedule-backstop.json` entry.
+
+GitHub drops scheduled runs: this cron fired three times in its first two and
+a half days, so v0.2.5 sat unpinned until a manual dispatch. The workflow
+therefore also runs on every push to main, which is the trigger that notices a
+release. A run with nothing new costs one API call: `--latest` returns before
+downloading anything, and the token step stays behind `changed == 'true'`. The
+concurrency group keeps at most one pending run, so bursts do not pile up. A
+push-triggered refusal opens the tracking issue but does not comment on it
+again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
+posted on every merge.

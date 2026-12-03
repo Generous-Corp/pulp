@@ -1180,6 +1180,100 @@ TEST_CASE("CLAP state extension round-trips plugin-owned payload", "[clap][entry
     clap_entry.deinit();
 }
 
+TEST_CASE("CLAP requests an active state restore's latency restart before returning",
+          "[clap][entry][state][latency][restart]") {
+    class LatencyStateProcessor final : public test_clap::TestProcessor {
+      public:
+        int latency_samples() const override {
+            return plugin_state == "ladder" ? 32 : 0;
+        }
+        bool deserialize_plugin_state(std::span<const uint8_t> data) override {
+            const int prior = latency_samples();
+            if (!TestProcessor::deserialize_plugin_state(data))
+                return false;
+            if (latency_samples() != prior)
+                flag_latency_changed();
+            return true;
+        }
+    };
+
+    ScopedClapFactory record([]() -> std::unique_ptr<pulp::format::Processor> {
+        return std::make_unique<LatencyStateProcessor>();
+    });
+    REQUIRE(clap_entry.init("test"));
+    auto* factory =
+        static_cast<const clap_plugin_factory_t*>(clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+    REQUIRE(factory);
+    auto* descriptor = factory->get_plugin_descriptor(factory, 0);
+    REQUIRE(descriptor);
+
+    ParamFlushHost host;
+    struct RestartContext {
+        const clap_plugin_t* plugin = nullptr;
+        unsigned count = 0;
+    } context;
+    clap_host_t restart_host = host.host;
+    restart_host.host_data = &context;
+    restart_host.get_extension = nullptr;
+    restart_host.request_restart = [](const clap_host_t* h) {
+        auto& ctx = *static_cast<RestartContext*>(h->host_data);
+        ++ctx.count;
+        ctx.plugin->deactivate(ctx.plugin);
+        (void)ctx.plugin->activate(ctx.plugin, 48000.0, 1, 64);
+    };
+    const auto* plugin = factory->create_plugin(factory, &restart_host, descriptor->id);
+    REQUIRE(plugin);
+    context.plugin = plugin;
+    REQUIRE(plugin->init(plugin));
+
+    auto* processor = test_clap::g_last_processor;
+    REQUIRE(processor);
+    auto* state =
+        static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+    auto* latency =
+        static_cast<const clap_plugin_latency_t*>(plugin->get_extension(plugin, CLAP_EXT_LATENCY));
+    REQUIRE(state);
+    REQUIRE(latency);
+
+    MemoryStream saved;
+    clap_ostream_t out{.ctx = &saved, .write = stream_write};
+    processor->plugin_state = "ladder";
+    REQUIRE(state->save(plugin, &out));
+    processor->plugin_state.clear();
+    clap_istream_t in{.ctx = &saved, .read = stream_read};
+
+    SECTION("active restore") {
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        REQUIRE(latency->get(plugin) == 0u);
+
+        MemoryStream invalid;
+        clap_istream_t empty{.ctx = &invalid, .read = stream_read};
+        REQUIRE_FALSE(state->load(plugin, &empty));
+        REQUIRE(context.count == 0);
+
+        REQUIRE(state->load(plugin, &in));
+        REQUIRE(context.count == 1);
+        REQUIRE(latency->get(plugin) == 32u);
+        saved.read_offset = 0;
+        REQUIRE(state->load(plugin, &in));
+        plugin->on_main_thread(plugin);
+        REQUIRE(context.count == 1);
+    }
+
+    SECTION("inactive restore") {
+        REQUIRE(state->load(plugin, &in));
+        REQUIRE(context.count == 0);
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        REQUIRE(latency->get(plugin) == 32u);
+        plugin->on_main_thread(plugin);
+        REQUIRE(context.count == 0);
+    }
+
+    plugin->deactivate(plugin);
+    plugin->destroy(plugin);
+    clap_entry.deinit();
+}
+
 TEST_CASE("CLAP state omits the parameter store for a processor that carries its parameters",
           "[clap][entry][state][owned-state]") {
     REQUIRE(clap_entry.init("test"));

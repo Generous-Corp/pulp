@@ -321,7 +321,14 @@
 
     # GPU compute tests.
     add_executable(pulp-test-gpu-compute test_gpu_compute.cpp)
-    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain)
+    target_link_libraries(pulp-test-gpu-compute PRIVATE pulp::gpu-compute pulp::signal Catch2::Catch2WithMain
+        pulp-test-gpu-expectation)
+    # On Vellum's provider library the suite is a plain consumer of the public
+    # GpuCompute API, with nothing registering Dawn's bootstrap but the device
+    # layer itself, which does it as the image loads.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        target_compile_definitions(pulp-test-gpu-compute PRIVATE PULP_TEST_DAWN_FROM_PROVIDER=1)
+    endif()
     catch_discover_tests(pulp-test-gpu-compute ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
     # Read the production library identity; probes do not initialize it.
@@ -769,7 +776,7 @@
             add_executable(pulp-test-gpu-dawn-shared-io-provider-conformance
                 test_gpu_dawn_shared_io_provider_conformance.cpp)
             target_link_libraries(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
-                pulp::gpu-audio Catch2::Catch2WithMain)
+                pulp::gpu-audio Catch2::Catch2WithMain pulp-test-gpu-expectation)
             target_include_directories(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE
                 ../core/gpu_audio/src)
             target_compile_definitions(pulp-test-gpu-dawn-shared-io-provider-conformance PRIVATE

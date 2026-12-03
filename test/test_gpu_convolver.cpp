@@ -36,6 +36,7 @@
 #include <thread>
 #include <tuple>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 namespace {
 
@@ -129,7 +130,7 @@ std::vector<std::vector<float>> render_full_tail(std::uint32_t channels, std::ui
         node.set_provider_policy(pulp::gpu_audio::GpuConvolver::ProviderPolicy::StagedBlocking));
     REQUIRE(node.prepare());
     if (!node.gpu_available())
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     std::vector<std::vector<float>> output(channels, std::vector<float>(output_size, 0.0f));
     std::vector<std::vector<float>> input_block(channels, std::vector<float>(block, 0.0f));
@@ -175,7 +176,7 @@ TEST_CASE("GpuConvolver matches direct convolution", "[gpu_audio][convolver][gpu
     REQUIRE(node.set_provider_policy(GpuConvolver::ProviderPolicy::StagedBlocking));
     REQUIRE(node.prepare());
     if (!node.gpu_available())
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
     REQUIRE(node.fft_size() >= BS + M);
 
     constexpr int NBLK = 8;
@@ -1565,7 +1566,7 @@ TEST_CASE("GpuConvolver staged status is honest and reports a lost device",
     REQUIRE(convolver.prepare());
     auto* device = GpuConvolverTestAccess::staged_compute(convolver);
     if (device == nullptr)
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
 
     // Positive control: a live staged device proves neither the provider nor
     // the engine, and nothing has been latched.
@@ -1611,7 +1612,7 @@ TEST_CASE("GpuMultiConvolver status declares silence with no fallback",
     CHECK(status.provider_state == GpuAudioProviderState::Uninitialized);
     CHECK(multi.fenced());
     if (!multi.prepare())
-        SKIP(kNoGpu);
+        pulp::test::gpu_unavailable(kNoGpu);
     status = validated(multi.status_snapshot());
     CHECK(status.provider_state == GpuAudioProviderState::Degraded);
     CHECK(status.fallback_policy == MissPolicy::Silence);

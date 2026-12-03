@@ -138,6 +138,25 @@ print(json.dumps({'data': {'repository': result}}))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("live repair-claim lane-b", result.stderr)
 
+    def test_a_hostile_claim_owner_is_inert_in_the_suggested_assignment(self):
+        owner = "x;touch${IFS}/tmp/p"  # a take accepts any non-space run
+        comments = [{"id": 10, "body": self.MINE},
+                    {"id": 11, "body": f"repair-claim-taken: {owner} from lane-a reason=idle"}]
+        result = self.run_check(comments, own="lane-a")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("PULP_REPAIR_CLAIM_ID=<claim-id> in the environment of the retry command", result.stderr)
+        self.assertNotIn("PULP_REPAIR_CLAIM_ID=x;touch", result.stderr)
+
+    def test_a_control_character_in_claim_owner_is_escaped_in_stderr(self):
+        owner = "lane-\x1b[31mred"
+        comments = [{"id": 10, "body": self.MINE},
+                    {"id": 11, "body": f"repair-claim-taken: {owner} from lane-a reason=idle"}]
+        result = self.run_check(comments, own="lane-a")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotRegex(result.stderr.rstrip("\n"), r"[\x00-\x1f\x7f-\x9f]")
+        self.assertIn("lane-\\x1b[31mred", result.stderr)
+        self.assertIn("PULP_REPAIR_CLAIM_ID=<claim-id> in the environment of the retry command", result.stderr)
+
     def test_a_record_does_not_exempt_another_sessions_claim(self):
         _, lane = self.worktrees()
         self.record(lane)
@@ -427,6 +446,14 @@ prepush_claim_check_final
         result = self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"])
         self.assertEqual(result.returncode, 1)
         self.assertIn("live repair-claim lane-a", result.stderr)
+
+    def test_refusal_names_the_own_claim_fix_with_the_claim_id(self):
+        result = self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("If this is your own claim, set PULP_REPAIR_CLAIM_ID=<claim-id> in the environment of the retry command and push again.", result.stderr)
+        # The advertised fix works: the same claim id passes once named.
+        self.assertEqual(self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"],
+                                        extra_env={"PULP_REPAIR_CLAIM_ID": "lane-a"}).returncode, 0)
 
     def test_own_claim_passes(self):
         self.assertEqual(self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Z"], own="lane-a").returncode, 0)

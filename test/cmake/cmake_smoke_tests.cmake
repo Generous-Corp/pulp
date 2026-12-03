@@ -522,6 +522,16 @@ if(PULP_BUILD_WEBVIEW)
         LABELS "cmake;sdk;install")
 endif()
 
+# GPU-audio option combinations that cannot build are refused at configure
+# (tools/cmake/PulpGpuAudioProviderIdentity.cmake), and only those.
+add_test(NAME cmake-gpu-audio-option-combinations
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-option-combinations
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_option_combinations.cmake)
+set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
 add_test(NAME cmake-gpu-audio-sdk-consumer
@@ -800,6 +810,7 @@ if(PULP_ENABLE_INSPECTOR)
             COMMAND ${CMAKE_COMMAND}
                 -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
                 -DEXPECTED=${_pulp_control_composition}
+                "-DVELLUM_UI=${PULP_UI_FROM_VELLUM_IN_TREE}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_composition_export.cmake)
         set_tests_properties(cmake-control-composition-export PROPERTIES
             LABELS "cmake;sdk;control"

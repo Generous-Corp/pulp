@@ -1171,10 +1171,9 @@ struct Harness {
         active = false;
     }
 
-    void reactivate() {
+    void reactivate(double rate = 48000.0) {
         REQUIRE_FALSE(active);
-        REQUIRE(clap_adapter::clap_activate(
-            &plugin.plugin, 48000.0, 32, kFrames));
+        REQUIRE(clap_adapter::clap_activate(&plugin.plugin, rate, 32, kFrames));
         active = true;
     }
 
@@ -5126,7 +5125,11 @@ TEST_CASE("CLAP requests a main-thread callback for a pending non-realtime tick"
 namespace {
 
 // A processor that flags a latency or tail change from process() when asked.
-struct LatencyTailTrigger { bool latency = false; bool tail = false; };
+struct LatencyTailTrigger {
+    bool latency = false;
+    bool tail = false;
+    bool latency_on_prepare = false;
+};
 LatencyTailTrigger g_lat_trigger;
 int g_host_latency_changed = 0;
 int g_host_tail_changed = 0;
@@ -5147,6 +5150,15 @@ int g_lat_reported = kDirectLatency;
 const clap_plugin_t* g_lat_plugin = nullptr;
 int g_lat_seen_by_host = -1;
 
+struct ObserveHostLatency {
+    explicit ObserveHostLatency(const clap_plugin_t& plugin) {
+        g_lat_plugin = &plugin;
+    }
+    ~ObserveHostLatency() {
+        g_lat_plugin = nullptr;
+    }
+};
+
 class LatencyProcessor : public Processor {
 public:
     PluginDescriptor descriptor() const override {
@@ -5158,7 +5170,19 @@ public:
         return d;
     }
     void define_parameters(state::StateStore&) override {}
-    void prepare(const PrepareContext&) override {}
+    void prepare(const PrepareContext& ctx) override {
+        if (!g_lat_trigger.latency_on_prepare)
+            return;
+        g_lat_reported = ctx.sample_rate == 96000.0 ? kSpectralLatency : kDirectLatency;
+        flag_latency_changed();
+    }
+    bool deserialize_plugin_state(std::span<const uint8_t> bytes) override {
+        if (bytes.size() != 1)
+            return false;
+        g_lat_reported = bytes.front();
+        flag_latency_changed();
+        return true;
+    }
     // Reported latency is a test-settable global rather than a member so a
     // test can move it at the same instant it raises the flag, the way a
     // render-mode switch flips FIR taps and its reported delay together.
@@ -5177,10 +5201,11 @@ std::unique_ptr<Processor> make_latency() { return std::make_unique<LatencyProce
 void host_latency_changed(const clap_host_t*) {
     ++g_host_latency_changed;
     // A host told "latency changed" re-reads it. `clap_plugin_latency->get()`
-    // is `[main-thread & (being-activated | active)]` and both call sites
-    // below are inside one of those windows.
-    if (g_lat_plugin) g_lat_seen_by_host = static_cast<int>(
-        clap_generic::latency_get(g_lat_plugin));
+    // is valid as soon as this callback runs.
+    if (g_lat_plugin) {
+        g_lat_seen_by_host = static_cast<int>(clap_generic::latency_get(g_lat_plugin));
+        clap_adapter::clap_on_main_thread(g_lat_plugin);
+    }
 }
 void host_tail_changed(const clap_host_t*) { ++g_host_tail_changed; }
 const clap_host_latency_t g_host_latency_ext{host_latency_changed};
@@ -5217,6 +5242,7 @@ TEST_CASE("CLAP delivers latency/tail changed() to the host on the main thread",
     InputEventList empty;
 
     SECTION("latency change requests a callback, then a restart from the main thread") {
+        g_lat_reported = kSpectralLatency;
         g_lat_trigger.latency = true;
         REQUIRE(h.run(empty) != CLAP_PROCESS_ERROR);
         REQUIRE(g_request_callback_count == 1);  // asked for the main thread
@@ -5275,7 +5301,7 @@ TEST_CASE("CLAP latency change on an active plugin requests a restart and "
     clap_host_t host = make_fake_host();
     host.get_extension = host_get_extension_caps;
     h.plugin.host = &host;
-    g_lat_plugin = &h.plugin.plugin;
+    const ObserveHostLatency observe(h.plugin.plugin);
 
     InputEventList empty;
 
@@ -5300,6 +5326,8 @@ TEST_CASE("CLAP latency change on an active plugin requests a restart and "
     REQUIRE(g_host_latency_changed == 0);
     REQUIRE(g_lat_seen_by_host == -1);
 
+    REQUIRE(clap_generic::latency_get(&h.plugin.plugin) == kDirectLatency);
+
     // The host honours the restart.
     h.deactivate();
     REQUIRE(g_host_latency_changed == 0);  // still nothing across the gap
@@ -5320,7 +5348,6 @@ TEST_CASE("CLAP latency change on an active plugin requests a restart and "
     h.reactivate();
     REQUIRE(g_host_latency_changed == 0);
 
-    g_lat_plugin = nullptr;
 }
 
 // A host may take arbitrarily long to honour a restart, or decline it outright.
@@ -5340,7 +5367,7 @@ TEST_CASE("CLAP coalesces repeated latency changes into one restart request",
     clap_host_t host = make_fake_host();
     host.get_extension = host_get_extension_caps;
     h.plugin.host = &host;
-    g_lat_plugin = &h.plugin.plugin;
+    const ObserveHostLatency observe(h.plugin.plugin);
 
     InputEventList empty;
 
@@ -5367,59 +5394,117 @@ TEST_CASE("CLAP coalesces repeated latency changes into one restart request",
     REQUIRE(g_lat_seen_by_host == kSpectralLatency);
 
     // Having been honoured, the latch re-arms for the next change.
-    g_lat_reported = kSpectralLatency;
+    g_lat_reported = kDirectLatency;
     g_lat_trigger.latency = true;
     REQUIRE(h.run(empty) != CLAP_PROCESS_ERROR);
     clap_adapter::clap_on_main_thread(&h.plugin.plugin);
     REQUIRE(g_request_restart_count == 2);
 
-    g_lat_plugin = nullptr;
 }
 
-// The restart requirement is scoped to an ACTIVE plugin: "If the plugin is
-// activated, call host->request_restart()". An inactive plugin is rendering
-// nothing and no delay compensation is in force, so the value is free to move
-// and asking a host to restart a plugin that is already stopped is noise.
-TEST_CASE("CLAP latency change on an inactive plugin reports without a restart",
+TEST_CASE("CLAP settles inactive state and prepare latency at activation",
           "[clap][latency][restart][conformance]") {
     g_lat_trigger = {};
     g_host_latency_changed = 0;
-    g_request_callback_count = 0;
+    g_host_tail_changed = 0;
     g_request_restart_count = 0;
     g_lat_seen_by_host = -1;
     g_lat_reported = kDirectLatency;
 
-    Harness h(make_latency);
     clap_host_t host = make_fake_host();
     host.get_extension = host_get_extension_caps;
-    h.plugin.host = &host;
-    g_lat_plugin = &h.plugin.plugin;
 
+    SECTION("initial state load is reflected in the first activation") {
+        const auto destroy = [](clap_adapter::PulpClapPlugin* instance) {
+            if (instance->is_active)
+                clap_adapter::clap_deactivate(&instance->plugin);
+            clap_adapter::clap_destroy(&instance->plugin);
+        };
+        const std::unique_ptr<clap_adapter::PulpClapPlugin, decltype(destroy)> plugin(
+            new clap_adapter::PulpClapPlugin, destroy);
+        plugin->factory = make_latency;
+        plugin->plugin.plugin_data = plugin.get();
+        plugin->host = &host;
+        REQUIRE(clap_adapter::clap_init(&plugin->plugin));
+        const std::array<uint8_t, 1> latency{32};
+        REQUIRE(plugin->processor->deserialize_plugin_state(latency));
+        REQUIRE(clap_generic::latency_get(&plugin->plugin) == 32);
+        REQUIRE(clap_adapter::clap_activate(&plugin->plugin, 48000.0, 1, 64));
+        REQUIRE(clap_generic::latency_get(&plugin->plugin) == 32);
+        REQUIRE_FALSE(plugin->processor->consume_latency_changed_flag());
+        clap_adapter::clap_on_main_thread(&plugin->plugin);
+        REQUIRE(g_host_latency_changed == 0);
+        REQUIRE(g_request_restart_count == 0);
+    }
+
+    SECTION("a subsequent activation publishes the latest settled value") {
+        Harness h(make_latency);
+        h.plugin.host = &host;
+        const ObserveHostLatency observe(h.plugin.plugin);
+        h.deactivate();
+
+        SECTION("state loads followed by an inactive main-thread callback") {
+            const std::array<uint8_t, 1> latency{32};
+            REQUIRE(h.plugin.processor->deserialize_plugin_state(latency));
+            clap_adapter::clap_on_main_thread(&h.plugin.plugin);
+            REQUIRE(clap_generic::latency_get(&h.plugin.plugin) == kDirectLatency);
+            REQUIRE(g_host_latency_changed == 0);
+            REQUIRE(g_request_restart_count == 0);
+            h.reactivate();
+            REQUIRE(g_lat_seen_by_host == 32);
+        }
+
+        SECTION("prepare raises latency at the new rate") {
+            g_lat_trigger.latency_on_prepare = true;
+            h.reactivate(96000.0);
+            REQUIRE(g_lat_seen_by_host == kSpectralLatency);
+        }
+
+        REQUIRE(g_host_latency_changed == 1);
+        clap_adapter::clap_on_main_thread(&h.plugin.plugin);
+        REQUIRE(g_request_restart_count == 0);
+    }
+}
+
+TEST_CASE("CLAP handles a synchronous host restart and ignores a reverted latency",
+          "[clap][latency][restart][conformance]") {
+    g_lat_trigger = {};
+    g_host_latency_changed = 0;
+    g_request_restart_count = 0;
+    g_lat_reported = kDirectLatency;
+    clap_host_t host = make_fake_host();
+    host.get_extension = host_get_extension_caps;
+    host.request_restart = [](const clap_host_t* callback_host) {
+        ++g_request_restart_count;
+        auto& harness = *static_cast<Harness*>(callback_host->host_data);
+        harness.deactivate();
+        harness.reactivate();
+    };
+
+    Harness h(make_latency);
+    host.host_data = &h;
+    h.plugin.host = &host;
+    const ObserveHostLatency observe(h.plugin.plugin);
     InputEventList empty;
 
-    // Raise the edge while active, then stop before draining it, so the drain
-    // below happens with the plugin genuinely deactivated.
-    g_lat_trigger.latency = true;
-    REQUIRE(h.run(empty) != CLAP_PROCESS_ERROR);
-    g_lat_reported = kSpectralLatency;
-    h.deactivate();
-    REQUIRE_FALSE(h.active);
-
+    const auto report = [&](int samples) {
+        g_lat_reported = samples;
+        g_lat_trigger.latency = true;
+        REQUIRE(h.run(empty) != CLAP_PROCESS_ERROR);
+    };
+    report(kSpectralLatency);
+    report(kDirectLatency);
     clap_adapter::clap_on_main_thread(&h.plugin.plugin);
-
-    // Reported, not restarted.
-    REQUIRE(g_host_latency_changed == 1);
     REQUIRE(g_request_restart_count == 0);
-    REQUIRE(g_lat_seen_by_host == kSpectralLatency);
-
-    // And no deferred publish is left armed: reactivating announces nothing,
-    // because nothing was withheld.
-    g_host_latency_changed = 0;
-    h.reactivate();
     REQUIRE(g_host_latency_changed == 0);
-    REQUIRE(g_request_restart_count == 0);
 
-    g_lat_plugin = nullptr;
+    for (const int samples : {kSpectralLatency, kDirectLatency}) {
+        report(samples);
+        clap_adapter::clap_on_main_thread(&h.plugin.plugin);
+        REQUIRE(g_lat_seen_by_host == samples);
+    }
+    REQUIRE(g_request_restart_count == 2);
+    REQUIRE(g_host_latency_changed == 2);
 }
 
 // ── Processor panic (Processor::request_panic) ──────────────────────────

@@ -108,7 +108,7 @@ on:
   workflow_dispatch:
     inputs:
       vellum_run_id:
-        description: 'A specific Vellum Locked macOS GPU proof run id; empty means the newest green run on main'
+        description: 'A specific successful Vellum-main push run id; empty means the newest green run on main'
         required: false
         type: string
 

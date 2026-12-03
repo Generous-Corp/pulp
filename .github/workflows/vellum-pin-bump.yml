@@ -1,7 +1,7 @@
 name: Vellum pin bump
 
-# Keeps pulp.lock on the newest published Vellum release. Every few hours (or on
-# demand) it runs tools/deps/pulp_lock_update.py, which only accepts a release whose
+# Keeps pulp.lock on the newest published Vellum release. On every push to main,
+# every few hours, or on demand, it runs tools/deps/pulp_lock_update.py, which only accepts a release whose
 # SHA256SUMS and archive digests verify, and opens ONE `chore(deps): pin Vellum <tag>`
 # pull request when the pin moves. It never merges or arms anything: the standing
 # reviewers and the merge steward admit the PR like any other.
@@ -11,7 +11,15 @@ name: Vellum pin bump
 # referenced only by the last step, which pushes the bot branch and opens the PR.
 # A refusal opens or updates one tracking issue and closes it on the next success.
 
+# Triggers. GitHub runs `schedule` on a best-effort basis and has dropped most
+# of this cron's windows, so a push to main (which lands many times a day) is
+# the trigger that notices a release. A run with nothing new costs one API call:
+# --latest returns before downloading anything when the newest tag is already
+# pinned, and an already-open bump PR is left alone. The cron stays as the
+# backstop for quiet days.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
@@ -26,6 +34,9 @@ permissions:
   contents: read
   issues: write
 
+# One run at a time. GitHub keeps at most one pending run per concurrency group
+# (a newer pending run replaces the older one), so a burst of pushes cannot
+# pile up runs: at most one runs and one waits.
 concurrency:
   group: vellum-pin-bump
   cancel-in-progress: false
@@ -72,7 +83,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STATE: failed
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 tools/ci/vellum_pin_bump_issue.py --state "$STATE" --log "$RUNNER_TEMP/update.log" --run-url "$RUN_URL"
+          # A push-triggered run opens the issue but does not comment again on an
+          # open one, so a standing refusal is not repeated on every merge.
+          QUIET: ${{ github.event_name == 'push' && '--no-repeat' || '' }}
+        run: |
+          args=(--state "$STATE" --log "$RUNNER_TEMP/update.log" --run-url "$RUN_URL")
+          if [ -n "$QUIET" ]; then args+=("$QUIET"); fi
+          python3 tools/ci/vellum_pin_bump_issue.py "${args[@]}"
 
       - name: Open or leave the bump pull request
         if: steps.update.outputs.changed == 'true'
