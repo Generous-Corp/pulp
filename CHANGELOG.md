@@ -9,6 +9,13 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12753"></a>
+## [1.275.3] - 2026-12-03
+
+- release/version bump ([#13320](https://github.com/Generous-Corp/pulp/pull/13320))
+- feature/gpu audio shared io provider mode ([#13291](https://github.com/Generous-Corp/pulp/pull/13291))
+- fix/vellum consumer hardlink root ([#13292](https://github.com/Generous-Corp/pulp/pull/13292))
+
 <a id="v12752"></a>
 ## [1.275.2] - 2026-12-03
 
@@ -14329,6 +14336,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.275.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.3
 [1.275.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.2
 [1.275.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.1
 [1.275.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.275.0
