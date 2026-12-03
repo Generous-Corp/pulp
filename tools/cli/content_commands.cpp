@@ -20,17 +20,24 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace pulp::cli::content {
 
@@ -72,13 +79,57 @@ std::string read_text(const fs::path& path) {
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 
+// Replaces `path` atomically: the body goes to an exclusive sibling, which is
+// written, synced and closed with every result checked, then renamed over
+// `path`. A failure at any step leaves the previous file untouched.
 bool write_text(const fs::path& path, const std::string& body) {
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
-    std::ofstream f(path);
-    if (!f.is_open()) return false;
-    f << body;
-    return f.good();
+#ifndef _WIN32
+    std::string temp =
+        (path.parent_path() / ("." + path.filename().string() + ".tmp-XXXXXX")).string();
+    const int fd = ::mkstemp(temp.data());
+    if (fd < 0)
+        return false;
+    bool ok = true;
+    for (std::size_t done = 0; ok && done < body.size();) {
+        const auto wrote = ::write(fd, body.data() + done, body.size() - done);
+        if (wrote < 0 && errno == EINTR)
+            continue;
+        if (wrote <= 0)
+            ok = false;
+        else
+            done += static_cast<std::size_t>(wrote);
+    }
+    if (ok && ::fsync(fd) != 0)
+        ok = false;
+    if (::close(fd) != 0)
+        ok = false;
+    if (ok && ::rename(temp.c_str(), path.c_str()) != 0)
+        ok = false;
+    if (!ok)
+        ::unlink(temp.c_str());
+    return ok;
+#else
+    // LCOV_EXCL_START
+    const auto temp = path.parent_path() / ("." + path.filename().string() + ".tmp");
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        if (!f.is_open())
+            return false;
+        f << body;
+        f.close();
+        if (!f) {
+            fs::remove(temp, ec);
+            return false;
+        }
+    }
+    fs::rename(temp, path, ec);
+    if (ec)
+        fs::remove(temp, ec);
+    return !ec;
+    // LCOV_EXCL_STOP
+#endif
 }
 
 std::string strings_json(const std::vector<std::string>& values) {
@@ -127,8 +178,10 @@ bool safe_rel_path(const fs::path& rel) {
 }
 
 bool safe_content_component(const std::string& value) {
-    // A leading `.` is reserved for the installer's stages and backups.
-    if (value.empty() || value.front() == '.')
+    if (value.empty() || value == "." || value == "..")
+        return false;
+    // The installer's stages and backups own this namespace.
+    if (pulp::state::is_reserved_content_name(value))
         return false;
     for (const unsigned char c : value) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -363,6 +416,9 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
     }
     bool ok = true;
     std::vector<std::string> archived_payloads;
+    // Digests are checked by name and entries extracted by index, so every
+    // entry must have its own output path.
+    std::set<std::string> seen_outputs;
     const auto count = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
@@ -372,6 +428,11 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
             continue;
         }
         const fs::path rel(stat.m_filename);
+        if (!seen_outputs.insert(pulp::state::archive_output_key(rel.generic_string())).second) {
+            ok = false;
+            issues.push_back("archive-entry: more than one entry extracts to `" +
+                             rel.generic_string() + "`");
+        }
         if (!safe_rel_path(rel)) {
             ok = false;
             issues.push_back("archive-entry: unsafe path `" + rel.generic_string() + "`");
@@ -458,9 +519,16 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
     const auto count = mz_zip_reader_get_num_files(&zip);
     auto root_norm = fs::absolute(dest_root, ec).lexically_normal();
     if (ec) root_norm = dest_root.lexically_normal();
+    std::set<std::string> seen_outputs;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&zip, i, &stat)) continue;
+        if (!seen_outputs.insert(pulp::state::archive_output_key(stat.m_filename)).second) {
+            mz_zip_reader_end(&zip);
+            error = std::string("Refusing archive: more than one entry extracts to `") +
+                    stat.m_filename + "`";
+            return false;
+        }
         if (mz_zip_reader_is_file_a_directory(&zip, i)) continue;
         const fs::path rel(stat.m_filename);
         if (!safe_rel_path(rel)) {
@@ -600,11 +668,20 @@ std::string install_policy_json(const ContentManifest& content,
 bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
                                std::vector<std::string>& issues,
                                const pulp::state::ContentInstallLimits& limits = {},
-                               const fs::path* extract_into = nullptr) {
+                               const fs::path* extract_into = nullptr,
+                               std::optional<bool> expect_archive = std::nullopt) {
     std::string error;
     manifest = load_manifest(input, error);
     if (!error.empty()) {
         issues.push_back(error);
+        return false;
+    }
+    // An install reads an archive only through its snapshot: a path that was
+    // a directory when it was checked and reads as an archive now (or the
+    // reverse) is refused before anything is extracted.
+    if (expect_archive && manifest.archive != *expect_archive) {
+        issues.push_back("input-kind: the content pack changed kind while it was being "
+                         "installed");
         return false;
     }
     bool ok = true;
@@ -700,23 +777,36 @@ bool verify_staged_content(const fs::path& stage, const ContentManifest& validat
     return true;
 }
 
-// The path validation reads. An archive is first copied into the stage
-// through one descriptor and only that private snapshot is validated and
-// extracted, so every payload digest checked is a digest of the bytes
-// installed. A directory pack is validated where it is.
-fs::path checked_input(const fs::path& path, const fs::path& plugin_root,
-                       pulp::state::ContentStage& stage, std::string& error) {
+// What validation reads, and what kind of pack it must turn out to be. An
+// archive is never read in place: it is copied into the stage through one
+// descriptor (which refuses anything but a regular file) and only that private
+// snapshot is validated and extracted. A directory pack is validated where it
+// is and must still be a directory when it is read. Anything else (a bare
+// manifest, a missing path) is passed through for validation to refuse.
+struct CheckedInput {
+    fs::path path;
+    bool archive = false;
+};
+
+std::optional<CheckedInput> checked_input(const fs::path& path, const fs::path& plugin_root,
+                                          pulp::state::ContentStage& stage, std::string& error) {
     std::error_code ec;
-    const bool archive = fs::is_regular_file(path, ec) &&
-                         (path.extension() == ".pulpcontent" || path.extension() == ".zip");
+    const auto status = fs::status(path, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+        error = "cannot inspect " + path.string() + ": " + ec.message();
+        return std::nullopt;
+    }
     if (!stage.create(plugin_root, error))
-        return {};
-    if (!archive)
-        return path;
+        return std::nullopt;
+    pulp::state::run_content_input_checked_for_testing();
+    if (fs::is_directory(status))
+        return CheckedInput{path, false};
+    if (path.extension() != ".pulpcontent" && path.extension() != ".zip")
+        return CheckedInput{path, false};
     const auto snapshot = stage.snapshot_path(path);
     if (!pulp::state::snapshot_file(path, snapshot, error))
-        return {};
-    return snapshot;
+        return std::nullopt;
+    return CheckedInput{snapshot, true};
 }
 
 // Copies the validated pack into `stage` so that what is published is bound
@@ -946,14 +1036,15 @@ int cmd_install(const std::vector<std::string>& args) {
     std::string error;
     pulp::state::ContentStage stage;
     const auto checked = checked_input(path, content_root(data_root) / plugin, stage, error);
-    if (checked.empty()) {
+    if (!checked) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
     ContentManifest manifest;
     std::vector<std::string> issues;
     const auto pack_dir = stage.pack_dir();
-    if (!validate_content_manifest(checked, manifest, issues, limits, &pack_dir)) {
+    if (!validate_content_manifest(checked->path, manifest, issues, limits, &pack_dir,
+                                   checked->archive)) {
         std::cerr << "Error: content pack invalid\n";
         for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
         return 1;
@@ -1037,14 +1128,15 @@ int cmd_update(const std::vector<std::string>& args) {
     std::string error;
     pulp::state::ContentStage stage;
     const auto checked = checked_input(path, content_root(data_root) / plugin, stage, error);
-    if (checked.empty()) {
+    if (!checked) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
     ContentManifest manifest;
     std::vector<std::string> issues;
     const auto pack_dir = stage.pack_dir();
-    if (!validate_content_manifest(checked, manifest, issues, limits, &pack_dir)) {
+    if (!validate_content_manifest(checked->path, manifest, issues, limits, &pack_dir,
+                                   checked->archive)) {
         std::cerr << "Error: content pack invalid\n";
         for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
         return 1;

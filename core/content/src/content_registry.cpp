@@ -20,6 +20,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string_view>
 
 namespace fs = std::filesystem;
@@ -104,8 +105,10 @@ bool safe_rel_path(const fs::path& rel) {
 }
 
 bool safe_id_component(std::string_view value) {
-    // A leading `.` is reserved for the installer's stages and backups.
-    if (value.empty() || value.front() == '.')
+    if (value.empty() || value == "." || value == "..")
+        return false;
+    // The installer's stages and backups own this namespace.
+    if (is_reserved_content_name(std::string(value)))
         return false;
     for (const unsigned char c : value) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -357,6 +360,9 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
 
     bool ok = true;
     std::vector<std::string> archived_payloads;
+    // Digests are checked by name and entries extracted by index, so every
+    // entry must have its own output path.
+    std::set<std::string> seen_outputs;
     const auto count = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
@@ -366,6 +372,11 @@ bool validate_archive_entries(const fs::path& archive, std::vector<std::string>&
             continue;
         }
         const fs::path rel(stat.m_filename);
+        if (!seen_outputs.insert(archive_output_key(rel.generic_string())).second) {
+            issues.push_back("archive-entry: more than one entry extracts to `" +
+                             rel.generic_string() + "`");
+            ok = false;
+        }
         if (!safe_rel_path(rel)) {
             issues.push_back("archive-entry: unsafe path `" + rel.generic_string() + "`");
             ok = false;
@@ -464,10 +475,17 @@ bool extract_archive_content(const fs::path& archive, const fs::path& dest_root,
     if (ec)
         root_norm = dest_root.lexically_normal();
     const auto count = mz_zip_reader_get_num_files(&zip);
+    std::set<std::string> seen_outputs;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&zip, i, &stat))
             continue;
+        if (!seen_outputs.insert(archive_output_key(stat.m_filename)).second) {
+            mz_zip_reader_end(&zip);
+            error = std::string("Refusing archive: more than one entry extracts to `") +
+                    stat.m_filename + "`";
+            return false;
+        }
         if (mz_zip_reader_is_file_a_directory(&zip, i))
             continue;
         const fs::path rel(stat.m_filename);
@@ -1020,7 +1038,44 @@ ContentInstallResult install_content_pack(const fs::path& input,
                                           const fs::path& data_root, bool approved,
                                           const ContentInstallLimits& limits) {
     ContentInstallResult result;
-    result.preview = preview_content_pack_install(input, plugin, data_root, limits);
+    // An archive is never read in place: it is snapshotted into a private
+    // stage first, and the preview that gates the install extracts and checks
+    // that snapshot inside the stage. A directory pack's preview reads it in
+    // place (no extraction), and the decision is taken again from the staged
+    // copy below.
+    std::error_code ec;
+    const auto input_status = fs::status(input, ec);
+    const bool directory_input = !ec && fs::is_directory(input_status);
+    const bool archive_input =
+        !directory_input && (input.extension() == ".pulpcontent" || input.extension() == ".zip");
+
+    ContentStage stage;
+    std::string error;
+    const auto plugin_root =
+        ContentRegistry::content_root_for_data_root(data_root) / plugin.plugin_id;
+    const auto pack_dir_for = [&] { return stage.pack_dir(); };
+    fs::path snapshot;
+    if (archive_input) {
+        if (!safe_id_component(plugin.plugin_id)) {
+            result.preview = preview_content_pack_install(input, plugin, data_root, limits);
+            result.issues = result.preview.issues;
+            return result;
+        }
+        if (!stage.create(plugin_root, error)) {
+            result.issues.push_back(error);
+            return result;
+        }
+        snapshot = stage.snapshot_path(input);
+        if (!snapshot_file(input, snapshot, error)) {
+            result.issues.push_back(error);
+            return result;
+        }
+        const auto pack_dir = pack_dir_for();
+        result.preview = preview_install(snapshot, plugin, data_root, limits, &pack_dir);
+        result.preview.source = input;
+    } else {
+        result.preview = preview_content_pack_install(input, plugin, data_root, limits);
+    }
     result.issues = result.preview.issues;
     if (!result.preview.ok)
         return result;
@@ -1028,78 +1083,66 @@ ContentInstallResult install_content_pack(const fs::path& input,
         result.issues.push_back("approval-required: content install requires explicit approval");
         return result;
     }
-
-    std::vector<std::string> issues;
-    // The export list that drives a directory copy (bank-referenced audio
-    // included); the archive path reads `input` again only through its
-    // snapshot.
-    auto local = load_local_content_manifest(input, issues, false, true, limits);
-    if (!local) {
-        result.issues.insert(result.issues.end(), issues.begin(), issues.end());
-        return result;
-    }
-    if (local->manifest_file) {
-        result.issues.push_back("input-kind: content install requires a content-pack directory or "
-                                ".pulpcontent archive, not a bare manifest file");
-        return result;
-    }
-
-    std::error_code ec;
     if (fs::exists(result.preview.install_root, ec)) {
         result.issues.push_back("already-installed: content pack already installed; use an "
                                 "explicit update flow to replace it");
         return result;
     }
-    // Bind the decision to bytes only this process can write: snapshot an
-    // archive into a private stage, or copy a directory pack there through
-    // checked descriptors, then take the compatibility decision and the
-    // destination from the staged copy itself. The source can change after
-    // the preview above; what is published is what the bound preview passed.
-    std::string error;
-    ContentStage stage;
-    if (!stage.create(ContentRegistry::content_root_for_data_root(data_root) / plugin.plugin_id,
-                      error)) {
-        result.issues.push_back(error);
-        return result;
-    }
-    fs::path bound_input = stage.pack_dir();
-    if (local->archive) {
-        bound_input = stage.snapshot_path(input);
-        if (!snapshot_file(input, bound_input, error)) {
+
+    if (!archive_input) {
+        // The export list that drives the copy (bank-referenced audio
+        // included).
+        std::vector<std::string> issues;
+        auto local = load_local_content_manifest(input, issues, false, true, limits);
+        if (!local) {
+            result.issues.insert(result.issues.end(), issues.begin(), issues.end());
+            return result;
+        }
+        if (local->manifest_file || local->archive) {
+            result.issues.push_back("input-kind: content install requires a content-pack "
+                                    "directory or .pulpcontent archive, not a bare manifest "
+                                    "file, and the input must not change kind");
+            return result;
+        }
+        // Copy through checked descriptors into a private stage, then take
+        // the compatibility decision and destination from the staged copy:
+        // the source can change after the preview above.
+        if (!stage.create(plugin_root, error) ||
+            !copy_declared_content(local->root, pack_dir_for(), local->exported_paths, error)) {
             result.issues.push_back(error);
             return result;
         }
-    } else if (!copy_declared_content(local->root, stage.pack_dir(), local->exported_paths,
-                                      error)) {
-        result.issues.push_back(error);
-        return result;
+        auto bound = preview_install(pack_dir_for(), plugin, data_root, limits, nullptr);
+        std::vector<std::string> bound_issues;
+        const auto bound_local =
+            load_local_content_manifest(pack_dir_for(), bound_issues, false, false, limits);
+        if (!bound.ok || !bound_local) {
+            result.issues.push_back("source-changed: the content pack changed after the preview "
+                                    "and no longer passes it");
+            result.issues.insert(result.issues.end(), bound.issues.begin(), bound.issues.end());
+            return result;
+        }
+        if (bound_local->manifest_sha256 != local->manifest_sha256 ||
+            bound.install_root != result.preview.install_root) {
+            result.issues.push_back(
+                "source-changed: the content pack changed while it was being copied");
+            return result;
+        }
+        bound.source = input;
+        result.preview = std::move(bound);
     }
-    // For an archive the bound preview also extracts the snapshot into the
-    // stage and checks its sample banks there: no shared temporary directory
-    // sits between the check and the install.
-    const auto pack_dir = stage.pack_dir();
-    auto bound = preview_install(bound_input, plugin, data_root, limits,
-                                 local->archive ? &pack_dir : nullptr);
-    std::vector<std::string> bound_issues;
-    const auto bound_local =
-        load_local_content_manifest(bound_input, bound_issues, false, false, limits);
-    if (!bound.ok || !bound_local) {
-        result.issues.push_back("source-changed: the content pack changed after the preview "
-                                "and no longer passes it");
-        result.issues.insert(result.issues.end(), bound.issues.begin(), bound.issues.end());
-        return result;
-    }
-    if (bound_local->manifest_sha256 != local->manifest_sha256 ||
-        bound.install_root != result.preview.install_root) {
-        result.issues.push_back(
-            "source-changed: the content pack changed while it was being copied");
-        return result;
-    }
-    bound.source = input;
-    result.preview = std::move(bound);
+
     if (!stage.publish(result.preview.install_root, error)) {
         result.issues.push_back(error);
         return result;
+    }
+    // Describe the pack where it now lives: the stage it was built in is gone
+    // once this returns, and an archive preview carries no file paths at all.
+    {
+        std::vector<std::string> ignored;
+        if (auto published = load_local_content_manifest(result.preview.install_root, ignored,
+                                                         false, false, limits))
+            result.preview.pack = std::move(published->pack);
     }
     if (!write_content_index(data_root)) {
         fs::remove_all(result.preview.install_root, ec);

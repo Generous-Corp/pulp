@@ -2034,6 +2034,99 @@ TEST_CASE("runtime content inventory never sees a stage", "[state][preset][conte
     REQUIRE(index.find("dev.pulp.test.staged-expansion") == std::string::npos);
 }
 
+namespace {
+fs::path write_sample_bank_source(const fs::path& source) {
+    write_text_file(source / "audio" / "kick.wav", "fixture sample bytes\n");
+    const auto audio_hash = pulp::runtime::sha256_hex(std::string_view("fixture sample bytes\n"));
+    write_text_file(source / "sample-banks" / "only.bank", std::string(R"json({
+  "schema":"pulp.sample-bank.v1",
+  "id":"only",
+  "name":"Only",
+  "samples":[{"id":1,"path":"audio/kick.wav","sha256":")json") +
+                                                               audio_hash + R"json("}],
+  "zones":[{"sample_id":1}]
+})json");
+    write_text_file(source / "pulp.package.json", R"json({
+  "schema":"pulp-package-v1",
+  "id":"dev.pulp.test.staged-bank",
+  "name":"Staged Bank",
+  "version":"0.1.0",
+  "kind":["content-pack"],
+  "capabilities":["content.sample-banks.v1"],
+  "exports":{"sampleBanks":["sample-banks"]}
+})json");
+    return source;
+}
+} // namespace
+
+#ifndef _WIN32
+TEST_CASE("runtime content installer checks an archive without the shared temp directory",
+          "[state][content][security]") {
+    // An archive's sample banks are extracted and checked inside the private
+    // stage, so an unusable $TMPDIR (a shared location a lower-trust writer
+    // could reach) plays no part in the install.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-no-tmp");
+    const auto data_root = sandbox.root / "user-data";
+    const auto archive = write_content_pack_archive(
+        sandbox.root / "bank.pulpcontent", write_sample_bank_source(sandbox.root / "incoming"));
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.sample-banks.v1"};
+    manifest.content_kinds = {"sample-banks"};
+
+    const auto shared = sandbox.root / "shared-tmp";
+    fs::create_directories(shared);
+    fs::permissions(shared, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    const char* old_tmpdir = std::getenv("TMPDIR");
+    const std::string saved = old_tmpdir ? old_tmpdir : "";
+    ::setenv("TMPDIR", shared.c_str(), 1);
+    auto installed = install_content_pack(archive, manifest, data_root, true);
+    if (old_tmpdir)
+        ::setenv("TMPDIR", saved.c_str(), 1);
+    else
+        ::unsetenv("TMPDIR");
+    fs::permissions(shared, fs::perms::owner_all, fs::perm_options::replace);
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(fs::exists(installed.preview.install_root / "audio" / "kick.wav"));
+    REQUIRE(fs::is_empty(shared));
+}
+#endif
+
+TEST_CASE("runtime content installer reports the installed paths", "[state][content]") {
+    // The returned pack root and file lists name the published pack, not the
+    // stage it was built in (which is gone once the install returns).
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-paths");
+    const auto data_root = sandbox.root / "user-data";
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.paths", "0.1.0");
+    const auto archive = write_content_pack_archive(
+        sandbox.root / "paths.pulpcontent",
+        write_source_content_pack(sandbox.root / "incoming-archive", "dev.pulp.test.archive-paths",
+                                  "0.1.0"));
+    for (const auto& input : {source, archive}) {
+        INFO(input.string());
+        auto installed = install_content_pack(input, manifest, data_root, true);
+        for (const auto& issue : installed.issues)
+            UNSCOPED_INFO(issue);
+        REQUIRE(installed.ok);
+        const auto& pack = installed.preview.pack;
+        CHECK(pack.root == installed.preview.install_root);
+        REQUIRE_FALSE(pack.presets.empty());
+        for (const auto* list : {&pack.presets, &pack.themes})
+            for (const auto& path : *list) {
+                INFO(path.string());
+                CHECK(fs::exists(path));
+            }
+    }
+}
+
 TEST_CASE("runtime content installer keeps an empty declared directory export",
           "[state][preset][content]") {
     pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-empty-export");
@@ -2075,25 +2168,28 @@ TEST_CASE("content stage lives on the destination's volume", "[state][content][s
 
 TEST_CASE("content publication fails closed without an atomic no-replace rename",
           "[state][content][security]") {
-    // A check followed by a rename could be raced into replacing a directory
-    // created in between, so a filesystem without an atomic no-replace rename
-    // refuses publication instead.
-    pulp::test::PresetTestSandbox sandbox("pulp-content-stage-no-exclusive");
-    const auto plugin_root = sandbox.root / "user-data" / "Content" / "dev.pulp.test.plugin";
-    const auto dest = plugin_root / "dev.pulp.test.pack" / "1.0.0";
-    std::string error;
-    {
-        ContentStage stage;
-        REQUIRE(stage.create(plugin_root, error));
-        std::ofstream(stage.pack_dir() / "pulp.package.json") << "{}";
-        set_content_exclusive_rename_unsupported_for_testing(true);
-        const bool published = stage.publish(dest, error);
-        set_content_exclusive_rename_unsupported_for_testing(false);
-        REQUIRE_FALSE(published);
+    // The kernel or filesystem reports that it has no atomic no-replace
+    // rename. A check followed by a rename could be raced into replacing a
+    // directory created in between, so publication is refused instead.
+    for (const int fault : {ENOSYS, EINVAL}) {
+        INFO("fault " << fault);
+        pulp::test::PresetTestSandbox sandbox("pulp-content-stage-no-exclusive");
+        const auto plugin_root = sandbox.root / "user-data" / "Content" / "dev.pulp.test.plugin";
+        const auto dest = plugin_root / "dev.pulp.test.pack" / "1.0.0";
+        std::string error;
+        {
+            ContentStage stage;
+            REQUIRE(stage.create(plugin_root, error));
+            std::ofstream(stage.pack_dir() / "pulp.package.json") << "{}";
+            set_content_exclusive_rename_fault_for_testing(fault);
+            const bool published = stage.publish(dest, error);
+            set_content_exclusive_rename_fault_for_testing(0);
+            REQUIRE_FALSE(published);
+        }
+        CHECK(error.find("can't publish content atomically") != std::string::npos);
+        REQUIRE_FALSE(fs::exists(dest));
+        REQUIRE_FALSE(fs::exists(plugin_root / kContentStagingDirName));
     }
-    CHECK(error.find("Failed to move the staged content") != std::string::npos);
-    REQUIRE_FALSE(fs::exists(dest));
-    REQUIRE_FALSE(fs::exists(plugin_root / kContentStagingDirName));
 }
 #endif
 

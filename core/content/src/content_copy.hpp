@@ -38,9 +38,15 @@ void set_content_copy_after_scan_for_testing(std::function<void()> hook);
 /// snapshot was validated and before it is extracted.
 void run_content_copy_after_scan_for_testing();
 
-/// Test seam: makes the atomic no-replace rename report ENOTSUP, as on a
-/// filesystem without one, so a test can show publication fails closed.
-void set_content_exclusive_rename_unsupported_for_testing(bool unsupported);
+/// Test seam: runs after an install classified its input (directory or
+/// archive) and before validation reads it. Not thread-safe; tests only.
+void set_content_input_checked_hook_for_testing(std::function<void()> hook);
+void run_content_input_checked_for_testing();
+
+/// Test seam: makes the platform's atomic no-replace rename report `fault`
+/// (an errno such as ENOSYS or EINVAL, as an unsupported kernel or filesystem
+/// does); 0 restores the real call. Lets a test show publication fails closed.
+void set_content_exclusive_rename_fault_for_testing(int fault);
 
 /// Copies `pulp.package.json` and every declared export path (a file, or a
 /// directory copied recursively) from `source_root` into `dest_root`.
@@ -57,11 +63,26 @@ bool copy_content_pack_files(const std::filesystem::path& source_root,
 /// `.pulp-content-`, and no plugin, package or version id may start with `.`.
 inline constexpr const char* kContentStagingDirName = ".pulp-content-staging";
 
-/// Whether an entry of the Content tree is reserved for the installer (a
-/// stage or an update backup) and must not be read as a plugin, package or
-/// version.
+/// Whether a name is in the installer's reserved namespace (a stage or an
+/// update backup) and must not be read, or accepted, as a plugin, package or
+/// version id. Other names, a leading dot included, stay valid.
+inline bool is_reserved_content_name(const std::string& name) {
+    return name.rfind(".pulp-content-", 0) == 0;
+}
+
+/// Whether an entry of the Content tree is reserved for the installer.
 inline bool is_reserved_content_entry(const std::filesystem::path& path) {
-    return path.filename().string().rfind(".pulp-content-", 0) == 0;
+    return is_reserved_content_name(path.filename().string());
+}
+
+/// The output path an archive entry name extracts to, for spotting two
+/// entries that would write the same file: normalised, `/`-separated, with no
+/// trailing slash.
+inline std::string archive_output_key(const std::string& name) {
+    auto key = std::filesystem::path(name).lexically_normal().generic_string();
+    while (!key.empty() && key.back() == '/')
+        key.pop_back();
+    return key;
 }
 
 /// Copies the regular file `source` (through one opened descriptor on POSIX)
@@ -106,7 +127,6 @@ class ContentStage {
   private:
     std::filesystem::path stage_;
     std::vector<std::filesystem::path> created_;
-    bool published_ = false;
 };
 
 } // namespace pulp::state

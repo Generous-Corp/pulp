@@ -27,6 +27,8 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #endif
 
@@ -777,6 +779,133 @@ TEST_CASE("pulp content install checks an archive without the shared temp direct
     REQUIRE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0" /
                        "sample-banks" / "basic.bank.json"));
     REQUIRE(fs::is_empty(shared));
+}
+
+TEST_CASE("pulp content install refuses an input that changes kind", "[cli][content][security]") {
+    // The path is a directory pack when it is checked and an archive when it
+    // would be read. An archive is only ever read through its private
+    // snapshot, so the install refuses rather than validating or extracting
+    // the original path.
+    TempDir tmp;
+    TempDir data;
+    const auto archive = tmp.path / "pack-archive.pulpcontent";
+    REQUIRE(pulp::cli::kit::cmd_kit(
+                {"pack", (repo_root() / "fixtures/packages/basic-content-pack").string(),
+                 "--output", archive.string(), "--json"}) == 0);
+    const auto input = copy_fixture_pack(tmp.path / "input.pulpcontent");
+    REQUIRE(fs::is_directory(input));
+    pulp::state::set_content_input_checked_hook_for_testing([&] {
+        fs::rename(input, tmp.path / "moved-away");
+        fs::copy_file(archive, input);
+    });
+    const int rc = cmd_content({"install", input.string(), "--plugin", kFixturePlugin, "--root",
+                                data.path.string(), "--yes"});
+    pulp::state::set_content_input_checked_hook_for_testing({});
+    REQUIRE(rc == 1);
+    REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
+
+    // A missing archive is refused, not passed on to be read in place.
+    REQUIRE(cmd_content({"install", (tmp.path / "missing.pulpcontent").string(), "--plugin",
+                         kFixturePlugin, "--root", data.path.string(), "--yes"}) == 1);
+}
+
+TEST_CASE("pulp content refuses an archive with two entries for one path",
+          "[cli][content][security]") {
+    // Digests are checked by entry name and entries extracted by index: a
+    // second entry under a name the digest list covers would be extracted over
+    // the checked one without its own check.
+    TempDir tmp;
+    TempDir data;
+    const auto fixture = repo_root() / "fixtures/packages/basic-content-pack";
+    const auto archive = tmp.path / "duplicate.pulpcontent";
+    mz_zip_archive zip{};
+    REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
+    std::vector<std::pair<std::string, std::string>> hashes;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(fixture, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        if (!it->is_regular_file(ec))
+            continue;
+        const auto rel = fs::relative(it->path(), fixture, ec).generic_string();
+        const auto body = read_file(it->path());
+        REQUIRE(mz_zip_writer_add_mem(&zip, rel.c_str(), body.data(), body.size(),
+                                      MZ_DEFAULT_COMPRESSION));
+        hashes.push_back({rel, "sha256-" + pulp::runtime::sha256_hex(body)});
+    }
+    const std::string altered = "{\"name\":\"UNCHECKED\"}\n";
+    REQUIRE(mz_zip_writer_add_mem(&zip, "presets/init.json", altered.data(), altered.size(),
+                                  MZ_DEFAULT_COMPRESSION));
+    std::sort(hashes.begin(), hashes.end());
+    std::string sha_manifest = "{\n  \"schema\": \"pulp-files-sha256-v1\",\n  \"files\": {";
+    for (std::size_t i = 0; i < hashes.size(); ++i) {
+        sha_manifest += i == 0 ? "\n" : ",\n";
+        sha_manifest += "    \"" + hashes[i].first + "\": \"" + hashes[i].second + "\"";
+    }
+    sha_manifest += "\n  }\n}\n";
+    REQUIRE(mz_zip_writer_add_mem(&zip, "files.sha256.json", sha_manifest.data(),
+                                  sha_manifest.size(), MZ_DEFAULT_COMPRESSION));
+    REQUIRE(mz_zip_writer_finalize_archive(&zip));
+    mz_zip_writer_end(&zip);
+
+    REQUIRE(cmd_content({"install", archive.string(), "--plugin", kFixturePlugin, "--root",
+                         data.path.string(), "--yes"}) == 1);
+    REQUIRE_FALSE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId));
+}
+
+TEST_CASE("pulp content keeps the previous index when writing a new one fails",
+          "[cli][content][security]") {
+    // The write fails after it has started (the file-size limit is hit part
+    // way through). The index is replaced atomically, so the previous one is
+    // still whole.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                         data.path.string(), "--yes"}) == 0);
+    const auto index = data.path / "Content" / "index.json";
+    const auto before = read_file(index);
+    REQUIRE(before.size() > 64);
+
+    struct rlimit old_limit{};
+    REQUIRE(::getrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+    const auto old_handler = ::signal(SIGXFSZ, SIG_IGN);
+    struct rlimit small = old_limit;
+    small.rlim_cur = 32;
+    REQUIRE(::setrlimit(RLIMIT_FSIZE, &small) == 0);
+    const int rc = cmd_content({"rescan", "--root", data.path.string()});
+    ::setrlimit(RLIMIT_FSIZE, &old_limit);
+    ::signal(SIGXFSZ, old_handler);
+
+    REQUIRE(rc == 1);
+    REQUIRE(read_file(index) == before);
+    for (const auto& entry : fs::directory_iterator(index.parent_path()))
+        CHECK(entry.path().filename().string().find(".tmp-") == std::string::npos);
+}
+
+TEST_CASE("pulp content keeps dot-prefixed plugin ids outside the installer namespace",
+          "[cli][content]") {
+    // Only `.pulp-content-*` is reserved. An existing install under another
+    // dot-prefixed plugin id stays reachable for reveal and remove.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    const std::string legacy = ".legacy-plugin";
+    REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", legacy, "--root",
+                         data.path.string(), "--yes"}) == 0);
+    int exit_code = -1;
+    capture_stdout_for(
+        [&] {
+            return cmd_content(
+                {"reveal", kFixturePackId, "--plugin", legacy, "--root", data.path.string()});
+        },
+        exit_code);
+    REQUIRE(exit_code == 0);
+    REQUIRE(cmd_content({"remove", kFixturePackId, "--plugin", legacy, "--root", data.path.string(),
+                         "--yes"}) == 0);
+    REQUIRE_FALSE(fs::exists(data.path / "Content" / legacy / kFixturePackId));
+    // The installer's own namespace is refused.
+    REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", ".pulp-content-staging",
+                         "--root", data.path.string(), "--yes"}) == 1);
 }
 
 TEST_CASE("pulp content never lists or indexes a stage", "[cli][content][security]") {

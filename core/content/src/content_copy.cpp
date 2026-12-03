@@ -360,6 +360,22 @@ void set_content_copy_after_scan_for_testing(std::function<void()> hook) {
     after_scan_for_testing() = std::move(hook);
 }
 
+namespace {
+std::function<void()>& input_checked_hook() {
+    static std::function<void()> hook;
+    return hook;
+}
+} // namespace
+
+void set_content_input_checked_hook_for_testing(std::function<void()> hook) {
+    input_checked_hook() = std::move(hook);
+}
+
+void run_content_input_checked_for_testing() {
+    if (input_checked_hook())
+        input_checked_hook()();
+}
+
 void run_content_copy_after_scan_for_testing() {
     if (after_scan_for_testing())
         after_scan_for_testing()();
@@ -546,46 +562,54 @@ bool create_tracked(const fs::path& dir, std::vector<fs::path>& created, std::st
 }
 
 #ifndef _WIN32
-bool& exclusive_rename_unsupported_for_testing() {
-    static bool unsupported = false;
-    return unsupported;
+int& exclusive_rename_fault_for_testing() {
+    static int fault = 0;
+    return fault;
 }
 
-// Moves `from` to `to` only when `to` does not exist, atomically. A plain
-// rename(2) of a directory onto an existing empty directory silently replaces
-// it, and a check followed by a rename can be raced, so where the platform or
-// filesystem has no atomic no-replace rename this fails closed (ENOTSUP)
-// rather than falling back.
-int rename_exclusive(const fs::path& from, const fs::path& to) {
-    if (exclusive_rename_unsupported_for_testing()) {
-        errno = ENOTSUP;
+// The platform's atomic no-replace rename, exactly as it reports its result.
+// A test can make it report `fault` as a real unsupported kernel or
+// filesystem would, so the handling below is the code under test.
+int exclusive_rename_primitive(const fs::path& from, const fs::path& to) {
+    if (exclusive_rename_fault_for_testing() != 0) {
+        errno = exclusive_rename_fault_for_testing();
         return -1;
     }
 #if defined(__APPLE__)
     return ::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
 #elif defined(__linux__) && defined(SYS_renameat2)
     // renameat2 through syscall(2), so an older C library without the wrapper
-    // still gets the atomic primitive. 1 is RENAME_NOREPLACE.
-    const long rc = ::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u);
-    if (rc != 0 && (errno == EINVAL || errno == ENOSYS))
-        errno = ENOTSUP; // the kernel or filesystem cannot rename without replacing
-    return rc == 0 ? 0 : -1;
+    // still reaches it. 1 is RENAME_NOREPLACE.
+    return ::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u) == 0 ? 0 : -1;
 #else
     (void)from;
     (void)to;
-    errno = ENOTSUP;
+    errno = ENOSYS;
     return -1;
 #endif
+}
+
+// Moves `from` to `to` only when `to` does not exist, atomically. A plain
+// rename(2) of a directory onto an existing empty directory silently replaces
+// it, and a check followed by a rename can be raced, so where the kernel or
+// filesystem reports no atomic no-replace rename (ENOSYS, EINVAL, ENOTSUP)
+// this fails closed with ENOTSUP and never falls back.
+int rename_exclusive(const fs::path& from, const fs::path& to) {
+    if (exclusive_rename_primitive(from, to) == 0)
+        return 0;
+    if (errno == ENOSYS || errno == EINVAL || errno == ENOTSUP)
+        errno = ENOTSUP;
+    return -1;
 }
 #endif
 
 } // namespace
 
-void set_content_exclusive_rename_unsupported_for_testing(bool unsupported) {
+void set_content_exclusive_rename_fault_for_testing(int fault) {
 #ifndef _WIN32
-    exclusive_rename_unsupported_for_testing() = unsupported;
+    exclusive_rename_fault_for_testing() = fault;
 #else
-    (void)unsupported;
+    (void)fault;
 #endif
 }
 
@@ -693,9 +717,14 @@ bool ContentStage::publish(const fs::path& dest, std::string& error) {
     if (stage_st.st_dev != dest_st.st_dev)
         return fail("Refusing to publish content across volumes: the stage and " +
                     dest.parent_path().string() + " are on different devices");
-    if (rename_exclusive(pack_dir(), dest) != 0)
+    if (rename_exclusive(pack_dir(), dest) != 0) {
+        if (errno == ENOTSUP)
+            return fail("This filesystem can't publish content atomically (it has no "
+                        "no-replace rename), so nothing was installed at " +
+                        dest.string());
         return fail("Failed to move the staged content into " + dest.string() + ": " +
                     std::generic_category().message(errno));
+    }
 #else
     // LCOV_EXCL_START
     std::error_code ec;
@@ -707,7 +736,6 @@ bool ContentStage::publish(const fs::path& dest, std::string& error) {
                     ec.message());
     // LCOV_EXCL_STOP
 #endif
-    published_ = true;
     return true;
 }
 
