@@ -105,6 +105,20 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             target_compile_definitions(pulp-test-pulp-vellum-editor PRIVATE
                 PULP_TEST_VELLUM_CLAP=1)
         endif()
+        # An editor registers Dawn on behalf of its plug-in's bundle: the
+        # editor binary must import Vellum's bundle-scoped bootstrap, which
+        # Vellum uses to name both bundles when a second plug-in built against
+        # another gpu-runtime is refused. The test file calls only Pulp's
+        # register_editor_dawn_bootstrap, so the import comes from editor.hpp.
+        if(APPLE)
+            add_test(NAME pulp-vellum-editor-registers-dawn-per-bundle
+                COMMAND ${CMAKE_COMMAND}
+                    -DSYMBOL=register_native_dawn_bootstrap_for_bundle
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_imported_symbol.cmake
+                    $<TARGET_FILE:pulp-test-pulp-vellum-editor>)
+            set_tests_properties(pulp-vellum-editor-registers-dawn-per-bundle PROPERTIES
+                LABELS pulp-vellum-editor TIMEOUT 30)
+        endif()
         if(TARGET Vellum::MirrorView_script)
             target_link_libraries(pulp-test-pulp-vellum-editor PRIVATE Vellum::MirrorView_script)
             target_compile_definitions(pulp-test-pulp-vellum-editor PRIVATE
@@ -255,6 +269,39 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 PULP_TEST_STANDALONE_VELLUM=1)
             catch_discover_tests(pulp-test-standalone-vellum-editor TEST_SPEC "[vellum]"
                 PROPERTIES LABELS pulp-vellum-editor)
+        endif()
+        # The first frame a plug-in editor presents, measured on both editor
+        # stacks with the same scripted documents. One source, built once per
+        # stack: each process carries one GPU stack and one copy of each
+        # statically linked runtime. Measurements only; the table goes to
+        # stdout. The environment keeps format-core's editor gate open.
+        if(APPLE AND NOT PULP_IOS AND TARGET pulp-vellum-scripted AND TARGET pulp-format-view)
+            set(_ffab_src ${PULP_ROOT_DIR}/test/test_editor_open_first_frame_ab_macos.mm)
+            set(_ffab_env CI=0 PULP_HEADLESS=0 PULP_TEST_MODE=0 PULP_DISABLE_PLUGIN_EDITOR=0
+                MTL_DEBUG_LAYER=0)
+            add_executable(pulp-test-editor-first-frame-ab-pulp ${_ffab_src})
+            target_compile_definitions(pulp-test-editor-first-frame-ab-pulp PRIVATE
+                PULP_FFAB_STACK_PULP=1)
+            target_link_libraries(pulp-test-editor-first-frame-ab-pulp PRIVATE
+                pulp::format pulp::view Catch2::Catch2WithMain "-framework AppKit"
+                "-framework ImageIO" "-framework CoreGraphics")
+            add_executable(pulp-test-editor-first-frame-ab-vellum ${_ffab_src})
+            target_compile_definitions(pulp-test-editor-first-frame-ab-vellum PRIVATE
+                PULP_FFAB_STACK_VELLUM=1)
+            target_link_libraries(pulp-test-editor-first-frame-ab-vellum PRIVATE
+                pulp-vellum-scripted Vellum::MirrorView_script Catch2::Catch2WithMain
+                Threads::Threads "-framework AppKit" "-framework ImageIO"
+                "-framework CoreGraphics")
+            # A measurement, not a contract: about 40 s across both, so it is
+            # `slow` and stays off the required macOS gate.
+            foreach(_ffab_stack pulp vellum)
+                add_test(NAME pulp-editor-first-frame-ab-${_ffab_stack}
+                    COMMAND ${CMAKE_COMMAND} -E env --unset=PULP_EDITOR_OPEN ${_ffab_env}
+                        $<TARGET_FILE:pulp-test-editor-first-frame-ab-${_ffab_stack}>)
+                set_tests_properties(pulp-editor-first-frame-ab-${_ffab_stack} PROPERTIES
+                    LABELS "pulp-vellum-editor;first-frame;slow" TIMEOUT 120
+                    SKIP_RETURN_CODE 4)
+            endforeach()
         endif()
     else()
         message(STATUS "pulp-vellum: Vellum::MirrorView_core not in this Vellum SDK; "
