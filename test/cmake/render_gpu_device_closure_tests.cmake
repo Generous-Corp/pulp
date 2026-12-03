@@ -152,28 +152,13 @@ if(Python3_Interpreter_FOUND)
 endif()
 unset(_pulp_gpu_compute_forbidden)
 
-# One Dawn per shipped binary in a Vellum-UI tree. The build-time WGSL
-# validator is the one target there that keeps Pulp's static device and Dawn
-# (core/render/CMakeLists.txt), so it must never reach the provider or the
-# device layer, and it must be neither exported nor installed; and no target
-# the SDK exports may link Pulp's Skia, Dawn or wgpu-native. The control walks
-# pulp-gpu-device with the validator's rules and must see it reach the
-# provider, so a pass means the validator is clean rather than the walk blind.
-if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND Python3_Interpreter_FOUND
-   AND TARGET pulp-wgsl-validate)
-    set(_pulp_wgsl_validate_forbidden
-        --forbid "pulp-gpu-device" --forbid "vellum::*" --external-ok "threads::threads")
-    add_test(NAME wgsl-validate-link-closure
-        COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
-                --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
-                --root pulp-wgsl-validate ${_pulp_wgsl_validate_forbidden})
-    add_test(NAME wgsl-validate-link-closure-control
-        COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
-                --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
-                --root pulp-gpu-device ${_pulp_wgsl_validate_forbidden})
-    set_tests_properties(wgsl-validate-link-closure-control PROPERTIES
-        PASS_REGULAR_EXPRESSION "FAIL pulp-gpu-device reaches vellum::skiadawnprovider")
-    unset(_pulp_wgsl_validate_forbidden)
+# One Dawn per shipped binary in a Vellum-UI tree. No target the SDK exports may
+# link Pulp's Skia, Dawn or wgpu-native, and the build-time WGSL validator,
+# which keeps Pulp's static device and Dawn (core/render/CMakeLists.txt), must
+# be neither exported nor installed. The export check stands on its own; the
+# cases test proves it refuses every spelling of a forbidden link and passes a
+# clean export.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
     add_test(NAME sdk-export-single-dawn
         COMMAND ${CMAKE_COMMAND} "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
@@ -183,9 +168,54 @@ if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND Python3_Interpreter_
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake")
     set_tests_properties(sdk-export-single-dawn-control PROPERTIES
         PASS_REGULAR_EXPRESSION "Pulp::gpu-compute links skia::skia")
-    set_tests_properties(wgsl-validate-link-closure wgsl-validate-link-closure-control
-        sdk-export-single-dawn sdk-export-single-dawn-control
+    add_test(NAME sdk-export-single-dawn-cases
+        COMMAND ${CMAKE_COMMAND}
+                "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_sdk_export_single_dawn.cmake"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/sdk-export-single-dawn-cases"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_sdk_export_single_dawn_cases.cmake")
+    set_tests_properties(sdk-export-single-dawn sdk-export-single-dawn-control
+        sdk-export-single-dawn-cases
         PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+endif()
+
+# The validator must never reach the provider or the device layer. The control
+# walks pulp-gpu-device with the validator's rules and must see it reach the
+# provider, so a pass means the validator is clean rather than the walk blind.
+# core/render builds the validator under the condition below; when it holds
+# and the target is missing, the closure test fails and says so instead of
+# disappearing.
+if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND Python3_Interpreter_FOUND)
+    if(PULP_HAS_SKIA AND PULP_HAS_WEBGPU AND PULP_SKIA_PROVIDES_DAWN AND NOT CMAKE_CROSSCOMPILING
+       AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT PULP_IOS)
+        set(_pulp_wgsl_validate_expected TRUE)
+    else()
+        set(_pulp_wgsl_validate_expected FALSE)
+    endif()
+    if(TARGET pulp-wgsl-validate)
+        set(_pulp_wgsl_validate_forbidden
+            --forbid "pulp-gpu-device" --forbid "vellum::*" --external-ok "threads::threads")
+        add_test(NAME wgsl-validate-link-closure
+            COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
+                    --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                    --root pulp-wgsl-validate ${_pulp_wgsl_validate_forbidden})
+        add_test(NAME wgsl-validate-link-closure-control
+            COMMAND ${Python3_EXECUTABLE} "${_pulp_link_closure_checker}"
+                    --graph "${CMAKE_BINARY_DIR}/link-closure-graph.tsv"
+                    --root pulp-gpu-device ${_pulp_wgsl_validate_forbidden})
+        set_tests_properties(wgsl-validate-link-closure-control PROPERTIES
+            PASS_REGULAR_EXPRESSION "FAIL pulp-gpu-device reaches vellum::skiadawnprovider")
+        set_tests_properties(wgsl-validate-link-closure wgsl-validate-link-closure-control
+            PROPERTIES LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+        unset(_pulp_wgsl_validate_forbidden)
+    elseif(_pulp_wgsl_validate_expected)
+        add_test(NAME wgsl-validate-link-closure
+            COMMAND ${CMAKE_COMMAND} -E echo
+                    "FAIL pulp-wgsl-validate is missing although this tree has Skia's static Dawn; its link closure is unchecked")
+        set_tests_properties(wgsl-validate-link-closure PROPERTIES
+            FAIL_REGULAR_EXPRESSION "FAIL pulp-wgsl-validate is missing"
+            LABELS "render;gpu-device;link-closure" TIMEOUT 60)
+    endif()
+    unset(_pulp_wgsl_validate_expected)
 endif()
 unset(_pulp_link_closure_checker)
 

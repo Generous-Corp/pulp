@@ -21,6 +21,34 @@ list(LENGTH _exports _n)
 if(NOT _n EQUAL 1)
     message(FATAL_ERROR "expected one generated PulpTargets.cmake, found ${_n}: ${_exports}")
 endif()
+
+# Every link item that names Pulp's Skia, a Dawn or wgpu-native, in any form an
+# export can spell it: a bare or namespaced target (webgpu, skia::skia,
+# dawn::webgpu_dawn), a library path of any kind (libdawn_proc_compat.a,
+# libwgpu_native.dylib, wgpu_native.dll.lib), or either wrapped in generator
+# expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>). The items are
+# the pieces left after splitting on the genex punctuation, keeping "::".
+function(_pulp_forbidden_links links out)
+    string(REPLACE "::" "@PULP_NS@" _flat "${links}")
+    string(REGEX REPLACE "[$<>,:]" ";" _flat "${_flat}")
+    string(REPLACE "@PULP_NS@" "::" _flat "${_flat}")
+    set(_bad "")
+    foreach(_item IN LISTS _flat)
+        string(STRIP "${_item}" _item)
+        if(_item STREQUAL "")
+            continue()
+        endif()
+        string(TOLOWER "${_item}" _lower)
+        get_filename_component(_base "${_lower}" NAME)
+        if(_lower MATCHES "^skia::"
+           OR _lower MATCHES "^([a-z0-9_]+::)?(skia|dawn[a-z0-9_]*|webgpu[a-z0-9_]*|wgpu[a-z0-9_]*)$"
+           OR _base MATCHES "^(lib)?(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*\\.(a|lib|dylib|so|dll)(\\.[0-9.]+)?$")
+            list(APPEND _bad "${_item}")
+        endif()
+    endforeach()
+    set(${out} "${_bad}" PARENT_SCOPE)
+endfunction()
+
 file(STRINGS "${_exports}" _lines)
 
 set(_target "")
@@ -37,9 +65,10 @@ foreach(_line IN LISTS _lines)
         if(_target STREQUAL "Pulp::gpu-device")
             set(_device_links "${_links}")
         endif()
-        if(_links MATCHES "(skia::[A-Za-z0-9_]+|libskia[A-Za-z0-9_]*\\.a|libdawn[A-Za-z0-9_]*\\.a|(^|;)webgpu(;|$)|libwgpu_native)")
-            list(APPEND _failures "${_target} links ${CMAKE_MATCH_1}")
-        endif()
+        _pulp_forbidden_links("${_links}" _bad)
+        foreach(_item IN LISTS _bad)
+            list(APPEND _failures "${_target} links ${_item}")
+        endforeach()
     endif()
     if(_line MATCHES "pulp-wgsl-validate")
         list(APPEND _failures "the export names pulp-wgsl-validate")
