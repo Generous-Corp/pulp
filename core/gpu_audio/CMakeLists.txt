@@ -52,7 +52,9 @@ target_sources(pulp-gpu-audio
         src/detail/cpu_shared_io_provider.cpp
 )
 
-if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
+# The native observer reads the Metal device through Dawn's native API, which
+# the provider-backed device layer of a Vellum-UI tree does not export.
+if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     # The native observer is private qualification tooling; keep Objective-C++
     # and Metal linkage out of non-Apple and iOS builds.
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_mac.mm)
@@ -94,7 +96,11 @@ set(PULP_GPU_AUDIO_VELLUM_D15_RELEASE_ELIGIBLE FALSE CACHE INTERNAL
 set(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO FALSE CACHE INTERNAL
     "Pulp GPU-audio includes the Dawn shared-I/O provider" FORCE)
 
-if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
+# The Dawn shared-I/O provider bootstraps its own Dawn instance through
+# gpu-runtime's bootstrap registry and Dawn's native API. Vellum's provider
+# library keeps both internal, so a tree whose UI comes from Vellum builds GPU
+# audio without it: the GpuCompute paths, which the provider exports, remain.
+if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     set(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO TRUE CACHE INTERNAL
         "Pulp GPU-audio includes the Dawn shared-I/O provider" FORCE)
     target_sources(pulp-gpu-audio PRIVATE
@@ -114,6 +120,11 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
         target_link_libraries(pulp-gpu-audio PRIVATE VellumGpuRuntime::Device)
     endif()
 endif()
+
+# Option combinations GPU audio cannot build, refused at configure
+# (PulpGpuAudioProviderIdentity.cmake).
+include("${PROJECT_SOURCE_DIR}/tools/cmake/PulpGpuAudioProviderIdentity.cmake")
+pulp_gpu_audio_check_option_combinations()
 
 # GPU-agnostic real-time transport: depends only on the audio buffer/ring
 # primitives and the lock-free runtime. The public convolver classes are also

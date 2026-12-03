@@ -423,6 +423,20 @@ elseif(SCENARIO STREQUAL "gpu-guard")
         "  set_property(TARGET Pulp::host PROPERTY INTERFACE_LINK_LIBRARIES Pulp::gpu-audio)\n"
         "endif()\n")
     string(JOIN "" _gpu ${_gpu})
+    # Shaped like an SDK whose UI comes from Vellum: Pulp::gpu-device links
+    # Vellum's provider library, and the static device package is still loaded.
+    set(_gpu_provider
+        "if(NOT TARGET VellumGpuRuntime::Device)\n"
+        "  add_library(VellumGpuRuntime::Device INTERFACE IMPORTED)\n"
+        "  add_library(Vellum::SkiaDawnProvider INTERFACE IMPORTED)\n"
+        "  add_library(Pulp::gpu-device INTERFACE IMPORTED)\n"
+        "  set_property(TARGET Pulp::gpu-device PROPERTY INTERFACE_LINK_LIBRARIES Vellum::SkiaDawnProvider)\n"
+        "  add_library(Pulp::gpu-audio INTERFACE IMPORTED)\n"
+        "  set_property(TARGET Pulp::gpu-audio PROPERTY INTERFACE_LINK_LIBRARIES Pulp::gpu-device)\n"
+        "  add_library(Pulp::host INTERFACE IMPORTED)\n"
+        "  set_property(TARGET Pulp::host PROPERTY INTERFACE_LINK_LIBRARIES Pulp::gpu-audio)\n"
+        "endif()\n")
+    string(JOIN "" _gpu_provider ${_gpu_provider})
     _pulp_own(_own view-core view canvas render view-native design-import)
     set(_refusal "links two GPU device layers")
     # name|ui flag|consumer body|expected (pass, or the "through" pair)
@@ -447,16 +461,28 @@ elseif(SCENARIO STREQUAL "gpu-guard")
             "view-only|ON|add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE Pulp::view Pulp::render)|pass"
             "gpu-only|ON|add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE Pulp::gpu-device Pulp::host)|pass"
             "static-library|ON|add_library(engine STATIC main.cpp)\ntarget_link_libraries(engine PUBLIC Pulp::view Pulp::gpu-device)|pass"
-            "pulp-ui|OFF|add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE Pulp::view Pulp::gpu-device)|pass")
+            "pulp-ui|OFF|add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE Pulp::view Pulp::gpu-device)|pass"
+            # Pulp's GPU names backed by the provider: one device layer with the UI.
+            "provider-gpu-audio-ui|ON|add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE Pulp::view Pulp::gpu-audio)|pass|provider"
+            "provider-host-module|ON|add_library(plug MODULE main.cpp)\ntarget_link_libraries(plug PRIVATE Pulp::host Pulp::view-tooling)|pass|provider"
+            # A real second layer is still refused: the static device beside the
+            # provider-backed names, directly or through a static library.
+            "provider-plus-static|ON|add_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE Pulp::view Pulp::gpu-audio VellumGpuRuntime::Device)|from VellumGpuRuntime::Device, and .* from Pulp::view\\.|provider"
+            "provider-plus-static-library|ON|add_library(engine STATIC main.cpp)\ntarget_link_libraries(engine PRIVATE VellumGpuRuntime::Device)\nadd_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE engine Pulp::gpu-audio)|from VellumGpuRuntime::Device \\(through engine\\), and .* from Pulp::gpu-audio\\.|provider")
         string(REPLACE "|" ";" _parts "${_case}")
         list(GET _parts 0 _name)
         list(GET _parts 1 _ui)
         list(GET _parts 2 _body)
         list(GET _parts 3 _want)
+        list(LENGTH _parts _n_parts)
+        set(_shape_prelude "${_gpu}")
+        if(_n_parts GREATER 4)
+            set(_shape_prelude "${_gpu_provider}")
+        endif()
         set(_root "${FIXTURE_DIR}/gpu-guard/${_name}")
-        set(_prelude "${_vellum_standins}${_gpu}")
+        set(_prelude "${_vellum_standins}${_shape_prelude}")
         if(_ui STREQUAL "OFF")
-            set(_prelude "${_vellum_standins}${_gpu}${_own}")
+            set(_prelude "${_vellum_standins}${_shape_prelude}${_own}")
         endif()
         _write_prefix("${_root}/prefix" ON ${_ui} "" "${_prelude}")
         file(MAKE_DIRECTORY "${_root}/src/sub")

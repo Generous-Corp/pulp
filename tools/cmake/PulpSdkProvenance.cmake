@@ -60,6 +60,26 @@ if(EXISTS "${_pulp_sdk_provenance}")
             "or unsafe contract; refusing to consume it.")
     endif()
 
+    # Development and source-install markers are not distribution eligible,
+    # but they carry the target platform: older markers may not, and are still
+    # accepted locally, while a present field gets the same ABI guard as an
+    # official SDK below.
+    if(_pulp_sdk_kind MATCHES "^(development|source-install)$")
+        string(JSON _pulp_sdk_platform ERROR_VARIABLE _pulp_sdk_platform_error
+               GET "${_pulp_sdk_provenance_json}" platform)
+        string(JSON _pulp_sdk_platform_type ERROR_VARIABLE _pulp_sdk_platform_type_error
+               TYPE "${_pulp_sdk_provenance_json}" platform)
+        if(NOT _pulp_sdk_platform_error)
+            if(_pulp_sdk_platform_type_error OR
+               NOT _pulp_sdk_platform_type STREQUAL "STRING" OR
+               NOT _pulp_sdk_platform MATCHES "^(android|darwin|ios|linux|windows)-[a-z0-9-]+$")
+                message(FATAL_ERROR
+                    "Pulp ${_pulp_sdk_kind} provenance has an invalid platform; refusing to consume it.")
+            endif()
+            set(PULP_SDK_PLATFORM "${_pulp_sdk_platform}")
+        endif()
+    endif()
+
     if(_pulp_sdk_kind STREQUAL "development")
         if(_pulp_sdk_eligible)
             message(FATAL_ERROR
@@ -85,23 +105,6 @@ if(EXISTS "${_pulp_sdk_provenance}")
             endif()
         endif()
     elseif(_pulp_sdk_kind STREQUAL "source-install")
-        # New source installs carry the target platform even though they are
-        # not distribution eligible.  Keep accepting older markers locally,
-        # but use the field whenever present for the same ABI guard applied to
-        # official SDKs below.
-        string(JSON _pulp_sdk_platform ERROR_VARIABLE _pulp_sdk_platform_error
-               GET "${_pulp_sdk_provenance_json}" platform)
-        string(JSON _pulp_sdk_platform_type ERROR_VARIABLE _pulp_sdk_platform_type_error
-               TYPE "${_pulp_sdk_provenance_json}" platform)
-        if(NOT _pulp_sdk_platform_error)
-            if(_pulp_sdk_platform_type_error OR
-               NOT _pulp_sdk_platform_type STREQUAL "STRING" OR
-               NOT _pulp_sdk_platform MATCHES "^(android|darwin|ios|linux|windows)-[a-z0-9-]+$")
-                message(FATAL_ERROR
-                    "Pulp source install provenance has an invalid platform; refusing to consume it.")
-            endif()
-            set(PULP_SDK_PLATFORM "${_pulp_sdk_platform}")
-        endif()
         string(JSON _pulp_sdk_dirty ERROR_VARIABLE _pulp_sdk_dirty_error
                GET "${_pulp_sdk_provenance_json}" source_git_dirty)
         string(JSON _pulp_sdk_dirty_type ERROR_VARIABLE _pulp_sdk_dirty_type_error

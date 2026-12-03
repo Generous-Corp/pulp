@@ -191,6 +191,38 @@ if(NOT PULP_SDK_DEVELOPMENT OR NOT PULP_SDK_BRIDGE_EXEC_ENABLED OR
     message(FATAL_ERROR "source-install bridge_exec=true / build_profile=dev was not exported")
 endif()
 
+# A development marker carries its platform like a source-install one does, and
+# a consumer reads it from either; one without it leaves the platform empty.
+set(PULP_SDK_PLATFORM "stale")
+file(WRITE "${_sdk}/sdk-provenance.json"
+    "{\"schema\":\"pulp.sdk-provenance.v1\",\"kind\":\"development\","
+    "\"distribution_eligible\":false,\"source_git_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+    "\"platform\":\"darwin-arm64\"}")
+include("${_module}")
+if(NOT PULP_SDK_DEVELOPMENT OR NOT PULP_SDK_PLATFORM STREQUAL "darwin-arm64")
+    message(FATAL_ERROR "development platform was not exported (got '${PULP_SDK_PLATFORM}')")
+endif()
+file(WRITE "${_sdk}/sdk-provenance.json"
+    "{\"schema\":\"pulp.sdk-provenance.v1\",\"kind\":\"development\","
+    "\"distribution_eligible\":false,\"source_git_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}")
+include("${_module}")
+if(NOT PULP_SDK_PLATFORM STREQUAL "")
+    message(FATAL_ERROR "development marker without a platform exported '${PULP_SDK_PLATFORM}'")
+endif()
+file(WRITE "${_sdk}/sdk-provenance.json"
+    "{\"schema\":\"pulp.sdk-provenance.v1\",\"kind\":\"development\","
+    "\"distribution_eligible\":false,\"source_git_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+    "\"platform\":\"darwin arm64\"}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DPULP_SDK_DIR=${_sdk}" -P "${_module}"
+    RESULT_VARIABLE _bad_platform_result
+    OUTPUT_VARIABLE _bad_platform_stdout
+    ERROR_VARIABLE _bad_platform_stderr)
+if(_bad_platform_result EQUAL 0 OR
+   NOT _bad_platform_stderr MATCHES "development provenance has an invalid platform")
+    message(FATAL_ERROR "development marker with an invalid platform did not fail closed:\n${_bad_platform_stderr}")
+endif()
+
 # A dev-experiment document records bridge_exec at top level, so a development
 # marker exports that key as well as features.bridge_exec.
 unset(PULP_SDK_BRIDGE_EXEC_ENABLED)

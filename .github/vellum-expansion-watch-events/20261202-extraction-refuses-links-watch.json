@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261202-extraction-refuses-links-watch",
+  "created_at": "2026-12-02T19:06:18Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-source-ingest"
+  ],
+  "rationale": "tool_registry's extract_archive and importer_install now refuse a downloaded archive that contains a symbolic link or a hard-linked file, and importer_install reads its skill only as a regular, unlinked file inside the unpacked package (vellum#940 ruling). This hardens Pulp's own third-party archive extraction; no design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-cli-importer-install",
+    "ctest --test-dir build -R pulp-test-cli-tool-registry",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
