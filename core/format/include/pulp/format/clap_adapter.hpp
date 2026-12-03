@@ -133,11 +133,8 @@ struct PulpClapPlugin {
     // identical by construction.
     boundary::LatencyCompensatedBypassT<static_cast<std::size_t>(kMaxChannels)> bypass;
 
-    // Stored at create_plugin() time so the adapter can publish
-    // latency / tail change notifications back to the
-    // host. `clap_on_main_thread()` consumes the processor's pending
-    // flags and calls `clap_host_latency->changed()` /
-    // `clap_host_tail->changed()` — never from process() itself.
+    // Used by the adapter to notify the host of parameter, latency and tail
+    // changes on the main thread.
     const clap_host_t* host = nullptr;
     const clap_host_params_t* host_params = nullptr;
 
@@ -384,5 +381,6 @@ bool clap_param_modulation_lane(const PulpClapPlugin& self,
                                 state::ModulationLane& lane);
 const void* clap_get_extension(const clap_plugin_t* plugin, const char* id);
 void clap_on_main_thread(const clap_plugin_t* plugin);
+void request_latency_restart(PulpClapPlugin& self);
 
 } // namespace pulp::format::clap_adapter

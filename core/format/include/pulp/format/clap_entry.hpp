@@ -386,6 +386,9 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     if (ok && self->host && self->host_params && self->host_params->rescan) {
         self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
     }
+    // A host may begin rendering as soon as this call returns.
+    if (ok && self->host)
+        clap_adapter::request_latency_restart(*self);
     return ok;
 }
 
@@ -550,7 +553,8 @@ inline uint32_t latency_get(const clap_plugin_t* plugin) {
     // Some hosts query before activation even though CLAP specifies a later
     // window. Keep the pre-activation estimate until the first snapshot.
     return self->processor ? static_cast<uint32_t>(reported_latency_samples(
-        self->processor->latency_samples(), self->host_quirks)) : 0;
+                                 self->processor->latency_samples(), self->host_quirks))
+                           : 0;
 }
 
 inline const clap_plugin_latency_t latency_ext = { .get = latency_get };

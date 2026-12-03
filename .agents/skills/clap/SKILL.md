@@ -702,6 +702,11 @@ request survives deactivation. Each activation clears the request
 before notifying the host, which lets a host restart synchronously
 and lets `changed()` reenter `get()` safely.
 
+A successful active state load runs the same restart check before
+returning to the host. The restore gate is released and processor and
+parameter state are reconciled first, so a synchronous host restart can
+prepare the restored state safely.
+
 When the host loads state while inactive, the next activation accounts
 for the new latency before the host resumes processing. If a subsequent
 activation changes the snapshot, `clap_host_latency->changed()` runs

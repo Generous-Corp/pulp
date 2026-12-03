@@ -601,8 +601,8 @@ bool clap_activate(const clap_plugin_t* plugin, double sr, uint32_t, uint32_t ma
     // This activation incorporates changes raised before or during prepare.
     // Drain the flag before sampling the value so a later change stays pending.
     (void)self->processor->consume_latency_changed_flag();
-    const int latency = reported_latency_samples(self->processor->latency_samples(),
-                                                 self->host_quirks);
+    const int latency =
+        reported_latency_samples(self->processor->latency_samples(), self->host_quirks);
     self->bypass.prepare(latency);
     const bool latency_changed = self->activated_latency && *self->activated_latency != latency;
     self->activated_latency = latency;
@@ -2432,6 +2432,20 @@ const void* clap_get_extension(const clap_plugin_t* plugin, const char* id) {
     return nullptr;
 }
 
+void request_latency_restart(PulpClapPlugin& self) {
+    // Inactive changes settle at activation. Drain active changes even with
+    // a restart pending so processing stops asking for main-thread callbacks.
+    // The host may deactivate and reactivate from inside request_restart().
+    if (self.is_active && self.processor->consume_latency_changed_flag() &&
+        !self.latency_restart_pending &&
+        reported_latency_samples(self.processor->latency_samples(), self.host_quirks) !=
+            self.activated_latency.value_or(0)) {
+        self.latency_restart_pending = true;
+        if (self.host->request_restart)
+            self.host->request_restart(self.host);
+    }
+}
+
 void clap_on_main_thread(const clap_plugin_t* plugin) {
     // Drain RT-safe pending flags the processor may have set during process()
     // and republish to the host on the main thread. CLAP hosts call
@@ -2462,17 +2476,7 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
     const bool tail_changed =
         self->processor->consume_tail_changed_flag();
 
-    // Inactive changes settle at activation. Drain active changes even with
-    // a restart pending so processing stops asking for main-thread callbacks.
-    // The host may deactivate and reactivate from inside request_restart().
-    if (self->is_active && self->processor->consume_latency_changed_flag() &&
-        !self->latency_restart_pending &&
-        reported_latency_samples(self->processor->latency_samples(), self->host_quirks) !=
-            self->activated_latency.value_or(0)) {
-        self->latency_restart_pending = true;
-        if (self->host->request_restart)
-            self->host->request_restart(self->host);
-    }
+    request_latency_restart(*self);
     if (tail_changed) {
         auto* ext = static_cast<const clap_host_tail_t*>(
             self->host->get_extension(self->host, CLAP_EXT_TAIL));

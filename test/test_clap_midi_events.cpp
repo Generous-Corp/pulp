@@ -1173,8 +1173,7 @@ struct Harness {
 
     void reactivate(double rate = 48000.0) {
         REQUIRE_FALSE(active);
-        REQUIRE(clap_adapter::clap_activate(
-            &plugin.plugin, rate, 32, kFrames));
+        REQUIRE(clap_adapter::clap_activate(&plugin.plugin, rate, 32, kFrames));
         active = true;
     }
 
@@ -5152,8 +5151,12 @@ const clap_plugin_t* g_lat_plugin = nullptr;
 int g_lat_seen_by_host = -1;
 
 struct ObserveHostLatency {
-    explicit ObserveHostLatency(const clap_plugin_t& plugin) { g_lat_plugin = &plugin; }
-    ~ObserveHostLatency() { g_lat_plugin = nullptr; }
+    explicit ObserveHostLatency(const clap_plugin_t& plugin) {
+        g_lat_plugin = &plugin;
+    }
+    ~ObserveHostLatency() {
+        g_lat_plugin = nullptr;
+    }
 };
 
 class LatencyProcessor : public Processor {
@@ -5168,12 +5171,14 @@ public:
     }
     void define_parameters(state::StateStore&) override {}
     void prepare(const PrepareContext& ctx) override {
-        if (!g_lat_trigger.latency_on_prepare) return;
+        if (!g_lat_trigger.latency_on_prepare)
+            return;
         g_lat_reported = ctx.sample_rate == 96000.0 ? kSpectralLatency : kDirectLatency;
         flag_latency_changed();
     }
     bool deserialize_plugin_state(std::span<const uint8_t> bytes) override {
-        if (bytes.size() != 1) return false;
+        if (bytes.size() != 1)
+            return false;
         g_lat_reported = bytes.front();
         flag_latency_changed();
         return true;
