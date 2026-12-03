@@ -222,13 +222,17 @@ if(PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME AND APPLE)
         pulp::render pulp::runtime Catch2::Catch2WithMain pulp-test-gpu-expectation)
     catch_discover_tests(pulp-test-gpu-render-only-consumer ${PULP_GPU_TEST_DISCOVERY_ARGS})
 
-    # Two plug-in images on one provider: the first is unloaded before any
-    # device exists, and the second must still get one without calling into
-    # it. The host executable links the provider but not the device layer.
+    # Two plug-in images on one provider: the first announces an instance and is
+    # unloaded before any device exists, and the second must still get one
+    # without calling into it or reading its data. The host executable links the
+    # provider but not the device layer.
     foreach(_pulp_image IN ITEMS a b)
         add_library(pulp-test-gpu-provider-image-${_pulp_image} MODULE
             ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/gpu_provider_images/plugin_image.cpp)
-        target_link_libraries(pulp-test-gpu-provider-image-${_pulp_image} PRIVATE pulp::gpu-device)
+        target_link_libraries(pulp-test-gpu-provider-image-${_pulp_image} PRIVATE
+            pulp::gpu-device pulp::runtime)
+        target_compile_definitions(pulp-test-gpu-provider-image-${_pulp_image} PRIVATE
+            PULP_TEST_IMAGE_BUNDLE="com.pulp.test.provider-image-${_pulp_image}")
         set_target_properties(pulp-test-gpu-provider-image-${_pulp_image} PROPERTIES
             CXX_VISIBILITY_PRESET hidden)
     endforeach()

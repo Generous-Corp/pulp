@@ -152,6 +152,9 @@ set(_PULP_WCLAP_CORE_SOURCES
     # list is the module's whole world, since the wasm build does not link
     # pulp::runtime. Omitting it links fine natively and fails only here.
     ${_PULP_WCLAP_ROOT}/core/runtime/src/trace.cpp
+    # clap_init announces each instance's bundle to the runtime's plug-in
+    # instance hooks, so the hook table has to be here for the same reason.
+    ${_PULP_WCLAP_ROOT}/core/runtime/src/plugin_instance_hooks.cpp
 )
 
 option(PULP_SAMPLE_REGION_WEB "Build an isolated sample-region EH/RTTI web profile" OFF)
