@@ -2982,7 +2982,7 @@ jobs:
           # linked bytes are unchanged, and it does nothing off Apple linkers.
           cmake_args=(-DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF -DPULP_RECORD_LINK_MAPS=ON)
           # The GPU-audio hardware-evidence targets (exact provider proof) are
-          # compiled, never run, where the Dawn shared-I/O provider is built;
+          # compiled, never run, in a default (non-Vellum-UI) build;
           # the `gpu-proof` label keeps them out of every ctest selection
           # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
           # a physical GPU.
@@ -2992,8 +2992,9 @@ jobs:
           # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
           # own UI directories are left out. Vellum ships a darwin-arm64 SDK
           # only, so the mode is Apple Silicon's. The exact-provider proof
-          # needs the Dawn shared-I/O provider, which this mode does not build
-          # until the shared-I/O path runs on Vellum's provider.
+          # binds GPU audio to Pulp's own Skia/Dawn, which this mode does not
+          # link (Dawn is Vellum's provider library), so it is off here and
+          # runs in a default build (PulpGpuAudioProviderIdentity.cmake).
           if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
             cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
               -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
@@ -3025,7 +3026,7 @@ jobs:
           set -euo pipefail
           names() { sed -n 's/^ *Test *#[0-9]*: //p' | LC_ALL=C sort; }
           labelled="$(ctest --test-dir "$PULP_BUILD_DIR" -N -L '^gpu-proof$' | names)"
-          # The Vellum UI mode builds no exact-provider proof, so it must
+          # The Vellum UI mode refuses the exact-provider proof, so it must
           # configure none of the gpu-proof tests rather than the reviewed set.
           expected=tools/ci/gpu_proof_tests.txt
           if grep -q '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON$' "$PULP_BUILD_DIR/CMakeCache.txt"; then

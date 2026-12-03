@@ -391,10 +391,10 @@ graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 so the full build compiles and links the GPU-audio hardware-evidence binaries
 against the pinned Dawn. `build.yml`'s required arm64 gate builds in the Vellum
 UI mode (`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options,
-with the pinned Vellum SDK fetched and verified at configure), which builds no
-Dawn shared-I/O provider, so it configures the proof OFF until shared I/O runs
-on Vellum's provider; its allowlist step then expects no gpu-proof test at
-all, read from the build's own cache. Their ctest
+with the pinned Vellum SDK fetched and verified at configure). The mode refuses
+the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
+is Vellum's provider library, so the gate configures it OFF and its allowlist
+step expects no gpu-proof test at all, read from the build's own cache. Their ctest
 registrations carry the `gpu-proof` label, which `tools/ci/ctest_gate_args.py`
 excludes on every gate lane (the protected merge receipt's required selection
 carries the same literal; so do `changed_surface_inventory.EXCLUDED_LABEL_REGEX`

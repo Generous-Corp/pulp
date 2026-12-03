@@ -2450,9 +2450,9 @@ the same way the darwin-arm64 release SDK is built. Pulp's UI target names
 directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
 the other platforms keep Pulp's own UI.
 
-The gate's exact GPU-audio provider proof stays off in this mode: it needs the
-Dawn shared-I/O provider, which the mode does not build until shared I/O runs
-on Vellum's provider. A gate failure that names a missing `pulp::view` header
+The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
+audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
+library, so the proof runs in a default build instead. A gate failure that names a missing `pulp::view` header
 or target is usually a consumer that still reaches for Pulp's own UI, not a
 broken Vellum SDK; check `PulpVellumUiInTree.cmake`'s skip and retire lists
 first.
