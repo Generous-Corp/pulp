@@ -52,6 +52,11 @@ def fake_cmake(path: Path, record: Path, features_json: dict, mode: str = "", ca
     cache_gpu = cache_gpu or ("ON" if features_json.get("PULP_HAS_SKIA") == "ON" else "OFF")
     if mode == "wrong-feature":
         cache_gpu = "OFF"
+    facts_system = "Plan9" if mode in ("other-platform", "other-platform-toolchain") else platform.system()
+    if mode == "unrelated-feature":
+        features_json = {**features_json, "PULP_ENABLE_JS": "OFF"}
+    toolchain = ('echo "CMAKE_TOOLCHAIN_FILE:FILEPATH=/x/toolchain.cmake" >> "$build/CMakeCache.txt"'
+                 if mode == "other-platform-toolchain" else "")
     path.write_text(f"""#!/bin/sh
 echo "$GIT_OPTIONAL_LOCKS" > "{record}.locks"
 src=""; build=""
@@ -62,8 +67,9 @@ done
 echo "$src" > "{record}"
 mkdir -p "$build"
 echo "PULP_ENABLE_GPU:BOOL={cache_gpu}" > "$build/CMakeCache.txt"
+{toolchain}
 cat > "$build/consumption-census-facts.json" <<'EOF'
-{json.dumps({"facts_schema": 1, "system_name": platform.system(), "system_processor": platform.machine(),
+{json.dumps({"facts_schema": 1, "system_name": facts_system, "system_processor": platform.machine(),
              "features": features_json})}
 EOF
 {extra}
@@ -241,6 +247,20 @@ class CensusProfilesTests(unittest.TestCase):
                                 features("OFF"), mode="wrong-feature")
         self.assertEqual(self.kind, cp.BROKEN)
         self.assertIn("expected", why)
+
+    def test_a_platform_mismatch_needs_independent_evidence_of_another_target(self) -> None:
+        spec = cp.Spec(KEY_NONE, features("OFF"))
+        self.configure(spec, features("OFF"), mode="other-platform")
+        self.assertEqual(self.kind, cp.BROKEN)
+        self.configure(spec, features("OFF"), mode="other-platform-toolchain")
+        self.assertEqual(self.kind, cp.UNAVAILABLE)
+
+    def test_missing_skia_plus_an_unrelated_feature_mismatch_is_a_configuration_error(self) -> None:
+        spec = cp.Spec(f"{HOST}-js+skia", features("OFF", gpu="ON"))
+        self.configure(spec, features("OFF"))
+        self.assertEqual(self.kind, cp.UNAVAILABLE)  # control: missing Skia alone stays unavailable
+        self.configure(spec, features("OFF"), mode="unrelated-feature")
+        self.assertEqual(self.kind, cp.BROKEN)
 
     def test_a_broken_configure_is_an_error_never_an_unavailable_host(self) -> None:
         # What a change that breaks one sibling profile looks like must fail the gate, not exit 3.

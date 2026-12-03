@@ -228,12 +228,30 @@ def cache_option(build: Path, name: str) -> str | None:
     return None
 
 
+def explicit_cross_target(build: Path) -> bool:
+    """Independent evidence that CMake was asked for a target other than this host."""
+    if cache_option(build, "CMAKE_TOOLCHAIN_FILE"):
+        return True
+    name = cache_option(build, "CMAKE_SYSTEM_NAME")
+    return bool(name) and name.lower() != platform.system().lower()
+
+
 def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict, build: Path) -> bool:
     """Return true only for a mismatch explained by this host's capabilities."""
     actual_platform = (f"{str(facts['system_name']).lower()}-"
                        f"{str(facts['system_processor']).lower()}-")
     if actual_platform != host_prefix():
-        return True
+        # CMake's own facts cannot vouch for themselves: a different platform is a host
+        # boundary only when the configure was explicitly pointed at another target.
+        return explicit_cross_target(build)
+
+    def on(value: object) -> bool:
+        return str(value).upper() in {"ON", "TRUE", "1"}
+
+    recorded = facts.get("features", {})
+    if any(name != "PULP_HAS_SKIA" and on(recorded.get(name, "")) != on(want)
+           for name, want in spec.features.items()):
+        return False  # a differing feature other than Skia is never a capability boundary
     expected_skia = str(spec.features.get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
     actual_skia = str(facts.get("features", {}).get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
     # A missing Skia archive is an established capability boundary only when
