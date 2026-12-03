@@ -801,6 +801,7 @@ if(PULP_ENABLE_INSPECTOR)
             COMMAND ${CMAKE_COMMAND}
                 -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
                 -DEXPECTED=${_pulp_control_composition}
+                "-DVELLUM_UI=${PULP_UI_FROM_VELLUM_IN_TREE}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_composition_export.cmake)
         set_tests_properties(cmake-control-composition-export PROPERTIES
             LABELS "cmake;sdk;control"

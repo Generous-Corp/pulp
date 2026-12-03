@@ -11,7 +11,12 @@
 # list against a minimal archive.
 #
 # Inputs: PULP_BUILD_DIR (a configured Pulp build), EXPECTED (the build-tree
-# value of the property).
+# value of the property), VELLUM_UI (the tree's PULP_UI_FROM_VELLUM_IN_TREE).
+#
+# A tree with Pulp's own UI holds the full composition (or minimal with the GPU
+# off). A tree whose UI comes from Vellum has no editor view for the full one,
+# so it holds the contract composition (or minimal) instead
+# (inspect/CMakeLists.txt), and never the full one.
 
 cmake_minimum_required(VERSION 3.25)
 
@@ -20,7 +25,12 @@ foreach(_required PULP_BUILD_DIR EXPECTED)
         message(FATAL_ERROR "test_control_composition_export: ${_required} is required")
     endif()
 endforeach()
-if(NOT EXPECTED MATCHES "^(full|minimal)$")
+if(VELLUM_UI)
+    if(NOT EXPECTED MATCHES "^(contract|minimal)$")
+        message(FATAL_ERROR "the build tree's composition is '${EXPECTED}'; a tree whose UI "
+            "comes from Vellum holds contract or minimal, never full")
+    endif()
+elseif(NOT EXPECTED MATCHES "^(full|minimal)$")
     message(FATAL_ERROR "the build tree's composition is '${EXPECTED}', not full or minimal")
 endif()
 
