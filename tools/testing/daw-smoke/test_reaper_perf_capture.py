@@ -1415,6 +1415,30 @@ class HoldRoundTwoTests(unittest.TestCase):
         with self.assertRaises(pm.ConfigError):
             pm.load_expectations("", ["unrelated"], None, False, groups)
 
+    def test_interval_only_endpoints_are_found_and_checked_in_the_slice_report(self):
+        # r3-f1: the replacement group declares the interval and no slice entry
+        # names its endpoints; the report must still carry them so a cold and a
+        # warm pair satisfy the expectation, and a missing pair still fails.
+        groups = {
+            "lifecycle": {"editor": False, "timer_driven": False, "slices": ["clap_init"],
+                          "counters": [], "timer_driven_slices": []},
+            "only": {"editor": True, "timer_driven": False, "slices": [], "counters": [],
+                     "timer_driven_slices": [],
+                     "intervals": [{"name": "open", "start": "attach_a", "end": "present_b"}]}}
+        rows = [slice_row("clap_init", 10, 1.0), slice_row("attach_a", 20, 0),
+                slice_row("present_b", 30, 0), slice_row("clap_init", 100, 1.0),
+                slice_row("attach_a", 110, 0), slice_row("present_b", 130, 0)]
+        exp = pm.load_expectations("", ["attach_a", "present_b"], None, False, groups)
+        t = pm.aggregate_trace(groups, rows, [], {}, editor_measured=True, expectations=exp)
+        self.assertEqual(t["expectations"]["status"], "ok", t["expectations"])
+        for scen in ("cold", "warm"):
+            self.assertEqual(t["scenarios"][scen]["slices"]["attach_a"]["count"], 1)
+        # Control: without the present marker the expectation is reported missing.
+        t = pm.aggregate_trace(groups, [r for r in rows if r[0] != "present_b"], [], {},
+                               editor_measured=True, expectations=exp)
+        self.assertEqual(t["expectations"]["status"], "fail")
+        self.assertIn("session:present_b", t["expectations"]["missing"])
+
     def test_recipe_diagnostics_are_out_of_the_determinism_gate(self):
         # r2-f3: editor_first_frame varies within a build; the recipe reports
         # it but its determinism gate ignores it.

@@ -671,6 +671,16 @@ def aggregate_trace(groups, slices, counters, stats, *, editor_measured: bool,
             concrete.extend((gname, n, entry_name) for n in hits)
             if not hits:
                 concrete.append((gname, entry_name, entry_name))
+    # An interval's endpoints are queried whichever group owns them, so one that
+    # no slice entry names still gets a report row (and can satisfy an
+    # expectation) under the group that declares the interval.
+    reported = {n for _, n, _ in concrete}
+    for gname, spec in groups.items():
+        for iv in spec.get("intervals", []):
+            for endpoint in (iv["start"], iv["end"]):
+                if endpoint not in reported and owner_of(groups, endpoint) is None:
+                    concrete.append((gname, endpoint, endpoint))
+                    reported.add(endpoint)
     scenarios: dict[str, Any] = {}
     for scen in ("session", "cold", "warm"):
         if scen != "session" and boundary is None:
