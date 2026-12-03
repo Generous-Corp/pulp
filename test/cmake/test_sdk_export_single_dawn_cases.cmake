@@ -78,6 +78,8 @@ endif()
 # verdict.
 function(_run_tree name mode out_rc out_text)
     set(_tree "${WORK_DIR}/${name}")
+    # file(WRITE) creates missing parents too; made explicit for the reader.
+    file(MAKE_DIRECTORY "${_tree}/CMakeFiles/Export/0a1b" "${_tree}/core/render" "${_tree}/stray")
     file(WRITE "${_tree}/CMakeFiles/Export/0a1b/PulpTargets.cmake" "${_device}")
     file(WRITE "${_tree}/cmake_install.cmake"
         "if(NOT CMAKE_INSTALL_LOCAL_ONLY)\n  include(\"${_tree}/core/cmake_install.cmake\")\nendif()\n")
