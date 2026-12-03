@@ -125,10 +125,12 @@ private:
 ///
 /// `deadline` is the loop's own deadline, so elapsed time is derived rather
 /// than threaded separately through every call site.
-std::string wait_timeout_report(std::string_view what,
-                                std::string_view endpoint,
+// What a bounded wait spent and saw. It goes into INFO, which Catch2 also
+// prints with any later failure in the same scope, so a wait that succeeded
+// says so and never claims the launch failed.
+std::string wait_timeout_report(std::string_view what, std::string_view endpoint,
                                 std::chrono::steady_clock::time_point deadline,
-                                std::string_view observed) {
+                                std::string_view observed, bool satisfied) {
     const auto budget = broker_wait_budget();
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
         deadline - std::chrono::steady_clock::now());
@@ -145,7 +147,9 @@ std::string wait_timeout_report(std::string_view what,
               + std::to_string(spent.count()) + "ms";
     if (!observed.empty())
         report += "; last observed: " + std::string{observed};
-    if (remaining <= std::chrono::milliseconds::zero()) {
+    if (satisfied) {
+        report += ". The wait succeeded.";
+    } else if (remaining <= std::chrono::milliseconds::zero()) {
         report += ". The budget was exhausted, so this host may simply be slow "
                   "-- re-run with a larger PULP_TEST_BROKER_WAIT_MS to tell a "
                   "starved launch from a failed one.";
@@ -796,8 +800,9 @@ TEST_CASE("installed daemon process enforces host policy and recovers after cras
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the installed broker to accept a client connection", endpoint.string(), connect_deadline,
-                             connection ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the installed broker to accept a client connection",
+                             endpoint.string(), connect_deadline,
+                             connection ? "connected" : "never connected", connection != nullptr));
     REQUIRE(connection);
     CHECK_FALSE(std::filesystem::exists(stale_observer));
     CHECK(connection->manage("host-prepare", "{}").status_id == "session-required");
@@ -838,8 +843,9 @@ TEST_CASE("installed daemon process enforces host policy and recovers after cras
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the installed broker to accept a connection after its crash-restart", endpoint.string(), restart_deadline,
-                             restarted ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the installed broker to accept a connection after its crash-restart",
+                             endpoint.string(), restart_deadline,
+                             restarted ? "connected" : "never connected", restarted != nullptr));
     REQUIRE(restarted);
     REQUIRE(restarted->manage("enroll").status_id == "accepted");
     const auto empty_inventory = restarted->manage("instances");
@@ -907,8 +913,9 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the installed broker to accept a client connection", endpoint.string(), connect_deadline,
-                             connection ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the installed broker to accept a client connection",
+                             endpoint.string(), connect_deadline,
+                             connection ? "connected" : "never connected", connection != nullptr));
     REQUIRE(connection);
     REQUIRE(connection->manage("enroll").status_id == "accepted");
 
@@ -975,8 +982,9 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
     }
     // This is the assertion merge-group run 31899922031 failed as a bare
     // `0 == 1`, which named neither the budget it had nor what it last saw.
-    INFO(wait_timeout_report("the author host to register", endpoint.string(), registration_deadline,
-                             choc::json::toString(instances, false)));
+    INFO(wait_timeout_report("the author host to register", endpoint.string(),
+                             registration_deadline, choc::json::toString(instances, false),
+                             instances.size() == 1));
     REQUIRE(instances.size() == 1);
     const auto instance = instances[0];
     CHECK(instance["plugin_id"].getString() == expected_plugin);
@@ -1043,8 +1051,10 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
             else
                 std::this_thread::sleep_for(1ms);
         }
-        INFO(wait_timeout_report("the enrolled broker to accept a client connection", endpoint.string(), enroll_connect_deadline,
-                                 connection ? "connected" : "never connected"));
+        INFO(wait_timeout_report("the enrolled broker to accept a client connection",
+                                 endpoint.string(), enroll_connect_deadline,
+                                 connection ? "connected" : "never connected",
+                                 connection != nullptr));
         REQUIRE(connection);
         CHECK(connection
                   ->manage("host-prepare-installed", choc::json::toString(named, false))
@@ -1076,8 +1086,10 @@ TEST_CASE("installed broker launches only its named ordinary Standalone host",
             else
                 std::this_thread::sleep_for(1ms);
         }
-        INFO(wait_timeout_report("the enrolled broker to accept a client connection", endpoint.string(), reenroll_connect_deadline,
-                                 connection ? "connected" : "never connected"));
+        INFO(wait_timeout_report("the enrolled broker to accept a client connection",
+                                 endpoint.string(), reenroll_connect_deadline,
+                                 connection ? "connected" : "never connected",
+                                 connection != nullptr));
         REQUIRE(connection);
         const auto restored_prepared = connection->manage(
             "host-prepare-installed", choc::json::toString(named, false), 15s);
@@ -2182,8 +2194,9 @@ TEST_CASE("broker and host SIGKILL fail closed during a deferred operation",
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the broker to accept a client connection before the SIGKILL case", endpoint.string(), connect_deadline,
-                             connection ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the broker to accept a client connection before the SIGKILL case",
+                             endpoint.string(), connect_deadline,
+                             connection ? "connected" : "never connected", connection != nullptr));
     REQUIRE(connection);
     const auto enrolled = connection->manage("enroll");
     INFO(enrolled.explanation);
@@ -2308,8 +2321,9 @@ TEST_CASE("broker and host SIGKILL fail closed during a deferred operation",
         else
             std::this_thread::sleep_for(1ms);
     }
-    INFO(wait_timeout_report("the broker to accept a connection after SIGKILL", endpoint.string(), restart_deadline,
-                             restarted ? "connected" : "never connected"));
+    INFO(wait_timeout_report("the broker to accept a connection after SIGKILL", endpoint.string(),
+                             restart_deadline, restarted ? "connected" : "never connected",
+                             restarted != nullptr));
     REQUIRE(restarted);
     const auto restarted_enrollment = restarted->manage("enroll");
     REQUIRE(restarted_enrollment.status_id == "accepted");
@@ -2490,4 +2504,28 @@ TEST_CASE("the broker wait budget falls back when the override is unusable",
         const ScopedEnvironment planted{"PULP_TEST_BROKER_WAIT_MS", "-5"};
         CHECK(broker_wait_budget() == std::chrono::milliseconds{60'000});
     }
+}
+
+TEST_CASE("a broker wait report never says a satisfied wait failed", "[inspect][control][daemon]") {
+    // The report goes into INFO, which Catch2 prints with any later failure
+    // in the same scope: a wait that succeeded must not claim the launch
+    // failed, or a later unrelated failure sends the reader the wrong way.
+    const auto future = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    const auto past = std::chrono::steady_clock::now() - std::chrono::hours(1);
+
+    const auto satisfied =
+        wait_timeout_report("the broker", "/tmp/broker.sock", future, "connected", true);
+    CHECK(satisfied.find("The wait succeeded.") != std::string::npos);
+    CHECK(satisfied.find("failed") == std::string::npos);
+    CHECK(satisfied.find("exhausted") == std::string::npos);
+
+    const auto failed_early =
+        wait_timeout_report("the broker", "/tmp/broker.sock", future, "never connected", false);
+    CHECK(failed_early.find("the launch itself failed") != std::string::npos);
+    CHECK(failed_early.find("succeeded") == std::string::npos);
+
+    const auto timed_out =
+        wait_timeout_report("the broker", "/tmp/broker.sock", past, "never connected", false);
+    CHECK(timed_out.find("The budget was exhausted") != std::string::npos);
+    CHECK(timed_out.find("succeeded") == std::string::npos);
 }
