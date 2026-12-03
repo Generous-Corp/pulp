@@ -2594,14 +2594,17 @@ refuses a symlink or a hard-linked file, because a hard link can name bytes
 outside the pack, and on POSIX reads each file from the descriptor it checked
 (the Windows branch still checks and copies by path); see the `content` skill.
 Do not reintroduce a path-based `fs::copy_file` beside it.
-`pulp content install` and `update` copy into a `pulp::state::ContentStage`
-(an owner-only `mkdtemp` under `<data root>/.pulp-content-staging`, outside the
-`Content` tree every inventory reader walks), validate the staged copy again,
-require its manifest SHA-256 to equal the one validated, and publish it with one
-rename. A pack refused at any step leaves the install, the index and a fresh
-data root untouched, and no reader ever sees a partial pack. Never stage inside
-`Content/`, and never fall back to copying into the public destination when the
-rename fails.
+`pulp content install` and `update` validate and publish through a
+`pulp::state::ContentStage` in `Content/<plugin>/.pulp-content-staging` (see the
+`content` skill): an archive is snapshotted before validation and only the
+snapshot is extracted; a directory pack is copied and checked again; publication
+is one exclusive rename on the destination's volume. A refused install or update
+leaves the install, the index and a fresh data root untouched. A failed update
+removes only a destination it published, restores only a version it moved
+aside, and never rewrites the index. Never stage in another volume or directly
+in the version tree, never fall back to copying into the public destination
+when the rename fails, and keep every inventory reader skipping
+`.pulp-content-*` entries at every level.
 
 ## `$PULP_HOME/cache` holds directories, not only files
 

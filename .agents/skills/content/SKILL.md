@@ -110,21 +110,33 @@ separators or colons in file names therefore fails validation everywhere.
 ## A directory pack may not hold links
 
 `pulp::state::copy_content_pack_files` (behind `pulp content install` /
-`update` from a directory and `install_content_pack`) refuses a symlink and a
-regular file with more than one hard link, the manifest included, before it
-writes anything. A hard link inside the pack can name a file outside it, and
-no path check can tell the two apart. A pack can also change after that scan,
-so on POSIX each file is opened beneath the pack root without following a
-link, and its type and link count are checked on the descriptor the bytes are
-read from; the Windows branch still checks and copies by path. Discovered
-file names must pass `is_safe_relative_path`. FIFOs, sockets and devices are
-skipped by the scan and refused if they appear under a scanned name.
-`.pulpcontent` archives are unpacked by miniz, which writes no links.
+`update` from a directory and `install_content_pack`) copies the manifest and
+the declared exports only. Among those paths it refuses a symlink and a regular
+file with more than one hard link before it writes anything: a hard link inside
+the pack can name a file outside it, and no path check can tell the two apart.
+On POSIX the pack root is canonicalised once and opened without following a
+link, each file is opened beneath it the same way, its type and link count are
+checked on that descriptor, and the bytes and permission bits (without setuid,
+setgid or sticky) are copied from it into an exclusively created file. On
+Windows the checks are by path and are best-effort against a concurrent
+writer (the PARKED/windows follow-up). Discovered file names must pass
+`is_safe_relative_path`. FIFOs, sockets and devices are skipped by the scan and
+refused if they appear under a scanned name. Declared directory exports are
+kept even when empty. `.pulpcontent` archives are unpacked by miniz, which
+writes no links.
 
-Install and update (CLI and `install_content_pack`) stage the pack privately
-under `<data root>/.pulp-content-staging`, validate the staged copy, compare its
-manifest SHA-256 with the one validated, and publish by one rename: a source
-that changes after validation is refused, not installed.
+Install and update (CLI and `install_content_pack`) bind what they publish to
+bytes only they can write. A `ContentStage` lives in
+`Content/<plugin>/.pulp-content-staging` (created 0700; refused if it exists
+with another owner or any group or other write bit), on the destination's
+volume. An archive is snapshotted there through one descriptor before it is
+validated, and only the snapshot is extracted, so every payload digest checked
+is a digest of the bytes installed. A directory pack is copied there and checked
+again; its manifest must equal the validated one byte for byte, and the runtime
+takes its compatibility decision and destination from the staged copy.
+Publication is one exclusive rename (a plain rename would replace an empty
+directory). Every inventory reader skips entries named `.pulp-content-*`, and
+no plugin, package or version id may start with a dot.
 
 ## Archives are size-budgeted from the central directory
 
