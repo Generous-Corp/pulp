@@ -57,6 +57,35 @@ TEST_CASE("{{PLUGIN_NAME}} plays a note on both channels and releases it") {
     REQUIRE(tail < 1e-3f);
 }
 
+TEST_CASE("{{PLUGIN_NAME}} sounds a note that starts and ends inside one block") {
+    // A host can deliver a note-on and its note-off in the same block, each
+    // at its own sample offset (an offline render of a short note does).
+    // The note must sound between them, not be cancelled before it starts.
+    pulp::format::HeadlessHost host({{NAMESPACE}}::create_{{FACTORY_NAME}});
+    host.prepare(48000, 512);
+    pulp::audio::Buffer<float> out(2, 512);
+
+    pulp::midi::MidiBuffer midi_in;
+    auto on = pulp::midi::MidiEvent::note_on(0, 60, 100);
+    on.sample_offset = 0;
+    auto off = pulp::midi::MidiEvent::note_off(0, 60);
+    off.sample_offset = 400;
+    midi_in.add(on);
+    midi_in.add(off);
+    render_peak(host, out, midi_in);
+
+    double sum = 0.0;
+    for (float s : out.channel(0)) sum += static_cast<double>(s) * s;
+    const double rms = std::sqrt(sum / 512.0);
+    REQUIRE(rms > 1e-3);  // about -60 dBFS; the note itself is far louder
+
+    // Negative control: the same block with no MIDI stays silent.
+    pulp::format::HeadlessHost quiet({{NAMESPACE}}::create_{{FACTORY_NAME}});
+    quiet.prepare(48000, 512);
+    pulp::midi::MidiBuffer none;
+    REQUIRE(render_peak(quiet, out, none) == 0.0f);
+}
+
 TEST_CASE("{{PLUGIN_NAME}} has correct descriptor") {
     pulp::format::HeadlessHost host({{NAMESPACE}}::create_{{FACTORY_NAME}});
     auto desc = host.descriptor();
