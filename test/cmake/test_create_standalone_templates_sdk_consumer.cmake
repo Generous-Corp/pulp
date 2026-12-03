@@ -41,10 +41,8 @@ file(MAKE_DIRECTORY "${_root}")
 # finds, and a build directory is often inside it, so the projects go to the
 # system temporary directory, keyed by this build so parallel builds do not
 # share them.
-set(_tmp "$ENV{TMPDIR}")
-if(NOT _tmp)
-    set(_tmp "/tmp")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/pulp_scratch_temp_dir.cmake")
+pulp_scratch_temp_dir(_tmp)
 string(SHA1 _key "${PULP_BUILD_DIR}")
 string(SUBSTRING "${_key}" 0 12 _key)
 file(REAL_PATH "${_tmp}" _tmp)

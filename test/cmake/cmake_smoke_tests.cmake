@@ -1964,6 +1964,12 @@ add_test(NAME cmake-examples-vellum-mode-selection
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
 set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
 
+# The scratch temporary directory choice those projects use, checked for both
+# platforms on any host (test/cmake/test_scratch_temp_dir.cmake).
+add_test(NAME cmake-scratch-temp-dir
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_scratch_temp_dir.cmake)
+set_tests_properties(cmake-scratch-temp-dir PROPERTIES LABELS "cmake" TIMEOUT 30)
+
 # `pulp create --type app` and `--type bare` as standalone projects against the
 # installed SDK, whichever UI it serves: they configure, build and, on macOS,
 # run headless with a drawn capture
