@@ -555,7 +555,7 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
             "-DPULP_ENABLE_PULP_VELLUM=ON",
             "-DPULP_ENABLE_PULP_VELLUM_AUDIO=ON",
             "-DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON",
-            '-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk',
+            "-DPULP_UI_FROM_VELLUM_IN_TREE=ON",
         ):
             self.assertIn(flag, WORKFLOW)
         install = WORKFLOW.index("cmake --install build-sdk --prefix sdk-staging")
@@ -563,6 +563,23 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         check = WORKFLOW.index("tools/scripts/check_vellum_sdk_staging.py sdk-staging", install)
         self.assertLess(install, bundle)
         self.assertLess(bundle, check)
+
+    def test_release_resolves_the_pinned_vellum_rather_than_a_prefix_path(self) -> None:
+        # In the Vellum UI mode `cmake --install` stages the Vellum the
+        # configure resolved. Only a copy the resolver staged with
+        # bundle_vellum_sdk.py is recorded as the verified pinned release; a
+        # CMAKE_PREFIX_PATH at the raw extracted archive is recorded as local,
+        # and bundle_vellum_sdk.py then refuses the SDK.
+        self.assertNotIn("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT", WORKFLOW)
+        flags = WORKFLOW.index("VELLUM_FLAGS=(\n")
+        configure = WORKFLOW.index("cmake -S . -B build-sdk", flags)
+        for line in (
+            "export PULP_VELLUM=pinned",
+            'export PULP_VELLUM_SDK_ROOT="$RUNNER_TEMP/pulp-vellum-root"',
+            'export PULP_VELLUM_SDK_CACHE="$RUNNER_TEMP/pulp-vellum-cache"',
+        ):
+            at = WORKFLOW.index(line)
+            self.assertLess(at, configure, line)
 
     def test_release_configures_a_consumer_against_only_the_staged_prefix(self) -> None:
         check = WORKFLOW.index("tools/scripts/check_vellum_sdk_staging.py sdk-staging")

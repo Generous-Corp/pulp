@@ -1301,8 +1301,17 @@ jobs:
             rm -rf "$VELLUM_ROOT"
             mkdir -p "$VELLUM_ROOT"
             tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
+            # The configure resolves pulp.lock's pinned Vellum itself and
+            # stages it with bundle_vellum_sdk.py into a fresh root, so
+            # `cmake --install` records it as the verified pinned release.
+            # A CMAKE_PREFIX_PATH at the extracted archive would be recorded
+            # as an unverified local SDK, which bundle_vellum_sdk.py refuses.
+            # The archive above stays the reference for --archive below.
+            export PULP_VELLUM=pinned
+            export PULP_VELLUM_SDK_ROOT="$RUNNER_TEMP/pulp-vellum-root"
+            export PULP_VELLUM_SDK_CACHE="$RUNNER_TEMP/pulp-vellum-cache"
+            rm -rf "$PULP_VELLUM_SDK_ROOT" "$PULP_VELLUM_SDK_CACHE"
             VELLUM_FLAGS=(
-              "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
