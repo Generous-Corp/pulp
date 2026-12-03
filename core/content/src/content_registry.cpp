@@ -575,11 +575,10 @@ std::vector<std::string> exported_kinds(const ContentPackInfo& pack) {
 /// for the whole installed library — and must not drop a pack from the index
 /// just because one of its samples was edited. Such callers pass
 /// validate_directory_sample_banks = false.
-std::optional<LocalContentManifest>
-load_local_content_manifest(const fs::path& input, std::vector<std::string>& issues,
-                            bool validate_archive_sample_banks = true,
-                            bool validate_directory_sample_banks = true,
-                            const ContentInstallLimits& limits = {}) {
+std::optional<LocalContentManifest> load_local_content_manifest(
+    const fs::path& input, std::vector<std::string>& issues,
+    bool validate_archive_sample_banks = true, bool validate_directory_sample_banks = true,
+    const ContentInstallLimits& limits = {}, const fs::path* extract_into = nullptr) {
     LocalContentManifest manifest;
     manifest.source = input;
 
@@ -724,8 +723,18 @@ load_local_content_manifest(const fs::path& input, std::vector<std::string>& iss
 
         if (manifest.archive)
             validate_archive_entries(input, issues, &manifest.exported_paths, limits);
-        if (manifest.archive && validate_archive_sample_banks && issues.empty() &&
-            !manifest.sample_bank_paths.empty()) {
+        // With `extract_into` (an install's private stage) the payload is
+        // extracted there and kept, so the sample banks checked are the bytes
+        // installed; otherwise a temporary extraction serves the check alone.
+        if (manifest.archive && extract_into && issues.empty()) {
+            run_content_copy_after_scan_for_testing();
+            std::string extract_error;
+            if (!extract_archive_content(input, *extract_into, extract_error, limits))
+                issues.push_back("archive-extract: " + extract_error);
+            else if (validate_archive_sample_banks && !manifest.sample_bank_paths.empty())
+                validate_sample_banks(*extract_into, manifest.sample_bank_paths, nullptr, issues);
+        } else if (manifest.archive && validate_archive_sample_banks && issues.empty() &&
+                   !manifest.sample_bank_paths.empty()) {
             const auto temporary_root = temporary_content_validation_root();
             std::string extract_error;
             if (!extract_archive_content(input, temporary_root, extract_error, limits)) {
@@ -947,10 +956,13 @@ const char* to_string(ContentReloadPolicy policy) {
     return "restart-required";
 }
 
-ContentInstallPreview preview_content_pack_install(const fs::path& input,
-                                                   const ContentCapabilityManifest& plugin,
-                                                   const fs::path& data_root,
-                                                   const ContentInstallLimits& limits) {
+namespace {
+// The preview, optionally extracting an archive into `extract_into` (an
+// install's private stage) for its checks; see load_local_content_manifest.
+ContentInstallPreview preview_install(const fs::path& input,
+                                      const ContentCapabilityManifest& plugin,
+                                      const fs::path& data_root, const ContentInstallLimits& limits,
+                                      const fs::path* extract_into) {
     ContentInstallPreview preview;
     preview.source = input;
     preview.plugin = plugin;
@@ -960,7 +972,7 @@ ContentInstallPreview preview_content_pack_install(const fs::path& input,
     }
 
     std::vector<std::string> issues;
-    auto local = load_local_content_manifest(input, issues, true, true, limits);
+    auto local = load_local_content_manifest(input, issues, true, true, limits, extract_into);
     if (!local) {
         preview.issues = std::move(issues);
         return preview;
@@ -993,6 +1005,14 @@ ContentInstallPreview preview_content_pack_install(const fs::path& input,
     preview.issues = std::move(issues);
     preview.ok = preview.issues.empty();
     return preview;
+}
+} // namespace
+
+ContentInstallPreview preview_content_pack_install(const fs::path& input,
+                                                   const ContentCapabilityManifest& plugin,
+                                                   const fs::path& data_root,
+                                                   const ContentInstallLimits& limits) {
+    return preview_install(input, plugin, data_root, limits, nullptr);
 }
 
 ContentInstallResult install_content_pack(const fs::path& input,
@@ -1054,7 +1074,12 @@ ContentInstallResult install_content_pack(const fs::path& input,
         result.issues.push_back(error);
         return result;
     }
-    auto bound = preview_content_pack_install(bound_input, plugin, data_root, limits);
+    // For an archive the bound preview also extracts the snapshot into the
+    // stage and checks its sample banks there: no shared temporary directory
+    // sits between the check and the install.
+    const auto pack_dir = stage.pack_dir();
+    auto bound = preview_install(bound_input, plugin, data_root, limits,
+                                 local->archive ? &pack_dir : nullptr);
     std::vector<std::string> bound_issues;
     const auto bound_local =
         load_local_content_manifest(bound_input, bound_issues, false, false, limits);
@@ -1068,13 +1093,6 @@ ContentInstallResult install_content_pack(const fs::path& input,
         bound.install_root != result.preview.install_root) {
         result.issues.push_back(
             "source-changed: the content pack changed while it was being copied");
-        return result;
-    }
-    if (local->archive) {
-        run_content_copy_after_scan_for_testing();
-    }
-    if (local->archive && !extract_archive_content(bound_input, stage.pack_dir(), error, limits)) {
-        result.issues.push_back(error);
         return result;
     }
     bound.source = input;

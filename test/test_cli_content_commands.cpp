@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <fstream>
@@ -744,6 +745,38 @@ TEST_CASE("pulp content stages in a private directory it creates itself",
         REQUIRE(fs::is_empty(outside.path));
         REQUIRE_FALSE(fs::exists(installed));
     }
+}
+
+TEST_CASE("pulp content install checks an archive without the shared temp directory",
+          "[cli][content][security]") {
+    // An integrity check whose files sit in a shared directory such as
+    // $TMPDIR, followed by an install, could be tampered with between the
+    // two. The archive's payload is extracted and checked inside the private
+    // stage, so an unusable $TMPDIR does not matter.
+    TempDir tmp;
+    TempDir data;
+    const auto archive = tmp.path / "pack.pulpcontent";
+    REQUIRE(pulp::cli::kit::cmd_kit(
+                {"pack", (repo_root() / "fixtures/packages/basic-content-pack").string(),
+                 "--output", archive.string(), "--json"}) == 0);
+    const auto shared = tmp.path / "shared-tmp";
+    fs::create_directories(shared);
+    fs::permissions(shared, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    const char* old_tmpdir = std::getenv("TMPDIR");
+    const std::string saved = old_tmpdir ? old_tmpdir : "";
+    ::setenv("TMPDIR", shared.c_str(), 1);
+    const int rc = cmd_content({"install", archive.string(), "--plugin", kFixturePlugin, "--root",
+                                data.path.string(), "--yes"});
+    if (old_tmpdir)
+        ::setenv("TMPDIR", saved.c_str(), 1);
+    else
+        ::unsetenv("TMPDIR");
+    fs::permissions(shared, fs::perms::owner_all, fs::perm_options::replace);
+    REQUIRE(rc == 0);
+    REQUIRE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0" /
+                       "sample-banks" / "basic.bank.json"));
+    REQUIRE(fs::is_empty(shared));
 }
 
 TEST_CASE("pulp content never lists or indexes a stage", "[cli][content][security]") {

@@ -592,9 +592,15 @@ std::string install_policy_json(const ContentManifest& content,
     return out;
 }
 
+// Validates a pack. An archive's payload is extracted for the manifest and
+// sample-bank checks: into `extract_into` when given (the install's private
+// stage, which keeps it, so the bytes checked are the bytes installed), else
+// into a temporary directory that is removed (validate and preview only, which
+// install nothing).
 bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
                                std::vector<std::string>& issues,
-                               const pulp::state::ContentInstallLimits& limits = {}) {
+                               const pulp::state::ContentInstallLimits& limits = {},
+                               const fs::path* extract_into = nullptr) {
     std::string error;
     manifest = load_manifest(input, error);
     if (!error.empty()) {
@@ -617,7 +623,9 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
     if (manifest.archive) {
         ok = validate_archive_entries(input, issues, limits) && ok;
         if (ok) {
-            const auto temp_root = temporary_extract_root();
+            const auto temp_root = extract_into ? *extract_into : temporary_extract_root();
+            if (extract_into)
+                pulp::state::run_content_copy_after_scan_for_testing();
             std::string extract_error;
             if (!extract_archive_content(input, temp_root, extract_error, limits)) {
                 ok = false;
@@ -631,8 +639,10 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
                 }
                 ok = validate_sample_banks(temp_root, manifest, issues) && ok;
             }
-            std::error_code ec;
-            fs::remove_all(temp_root, ec);
+            if (!extract_into) {
+                std::error_code ec;
+                fs::remove_all(temp_root, ec);
+            }
         }
     } else {
         auto kit_result = pulp::cli::kit::validate_manifest_path(input, true);
@@ -711,10 +721,10 @@ fs::path checked_input(const fs::path& path, const fs::path& plugin_root,
 
 // Copies the validated pack into `stage` so that what is published is bound
 // to what was checked: a directory pack through checked descriptors, then
-// verified again; an archive by extracting the snapshot that was validated.
-bool stage_validated_content(const ContentManifest& validated, const fs::path& input,
-                             pulp::state::ContentStage& stage,
-                             const pulp::state::ContentInstallLimits& limits, std::string& error) {
+// verified again; an archive's snapshot was already extracted into the stage
+// and checked there by validate_content_manifest.
+bool stage_validated_content(const ContentManifest& validated, pulp::state::ContentStage& stage,
+                             std::string& error) {
     if (validated.manifest_file) {
         error = "content install/update requires a content-pack directory or .pulpcontent "
                 "archive, not a bare manifest file";
@@ -725,10 +735,9 @@ bool stage_validated_content(const ContentManifest& validated, const fs::path& i
                                      validated.exported_paths, error) &&
                verify_staged_content(stage.pack_dir(), validated, error);
     }
-    // `input` is the private snapshot checked_input() took before validation,
-    // so the bytes extracted are the bytes that were validated.
-    pulp::state::run_content_copy_after_scan_for_testing();
-    return extract_archive_content(input, stage.pack_dir(), error, limits);
+    // Validation already extracted the private snapshot into the stage, and
+    // checked the manifest and sample banks there: those bytes are installed.
+    return true;
 }
 
 void print_usage() {
@@ -943,7 +952,8 @@ int cmd_install(const std::vector<std::string>& args) {
     }
     ContentManifest manifest;
     std::vector<std::string> issues;
-    if (!validate_content_manifest(checked, manifest, issues, limits)) {
+    const auto pack_dir = stage.pack_dir();
+    if (!validate_content_manifest(checked, manifest, issues, limits, &pack_dir)) {
         std::cerr << "Error: content pack invalid\n";
         for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
         return 1;
@@ -964,8 +974,7 @@ int cmd_install(const std::vector<std::string>& args) {
     }
     // Copy into a private stage, validate what landed there, then publish it
     // with one rename: no reader ever sees a partial or unvalidated pack.
-    if (!stage_validated_content(manifest, checked, stage, limits, error) ||
-        !stage.publish(dest, error)) {
+    if (!stage_validated_content(manifest, stage, error) || !stage.publish(dest, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
@@ -1034,7 +1043,8 @@ int cmd_update(const std::vector<std::string>& args) {
     }
     ContentManifest manifest;
     std::vector<std::string> issues;
-    if (!validate_content_manifest(checked, manifest, issues, limits)) {
+    const auto pack_dir = stage.pack_dir();
+    if (!validate_content_manifest(checked, manifest, issues, limits, &pack_dir)) {
         std::cerr << "Error: content pack invalid\n";
         for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
         return 1;
@@ -1066,7 +1076,7 @@ int cmd_update(const std::vector<std::string>& args) {
     // and the data root exactly as they were. The stage is private and outside
     // the Content tree, and on the install's volume, so publishing it is one
     // rename.
-    if (!stage_validated_content(manifest, checked, stage, limits, error)) {
+    if (!stage_validated_content(manifest, stage, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
