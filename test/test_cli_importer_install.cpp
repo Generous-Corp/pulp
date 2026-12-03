@@ -357,7 +357,9 @@ TEST_CASE("install reads the skill only from inside the package", "[cli][importe
     auto pkg =
         build_mock_package(tmp.path / "staging", tmp.path / "framework-x.tar.gz", "# skill\n");
     for (const std::string source :
-         {"../staging/SKILL.md", "/etc/hosts", "D:SKILL.md", "libclang"}) {
+         {"../staging/SKILL.md", "/etc/hosts", "D:SKILL.md", "libclang",
+          // cancels to SKILL.md, which exists: only the ".." as written refuses it
+          "libclang/../SKILL.md", "bin/../../staging/SKILL.md"}) {
         INFO(source);
         auto tool = make_importer(sha256_file_hex(pkg));
         tool.skill_source = source;

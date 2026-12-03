@@ -201,8 +201,13 @@ bool uninstall_tool(const std::string& tool_id);
 /// anything is written, and the extracted tree is walked again before it is
 /// moved into place. A refused archive leaves nothing in <dest> and no staging
 /// directory beside it.
+/// When <expected_sha256> is not empty, the private copy the archive is read
+/// from must match it, so a file that changes after the caller verified it
+/// cannot be the one extracted. An absent <dest> is created; an existing one
+/// must be a real directory (not a link) and is written into like tar does:
+/// its mode and any file the archive does not name are kept.
 bool extract_archive(const fs::path& archive, const fs::path& dest, const std::string& format,
-                     std::string* error = nullptr);
+                     std::string* error = nullptr, const std::string& expected_sha256 = {});
 
 /// The first entry under <root> that is a symbolic link, a hard-linked regular
 /// file, or neither a regular file nor a directory, as "<relative path> is

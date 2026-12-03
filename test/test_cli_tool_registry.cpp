@@ -26,6 +26,8 @@
 
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -764,6 +766,138 @@ TEST_CASE("tool registry extracts a read-only directory and leaves no staging",
         restore(dest / "ro");
     }
     CHECK(read_file(occupied / "kept.txt") == "kept\n");
+}
+
+// Writes into a directory that already exists, the way tar does: nothing the
+// archive does not name is touched, and the directory keeps its own mode.
+TEST_CASE("tool registry extracts into an existing tree without losing its files",
+          "[cli][tool-registry][archive][links]") {
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "shared" / "from-archive.txt", "new\n");
+    write_file(payload / "shared" / "replaced.txt", "archive version\n");
+    auto archive = tmp.path / "overlay.tar.gz";
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "shared"});
+    auto dest = tmp.path / "occupied";
+    write_file(dest / "shared" / "kept.txt", "kept\n");
+    write_file(dest / "shared" / "replaced.txt", "old version\n");
+    write_file(dest / "top.txt", "top\n");
+    fs::permissions(dest, fs::perms::owner_all, fs::perm_options::replace);
+    std::string error;
+    const bool extracted = extract_archive(archive, dest, "tar.gz", &error);
+    INFO(error);
+    REQUIRE(extracted);
+    CHECK(read_file(dest / "shared" / "kept.txt") == "kept\n");
+    CHECK(read_file(dest / "shared" / "from-archive.txt") == "new\n");
+    CHECK(read_file(dest / "shared" / "replaced.txt") == "archive version\n");
+    CHECK(read_file(dest / "top.txt") == "top\n");
+    CHECK((fs::status(dest).permissions() & fs::perms::mask) == fs::perms::owner_all);
+}
+
+TEST_CASE("tool registry gives a new destination the mode its umask allows",
+          "[cli][tool-registry][archive][links]") {
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "f.txt", "x\n");
+    auto archive = tmp.path / "plain.tar.gz";
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "f.txt"});
+    const auto old_mask = ::umask(077);
+    auto strict = tmp.path / "strict";
+    const bool strict_ok = extract_archive(archive, strict, "tar.gz");
+    ::umask(022);
+    auto open = tmp.path / "open";
+    const bool open_ok = extract_archive(archive, open, "tar.gz");
+    ::umask(old_mask);
+    REQUIRE(strict_ok);
+    REQUIRE(open_ok);
+    CHECK((fs::status(strict).permissions() & fs::perms::mask) == fs::perms::owner_all);
+    CHECK((fs::status(open).permissions() & fs::perms::mask) ==
+          (fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+           fs::perms::others_read | fs::perms::others_exec));
+}
+
+TEST_CASE("tool registry refuses a destination that is a link to a directory",
+          "[cli][tool-registry][archive][links]") {
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "shared" / "new.txt", "new\n");
+    auto archive = tmp.path / "a.tar.gz";
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "shared"});
+    auto target = tmp.path / "target";
+    write_file(target / "shared" / "precious.txt", "precious\n");
+    auto dest = tmp.path / "dest-link";
+    fs::create_directory_symlink(target, dest);
+    std::string error;
+    REQUIRE_FALSE(extract_archive(archive, dest, "tar.gz", &error));
+    CHECK(error.find("not a real directory") != std::string::npos);
+    CHECK(read_file(target / "shared" / "precious.txt") == "precious\n");
+    CHECK_FALSE(fs::exists(target / "shared" / "new.txt"));
+    for (const auto& entry : fs::directory_iterator(tmp.path))
+        CHECK(entry.path().filename().string().find(".extract-") == std::string::npos);
+}
+
+TEST_CASE("tool registry extracts into a bare relative destination",
+          "[cli][tool-registry][archive][links]") {
+    TempDir tmp;
+    auto payload = tmp.path / "payload";
+    write_file(payload / "f.txt", "x\n");
+    auto archive = tmp.path / "plain.tar.gz";
+    require_exec_ok("tar", {"czf", archive.string(), "-C", payload.string(), "f.txt"});
+    const auto before = fs::current_path();
+    fs::current_path(tmp.path);
+    std::string error;
+    const bool extracted = extract_archive(archive, "bare-out", "tar.gz", &error);
+    // A refused archive must clean up its sibling staging directory too.
+    write_file(tmp.path / "esc-payload" / "f", "x\n");
+    fs::create_symlink("f", tmp.path / "esc-payload" / "l");
+    require_exec_ok("tar", {"czf", (tmp.path / "bad.tar.gz").string(), "-C",
+                            (tmp.path / "esc-payload").string(), "."});
+    std::string bad_error;
+    const bool bad = extract_archive("bad.tar.gz", "bare-bad", "tar.gz", &bad_error);
+    fs::current_path(before);
+    INFO(error);
+    REQUIRE(extracted);
+    CHECK(read_file(tmp.path / "bare-out" / "f.txt") == "x\n");
+    REQUIRE_FALSE(bad);
+    CHECK_FALSE(fs::exists(tmp.path / "bare-bad"));
+    for (const auto& entry : fs::directory_iterator(tmp.path))
+        CHECK(entry.path().filename().string().find(".extract-") == std::string::npos);
+}
+
+TEST_CASE("tool registry refuses an archive that is not the one its checksum names",
+          "[cli][tool-registry][archive][links]") {
+    TempDir tmp;
+    write_file(tmp.path / "good" / "f.txt", "good\n");
+    write_file(tmp.path / "other" / "f.txt", "other\n");
+    auto good = tmp.path / "good.tar.gz";
+    auto other = tmp.path / "other.tar.gz";
+    require_exec_ok("tar", {"czf", good.string(), "-C", (tmp.path / "good").string(), "f.txt"});
+    require_exec_ok("tar", {"czf", other.string(), "-C", (tmp.path / "other").string(), "f.txt"});
+    const auto good_sha = sha256_file_hex(good);
+    auto matching = tmp.path / "matching";
+    std::string error;
+    const bool ok = extract_archive(good, matching, "tar.gz", &error, good_sha);
+    INFO(error);
+    REQUIRE(ok);
+    CHECK(read_file(matching / "f.txt") == "good\n");
+    // The bytes that are read are checked against the digest, not the path.
+    auto mismatched = tmp.path / "mismatched";
+    REQUIRE_FALSE(extract_archive(other, mismatched, "tar.gz", &error, good_sha));
+    CHECK(error.find("changed after its checksum was verified") != std::string::npos);
+    CHECK_FALSE(fs::exists(mismatched));
+}
+
+TEST_CASE("the extracted-tree walk fails closed on a directory it cannot read",
+          "[cli][tool-registry][archive][links]") {
+    if (::geteuid() == 0)
+        SKIP("root reads every directory");
+    TempDir tmp;
+    write_file(tmp.path / "tree" / "ok" / "f.txt", "x\n");
+    write_file(tmp.path / "tree" / "locked" / "g.txt", "x\n");
+    fs::permissions(tmp.path / "tree" / "locked", fs::perms::none);
+    const auto result = archive_link_entry(tmp.path / "tree");
+    fs::permissions(tmp.path / "tree" / "locked", fs::perms::owner_all);
+    CHECK(result.rfind("unreadable:", 0) == 0);
 }
 #endif // _WIN32
 

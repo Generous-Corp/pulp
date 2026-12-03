@@ -449,7 +449,8 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     fs::remove_all(install_dir, ec);
     fs::create_directories(install_dir, ec);
     std::string extract_error;
-    if (!extract_archive(archive_path, install_dir, art.archive_format, &extract_error)) {
+    if (!extract_archive(archive_path, install_dir, art.archive_format, &extract_error,
+                         art.sha256)) {
         result.error = "failed to extract package for importer '" + tool.id + "': " + extract_error;
         return result;
     }
@@ -461,14 +462,19 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
         // path with no root name (`D:x` on Windows), no root directory and no
         // `..`, naming a regular file that is not a link (the extractor
         // already refused links, this keeps the read itself honest).
-        const fs::path rel = fs::path(tool.skill_source).lexically_normal();
+        // The components are checked as written: lexically_normal would
+        // cancel "a/../b" before a check could see the "..".
+        const fs::path raw(tool.skill_source);
         const bool inside =
-            rel.is_relative() && !rel.has_root_name() && !rel.has_root_directory() &&
-            !rel.empty() &&
-            std::none_of(rel.begin(), rel.end(), [](const fs::path& part) { return part == ".."; });
+            !raw.empty() && raw.is_relative() && !raw.has_root_name() &&
+            !raw.has_root_directory() &&
+            std::none_of(raw.begin(), raw.end(), [](const fs::path& part) { return part == ".."; });
+        const fs::path rel = inside ? raw.lexically_normal() : fs::path();
         auto src_skill = install_dir / rel;
         std::error_code skill_ec;
-        const auto skill_status = fs::symlink_status(src_skill, skill_ec);
+        // Nothing on disk is touched for a path that is not inside.
+        const auto skill_status =
+            inside ? fs::symlink_status(src_skill, skill_ec) : fs::file_status{};
         if (!inside || skill_ec || !fs::is_regular_file(skill_status) ||
             fs::hard_link_count(src_skill, skill_ec) != 1 || skill_ec) {
             result.error = "skill source '" + tool.skill_source +

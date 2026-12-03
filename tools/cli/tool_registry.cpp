@@ -13,10 +13,12 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <vector>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -356,9 +358,9 @@ std::string archive_link_entry(const fs::path& root) {
     fs::recursive_directory_iterator it(root, fs::directory_options::none, ec);
     if (ec)
         return "unreadable: " + ec.message();
-    for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (ec)
-            return "unreadable: " + ec.message();
+    // A failed increment turns the iterator into end(), which would end the
+    // loop as if the walk had finished, so the error is read right after it.
+    while (it != fs::recursive_directory_iterator()) {
         const auto status = it->symlink_status(ec);
         if (ec)
             return "unreadable: " + ec.message();
@@ -375,6 +377,9 @@ std::string archive_link_entry(const fs::path& root) {
         } else if (!fs::is_directory(status)) {
             return rel + " is not a regular file or directory";
         }
+        it.increment(ec);
+        if (ec)
+            return "unreadable: " + ec.message();
     }
     return {};
 }
@@ -545,26 +550,26 @@ static bool run_extractor(const fs::path& archive, const fs::path& dest,
 namespace {
 
 // Gives the owner write and search permission on every directory under
-// <root>, so an archive's read-only directory can be moved or removed.
+// <root>, so an archive's read-only directory can be removed.
 void make_directories_owner_writable(const fs::path& root) {
     std::error_code ec;
     const auto owner = fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec;
     if (fs::is_directory(fs::symlink_status(root, ec)))
         fs::permissions(root, owner, fs::perm_options::add, ec);
     fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
-    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    while (!ec && it != fs::recursive_directory_iterator()) {
         std::error_code entry_ec;
         if (fs::is_directory(it->symlink_status(entry_ec)))
             fs::permissions(it->path(), owner, fs::perm_options::add, entry_ec);
+        it.increment(ec);
     }
 }
 
-// A new, empty, owner-only directory beside <dest>, created exclusively so no
+// A new, empty, owner-only directory in <parent>, created exclusively so no
 // other process can have placed anything in it.
-fs::path create_staging_beside(const fs::path& dest, std::error_code& ec) {
-    const auto stem = "." + dest.filename().string() + ".extract-";
+fs::path create_staging_in(const fs::path& parent, const std::string& stem, std::error_code& ec) {
 #ifndef _WIN32
-    std::string pattern = (dest.parent_path() / (stem + "XXXXXX")).string();
+    std::string pattern = (parent / (stem + "XXXXXX")).string();
     if (::mkdtemp(pattern.data()) == nullptr) {
         ec = std::error_code(errno, std::generic_category());
         return {};
@@ -575,7 +580,7 @@ fs::path create_staging_beside(const fs::path& dest, std::error_code& ec) {
     static std::atomic<unsigned> sequence{0};
     for (int attempt = 0; attempt < 100; ++attempt) {
         auto candidate =
-            dest.parent_path() /
+            parent /
             (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
              "-" + std::to_string(sequence.fetch_add(1)));
         if (fs::create_directory(candidate, ec))
@@ -589,10 +594,132 @@ fs::path create_staging_beside(const fs::path& dest, std::error_code& ec) {
 #endif
 }
 
+// Removes the staging directory when the extraction ends, however it ends.
+struct StagingGuard {
+    fs::path path;
+    ~StagingGuard() {
+        if (path.empty())
+            return;
+        std::error_code ignored;
+        make_directories_owner_writable(path);
+        fs::remove_all(path, ignored);
+    }
+};
+
+// Copies <from> to a new file <to> that must not exist. The staging directory
+// is private, so the copy is the one file every later step reads.
+bool snapshot_file(const fs::path& from, const fs::path& to, std::error_code& ec) {
+#ifndef _WIN32
+    const int in = ::open(from.c_str(), O_RDONLY);
+    if (in < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+    const int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (out < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        ::close(in);
+        return false;
+    }
+    std::vector<char> chunk(1 << 16);
+    bool ok = true;
+    for (;;) {
+        const auto got = ::read(in, chunk.data(), chunk.size());
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got < 0) {
+            ec = std::error_code(errno, std::generic_category());
+            ok = false;
+            break;
+        }
+        if (got == 0)
+            break;
+        for (ssize_t done = 0; done < got;) {
+            const auto wrote = ::write(out, chunk.data() + done, static_cast<size_t>(got - done));
+            if (wrote < 0 && errno == EINTR)
+                continue;
+            if (wrote < 0) {
+                ec = std::error_code(errno, std::generic_category());
+                ok = false;
+                break;
+            }
+            done += wrote;
+        }
+        if (!ok)
+            break;
+    }
+    ::close(in);
+    if (::close(out) != 0 && ok) {
+        ec = std::error_code(errno, std::generic_category());
+        ok = false;
+    }
+    return ok;
+#else
+    // LCOV_EXCL_START
+    return fs::copy_file(from, to, fs::copy_options::none, ec);
+    // LCOV_EXCL_STOP
+#endif
+}
+
+// Moves the entries of <from> into the existing directory <into>, the way
+// tar writes into an existing tree: a directory present on both sides is
+// merged and keeps its mode, a file or link is replaced, and nothing in
+// <into> that the archive does not name is touched. Returns an error text.
+std::string merge_into(const fs::path& from, const fs::path& into) {
+    std::error_code ec;
+    std::vector<fs::path> entries;
+    for (fs::directory_iterator it(from, ec); !ec && it != fs::directory_iterator();
+         it.increment(ec))
+        entries.push_back(it->path());
+    if (ec)
+        return "cannot list " + from.string() + ": " + ec.message();
+    for (const auto& entry : entries) {
+        const auto target = into / entry.filename();
+        const auto source_status = fs::symlink_status(entry, ec);
+        if (ec)
+            return "cannot read " + entry.string() + ": " + ec.message();
+        const auto target_status = fs::symlink_status(target, ec);
+        const bool target_exists = !ec && fs::exists(target_status);
+        ec.clear();
+        const bool source_dir = fs::is_directory(source_status);
+        const bool target_dir = target_exists && fs::is_directory(target_status);
+        if (source_dir && target_dir) {
+            if (auto why = merge_into(entry, target); !why.empty())
+                return why;
+            continue;
+        }
+        if (target_dir)
+            return target.string() + " is a directory and the archive has a file of that name";
+        if (target_exists) {
+            fs::remove(target, ec); // a file or a link: the link itself, never what it names
+            if (ec)
+                return "cannot replace " + target.string() + ": " + ec.message();
+        }
+        // Moving a directory to another parent needs write permission on it;
+        // its own mode is put back after the move.
+        std::optional<fs::perms> mode;
+        if (source_dir) {
+            mode = source_status.permissions();
+            fs::permissions(entry, fs::perms::owner_write, fs::perm_options::add, ec);
+            ec.clear();
+        }
+        fs::rename(entry, target, ec);
+        if (ec)
+            return "cannot move " + entry.filename().string() + " into " + into.string() + ": " +
+                   ec.message();
+        if (mode) {
+            fs::permissions(target, *mode, fs::perm_options::replace, ec);
+            if (ec)
+                return "cannot restore the mode of " + target.string() + ": " + ec.message();
+        }
+    }
+    return {};
+}
+
 } // namespace
 
-bool extract_archive(const fs::path& archive, const fs::path& dest, const std::string& format,
-                     std::string* error) {
+bool extract_archive(const fs::path& archive, const fs::path& dest_in, const std::string& format,
+                     std::string* error, const std::string& expected_sha256) {
     auto fail = [&](std::string why) {
         if (error)
             *error = std::move(why);
@@ -600,78 +727,80 @@ bool extract_archive(const fs::path& archive, const fs::path& dest, const std::s
     };
     if (format != "zip" && format != "tar.gz" && format != "tar.xz")
         return fail("unsupported archive format '" + format + "'");
-    // First layer: read the member list and refuse before anything is written.
-    if (const auto why = archive_member_refusal(archive, format); !why.empty())
-        return fail("refusing " + archive.filename().string() + ": " + why +
-                    "; a downloaded archive may contain only regular files and directories");
-    // Second layer: extract into a private sibling and walk the result, so an
-    // extractor that disagrees with its own listing still cannot hand over a
-    // link. Nothing reaches <dest> until the walk passes, and a refused
-    // archive leaves nothing behind.
+    fs::path dest = dest_in;
+    if (!dest.has_filename())
+        dest = dest.parent_path();
+    if (dest.empty())
+        return fail("no destination given");
+    // The destination is a real directory or absent: a link to a directory
+    // would send the move below into whatever it names.
     std::error_code ec;
-    fs::create_directories(dest.parent_path(), ec);
-    const auto staging = create_staging_beside(dest, ec);
+    const auto dest_status = fs::symlink_status(dest, ec);
+    const bool dest_absent = ec == std::errc::no_such_file_or_directory || !fs::exists(dest_status);
+    if (ec && !dest_absent)
+        return fail("cannot inspect " + dest.string() + ": " + ec.message());
+    if (!dest_absent && !fs::is_directory(dest_status))
+        return fail("refusing to extract into " + dest.string() +
+                    ": it is not a real directory (a link or a file)");
+    // A bare relative name has an empty parent; the staging directory goes
+    // beside the destination, so that parent is the current directory.
+    fs::path parent = dest.parent_path();
+    if (parent.empty())
+        parent = ".";
+    ec.clear();
+    fs::create_directories(parent, ec);
+    if (ec)
+        return fail("cannot create " + parent.string() + ": " + ec.message());
+    // Everything below happens in a private staging directory that is removed
+    // however this returns: a snapshot of the archive (so the checksum, the
+    // member list and the extraction read the same bytes), and the extracted
+    // tree, which reaches <dest> only after it passes.
+    StagingGuard guard;
+    const auto staging =
+        create_staging_in(parent, "." + dest.filename().string() + ".extract-", ec);
     if (ec || staging.empty())
         return fail("cannot create a staging directory beside " + dest.string() + ": " +
                     ec.message());
-    auto discard = [&] {
-        std::error_code ignored;
-        make_directories_owner_writable(staging);
-        fs::remove_all(staging, ignored);
-    };
-    if (!run_extractor(archive, staging, format)) {
-        discard();
-        return fail("the " + format + " extractor failed on " + archive.string());
+    guard.path = staging;
+    const auto snapshot = staging / "archive";
+    if (!snapshot_file(archive, snapshot, ec))
+        return fail("cannot read " + archive.string() + ": " + ec.message());
+    if (!expected_sha256.empty()) {
+        auto lower = [](std::string text) {
+            for (auto& c : text)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return text;
+        };
+        if (lower(sha256_file_hex(snapshot)) != lower(expected_sha256))
+            return fail(archive.filename().string() +
+                        " changed after its checksum was verified; nothing was extracted");
     }
-    if (const auto link = archive_link_entry(staging); !link.empty()) {
-        discard();
+    // First layer: read the member list and refuse before anything is written.
+    if (const auto why = archive_member_refusal(snapshot, format); !why.empty())
+        return fail("refusing " + archive.filename().string() + ": " + why +
+                    "; a downloaded archive may contain only regular files and directories");
+    // Second layer: extract and walk the result, so an extractor that
+    // disagrees with its own listing still cannot hand over a link.
+    const auto tree = staging / "tree";
+    fs::create_directory(tree, ec);
+    if (ec)
+        return fail("cannot create " + tree.string() + ": " + ec.message());
+    if (!run_extractor(snapshot, tree, format))
+        return fail("the " + format + " extractor failed on " + archive.string());
+    if (const auto link = archive_link_entry(tree); !link.empty())
         return fail("refusing " + archive.filename().string() + ": " + link +
                     "; a downloaded archive may contain only regular files and directories");
-    }
-    // An absent or empty <dest> (callers usually clear it first) takes the
-    // staging directory whole: one rename in the same parent, so a read-only
-    // directory in the archive never has to move between parents.
-    // An absent <dest> reports ENOENT here; only its status matters.
-    std::error_code probe_ec;
-    const auto dest_status = fs::symlink_status(dest, probe_ec);
-    const bool dest_absent = !fs::exists(dest_status);
-    if (dest_absent ||
-        (fs::is_directory(dest_status) && fs::is_empty(dest, probe_ec) && !probe_ec)) {
-        ec.clear();
-        if (!dest_absent)
-            fs::remove(dest, ec);
-        if (!ec)
-            fs::rename(staging, dest, ec);
-        if (ec) {
-            discard();
+    // An absent <dest> takes the tree whole, by one rename in the same
+    // parent. An existing one is written into the way tar would: its own
+    // mode and every file the archive does not name stay as they are.
+    if (dest_absent) {
+        fs::rename(tree, dest, ec);
+        if (ec)
             return fail("cannot move the extracted tree to " + dest.string() + ": " + ec.message());
-        }
-        // mkdtemp made it owner-only; give it the mode a new directory gets.
-        fs::permissions(dest,
-                        fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
-                            fs::perms::others_read | fs::perms::others_exec,
-                        fs::perm_options::replace, ec);
         return true;
     }
-    fs::create_directories(dest, ec);
-    if (ec) {
-        discard();
-        return fail("cannot create " + dest.string() + ": " + ec.message());
-    }
-    // Moving a directory to another parent needs write permission on it.
-    make_directories_owner_writable(staging);
-    for (const auto& entry : fs::directory_iterator(staging, ec)) {
-        const auto target = dest / entry.path().filename();
-        make_directories_owner_writable(target);
-        fs::remove_all(target, ec);
-        fs::rename(entry.path(), target, ec);
-        if (ec) {
-            discard();
-            return fail("cannot move " + entry.path().filename().string() + " into " +
-                        dest.string() + ": " + ec.message());
-        }
-    }
-    discard();
+    if (auto why = merge_into(tree, dest); !why.empty())
+        return fail("cannot move the extracted tree into " + dest.string() + ": " + why);
     return true;
 }
 
@@ -1038,7 +1167,8 @@ ToolInstallResult install_binary_tool(const ToolDescriptor& tool, bool force) {
     auto extract_dir = download_dir / (tool.id + "-extract");
     fs::remove_all(extract_dir);
     std::string extract_error;
-    if (!extract_archive(archive_path, extract_dir, source.archive_format, &extract_error)) {
+    if (!extract_archive(archive_path, extract_dir, source.archive_format, &extract_error,
+                         observed)) {
         result.error = "Failed to extract " + archive_path.string() + ": " + extract_error;
         return result;
     }
