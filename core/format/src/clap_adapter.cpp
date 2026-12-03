@@ -30,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <optional>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::clap_adapter {
 
@@ -268,6 +269,10 @@ bool clap_init(const clap_plugin_t* plugin) {
     auto* self = get_self(plugin);
     self->main_thread_id = std::this_thread::get_id();
     self->owner_alive.reset();
+    // Libraries that set up per-plug-in process state (the GPU device layer's
+    // Dawn bootstrap) do it now, before the Processor exists. The hooks see the
+    // attempt: a factory that returns no processor below has still announced.
+    runtime::notify_plugin_instance_created(self->descriptor_snapshot.bundle_id);
     self->processor = self->factory();
     if (!self->processor) return false;
     // Before any call into the processor: define_parameters() below may read it.

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "event_id": "20261203-gpu-adapter-bundle-bootstrap",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-03T02:24:14Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/CMakeLists.txt",
+    "core/runtime/include/pulp/runtime/plugin_instance_hooks.hpp",
+    "core/runtime/src/plugin_instance_hooks.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "New plug-in instance hooks in pulp::runtime: a library registers a function at static initialization and the format adapters announce each plug-in instance's bundle identifier through it before the instance does any work. Pulp's GPU device layer uses it, on Vellum's provider library, to register Dawn's bootstrap with the plug-in's bundle. No re-export carries it, since Vellum's framework transfer (export 20261107-f0ac0a4ff392) is in effect; Vellum needs the equivalent per-plug-in bootstrap registration with its provider-owned default, tracked in Generous-Corp/vellum#962.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#962",
+  "covers_commits": [
+    "236f6b2bc7ef341092b68fa76da8026f047c9e62",
+    "2d04e54d652d59a5193b13f66139aef349a493ac",
+    "9a754cbae21ae2dfbb95a3c7208832d4882eea6d"
+  ]
+}
