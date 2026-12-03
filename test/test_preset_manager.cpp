@@ -2102,15 +2102,14 @@ TEST_CASE("runtime content installer refuses an archive with two entries for one
     // under the same name would replace the checked bytes unchecked.
     pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-duplicate");
     const auto data_root = sandbox.root / "user-data";
-    const auto source = write_source_content_pack(sandbox.root / "incoming",
-                                                  "dev.pulp.test.duplicate", "0.1.0");
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.duplicate", "0.1.0");
     const auto archive = sandbox.root / "duplicate.pulpcontent";
     mz_zip_archive zip{};
     REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
     std::vector<std::pair<std::string, std::string>> hashes;
     std::error_code ec;
-    for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
-         it.increment(ec)) {
+    for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file(ec))
             continue;
         const auto rel = fs::relative(it->path(), source, ec).generic_string();
@@ -2121,8 +2120,8 @@ TEST_CASE("runtime content installer refuses an archive with two entries for one
         hashes.push_back({rel, "sha256-" + pulp::runtime::sha256_hex(body)});
     }
     const std::string unchecked = R"json({"name":"UNCHECKED"})json";
-    REQUIRE(mz_zip_writer_add_mem(&zip, "presets/DropInit.json", unchecked.data(),
-                                  unchecked.size(), MZ_DEFAULT_COMPRESSION));
+    REQUIRE(mz_zip_writer_add_mem(&zip, "presets/DropInit.json", unchecked.data(), unchecked.size(),
+                                  MZ_DEFAULT_COMPRESSION));
     std::sort(hashes.begin(), hashes.end());
     std::string sha_manifest = "{\n  \"schema\": \"pulp-files-sha256-v1\",\n  \"files\": {";
     for (std::size_t i = 0; i < hashes.size(); ++i) {
@@ -2144,8 +2143,8 @@ TEST_CASE("runtime content installer refuses an archive with two entries for one
     REQUIRE(std::any_of(installed.issues.begin(), installed.issues.end(), [](const auto& issue) {
         return issue.find("more than one entry") != std::string::npos;
     }));
-    REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
-                             "dev.pulp.test.duplicate"));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.duplicate"));
 }
 
 TEST_CASE("runtime content installer reports the installed paths", "[state][content]") {
