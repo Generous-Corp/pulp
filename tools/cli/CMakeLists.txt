@@ -388,23 +388,18 @@ if(NOT _pulp_cli_install_bindir)
 endif()
 install(TARGETS pulp-cli RUNTIME DESTINATION "${_pulp_cli_install_bindir}")
 # In a tree whose UI comes from Vellum, the GPU device layer the CLI's GPU
-# recipes link is Vellum's provider library (core/render/CMakeLists.txt). The
-# SDK install carries it inside the bundled Vellum SDK
-# (share/pulp/vellum-sdk/<version>/sdk/lib, PulpInstallRules.cmake), not in
-# lib/, so the installed CLI also searches there.
+# recipes link is Vellum's provider library (core/render/CMakeLists.txt), so
+# pulp-cpp loads it and the Vellum libraries it loads in turn. They live in the
+# bundled Vellum SDK (share/pulp/vellum-sdk/<version>/sdk), which the full SDK
+# install copies whole (PulpInstallRules.cmake). The installed CLI gets an
+# rpath to that directory, and this directory's own install script, which
+# stages the CLI on its own (tools/cli/cmake_install.cmake), copies the
+# libraries pulp-cpp needs to the same place when they are not already there,
+# so a CLI-only prefix launches too.
 if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
     include(GNUInstallDirs)
-    get_property(_pulp_cli_vellum_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
-    if(NOT _pulp_cli_vellum_version)
-        message(FATAL_ERROR "pulp-cli: the Vellum SDK version is unknown, so the installed "
-            "CLI cannot find Vellum's provider library")
-    endif()
-    file(RELATIVE_PATH _pulp_cli_vellum_lib "/prefix/${_pulp_cli_install_bindir}"
-        "/prefix/${CMAKE_INSTALL_DATADIR}/pulp/vellum-sdk/${_pulp_cli_vellum_version}/sdk/lib")
-    set_property(TARGET pulp-cli APPEND PROPERTY INSTALL_RPATH
-        "@executable_path/${_pulp_cli_vellum_lib}")
-    unset(_pulp_cli_vellum_lib)
-    unset(_pulp_cli_vellum_version)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/PulpCliVellumRuntime.cmake)
+    pulp_cli_stage_vellum_provider(pulp-cli "${_pulp_cli_install_bindir}")
 endif()
 
 # A standalone CLI install must carry the same public discovery material as the
@@ -507,6 +502,19 @@ if(PULP_BUILD_TESTS)
     # `pulp ui` forwards to `vellum ui` and `pulp import-design` names the
     # `vellum import` spelling when the tool is absent. The script runs a copy
     # of the CLI against a stub `vellum` that records its arguments.
+    # A prefix the CLI's own install script stages, with nothing else in it,
+    # launches pulp-cpp: in a Vellum-UI tree that needs the provider library
+    # and its Vellum dependencies staged beside it.
+    if(APPLE AND PULP_UI_FROM_VELLUM_IN_TREE AND PULP_HAS_GPU_RUNTIME)
+        add_test(NAME cli-only-install-launches
+            COMMAND ${CMAKE_COMMAND}
+                "-DINSTALL_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake"
+                "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/cli-only-install"
+                -P "${CMAKE_SOURCE_DIR}/test/cmake/test_cli_only_install_launches.cmake")
+        set_tests_properties(cli-only-install-launches PROPERTIES
+            LABELS "cli;install" TIMEOUT 120)
+    endif()
+
     if(NOT WIN32)
         add_test(NAME cli-vellum-forward
             COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_forward_test.sh"

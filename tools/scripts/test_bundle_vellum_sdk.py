@@ -100,6 +100,40 @@ class BundleVellumSdkTests(unittest.TestCase):
         # The manifest is published before the digest marker that means "staged".
         self.assertTrue((staged / "pulp-sdk-digest.txt").is_file())
 
+    def test_manifest_records_the_owner_execute_bit_and_the_anchor_depends_on_it(self):
+        # The CLI in the stand-in archive is not executable, the node binary is.
+        def staged_manifest(executable_cli: bool) -> tuple[str, str]:
+            source = self.root / ("exec" if executable_cli else "plain")
+            (source / "node").mkdir(parents=True)
+            (source / "node" / "node").write_bytes(b"node")
+            (source / "node" / "node").chmod(0o755)
+            (source / "cli.py").write_text("print('vellum')\n", encoding="utf-8")
+            (source / "cli.py").chmod(0o755 if executable_cli else 0o644)
+            (source / "sdk" / "share" / "doc" / "Vellum").mkdir(parents=True)
+            (source / "sdk" / "share" / "doc" / "Vellum" / "NOTICE.md").write_text("n\n", encoding="utf-8")
+            archive = self.root / f"{source.name}.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                for name in ("sdk", "cli.py", "node"):
+                    tar.add(source / name, arcname=name)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            anchor = bundle.archive_manifest_digest(archive, digest)
+            with tempfile.TemporaryDirectory() as raw:
+                tree = Path(raw) / "t"
+                tree.mkdir()
+                bundle._safe_extract(archive, tree)
+                text = bundle.manifest_bytes(tree, digest).decode("utf-8")
+            return text, anchor
+
+        plain, plain_anchor = staged_manifest(False)
+        executable, executable_anchor = staged_manifest(True)
+        self.assertIn("exec\t", plain)
+        self.assertRegex(plain, r"(?m)^exec\t[0-9a-f]{64}\tnode/node$")
+        self.assertRegex(plain, r"(?m)^file\t[0-9a-f]{64}\tcli\.py$")
+        self.assertRegex(executable, r"(?m)^exec\t[0-9a-f]{64}\tcli\.py$")
+        self.assertTrue(plain.startswith("pulp.vellum-sdk-manifest.v3\t"))
+        # The anchor covers the bit: the same bytes, one more x bit, another anchor.
+        self.assertNotEqual(plain_anchor, executable_anchor)
+
     def test_manifest_records_a_symlink_as_a_link(self):
         sdk = self.root / "linked" / "sdk"
         (sdk / "lib").mkdir(parents=True)

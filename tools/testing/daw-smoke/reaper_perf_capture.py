@@ -247,6 +247,75 @@ def editor_state(requested: bool, locked: bool, opened: bool) -> tuple[bool, str
     return True, ""
 
 
+def required_intervals(args) -> dict[str, list[str]]:
+    """The intervals a launch must measure, `{scenario: [name]}`. Only the
+    recipe's intervals (in each scenario it names) and the user's --interval
+    entries (session-wide) are required; a default group interval that is not
+    observed (no editor, a plain trace) is reported but never blocks."""
+    out: dict[str, list[str]] = {}
+    recipe = pm.GATE_RECIPES.get(getattr(args, "recipe", None) or "")
+    if recipe:
+        for scen in recipe.get("require_intervals", []):
+            out.setdefault(scen, []).extend(recipe.get("intervals", {}))
+    for item in getattr(args, "interval", None) or []:
+        out.setdefault("session", []).append(item.partition(":")[0])
+    return {scen: list(dict.fromkeys(names)) for scen, names in out.items()}
+
+
+def pin_recipe_intervals(groups, recipe: dict[str, Any] | None) -> list[str]:
+    """Check the recipe's pinned interval definitions against the loaded
+    groups. Returns the --interval entries to add for pinned intervals the
+    groups lack; raises ConfigError when a group file or --interval redefines
+    one with different endpoints."""
+    if not recipe:
+        return []
+    defined = {iv["name"]: (iv["start"], iv["end"])
+               for g in groups.values() for iv in g.get("intervals", [])}
+    missing: list[str] = []
+    for name, pin in recipe.get("intervals", {}).items():
+        want = (pin["start"], pin["end"])
+        if name not in defined:
+            missing.append(f"{name}:{want[0]}->{want[1]}")
+        elif defined[name] != want:
+            raise pm.ConfigError(
+                f"the recipe pins interval {name!r} as {want[0]}->{want[1]}; the slice groups "
+                f"define it as {defined[name][0]}->{defined[name][1]}")
+    return missing
+
+
+def interval_problems(trace: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(unmatched, unmeasured) `scenario:name` lists for the trace's required
+    intervals. A required interval whose scenario is unsplit or absent, or that
+    is not observed, gated or unmatched, is not measured."""
+    unmatched: list[str] = []
+    unmeasured: list[str] = []
+    scenarios = trace.get("scenarios", {})
+    for scen, names in (trace.get("required_intervals") or {}).items():
+        block = scenarios.get(scen) or {}
+        for name in names:
+            iv = (block.get("intervals") or {}).get(name) if block.get("status") == "ok" else None
+            if iv is not None and iv.get("unmatched"):
+                unmatched.append(f"{scen}:{name}")
+            elif iv is None or iv.get("status") != "ok":
+                why = block.get("status", "missing") if block.get("status") != "ok" else (
+                    "absent" if iv is None else iv.get("status"))
+                unmeasured.append(f"{scen}:{name} ({why})")
+    return unmatched, unmeasured
+
+
+def trace_measurement_status(trace: dict[str, Any]) -> str:
+    """Return the shared status used by live classification and saved-trace CLI."""
+    if trace.get("expectations", {}).get("status") == "fail":
+        return "fail"
+    if trace.get("integrity", {}).get("truncated"):
+        return "inconclusive"
+    if trace.get("expectations", {}).get("status") == "inconclusive":
+        return "inconclusive"
+    if any(interval_problems(trace)):
+        return "inconclusive"
+    return "ok"
+
+
 def classify_run(run: dict[str, Any], *, editor_requested: bool) -> dict[str, Any]:
     """Set a launch's status from what it measured: `fail` beats
     `inconclusive` beats `ok`. Anything requested but not measured is
@@ -274,6 +343,12 @@ def classify_run(run: dict[str, Any], *, editor_requested: bool) -> dict[str, An
             elif exp["status"] == "inconclusive":
                 inconclusive.append("expected slices could not be checked: "
                                     + ", ".join(exp["unverifiable"]))
+            unmatched, unmeasured = interval_problems(trace)
+            if unmatched:
+                inconclusive.append("interval start(s) with no matching end, not measured: "
+                                    + ", ".join(unmatched))
+            if unmeasured:
+                inconclusive.append("required interval not measured: " + ", ".join(unmeasured))
     missing = [s for s, b in (run.get("scenarios") or {}).items() if b.get("status") != "ok"]
     if missing:
         inconclusive.append("scenario steps missing: " + ", ".join(missing))
@@ -469,7 +544,8 @@ def frame_metrics(trace: Path, span: str, processor: str) -> dict[str, Any]:
 
 def analyze_trace(trace: Path, groups, expectations, *, processor: list[str],
                   editor_measured: bool, editor_reason: str, frame_span: str,
-                  processor_path: str = "") -> dict[str, Any]:
+                  processor_path: str = "",
+                  required: dict[str, list[str]] | None = None) -> dict[str, Any]:
     if not trace.is_file() or trace.stat().st_size == 0:
         return {"status": "missing", "reason": "no trace was written: the bundle is not a "
                 "PULP_TRACING=ON build, or the capture never flushed"}
@@ -480,7 +556,7 @@ def analyze_trace(trace: Path, groups, expectations, *, processor: list[str],
         return {"status": "error", "reason": str(exc)}
     result = pm.aggregate_trace(groups, slices, counters, stats, editor_measured=editor_measured,
                                 editor_reason=editor_reason, expectations=expectations)
-    result.update(status="ok", bytes=trace.stat().st_size)
+    result.update(status="ok", bytes=trace.stat().st_size, required_intervals=required or {})
     result["frames"] = (frame_metrics(trace, frame_span, processor_path) if editor_measured else
                         {"status": "inconclusive", "reason": editor_reason or "editor not measured"})
     return result
@@ -682,7 +758,8 @@ def run_launch(reaper: Path, cfg: LaunchConfig, *, kind: str, label: str, rnd: i
             run["trace"] = analyze_trace(
                 copied, cfg.groups, expectations, processor=cfg.processor or [],
                 editor_measured=editor["status"] == "ok", editor_reason=editor["reason"],
-                frame_span=cfg.args.frame_span, processor_path=cfg.args.processor or "")
+                frame_span=cfg.args.frame_span, processor_path=cfg.args.processor or "",
+                required=required_intervals(cfg.args))
             if cfg.args.keep_traces and copied.exists():
                 dst = Path(cfg.args.keep_traces) / f"{label}-r{rnd}.pftrace"
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -743,6 +820,13 @@ def build_parser() -> argparse.ArgumentParser:
     met.add_argument("--expect-file", help="JSON {cold:[...], warm:[...], session:[...]}.")
     met.add_argument("--no-default-expect", action="store_true",
                      help="Do not expect the format's lifecycle slices by default.")
+    met.add_argument("--interval", action="append", default=[], metavar="NAME:START->END",
+                     help="An instant-pair interval: from each START instant event to the "
+                          "first END after it, per scenario, compared like any timing. A "
+                          "start with no end is not measured (inconclusive). Repeatable.")
+    met.add_argument("--repaint-slice", default="",
+                     help="The repaint slice the editor quality check reads (default "
+                          "view_repaint_request, or the recipe's). It is always protected.")
     met.add_argument("--frame-span", default="plugin_editor_frame",
                      help="Frame span for trace_frame_cost.py (default plugin_editor_frame).")
     met.add_argument("--floor-multiplier", type=float, default=1.0)
@@ -831,7 +915,8 @@ def decide_verdict(mode: str, runs: list[dict[str, Any]], comparison: dict[str, 
     inconclusive = (any(r["status"] == "inconclusive" for r in runs) or reaper_left
                     or quality.get("ok") is None or comparison["one_sided"]
                     or comparison["insufficient_runs"]
-                    or comparison["verdict"] == "inconclusive")
+                    or comparison["verdict"] == "inconclusive"
+                    or comparison.get("missing_decide"))
     if mode == "aa":
         # Uncorrected p-value flags are the A/A false-positive count; a count
         # that moved between identical builds means the scenario is not
@@ -920,6 +1005,8 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                    "alpha": args.alpha, "decide": args.decide,
                    "allow_presence_change": args.allow_presence_change,
                    "slice_groups": groups,
+                   "repaint_slice": args.repaint_slice,
+                   "required_intervals": required_intervals(args),
                    "scenarios": {"cold": "first instance in a fresh REAPER process with a fresh "
                                          "profile (in-process JS bytecode and document caches "
                                          "empty)",
@@ -952,10 +1039,12 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
                             min_runs=args.min_runs, decide=args.decide,
                             allow_presence_change=args.allow_presence_change,
                             expected_slices=expected_slices,
-                            protected_slices=[args.frame_span],
+                            protected_slices=[args.frame_span, args.repaint_slice],
+                            repaint_slice=args.repaint_slice,
                             timer_driven=lambda name: pm.is_timer_driven(groups, name))
     recipe = pm.GATE_RECIPES.get(getattr(args, "recipe", None) or "")
     doc["recipe"] = ({"name": args.recipe, **recipe,
+                      "repaint_slice": args.repaint_slice,
                       "met": args.runs >= recipe["runs"] and args.alpha <= recipe["alpha"]}
                      if recipe else {"name": None,
                                      "note": "no pinned recipe; a gate should use --recipe"})
@@ -965,7 +1054,10 @@ def assemble(mode: str, args, groups, facts, runs: list[dict[str, Any]],
     doc["comparison"] = comparison
     doc["quality"] = pm.quality_report(groups, rounds, comparison,
                                        editor_requested=bool(args.editor),
-                                       frame_span=args.frame_span)
+                                       frame_span=args.frame_span,
+                                       repaint_slice=args.repaint_slice,
+                                       diagnostic_slices=(recipe or {}).get(
+                                           "diagnostic_slices", []))
     inconclusive = [r for r in runs if r["status"] == "inconclusive"]
     if inconclusive:
         notes.append(f"{len(inconclusive)} launch(es) were INCONCLUSIVE; their metrics are absent "
@@ -1019,13 +1111,26 @@ def main(argv: list[str] | None = None) -> int:
         args.editor = recipe["editor"]
         args.allow_presence_change = list(recipe["allow_presence_change"])
         args.expect = list(dict.fromkeys(list(args.expect) + list(recipe["expect"])))
+        if not args.repaint_slice:
+            args.repaint_slice = recipe["repaint_slice"]
         if args.runs < recipe["runs"]:
             log(f"note: the {args.recipe} recipe needs --runs {recipe['runs']}; with "
                 f"--runs {args.runs} the result is recorded as not meeting it")
+    args.repaint_slice = args.repaint_slice or pm.QUALITY_SLICES[0]
     try:
-        groups = pm.load_groups(args.slice_groups, args.add_slice)
+        groups = pm.load_groups(args.slice_groups, args.add_slice, args.interval)
+        recipe_intervals = pin_recipe_intervals(groups, pm.GATE_RECIPES.get(args.recipe or ""))
+        additions = list(args.add_slice)
+        if pm.owner_of(groups, args.repaint_slice) is None:
+            # The named repaint slice must be queried to be checked.
+            additions.append(f"paint:{args.repaint_slice}")
+        if recipe_intervals or additions != list(args.add_slice):
+            groups = pm.load_groups(args.slice_groups, additions,
+                                    list(args.interval) + recipe_intervals)
     except pm.ConfigError as exc:
         ap.error(str(exc))
+    receipt = {"recipe": args.recipe or None, "repaint_slice": args.repaint_slice,
+               "required_intervals": required_intervals(args)}
 
     if args.analyze_trace:
         processor = resolve_processor(args.processor)
@@ -1038,13 +1143,14 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(str(exc))
         result = analyze_trace(Path(args.analyze_trace), groups, exp, processor=processor,
                                editor_measured=True, editor_reason="",
-                               frame_span=args.frame_span, processor_path=args.processor)
+                               frame_span=args.frame_span, processor_path=args.processor,
+                               required=receipt["required_intervals"])
         print(json.dumps(pm.redact({"schema": pm.SCHEMA, "mode": "analyze-trace",
-                                    "trace": result}), indent=2))
+                                    "config": receipt, "trace": result}), indent=2))
         if result["status"] != "ok":
             return EXIT_INCONCLUSIVE
         return {"fail": EXIT_FAIL, "inconclusive": EXIT_INCONCLUSIVE}.get(
-            result["expectations"]["status"], EXIT_OK)
+            trace_measurement_status(result), EXIT_OK)
 
     if not 0 <= args.idle_seconds <= MAX_IDLE_SECONDS:
         ap.error(f"--idle-seconds must be 0..{MAX_IDLE_SECONDS} (the launch cap is "
@@ -1081,6 +1187,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(json.dumps(pm.redact({
             "schema": pm.SCHEMA, "mode": mode, "dry_run": True, "formats": sorted(fmts),
+            "config": receipt,
             "builds": facts, "expectations": expectations,
             "launch_cap_s": cap, "launches": len(schedule),
             "worst_case_minutes": round(len(schedule) * 2 * cap / 60, 1),
