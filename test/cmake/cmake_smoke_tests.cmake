@@ -528,6 +528,16 @@ add_test(NAME tests-all-built-collect
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_tests_all_built_collect.cmake)
 set_tests_properties(tests-all-built-collect PROPERTIES LABELS "cmake" TIMEOUT 120)
 
+# GPU-audio option combinations that cannot build are refused at configure
+# (tools/cmake/PulpGpuAudioProviderIdentity.cmake), and only those.
+add_test(NAME cmake-gpu-audio-option-combinations
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-option-combinations
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_option_combinations.cmake)
+set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
 add_test(NAME cmake-gpu-audio-sdk-consumer
