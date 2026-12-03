@@ -103,9 +103,12 @@ function(pulp_tests_all_built_generate output)
     cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pulp_tests_all_built_write)
 endfunction()
 
+# The list for this build tree; any tree with tests writes it, so the check can
+# also be run by hand where it is not registered.
+set(PULP_TESTS_ALL_BUILT_LIST "${CMAKE_BINARY_DIR}/tests-all-built-$<CONFIG>.txt")
+
 function(pulp_register_tests_all_built)
-    set(_list "${CMAKE_BINARY_DIR}/tests-all-built-$<CONFIG>.txt")
-    pulp_tests_all_built_generate("${_list}")
+    set(_list "${PULP_TESTS_ALL_BUILT_LIST}")
     add_test(NAME tests-all-built
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_SOURCE_DIR}/tools/scripts/check_tests_all_built.py"

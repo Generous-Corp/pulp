@@ -516,8 +516,9 @@ endif()
 # In a tree whose UI comes from Vellum, every catch-discovered test executable
 # `all` builds must have been built: one that fails to compile or link there
 # would otherwise show only as Not Run (tools/cmake/PulpTestsAllBuilt.cmake).
+include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
+pulp_tests_all_built_generate("${PULP_TESTS_ALL_BUILT_LIST}")
 if(PULP_UI_FROM_VELLUM_IN_TREE)
-    include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
     pulp_register_tests_all_built()
 endif()
 # End to end on a small project with the real catch_discover_tests(): the list,
