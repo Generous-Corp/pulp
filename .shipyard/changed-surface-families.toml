@@ -9769,6 +9769,48 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-e9efd2276f13"
+paths = ["tools/scripts/ui_free_header_closure.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "format-core-public-headers-ui-free-closure",
+  "format-reloadable-shell-ui-free-closure",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "ui-free-header-closure-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-ca5e876a931c"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
@@ -10252,6 +10294,7 @@ tests = [
   "drift-fast-selftest",
   "example-validation-paths",
   "executable-keys-selftest",
+  "format-core-public-headers-ui-free-closure",
   "framework-neutrality",
   "framework-neutrality-selftest",
   "gate-common-selftest",
@@ -10849,6 +10892,7 @@ paths = [
   "tools/scripts/token_coverage_check.py",
   "tools/scripts/token_key_check.py",
   "tools/scripts/trace_span_category_lint.py",
+  "tools/scripts/ui_free_header_closure.py",
   "tools/scripts/unserved_job_check.py",
   "tools/scripts/validation_profile_select.py",
   "tools/scripts/vellum_borrowed_coverage_check.py",
@@ -11504,6 +11548,7 @@ paths = [
   "tools/scripts/token_coverage_check.py",
   "tools/scripts/token_key_check.py",
   "tools/scripts/trace_span_category_lint.py",
+  "tools/scripts/ui_free_header_closure.py",
   "tools/scripts/unserved_job_check.py",
   "tools/scripts/validation_profile_select.py",
   "tools/scripts/vellum_borrowed_coverage_check.py",
