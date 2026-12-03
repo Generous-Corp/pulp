@@ -4766,11 +4766,11 @@ array and every key must occur once. `PASS_REGULAR_EXPRESSION` alone ignored the
 exit status and matched substrings. In that same configure, an SDK new enough
 to require the probe but without it fails configure (`PulpVellumAdapterProbe.cmake`, called
 from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
-the guard. `pulp-vellum-adapter-probe-configure` (registered only for an SDK of 0.2.5 or
-later) configures the whole project against the found SDK staged intact, with
-only its probe left out, and restated as 0.2.4 without the probe (which must
-configure and register no probe test), so dropping the call or the include
-fails it, and
+the guard. `pulp-vellum-adapter-probe-configure` (registered only for an SDK
+new enough to require the probe) configures the whole project against the found
+SDK staged intact, with only its probe left out, and restated as an older
+version without the probe (which must configure and register no probe test), so
+dropping the call or the include fails it, and
 `pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
 Exit 4 from
 diagnose-gpu only means the capability was unavailable: the selected Vellum
