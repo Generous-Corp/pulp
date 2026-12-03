@@ -1112,3 +1112,114 @@ TEST_CASE("GPU-audio plug-in returns to the GPU after a provider fault with Auto
     CHECK(gpu.callback_allocations() == 0);
     require_null(gpu, cpu);
 }
+
+#if defined(PULP_TEST_DAWN_FROM_PROVIDER)
+#include "support/gpu_device_expectation.hpp"
+
+#include <pulp/gpu_audio/gpu_convolver.hpp>
+#include <vellum/graphics/dawn_bootstrap.hpp>
+
+// On Vellum's provider library (a Vellum-UI tree) no editor bootstraps Dawn
+// when none is open. An offline render through HeadlessHost of an effect that
+// convolves through a GpuConvolver still takes the GPU path: the device layer
+// registered the provider's bootstrap as the image loaded.
+namespace provider_offline_render {
+
+constexpr const char* kProviderBundle = "com.pulp.test.gpu-audio-provider-offline-render";
+
+bool no_gpu(GpuAudioUnavailableReason reason) {
+    return reason == GpuAudioUnavailableReason::NoAdapter ||
+           reason == GpuAudioUnavailableReason::SoftwareAdapterOnly;
+}
+
+// The device layer registered Dawn's bootstrap as this process loaded, before
+// any test code ran. Asked of the bootstrap registry itself.
+void require_bootstrap_registered_at_load() {
+    std::string error;
+    REQUIRE(vellum::graphics::dawn_bootstrap_is_registered(&error));
+}
+
+// An effect that convolves through a GpuConvolver, as a plug-in would.
+class GpuConvolverEffect final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "GpuConvolverEffect";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = kProviderBundle;
+        d.version = "1.0.0";
+        d.category = pulp::format::PluginCategory::Effect;
+        d.input_buses = {{"In", 2}};
+        d.output_buses = {{"Out", 2}};
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    bool has_editor() const override {
+        return false;
+    }
+    void prepare(const pulp::format::PrepareContext& ctx) override {
+        std::vector<float> ir(128);
+        for (std::size_t i = 0; i < ir.size(); ++i)
+            ir[i] = std::exp(-0.05f * static_cast<float>(i));
+        node_ = std::make_unique<pulp::gpu_audio::GpuConvolver>(
+            2u, static_cast<std::uint32_t>(ctx.max_buffer_size),
+            static_cast<std::uint32_t>(ctx.sample_rate), ir);
+        node_->set_provider_policy(pulp::gpu_audio::GpuConvolver::ProviderPolicy::StagedBlocking);
+        prepared_ = node_->prepare();
+    }
+    void process(pulp::audio::BufferView<float>& out,
+                 const pulp::audio::BufferView<const float>& in, pulp::midi::MidiBuffer&,
+                 pulp::midi::MidiBuffer&, const pulp::format::ProcessContext&) override {
+        node_->process_block(in, out, static_cast<std::uint32_t>(out.num_samples()));
+    }
+    pulp::gpu_audio::GpuConvolver* node() const {
+        return node_.get();
+    }
+    bool prepared() const {
+        return prepared_;
+    }
+
+  private:
+    std::unique_ptr<pulp::gpu_audio::GpuConvolver> node_;
+    bool prepared_ = false;
+};
+
+} // namespace provider_offline_render
+
+TEST_CASE("An offline render through HeadlessHost takes the GPU path on Vellum's provider library",
+          "[gpu-audio][vellum-provider][headless]") {
+    provider_offline_render::require_bootstrap_registered_at_load();
+
+    pulp::format::HeadlessHost host([] {
+        return std::unique_ptr<pulp::format::Processor>(
+            new provider_offline_render::GpuConvolverEffect);
+    });
+    constexpr int kBlock = 64;
+    host.prepare(48000.0, kBlock);
+    auto* effect = host.processor_as<provider_offline_render::GpuConvolverEffect>();
+    REQUIRE(effect != nullptr);
+    REQUIRE(effect->prepared());
+    const auto reason = effect->node()->gpu_unavailable_reason();
+    if (provider_offline_render::no_gpu(reason))
+        pulp::test::gpu_unavailable("no GPU adapter for GPU audio");
+    INFO("reason " << static_cast<int>(reason));
+    REQUIRE(reason == GpuAudioUnavailableReason::None);
+    REQUIRE(effect->node()->gpu_available());
+
+    pulp::audio::Buffer<float> in(2, kBlock), out(2, kBlock);
+    float peak = 0.0f;
+    for (int block = 0; block < 8; ++block) {
+        for (std::uint32_t ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < kBlock; ++i)
+                in.channel(ch)[i] = std::sin(0.07f * static_cast<float>(block * kBlock + i));
+        const auto in_view = std::as_const(in).view();
+        auto out_view = out.view();
+        host.process(out_view, in_view);
+        for (std::uint32_t ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < kBlock; ++i)
+                peak = std::max(peak, std::abs(out.channel(ch)[i]));
+    }
+    CHECK(effect->node()->gpu_available());
+    CHECK(peak > 0.01f);
+}
+#endif

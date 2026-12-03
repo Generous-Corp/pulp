@@ -82,6 +82,28 @@ set_tests_properties(format-core-ui-free-compile PROPERTIES
     LABELS "format"
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
+# app_updates_bridge.hpp is installed in an SDK with the UI from Vellum, which
+# defines the macro 0, so processor.hpp declares the pulp::format::view stand-in
+# namespace there. Its definition is compiled in that configuration with
+# processor.hpp included first, which is what a consumer that includes both sees:
+# a view:: spelled inside pulp::format would resolve to the stand-in and fail.
+# EditorBridge itself is UI-free, so its include path is the editor bridge's.
+add_library(pulp-test-format-app-updates-ui-free OBJECT EXCLUDE_FROM_ALL
+    "${CMAKE_SOURCE_DIR}/core/format/src/app_updates_bridge.cpp")
+_pulp_legacy_view_usage(pulp-test-format-app-updates-ui-free)
+target_include_directories(pulp-test-format-app-updates-ui-free PRIVATE
+    $<TARGET_PROPERTY:pulp-editor-bridge,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(pulp-test-format-app-updates-ui-free PRIVATE
+    PULP_FORMAT_LEGACY_VIEW=0)
+target_compile_options(pulp-test-format-app-updates-ui-free PRIVATE
+    -include pulp/format/processor.hpp)
+add_test(NAME format-app-updates-bridge-ui-free-compile
+    COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}"
+        --target pulp-test-format-app-updates-ui-free -j 1)
+set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
+    LABELS "format"
+    PULP_SELECT_WITH_TARGETS "pulp-format-core")
+
 add_test(NAME format-header-view-boundary-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
 set_tests_properties(format-header-view-boundary-selftest PROPERTIES

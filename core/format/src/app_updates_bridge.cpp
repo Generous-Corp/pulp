@@ -6,7 +6,7 @@
 
 namespace pulp::format {
 
-void add_app_update_handlers(view::EditorBridge& bridge) {
+void add_app_update_handlers(::pulp::view::EditorBridge& bridge) {
     for (const char* type : kAppUpdatesMessages) {
         const std::string_view name = type;
         bridge.add_handler(type, [name](const choc::value::ValueView& payload) {

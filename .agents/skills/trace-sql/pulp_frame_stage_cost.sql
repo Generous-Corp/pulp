@@ -10,6 +10,11 @@
 --                     requests (a bounded request takes another path and
 --                     emits none), so >0 means the frame dirtied everything
 --   layout_passes     `layout_children` slices: Yoga passes the frame ran
+--   gpu_ms            `gpu` category self time nested in the frame
+--   raf_ms            `frame_callback_pump` (the scripted UI's rAF pump) on
+--                     the frame's thread between the previous frame's end
+--                     and this frame's start. It runs outside the host frame
+--                     span, so a JS-drawn editor otherwise reads js = 0.
 --
 --   SELECT * FROM pulp_frame_stage_cost('plugin_editor_frame');
 --
@@ -26,12 +31,27 @@ RETURNS TABLE(
   text_ms DOUBLE,
   state_ms DOUBLE,
   render_ms DOUBLE,
+  gpu_ms DOUBLE,
+  raf_ms DOUBLE,
   repaint_requests LONG,
   layout_passes LONG
 ) AS
 WITH frames AS (
-  SELECT id, ts, dur, track_id, depth FROM slice
+  SELECT id, ts, dur, track_id, depth,
+         LAG(ts + dur) OVER (PARTITION BY track_id ORDER BY ts) AS prev_end
+  FROM slice
   WHERE name = $frame_name AND dur >= 0
+), pumps AS (
+  SELECT s.track_id, s.ts, s.dur FROM slice s
+  WHERE s.name = 'frame_callback_pump' AND s.dur >= 0
+    AND NOT EXISTS (SELECT 1 FROM frames f WHERE f.track_id = s.track_id
+                    AND s.ts >= f.ts AND s.ts < f.ts + f.dur)
+), raf AS (
+  SELECT f.id AS frame_id, SUM(p.dur) AS raf_ns FROM frames f
+  JOIN pumps p ON p.track_id = f.track_id AND p.ts < f.ts
+              AND p.ts + p.dur <= f.ts
+              AND p.ts >= COALESCE(f.prev_end, f.ts)
+  GROUP BY f.id
 ), child_sum AS (
   SELECT parent_id, SUM(dur) AS dur FROM slice
   WHERE dur >= 0 AND parent_id IS NOT NULL GROUP BY parent_id
@@ -52,6 +72,8 @@ SELECT
   COALESCE(SUM(CASE WHEN i.category = 'text' THEN i.self_dur END), 0) / 1e6 AS text_ms,
   COALESCE(SUM(CASE WHEN i.category = 'state' THEN i.self_dur END), 0) / 1e6 AS state_ms,
   COALESCE(SUM(CASE WHEN i.category = 'render' THEN i.self_dur END), 0) / 1e6 AS render_ms,
+  COALESCE(SUM(CASE WHEN i.category = 'gpu' THEN i.self_dur END), 0) / 1e6 AS gpu_ms,
+  COALESCE((SELECT r.raf_ns FROM raf r WHERE r.frame_id = f.id), 0) / 1e6 AS raf_ms,
   COALESCE(SUM(CASE WHEN i.name = 'view_repaint_request' THEN 1 END), 0) AS repaint_requests,
   COALESCE(SUM(CASE WHEN i.name = 'layout_children' THEN 1 END), 0) AS layout_passes
 FROM frames f LEFT JOIN inner_slices i ON i.frame_id = f.id

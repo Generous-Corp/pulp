@@ -3,6 +3,8 @@
 #include "tools/import-design/browser_import_cli_internal.hpp"
 #include "tools/import-design/browser_import_session.hpp"
 #include "tools/import-design/browser_lane_timing.hpp"
+#include "tools/import-design/document_asset_base.hpp"
+#include "tools/import-design/import_asset_options.hpp"
 #include "tools/import-design/import_png_codec.hpp"
 #include "tools/import-design/sprite_skins.hpp"
 
@@ -495,6 +497,77 @@ TEST_CASE("browser CLI refuses unsupported gradient repeat before publication",
         request.output_file.parent_path() / "ui-claude-design-render.png"));
     CHECK_FALSE(fs::exists(
         request.output_file.parent_path() / "ui-claude-design-diff.png"));
+}
+
+TEST_CASE("browser CLI validates canonical assets through an aliased capture directory",
+          "[import-design][browser-capture][cli-adapter][capture-base-alias]") {
+    TempTree tree;
+    auto request = request_for(tree);
+    request.dry_run = true;
+    request.fail_below_percent = 99.0f;
+    const auto capture = tree.root / "transient-capture";
+    fs::create_directories(capture);
+    const auto alias = tree.root / "capture-alias";
+    std::error_code ec;
+    fs::create_directory_symlink(capture, alias, ec);
+    if (ec)
+        SKIP("directory symlinks unavailable: " << ec.message());
+
+    id::ImportPngImage pixels;
+    pixels.width = pixels.height = 64;
+    pixels.rgba.resize(64 * 64 * 4, 255); // A missing image cannot match this white plate.
+    const auto reference = fs::canonical(capture) / "browser.png";
+    tree.write(reference, id::encode_png_rgba(pixels));
+    auto asset_path = reference;
+    bool should_pass = true;
+    SECTION("canonical capture asset renders through its directory alias") {}
+    SECTION("an outside absolute asset remains refused") {
+        asset_path = fs::canonical(tree.root) / "outside.png";
+        tree.write(asset_path, id::encode_png_rgba(pixels));
+        should_pass = false;
+    }
+    SECTION("a contained symlink to an outside asset remains refused") {
+        const auto outside = fs::canonical(tree.root) / "outside.png";
+        tree.write(outside, id::encode_png_rgba(pixels));
+        asset_path = fs::canonical(capture) / "escape.png";
+        fs::create_symlink(outside, asset_path);
+        should_pass = false;
+    }
+
+    id::internal::BrowserImportCliOperations operations;
+    operations.import_html = [&](const id::BrowserHtmlImportRequest&, std::string_view) {
+        pulp::view::DesignIR ir;
+        ir.root.type = "image";
+        ir.root.style.width = ir.root.style.height = 32.0f;
+        ir.root.attributes["asset_ref"] = "reference:browser-static";
+        ir.asset_manifest.assets.push_back({
+            .asset_id = "reference:browser-static",
+            .original_uri = "pulp-capture:///browser.png",
+            .local_path = asset_path.string(),
+            .mime = "image/png",
+            .width = 64,
+            .height = 64,
+        });
+        return id::BrowserHtmlImportResult{id::BrowserHtmlCaptured{
+            "generic-html", std::move(ir), alias, {}, reference, {}, {}, {}}};
+    };
+    int validation_calls = 0;
+    operations.validate_capture = [&](const pulp::view::DesignIR& ir,
+                                      const id::BrowserCaptureValidationOptions& options) {
+        ++validation_calls;
+        const auto result = id::validate_browser_capture_design_ir(ir, options);
+        INFO(result.error);
+        REQUIRE(result.valid);
+        REQUIRE(result.scored);
+        CHECK(result.passes == should_pass);
+        if (should_pass)
+            CHECK(result.diff_pixels == 0);
+        return result;
+    };
+    auto session = require_live_session(
+        id::internal::run_browser_import_cli_with_operations(request, "<html>", operations));
+    CHECK(session.has_capture());
+    CHECK(validation_calls == 1);
 }
 
 TEST_CASE("browser validation is required with and without --validate",
@@ -1313,12 +1386,12 @@ TEST_CASE("browser capture validator creates nested proof directories",
         tree.root / "proof/render/deep/render.png";
     const auto diff = tree.root / "proof/diff/deep/diff.png";
     const auto result = id::validate_browser_capture_design_ir(
-        ir,
-        {.reference = reference_path,
-         .rendered = rendered,
-         .diff = diff,
-         .width = 32,
-         .height = 32});
+        ir, {.reference = reference_path,
+             .rendered = rendered,
+             .diff = diff,
+             .width = 32,
+             .height = 32,
+             .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
     INFO(result.error);
     CHECK(result.valid);
     CHECK(fs::is_regular_file(rendered));
@@ -1406,19 +1479,35 @@ TEST_CASE("materialized validation composes captured canvas evidence without shi
         .height = evidence.height,
     });
 
-    const auto result =
-        id::validate_browser_capture_design_ir(ir, {.reference = reference_path,
-                                                    .rendered = tree.root / "render.png",
-                                                    .diff = tree.root / "diff.png",
-                                                    .width = 32,
-                                                    .height = 32,
-                                                    .require_canvas_ink = true});
+    const auto result = id::validate_browser_capture_design_ir(
+        ir, {.reference = reference_path,
+             .rendered = tree.root / "render.png",
+             .diff = tree.root / "diff.png",
+             .width = 32,
+             .height = 32,
+             .require_canvas_ink = true,
+             .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
     INFO(result.error);
     INFO(result.registration_reason);
     REQUIRE(result.valid);
     REQUIRE(result.scored);
     CHECK(result.diff_pixels == 0);
     CHECK(result.similarity == 1.0f);
+
+    SECTION("validation without the capture's asset base is refused") {
+        // An empty base would let the DesignIR name any local path, so the
+        // same evidence is refused rather than read uncontained.
+        const auto refused = id::validate_browser_capture_design_ir(
+            ir, {.reference = reference_path,
+                 .rendered = tree.root / "render-no-base.png",
+                 .diff = tree.root / "diff-no-base.png",
+                 .width = 32,
+                 .height = 32,
+                 .require_canvas_ink = true});
+        CHECK_FALSE(refused.valid);
+        CHECK(refused.error.find("asset base directory") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(tree.root / "render-no-base.png"));
+    }
 
     SECTION("zero-ink sparse evidence is rejected only when requested") {
         id::ImportPngImage empty;
@@ -1433,7 +1522,8 @@ TEST_CASE("materialized validation composes captured canvas evidence without shi
                  .diff = tree.root / "diff-zero-ink.png",
                  .width = 32,
                  .height = 32,
-                 .require_canvas_ink = true});
+                 .require_canvas_ink = true,
+                 .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
         CHECK_FALSE(rejected.valid);
         CHECK(rejected.error.find("at least 256 opaque canvas pixels") != std::string::npos);
 
@@ -1442,7 +1532,8 @@ TEST_CASE("materialized validation composes captured canvas evidence without shi
                  .rendered = tree.root / "render-zero-ink-default.png",
                  .diff = tree.root / "diff-zero-ink-default.png",
                  .width = 32,
-                 .height = 32});
+                 .height = 32,
+                 .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
         CHECK(allowed.valid);
         CHECK(allowed.scored);
     }
@@ -1469,7 +1560,8 @@ TEST_CASE("materialized validation composes captured canvas evidence without shi
                  .diff = tree.root / "diff-low-contrast.png",
                  .width = 32,
                  .height = 32,
-                 .require_canvas_ink = true});
+                 .require_canvas_ink = true,
+                 .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
         CHECK_FALSE(rejected.valid);
         CHECK(rejected.error.find("at least 256 opaque canvas pixels") != std::string::npos);
     }
@@ -1477,12 +1569,12 @@ TEST_CASE("materialized validation composes captured canvas evidence without shi
     SECTION("removing the evidence fails closed") {
         fs::remove(evidence_path);
         const auto missing = id::validate_browser_capture_design_ir(
-            ir,
-            {.reference = reference_path,
-             .rendered = tree.root / "render-missing.png",
-             .diff = tree.root / "diff-missing.png",
-             .width = 32,
-             .height = 32});
+            ir, {.reference = reference_path,
+                 .rendered = tree.root / "render-missing.png",
+                 .diff = tree.root / "diff-missing.png",
+                 .width = 32,
+                 .height = 32,
+                 .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
         CHECK_FALSE(missing.valid);
         CHECK(missing.error.find(
                   "could not read materialized canvas composite evidence") !=
@@ -1513,12 +1605,12 @@ TEST_CASE("native browser validation refuses unpainted fallbacks before scoring"
     tree.write(reference_path, reference);
 
     const auto result = id::validate_browser_capture_design_ir(
-        ir,
-        {.reference = reference_path,
-         .rendered = tree.root / "render.png",
-         .diff = tree.root / "diff.png",
-         .width = 32,
-         .height = 32});
+        ir, {.reference = reference_path,
+             .rendered = tree.root / "render.png",
+             .diff = tree.root / "diff.png",
+             .width = 32,
+             .height = 32,
+             .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
     CHECK_FALSE(result.valid);
     CHECK_FALSE(result.scored);
     CHECK(result.error.find("2 painted element fallback(s)") !=
@@ -1551,7 +1643,8 @@ TEST_CASE("native browser validation rejects malformed fallback metadata",
                  .rendered = tree.root / "render.png",
                  .diff = tree.root / "diff.png",
                  .width = 32,
-                 .height = 32});
+                 .height = 32,
+                 .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
             CHECK_FALSE(result.valid);
             CHECK(result.error.find("malformed fallback coverage") !=
                   std::string::npos);
@@ -1608,12 +1701,12 @@ TEST_CASE("a capture frame that is not the declared root box is refused",
         probe.root.attributes["browser_authored_frame_height"] =
             std::to_string(h);
         return id::validate_browser_capture_design_ir(
-            probe,
-            {.reference = reference_path,
-             .rendered = tree.root / ("render-" + tag + ".png"),
-             .diff = tree.root / ("diff-" + tag + ".png"),
-             .width = 32,
-             .height = 32});
+            probe, {.reference = reference_path,
+                    .rendered = tree.root / ("render-" + tag + ".png"),
+                    .diff = tree.root / ("diff-" + tag + ".png"),
+                    .width = 32,
+                    .height = 32,
+                    .asset_base_directory = std::filesystem::path(reference_path).parent_path()});
     };
 
     // A build with no PNG pixel decoder refuses every crop, which would make
@@ -2057,4 +2150,38 @@ TEST_CASE("dry-run asset verification refuses what the real run refuses and writ
         CHECK(*ir.asset_manifest.assets[0].local_path == inside.string());
         CHECK_FALSE(fs::exists(output.parent_path()));
     }
+}
+
+// A bare file name's parent_path() is empty, which the asset reader takes as
+// "no containment". The base is always the absolute directory that holds the
+// document, whatever form the caller passed.
+TEST_CASE("the asset base of a document is its absolute directory", "[import-design][assets]") {
+    namespace fs = std::filesystem;
+    const auto cwd = fs::current_path();
+    CHECK(fs::path("ui.json").parent_path().empty());
+    CHECK(pulp::import_design::document_asset_base("ui.json") == fs::weakly_canonical(cwd));
+    CHECK(pulp::import_design::document_asset_base("nested/dir/ui.json") ==
+          fs::weakly_canonical(cwd / "nested/dir"));
+    CHECK(pulp::import_design::document_asset_base("nested/../ui.json") ==
+          fs::weakly_canonical(cwd));
+    const auto absolute = fs::weakly_canonical(fs::temp_directory_path()) / "doc" / "ui.json";
+    CHECK(pulp::import_design::document_asset_base(absolute) == absolute.parent_path());
+    CHECK_FALSE(pulp::import_design::document_asset_base("ui.json").empty());
+}
+
+TEST_CASE("pulp-import-design reads a bare input file name with an absolute asset base",
+          "[import-design][assets]") {
+    namespace fs = std::filesystem;
+    const auto options =
+        pulp::import_design::make_asset_options("panel.html", "", false, 1000, "", {});
+    CHECK_FALSE(options.base_directory.empty());
+    CHECK(options.base_directory.is_absolute());
+    CHECK(options.base_directory == fs::weakly_canonical(fs::current_path()));
+    // A fetched URL is read from the file it was staged to, so it gets that
+    // file's directory as its base and keeps the URL for remote references.
+    const auto staged = fs::weakly_canonical(fs::temp_directory_path()) / "fetch" / "download.html";
+    const auto fetched = pulp::import_design::make_asset_options(
+        staged.string(), "https://example.invalid/panel", false, 1000, "", {});
+    CHECK(fetched.base_directory == staged.parent_path());
+    CHECK(fetched.base_url == "https://example.invalid/panel");
 }

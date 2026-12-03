@@ -607,11 +607,16 @@ own report is surfaced separately, never folded into the verdict.
 
 The installed `pulp` command delegates to its installed sibling `pulp-cpp`, so
 the diagnostic works from any current directory and does not depend on a source
-checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result through
-the installed sibling binaries. Its parity with the command's exit status is
-verified for the default mode only; in the Vellum mode, where the exit status
-can differ from the JSON verdict, MCP parity is not yet covered by an installed
-MCP test.
+checkout. The `pulp_gpu_doctor` MCP tool exposes the same typed result and the
+command's exit status through the installed sibling binaries; an MCP client
+receives the evidence even when the status is 1 or 2. In the Vellum mode, where
+the exit status can differ from the JSON verdict, the tool does not hold the
+exit to the verdict: it requires the `gpu-compute-magnitude` probe, accepts an
+exit no better than that probe's verdict allows (a failing compute probe exits
+`1`; only a passing one may exit `0`), and returns Vellum's diagnose-gpu report
+separately as `structuredContent.rendering`. The in-tree Vellum-mode test
+drives the installed `pulp-mcp` beside `pulp-cpp` for each `vellum
+diagnose-gpu` answer.
 
 `pulp doctor --host-quirks` reports whether Pulp is enforcing DAW
 host-quirk accommodations and under which policy. It prints the effective

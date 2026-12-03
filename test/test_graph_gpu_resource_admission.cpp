@@ -58,6 +58,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "support/gpu_device_expectation.hpp"
 
 using namespace pulp;
 using namespace pulp::gpu_audio;
@@ -830,12 +831,12 @@ const char* path_name(GpuAudioExecutionPath p) {
 /// Skips when this host cannot prepare both real GPU consumers.
 void require_gpu_host(GraphRig& rig, const GeometryFixture& f) {
     if (!rig.prepare(f))
-        SKIP("graph consumers could not be prepared on this host");
+        pulp::test::gpu_unavailable("graph consumers could not be prepared on this host");
     const auto status = rig.neural->transport().status_snapshot();
     if (status.provider != GpuAudioProvider::Dawn)
-        SKIP("authenticated Dawn WaveNet provider unavailable on this host");
+        pulp::test::gpu_unavailable("authenticated Dawn WaveNet provider unavailable on this host");
     if (!rig.convolution->has_device())
-        SKIP("no staged Dawn device for the convolver on this host");
+        pulp::test::gpu_unavailable("no staged Dawn device for the convolver on this host");
 }
 
 /// Skips when both consumers prepared on Dawn but this host executed neither

@@ -463,6 +463,74 @@ function(_vellum_in_tree_design_forward cli scratch)
     message(STATUS "real: pulp design's offline verbs forward to vellum design")
 endfunction()
 
+# `pulp_gpu_doctor` over the installed sibling layout (pulp-mcp beside
+# pulp-cpp) in the mode. The exit can differ from the Pulp-only JSON verdict
+# here, so the tool must return the command's exit, never one derived from the
+# verdict: each answer is judged by the compute probe in its own evidence and
+# the stub's Vellum status, and Vellum's report comes back separately.
+function(_vellum_in_tree_mcp_gpu_doctor build_dir cli scratch)
+    set(_mcp "${build_dir}/tools/mcp/pulp-mcp")
+    if(NOT EXISTS "${_mcp}")
+        message(FATAL_ERROR "real: pulp-mcp built but ${_mcp} is missing")
+    endif()
+    set(_install "${scratch}/mcp-install/bin")
+    file(REMOVE_RECURSE "${scratch}/mcp-install")
+    file(MAKE_DIRECTORY "${_install}")
+    file(COPY "${_mcp}" "${cli}" DESTINATION "${_install}")
+    set(_stub "${scratch}/vellum-mcp-stub.sh")
+    file(WRITE "${_stub}" "#!/bin/sh\necho STUB-REPORT $*\nexit \"$VELLUM_STUB_EXIT\"\n")
+    file(CHMOD "${_stub}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    set(_requests "${scratch}/mcp-requests.jsonl")
+    file(WRITE "${_requests}"
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"in-tree\",\"version\":\"1\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"pulp_gpu_doctor\",\"arguments\":{}}}\n")
+    foreach(_vellum_exit 0 4 5 1)
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
+                VELLUM_STUB_EXIT=${_vellum_exit} "${_install}/pulp-mcp"
+            INPUT_FILE "${_requests}"
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        string(REGEX MATCH "[^\n]*\"id\":2[,}][^\n]*" _line "${_out}")
+        if(_line STREQUAL "")
+            message(FATAL_ERROR "real: pulp_gpu_doctor (vellum ${_vellum_exit}) gave no answer:\n${_out}${_err}")
+        endif()
+        string(JSON _structured ERROR_VARIABLE _parse_error GET "${_line}" result structuredContent)
+        if(_parse_error)
+            message(FATAL_ERROR "real: pulp_gpu_doctor (vellum ${_vellum_exit}) answer has no structuredContent: ${_parse_error}\n${_line}")
+        endif()
+        string(JSON _exit GET "${_structured}" exit_code)
+        string(JSON _count LENGTH "${_structured}" evidence probes)
+        math(EXPR _last "${_count} - 1")
+        set(_compute "")
+        foreach(_i RANGE ${_last})
+            string(JSON _id GET "${_structured}" evidence probes ${_i} probe_id)
+            if(_id STREQUAL "gpu-compute-magnitude")
+                string(JSON _compute GET "${_structured}" evidence probes ${_i} verdict)
+            endif()
+        endforeach()
+        if(_compute STREQUAL "fail" OR _vellum_exit EQUAL 5 OR _vellum_exit EQUAL 1)
+            set(_expected 1)
+        elseif(_compute STREQUAL "pass" AND _vellum_exit EQUAL 0)
+            set(_expected 0)
+        else()
+            set(_expected 2)
+        endif()
+        if(NOT _exit EQUAL _expected)
+            message(FATAL_ERROR "real: pulp_gpu_doctor returned exit ${_exit}, expected ${_expected}, with compute '${_compute}' and vellum diagnose-gpu ${_vellum_exit}:\n${_line}")
+        endif()
+        string(JSON _report ERROR_VARIABLE _report_error GET "${_structured}" rendering report)
+        if(_report_error)
+            message(FATAL_ERROR "real: pulp_gpu_doctor (vellum ${_vellum_exit}) returned no rendering report: ${_report_error}\n${_line}")
+        endif()
+        _expect("${_report}" "STUB-REPORT diagnose-gpu" "Vellum's diagnose-gpu report in structuredContent.rendering")
+        string(JSON _rendering_compute GET "${_structured}" rendering compute_verdict)
+        if(NOT _rendering_compute STREQUAL _compute)
+            message(FATAL_ERROR "real: pulp_gpu_doctor's rendering.compute_verdict '${_rendering_compute}' differs from its evidence's '${_compute}'")
+        endif()
+    endforeach()
+    message(STATUS "real: pulp_gpu_doctor returns the command's exit and Vellum's report in the mode")
+endfunction()
+
 # The C++ CLI (pulp-cpp) builds in the mode without Pulp's view or 2D renderer:
 # no Vellum library is among its load commands; the renderer probe recipes and
 # the live `pulp design` tool exit 2 and say they are unavailable (the renderer
@@ -475,10 +543,10 @@ endfunction()
 # not a blanket one.
 function(_vellum_in_tree_cli_build build_dir)
     execute_process(COMMAND "${PULP_SOURCE_DIR}/tools/ci/governed-build.sh"
-            "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli
+            "${CMAKE_COMMAND}" --build "${build_dir}" --target pulp-cli pulp-mcp
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "real: pulp-cli did not build in the mode:\n${_out}${_err}")
+        message(FATAL_ERROR "real: pulp-cli or pulp-mcp did not build in the mode:\n${_out}${_err}")
     endif()
     set(_cli "${build_dir}/tools/cli/pulp-cpp")
     if(NOT EXISTS "${_cli}")
@@ -531,6 +599,7 @@ function(_vellum_in_tree_cli_build build_dir)
             "the ${_recipe} recipe built without its kernel")
     endforeach()
     _vellum_in_tree_doctor_gpu("${_cli}" "${_scratch}")
+    _vellum_in_tree_mcp_gpu_doctor("${build_dir}" "${_cli}" "${_scratch}")
     _vellum_in_tree_validate_screenshot("${_cli}" "${_scratch}")
     _vellum_in_tree_design_forward("${_cli}" "${_scratch}")
     execute_process(COMMAND "${_cli}" gpu probe --recipe no-such-recipe --artifacts "${_scratch}/gpu"

@@ -57,6 +57,15 @@ if(PULP_HAS_GPU_RUNTIME)
             PUBLIC pulp::gpu-device-api
             PRIVATE pulp::runtime
         )
+        # The provider leaves Dawn's proc table to its host. As it loads, the
+        # device layer registers the provider's native bootstrap, which keeps no
+        # pointer into the loading image, so an app, offline render or plug-in
+        # with no editor open gets a device and an unloaded plug-in leaves
+        # nothing behind. Its anchor is named on the link line so every consumer
+        # loads it.
+        target_sources(pulp-gpu-device PRIVATE src/gpu_provider_dawn_bootstrap.cpp)
+        target_link_options(pulp-gpu-device INTERFACE
+            "LINKER:-u,_pulp_gpu_provider_dawn_bootstrap_anchor")
     else()
         target_sources(pulp-gpu-device PRIVATE src/gpu_runtime_hooks.cpp)
         target_link_libraries(pulp-gpu-device
