@@ -388,3 +388,101 @@ _check_windows_sdk_target("windows-arm64ec" "ARM64EC" "pass")
 _check_windows_sdk_target("windows-arm64ec" "ARM64" "fail")
 _check_windows_sdk_target("windows-arm64ec" "x64" "fail")
 _check_windows_sdk_target("windows-arm64ec" "ARM64X" "fail")
+
+# An SDK whose UI comes from Vellum ships neither WidgetBridge file. Its release
+# marker records ui_from_vellum and binds the bundled Vellum's verified
+# provenance record plus the PulpConfig.cmake that records the mode.
+set(_vsdk "${FIXTURE_DIR}/vellum-mode-sdk")
+set(_vrecord_rel "share/pulp/vellum-sdk/4.5.6/pulp-vellum-provenance.json")
+set(_vconfig_rel "lib/cmake/Pulp/PulpConfig.cmake")
+
+function(_write_vellum_mode_sdk marker_ui record_source)
+    file(REMOVE_RECURSE "${_vsdk}")
+    file(MAKE_DIRECTORY "${_vsdk}/share/pulp/vellum-sdk/4.5.6" "${_vsdk}/lib/cmake/Pulp")
+    file(WRITE "${_vsdk}/${_vrecord_rel}"
+        "{\"schema\":\"pulp.vellum-sdk-provenance.v1\",\"source\":\"${record_source}\","
+        "\"verified\":true,\"tag\":\"v4.5.6\",\"version\":\"4.5.6\"}\n")
+    file(WRITE "${_vsdk}/${_vconfig_rel}" "set(PULP_SDK_UI_FROM_VELLUM \"ON\")\n")
+    file(SHA256 "${_vsdk}/${_vrecord_rel}" _record_hash)
+    file(SHA256 "${_vsdk}/${_vconfig_rel}" _config_hash)
+    set(_ui "")
+    if(NOT marker_ui STREQUAL "absent")
+        set(_ui ",\"ui_from_vellum\":${marker_ui}")
+    endif()
+    file(WRITE "${_vsdk}/sdk-provenance.json"
+        "{\"schema\":\"pulp.sdk-provenance.v1\",\"kind\":\"release\","
+        "\"profile\":\"official-release\",\"distribution_eligible\":true,"
+        "\"sdk_version\":\"9.8.7\",\"source_git_ref\":\"v9.8.7\","
+        "\"source_git_sha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\","
+        "\"source_git_dirty\":false,\"platform\":\"darwin-arm64\",\"build_type\":\"Release\","
+        "\"features\":{\"audio_probes\":false,\"inspector\":true}${_ui},"
+        "\"integrity\":{\"schema\":\"pulp.sdk-integrity.v1\",\"algorithm\":\"sha256\","
+        "\"files\":{\"${_vrecord_rel}\":\"${_record_hash}\","
+        "\"${_vconfig_rel}\":\"${_config_hash}\"}}}")
+endfunction()
+
+# Runs the module against the Vellum-mode fixture with PulpConfig's recorded
+# mode, and checks it passes, or fails with `pattern` in its diagnostic.
+function(_check_vellum_mode label config_ui pattern)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPULP_SDK_DIR=${_vsdk}"
+            "-DPULP_SDK_UI_FROM_VELLUM=${config_ui}"
+            -P "${_module}"
+        RESULT_VARIABLE _result
+        OUTPUT_VARIABLE _stdout
+        ERROR_VARIABLE _stderr)
+    if(pattern STREQUAL "")
+        if(NOT _result EQUAL 0)
+            message(FATAL_ERROR "${label} failed unexpectedly:\n${_stdout}\n${_stderr}")
+        endif()
+        return()
+    endif()
+    # CMake wraps long diagnostics, so compare with whitespace collapsed.
+    string(REGEX REPLACE "[ \t\r\n]+" " " _output "${_stdout} ${_stderr}")
+    if(_result EQUAL 0)
+        message(FATAL_ERROR "${label} did not fail closed")
+    elseif(NOT _output MATCHES "${pattern}")
+        message(FATAL_ERROR
+            "${label} failed without the expected diagnostic '${pattern}':\n"
+            "${_stdout}\n${_stderr}")
+    endif()
+endfunction()
+
+_write_vellum_mode_sdk(true "pinned-release")
+_check_vellum_mode("Vellum-mode release SDK" ON "")
+
+_write_vellum_mode_sdk(false "pinned-release")
+_check_vellum_mode("Vellum-mode SDK whose marker claims Pulp's own UI" ON
+    "records an SDK with Pulp's own UI, but PulpConfig.cmake records a UI from Vellum")
+
+_write_vellum_mode_sdk(absent "pinned-release")
+_check_vellum_mode("Vellum-mode SDK whose marker predates the mode key" ON
+    "records an SDK with Pulp's own UI, but PulpConfig.cmake records a UI from Vellum")
+
+_write_vellum_mode_sdk(true "pinned-release")
+_check_vellum_mode("Pulp-UI SDK whose marker claims a UI from Vellum" OFF
+    "records an SDK whose UI comes from Vellum, but PulpConfig.cmake records Pulp's own UI")
+
+_write_vellum_mode_sdk(true "pinned-release")
+file(MAKE_DIRECTORY "${_vsdk}/include/pulp/view")
+file(WRITE "${_vsdk}/include/pulp/view/widget_bridge.hpp" "header fixture\n")
+_check_vellum_mode("Vellum-mode SDK that still ships Pulp's view" ON
+    "records a UI from Vellum but ships Pulp's own include/pulp/view/widget_bridge.hpp")
+
+_write_vellum_mode_sdk(true "local")
+_check_vellum_mode("Vellum-mode SDK with an unverified Vellum" ON
+    "bundles a Vellum that is not a verified pinned release")
+
+_write_vellum_mode_sdk(true "pinned-release")
+file(WRITE "${_vsdk}/${_vrecord_rel}"
+    "{\"schema\":\"pulp.vellum-sdk-provenance.v1\",\"source\":\"pinned-release\","
+    "\"verified\":true,\"tag\":\"v4.5.7\",\"version\":\"4.5.6\"}\n")
+_check_vellum_mode("Vellum-mode SDK with a swapped Vellum record" ON
+    "Pulp SDK coherence mismatch for ${_vrecord_rel}")
+
+_write_vellum_mode_sdk(true "pinned-release")
+file(MAKE_DIRECTORY "${_vsdk}/share/pulp/vellum-sdk/4.5.7")
+file(WRITE "${_vsdk}/share/pulp/vellum-sdk/4.5.7/pulp-vellum-provenance.json" "{}\n")
+_check_vellum_mode("Vellum-mode SDK bundling two Vellum SDKs" ON
+    "does not bundle exactly one Vellum SDK")

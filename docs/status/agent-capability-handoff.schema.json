@@ -64,38 +64,46 @@
       }
     },
     "importer": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "sha256", "runtime"],
-      "properties": {
-        "path": {
-          "type": "string",
-          "pattern": "^bin/pulp-import-design(?:\\.exe)?$"
+      "description": "The design importer and its runtime, hashed. null in an SDK whose UI comes from Vellum (PULP_SDK_UI_FROM_VELLUM ON): it ships no Pulp importer, and design import there belongs to Vellum.",
+      "oneOf": [
+        {
+          "type": "null"
         },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "runtime": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["path", "sha256"],
-            "properties": {
-              "path": {
-                "type": "string",
-                "pattern": "^bin/(?:browser_capture-v1/[^/]+|jsx-runtime/(?:materialized_binding_contract|materialized_source_emitter|materialized_ids_map)\\.mjs|import-design/illustrator_to_svg\\.py)$"
-              },
-              "sha256": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256", "runtime"],
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^bin/pulp-import-design(?:\\.exe)?$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "runtime": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "sha256"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^bin/(?:browser_capture-v1/[^/]+|jsx-runtime/(?:materialized_binding_contract|materialized_source_emitter|materialized_ids_map)\\.mjs|import-design/illustrator_to_svg\\.py)$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
               }
             }
           }
         }
-      }
+      ]
     },
     "agent_capabilities": {
       "type": "object",

@@ -96,6 +96,62 @@ class SdkCapabilityHandoffTests(unittest.TestCase):
             0o644,
         )
 
+    def remove_importer(self) -> None:
+        (self.prefix / handoff.importer_path(PLATFORM)).unlink()
+        for path in RUNTIME_PATHS:
+            (self.prefix / path).unlink()
+        (self.prefix / handoff.IMPORTER_RUNTIME_ROOT).rmdir()
+
+    def test_sdk_without_an_importer_records_null_and_still_binds_capabilities(self) -> None:
+        # An SDK whose UI comes from Vellum ships no Pulp importer; the handoff
+        # must still exist and bind the capability manifest.
+        self.remove_importer()
+        document = handoff.build_handoff(
+            self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+            expected_importer_runtime_paths=None,
+        )
+        handoff.write_atomically(self.prefix / handoff.HANDOFF_PATH, document)
+        self.assertIsNone(document["importer"])
+        self.assertEqual(document["agent_capabilities"]["content"], self.capabilities)
+        self.assertEqual(self.verify(expected_importer_runtime_paths=None), document)
+
+    def test_sdk_without_an_importer_contract_must_not_ship_one(self) -> None:
+        with self.assertRaisesRegex(handoff.HandoffError, "ships no Pulp design importer"):
+            handoff.build_handoff(
+                self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+                expected_importer_runtime_paths=None,
+            )
+
+    def test_handoff_claiming_an_importer_is_rejected_where_none_ships(self) -> None:
+        self.stamp()
+        self.remove_importer()
+        with self.assertRaisesRegex(handoff.HandoffError, "records a Pulp design importer"):
+            self.verify(expected_importer_runtime_paths=None)
+
+    def test_handoff_claiming_no_importer_is_rejected_where_one_ships(self) -> None:
+        self.stamp()
+        document = json.loads((self.prefix / handoff.HANDOFF_PATH).read_text(encoding="utf-8"))
+        document["importer"] = None
+        handoff.write_atomically(self.prefix / handoff.HANDOFF_PATH, document)
+        with self.assertRaisesRegex(handoff.HandoffError, "records no design importer"):
+            self.verify()
+
+    def test_capabilities_stay_bound_without_an_importer(self) -> None:
+        self.remove_importer()
+        handoff.write_atomically(
+            self.prefix / handoff.HANDOFF_PATH,
+            handoff.build_handoff(
+                self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+                expected_importer_runtime_paths=None,
+            ),
+        )
+        (self.prefix / "share/pulp/agent-capabilities.json").write_text(
+            json.dumps({**self.capabilities, "capabilities": ["changed"]}) + "\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(handoff.HandoffError, "capability sha256"):
+            self.verify(expected_importer_runtime_paths=None)
+
     def test_wrong_sdk_sha_is_rejected(self) -> None:
         self.stamp()
         with self.assertRaisesRegex(handoff.HandoffError, "sdk_source_sha"):
