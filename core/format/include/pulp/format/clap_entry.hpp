@@ -545,13 +545,7 @@ inline const clap_plugin_voice_info_t voice_info_ext = {.get = voice_info_get};
 // ── Latency extension ───────────────────────────────────────────────────
 inline uint32_t latency_get(const clap_plugin_t* plugin) {
     auto* self = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
-    if (!self->processor) return 0;
-    // CLAP reports latency as unsigned; clamp a negative
-    // latency_samples() to 0 unless the quirk is filtered out
-    // (PULP_HOST_QUIRKS=off).
-    return static_cast<uint32_t>(
-        reported_latency_samples(self->processor->latency_samples(),
-                                 self->host_quirks));
+    return static_cast<uint32_t>(self->activated_latency.value_or(0));
 }
 
 inline const clap_plugin_latency_t latency_ext = { .get = latency_get };
