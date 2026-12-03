@@ -780,8 +780,7 @@ if(PULP_HAS_CLAP)
     # embedding, host-reported name/version) before the first callback.
     add_executable(pulp-test-clap-runtime-context test_clap_runtime_context.cpp)
     target_link_libraries(pulp-test-clap-runtime-context PRIVATE pulp::format clap Catch2::Catch2WithMain)
-    target_compile_definitions(pulp-test-clap-runtime-context PRIVATE
-        ${PULP_TEST_CLAP_GUI_DEFINITIONS})
+    target_compile_definitions(pulp-test-clap-runtime-context PRIVATE PULP_CLAP_GUI=1)
     catch_discover_tests(pulp-test-clap-runtime-context)
 
     # Shared boundary-helper normalization plus production CLAP anchors.
