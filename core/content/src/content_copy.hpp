@@ -10,12 +10,14 @@
 // it by relative path so it adds no public header and pulls no state headers
 // into their translation units.
 //
-// A symlink anywhere in the pack is refused, and so is a regular file with
-// more than one hard link: another name for it can sit outside the pack, and
-// no path check can tell the two apart. On POSIX every source is opened
-// relative to the pack root without following links, its type and link count
-// are checked on the opened descriptor, and the bytes are read from that same
-// descriptor, so a source swapped after the scan cannot admit unchecked bytes.
+// The copy covers `pulp.package.json` and the declared exports only. Among
+// those paths a symlink is refused, and so is a regular file with more than
+// one hard link: another name for it can sit outside the pack, and no path
+// check can tell the two apart. On POSIX every source is opened relative to
+// the pack root without following links, its type and link count are checked
+// on the opened descriptor, and the bytes are read from that same descriptor,
+// so a source swapped after the scan cannot admit unchecked bytes. On Windows
+// the checks are by path and are best-effort against a concurrent writer.
 
 namespace pulp::state {
 
@@ -27,9 +29,14 @@ struct ContentCopyOptions {
 };
 
 /// Test seam: when set, every copy made without its own `after_scan` calls it
-/// at that point, so a test can change a pack between validation and copy
-/// through the public install entry points. Not thread-safe; tests only.
+/// at that point (and the archive paths call it before extracting), so a test
+/// can change a pack between validation and copy through the public install
+/// entry points. Not thread-safe; tests only.
 void set_content_copy_after_scan_for_testing(std::function<void()> hook);
+
+/// Runs the test seam, if set. The archive install paths call it after the
+/// snapshot was validated and before it is extracted.
+void run_content_copy_after_scan_for_testing();
 
 /// Copies `pulp.package.json` and every declared export path (a file, or a
 /// directory copied recursively) from `source_root` into `dest_root`.
@@ -41,16 +48,38 @@ bool copy_content_pack_files(const std::filesystem::path& source_root,
                              const std::vector<std::string>& declared_paths, std::string& error,
                              const ContentCopyOptions& options = {});
 
+/// The reserved directory, directly under `Content/<plugin>/`, that holds
+/// stages. Every inventory reader skips entries whose name starts with
+/// `.pulp-content-`, and no plugin, package or version id may start with `.`.
+inline constexpr const char* kContentStagingDirName = ".pulp-content-staging";
+
+/// Whether an entry of the Content tree is reserved for the installer (a
+/// stage or an update backup) and must not be read as a plugin, package or
+/// version.
+inline bool is_reserved_content_entry(const std::filesystem::path& path) {
+    return path.filename().string().rfind(".pulp-content-", 0) == 0;
+}
+
+/// Copies the regular file `source` (through one opened descriptor on POSIX)
+/// to a new file `dest`, keeping its permission bits without setuid, setgid
+/// or sticky. Used to take a private snapshot of an archive before it is
+/// validated and extracted, so both read the same bytes.
+bool snapshot_file(const std::filesystem::path& source, const std::filesystem::path& dest,
+                   std::string& error);
+
 /// A private directory a pack is staged in before it is published.
 ///
-/// It is created exclusively (owner-only, never an existing entry) under
-/// `<data_root>/.pulp-content-staging`: outside the `Content` tree every
-/// inventory reader walks, so a list, a preset scan or an index rebuild never
-/// sees a stage, and on the install's own volume, so publication is one
-/// rename. A staging parent that is a symlink is refused. Unless it was
-/// published, the stage is removed on destruction, and so is every directory
-/// create() made for it that is empty by then: a refused install leaves a fresh
-/// data root as it found it.
+/// create() makes an exclusive `stage-XXXXXX` directory inside
+/// `<plugin root>/.pulp-content-staging`. That directory is created 0700 and,
+/// if it already exists, must be owned by this user with no group or other
+/// write bit. Living under the plugin's Content directory puts the stage on
+/// the destination's volume, so publication is one rename, and the reserved
+/// name keeps it out of every inventory. The pack is assembled in pack_dir(),
+/// which is created like any new directory so it takes the user's umask; an
+/// archive snapshot can sit beside it at snapshot_path(). publish() moves
+/// pack_dir() onto a destination that must not exist. The stage is removed
+/// on destruction, and so is every directory create() or a failed publish()
+/// made that is empty by then.
 class ContentStage {
   public:
     ContentStage() = default;
@@ -58,13 +87,15 @@ class ContentStage {
     ContentStage& operator=(const ContentStage&) = delete;
     ~ContentStage();
 
-    bool create(const std::filesystem::path& data_root, std::string& error);
+    bool create(const std::filesystem::path& plugin_root, std::string& error);
+    std::filesystem::path pack_dir() const;
+    std::filesystem::path snapshot_path(const std::filesystem::path& source) const;
+    /// Moves pack_dir() to `dest` by one exclusive rename on the same volume.
+    /// Any failure is reported; nothing is copied into `dest` piecemeal.
+    bool publish(const std::filesystem::path& dest, std::string& error);
     const std::filesystem::path& path() const {
         return stage_;
     }
-    /// Moves the stage to `dest`, which must not exist, by one rename. Any
-    /// failure is reported; nothing is copied into `dest` piecemeal.
-    bool publish(const std::filesystem::path& dest, std::string& error);
 
   private:
     std::filesystem::path stage_;

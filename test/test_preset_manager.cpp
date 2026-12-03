@@ -2001,18 +2001,21 @@ TEST_CASE("runtime content installer publishes only the pack it validated",
         return issue.find("source-changed") != std::string::npos;
     }));
     REQUIRE_FALSE(fs::exists(install_root));
-    REQUIRE_FALSE(fs::exists(data_root / ".pulp-content-staging"));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / kContentStagingDirName));
 
     // Control: the unchanged pack installs, and no stage is left behind.
     REQUIRE(install_content_pack(source, manifest, data_root, true).ok);
     REQUIRE(fs::exists(install_root / "pulp.package.json"));
-    REQUIRE_FALSE(fs::exists(data_root / ".pulp-content-staging"));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / kContentStagingDirName));
 }
 
 TEST_CASE("runtime content inventory never sees a stage", "[state][preset][content][security]") {
     pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-stage-hidden");
     const auto data_root = sandbox.root / "user-data";
-    write_source_content_pack(data_root / ".pulp-content-staging" / "stage-inflight",
+    write_source_content_pack(data_root / "Content" / "dev.pulp.test.plugin" /
+                                  kContentStagingDirName / "stage-inflight",
                               "dev.pulp.test.staged-expansion", "0.1.0");
     ContentCapabilityManifest manifest;
     manifest.plugin_id = "dev.pulp.test.plugin";
@@ -2030,6 +2033,46 @@ TEST_CASE("runtime content inventory never sees a stage", "[state][preset][conte
                             std::istreambuf_iterator<char>());
     REQUIRE(index.find("dev.pulp.test.staged-expansion") == std::string::npos);
 }
+
+TEST_CASE("runtime content installer keeps an empty declared directory export",
+          "[state][preset][content]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-empty-export");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.empty-themes", "0.1.0");
+    fs::remove(source / "themes" / "DropDark.json");
+    REQUIRE(fs::is_empty(source / "themes"));
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    REQUIRE(preview_content_pack_install(source, manifest, data_root).ok);
+    auto installed = install_content_pack(source, manifest, data_root, true);
+    for (const auto& issue : installed.issues)
+        UNSCOPED_INFO(issue);
+    REQUIRE(installed.ok);
+    REQUIRE(fs::is_directory(installed.preview.install_root / "themes"));
+    REQUIRE(fs::exists(installed.preview.install_root / "presets" / "DropInit.json"));
+}
+
+#ifndef _WIN32
+TEST_CASE("content stage lives on the destination's volume", "[state][content][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-stage-volume");
+    const auto plugin_root = sandbox.root / "user-data" / "Content" / "dev.pulp.test.plugin";
+    ContentStage stage;
+    std::string error;
+    REQUIRE(stage.create(plugin_root, error));
+    REQUIRE(stage.path().parent_path() == plugin_root / kContentStagingDirName);
+    struct stat stage_st{}, plugin_st{};
+    REQUIRE(::stat(stage.pack_dir().c_str(), &stage_st) == 0);
+    REQUIRE(::stat(plugin_root.c_str(), &plugin_st) == 0);
+    REQUIRE(stage_st.st_dev == plugin_st.st_dev);
+    std::ofstream(stage.pack_dir() / "pulp.package.json") << "{}";
+    const auto dest = plugin_root / "dev.pulp.test.pack" / "1.0.0";
+    REQUIRE(stage.publish(dest, error));
+    REQUIRE(fs::exists(dest / "pulp.package.json"));
+}
+#endif
 
 #ifndef _WIN32
 TEST_CASE("content copy reads each file from the descriptor it checked",

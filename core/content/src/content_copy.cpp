@@ -57,22 +57,6 @@ void add_unique(std::vector<fs::path>& files, const fs::path& rel) {
 
 #ifndef _WIN32
 
-bool create_parent_and_open(const fs::path& dest, std::ofstream& out, const fs::path& rel,
-                            std::string& error) {
-    std::error_code ec;
-    fs::create_directories(dest.parent_path(), ec);
-    if (ec) {
-        error = "Failed to create " + dest.parent_path().string();
-        return false;
-    }
-    out.open(dest, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        error = "Failed to copy `" + rel.generic_string() + "`: cannot write destination";
-        return false;
-    }
-    return true;
-}
-
 class Fd {
   public:
     Fd() = default;
@@ -99,6 +83,9 @@ class Fd {
     void reset() {
         if (fd_ >= 0)
             ::close(fd_);
+        fd_ = -1;
+    }
+    void release() {
         fd_ = -1;
     }
 
@@ -162,7 +149,8 @@ bool open_beneath(int root, const fs::path& rel, Fd& out, std::string& error) {
 }
 
 bool scan_directory(int dir_fd, const fs::path& rel_dir, std::vector<fs::path>& files,
-                    std::string& error) {
+                    std::vector<fs::path>& dirs, std::string& error) {
+    add_unique(dirs, rel_dir);
     // fdopendir takes ownership of the descriptor it is given.
     const int owned = ::dup(dir_fd);
     if (owned < 0) {
@@ -210,7 +198,7 @@ bool scan_directory(int dir_fd, const fs::path& rel_dir, std::vector<fs::path>& 
                                                            : metadata_failure(rel, errno);
                 ok = false;
             } else {
-                ok = scan_directory(child.get(), rel, files, error);
+                ok = scan_directory(child.get(), rel, files, dirs, error);
             }
         } else if (S_ISREG(st.st_mode)) {
             Fd file;
@@ -226,7 +214,7 @@ bool scan_directory(int dir_fd, const fs::path& rel_dir, std::vector<fs::path>& 
 }
 
 bool scan_declared(int root, const fs::path& rel_root, std::vector<fs::path>& files,
-                   std::string& error) {
+                   std::vector<fs::path>& dirs, std::string& error) {
     Fd parent_dir;
     int parent = root;
     const auto parts = components(rel_root);
@@ -271,13 +259,35 @@ bool scan_declared(int root, const fs::path& rel_root, std::vector<fs::path>& fi
                                                    : metadata_failure(rel_root, errno);
         return false;
     }
-    return scan_directory(dir.get(), rel_root, files, error);
+    return scan_directory(dir.get(), rel_root, files, dirs, error);
 }
 
+// Copies the bytes of `fd` into a new file at `dest` and gives it the source's
+// permission bits, minus setuid, setgid and sticky: a private source stays
+// private. `dest` is created exclusively and never through a link.
 bool copy_from_fd(int fd, const fs::path& dest, const fs::path& rel, std::string& error) {
-    std::ofstream out;
-    if (!create_parent_and_open(dest, out, rel, error))
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) {
+        error = metadata_failure(rel, errno);
         return false;
+    }
+    std::error_code ec;
+    fs::create_directories(dest.parent_path(), ec);
+    if (ec) {
+        error = "Failed to create " + dest.parent_path().string() + ": " + ec.message();
+        return false;
+    }
+    Fd out(::open(dest.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (!out.valid()) {
+        error = "Failed to copy `" + rel.generic_string() +
+                "`: cannot create destination: " + std::generic_category().message(errno);
+        return false;
+    }
+    auto write_failed = [&](int err) {
+        error = "Failed to copy `" + rel.generic_string() +
+                "`: " + std::generic_category().message(err);
+        return false;
+    };
     char buffer[64 * 1024];
     for (;;) {
         const auto n = ::read(fd, buffer, sizeof buffer);
@@ -286,21 +296,26 @@ bool copy_from_fd(int fd, const fs::path& dest, const fs::path& rel, std::string
         if (n < 0) {
             if (errno == EINTR)
                 continue;
-            error = "Failed to copy `" + rel.generic_string() +
-                    "`: " + std::generic_category().message(errno);
-            return false;
+            return write_failed(errno);
         }
-        out.write(buffer, n);
-        if (!out) {
-            error = "Failed to copy `" + rel.generic_string() + "`: write failed";
-            return false;
+        for (ssize_t done = 0; done < n;) {
+            const auto w = ::write(out.get(), buffer + done, static_cast<size_t>(n - done));
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                return write_failed(errno);
+            }
+            done += w;
         }
     }
-    out.close();
-    if (!out) {
-        error = "Failed to copy `" + rel.generic_string() + "`: write failed";
-        return false;
+    if (::fchmod(out.get(), st.st_mode & 0777) != 0)
+        return write_failed(errno);
+    if (::close(out.get()) != 0) {
+        const int err = errno;
+        out.release();
+        return write_failed(err);
     }
+    out.release();
     return true;
 }
 
@@ -342,10 +357,16 @@ void set_content_copy_after_scan_for_testing(std::function<void()> hook) {
     after_scan_for_testing() = std::move(hook);
 }
 
+void run_content_copy_after_scan_for_testing() {
+    if (after_scan_for_testing())
+        after_scan_for_testing()();
+}
+
 bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_root,
                              const std::vector<std::string>& declared_paths, std::string& error,
                              const ContentCopyOptions& options) {
     std::vector<fs::path> files;
+    std::vector<fs::path> dirs;
     for (const auto& declared : declared_paths) {
         if (!pulp::runtime::is_safe_relative_path(fs::path(declared))) {
             error = "Unsafe export path while installing content";
@@ -354,7 +375,14 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
     }
 
 #ifndef _WIN32
-    Fd root(::open(source_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    // Resolve the caller's path once, then open it without following a link:
+    // a pack reached through the user's own symlink still works, and every
+    // later open is relative to this one descriptor.
+    std::error_code canonical_ec;
+    const auto canonical_root = fs::canonical(source_root, canonical_ec);
+    Fd root(canonical_ec
+                ? -1
+                : ::open(canonical_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!root.valid()) {
         error = "Failed to open content pack " + source_root.string() + ": " +
                 std::generic_category().message(errno);
@@ -368,7 +396,7 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
         add_unique(files, fs::path("pulp.package.json"));
     }
     for (const auto& declared : declared_paths) {
-        if (!scan_declared(root.get(), fs::path(declared), files, error))
+        if (!scan_declared(root.get(), fs::path(declared), files, dirs, error))
             return false;
     }
 #else
@@ -391,6 +419,7 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
         }
         if (!fs::is_directory(source, ec))
             continue;
+        add_unique(dirs, rel_root);
         for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
              it.increment(ec)) {
             const auto rel = it->path().lexically_relative(source_root);
@@ -401,6 +430,10 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
             if (fs::is_symlink(it->symlink_status(ec))) {
                 error = kSymlinkRefusal;
                 return false;
+            }
+            if (it->is_directory(ec)) {
+                add_unique(dirs, rel);
+                continue;
             }
             if (!it->is_regular_file(ec))
                 continue;
@@ -425,6 +458,15 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
     if (create_ec) {
         error = "Failed to create install root: " + create_ec.message();
         return false;
+    }
+    // Every scanned directory, so a declared export that is an empty
+    // directory is installed too.
+    for (const auto& rel : dirs) {
+        fs::create_directories(dest_root / rel, create_ec);
+        if (create_ec) {
+            error = "Failed to create `" + rel.generic_string() + "`: " + create_ec.message();
+            return false;
+        }
     }
     for (const auto& rel : files) {
         const auto dest = dest_root / rel;
@@ -453,40 +495,109 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
     return true;
 }
 
-ContentStage::~ContentStage() {
+bool snapshot_file(const fs::path& source, const fs::path& dest, std::string& error) {
+#ifndef _WIN32
+    Fd in(::open(source.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+    if (!in.valid()) {
+        error = "Failed to open " + source.string() + ": " + std::generic_category().message(errno);
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        error = source.string() + " is not a regular file";
+        return false;
+    }
+    return copy_from_fd(in.get(), dest, source.filename(), error);
+#else
+    // LCOV_EXCL_START
     std::error_code ec;
-    if (!published_ && !stage_.empty())
-        fs::remove_all(stage_, ec);
-    // Innermost first; fs::remove leaves a directory that is not empty.
-    for (auto it = created_.rbegin(); it != created_.rend(); ++it)
-        fs::remove(*it, ec);
+    fs::copy_file(source, dest, fs::copy_options::none, ec);
+    if (ec)
+        error = "Failed to copy " + source.string() + ": " + ec.message();
+    return !ec;
+    // LCOV_EXCL_STOP
+#endif
 }
 
-bool ContentStage::create(const fs::path& data_root, std::string& error) {
-    const auto parent = data_root / ".pulp-content-staging";
+namespace {
+
+// Records each missing directory from `dir` upward and creates them
+// outermost first, so a failure can remove exactly what this call made.
+bool create_tracked(const fs::path& dir, std::vector<fs::path>& created, std::string& error) {
     std::vector<fs::path> missing;
     std::error_code ec;
-    for (auto p = parent; !p.empty() && !fs::exists(fs::symlink_status(p, ec));
-         p = p.parent_path()) {
+    for (auto p = dir; !p.empty() && !fs::exists(fs::symlink_status(p, ec)); p = p.parent_path()) {
         missing.push_back(p);
         if (p == p.parent_path())
             break;
     }
     for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
         if (fs::create_directory(*it, ec))
-            created_.push_back(*it);
+            created.push_back(*it);
         if (ec) {
             error = "Failed to create " + it->string() + ": " + ec.message();
             return false;
         }
     }
-    const auto status = fs::symlink_status(parent, ec);
-    if (ec || !fs::is_directory(status)) {
-        error = "Refusing content staging directory " + parent.string() +
-                ": it is not a plain directory";
+    return true;
+}
+
+#ifndef _WIN32
+// Moves `from` to `to` only when `to` does not exist. A plain rename(2) of a
+// directory onto an existing empty directory silently replaces it.
+int rename_exclusive(const fs::path& from, const fs::path& to) {
+#if defined(__APPLE__)
+    return ::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
+#elif defined(__linux__) && defined(RENAME_NOREPLACE)
+    const int rc = ::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE);
+    if (rc == 0 || (errno != EINVAL && errno != ENOSYS))
+        return rc;
+    // The filesystem has no exclusive rename; fall back to check-then-rename.
+#endif
+    struct stat st{};
+    if (::lstat(to.c_str(), &st) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    return ::rename(from.c_str(), to.c_str());
+}
+#endif
+
+} // namespace
+
+ContentStage::~ContentStage() {
+    std::error_code ec;
+    if (!stage_.empty())
+        fs::remove_all(stage_, ec);
+    // Innermost first; fs::remove leaves a directory that is not empty.
+    for (auto it = created_.rbegin(); it != created_.rend(); ++it)
+        fs::remove(*it, ec);
+}
+
+bool ContentStage::create(const fs::path& plugin_root, std::string& error) {
+    const auto parent = plugin_root / kContentStagingDirName;
+    if (!create_tracked(plugin_root, created_, error))
+        return false;
+#ifndef _WIN32
+    // The staging directory is private to its owner: created 0700 here, and
+    // when it already exists it must be a real directory owned by this user
+    // with no group or other write bit, or another principal could rename or
+    // replace a stage inside it. Its ancestors are not checked.
+    if (::mkdir(parent.c_str(), 0700) == 0) {
+        created_.push_back(parent);
+    } else if (errno != EEXIST) {
+        error =
+            "Failed to create " + parent.string() + ": " + std::generic_category().message(errno);
         return false;
     }
-#ifndef _WIN32
+    struct stat st{};
+    if (::lstat(parent.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() ||
+        (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        error = "Refusing content staging directory " + parent.string() +
+                ": it must be a directory owned by this user with no group or other write "
+                "permission";
+        return false;
+    }
     std::string pattern = (parent / "stage-XXXXXX").string();
     if (::mkdtemp(pattern.data()) == nullptr) {
         error = "Failed to create a content stage in " + parent.string() + ": " +
@@ -494,46 +605,85 @@ bool ContentStage::create(const fs::path& data_root, std::string& error) {
         return false;
     }
     stage_ = pattern;
-    return true;
 #else
     // LCOV_EXCL_START
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    // Windows: no owner-only ACL is applied (tracked by the PARKED/windows
+    // follow-up); the stage is created exclusively under a fresh name.
+    std::error_code ec;
+    fs::create_directory(parent, ec);
+    if (ec) {
+        error = "Failed to create " + parent.string() + ": " + ec.message();
+        return false;
+    }
+    for (int attempt = 0; attempt < 100 && stage_.empty(); ++attempt) {
         const auto candidate =
             parent / ("stage-" +
                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
                       "-" + std::to_string(attempt));
-        if (fs::create_directory(candidate, ec)) {
+        if (fs::create_directory(candidate, ec))
             stage_ = candidate;
-            return true;
-        }
-        if (ec)
+        else if (ec)
             break;
     }
-    error = "Failed to create a content stage in " + parent.string() + ": " + ec.message();
-    return false;
+    if (stage_.empty()) {
+        error = "Failed to create a content stage in " + parent.string() + ": " + ec.message();
+        return false;
+    }
     // LCOV_EXCL_STOP
 #endif
+    // The pack directory is made like any new directory, so the published
+    // pack gets the mode the user's umask gives, not mkdtemp's 0700.
+    std::error_code pack_ec;
+    fs::create_directory(pack_dir(), pack_ec);
+    if (pack_ec) {
+        error = "Failed to create " + pack_dir().string() + ": " + pack_ec.message();
+        return false;
+    }
+    return true;
+}
+
+fs::path ContentStage::pack_dir() const {
+    return stage_ / "pack";
+}
+
+fs::path ContentStage::snapshot_path(const fs::path& source) const {
+    return stage_ / ("source" + source.extension().string());
 }
 
 bool ContentStage::publish(const fs::path& dest, std::string& error) {
+    std::vector<fs::path> made;
+    if (!create_tracked(dest.parent_path(), made, error))
+        return false;
+    auto fail = [&](std::string why) {
+        std::error_code ec;
+        for (auto it = made.rbegin(); it != made.rend(); ++it)
+            fs::remove(*it, ec);
+        error = std::move(why);
+        return false;
+    };
+#ifndef _WIN32
+    struct stat stage_st{}, dest_st{};
+    if (::stat(stage_.c_str(), &stage_st) != 0 || ::stat(dest.parent_path().c_str(), &dest_st) != 0)
+        return fail("Failed to read " + dest.parent_path().string() + ": " +
+                    std::generic_category().message(errno));
+    if (stage_st.st_dev != dest_st.st_dev)
+        return fail("Refusing to publish content across volumes: the stage and " +
+                    dest.parent_path().string() + " are on different devices");
+    if (rename_exclusive(pack_dir(), dest) != 0)
+        return fail("Failed to move the staged content into " + dest.string() + ": " +
+                    std::generic_category().message(errno));
+#else
+    // LCOV_EXCL_START
     std::error_code ec;
-    if (fs::exists(fs::symlink_status(dest, ec))) {
-        error = "Refusing to publish content over existing " + dest.string();
-        return false;
-    }
-    fs::create_directories(dest.parent_path(), ec);
-    if (!ec)
-        fs::rename(stage_, dest, ec);
-    if (ec) {
-        error = "Failed to move the staged content into " + dest.string() + ": " + ec.message();
-        return false;
-    }
+    if (fs::exists(fs::symlink_status(dest, ec)))
+        return fail("Refusing to publish content over existing " + dest.string());
+    fs::rename(pack_dir(), dest, ec);
+    if (ec)
+        return fail("Failed to move the staged content into " + dest.string() + ": " +
+                    ec.message());
+    // LCOV_EXCL_STOP
+#endif
     published_ = true;
-    // mkdtemp made the stage owner-only; give it the mode a new directory gets.
-    fs::permissions(dest,
-                    fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
-                        fs::perms::others_read | fs::perms::others_exec,
-                    fs::perm_options::replace, ec);
     return true;
 }
 

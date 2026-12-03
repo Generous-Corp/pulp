@@ -67,7 +67,7 @@ struct RuntimeManifest {
 };
 
 std::string read_text(const fs::path& path) {
-    std::ifstream f(path);
+    std::ifstream f(path, std::ios::binary);
     if (!f.is_open()) return {};
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
@@ -127,7 +127,9 @@ bool safe_rel_path(const fs::path& rel) {
 }
 
 bool safe_content_component(const std::string& value) {
-    if (value.empty() || value == "." || value == "..") return false;
+    // A leading `.` is reserved for the installer's stages and backups.
+    if (value.empty() || value.front() == '.')
+        return false;
     for (const unsigned char c : value) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
             || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')
@@ -491,14 +493,17 @@ std::vector<ContentManifest> installed_content(const fs::path& data_root,
     const auto root = content_root(data_root);
     if (!fs::exists(root, ec)) return entries;
     for (fs::directory_iterator plugins(root, ec), plugins_end; !ec && plugins != plugins_end; plugins.increment(ec)) {
-        if (!plugins->is_directory(ec)) continue;
+        if (!plugins->is_directory(ec) || pulp::state::is_reserved_content_entry(plugins->path()))
+            continue;
         const auto plugin = plugins->path().filename().string();
         if (!plugin_filter.empty() && plugin != plugin_filter) continue;
         for (fs::directory_iterator ids(plugins->path(), ec), ids_end; !ec && ids != ids_end; ids.increment(ec)) {
-            if (!ids->is_directory(ec)) continue;
+            if (!ids->is_directory(ec) || pulp::state::is_reserved_content_entry(ids->path()))
+                continue;
             for (fs::directory_iterator versions(ids->path(), ec), versions_end; !ec && versions != versions_end; versions.increment(ec)) {
                 if (!versions->is_directory(ec)) continue;
-                if (versions->path().filename().string().starts_with(".pulp-content-update-backup-")) continue;
+                if (pulp::state::is_reserved_content_entry(versions->path()))
+                    continue;
                 std::string error;
                 auto manifest = load_manifest(versions->path(), error);
                 if (error.empty()) entries.push_back(std::move(manifest));
@@ -534,18 +539,6 @@ bool write_index(const fs::path& data_root, std::size_t* entry_count = nullptr) 
     }
     out += entries.empty() ? "\n  ]\n}\n" : "\n  ]\n}\n";
     return write_text(content_root(data_root) / "index.json", out);
-}
-
-bool install_manifest_content(const ContentManifest& manifest, const fs::path& input,
-                              const fs::path& dest, std::string& error,
-                              const pulp::state::ContentInstallLimits& limits) {
-    if (manifest.manifest_file) {
-        error = "content install/update requires a content-pack directory or .pulpcontent archive, not a bare manifest file";
-        return false;
-    }
-    return manifest.archive ? extract_archive_content(input, dest, error, limits)
-                            : copy_declared_content(manifest.directory_root, dest,
-                                                    manifest.exported_paths, error);
 }
 
 std::string manifest_json(const ContentManifest& manifest) {
@@ -656,10 +649,11 @@ bool validate_content_manifest(const fs::path& input, ContentManifest& manifest,
 // The pack actually staged must be the pack that was validated: the source
 // can change after validation (a writable directory, a replaced archive). The
 // staged copy, which only this process can write, must carry byte-for-byte the
-// manifest that was validated, and its sample banks are checked again because
-// the bank files themselves are copied after validation. (Only the manifest
-// and the declared exports are staged, so the source-only checks, such as the
-// manifest's report paths, are not repeated here.)
+// manifest that was validated, every declared export, sample banks that pass
+// again, and manifest checks that pass again (an evidence digest over a staged
+// file included). Only the manifest and the declared exports are staged, so a
+// reference to a path the install does not copy (a report, say) is checked on
+// the source alone; no such path is published.
 bool verify_staged_content(const fs::path& stage, const ContentManifest& validated,
                            std::string& error) {
     std::string load_error;
@@ -672,14 +666,69 @@ bool verify_staged_content(const fs::path& stage, const ContentManifest& validat
         error = "the content pack changed while it was being copied; nothing was installed";
         return false;
     }
+    for (const auto& rel : staged.exported_paths) {
+        std::error_code ec;
+        if (!fs::exists(fs::symlink_status(stage / rel, ec))) {
+            error = "the content pack changed while it was being copied: export `" + rel +
+                    "` is missing; nothing was installed";
+            return false;
+        }
+    }
     std::vector<std::string> issues;
-    if (!validate_sample_banks(stage, staged, issues)) {
+    const auto kit_result = pulp::cli::kit::validate_manifest_path(stage, true);
+    for (const auto& issue : kit_result.issues) {
+        if (issue.severity == "error" && issue.code != "missing-path")
+            issues.push_back(issue.code + ": " + issue.message);
+    }
+    validate_sample_banks(stage, staged, issues);
+    if (!issues.empty()) {
         error = "the staged content pack is invalid";
         for (const auto& issue : issues)
             error += "; " + issue;
         return false;
     }
     return true;
+}
+
+// The path validation reads. An archive is first copied into the stage
+// through one descriptor and only that private snapshot is validated and
+// extracted, so every payload digest checked is a digest of the bytes
+// installed. A directory pack is validated where it is.
+fs::path checked_input(const fs::path& path, const fs::path& plugin_root,
+                       pulp::state::ContentStage& stage, std::string& error) {
+    std::error_code ec;
+    const bool archive = fs::is_regular_file(path, ec) &&
+                         (path.extension() == ".pulpcontent" || path.extension() == ".zip");
+    if (!stage.create(plugin_root, error))
+        return {};
+    if (!archive)
+        return path;
+    const auto snapshot = stage.snapshot_path(path);
+    if (!pulp::state::snapshot_file(path, snapshot, error))
+        return {};
+    return snapshot;
+}
+
+// Copies the validated pack into `stage` so that what is published is bound
+// to what was checked: a directory pack through checked descriptors, then
+// verified again; an archive by extracting the snapshot that was validated.
+bool stage_validated_content(const ContentManifest& validated, const fs::path& input,
+                             pulp::state::ContentStage& stage,
+                             const pulp::state::ContentInstallLimits& limits, std::string& error) {
+    if (validated.manifest_file) {
+        error = "content install/update requires a content-pack directory or .pulpcontent "
+                "archive, not a bare manifest file";
+        return false;
+    }
+    if (!validated.archive) {
+        return copy_declared_content(validated.directory_root, stage.pack_dir(),
+                                     validated.exported_paths, error) &&
+               verify_staged_content(stage.pack_dir(), validated, error);
+    }
+    // `input` is the private snapshot checked_input() took before validation,
+    // so the bytes extracted are the bytes that were validated.
+    pulp::state::run_content_copy_after_scan_for_testing();
+    return extract_archive_content(input, stage.pack_dir(), error, limits);
 }
 
 void print_usage() {
@@ -885,9 +934,16 @@ int cmd_install(const std::vector<std::string>& args) {
         std::cerr << "Error: --yes is required after reviewing the content install target\n";
         return 2;
     }
+    std::string error;
+    pulp::state::ContentStage stage;
+    const auto checked = checked_input(path, content_root(data_root) / plugin, stage, error);
+    if (checked.empty()) {
+        std::cerr << "Error: " << error << "\n";
+        return 1;
+    }
     ContentManifest manifest;
     std::vector<std::string> issues;
-    if (!validate_content_manifest(path, manifest, issues, limits)) {
+    if (!validate_content_manifest(checked, manifest, issues, limits)) {
         std::cerr << "Error: content pack invalid\n";
         for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
         return 1;
@@ -908,11 +964,8 @@ int cmd_install(const std::vector<std::string>& args) {
     }
     // Copy into a private stage, validate what landed there, then publish it
     // with one rename: no reader ever sees a partial or unvalidated pack.
-    std::string error;
-    pulp::state::ContentStage stage;
-    if (!stage.create(data_root, error) ||
-        !install_manifest_content(manifest, path, stage.path(), error, limits) ||
-        !verify_staged_content(stage.path(), manifest, error) || !stage.publish(dest, error)) {
+    if (!stage_validated_content(manifest, checked, stage, limits, error) ||
+        !stage.publish(dest, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
@@ -972,9 +1025,16 @@ int cmd_update(const std::vector<std::string>& args) {
         std::cerr << "Error: --yes is required after reviewing the content update target\n";
         return 2;
     }
+    std::string error;
+    pulp::state::ContentStage stage;
+    const auto checked = checked_input(path, content_root(data_root) / plugin, stage, error);
+    if (checked.empty()) {
+        std::cerr << "Error: " << error << "\n";
+        return 1;
+    }
     ContentManifest manifest;
     std::vector<std::string> issues;
-    if (!validate_content_manifest(path, manifest, issues, limits)) {
+    if (!validate_content_manifest(checked, manifest, issues, limits)) {
         std::cerr << "Error: content pack invalid\n";
         for (const auto& issue : issues) std::cerr << "  - " << issue << "\n";
         return 1;
@@ -1006,11 +1066,7 @@ int cmd_update(const std::vector<std::string>& args) {
     // and the data root exactly as they were. The stage is private and outside
     // the Content tree, and on the install's volume, so publishing it is one
     // rename.
-    std::string error;
-    pulp::state::ContentStage stage;
-    if (!stage.create(data_root, error) ||
-        !install_manifest_content(manifest, path, stage.path(), error, limits) ||
-        !verify_staged_content(stage.path(), manifest, error)) {
+    if (!stage_validated_content(manifest, checked, stage, limits, error)) {
         std::cerr << "Error: " << error << "\n";
         return 1;
     }
@@ -1031,26 +1087,32 @@ int cmd_update(const std::vector<std::string>& args) {
         }
     }
 
+    // Undo only what this invocation did: remove the destination only if it
+    // published it, put back only a version it moved aside, and never write
+    // the index (a failed write leaves the old index, which is atomic).
+    bool published = false;
     auto rollback = [&]() {
         std::error_code rollback_ec;
-        fs::remove_all(dest, rollback_ec);
-        if (had_previous) {
+        if (published)
+            fs::remove_all(dest, rollback_ec);
+        if (had_previous)
             fs::rename(backup, dest, rollback_ec);
-        }
-        write_index(data_root);
     };
 
     if (!stage.publish(dest, error)) {
         rollback();
         std::cerr << "Error: " << error;
-        if (had_previous) std::cerr << " (rolled back previous content)";
+        if (had_previous)
+            std::cerr << " (restored previous content)";
         std::cerr << "\n";
         return 1;
     }
+    published = true;
     if (!write_index(data_root)) {
         rollback();
         std::cerr << "Error: failed to write content index";
-        if (had_previous) std::cerr << " (rolled back previous content)";
+        if (had_previous)
+            std::cerr << " (restored previous content)";
         std::cerr << "\n";
         return 1;
     }

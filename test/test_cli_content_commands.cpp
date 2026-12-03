@@ -25,6 +25,10 @@
 #include <system_error>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 namespace fs = std::filesystem;
 using pulp::cli::content::cmd_content;
 using pulp::state::ContentCapabilityManifest;
@@ -641,11 +645,15 @@ fs::path copy_fixture_pack(const fs::path& to) {
              fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     return to;
 }
+
+fs::path staging_dir(const fs::path& data_root) {
+    return data_root / "Content" / kFixturePlugin / ".pulp-content-staging";
+}
 } // namespace
 
 TEST_CASE("pulp content install publishes only the pack it validated", "[cli][content][security]") {
     // The source changes after validation (a writable pack directory): the
-    // staged copy is validated again, and a manifest that differs from the one
+    // staged copy is checked again, and a manifest that differs from the one
     // validated is refused before anything is published.
     TempDir data;
     TempDir pack;
@@ -663,7 +671,35 @@ TEST_CASE("pulp content install publishes only the pack it validated", "[cli][co
                          data.path.string(), "--yes"}) == 0);
     REQUIRE(fs::exists(data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0" /
                        "pulp.package.json"));
-    REQUIRE_FALSE(fs::exists(data.path / ".pulp-content-staging"));
+    REQUIRE_FALSE(fs::exists(staging_dir(data.path)));
+}
+
+TEST_CASE("pulp content installs the archive bytes it validated", "[cli][content][security]") {
+    // The archive is replaced after validation by one with the same manifest
+    // and a different payload. Only the private snapshot that was validated
+    // is extracted, so the replacement never reaches the install.
+    TempDir tmp;
+    TempDir data;
+    const auto archive = tmp.path / "pack.pulpcontent";
+    const auto altered_source = copy_fixture_pack(tmp.path / "altered");
+    write_file(altered_source / "presets" / "init.json", "{\"name\":\"ALTERED\"}\n");
+    const auto altered = tmp.path / "altered.pulpcontent";
+    REQUIRE(pulp::cli::kit::cmd_kit(
+                {"pack", (repo_root() / "fixtures/packages/basic-content-pack").string(),
+                 "--output", archive.string(), "--json"}) == 0);
+    REQUIRE(pulp::cli::kit::cmd_kit(
+                {"pack", altered_source.string(), "--output", altered.string(), "--json"}) == 0);
+    {
+        AfterScanHook hook(
+            [&] { fs::copy_file(altered, archive, fs::copy_options::overwrite_existing); });
+        REQUIRE(cmd_content({"install", archive.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 0);
+    }
+    const auto installed =
+        data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0" / "presets" / "init.json";
+    REQUIRE(read_file(installed) ==
+            read_file(repo_root() / "fixtures/packages/basic-content-pack/presets/init.json"));
+    REQUIRE_FALSE(fs::exists(staging_dir(data.path)));
 }
 
 #ifndef _WIN32
@@ -673,9 +709,12 @@ TEST_CASE("pulp content stages in a private directory it creates itself",
     TempDir pack;
     TempDir outside;
     copy_fixture_pack(pack.path);
-    const auto staging_parent = data.path / ".pulp-content-staging";
+    const auto staging_parent = staging_dir(data.path);
+    const auto installed = data.path / "Content" / kFixturePlugin / kFixturePackId;
 
     SECTION("an entry already in the staging directory is neither reused nor removed") {
+        fs::create_directories(staging_parent);
+        fs::permissions(staging_parent, fs::perms::owner_all, fs::perm_options::replace);
         write_file(staging_parent / "stage-AAAAAA" / "sentinel.txt", "left alone\n");
         REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
                              data.path.string(), "--yes"}) == 0);
@@ -688,22 +727,32 @@ TEST_CASE("pulp content stages in a private directory it creates itself",
         REQUIRE(entries == std::vector<std::string>{"stage-AAAAAA"});
     }
 
+    SECTION("a staging directory others can write is refused") {
+        fs::create_directories(staging_parent);
+        fs::permissions(staging_parent, fs::perms::all, fs::perm_options::replace);
+        REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 1);
+        REQUIRE(fs::is_empty(staging_parent));
+        REQUIRE_FALSE(fs::exists(installed));
+    }
+
     SECTION("a staging directory that is a symlink is refused") {
+        fs::create_directories(staging_parent.parent_path());
         fs::create_directory_symlink(outside.path, staging_parent);
         REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
                              data.path.string(), "--yes"}) == 1);
         REQUIRE(fs::is_empty(outside.path));
-        REQUIRE_FALSE(fs::exists(data.path / "Content"));
+        REQUIRE_FALSE(fs::exists(installed));
     }
 }
 
 TEST_CASE("pulp content never lists or indexes a stage", "[cli][content][security]") {
-    // A stage holds a complete, valid pack until it is published; it lives
-    // outside the Content tree, so no reader can see it in that window.
+    // A stage holds a complete, valid pack until it is published, directly
+    // under the plugin's Content directory; every reader skips it.
     TempDir data;
     TempDir pack;
     copy_fixture_pack(pack.path);
-    copy_fixture_pack(data.path / ".pulp-content-staging" / "stage-inflight");
+    copy_fixture_pack(staging_dir(data.path) / "stage-inflight");
     REQUIRE(cmd_content({"rescan", "--root", data.path.string()}) == 0);
     int exit_code = -1;
     const auto listed = capture_stdout_for(
@@ -720,10 +769,8 @@ TEST_CASE("pulp content never lists or indexes a stage", "[cli][content][securit
     REQUIRE(after.find(kFixturePackId) != std::string::npos);
 }
 
-TEST_CASE("pulp content reports a failed publish and writes nothing piecemeal",
+TEST_CASE("pulp content refuses an unwritable plugin directory and writes nothing",
           "[cli][content][security]") {
-    // Publication is one rename; when it cannot happen the error is reported
-    // and no file is copied into the public destination instead.
     TempDir data;
     TempDir pack;
     copy_fixture_pack(pack.path);
@@ -735,7 +782,84 @@ TEST_CASE("pulp content reports a failed publish and writes nothing piecemeal",
     fs::permissions(plugin_dir, fs::perms::owner_all);
     REQUIRE(rc == 1);
     REQUIRE(fs::is_empty(plugin_dir));
-    REQUIRE_FALSE(fs::exists(data.path / ".pulp-content-staging"));
+}
+
+TEST_CASE("pulp content never publishes over a destination it did not create",
+          "[cli][content][security]") {
+    // Something else creates the destination while this install is staged.
+    // The exclusive rename refuses even an empty directory, which a plain
+    // rename would silently replace; the other destination survives and a
+    // fresh root gets no index.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    const auto dest = data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0";
+    {
+        AfterScanHook hook([&] { fs::create_directories(dest); });
+        REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                             data.path.string(), "--yes"}) == 1);
+    }
+    REQUIRE(fs::is_directory(dest));
+    REQUIRE(fs::is_empty(dest));
+    REQUIRE_FALSE(fs::exists(data.path / "Content" / "index.json"));
+    REQUIRE_FALSE(fs::exists(staging_dir(data.path)));
+}
+
+TEST_CASE("pulp content update restores the previous version and leaves the index",
+          "[cli][content][security]") {
+    // The index cannot be written after the new version was published: the
+    // update removes only what it published, puts back the version it moved
+    // aside, and does not touch the index again.
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    REQUIRE(cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                         data.path.string(), "--yes"}) == 0);
+    const auto installed = data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0";
+    write_file(installed / "presets" / "init.json", "{\"name\":\"previous\"}\n");
+    const auto index = data.path / "Content" / "index.json";
+    fs::remove(index);
+    fs::create_directories(index / "blocker");
+    REQUIRE(cmd_content({"update", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                         data.path.string(), "--yes"}) == 1);
+    REQUIRE(read_file(installed / "presets" / "init.json") == "{\"name\":\"previous\"}\n");
+    REQUIRE(fs::is_directory(index / "blocker"));
+    std::vector<std::string> versions;
+    for (const auto& entry : fs::directory_iterator(installed.parent_path()))
+        versions.push_back(entry.path().filename().string());
+    REQUIRE(versions == std::vector<std::string>{"0.1.0"});
+}
+
+TEST_CASE("pulp content keeps a private file private and honours the umask",
+          "[cli][content][security]") {
+    TempDir data;
+    TempDir pack;
+    copy_fixture_pack(pack.path);
+    const auto preset = pack.path / "presets" / "init.json";
+    const auto theme = pack.path / "themes";
+    fs::permissions(preset, fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace);
+    fs::path setuid_file;
+    for (const auto& entry : fs::directory_iterator(theme))
+        if (entry.is_regular_file())
+            setuid_file = entry.path();
+    REQUIRE_FALSE(setuid_file.empty());
+    REQUIRE(::chmod(setuid_file.c_str(), 04644) == 0);
+
+    const mode_t old_mask = ::umask(077);
+    const int rc = cmd_content({"install", pack.path.string(), "--plugin", kFixturePlugin, "--root",
+                                data.path.string(), "--yes"});
+    ::umask(old_mask);
+    REQUIRE(rc == 0);
+    const auto installed = data.path / "Content" / kFixturePlugin / kFixturePackId / "0.1.0";
+    auto mode_of = [](const fs::path& p) {
+        struct stat st{};
+        REQUIRE(::stat(p.c_str(), &st) == 0);
+        return st.st_mode & 07777;
+    };
+    CHECK(mode_of(installed / "presets" / "init.json") == 0600);
+    CHECK(mode_of(installed / "themes" / setuid_file.filename()) == 0644);
+    CHECK(mode_of(installed) == 0700);
 }
 #endif
 
