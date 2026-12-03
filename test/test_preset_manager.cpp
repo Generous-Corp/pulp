@@ -149,10 +149,11 @@ static void mark_zip_entry_as_directory(const fs::path& archive, const std::stri
 // `extra_files` are (archive path, body) pairs added and hashed like the
 // source tree's own files, so a test can shape an entry the directory fixture
 // never writes (for instance a large, highly compressible payload).
-static fs::path write_content_pack_archive(
-    const fs::path& archive, const fs::path& source_root, bool add_unlisted_payload = false,
-    const std::vector<std::pair<std::string, std::string>>& extra_files = {},
-    const std::vector<std::string>& directory_entries = {}) {
+static fs::path
+write_content_pack_archive(const fs::path& archive, const fs::path& source_root,
+                           bool add_unlisted_payload = false,
+                           const std::vector<std::pair<std::string, std::string>>& extra_files = {},
+                           const std::vector<std::string>& directory_entries = {}) {
     mz_zip_archive zip{};
     REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
     std::error_code ec;
@@ -2659,8 +2660,8 @@ TEST_CASE("runtime content installer refuses a missing or unsupported input with
         REQUIRE(reads >= 1);
     }
     set_content_preview_read_hook_for_testing({});
-    REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
-                             "dev.pulp.test.bare-manifest"));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.bare-manifest"));
 }
 
 TEST_CASE("runtime content installer admits an archive before reading its manifest",
@@ -2681,7 +2682,8 @@ TEST_CASE("runtime content installer admits an archive before reading its manife
     limits.max_entry_bytes = std::uint64_t{64} << 10;
     const auto refused_by_size = [](const std::vector<std::string>& issues) {
         const bool sized = std::any_of(issues.begin(), issues.end(), [](const std::string& i) {
-            return i.rfind("archive-size:", 0) == 0 && i.find("pulp.package.json") != std::string::npos;
+            return i.rfind("archive-size:", 0) == 0 &&
+                   i.find("pulp.package.json") != std::string::npos;
         });
         const bool parsed = std::any_of(issues.begin(), issues.end(), [](const std::string& i) {
             return i.find("invalid-json") != std::string::npos;
@@ -2694,16 +2696,16 @@ TEST_CASE("runtime content installer admits an archive before reading its manife
     const auto installed = install_content_pack(archive, manifest, data_root, true, limits);
     REQUIRE_FALSE(installed.ok);
     REQUIRE(refused_by_size(installed.issues));
-    REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
-                             "dev.pulp.test.manifest-size"));
+    REQUIRE_FALSE(
+        fs::exists(data_root / "Content" / "dev.pulp.test.plugin" / "dev.pulp.test.manifest-size"));
 }
 
 TEST_CASE("runtime content installer refuses a directory entry that folds onto another path",
           "[state][preset][content][security]") {
     pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-folded-directory");
     const auto data_root = sandbox.root / "user-data";
-    const auto source = write_source_content_pack(sandbox.root / "incoming",
-                                                  "dev.pulp.test.folded-dir", "0.1.0");
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.folded-dir", "0.1.0");
     ContentCapabilityManifest manifest;
     manifest.plugin_id = "dev.pulp.test.plugin";
     manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
@@ -2714,11 +2716,10 @@ TEST_CASE("runtime content installer refuses a directory entry that folds onto a
                                                         false, {}, {"Presets"});
         const auto installed = install_content_pack(archive, manifest, data_root, true);
         REQUIRE_FALSE(installed.ok);
-        REQUIRE(std::any_of(installed.issues.begin(), installed.issues.end(),
-                            [](const std::string& i) {
-                                return i.find("more than one entry extracts to `Presets`") !=
-                                       std::string::npos;
-                            }));
+        REQUIRE(
+            std::any_of(installed.issues.begin(), installed.issues.end(), [](const std::string& i) {
+                return i.find("more than one entry extracts to `Presets`") != std::string::npos;
+            }));
         REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
                                  "dev.pulp.test.folded-dir"));
     }

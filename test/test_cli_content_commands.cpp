@@ -1525,7 +1525,8 @@ TEST_CASE("pulp content preview rejects a manifest whose string never closes",
     REQUIRE_FALSE(fs::exists(data.path / "Content"));
 }
 
-TEST_CASE("pulp content admits an archive before reading its manifest", "[cli][content][security]") {
+TEST_CASE("pulp content admits an archive before reading its manifest",
+          "[cli][content][security]") {
     // An oversized manifest that is not even JSON: admitted from the central
     // directory first, it is refused by size, never inflated and parsed.
     TempDir tmp;
@@ -1535,8 +1536,8 @@ TEST_CASE("pulp content admits an archive before reading its manifest", "[cli][c
     write_fixture_archive_with(archive, "", "", {}, &manifest);
     for (const auto& args : std::vector<std::vector<std::string>>{
              {"validate", archive.string(), "--max-pack-bytes", "65536"},
-             {"install", archive.string(), "--plugin", kFixturePlugin, "--root",
-              data.path.string(), "--yes", "--max-pack-bytes", "65536"}}) {
+             {"install", archive.string(), "--plugin", kFixturePlugin, "--root", data.path.string(),
+              "--yes", "--max-pack-bytes", "65536"}}) {
         DYNAMIC_SECTION(args.front()) {
             int exit_code = -1;
             std::string out;
