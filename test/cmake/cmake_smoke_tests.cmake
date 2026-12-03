@@ -520,6 +520,13 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
     pulp_register_tests_all_built()
 endif()
+# Its EXCLUDE_FROM_ALL collector, on a configure-only fixture (any mode).
+add_test(NAME tests-all-built-collect
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-all-built-collect
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_tests_all_built_collect.cmake)
+set_tests_properties(tests-all-built-collect PROPERTIES LABELS "cmake" TIMEOUT 120)
 
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
