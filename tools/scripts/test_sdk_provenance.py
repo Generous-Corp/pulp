@@ -1048,6 +1048,7 @@ class VellumModeProvenanceTests(unittest.TestCase):
             "--source-sha", self.sha, "--platform", "darwin-arm64"]), 0)
         emitted = json.loads((shared / "agent-capability-handoff.json").read_text(encoding="utf-8"))
         self.assertIsNone(emitted["importer"])
+        self.assertIs(emitted["ui_from_vellum"], True)
 
 if __name__ == "__main__":
     unittest.main()

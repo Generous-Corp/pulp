@@ -292,8 +292,9 @@ verify the parsed entries are unchanged and check the byte count with
 The consumer manifest, its schema, and the handoff schema install into the SDK.
 Official release packaging stamps `agent-capability-handoff.json` only after
 installation; it binds the exact SDK source SHA and platform to the installed
-importer's SHA-256 (`null` in an SDK whose UI comes from Vellum, which ships no
-Pulp importer) plus the installed manifest's exact content and byte hash.
+importer's SHA-256 plus the installed manifest's exact content and byte hash.
+Schema v2 also records `ui_from_vellum`; the importer is `null` exactly when it
+is true, since an SDK whose UI comes from Vellum ships no Pulp importer.
 The release archive verifier must require and revalidate that identity at the
 configured capability-handoff floor. The surface ledger, surface schema, legacy
 baseline, and contract history are maintenance artifacts and must not be

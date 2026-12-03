@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pulp.audio/schemas/agent-capability-handoff.schema.json",
   "title": "Pulp official SDK agent capability handoff",
+  "description": "Version 2. ui_from_vellum records whether the SDK's UI comes from Vellum; such an SDK ships no Pulp design importer, so importer is null exactly when ui_from_vellum is true. Version 1 handoffs, from SDKs with Pulp's own UI, carry no ui_from_vellum and always an importer object.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -9,16 +10,39 @@
     "schema",
     "sdk_source_sha",
     "platform",
+    "ui_from_vellum",
     "schemas",
     "importer",
     "agent_capabilities"
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "ui_from_vellum": {
+          "const": true
+        },
+        "importer": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "properties": {
+        "ui_from_vellum": {
+          "const": false
+        },
+        "importer": {
+          "type": "object"
+        }
+      }
+    }
   ],
   "properties": {
     "$schema": {
       "const": "agent-capability-handoff.schema.json"
     },
     "schema": {
-      "const": "pulp.agent-capability-handoff.v1"
+      "const": "pulp.agent-capability-handoff.v2"
     },
     "sdk_source_sha": {
       "type": "string",
@@ -27,6 +51,9 @@
     "platform": {
       "type": "string",
       "pattern": "^(darwin|linux|windows)-(arm64|x64)$"
+    },
+    "ui_from_vellum": {
+      "type": "boolean"
     },
     "schemas": {
       "type": "object",
@@ -64,7 +91,6 @@
       }
     },
     "importer": {
-      "description": "The design importer and its runtime, hashed. null in an SDK whose UI comes from Vellum (PULP_SDK_UI_FROM_VELLUM ON): it ships no Pulp importer, and design import there belongs to Vellum.",
       "oneOf": [
         {
           "type": "null"

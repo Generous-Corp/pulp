@@ -1754,9 +1754,11 @@ synthesize a contract they predate.
 
 An SDK whose UI comes from Vellum (`PULP_SDK_UI_FROM_VELLUM` ON in its
 `PulpConfig.cmake`) ships neither Pulp's view nor the design importer, so two
-rules change for it. Its handoff records `importer: null` and still binds the
-capability manifest; an SDK that ships the importer must record it, and one
-that records it must ship it. Its release marker records `ui_from_vellum: true`,
+rules change for it. The handoff is schema v2 (`pulp.agent-capability-handoff.v2`),
+which records `ui_from_vellum` and has `importer: null` exactly when that is
+true; it still binds the capability manifest either way. Nothing writes v1 any
+more, so a v1 reader keeps its "importer is an object" guarantee, and the
+verifier refuses a v1 handoff from an SDK whose UI comes from Vellum. Its release marker records `ui_from_vellum: true`,
 and the coherence pair it binds is the bundled Vellum's verified
 `pulp-vellum-provenance.json` plus that `PulpConfig.cmake`, in place of
 `widget_bridge.hpp` and `pulp-view-script`. The stamp reads the mode from the

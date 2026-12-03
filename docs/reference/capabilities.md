@@ -571,8 +571,11 @@ manifest content and its byte hash. Release packaging and archive inspection
 fail closed if the handoff, importer, manifest, or either installed schema is
 missing or disagrees. Consumers should verify this marker from their selected
 SDK rather than combining a manifest or importer from another checkout.
-An SDK whose UI comes from Vellum ships no Pulp design importer; its handoff
-records `importer` as `null` and still binds the capability manifest.
+The handoff is schema v2: it records `ui_from_vellum`, and `importer` is `null`
+exactly when that is true, because an SDK whose UI comes from Vellum ships no
+Pulp design importer. It still binds the capability manifest. Handoffs from
+before v2 (`pulp.agent-capability-handoff.v1`) always describe an SDK with
+Pulp's own UI and an importer.
 
 Schema minor 1 adds the required feature `determinism-contract-v1`. Its
 per-row `determinism` object is deliberately separate from `seed_model` and

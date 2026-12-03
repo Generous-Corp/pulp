@@ -122,19 +122,77 @@ class SdkCapabilityHandoffTests(unittest.TestCase):
                 expected_importer_runtime_paths=None,
             )
 
+    def rewrite(self, **changes: object) -> None:
+        path = self.prefix / handoff.HANDOFF_PATH
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document.update(changes)
+        handoff.write_atomically(path, document)
+
+    def test_handoff_records_the_ui_mode(self) -> None:
+        self.assertIs(self.stamp()["ui_from_vellum"], False)
+        self.assertEqual(self.stamp()["schema"], "pulp.agent-capability-handoff.v2")
+
     def test_handoff_claiming_an_importer_is_rejected_where_none_ships(self) -> None:
         self.stamp()
         self.remove_importer()
-        with self.assertRaisesRegex(handoff.HandoffError, "records a Pulp design importer"):
+        with self.assertRaisesRegex(handoff.HandoffError,
+                                    "records ui_from_vellum false, but this SDK's UI comes from Vellum"):
             self.verify(expected_importer_runtime_paths=None)
 
-    def test_handoff_claiming_no_importer_is_rejected_where_one_ships(self) -> None:
+    def test_handoff_claiming_vellum_is_rejected_where_the_importer_ships(self) -> None:
         self.stamp()
-        document = json.loads((self.prefix / handoff.HANDOFF_PATH).read_text(encoding="utf-8"))
-        document["importer"] = None
-        handoff.write_atomically(self.prefix / handoff.HANDOFF_PATH, document)
-        with self.assertRaisesRegex(handoff.HandoffError, "records no design importer"):
+        self.rewrite(ui_from_vellum=True, importer=None)
+        with self.assertRaisesRegex(handoff.HandoffError,
+                                    "records ui_from_vellum true, but this SDK's UI is Pulp's own"):
             self.verify()
+
+    def test_schema_ties_a_null_importer_to_the_mode(self) -> None:
+        # The v2 schema itself refuses importer null without ui_from_vellum,
+        # and an importer object with it.
+        self.stamp()
+        self.rewrite(importer=None)
+        with self.assertRaisesRegex(handoff.HandoffError, "oneOf"):
+            self.verify()
+        self.remove_importer()
+        document = handoff.build_handoff(
+            self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+            expected_importer_runtime_paths=None,
+        )
+        handoff.write_atomically(self.prefix / handoff.HANDOFF_PATH, document)
+        self.rewrite(ui_from_vellum=False)
+        with self.assertRaisesRegex(handoff.HandoffError, "oneOf"):
+            self.verify(expected_importer_runtime_paths=None)
+
+    def install_v1(self) -> None:
+        """Rewrite the SDK as one stamped before v2: v1 schema and document."""
+        schema_path = self.prefix / handoff.HANDOFF_SCHEMA_PATH
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        schema.pop("oneOf")
+        schema.pop("description", None)
+        schema["required"].remove("ui_from_vellum")
+        del schema["properties"]["ui_from_vellum"]
+        schema["properties"]["schema"]["const"] = handoff.SCHEMA_V1
+        schema["properties"]["importer"] = schema["properties"]["importer"]["oneOf"][1]
+        schema_bytes = (json.dumps(schema, indent=2) + "\n").encode()
+        schema_path.write_bytes(schema_bytes)
+        path = self.prefix / handoff.HANDOFF_PATH
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["schema"] = handoff.SCHEMA_V1
+        document.pop("ui_from_vellum")
+        document["schemas"]["handoff"]["sha256"] = handoff.sha256(schema_bytes)
+        handoff.write_atomically(path, document)
+
+    def test_v1_handoff_from_an_sdk_with_pulps_ui_still_verifies(self) -> None:
+        self.stamp()
+        self.install_v1()
+        self.assertEqual(self.verify()["schema"], handoff.SCHEMA_V1)
+
+    def test_v1_handoff_is_refused_from_an_sdk_whose_ui_comes_from_vellum(self) -> None:
+        self.stamp()
+        self.install_v1()
+        self.remove_importer()
+        with self.assertRaisesRegex(handoff.HandoffError, "v1 handoff cannot describe an SDK"):
+            self.verify(expected_importer_runtime_paths=None)
 
     def test_capabilities_stay_bound_without_an_importer(self) -> None:
         self.remove_importer()

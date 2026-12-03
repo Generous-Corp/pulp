@@ -13,7 +13,12 @@ from typing import Any
 from json_schema_lite import UnsupportedKeyword, validate
 
 
-SCHEMA = "pulp.agent-capability-handoff.v1"
+# Version 2 records ui_from_vellum, and its importer is null exactly when that
+# is true. Version 1 handoffs come only from SDKs with Pulp's own UI and always
+# carry an importer object; a v1 reader keeps that guarantee because nothing
+# writes v1 any more.
+SCHEMA = "pulp.agent-capability-handoff.v2"
+SCHEMA_V1 = "pulp.agent-capability-handoff.v1"
 HANDOFF_PATH = Path("share/pulp/agent-capability-handoff.json")
 HANDOFF_SCHEMA_PATH = Path("share/pulp/agent-capability-handoff.schema.json")
 CAPABILITIES_PATH = Path("share/pulp/agent-capabilities.json")
@@ -162,6 +167,7 @@ def build_handoff(
         "schema": SCHEMA,
         "sdk_source_sha": sdk_source_sha,
         "platform": platform,
+        "ui_from_vellum": expected_importer_runtime_paths is None,
         "schemas": {
             "handoff": {
                 "path": HANDOFF_SCHEMA_PATH.as_posix(),
@@ -262,10 +268,27 @@ def verify_payload(
             f"{HANDOFF_PATH}: platform is {document.get('platform')!r}, "
             f"expected {expected_platform!r}"
         )
+    ships_importer = importer_bytes is not None and importer_runtime_bytes is not None
+    version = document.get("schema")
+    if version == SCHEMA_V1:
+        if not ships_importer:
+            raise HandoffError(
+                f"{HANDOFF_PATH}: a {SCHEMA_V1} handoff cannot describe an SDK whose "
+                f"UI comes from Vellum; it must be {SCHEMA}"
+            )
+    elif version == SCHEMA:
+        if document.get("ui_from_vellum") is ships_importer:
+            actual = "is Pulp's own" if ships_importer else "comes from Vellum"
+            raise HandoffError(
+                f"{HANDOFF_PATH}: records ui_from_vellum "
+                f"{str(document.get('ui_from_vellum')).lower()}, but this SDK's UI {actual}"
+            )
+    else:
+        raise HandoffError(f"{HANDOFF_PATH}: unknown handoff schema {version!r}")
     importer = document["importer"]
     capabilities = document["agent_capabilities"]
     assert isinstance(capabilities, dict)
-    if importer_bytes is None or importer_runtime_bytes is None:
+    if not ships_importer:
         # An SDK whose UI comes from Vellum: no importer to bind.
         if importer is not None:
             raise HandoffError(
