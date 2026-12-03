@@ -65,6 +65,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -138,6 +139,19 @@ def census_reasons(root: Path, base: str, changed: set[str]) -> list[str]:
             for path in line.split("\t")[1:]:
                 if path.endswith(HEADER_SUFFIXES) and "/include/" in path:
                     reasons.add(path)
+    # A successful profile configure records the tracked files CMake read in the
+    # shared result cache. If one of those files changes, dispatch the census
+    # lane even when it is not itself a CMake manifest.
+    proc = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                          capture_output=True, text=True, encoding="utf-8")
+    common = Path(proc.stdout.strip()) if proc.returncode == 0 and proc.stdout.strip() else root / ".git"
+    try:
+        cached = json.loads((common / "pulp-census-verified.json").read_text(encoding="utf-8"))
+        tracked_inputs = {path for entry in cached.values() if isinstance(entry, dict)
+                          for path in entry.get("inputs", []) if isinstance(path, str)}
+        reasons.update(path for path in changed if path in tracked_inputs)
+    except (OSError, ValueError, AttributeError):
+        pass
     return sorted(reasons)
 
 
@@ -327,8 +341,8 @@ def check_census(root: Path, build: Path, shown: str) -> int:
             "python3 tools/scripts/census_profiles.py --write")
         say(f"    git add {CENSUS_FILE}")
         return 1
-    say(f"NOT CHECKED locally: {CENSUS_TEST} (consumption_census.py --check exited {rc} on {shown})")
-    return 0
+    say(f"  consumption-census: consumption_census.py ended with status {rc}; this is a failure of the check itself")
+    return 1
 
 
 def check_other_profiles(root: Path, verified_key: str | None) -> int:

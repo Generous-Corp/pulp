@@ -50,6 +50,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "ci"))
 import configure_only  # noqa: E402
 import consumption_census as census  # noqa: E402
+import process_liveness  # noqa: E402
 import source_selftests as sst  # noqa: E402
 
 CACHE_NAME = "pulp-census-verified.json"
@@ -144,9 +145,18 @@ def sweep_overlays(root: Path) -> list[str]:
     swept = []
     for old in sorted(root.glob(OVERLAY_PREFIX + "*")):
         try:
-            if old.is_dir() and time.time() - old.stat().st_mtime > STALE_OVERLAY_S:
-                shutil.rmtree(old, ignore_errors=True)
-                swept.append(old.name)
+            if not old.is_dir() or time.time() - old.stat().st_mtime <= STALE_OVERLAY_S:
+                continue
+            owner = old / ".census-owner"
+            if owner.is_file():
+                try:
+                    pid = int(owner.read_text(encoding="ascii").strip())
+                    if process_liveness.pid_alive(pid) is not False:
+                        continue
+                except (OSError, ValueError):
+                    pass
+            shutil.rmtree(old, ignore_errors=True)
+            swept.append(old.name)
         except OSError:
             continue
     return swept
@@ -157,7 +167,9 @@ def scratch_source_dir(root: Path) -> tempfile.TemporaryDirectory:
     the worktree under a ``build`` name: git-ignored, skipped by the overlay itself and by the
     build-dir chooser (it holds no CMakeCache), and removed when the profile is done."""
     sweep_overlays(root)
-    return tempfile.TemporaryDirectory(prefix=OVERLAY_PREFIX, dir=root)
+    scratch = tempfile.TemporaryDirectory(prefix=OVERLAY_PREFIX, dir=root)
+    (Path(scratch.name) / ".census-owner").write_text(str(os.getpid()), encoding="ascii")
+    return scratch
 
 
 def tool_version(*cmd: str) -> str:
@@ -174,10 +186,20 @@ def environment_signature(root: Path) -> str:
     and the Skia library set the profiles record (FindSkia globs it)."""
     parts = [tool_version(os.environ.get("CMAKE", "cmake"), "--version"),
              tool_version(os.environ.get("CXX", "c++"), "--version"), ",".join(sorted(present_sdks(root)))]
-    skia_roots = [root / "external" / "skia-build"] + ([Path(os.environ["SKIA_DIR"])] if os.environ.get("SKIA_DIR") else [])
+    skia_roots = [root / "external" / "skia-build"]
+    for name in ("SKIA_DIR", "PULP_SKIA_CACHE", "PULP_SKIA_CACHE_ROOT"):
+        if os.environ.get(name):
+            skia_roots.append(Path(os.environ[name]))
     for skia in skia_roots:
+        parts.append(f"skia-root:{skia}")
         if skia.exists():
-            parts += sorted(f"{lib.relative_to(skia)}:{lib.stat().st_size}" for lib in skia.rglob("*.a"))
+            for lib in sorted(skia.rglob("*")):
+                if not lib.is_file() or (lib.suffix != ".a" and lib.name != "skia.lib"):
+                    continue
+                try:
+                    parts.append(f"{lib.relative_to(skia)}:{lib.stat().st_size}")
+                except OSError:
+                    parts.append(f"{lib.relative_to(skia)}:unreadable")
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
@@ -196,7 +218,17 @@ def skia_libraries_present(root: Path) -> bool:
     return False
 
 
-def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict) -> bool:
+def cache_option(build: Path, name: str) -> str | None:
+    try:
+        for line in (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith(name + ":") and "=" in line:
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict, build: Path) -> bool:
     """Return true only for a mismatch explained by this host's capabilities."""
     actual_platform = (f"{str(facts['system_name']).lower()}-"
                        f"{str(facts['system_processor']).lower()}-")
@@ -204,7 +236,11 @@ def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict) -> bool:
         return True
     expected_skia = str(spec.features.get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
     actual_skia = str(facts.get("features", {}).get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
-    return expected_skia and not actual_skia and not skia_libraries_present(root)
+    # A missing Skia archive is an established capability boundary only when
+    # CMake recorded that the requested GPU option was enabled. Without that
+    # evidence, a graph that ignored the requested feature is a broken configure.
+    return (expected_skia and not actual_skia and not skia_libraries_present(root)
+            and cache_option(build, "PULP_ENABLE_GPU") in {"ON", "TRUE", "1"})
 
 
 # What a measurement reads from the checkout. gates_script_inputs.census_reasons
@@ -292,21 +328,6 @@ def store_cache(root: Path, entries: dict) -> None:
         pass  # a cache that cannot be written only costs the next run a configure
 
 
-def census_cmd(root: Path, build: Path, mode: str, source: Path) -> list[str]:
-    """The generator reads include roots relative to the tree CMake was pointed at, so it is given
-    that tree (the overlay, for an SDK-less profile) and the real census file to read or write."""
-    return [sys.executable, str(root / "tools/scripts/consumption_census.py"), "--build-dir", str(build),
-            "--source-root", str(source), "--census", str(root / census.CENSUS_RELPATH),
-            "--schema", str(root / census.SCHEMA_RELPATH), mode]
-
-
-def run_census(root: Path, build: Path, mode: str, source: Path) -> tuple[int, str]:
-    proc = subprocess.run(census_cmd(root, build, mode, source), capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", check=False,
-                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-    return proc.returncode, (proc.stdout + proc.stderr).strip()
-
-
 UNAVAILABLE, BROKEN = "unavailable", "error"
 
 
@@ -342,14 +363,30 @@ def configure_profile(root: Path, spec: Spec, build: Path, scratch: Path,
     except (census.CensusError, KeyError, ValueError, OSError) as error:
         return BROKEN, f"the configure left no usable census facts: {error}", source
     if configured != spec.key:
-        if mismatch_is_host_unavailable(root, spec, facts):
+        if mismatch_is_host_unavailable(root, spec, facts, build):
             return UNAVAILABLE, f"this host configures that feature set as {configured}", source
         return BROKEN, f"configure produced feature set {configured}, expected {spec.key}", source
     return "", "", source
 
 
-def process(root: Path, spec: Spec, mode: str,
-            force_overlay: bool = False) -> tuple[str, str, list[str]]:
+def census_cmd(root: Path, build: Path, mode: str, source: Path,
+               census_path: Path | None = None) -> list[str]:
+    """The generator reads include roots relative to the tree CMake was pointed at."""
+    return [sys.executable, str(root / "tools/scripts/consumption_census.py"), "--build-dir", str(build),
+            "--source-root", str(source), "--census", str(census_path or (root / census.CENSUS_RELPATH)),
+            "--schema", str(root / census.SCHEMA_RELPATH), mode]
+
+
+def run_census(root: Path, build: Path, mode: str, source: Path,
+               census_path: Path | None = None) -> tuple[int, str]:
+    proc = subprocess.run(census_cmd(root, build, mode, source, census_path), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=False,
+                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    return proc.returncode, (proc.stdout + proc.stderr).strip()
+
+
+def process(root: Path, spec: Spec, mode: str, force_overlay: bool = False,
+            census_path: Path | None = None) -> tuple[str, str, list[str]]:
     """(status, detail, configure inputs): status is ok, drift, not-configurable or error."""
     with configure_only.temporary_build(root) as build, scratch_source_dir(root) as scratch:
         kind, why, source = configure_profile(root, spec, build, Path(scratch), force_overlay)
@@ -358,7 +395,7 @@ def process(root: Path, spec: Spec, mode: str,
         if kind:
             return "error", why, []
         inputs = configure_input_paths(build, source)
-        rc, text = run_census(root, build, mode, source)
+        rc, text = run_census(root, build, mode, source, census_path)
         if rc == 0:
             return "ok", text.splitlines()[-1] if text else "", inputs
         return ("drift" if mode == "--check" and rc == 1 else "error"), text, []
@@ -393,11 +430,21 @@ def main(argv: list[str]) -> int:
             f"(recorded: {', '.join(other) or 'none'})")
         return EXIT_NOT_CONFIGURABLE
     cache = load_cache(root)
+    staged_census: Path | None = None
+    if args.write:
+        try:
+            fd, staged_name = tempfile.mkstemp(prefix=".census-write.", suffix=".json", dir=root)
+            os.close(fd)
+            staged_census = Path(staged_name)
+            staged_census.write_bytes((root / census.CENSUS_RELPATH).read_bytes())
+        except OSError as error:
+            say(f"census_profiles: cannot stage the census for atomic write: {error}")
+            return EXIT_ERROR
     results: dict[str, tuple[str, str]] = {}
     fresh: dict[str, dict] = {}
     for spec in specs:
         entry = cache.get(spec.key) if isinstance(cache.get(spec.key), dict) else {}
-        reusable = (args.check and args.cached and entry
+        reusable = (args.check and args.cached and not args.force_overlay and entry
                     and entry.get("digest") == profile_digest(common, document, spec.key, root,
                                                               entry.get("inputs", [])))
         if spec.key in args.skip:
@@ -408,11 +455,23 @@ def main(argv: list[str]) -> int:
             results[spec.key] = ("not-configurable", f"{entry.get('why', '')} (cached)")
         else:
             say(f"census_profiles: {flag[2:]} {spec.key}")
-            status, detail, inputs = process(root, spec, flag, args.force_overlay)
+            status, detail, inputs = process(root, spec, flag, args.force_overlay, staged_census)
             results[spec.key] = (status, detail)
             if status in ("ok", "not-configurable"):
                 fresh[spec.key] = {"status": status, "why": detail if status != "ok" else "", "inputs": inputs,
                                    "digest": profile_digest(common, document, spec.key, root, inputs)}
+    if args.write and not any(status in ("error", "drift") for status, _ in results.values()):
+        try:
+            os.replace(staged_census, root / census.CENSUS_RELPATH)
+            staged_census = None
+        except OSError as error:
+            say(f"census_profiles: cannot publish the regenerated census: {error}")
+            return EXIT_ERROR
+    if staged_census is not None:
+        try:
+            staged_census.unlink()
+        except OSError:
+            pass
     if args.check:
         # Only what this run measured (or reused a measurement of) is remembered: a profile that was
         # skipped because the caller's build covered it has not been measured here.

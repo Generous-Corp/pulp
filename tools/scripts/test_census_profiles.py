@@ -45,10 +45,13 @@ def census(extra: dict | None = None) -> str:
     return json.dumps({"profiles": profiles})
 
 
-def fake_cmake(path: Path, record: Path, features_json: dict, mode: str = "") -> None:
+def fake_cmake(path: Path, record: Path, features_json: dict, mode: str = "", cache_gpu: str | None = None) -> None:
     extra = {"fail": 'echo "CMake Error: boom" >&2; exit 1', "compile": 'touch "$build/stray.o"',
              "nofacts": 'rm -f "$build/consumption-census-facts.json"',
              "badfacts": 'echo "{" > "$build/consumption-census-facts.json"'}.get(mode, "")
+    cache_gpu = cache_gpu or ("ON" if features_json.get("PULP_HAS_SKIA") == "ON" else "OFF")
+    if mode == "wrong-feature":
+        cache_gpu = "OFF"
     path.write_text(f"""#!/bin/sh
 echo "$GIT_OPTIONAL_LOCKS" > "{record}.locks"
 src=""; build=""
@@ -58,6 +61,7 @@ while [ $# -gt 0 ]; do
 done
 echo "$src" > "{record}"
 mkdir -p "$build"
+echo "PULP_ENABLE_GPU:BOOL={cache_gpu}" > "$build/CMakeCache.txt"
 cat > "$build/consumption-census-facts.json" <<'EOF'
 {json.dumps({"facts_schema": 1, "system_name": platform.system(), "system_processor": platform.machine(),
              "features": features_json})}
@@ -173,9 +177,12 @@ class CensusProfilesTests(unittest.TestCase):
     def configure(self, spec: cp.Spec, cmake_features: dict, mode: str = "") -> tuple[str, str]:
         record = Path(self._tmp.name) / "source-arg"
         script = Path(self._tmp.name) / "cmake"
-        fake_cmake(script, record, cmake_features, mode)
+        fake_cmake(script, record, cmake_features, mode,
+                   "ON" if spec.features.get("PULP_HAS_SKIA") == "ON" else "OFF")
         build, scratch = Path(tempfile.mkdtemp(dir=self._tmp.name)), Path(tempfile.mkdtemp(dir=self._tmp.name))
-        with mock.patch.dict(os.environ, {"CMAKE": str(script), "PULP_CONFIGURE_ONLY_GOVERNOR": ""}), \
+        with mock.patch.dict(os.environ, {"CMAKE": str(script), "PULP_CONFIGURE_ONLY_GOVERNOR": "",
+                                          "SKIA_DIR": "", "PULP_SKIA_CACHE": "",
+                                          "PULP_SKIA_CACHE_ROOT": ""}), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.kind, why, _ = cp.configure_profile(self.root, spec, build, scratch)
         return why, record.read_text(encoding="utf-8").strip() if record.exists() else ""
@@ -229,6 +236,12 @@ class CensusProfilesTests(unittest.TestCase):
         self.assertEqual(self.kind, cp.BROKEN)
         self.assertIn("expected", why)
 
+    def test_a_feature_mismatch_without_capability_evidence_is_a_configuration_error(self) -> None:
+        why, _ = self.configure(cp.Spec(f"{HOST}-js+skia", features("OFF", gpu="ON")),
+                                features("OFF"), mode="wrong-feature")
+        self.assertEqual(self.kind, cp.BROKEN)
+        self.assertIn("expected", why)
+
     def test_a_broken_configure_is_an_error_never_an_unavailable_host(self) -> None:
         # What a change that breaks one sibling profile looks like must fail the gate, not exit 3.
         spec = cp.Spec(KEY_NONE, features("OFF"))
@@ -276,7 +289,7 @@ class CensusProfilesTests(unittest.TestCase):
         calls: list[str] = []
 
         def fake_process(root: Path, spec: cp.Spec, mode: str,
-                         force_overlay: bool = False) -> tuple[str, str, list[str]]:
+                         force_overlay: bool = False, census_path: Path | None = None) -> tuple[str, str, list[str]]:
             calls.append(spec.key)
             status, detail = (results or {}).get(spec.key, ("ok", "consumption_census_verified=true"))
             return status, detail, (inputs or {}).get(spec.key, [])
@@ -324,6 +337,11 @@ class CensusProfilesTests(unittest.TestCase):
         _, _, calls = self.run_main("--check", "--cached")
         self.assertEqual(calls, [KEY_ALL, KEY_NONE])
 
+    def test_force_overlay_never_reuses_a_non_overlay_cache_entry(self) -> None:
+        self.assertEqual(self.run_main("--check")[0], 0)
+        _, _, calls = self.run_main("--check", "--cached", "--force-overlay")
+        self.assertEqual(calls, [KEY_ALL, KEY_NONE])
+
     def test_a_failed_profile_is_never_cached(self) -> None:
         self.run_main("--check", results={KEY_NONE: ("drift", "y")})
         _, _, calls = self.run_main("--check", "--cached")
@@ -333,6 +351,24 @@ class CensusProfilesTests(unittest.TestCase):
         self.run_main("--check")
         self.run_main("--write")
         _, _, calls = self.run_main("--check", "--cached")
+        self.assertEqual(calls, [KEY_ALL, KEY_NONE])
+
+    def test_write_publishes_the_census_only_after_every_profile_succeeds(self) -> None:
+        census_path = self.root / "docs/status/consumption-profiles.json"
+        original = census_path.read_bytes()
+        calls: list[str] = []
+
+        def fake_process(root: Path, spec: cp.Spec, mode: str, force_overlay: bool = False,
+                         staged: Path | None = None) -> tuple[str, str, list[str]]:
+            calls.append(spec.key)
+            if staged is not None:
+                staged.write_text("staged", encoding="utf-8")
+            return ("error", "late profile failure", []) if spec.key == KEY_NONE else ("ok", "", [])
+
+        with mock.patch.object(cp, "process", fake_process), contextlib.redirect_stderr(io.StringIO()):
+            rc = cp.main(["census_profiles.py", "--repo-root", str(self.root), "--write"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(census_path.read_bytes(), original)
         self.assertEqual(calls, [KEY_ALL, KEY_NONE])
 
     def test_skip_names_a_profile_the_caller_already_verified(self) -> None:
@@ -397,6 +433,20 @@ class CensusProfilesTests(unittest.TestCase):
         lib.write_bytes(b"ab")
         self.assertNotEqual(cp.inputs_digest(self.root), with_lib)
 
+    def test_skia_cache_roots_and_windows_archives_are_part_of_the_key(self) -> None:
+        cache = Path(self._tmp.name) / "skia-cache"
+        with mock.patch.dict(os.environ, {"PULP_SKIA_CACHE": str(cache), "PULP_SKIA_CACHE_ROOT": ""}):
+            base = cp.inputs_digest(self.root)
+            lib = cache / "lib" / "skia.lib"
+            lib.parent.mkdir(parents=True)
+            lib.write_bytes(b"skia")
+            self.assertNotEqual(cp.inputs_digest(self.root), base)
+            lib.write_bytes(b"skia2")
+            changed = cp.inputs_digest(self.root)
+            self.assertNotEqual(changed, base)
+            lib.unlink()
+            self.assertNotEqual(cp.inputs_digest(self.root), changed)
+
     def test_cmake_input_paths_come_from_the_build_and_skip_the_build_tree(self) -> None:
         build = self.root / "build-x"
         build.mkdir(exist_ok=True)
@@ -424,9 +474,22 @@ class CensusProfilesTests(unittest.TestCase):
         self.assertTrue(live.exists())
         self.assertTrue((self.root / "core").is_dir(), "a symlink inside an overlay must never be followed")
 
+    def test_overlay_owned_by_a_live_process_is_not_swept(self) -> None:
+        live = self.root / "build-census-src.live-owner"
+        live.mkdir()
+        (live / ".census-owner").write_text(str(os.getpid()), encoding="ascii")
+        os.utime(live, (1_000_000_000, 1_000_000_000))
+        self.assertEqual(cp.sweep_overlays(self.root), [])
+        self.assertTrue(live.exists())
+
     def test_the_census_profiles_script_itself_is_a_reason_to_run_the_check(self) -> None:
         reasons = gsi.census_reasons(self.root, "HEAD", {"tools/scripts/census_profiles.py"})
         self.assertIn("tools/scripts/census_profiles.py", reasons)
+
+    def test_a_cached_configure_dependency_is_a_reason_to_run_the_check(self) -> None:
+        cache = self.root / ".git" / cp.CACHE_NAME
+        cache.write_text(json.dumps({"profile": {"inputs": ["tools/data.json"]}}), encoding="utf-8")
+        self.assertIn("tools/data.json", gsi.census_reasons(self.root, "HEAD", {"tools/data.json"}))
 
     def test_a_schema_change_moves_the_key_and_invalidates_cached_profiles(self) -> None:
         schema = self.root / "docs/status/consumption-profiles.schema.json"
@@ -566,6 +629,12 @@ class GatesIntegrationTests(unittest.TestCase):
                                             0, "census_profiles: 1 profile(s) current")
         self.assertEqual(result, 0)
         self.assertIn("NOT CHECKED locally: consumption-census-drift", out)
+
+    def test_an_unexpected_local_status_fails_without_running_siblings(self) -> None:
+        result, out = self.run_check_census(2, "internal error", 0, "current")
+        self.assertEqual(result, 1)
+        self.assertIn("ended with status 2", out)
+        self.assertNotIn("current", out)
 
     def test_control_when_the_local_check_passes_and_the_siblings_pass_nothing_is_listed(self) -> None:
         result, out = self.run_check_census(0, "consumption_census_verified=true targets=1 profile=k", 0,

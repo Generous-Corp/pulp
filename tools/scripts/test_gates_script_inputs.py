@@ -643,13 +643,13 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.assertNotIn("should not run", r.stderr)
         self.assertEqual(self.configures(), [])
 
-    def test_census_that_cannot_run_is_not_checked_not_passed(self) -> None:
+    def test_census_internal_error_fails_the_gate(self) -> None:
         self.write("core/foo/include/pulp/foo/added.hpp", "#pragma once\n")
         self.commit()
         r = self.gates(FAKE_CENSUS_RC="2", FAKE_CENSUS_SAYS="facts file is missing")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("NOT CHECKED locally: consumption-census-drift", r.stderr)
-        self.assertIn("exited 2", r.stderr)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("NOT CHECKED locally: consumption-census-drift", r.stderr)
+        self.assertIn("ended with status 2", r.stderr)
 
     def test_opt_out_reports_the_census_not_checked(self) -> None:
         self.write("core/foo/include/pulp/foo/added.hpp", "#pragma once\n")
