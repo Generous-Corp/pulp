@@ -29,25 +29,119 @@ import sys
 from pathlib import Path
 
 NOT_BUILT = re.compile(r"^(?P<target>.+)_NOT_BUILT(-[0-9a-f]+)?$")
-# add_test( [==[<case>]==] <executable> ...) as catch_discover_tests() writes it.
-DISCOVERED = re.compile(r"^add_test\( \[(=*)\[(?P<name>.*?)\]\1\] (?P<exe>\S+)", re.M)
 SELF = "tests-all-built"
 
 
-def discovered_targets(build_dir: Path) -> dict[str, str]:
-    """Each discovered case's name mapped to the target (executable name) it runs."""
-    owners: dict[str, str] = {}
+def cmake_arguments(text: str) -> list[str]:
+    """The arguments of one CMake command's argument text, unquoted.
+
+    Handles the three forms CMake has: bracket arguments ``[=*[...]=*]``
+    (taken literally), quoted arguments ``"..."`` (with backslash escapes) and
+    unquoted ones (backslash escapes, ended by whitespace). The add_test lines
+    catch_discover_tests() writes use bracket arguments for anything outside
+    ``[-./:a-zA-Z0-9_]`` and bare words otherwise (PulpCatchAddTests.cmake).
+    """
+    escapes = {"n": "\n", "t": "\t", "r": "\r", ";": ";"}
+    args: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "[":
+            j = i + 1
+            while j < n and text[j] == "=":
+                j += 1
+            if j < n and text[j] == "[":
+                close = "]" + "=" * (j - i - 1) + "]"
+                end = text.find(close, j + 1)
+                if end < 0:
+                    raise ValueError("unterminated bracket argument")
+                args.append(text[j + 1:end])
+                i = end + len(close)
+                continue
+        out = []
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(escapes.get(text[i + 1], text[i + 1]))
+                    i += 2
+                else:
+                    out.append(text[i])
+                    i += 1
+            if i >= n:
+                raise ValueError("unterminated quoted argument")
+            i += 1
+        else:
+            while i < n and not text[i].isspace():
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(escapes.get(text[i + 1], text[i + 1]))
+                    i += 2
+                else:
+                    out.append(text[i])
+                    i += 1
+        args.append("".join(out))
+    return args
+
+
+def add_test_calls(text: str):
+    """Yield the argument list of each add_test(...) call in a CMake file.
+
+    An add_test call's text runs to the first ')' that is outside a bracket or
+    quoted argument; arguments are parsed with cmake_arguments()."""
+    start = 0
+    while True:
+        at = text.find("add_test(", start)
+        if at < 0:
+            return
+        i = at + len("add_test(")
+        body_start = i
+        n = len(text)
+        while i < n and text[i] != ")":
+            if text[i] == "[":
+                j = i + 1
+                while j < n and text[j] == "=":
+                    j += 1
+                if j < n and text[j] == "[":
+                    close = "]" + "=" * (j - i - 1) + "]"
+                    end = text.find(close, j + 1)
+                    i = n if end < 0 else end + len(close)
+                    continue
+            if text[i] == '"':
+                i += 1
+                while i < n and text[i] != '"':
+                    i += 2 if text[i] == "\\" else 1
+            i += 1
+        try:
+            yield cmake_arguments(text[body_start:i])
+        except ValueError:
+            pass
+        start = i + 1
+
+
+def discovered_targets(build_dir: Path) -> dict[str, list[str]]:
+    """Each discovered case's name mapped to the executable names its add_test
+    runs: the first argument after the name, and the second as well when the
+    first is a test executor (an emulator or launcher) and the second a path."""
+    owners: dict[str, list[str]] = {}
     for tests_file in build_dir.rglob("*_tests.cmake"):
         try:
             text = tests_file.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for match in DISCOVERED.finditer(text):
-            owners[match.group("name")] = Path(match.group("exe")).name
+        for args in add_test_calls(text):
+            if len(args) < 2:
+                continue
+            candidates = [Path(args[1]).name]
+            if len(args) > 2 and Path(args[2]).is_absolute():
+                candidates.append(Path(args[2]).name)
+            owners[args[0]] = candidates
     return owners
 
 
-def missing_tests(listing: dict, excluded: set[str], owners: dict[str, str]) -> list[str]:
+def missing_tests(listing: dict, excluded: set[str], owners: dict[str, list[str]]) -> list[str]:
     """Each test with no command, named with its target where it can be traced."""
     found = []
     for test in listing.get("tests", []):
@@ -60,9 +154,10 @@ def missing_tests(listing: dict, excluded: set[str], owners: dict[str, str]) -> 
                 continue
             found.append(f"{match.group('target')} (never built)")
             continue
-        target = owners.get(name)
-        if target in excluded:
+        candidates = owners.get(name, [])
+        if any(candidate in excluded for candidate in candidates):
             continue
+        target = candidates[-1] if candidates else None
         where = f"{target}'s executable is gone" if target else "its executable is gone"
         found.append(f"{name} ({where})")
     return sorted(set(found))
