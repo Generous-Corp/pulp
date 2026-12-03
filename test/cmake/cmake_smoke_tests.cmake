@@ -513,6 +513,32 @@ if(PULP_BUILD_WEBVIEW)
         LABELS "cmake;sdk;install")
 endif()
 
+# In a tree whose UI comes from Vellum, every catch-discovered test executable
+# `all` builds must have been built: one that fails to compile or link there
+# would otherwise show only as Not Run (tools/cmake/PulpTestsAllBuilt.cmake).
+include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
+pulp_tests_all_built_generate("${PULP_TESTS_ALL_BUILT_LIST}")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_register_tests_all_built()
+endif()
+# End to end on a small project with the real catch_discover_tests(): the list,
+# the verdict before and after building all, and a link that breaks (any mode).
+# Catch.cmake is in the fetched source's extras/, or next to an installed
+# package's config.
+find_file(PULP_CATCH_CMAKE Catch.cmake
+    PATHS "${Catch2_SOURCE_DIR}/extras" "${Catch2_DIR}" NO_DEFAULT_PATH)
+if(Python3_Interpreter_FOUND AND PULP_CATCH_CMAKE)
+    add_test(NAME tests-all-built-collect
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-all-built-collect
+            "-DCATCH_CMAKE=${PULP_CATCH_CMAKE}"
+            "-DPYTHON=${Python3_EXECUTABLE}"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_tests_all_built_collect.cmake)
+    set_tests_properties(tests-all-built-collect PROPERTIES LABELS "cmake" TIMEOUT 120)
+endif()
+
 # GPU-audio option combinations that cannot build are refused at configure
 # (tools/cmake/PulpGpuAudioProviderIdentity.cmake), and only those.
 add_test(NAME cmake-gpu-audio-option-combinations
