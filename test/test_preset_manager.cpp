@@ -2095,6 +2095,59 @@ TEST_CASE("runtime content installer checks an archive without the shared temp d
 }
 #endif
 
+TEST_CASE("runtime content installer refuses an archive with two entries for one path",
+          "[state][content][security]") {
+    // The digest of `presets/DropInit.json` is checked on the first entry of
+    // that name, while extraction writes every entry in order: a second entry
+    // under the same name would replace the checked bytes unchecked.
+    pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-duplicate");
+    const auto data_root = sandbox.root / "user-data";
+    const auto source = write_source_content_pack(sandbox.root / "incoming",
+                                                  "dev.pulp.test.duplicate", "0.1.0");
+    const auto archive = sandbox.root / "duplicate.pulpcontent";
+    mz_zip_archive zip{};
+    REQUIRE(mz_zip_writer_init_file(&zip, archive.string().c_str(), 0));
+    std::vector<std::pair<std::string, std::string>> hashes;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        if (!it->is_regular_file(ec))
+            continue;
+        const auto rel = fs::relative(it->path(), source, ec).generic_string();
+        std::ifstream file(it->path(), std::ios::binary);
+        std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        REQUIRE(mz_zip_writer_add_mem(&zip, rel.c_str(), body.data(), body.size(),
+                                      MZ_DEFAULT_COMPRESSION));
+        hashes.push_back({rel, "sha256-" + pulp::runtime::sha256_hex(body)});
+    }
+    const std::string unchecked = R"json({"name":"UNCHECKED"})json";
+    REQUIRE(mz_zip_writer_add_mem(&zip, "presets/DropInit.json", unchecked.data(),
+                                  unchecked.size(), MZ_DEFAULT_COMPRESSION));
+    std::sort(hashes.begin(), hashes.end());
+    std::string sha_manifest = "{\n  \"schema\": \"pulp-files-sha256-v1\",\n  \"files\": {";
+    for (std::size_t i = 0; i < hashes.size(); ++i) {
+        sha_manifest += i == 0 ? "\n" : ",\n";
+        sha_manifest += "    \"" + hashes[i].first + "\": \"" + hashes[i].second + "\"";
+    }
+    sha_manifest += "\n  }\n}\n";
+    REQUIRE(mz_zip_writer_add_mem(&zip, "files.sha256.json", sha_manifest.data(),
+                                  sha_manifest.size(), MZ_DEFAULT_COMPRESSION));
+    REQUIRE(mz_zip_writer_finalize_archive(&zip));
+    mz_zip_writer_end(&zip);
+
+    ContentCapabilityManifest manifest;
+    manifest.plugin_id = "dev.pulp.test.plugin";
+    manifest.capabilities = {"content.presets.v1", "content.themes.v1"};
+    manifest.content_kinds = {"presets", "themes"};
+    auto installed = install_content_pack(archive, manifest, data_root, true);
+    REQUIRE_FALSE(installed.ok);
+    REQUIRE(std::any_of(installed.issues.begin(), installed.issues.end(), [](const auto& issue) {
+        return issue.find("more than one entry") != std::string::npos;
+    }));
+    REQUIRE_FALSE(fs::exists(data_root / "Content" / "dev.pulp.test.plugin" /
+                             "dev.pulp.test.duplicate"));
+}
+
 TEST_CASE("runtime content installer reports the installed paths", "[state][content]") {
     // The returned pack root and file lists name the published pack, not the
     // stage it was built in (which is gone once the install returns).
