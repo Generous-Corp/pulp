@@ -18,11 +18,9 @@
 
 #include <pulp/format/processor.hpp>
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 
 namespace pulp::examples::multi_out {
@@ -54,16 +52,14 @@ public:
     bool active() const noexcept { return active_; }
     int note() const noexcept { return note_; }
 
-    /// Render `num_samples` frames from `start` into a stereo (or mono) bus,
-    /// ADDING to whatever is there.
-    void render(audio::BufferView<float>& bus, std::size_t start,
-                std::size_t num_samples) noexcept {
+    /// Render into a stereo (or mono) bus, ADDING to whatever is there.
+    void render(audio::BufferView<float>& bus, std::size_t num_samples) noexcept {
         if (!active_) return;
         const float hz =
             440.0f * std::pow(2.0f, (static_cast<float>(note_) - 69.0f) / 12.0f);
         const float increment = hz / sample_rate_;
         const std::size_t nch = bus.num_channels();
-        for (std::size_t i = start; i < start + num_samples; ++i) {
+        for (std::size_t i = 0; i < num_samples; ++i) {
             // Smooth the envelope toward the target (attack + release).
             gain_ += (gain_target_ - gain_) * 0.002f;
             phase_ += increment;
@@ -131,12 +127,10 @@ class Processor : public format::Processor {
                  midi::MidiBuffer& midi_in, midi::MidiBuffer&,
                  const format::ProcessContext&) override {
         output.clear();
+        handle_midi(midi_in);
         const float gain = master_gain();
         const std::size_t ns = output.num_samples();
-        render_with_events(midi_in, ns, [&](std::size_t start, std::size_t count) {
-            for (auto& v : voices_)
-                v.render(output, start, count);
-        });
+        for (auto& v : voices_) v.render(output, ns);
         apply_gain(output, gain, ns);
     }
 
@@ -144,28 +138,15 @@ class Processor : public format::Processor {
     // by the adapter, so we ADD each voice into its own bus.
     void process(format::ProcessBuffers& audio, midi::MidiBuffer& midi_in,
                  midi::MidiBuffer&, const format::ProcessContext&) override {
+        handle_midi(midi_in);
         const float gain = master_gain();
-        const auto live = [&](std::size_t b) -> bool {
-            const auto& bus = audio.outputs[b];
-            return bus.active() && bus.buffer.num_channels() != 0;
-        };
-        std::size_t ns = 0;
-        for (std::size_t b = 0; b < audio.outputs.size(); ++b)
-            if (live(b))
-                ns = std::max(ns, audio.outputs[b].buffer.num_samples());
-        render_with_events(midi_in, ns, [&](std::size_t start, std::size_t count) {
-            for (std::size_t b = 0; b < audio.outputs.size() && b < voices_.size(); ++b) {
-                if (!live(b))
-                    continue;
-                auto& bus = audio.outputs[b];
-                const std::size_t bus_ns = bus.buffer.num_samples();
-                if (start < bus_ns)
-                    voices_[b].render(bus.buffer, start, std::min(count, bus_ns - start));
-            }
-        });
-        for (std::size_t b = 0; b < audio.outputs.size(); ++b)
-            if (live(b))
-                apply_gain(audio.outputs[b].buffer, gain, audio.outputs[b].buffer.num_samples());
+        for (std::size_t b = 0; b < audio.outputs.size(); ++b) {
+            auto& bus = audio.outputs[b];
+            if (!bus.active() || bus.buffer.num_channels() == 0) continue;
+            const std::size_t ns = bus.buffer.num_samples();
+            if (b < voices_.size()) voices_[b].render(bus.buffer, ns);
+            apply_gain(bus.buffer, gain, ns);
+        }
     }
 
     // Exposed for the headless routing test.
@@ -184,32 +165,15 @@ private:
         }
     }
 
-    // Renders the block in segments between events, applying each event at
-    // its own sample offset (the adapters deliver them sorted), so a note that
-    // starts and ends inside one block still sounds.
-    template <typename RenderFn>
-    void render_with_events(midi::MidiBuffer& midi_in, std::size_t ns, RenderFn&& render) {
-        std::size_t pos = 0;
+    void handle_midi(midi::MidiBuffer& midi_in) {
         for (const auto& ev : midi_in) {
-            const auto offset = std::min<std::size_t>(
-                ns, static_cast<std::size_t>(std::max<std::int32_t>(ev.sample_offset, 0)));
-            if (offset > pos) {
-                render(pos, offset - pos);
-                pos = offset;
+            if (ev.is_note_on() && ev.velocity() > 0) {
+                voices_[next_voice_].note_on(ev.note(), ev.velocity());
+                next_voice_ = (next_voice_ + 1) % kNumVoices;
+            } else if (ev.is_note_off() ||
+                       (ev.is_note_on() && ev.velocity() == 0)) {
+                for (auto& v : voices_) v.note_off(ev.note());
             }
-            handle_event(ev);
-        }
-        if (pos < ns)
-            render(pos, ns - pos);
-    }
-
-    void handle_event(const midi::MidiEvent& ev) {
-        if (ev.is_note_on() && ev.velocity() > 0) {
-            voices_[next_voice_].note_on(ev.note(), ev.velocity());
-            next_voice_ = (next_voice_ + 1) % kNumVoices;
-        } else if (ev.is_note_off() || (ev.is_note_on() && ev.velocity() == 0)) {
-            for (auto& v : voices_)
-                v.note_off(ev.note());
         }
     }
 

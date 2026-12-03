@@ -40,38 +40,23 @@ void Synth::prepare(const pulp::format::PrepareContext& context) {
 void Synth::process(pulp::audio::BufferView<float>& output,
                     const pulp::audio::BufferView<const float>&, pulp::midi::MidiBuffer& midi_in,
                     pulp::midi::MidiBuffer&, const pulp::format::ProcessContext& context) {
-    const auto level = state().get_value(kLevel);
-    const auto detune = state().get_value(kDetune);
-    const auto step_for_note = [&] {
-        if (!note_)
-            return 0.0;
-        const auto pitch = static_cast<double>(*note_) + detune;
-        return 2.0 * std::numbers::pi * 440.0 * std::pow(2.0, (pitch - 69.0) / 12.0) / sample_rate_;
-    };
-    const auto apply = [&](const pulp::midi::MidiEvent& event) {
+    for (const auto& event : midi_in) {
         if (event.is_note_on() && event.velocity() > 0)
             note_ = event.note();
         else if ((event.is_note_off() || event.is_note_on()) && note_ == event.note())
             note_.reset();
-    };
-    // Each event takes effect at its own sample offset, so a note that starts
-    // and ends inside one block still sounds.
-    auto step = step_for_note();
-    auto event = midi_in.begin();
-    const auto end = midi_in.end();
+    }
+    const auto level = state().get_value(kLevel);
+    const auto pitch = note_ ? static_cast<double>(*note_) + state().get_value(kDetune) : 0.0;
+    const auto step =
+        2.0 * std::numbers::pi * 440.0 * std::pow(2.0, (pitch - 69.0) / 12.0) / sample_rate_;
     for (int frame = 0; frame < context.num_samples; ++frame) {
-        for (; event != end && event->sample_offset <= frame; ++event) {
-            apply(*event);
-            step = step_for_note();
-        }
         const auto sample = note_ ? static_cast<float>(level * std::sin(phase_)) : 0.0f;
         if (note_)
             phase_ = std::fmod(phase_ + step, 2.0 * std::numbers::pi);
         for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
             output.channel(channel)[static_cast<std::size_t>(frame)] = sample;
     }
-    for (; event != end; ++event)
-        apply(*event);
 }
 
 } // namespace agent_toolkit_synth
