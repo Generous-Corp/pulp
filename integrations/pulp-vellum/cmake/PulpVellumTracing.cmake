@@ -17,9 +17,10 @@ if(NOT PULP_TRACING)
 endif()
 if(NOT Vellum_TRACING)
     message(STATUS
-        "pulp-vellum: PULP_TRACING=ON with a Vellum SDK built without tracing; Pulp "
-        "traces with its own Perfetto and the Vellum UI's own events are not traced. "
-        "Point Vellum_DIR at an SDK built with VELLUM_ENABLE_TRACING=ON for one trace.")
+        "pulp-vellum: PULP_TRACING=ON with a Vellum SDK built without tracing: Vellum UI "
+        "trace events (editor_first_present, the renderer's graphics.* tracks) are not "
+        "recorded with this SDK; use a tracing Vellum SDK (VELLUM_ENABLE_TRACING=ON, "
+        "through Vellum_DIR). Pulp's own events are traced with Pulp's Perfetto.")
     return()
 endif()
 if(NOT Vellum_PERFETTO_VERSION STREQUAL PULP_PERFETTO_VERSION OR
