@@ -2981,13 +2981,24 @@ jobs:
           # (tools/cmake/PulpLinkMaps.cmake). The map is a side output, the
           # linked bytes are unchanged, and it does nothing off Apple linkers.
           cmake_args=(-DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF -DPULP_RECORD_LINK_MAPS=ON)
-          # Compile, never run, the GPU-audio hardware-evidence targets: the
-          # arm64 gate has the GPU, tests and the pinned Skia/Dawn, so exact
-          # provider proof configures here, and the `gpu-proof` label keeps the
-          # tests out of every ctest selection (tools/ci/ctest_gate_args.py).
-          # Their receipts stay owner-run on a physical GPU.
+          # The GPU-audio hardware-evidence targets (exact provider proof) are
+          # compiled, never run, where the Dawn shared-I/O provider is built;
+          # the `gpu-proof` label keeps them out of every ctest selection
+          # (tools/ci/ctest_gate_args.py), and their receipts stay owner-run on
+          # a physical GPU.
+          #
+          # The required gate builds Pulp the way the macOS SDK ships: its UI
+          # target names come from the pulp.lock-pinned Vellum SDK, which
+          # PulpVellumResolve.cmake fetches and verifies by digest, and Pulp's
+          # own UI directories are left out. Vellum ships a darwin-arm64 SDK
+          # only, so the mode is Apple Silicon's. The exact-provider proof
+          # needs the Dawn shared-I/O provider, which this mode does not build
+          # until the shared-I/O path runs on Vellum's provider.
           if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then
-            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)
+            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
+              -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
           fi
           # Ask CMake for its codemodel: the pull-request step that runs the
           # tests a diff reaches maps changed files to targets through it.

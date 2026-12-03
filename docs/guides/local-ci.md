@@ -2439,6 +2439,24 @@ line. Host-side setup and the deeper lease/role/memory-axis mechanics live in
 the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 `scripts/host_profile.py`, `tartci host-profile` / `tartci leases`).
 
+## The required macOS gate builds in the Vellum UI mode
+
+On Apple Silicon the required `macos` gate configures with
+`PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it needs,
+the same way the darwin-arm64 release SDK is built. Pulp's UI target names
+(`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
+`pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
+`~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
+directories are not built. Vellum ships a darwin-arm64 SDK only, so Intel and
+the other platforms keep Pulp's own UI.
+
+The gate's exact GPU-audio provider proof stays off in this mode: it needs the
+Dawn shared-I/O provider, which the mode does not build until shared I/O runs
+on Vellum's provider. A gate failure that names a missing `pulp::view` header
+or target is usually a consumer that still reaches for Pulp's own UI, not a
+broken Vellum SDK; check `PulpVellumUiInTree.cmake`'s skip and retire lists
+first.
+
 ## `brew update` in the macOS gate is advisory, not a gate
 
 `build.yml`'s macOS legs run `brew update --quiet` before installing ccache,

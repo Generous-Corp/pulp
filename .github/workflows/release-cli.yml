@@ -1301,7 +1301,14 @@ jobs:
               "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
+              -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
+              # The macOS SDK's UI comes from the pinned Vellum: Pulp's own UI
+              # libraries are not built, `cmake --install` stages that Vellum
+              # with its provenance record, and bundle_vellum_sdk.py below then
+              # only adds the integrations and the merged NOTICE.
+              -DPULP_UI_FROM_VELLUM_IN_TREE=ON
             )
           fi
           cmake -S . -B build-sdk \
@@ -1395,8 +1402,18 @@ jobs:
               --source-sha "$(git rev-parse HEAD)" \
               --platform "${{ matrix.platform }}"
           fi
-          test -f sdk-staging/lib/libpulp-view.a
-          test -f sdk-staging/lib/libpulp-view-core.a
+          # A Vellum-mode SDK serves Pulp::view from Vellum and ships none of
+          # Pulp's own UI archives; the checks on them apply to the others.
+          SDK_UI_FROM_VELLUM="$(sed -n 's/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt)"
+          export SDK_UI_FROM_VELLUM
+          if [ "$SDK_UI_FROM_VELLUM" = "ON" ]; then
+            if [ -e sdk-staging/lib/libpulp-view.a ] || [ -e sdk-staging/lib/libpulp-view-core.a ]; then
+              echo "::error::a Vellum-mode SDK must not ship Pulp's own view archives"; exit 1
+            fi
+          else
+            test -f sdk-staging/lib/libpulp-view.a
+            test -f sdk-staging/lib/libpulp-view-core.a
+          fi
           # The native component ships on every desktop platform (a backfill
           # of an older tag predates it).
           if [ -z "$SOURCE_REF" ]; then
@@ -1407,6 +1424,11 @@ jobs:
           import os
           from pathlib import Path
           platform = os.environ["MATRIX_PLATFORM"]
+          if os.environ.get("SDK_UI_FROM_VELLUM") == "ON":
+              # The WebView panel and the GPU window host ship from Vellum in
+              # this SDK; check_vellum_sdk_staging.py verified that tree above.
+              print("OK: Vellum-mode SDK; Pulp view-core symbol checks do not apply")
+              raise SystemExit(0)
           data = Path("sdk-staging/lib/libpulp-view-core.a").read_bytes()
           # WebView lane. The WebView bridge lives in its own
           # pulp-view-webview archive (split out of view-core so native-only
