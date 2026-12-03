@@ -43,10 +43,82 @@ void run_content_copy_after_scan_for_testing();
 void set_content_input_checked_hook_for_testing(std::function<void()> hook);
 void run_content_input_checked_for_testing();
 
+/// Test seam: makes install_content_pack's index write fail after it has
+/// published the pack, so a test can show the rollback leaves the data root as
+/// it was. Not thread-safe; tests only.
+void set_content_index_write_fault_for_testing(bool fault);
+bool content_index_write_fault_for_testing();
+
 /// Test seam: makes the platform's atomic no-replace rename report `fault`
 /// (an errno such as ENOSYS or EINVAL, as an unsupported kernel or filesystem
 /// does); 0 restores the real call. Lets a test show publication fails closed.
 void set_content_exclusive_rename_fault_for_testing(int fault);
+
+/// Whether `path` names a content archive by its extension.
+inline bool is_archive_name(const std::filesystem::path& path) {
+    const auto ext = path.extension();
+    return ext == ".pulpcontent" || ext == ".zip";
+}
+
+/// Reads the declared export paths from the manifest staged at
+/// `staged_manifest`. Each side passes its own manifest parser.
+using DeclaredExports = std::function<bool(const std::filesystem::path& staged_manifest,
+                                           std::vector<std::string>& declared, std::string& error)>;
+
+/// An install's input, opened once and classified by what was opened.
+///
+/// open() resolves the path once and opens it without following a link. The
+/// kind comes from the opened file (a directory, or a regular file with an
+/// archive extension), not from the name, and every later read goes through
+/// that one descriptor: the pathname is never consulted again, so a path
+/// replaced after open() (a directory swapped for an archive, or a pack root
+/// swapped for another) changes nothing an install reads. A missing path is
+/// `missing`, anything else `other`; validation refuses both. On Windows the
+/// reads are by the resolved path and are best-effort against a concurrent
+/// writer.
+class ContentSource {
+  public:
+    enum class Kind { missing, directory, archive, other };
+
+    ContentSource() = default;
+    ContentSource(const ContentSource&) = delete;
+    ContentSource& operator=(const ContentSource&) = delete;
+    ~ContentSource();
+
+    /// False only when the path exists and cannot be opened.
+    bool open(const std::filesystem::path& input, std::string& error);
+    Kind kind() const {
+        return kind_;
+    }
+    /// The path as the caller gave it.
+    const std::filesystem::path& input() const {
+        return input_;
+    }
+    /// Copies an archive's bytes from the opened file to a new file `dest`.
+    bool snapshot_to(const std::filesystem::path& dest, std::string& error) const;
+    /// Copies a directory pack's `pulp.package.json`, then every export
+    /// `declared_exports` reads from that staged copy, into `dest_root`.
+    bool copy_pack_to(const std::filesystem::path& dest_root,
+                      const DeclaredExports& declared_exports, std::string& error,
+                      const ContentCopyOptions& options = {}) const;
+    /// Copies further paths (files or directories) from the opened pack root
+    /// into `dest_root`, which must not already hold them. A missing path is
+    /// skipped.
+    bool copy_paths_to(const std::filesystem::path& dest_root, const std::vector<std::string>& rels,
+                       std::string& error) const;
+
+    /// Copies `pulp.package.json` and the given declared exports from the
+    /// opened pack root into `dest_root` (copy_content_pack_files, opened).
+    bool copy_declared_to(const std::filesystem::path& dest_root,
+                          const std::vector<std::string>& declared_paths, std::string& error,
+                          const ContentCopyOptions& options = {}) const;
+
+  private:
+    std::filesystem::path input_;
+    std::filesystem::path path_;
+    Kind kind_ = Kind::missing;
+    int fd_ = -1;
+};
 
 /// Copies `pulp.package.json` and every declared export path (a file, or a
 /// directory copied recursively) from `source_root` into `dest_root`.
@@ -60,14 +132,28 @@ bool copy_content_pack_files(const std::filesystem::path& source_root,
 
 /// The reserved directory, directly under `Content/<plugin>/`, that holds
 /// stages. Every inventory reader skips entries whose name starts with
-/// `.pulp-content-`, and no plugin, package or version id may start with `.`.
+/// `.pulp-content-` in any letter case, and no plugin, package or version id
+/// may use that prefix.
 inline constexpr const char* kContentStagingDirName = ".pulp-content-staging";
 
 /// Whether a name is in the installer's reserved namespace (a stage or an
 /// update backup) and must not be read, or accepted, as a plugin, package or
-/// version id. Other names, a leading dot included, stay valid.
+/// version id. Other names, a leading dot included, stay valid. The prefix is
+/// matched without regard to ASCII letter case, because a case-insensitive
+/// volume treats `.Pulp-Content-Staging` as the staging directory itself.
 inline bool is_reserved_content_name(const std::string& name) {
-    return name.rfind(".pulp-content-", 0) == 0;
+    static constexpr char kPrefix[] = ".pulp-content-";
+    constexpr std::size_t kLength = sizeof(kPrefix) - 1;
+    if (name.size() < kLength)
+        return false;
+    for (std::size_t i = 0; i < kLength; ++i) {
+        char c = name[i];
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+        if (c != kPrefix[i])
+            return false;
+    }
+    return true;
 }
 
 /// Whether an entry of the Content tree is reserved for the installer.
@@ -84,6 +170,31 @@ inline std::string archive_output_key(const std::string& name) {
         key.pop_back();
     return key;
 }
+
+/// The sample paths the sample banks under `bank_paths` (files, or
+/// directories holding `*.bank` / `*.bank.json`) beneath `staged_root`
+/// reference, whether or not those samples are there yet: the audio an install
+/// copies beside the banks before it validates them. Unparseable banks are
+/// skipped; validation reports them.
+std::vector<std::string> referenced_bank_samples(const std::filesystem::path& staged_root,
+                                                 const std::vector<std::string>& bank_paths);
+
+/// Writes payload entry `index` of `zip` (an `mz_zip_archive*`) to a new file
+/// at `dest`, created exclusively and never through a link (missing parent
+/// directories are made). Two entries that a case-insensitive or normalising
+/// volume folds to one name therefore cannot overwrite each other: the second
+/// fails. The file takes the user's umask.
+bool extract_archive_entry_exclusive(void* zip, unsigned index, const std::filesystem::path& dest,
+                                     std::string& error);
+
+/// Checks every payload entry of `zip` (an `mz_zip_archive*`) by index, the
+/// way the extractor writes them, against `digests` (exact entry name to
+/// `sha256-<hex>`): each payload entry needs its own listed digest and must
+/// match it, and every listed name must be an entry. `files.sha256.json` and
+/// directory entries are not payload. Appends one issue per problem.
+bool verify_archive_entry_digests(void* zip,
+                                  const std::vector<std::pair<std::string, std::string>>& digests,
+                                  std::vector<std::string>& issues);
 
 /// Copies the regular file `source` (through one opened descriptor on POSIX)
 /// to a new file `dest`, keeping its permission bits without setuid, setgid

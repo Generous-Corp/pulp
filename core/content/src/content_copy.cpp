@@ -1,12 +1,18 @@
 #include "content_copy.hpp"
 
+#include <pulp/audio/sample_bank.hpp>
+#include <pulp/runtime/crypto.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
+
+#include <miniz.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -381,48 +387,98 @@ void run_content_copy_after_scan_for_testing() {
         after_scan_for_testing()();
 }
 
-bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_root,
-                             const std::vector<std::string>& declared_paths, std::string& error,
-                             const ContentCopyOptions& options) {
-    std::vector<fs::path> files;
-    std::vector<fs::path> dirs;
+namespace {
+
+// Validates every declared export path before anything is opened.
+bool declared_paths_safe(const std::vector<std::string>& declared_paths, std::string& error) {
     for (const auto& declared : declared_paths) {
         if (!pulp::runtime::is_safe_relative_path(fs::path(declared))) {
             error = "Unsafe export path while installing content";
             return false;
         }
     }
+    return true;
+}
 
-#ifndef _WIN32
-    // Resolve the caller's path once, then open it without following a link:
-    // a pack reached through the user's own symlink still works, and every
-    // later open is relative to this one descriptor.
-    std::error_code canonical_ec;
-    const auto canonical_root = fs::canonical(source_root, canonical_ec);
-    Fd root(canonical_ec
-                ? -1
-                : ::open(canonical_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-    if (!root.valid()) {
-        error = "Failed to open content pack " + source_root.string() + ": " +
-                std::generic_category().message(errno);
+void run_after_scan(const ContentCopyOptions& options) {
+    if (options.after_scan)
+        options.after_scan();
+    else if (after_scan_for_testing())
+        after_scan_for_testing()();
+}
+
+bool create_copy_dirs(const fs::path& dest_root, const std::vector<fs::path>& dirs,
+                      std::string& error) {
+    std::error_code create_ec;
+    fs::create_directories(dest_root, create_ec);
+    if (create_ec) {
+        error = "Failed to create install root: " + create_ec.message();
         return false;
     }
-    {
+    // Every scanned directory, so a declared export that is an empty
+    // directory is installed too.
+    for (const auto& rel : dirs) {
+        fs::create_directories(dest_root / rel, create_ec);
+        if (create_ec) {
+            error = "Failed to create `" + rel.generic_string() + "`: " + create_ec.message();
+            return false;
+        }
+    }
+    return true;
+}
+
+#ifndef _WIN32
+// Copies `pulp.package.json` (unless `manifest_copied`) and every declared
+// export beneath the already-open pack root `root`. Nothing is opened by path:
+// a root replaced after it was opened changes nothing that is read here.
+bool copy_pack_beneath(int root, const fs::path& dest_root,
+                       const std::vector<std::string>& declared_paths, bool manifest_copied,
+                       std::string& error, const ContentCopyOptions& options) {
+    std::vector<fs::path> files;
+    std::vector<fs::path> dirs;
+    if (!declared_paths_safe(declared_paths, error))
+        return false;
+    if (!manifest_copied) {
         Fd manifest;
-        if (!open_checked_file(root.get(), "pulp.package.json", fs::path("pulp.package.json"),
-                               manifest, error))
+        if (!open_checked_file(root, "pulp.package.json", fs::path("pulp.package.json"), manifest,
+                               error))
             return false;
         add_unique(files, fs::path("pulp.package.json"));
     }
     for (const auto& declared : declared_paths) {
-        if (!scan_declared(root.get(), fs::path(declared), files, dirs, error))
+        if (!scan_declared(root, fs::path(declared), files, dirs, error))
             return false;
     }
-#else
-    std::error_code ec;
-    if (!check_path_file(source_root / "pulp.package.json", fs::path("pulp.package.json"), error))
+    run_after_scan(options);
+    if (!create_copy_dirs(dest_root, dirs, error))
         return false;
-    add_unique(files, fs::path("pulp.package.json"));
+    for (const auto& rel : files) {
+        // The scan above refuses early; this check on the descriptor the bytes
+        // come from is the one that holds if the pack changed since.
+        Fd source;
+        if (!open_beneath(root, rel, source, error))
+            return false;
+        if (!copy_from_fd(source.get(), dest_root / rel, rel, error))
+            return false;
+    }
+    return true;
+}
+#else
+// LCOV_EXCL_START
+bool copy_pack_by_path(const fs::path& source_root, const fs::path& dest_root,
+                       const std::vector<std::string>& declared_paths, bool manifest_copied,
+                       std::string& error, const ContentCopyOptions& options) {
+    std::vector<fs::path> files;
+    std::vector<fs::path> dirs;
+    if (!declared_paths_safe(declared_paths, error))
+        return false;
+    std::error_code ec;
+    if (!manifest_copied) {
+        if (!check_path_file(source_root / "pulp.package.json", fs::path("pulp.package.json"),
+                             error))
+            return false;
+        add_unique(files, fs::path("pulp.package.json"));
+    }
     for (const auto& declared : declared_paths) {
         const fs::path rel_root(declared);
         const auto source = source_root / rel_root;
@@ -465,53 +521,336 @@ bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_r
             return false;
         }
     }
-#endif
-
-    if (options.after_scan)
-        options.after_scan();
-    else if (after_scan_for_testing())
-        after_scan_for_testing()();
-
-    std::error_code create_ec;
-    fs::create_directories(dest_root, create_ec);
-    if (create_ec) {
-        error = "Failed to create install root: " + create_ec.message();
+    run_after_scan(options);
+    if (!create_copy_dirs(dest_root, dirs, error))
         return false;
-    }
-    // Every scanned directory, so a declared export that is an empty
-    // directory is installed too.
-    for (const auto& rel : dirs) {
-        fs::create_directories(dest_root / rel, create_ec);
-        if (create_ec) {
-            error = "Failed to create `" + rel.generic_string() + "`: " + create_ec.message();
-            return false;
-        }
-    }
     for (const auto& rel : files) {
-        const auto dest = dest_root / rel;
-#ifndef _WIN32
-        // The scan above refuses early; this check on the descriptor the bytes
-        // come from is the one that holds if the pack changed since.
-        Fd source;
-        if (!open_beneath(root.get(), rel, source, error))
-            return false;
-        if (!copy_from_fd(source.get(), dest, rel, error))
-            return false;
-#else
         const auto source = source_root / rel;
+        const auto dest = dest_root / rel;
         if (!check_path_file(source, rel, error))
             return false;
         std::error_code copy_ec;
         fs::create_directories(dest.parent_path(), copy_ec);
         if (!copy_ec)
-            fs::copy_file(source, dest, fs::copy_options::overwrite_existing, copy_ec);
+            fs::copy_file(source, dest, fs::copy_options::none, copy_ec);
         if (copy_ec) {
             error = "Failed to copy `" + rel.generic_string() + "`: " + copy_ec.message();
             return false;
         }
-#endif
     }
     return true;
+}
+// LCOV_EXCL_STOP
+#endif
+
+} // namespace
+
+bool copy_content_pack_files(const fs::path& source_root, const fs::path& dest_root,
+                             const std::vector<std::string>& declared_paths, std::string& error,
+                             const ContentCopyOptions& options) {
+    ContentSource source;
+    if (!source.open(source_root, error))
+        return false;
+    if (source.kind() != ContentSource::Kind::directory) {
+        error = "Failed to open content pack " + source_root.string() + ": not a directory";
+        return false;
+    }
+    return source.copy_declared_to(dest_root, declared_paths, error, options);
+}
+
+bool ContentSource::copy_declared_to(const fs::path& dest_root,
+                                     const std::vector<std::string>& declared_paths,
+                                     std::string& error, const ContentCopyOptions& options) const {
+    if (kind_ != Kind::directory) {
+        error = input_.string() + " is not a content-pack directory";
+        return false;
+    }
+#ifndef _WIN32
+    return copy_pack_beneath(fd_, dest_root, declared_paths, false, error, options);
+#else
+    return copy_pack_by_path(path_, dest_root, declared_paths, false, error,
+                             options); // LCOV_EXCL_LINE
+#endif
+}
+
+ContentSource::~ContentSource() {
+#ifndef _WIN32
+    if (fd_ >= 0)
+        ::close(fd_);
+#endif
+}
+
+bool ContentSource::open(const fs::path& input, std::string& error) {
+    input_ = input;
+    std::error_code ec;
+    auto canonical = fs::canonical(input, ec);
+    if (ec) {
+        if (ec == std::errc::no_such_file_or_directory) {
+            kind_ = Kind::missing;
+            path_ = input;
+            return true;
+        }
+        error = "cannot inspect " + input.string() + ": " + ec.message();
+        return false;
+    }
+    path_ = canonical;
+#ifndef _WIN32
+    // Resolve the caller's path once, then open it without following a link
+    // and classify what was opened: a pack reached through the user's own
+    // symlink still works, and nothing later consults the pathname again.
+    // O_NONBLOCK keeps a FIFO from blocking the open.
+    fd_ = ::open(canonical.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd_ < 0) {
+        if (errno == ENOENT) {
+            kind_ = Kind::missing;
+            return true;
+        }
+        error = "Failed to open content pack " + input.string() + ": " +
+                std::generic_category().message(errno);
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(fd_, &st) != 0) {
+        error = "Failed to open content pack " + input.string() + ": " +
+                std::generic_category().message(errno);
+        return false;
+    }
+    if (S_ISDIR(st.st_mode))
+        kind_ = Kind::directory;
+    else if (S_ISREG(st.st_mode) && is_archive_name(input))
+        kind_ = Kind::archive;
+    else
+        kind_ = Kind::other;
+#else
+    // LCOV_EXCL_START
+    if (fs::is_directory(canonical, ec))
+        kind_ = Kind::directory;
+    else if (fs::is_regular_file(canonical, ec) && is_archive_name(input))
+        kind_ = Kind::archive;
+    else
+        kind_ = Kind::other;
+    // LCOV_EXCL_STOP
+#endif
+    return true;
+}
+
+bool ContentSource::snapshot_to(const fs::path& dest, std::string& error) const {
+    if (kind_ != Kind::archive) {
+        error = input_.string() + " is not a content archive";
+        return false;
+    }
+#ifndef _WIN32
+    return copy_from_fd(fd_, dest, input_.filename(), error);
+#else
+    return snapshot_file(path_, dest, error); // LCOV_EXCL_LINE
+#endif
+}
+
+bool ContentSource::copy_pack_to(const fs::path& dest_root, const DeclaredExports& declared_exports,
+                                 std::string& error, const ContentCopyOptions& options) const {
+    if (kind_ != Kind::directory) {
+        error = input_.string() + " is not a content-pack directory";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(dest_root, ec);
+    if (ec) {
+        error = "Failed to create install root: " + ec.message();
+        return false;
+    }
+    const auto staged_manifest = dest_root / "pulp.package.json";
+#ifndef _WIN32
+    {
+        Fd manifest;
+        if (!open_checked_file(fd_, "pulp.package.json", fs::path("pulp.package.json"), manifest,
+                               error) ||
+            !copy_from_fd(manifest.get(), staged_manifest, fs::path("pulp.package.json"), error))
+            return false;
+    }
+#else
+    // LCOV_EXCL_START
+    if (!check_path_file(path_ / "pulp.package.json", fs::path("pulp.package.json"), error))
+        return false;
+    fs::copy_file(path_ / "pulp.package.json", staged_manifest, fs::copy_options::none, ec);
+    if (ec) {
+        error = "Failed to copy `pulp.package.json`: " + ec.message();
+        return false;
+    }
+    // LCOV_EXCL_STOP
+#endif
+    std::vector<std::string> declared;
+    if (!declared_exports(staged_manifest, declared, error))
+        return false;
+#ifndef _WIN32
+    return copy_pack_beneath(fd_, dest_root, declared, true, error, options);
+#else
+    return copy_pack_by_path(path_, dest_root, declared, true, error, options); // LCOV_EXCL_LINE
+#endif
+}
+
+bool ContentSource::copy_paths_to(const fs::path& dest_root, const std::vector<std::string>& rels,
+                                  std::string& error) const {
+    if (kind_ != Kind::directory) {
+        error = input_.string() + " is not a content-pack directory";
+        return false;
+    }
+#ifndef _WIN32
+    return copy_pack_beneath(fd_, dest_root, rels, true, error, {});
+#else
+    return copy_pack_by_path(path_, dest_root, rels, true, error, {}); // LCOV_EXCL_LINE
+#endif
+}
+
+std::vector<std::string> referenced_bank_samples(const fs::path& staged_root,
+                                                 const std::vector<std::string>& bank_paths) {
+    std::vector<std::string> samples;
+    const auto is_bank = [](const fs::path& path) {
+        const auto name = path.filename().string();
+        const auto ends = [&](std::string_view suffix) {
+            return name.size() > suffix.size() &&
+                   std::string_view(name).substr(name.size() - suffix.size()) == suffix;
+        };
+        return ends(".bank") || ends(".bank.json");
+    };
+    std::vector<fs::path> banks;
+    std::error_code ec;
+    for (const auto& exported : bank_paths) {
+        if (!pulp::runtime::is_safe_relative_path(fs::path(exported)))
+            continue;
+        const auto path = staged_root / exported;
+        if (fs::is_symlink(fs::symlink_status(path, ec)))
+            continue;
+        if (fs::is_directory(path, ec)) {
+            for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end;
+                 it.increment(ec)) {
+                if (!it->is_symlink(ec) && it->is_regular_file(ec) && is_bank(it->path()))
+                    banks.push_back(it->path());
+            }
+            ec.clear();
+        } else if (fs::is_regular_file(path, ec)) {
+            banks.push_back(path);
+        }
+    }
+    for (const auto& bank : banks) {
+        std::ifstream in(bank, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(in),
+                               std::istreambuf_iterator<char>()};
+        const auto parsed = pulp::audio::parse_sample_bank_json(text);
+        if (!parsed.valid())
+            continue;
+        for (const auto& sample : parsed.manifest.samples) {
+            if (std::find(samples.begin(), samples.end(), sample.path) == samples.end())
+                samples.push_back(sample.path);
+        }
+    }
+    return samples;
+}
+
+bool extract_archive_entry_exclusive(void* zip_handle, unsigned index, const fs::path& dest,
+                                     std::string& error) {
+    auto* zip = static_cast<mz_zip_archive*>(zip_handle);
+    std::error_code ec;
+    fs::create_directories(dest.parent_path(), ec);
+    if (ec) {
+        error = "Failed to create " + dest.parent_path().string() + ": " + ec.message();
+        return false;
+    }
+#ifndef _WIN32
+    Fd out(::open(dest.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666));
+    if (!out.valid()) {
+        error = errno == EEXIST ? "more than one archive entry extracts to `" +
+                                      dest.filename().string() + "` on this volume"
+                                : "cannot create " + dest.string() + ": " +
+                                      std::generic_category().message(errno);
+        return false;
+    }
+    struct Sink {
+        int fd;
+        int err = 0;
+    } sink{out.get()};
+    const auto write_cb = [](void* opaque, mz_uint64, const void* buffer, size_t n) -> size_t {
+        auto* s = static_cast<Sink*>(opaque);
+        const auto* bytes = static_cast<const char*>(buffer);
+        for (size_t done = 0; done < n;) {
+            const auto w = ::write(s->fd, bytes + done, n - done);
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                s->err = errno;
+                return done;
+            }
+            done += static_cast<size_t>(w);
+        }
+        return n;
+    };
+    const bool extracted = mz_zip_reader_extract_to_callback(zip, index, write_cb, &sink, 0);
+    const int close_rc = ::close(out.get());
+    out.release();
+    if (!extracted || sink.err != 0 || close_rc != 0) {
+        error = "Failed to extract `" + dest.filename().string() + "`" +
+                (sink.err ? ": " + std::generic_category().message(sink.err) : std::string());
+        return false;
+    }
+    return true;
+#else
+    // LCOV_EXCL_START
+    if (fs::exists(fs::symlink_status(dest, ec))) {
+        error = "more than one archive entry extracts to `" + dest.filename().string() +
+                "` on this volume";
+        return false;
+    }
+    if (!mz_zip_reader_extract_to_file(zip, index, dest.string().c_str(), 0)) {
+        error = "Failed to extract `" + dest.filename().string() + "`";
+        return false;
+    }
+    return true;
+    // LCOV_EXCL_STOP
+#endif
+}
+
+bool verify_archive_entry_digests(void* zip_handle,
+                                  const std::vector<std::pair<std::string, std::string>>& digests,
+                                  std::vector<std::string>& issues) {
+    auto* zip = static_cast<mz_zip_archive*>(zip_handle);
+    bool ok = true;
+    std::vector<bool> matched(digests.size(), false);
+    const auto count = mz_zip_reader_get_num_files(zip);
+    for (mz_uint i = 0; i < count; ++i) {
+        mz_zip_archive_file_stat stat{};
+        if (!mz_zip_reader_file_stat(zip, i, &stat) || stat.m_is_directory)
+            continue;
+        const std::string name = fs::path(stat.m_filename).generic_string();
+        if (name == "files.sha256.json")
+            continue;
+        const auto it = std::find_if(digests.begin(), digests.end(),
+                                     [&](const auto& digest) { return digest.first == name; });
+        if (it == digests.end()) {
+            issues.push_back("sha256: unlisted archived file `" + name + "`");
+            ok = false;
+            continue;
+        }
+        matched[static_cast<std::size_t>(it - digests.begin())] = true;
+        size_t size = 0;
+        void* data = mz_zip_reader_extract_to_heap(zip, i, &size, 0);
+        if (!data) {
+            issues.push_back("sha256: missing archived file `" + name + "`");
+            ok = false;
+            continue;
+        }
+        const auto hash = pulp::runtime::sha256_hex(static_cast<const unsigned char*>(data), size);
+        mz_free(data);
+        if (it->second != "sha256-" + hash) {
+            issues.push_back("sha256: digest mismatch for `" + name + "`");
+            ok = false;
+        }
+    }
+    for (std::size_t i = 0; i < digests.size(); ++i) {
+        if (!matched[i]) {
+            issues.push_back("sha256: missing archived file `" + digests[i].first + "`");
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 bool snapshot_file(const fs::path& source, const fs::path& dest, std::string& error) {
@@ -605,6 +944,21 @@ int rename_exclusive(const fs::path& from, const fs::path& to) {
 
 } // namespace
 
+namespace {
+bool& index_write_fault() {
+    static bool fault = false;
+    return fault;
+}
+} // namespace
+
+void set_content_index_write_fault_for_testing(bool fault) {
+    index_write_fault() = fault;
+}
+
+bool content_index_write_fault_for_testing() {
+    return index_write_fault();
+}
+
 void set_content_exclusive_rename_fault_for_testing(int fault) {
 #ifndef _WIN32
     exclusive_rename_fault_for_testing() = fault;
@@ -617,9 +971,15 @@ ContentStage::~ContentStage() {
     std::error_code ec;
     if (!stage_.empty())
         fs::remove_all(stage_, ec);
-    // Innermost first; fs::remove leaves a directory that is not empty.
-    for (auto it = created_.rbegin(); it != created_.rend(); ++it)
-        fs::remove(*it, ec);
+    // Deepest first; fs::remove leaves a directory that is not empty, so a
+    // directory a published pack still lives in is kept, and one the pack was
+    // removed from again (a failed index write) goes.
+    auto created = created_;
+    std::stable_sort(created.begin(), created.end(), [](const fs::path& a, const fs::path& b) {
+        return std::distance(a.begin(), a.end()) > std::distance(b.begin(), b.end());
+    });
+    for (const auto& dir : created)
+        fs::remove(dir, ec);
 }
 
 bool ContentStage::create(const fs::path& plugin_root, std::string& error) {
@@ -702,6 +1062,10 @@ bool ContentStage::publish(const fs::path& dest, std::string& error) {
     std::vector<fs::path> made;
     if (!create_tracked(dest.parent_path(), made, error))
         return false;
+    // The stage owns the directories it made for `dest` until it is
+    // destroyed: if the caller removes `dest` again (an index write failed),
+    // they are removed too, and the data root is left as it was.
+    created_.insert(created_.end(), made.begin(), made.end());
     auto fail = [&](std::string why) {
         std::error_code ec;
         for (auto it = made.rbegin(); it != made.rend(); ++it)
