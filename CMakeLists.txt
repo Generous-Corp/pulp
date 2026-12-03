@@ -871,7 +871,13 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     if(PULP_UI_FROM_VELLUM_IN_TREE)
         pulp_vellum_in_tree_test_retired(pulp.vellum-closure-gate _pulp_closure_retired)
         pulp_vellum_in_tree_test_retired(pulp.vellum-view-core-pulp-kept _pulp_closure_retired)
-        pulp_vellum_in_tree_test_retired(pulp.vellum-closure-export-units _pulp_closure_retired)
+    endif()
+    # Retired on its own: each name's verdict is its own, so one entry being
+    # listed (or not) never decides another's registration.
+    set(_pulp_closure_export_units_retired FALSE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        pulp_vellum_in_tree_test_retired(pulp.vellum-closure-export-units
+            _pulp_closure_export_units_retired)
     endif()
     if(PULP_ENABLE_GPU)
         add_test(NAME pulp.vellum-closure-boundary
@@ -926,7 +932,7 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         set_tests_properties(pulp.vellum-closure-export-mentions PROPERTIES
             DEPENDS pulp.vellum-closure-boundary
             LABELS "pr")
-        if(NOT _pulp_closure_retired)
+        if(NOT _pulp_closure_export_units_retired)
             # The units the first export carries, checked exactly as export checks
             # them: provenance, configure, generated-input digests, Skia link
             # inputs, owned files, mirrored links and Pulp-owned mentions.
@@ -972,7 +978,7 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         set_tests_properties(pulp.vellum-closure-export-mentions PROPERTIES
             SKIP_RETURN_CODE 77
             LABELS "pr")
-        if(NOT _pulp_closure_retired)
+        if(NOT _pulp_closure_export_units_retired)
             add_test(NAME pulp.vellum-closure-export-units
                 COMMAND "${Python3_EXECUTABLE}" -c
                     "import sys; print('SKIP: Vellum export-unit check needs PULP_ENABLE_GPU=ON'); sys.exit(77)")
