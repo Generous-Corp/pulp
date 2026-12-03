@@ -1,0 +1,11 @@
+{
+ "name": "ui-free-header-closure-selftest",
+ "record": {
+  "entry": "tools/scripts/test_ui_free_header_closure.py",
+  "inputs": [
+   "tools/scripts/test_ui_free_header_closure.py",
+   "tools/scripts/ui_free_header_closure.py"
+  ],
+  "kind": "python"
+ }
+}
