@@ -14050,6 +14050,17 @@ about that path are not obvious:
   Vellum main's head equals the head recorded in the last *successful* run's
   receipt artifact, and it uploads that receipt only when the whole run is
   green, so a red night is retried on the next one rather than forgotten.
+- **A reuse source is usually a merge-queue run.** Vellum's GPU proof skips
+  the build when the tree is unchanged and names the run whose evidence it
+  reuses, and that run is normally the `merge_group` run on
+  `gh-readonly-queue/main/...` that built the same tree. The candidate runs
+  and a manual `vellum_run_id` pin must be main pushes, but each reuse hop
+  accepts a main push or a main merge-queue run (never a pull-request,
+  dispatch or other-branch run). Requiring a main push at every hop made
+  every resolve fail.
+- **Extraction requires tarfile's `data` filter** and refuses before writing
+  anything when the runner's Python lacks it (3.12 has it).
+
 ### Cutover trial deletion build
 
 `cutover-trial.yml` (manual dispatch only, GitHub-hosted `macos-15`, advisory)

@@ -299,7 +299,9 @@ stopped compiling and no Pulp check noticed.
   that filter is unavailable, and translates filter rejections into the
   resolver's normal failure status. A manual `vellum_run_id` pin is accepted
   only for a successful push run on Vellum `main` that contains the required
-  minimum commit; reuse hops apply the same rule.
+  minimum commit. A reuse hop (a proof run that names the run whose evidence
+  it reused) may also land on the `merge_group` run Vellum's main merge queue
+  ran for the same tree, but never on a pull-request or other-branch run.
 - **Runs without an SDK are passed over.** A green push run whose change the
   classifier skipped (an observatory-only commit, for example) builds and
   uploads nothing. A reused proof names its source run in a "Tree <sha> was

@@ -144,6 +144,23 @@ def _is_usable_run(run: dict) -> bool:
             and run.get("conclusion") == "success")
 
 
+MAIN_QUEUE_BRANCH_PREFIX = "gh-readonly-queue/main/"
+
+
+def _is_usable_reuse_source(run: dict) -> bool:
+    """Whether a run a reuse notice names may supply the proof: a main push,
+    or the merge-queue run that built the same tree before it reached main.
+    Vellum's proof reuses a queue run's evidence when the tree is unchanged,
+    so the queue run is the usual source. A pull-request or branch run never
+    is: its tree was not admitted to main."""
+    if run.get("name") != GPU_WORKFLOW_NAME or run.get("conclusion") != "success":
+        return False
+    if run.get("event") == "push":
+        return run.get("head_branch") == "main"
+    return (run.get("event") == "merge_group"
+            and str(run.get("head_branch") or "").startswith(MAIN_QUEUE_BRANCH_PREFIX))
+
+
 def reuse_source_run(text: bytes | str) -> int | None:
     """The source run id named by a reuse notice in annotation or log text.
     Only a run of this repository counts."""
@@ -172,9 +189,10 @@ def _reuse_chain(run: dict, fetch_artifacts, fetch_run, fetch_reuse_source,
             raise ResolveError(f"reuse chain {trail} -> {source_id} loops")
         chain.append(source_id)
         current = fetch_run(source_id)
-        if not _is_usable_run(current):
+        if not _is_usable_reuse_source(current):
             raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))}: run {source_id} "
-                               f"is not a successful '{GPU_WORKFLOW_NAME}' push on main")
+                               f"is not a successful '{GPU_WORKFLOW_NAME}' main push or "
+                               f"main merge-queue run")
     raise ResolveError(f"reuse chain {' -> '.join(map(str, chain))} exceeds {max_depth} runs")
 
 

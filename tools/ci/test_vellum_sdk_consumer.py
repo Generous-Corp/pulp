@@ -143,9 +143,21 @@ class SelectRunTests(unittest.TestCase):
         with self.assertRaisesRegex(vsc.ResolveError, "not a successful"):
             self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, conclusion="failure")})
 
-    def test_source_that_is_not_a_main_push_is_refused(self):
-        with self.assertRaisesRegex(vsc.ResolveError, "push on main"):
-            self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: _run(20, branch="feature/x")})
+    def test_source_that_is_not_main_provenance_is_refused(self):
+        for source in (_run(20, branch="feature/x"),
+                       _run(20, event="pull_request", branch="feature/x"),
+                       _run(20, event="merge_group", branch="gh-readonly-queue/release/pr-1-abc"),
+                       _run(20, event="workflow_dispatch")):
+            with self.subTest(source=source), \
+                    self.assertRaisesRegex(vsc.ResolveError, "main push or main merge-queue run"):
+                self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: source})
+
+    def test_main_merge_queue_source_is_accepted(self):
+        # Vellum's proof reuses the queue run that built the same tree, so a
+        # main push run's reuse notice usually names a merge_group run.
+        queue = _run(20, event="merge_group", branch="gh-readonly-queue/main/pr-949-bb4fd53d")
+        run, artifact = self._reuse([_run(30)], {20: self.LIVE}, {30: 20}, {20: queue})
+        self.assertEqual((run["id"], artifact["id"]), (20, 20))
 
     def test_zero_artifact_without_reuse_pointer_still_fails(self):
         with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
