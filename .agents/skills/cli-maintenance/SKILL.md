@@ -2602,18 +2602,27 @@ a path inside the tree must not reach a file outside it). It checks twice:
   without following links, refusing links, hard-linked files, FIFOs and
   devices.
 
-An absent or empty destination takes the staging directory whole by one rename,
-so an archive's read-only directory never moves between parents (that needs
-write permission on the directory itself); otherwise directories are made
-owner-writable before the move and before the staging is removed. Pass `&error`
+The archive is snapshotted into the private staging directory first, so the
+checksum, the member list and the extraction read the same bytes. An absent
+destination takes the extracted tree by one exclusive rename; an existing one
+is merged the way tar writes into a tree (directories merged and keep their
+mode, files replaced, unnamed entries kept). The merge works only relative to
+descriptors opened with `O_DIRECTORY|O_NOFOLLOW` (`fstatat`, `openat`,
+`unlinkat`, and an atomic no-replace `renameat`: `renameatx_np(RENAME_EXCL)`
+on macOS, `renameat2(RENAME_NOREPLACE)` through `syscall` on Linux, failing
+closed where neither exists), so renaming a destination directory or swapping
+one for a link mid-merge cannot redirect a write outside the tree. Windows
+merges by path, best-effort against a concurrent writer. Pass `&error`
 to get the reason. Report a path with `lexically_relative`: `fs::relative`
 resolves the link being reported. The extractors run with argument vectors,
 never through `/bin/sh -c`, and a relative zip path gets `./` so `unzip` cannot
 read it as an option. macOS `unzip` and bsdtar refuse some escapes by
 themselves, so a test must assert the member-list reason, not only that the
 archive was refused. `importer_install` reads `skill_source` only as a relative
-path with no root name, no root directory and no `..`, naming a regular,
-unlinked file inside the unpacked package.
+path with no root name, no root directory and no `..`, through
+`read_regular_file_beneath`: every component is opened beneath the package
+root without following a link, and the type, link count and bytes all come
+from the one opened descriptor.
 
 ## `$PULP_HOME/cache` holds directories, not only files
 
