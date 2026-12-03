@@ -22,15 +22,38 @@ if(NOT _n EQUAL 1)
     message(FATAL_ERROR "expected one generated PulpTargets.cmake, found ${_n}: ${_exports}")
 endif()
 
-# Every link item that names Pulp's Skia, a Dawn or wgpu-native, in any form an
-# export can spell it: a bare or namespaced target (webgpu, wgpu-native,
-# skia::skia, dawn::webgpu_dawn), any target in such a vendor's namespace
-# (wgpu::native), a library path of any kind (libdawn_proc_compat.a,
-# libwgpu_native.dylib, wgpu_native.dll.lib), or either wrapped in generator
-# expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>), or a linker
-# flag (-lwgpu_native, -Wl,-lwebgpu, -l:libwgpu_native.so). The items are
-# the pieces left after splitting on the genex punctuation, keeping "::" and
-# a Windows drive's colon (C:/sdk/lib/wgpu_native.dll.lib stays one item).
+# Every link item that names Pulp's Skia, a Dawn or wgpu-native. The matcher
+# normalizes rather than enumerating spellings: each link list is split into
+# items on generator-expression punctuation (keeping "::" and a Windows
+# drive's colon), and each item is reduced to the names it carries by
+# stripping a -framework or -l flag, the directory (either separator), the
+# lib prefix and the library extensions (.a, .so and its versions, .dylib,
+# .lib, .dll, .tbd, .framework). A namespaced target carries every segment of
+# its name. An item is forbidden when any of its names, case-insensitively,
+# starts with skia, dawn, webgpu or wgpu. The one Dawn an export may link,
+# Vellum::SkiaDawnProvider, is named exactly and allowed.
+function(_pulp_link_item_names item out)
+    string(TOLOWER "${item}" _x)
+    string(REPLACE "\\" "/" _x "${_x}")
+    string(REGEX REPLACE "^-framework[ \t]+" "" _x "${_x}")
+    string(REGEX REPLACE "^-l" "" _x "${_x}")
+    string(REGEX REPLACE "^.*/" "" _x "${_x}")
+    string(REPLACE "::" ";" _segments "${_x}")
+    set(_names "")
+    foreach(_name IN LISTS _segments)
+        string(REGEX REPLACE "^lib" "" _name "${_name}")
+        set(_previous "")
+        while(NOT _name STREQUAL _previous)
+            set(_previous "${_name}")
+            string(REGEX REPLACE "\\.(a|so|dylib|lib|dll|tbd|framework|[0-9]+)$" "" _name "${_name}")
+        endwhile()
+        if(NOT _name STREQUAL "")
+            list(APPEND _names "${_name}")
+        endif()
+    endforeach()
+    set(${out} "${_names}" PARENT_SCOPE)
+endfunction()
+
 function(_pulp_forbidden_links links out)
     string(REPLACE "::" "@PULP_NS@" _flat "${links}")
     string(REGEX REPLACE "(^|[;<>,:])([A-Za-z]):([/\\])" "\\1\\2@PULP_DRIVE@\\3"
@@ -41,19 +64,17 @@ function(_pulp_forbidden_links links out)
     set(_bad "")
     foreach(_item IN LISTS _flat)
         string(STRIP "${_item}" _item)
-        if(_item STREQUAL "")
+        string(TOLOWER "${_item}" _lower)
+        if(_item STREQUAL "" OR _lower STREQUAL "vellum::skiadawnprovider")
             continue()
         endif()
-        string(TOLOWER "${_item}" _lower)
-        string(REPLACE "\\" "/" _path "${_lower}")
-        get_filename_component(_base "${_path}" NAME)
-        if(_lower MATCHES "^skia::"
-           OR _lower MATCHES "^-l(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*$"
-           OR _lower MATCHES "^(skia|dawn|webgpu|wgpu)[a-z0-9_-]*::"
-           OR _lower MATCHES "^([a-z0-9_]+::)?(skia|(dawn|webgpu|wgpu)[a-z0-9_-]*)$"
-           OR _base MATCHES "^(lib)?(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*\\.(a|lib|dylib|so|dll)(\\.[0-9.]+)?$")
-            list(APPEND _bad "${_item}")
-        endif()
+        _pulp_link_item_names("${_item}" _names)
+        foreach(_name IN LISTS _names)
+            if(_name MATCHES "^(skia|dawn|webgpu|wgpu)")
+                list(APPEND _bad "${_item}")
+                break()
+            endif()
+        endforeach()
     endforeach()
     set(${out} "${_bad}" PARENT_SCOPE)
 endfunction()

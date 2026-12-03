@@ -31,40 +31,70 @@ function(_run_case name links out_rc out_text)
     set(${out_text} "${_out}${_err}" PARENT_SCOPE)
 endfunction()
 
-# name | link list, with ^ for ; | the item the refusal must name
-set(_refused
-    "bare-target|Pulp::gpu-device^webgpu|webgpu"
-    "link-only|Pulp::gpu-device^$<LINK_ONLY:webgpu>|webgpu"
-    "namespaced-dawn|Pulp::gpu-device^dawn::webgpu_dawn|dawn::webgpu_dawn"
-    "wgpu-dylib-in-config-genex|$<$<CONFIG:Release>:/sdk/lib/libwgpu_native.dylib>|/sdk/lib/libwgpu_native.dylib"
-    "wgpu-implib|Pulp::gpu-device^C:/sdk/lib/wgpu_native.dll.lib|C:/sdk/lib/wgpu_native.dll.lib"
-    "wgpu-implib-in-genex|$<LINK_ONLY:D:\\sdk\\lib\\wgpu_native.lib>|D:\\sdk\\lib\\wgpu_native.lib"
-    "wgpu-so|/sdk/lib/libwgpu_native.so|/sdk/lib/libwgpu_native.so"
-    "dawn-archive|Pulp::gpu-device^/sdk/lib/libdawn_proc_compat.a|/sdk/lib/libdawn_proc_compat.a"
-    "wgpu-hyphenated-target|Pulp::gpu-device^wgpu-native|wgpu-native"
-    "wgpu-namespaced-target|Pulp::gpu-device^$<LINK_ONLY:wgpu::native>|wgpu::native"
-    "dawn-namespace|Pulp::gpu-device^Dawn::dawn_native|Dawn::dawn_native"
-    "linker-flag|Pulp::gpu-device^-lwgpu_native|-lwgpu_native"
-    "linker-flag-via-wl|Pulp::gpu-device^-Wl,-lwebgpu|-lwebgpu"
-    "linker-flag-file|$<LINK_ONLY:-l:libwgpu_native.so>|libwgpu_native.so"
-    "skia-target|Pulp::gpu-device^skia::skia|skia::skia"
-    "skia-archive|$<LINK_ONLY:/sdk/lib/libskia.a>|/sdk/lib/libskia.a")
-
+# The forbidden links are generated as a cross product, so no spelling class
+# is left to a hand-written list: every forbidden name, in every form an
+# export can carry it (bare, in or as a namespace, as -l or -framework, as a
+# static, versioned shared, macOS, text-stub, framework or Windows library
+# path with either separator), unwrapped and inside each generator-expression
+# wrapper. Each is linked by its own target in one export, and the refusal
+# must name every one of those targets. Allowed links sit beside them in a
+# target that must not be named.
+set(_names skia Dawn_Native webgpu_dawn wgpu_native wgpu-native)
+set(_forms
+    "@N@" "vendorx::@N@" "@N@::core" "-l@N@" "-Wl,-l@N@" "-l:lib@N@.so" "-framework @N@"
+    "/sdk/lib/lib@N@.a" "/sdk/lib/lib@N@.so.1.2" "/sdk/lib/lib@N@.dylib" "/sdk/lib/lib@N@.tbd"
+    "/sdk/Frameworks/@N@.framework" "C:/sdk/lib/@N@.lib" "D:\\sdk\\lib\\@N@.dll.lib")
+set(_wrappers "@X@" "$<LINK_ONLY:@X@>" "$<$<CONFIG:Release>:@X@>")
+set(_export "${_device}")
+set(_cases "")
+set(_n 0)
+foreach(_name IN LISTS _names)
+    foreach(_form IN LISTS _forms)
+        string(REPLACE "@N@" "${_name}" _item "${_form}")
+        foreach(_wrapper IN LISTS _wrappers)
+            string(REPLACE "@X@" "${_item}" _link "${_wrapper}")
+            math(EXPR _n "${_n} + 1")
+            string(REPLACE "\\" "\\\\" _escaped "${_link}")
+            string(APPEND _export
+                "add_library(Pulp::case-${_n} INTERFACE IMPORTED)\n"
+                "set_target_properties(Pulp::case-${_n} PROPERTIES\n"
+                "  INTERFACE_LINK_LIBRARIES \"Pulp::gpu-device;${_escaped}\"\n)\n")
+            list(APPEND _cases "${_n}")
+            set(_case_link_${_n} "${_link}")
+        endforeach()
+    endforeach()
+endforeach()
+string(APPEND _export
+    "add_library(Pulp::allowed INTERFACE IMPORTED)\n"
+    "set_target_properties(Pulp::allowed PROPERTIES\n"
+    "  INTERFACE_LINK_LIBRARIES \"Pulp::gpu-device;$<LINK_ONLY:pulp::runtime>;Vellum::SkiaDawnProvider;"
+    "/sdk/lib/libvellum-skia-dawn-provider-58490c5d53ce.dylib;Threads::Threads;"
+    "$<$<PLATFORM_ID:Darwin>:-framework Metal>;-framework QuartzCore;-lm;C:/sdk/lib/pulp-runtime.lib\"\n)\n")
+file(WRITE "${WORK_DIR}/cross.cmake" "${_export}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${WORK_DIR}" "-DEXPORT_FILE=${WORK_DIR}/cross.cmake"
+            -P "${CHECKER}"
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+set(_text "${_out}${_err}")
 set(_failures "")
-foreach(_case IN LISTS _refused)
-    string(REPLACE "|" ";" _parts "${_case}")
-    list(GET _parts 0 _name)
-    list(GET _parts 1 _links)
-    list(GET _parts 2 _item)
-    _run_case("${_name}" "${_links}" _rc _text)
-    string(FIND "${_text}" "Pulp::gpu-compute links ${_item}" _at)
-    if(_rc EQUAL 0 OR _at EQUAL -1)
-        list(APPEND _failures "${_name}: expected a refusal naming '${_item}' (rc ${_rc}): ${_text}")
+if(_rc EQUAL 0)
+    list(APPEND _failures "the cross-product export passed: ${_text}")
+endif()
+foreach(_k IN LISTS _cases)
+    string(FIND "${_text}" "Pulp::case-${_k} links " _at)
+    if(_at EQUAL -1)
+        list(APPEND _failures "not refused: ${_case_link_${_k}}")
     endif()
 endforeach()
+string(FIND "${_text}" "Pulp::allowed links" _allowed_at)
+if(NOT _allowed_at EQUAL -1)
+    list(APPEND _failures "an allowed link was refused: ${_text}")
+endif()
 
+# The same allowed links alone pass, so the refusal above is not the export
+# failing as a whole.
 _run_case(clean
-    "Pulp::gpu-device^$<LINK_ONLY:pulp::runtime>^Vellum::SkiaDawnProvider^$<$<PLATFORM_ID:Darwin>:-framework Metal>"
+    "Pulp::gpu-device^$<LINK_ONLY:pulp::runtime>^Vellum::SkiaDawnProvider^/sdk/lib/libvellum-skia-dawn-provider-58490c5d53ce.dylib^$<$<PLATFORM_ID:Darwin>:-framework Metal>^-lm"
     _rc _text)
 if(NOT _rc EQUAL 0)
     list(APPEND _failures "clean: an export linking only the provider was refused: ${_text}")
@@ -120,5 +150,4 @@ if(_failures)
     list(JOIN _failures "\n  " _joined)
     message(FATAL_ERROR "sdk-export-single-dawn-cases:\n  ${_joined}")
 endif()
-list(LENGTH _refused _n)
-message(STATUS "sdk-export-single-dawn-cases: ${_n} forbidden spellings and a nested install refused, clean export and tree pass, stray script ignored")
+message(STATUS "sdk-export-single-dawn-cases: ${_n} generated forbidden links and a nested install refused, allowed links and a clean tree pass, stray script ignored")
