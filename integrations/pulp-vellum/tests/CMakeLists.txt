@@ -276,13 +276,16 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         # statically linked runtime. Measurements only; the table goes to
         # stdout. The environment keeps format-core's editor gate open. A
         # tree whose UI comes from Vellum has no Pulp editor stack, so it
-        # builds the Vellum side only.
+        # builds the Vellum side only and retires the Pulp side by name
+        # (PulpVellumUiInTreeTests.cmake). It asks before the platform
+        # condition, so the name is asked about wherever this block runs.
+        pulp_test_retired_in_vellum_mode(pulp-editor-first-frame-ab-pulp _ffab_pulp_retired)
         if(APPLE AND NOT PULP_IOS AND TARGET pulp-vellum-scripted AND TARGET pulp-format-view)
             set(_ffab_src ${PULP_ROOT_DIR}/test/test_editor_open_first_frame_ab_macos.mm)
             set(_ffab_env CI=0 PULP_HEADLESS=0 PULP_TEST_MODE=0 PULP_DISABLE_PLUGIN_EDITOR=0
                 MTL_DEBUG_LAYER=0)
             set(_ffab_stacks vellum)
-            if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+            if(NOT _ffab_pulp_retired)
                 list(PREPEND _ffab_stacks pulp)
                 add_executable(pulp-test-editor-first-frame-ab-pulp ${_ffab_src})
                 target_compile_definitions(pulp-test-editor-first-frame-ab-pulp PRIVATE
