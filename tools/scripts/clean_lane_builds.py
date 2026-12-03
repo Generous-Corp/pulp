@@ -10,7 +10,9 @@ It is a DRY RUN by default: it lists what it would reclaim and prints a plan
 id. `--yes --plan-id <id>` acts on exactly that plan. Per lane it considers:
 
   * build output directories at the top level of a checkout (`build`,
-    `build-*`, `build_*`, `_build`, `.build`, `DerivedData`);
+    `build-*`, `build_*`, `_build`, `.build`, `DerivedData`) that prove they
+    are CMake build trees: a `CMakeCache.txt` whose `CMAKE_CACHEFILE_DIR` is
+    the directory itself. A build-named directory without that proof is data;
   * directories a person enrolled as disposable by putting a
     `.reaper-disposable` file in them (an extracted SDK copy, a package
     staging tree). Nothing else is ever guessed to be disposable: a directory
@@ -20,9 +22,11 @@ id. `--yes --plan-id <id>` acts on exactly that plan. Per lane it considers:
 A build or enrolled entry is reclaimable only when ALL of these hold:
 
   1. the checkout's HEAD is an ancestor of the remote default branch, or a
-     pull request containing HEAD is merged or closed and none is open
-     (`ghread` for Generous-Corp, `ghapp` for danielraffel);
-  2. nothing in the checkout was modified in the last `--idle-hours` (48);
+     pull request containing HEAD is merged into the default branch or closed
+     and none is open (`ghread` for Generous-Corp, `ghapp` for danielraffel);
+     a merge into an unknown default branch never counts;
+  2. nothing in the checkout was modified in the last `--idle-hours` (48),
+     apart from this pass's own removals;
   3. no live process has a cwd or open file under the checkout;
   4. the tracked tree is clean;
   5. the entry holds no tracked file, no `.reaper-keep` marker, and no git
@@ -34,9 +38,12 @@ A whole lane is reclaimable only when every checkout in it has a head that
 reached the default branch or a merged PR (a closed, unmerged PR frees builds
 but never the lane), is clean (rule 4, with no untracked or git-ignored files
 outside build and enrolled entries), owns no linked worktree, records no active
-worktree lineage, and every local branch, tag and ref is durable: reachable from
-a tip that `git ls-remote` reports now, or the head of a merged PR into the
-default branch. Local remote-tracking refs are never trusted. The lane holds no
+worktree lineage, and every ref it holds is durable. Remote-tracking refs count
+as refs: a stale one can be the last copy of history the server deleted. A
+commit is durable when it is reachable from a tip `git ls-remote` reports now
+(and that tip is present locally to prove it), or when it is exactly the head
+of a pull request merged into the known default branch. An annotated tag is
+durable only when the remote reports that exact tag object. The lane holds no
 file or directory outside its checkouts and no `.reaper-keep` marker; it has
 been idle for `--lane-idle-days` (7), nothing is open under it, and no git
 repository other than the lane's checkouts hides anywhere inside it, including
@@ -52,14 +59,17 @@ reclamation instead of passing it.
 Acting: the plan id covers the root and, for every reclaimable target, its
 path, device, inode and modification time, so any change since the dry run
 refuses the whole pass. Before each removal the target is assessed again from
-scratch (a fresh process listing, no cached PR answers), its identity must
-match the plan, it is renamed to a `.reaping-*` sibling that is recorded in a
-journal at `<root>/.lane-reaper-journal.json` before the rename, the renamed
-object is checked against the plan and the keep and idle gates once more
-(a failure renames it back), and only then is that renamed path deleted. A
-`.reaping-*` name that the journal does not vouch for (same path, same inode)
-is ordinary data and is never touched; a journaled one left by an interrupted
-deletion is finished on the next run.
+scratch (a fresh process listing, no cached PR answers) and its identity must
+match the plan. The removal is bound to the parent directory it was assessed
+in: the parent is opened without following links, its identity checked, and
+the entry renamed to a `.reaping-*` name and deleted through that open
+directory. After the rename a fresh process listing, the keep markers on the
+entry and every directory above it, and the idle gate are checked once more,
+and any doubt renames the entry back. `--yes` refuses to run on a Python that
+cannot remove a tree through an open directory without following links.
+
+An interrupted removal leaves a `.reaping-*` directory. The tool never deletes
+one: it reports it as a leftover that needs a person, and it holds its lane.
 
 Usage:
     clean_lane_builds.py --root /path/to/lanes                       # dry run, prints a plan id
@@ -81,6 +91,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -93,8 +104,8 @@ DISPOSABLE_MARKER = ".reaper-disposable"
 ROOT_NAME = "lanes"
 ROOT_MARKER = ".lane-reaper-root"
 REAPING_PREFIX = ".reaping-"
-JOURNAL_NAME = ".lane-reaper-journal.json"
 LOCK_NAME = ".lane-reaper.lock"
+CMAKE_CACHE = "CMakeCache.txt"
 EXIT_REFUSED = 2
 EXIT_INSTRUMENT_UNAVAILABLE = 3
 
@@ -207,12 +218,29 @@ class PrStates:
             except (OSError, ValueError):
                 self.disk = {}
 
+    def _fetch(self, owner: str, repo: str, sha: str) -> tuple[list | None, str]:
+        env_name = PROVIDERS.get(owner.lower())
+        if env_name is None:
+            return None, f"no PR provider for owner {owner}"
+        exe = os.environ.get(env_name, PROVIDER_DEFAULTS[env_name])
+        if shutil.which(exe) is None and not os.path.isfile(exe):
+            return None, f"{exe} not found"
+        self.calls += 1
+        rc, out = run([exe, "api", f"repos/{owner}/{repo}/commits/{sha}/pulls"], timeout=120)
+        try:
+            prs = json.loads(out)
+        except ValueError:
+            prs = None
+        if rc != 0 or not isinstance(prs, list) or not all(isinstance(pr, dict) for pr in prs):
+            return None, f"{exe} api failed or returned an unexpected payload (rc={rc})"
+        return prs, "api"
+
     def lookup(self, owner: str, repo: str, sha: str, default_branch: str | None = None) -> tuple[str, str]:
         """Return (state, detail); state is merged|closed|open|none|error.
 
-        `merged` means merged into `default_branch`; a PR merged into any other
-        branch reads as `closed`, because its commits are not in the default
-        branch.
+        `merged` means merged into `default_branch`. A PR merged into any other
+        branch, or into a default branch that is not known, reads as `closed`,
+        because its commits are not known to be in the default branch.
         """
         key = f"{owner}/{repo}@{sha}@{default_branch or ''}".lower()
         if key in self.mem:
@@ -221,29 +249,16 @@ class PrStates:
         if hit and self.ttl and time.time() - hit.get("at", 0) < self.ttl:
             self.mem[key] = hit["state"]
             return hit["state"], "cached"
-        env_name = PROVIDERS.get(owner.lower())
-        if env_name is None:
-            return "error", f"no PR provider for owner {owner}"
-        exe = os.environ.get(env_name, PROVIDER_DEFAULTS[env_name])
-        if shutil.which(exe) is None and not os.path.isfile(exe):
-            return "error", f"{exe} not found"
-        self.calls += 1
-        rc, out = run([exe, "api", f"repos/{owner}/{repo}/commits/{sha}/pulls"], timeout=120)
-        try:
-            prs = json.loads(out)
-        except ValueError:
-            prs = None
-        if rc != 0 or not isinstance(prs, list):
-            return "error", f"{exe} api failed (rc={rc})"
+        prs, detail = self._fetch(owner, repo, sha)
+        if prs is None:
+            return "error", detail
         state = "none"
         for pr in prs:
-            if not isinstance(pr, dict):
-                return "error", "unexpected API payload"
             if pr.get("state") == "open":
                 state = "open"
                 break
             base = (pr.get("base") or {}).get("ref") if isinstance(pr.get("base"), dict) else None
-            if pr.get("merged_at") and (default_branch is None or base == default_branch):
+            if pr.get("merged_at") and default_branch is not None and base == default_branch:
                 state = "merged"
             elif pr.get("state") == "closed" and state != "merged":
                 state = "closed"
@@ -252,84 +267,83 @@ class PrStates:
             self.disk[key] = {"state": state, "at": time.time()}
         return state, "api"
 
+    def merged_head(self, owner: str, repo: str, sha: str, default_branch: str | None) -> tuple[bool, str]:
+        """True only when a PR whose head is exactly `sha` merged into the known default branch."""
+        if not default_branch:
+            return False, "the remote's default branch is unknown"
+        prs, detail = self._fetch(owner, repo, sha)
+        if prs is None:
+            return False, detail
+        for pr in prs:
+            head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
+            base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
+            if pr.get("merged_at") and base.get("ref") == default_branch and head.get("sha") == sha:
+                return True, "the head of a merged PR"
+        return False, "not the head of a PR merged into the default branch"
+
     def save(self) -> None:
         if not self.cache_file or not self.ttl:
             return
+        tmp = None
         try:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.cache_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.disk), encoding="utf-8")
+            # A new, exclusively created file: a link or file planted at a
+            # predictable name is never opened, truncated or followed.
+            fd, tmp = tempfile.mkstemp(prefix=".pr-states-", dir=self.cache_file.parent)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.disk, f)
             os.replace(tmp, self.cache_file)
+            tmp = None
         except OSError:
             pass
-
-
-# ---------------------------------------------------------------------------
-# Quarantine journal
-# ---------------------------------------------------------------------------
-
-class Journal:
-    """Records every `.reaping-*` path this tool created, before it creates it.
-
-    A quarantine is trusted only when the journal names its path and the object
-    there still has the recorded device and inode, so a person's own directory
-    that happens to start with `.reaping-` is never mistaken for one.
-    """
-
-    def __init__(self, root: Path) -> None:
-        self.path = root / JOURNAL_NAME
-        self.entries: dict[str, dict] = {}
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("quarantines"), dict):
-                self.entries = data["quarantines"]
-        except (OSError, ValueError):
-            self.entries = {}
-
-    def _write(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"quarantines": self.entries}, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.path)
-
-    def record(self, quarantine: Path, dev: int, ino: int, kind: str, original: Path) -> None:
-        self.entries[str(quarantine)] = {"dev": dev, "ino": ino, "kind": kind, "original": str(original)}
-        self._write()
-
-    def forget(self, quarantine: Path) -> None:
-        if self.entries.pop(str(quarantine), None) is not None:
-            self._write()
-
-    def verified(self, path: Path) -> bool:
-        entry = self.entries.get(str(path))
-        if not entry:
-            return False
-        st = ident(path)
-        return st is not None and st[0] == entry.get("dev") and st[1] == entry.get("ino") \
-            and not path.is_symlink()
-
-    def pending(self) -> list[tuple[Path, dict]]:
-        return [(Path(k), v) for k, v in sorted(self.entries.items()) if self.verified(Path(k))]
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
 
 # ---------------------------------------------------------------------------
 # Filesystem measurements
 # ---------------------------------------------------------------------------
 
-def modified_since(path: Path, cutoff: float) -> bool | None:
-    """True when anything under path is newer than cutoff; None if unknown."""
+def find_pattern(path: str) -> str:
+    """A literal path for find's -path, with its glob characters escaped."""
+    return re.sub(r"([\\*?\[\]])", r"\\\1", path)
+
+
+def modified_since(path: Path, cutoff: float, own: dict[str, int] | None = None) -> bool | None:
+    """True when anything under path is newer than cutoff; None if unknown.
+
+    `own` maps directories this pass removed an entry from to the modification
+    time each had right after that removal. Such a directory counts as modified
+    only when its time has moved again since, so the pass's own removals never
+    read as activity while any other change still does.
+    """
     stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(cutoff))
+    real = os.path.realpath(path)
+    mine = {d: t for d, t in (own or {}).items() if d == real or d.startswith(real + os.sep)}
+    excluded: list[str] = []
+    for d in sorted(mine):
+        excluded += ["!", "-path", find_pattern(d)]
     try:
-        p = subprocess.run(["find", os.path.realpath(path), "-newermt", stamp,
-                            "-print", "-quit"], capture_output=True, text=True, encoding="utf-8",
-                           timeout=1800)
+        p = subprocess.run(["find", real, "-newermt", stamp, *excluded, "-print", "-quit"],
+                           capture_output=True, text=True, encoding="utf-8", timeout=1800)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.stdout.strip():
         return True
-    return False if p.returncode == 0 else None
+    if p.returncode != 0:
+        return None
+    for d, recorded in mine.items():
+        try:
+            st = os.lstat(d)
+        except OSError:
+            return None
+        if st.st_mtime_ns != recorded and st.st_mtime > cutoff:
+            return True
+    return False
 
 
 def disk_bytes(path: Path) -> int:
@@ -351,7 +365,7 @@ def safe_scandir(d: Path):
         return []
 
 
-def find_checkouts(root: Path, ctx: "Context", max_depth: int = 3) -> list[Path]:
+def find_checkouts(root: Path, max_depth: int = 3) -> list[Path]:
     """Directories holding a `.git`, not descending into a checkout."""
     found: list[Path] = []
 
@@ -360,7 +374,7 @@ def find_checkouts(root: Path, ctx: "Context", max_depth: int = 3) -> list[Path]
             if e.is_symlink() or not e.is_dir(follow_symlinks=False):
                 continue
             p = Path(e.path)
-            if ctx.quarantined(p):
+            if e.name.startswith(REAPING_PREFIX):
                 continue
             if is_checkout(p):
                 found.append(p)
@@ -422,6 +436,7 @@ class Item:
     reasons: list[str] = field(default_factory=list)
     ident: tuple[int, int, int] | None = None
     cutoff: float = 0.0   # the idle cutoff its gate used; checked again after the rename
+    parent_ident: tuple[int, int, int] | None = None
 
 
 @dataclass
@@ -429,12 +444,10 @@ class Context:
     root: Path
     live: LiveFiles
     prs: PrStates
-    journal: Journal
     idle_cutoff: float
     lane_cutoff: float
-
-    def quarantined(self, path: Path) -> bool:
-        return self.journal.verified(path)
+    # Directories this pass removed an entry from, with their time afterwards.
+    own: dict[str, int] = field(default_factory=dict)
 
 
 def keep_marked(path: Path) -> bool:
@@ -498,50 +511,71 @@ def merged_state(co: Path, ctx: Context, allow_closed: bool = True) -> tuple[boo
 
 
 def durable_copies(co: Path, ctx: Context) -> tuple[bool, str]:
-    """Every local branch, tag and ref has a durable copy on the remote right now.
+    """Every ref the clone holds has a durable copy on the remote right now.
 
-    The remote is asked (`git ls-remote`), never the local remote-tracking refs:
-    a deleted or force-pushed branch still has a tracking ref here. A ref tip is
-    durable when it is, or is an ancestor of, a tip the remote reports now (that
-    tip must be present locally to prove it), or when it is the head of a pull
-    request merged into the default branch.
+    Every local ref counts, remote-tracking refs included: a stale tracking ref
+    can be the last local copy of history the server deleted. The remote is
+    asked (`git ls-remote`), never the local tracking refs. A commit is durable
+    when it is reachable from a tip the remote reports now (the tip must be
+    present locally to prove it), or when it is exactly the head of a pull
+    request merged into the known default branch. An annotated tag is durable
+    only when the remote reports that exact tag object.
     """
     rc, out = git(co, "ls-remote", "--symref", "origin", timeout=120)
     if rc != 0 or not out.strip():
         return False, "the remote could not be listed"
-    tips: set[str] = set()
+    remote: set[str] = set()
     default = None
     for line in out.splitlines():
         parts = line.split("\t")
         if line.startswith("ref: ") and len(parts) == 2 and parts[1] == "HEAD":
             default = parts[0][len("ref: refs/heads/"):] if parts[0].startswith("ref: refs/heads/") else None
         elif len(parts) == 2 and re.fullmatch(r"[0-9a-f]{40,64}", parts[0]):
-            tips.add(parts[0])
-    if not tips:
+            remote.add(parts[0])
+    if not remote:
         return False, "the remote reported no refs"
-    rc, refs = git(co, "for-each-ref", "--format=%(objectname) %(refname)")
+    rc, refs = git(co, "for-each-ref", "--format=%(objectname) %(objecttype) %(refname)")
     if rc != 0:
         return False, "local refs unreadable"
-    local: dict[str, str] = {}
+    commits: dict[str, str] = {}
     for line in refs.splitlines():
-        sha, _, name = line.partition(" ")
-        if name and not name.startswith("refs/remotes/") and not name.startswith("refs/stash"):
-            local[sha] = name
+        sha, kind, name = (line.split(" ", 2) + ["", ""])[:3]
+        if not name or name.startswith("refs/stash"):
+            continue
+        if kind == "tag":
+            if sha not in remote:
+                return False, f"{name} is an annotated tag the remote does not hold"
+            continue
+        commits.setdefault(sha, name)
     rc, head = git(co, "rev-parse", "HEAD")
-    if rc == 0 and head.strip():
-        local.setdefault(head.strip(), "HEAD")
+    if rc != 0 or not head.strip():
+        return False, "HEAD unreadable"
+    commits.setdefault(head.strip(), "HEAD")
+    # The remote tips this clone holds; only those can prove reachability.
+    p = subprocess.run(["git", "-C", str(co), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                       input="\n".join(sorted(remote)) + "\n", capture_output=True, text=True,
+                       encoding="utf-8", env=git_env(), timeout=600)
+    if p.returncode != 0:
+        return False, "local objects unreadable"
+    present = [ln.split()[0] for ln in p.stdout.splitlines()
+               if len(ln.split()) == 2 and ln.split()[1] in ("commit", "tag")]
+    # One walk: every local commit not reachable from a present remote tip.
+    stdin = "\n".join([*sorted(commits), *(f"^{t}" for t in present)]) + "\n"
+    p = subprocess.run(["git", "-C", str(co), "rev-list", "--stdin"], input=stdin, capture_output=True,
+                       text=True, encoding="utf-8", env=git_env(), timeout=1800)
+    if p.returncode != 0:
+        return False, "reachability could not be computed"
+    unreachable = set(p.stdout.split())
     url = origin_url(co)
     parsed = parse_remote(url) if url else None
-    for sha, name in sorted(local.items(), key=lambda kv: kv[1]):
-        if sha in tips:
-            continue
-        if any(git(co, "merge-base", "--is-ancestor", sha, tip)[0] == 0 for tip in tips):
+    for sha, name in sorted(commits.items(), key=lambda kv: kv[1]):
+        if sha not in unreachable:
             continue
         if parsed is None:
             return False, f"{name} is not on the remote and origin is not a recognised GitHub remote"
-        state, detail = ctx.prs.lookup(parsed[0], parsed[1], sha, default)
-        if state != "merged":
-            return False, f"{name} has no durable copy on the remote (PR state {state})"
+        ok, why = ctx.prs.merged_head(parsed[0], parsed[1], sha, default)
+        if not ok:
+            return False, f"{name} has no durable copy on the remote ({why})"
     return True, "every ref is on the remote"
 
 
@@ -575,26 +609,47 @@ def lineage_active(co: Path) -> bool:
     return any(line.split()[-1:] == ["active"] for line in out.splitlines())
 
 
-def candidates(co: Path, ctx: Context) -> list[tuple[str, Path]]:
-    """Top-level entries that may be reclaimed: build output, or enrolled as disposable."""
+def cmake_build(path: Path) -> bool:
+    """True when path holds the CMake cache of a build configured in path itself."""
+    cache = path / CMAKE_CACHE
+    try:
+        st = os.lstat(cache)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 64 * 1024 * 1024:
+            return False
+        with open(cache, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("CMAKE_CACHEFILE_DIR:INTERNAL="):
+                    value = line.split("=", 1)[1].rstrip("\r\n")
+                    return os.path.realpath(value) == os.path.realpath(path)
+    except OSError:
+        return False
+    return False
+
+
+def candidates(co: Path) -> list[tuple[str, Path]]:
+    """Top-level entries that may be reclaimed: proven build output, or enrolled as disposable.
+
+    A build-named directory that does not prove it is a CMake build tree is
+    data, and stays a stray that holds its lane.
+    """
     out: list[tuple[str, Path]] = []
     for e in sorted(safe_scandir(co), key=lambda e: e.name):
         if e.name == ".git" or e.is_symlink() or not e.is_dir(follow_symlinks=False):
             continue
         p = Path(e.path)
-        if matches(e.name, BUILD_PATTERNS):
+        if matches(e.name, BUILD_PATTERNS) and cmake_build(p):
             out.append(("build", p))
         elif (p / DISPOSABLE_MARKER).is_file():
             out.append(("artifact", p))
     return out
 
 
-def status_strays(co: Path, ctx: Context, ignored: bool) -> list[str]:
+def status_strays(co: Path, ignored: bool) -> list[str]:
     args = ["status", "--porcelain", "--untracked-files=normal"] + (["--ignored"] if ignored else [])
     rc, out = git(co, *args)
     if rc != 0:
         return ["status failed"]
-    known = {p.name for _, p in candidates(co, ctx)}
+    known = {p.name for _, p in candidates(co)}
     prefix = "!! " if ignored else "?? "
     strays = []
     for line in out.splitlines():
@@ -605,12 +660,12 @@ def status_strays(co: Path, ctx: Context, ignored: bool) -> list[str]:
     return strays
 
 
-def lane_level_strays(lane_dir: Path, checkouts: list[Path], ctx: Context) -> list[str]:
+def lane_level_strays(lane_dir: Path, checkouts: list[Path]) -> list[str]:
     """Paths under the lane that lie outside every checkout.
 
     Wrapper directories that lead to a checkout are walked; anything else
-    (notes, scratch files, a directory with no checkout, a `.reaping-*` entry
-    the journal does not vouch for) is retained data.
+    (notes, scratch files, a directory with no checkout, a `.reaping-*`
+    leftover) is retained data.
     """
     ckset = {str(c) for c in checkouts}
     ancestors = {str(a) for c in checkouts for a in c.parents}
@@ -619,7 +674,7 @@ def lane_level_strays(lane_dir: Path, checkouts: list[Path], ctx: Context) -> li
     def walk(d: Path) -> None:
         for e in safe_scandir(d):
             p = str(Path(e.path))
-            if p in ckset or ctx.quarantined(Path(p)):
+            if p in ckset:
                 continue
             if p in ancestors and e.is_dir(follow_symlinks=False):
                 walk(Path(e.path))
@@ -633,7 +688,7 @@ def lane_level_strays(lane_dir: Path, checkouts: list[Path], ctx: Context) -> li
 
 def checkout_gate(co: Path, ctx: Context) -> str | None:
     """Return the reason the checkout blocks reclamation, or None."""
-    recent = modified_since(co, ctx.idle_cutoff)
+    recent = modified_since(co, ctx.idle_cutoff, ctx.own)
     if recent is None:
         return "idle check could not run"
     if recent:
@@ -650,7 +705,7 @@ def checkout_gate(co: Path, ctx: Context) -> str | None:
 
 def assess_checkout(co: Path, lane: str, lane_dir: Path, ctx: Context) -> list[Item]:
     items: list[Item] = []
-    cands = candidates(co, ctx)
+    cands = candidates(co)
     if not cands:
         return items
     # An opt-out marker on the checkout, a wrapper above it, the lane or the
@@ -658,7 +713,8 @@ def assess_checkout(co: Path, lane: str, lane_dir: Path, ctx: Context) -> list[I
     veto = keep_above(co, ctx)
     block = None  # evaluated lazily so a checkout with no candidate costs nothing
     for kind, p in cands:
-        item = Item(kind, p, lane, disk_bytes(p), ident=ident(p), cutoff=ctx.idle_cutoff)
+        item = Item(kind, p, lane, disk_bytes(p), ident=ident(p), cutoff=ctx.idle_cutoff,
+                    parent_ident=ident(co))
         if veto:
             item.reasons.append(veto)
         elif is_tracked(co, p.name):
@@ -679,7 +735,8 @@ def assess_checkout(co: Path, lane: str, lane_dir: Path, ctx: Context) -> list[I
 
 def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
     """Item for the whole lane: reclaimable when every guard holds, else the reason."""
-    item = Item("lane", lane_dir, lane_dir.name, ident=ident(lane_dir), cutoff=ctx.lane_cutoff)
+    item = Item("lane", lane_dir, lane_dir.name, ident=ident(lane_dir), cutoff=ctx.lane_cutoff,
+                parent_ident=ident(ctx.root))
     if not checkouts:
         item.reasons.append("no git checkout in lane")
         return item
@@ -695,7 +752,7 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
     if hit is not None:
         item.reasons.append(f"unassessed git repository at {os.path.relpath(hit, lane_dir)}")
         return item
-    recent = modified_since(lane_dir, ctx.lane_cutoff)
+    recent = modified_since(lane_dir, ctx.lane_cutoff, ctx.own)
     if recent is None:
         item.reasons.append("idle check could not run")
         return item
@@ -705,7 +762,7 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
     if ctx.live.busy(lane_dir):
         item.reasons.append("live process under the lane")
         return item
-    lane_strays = lane_level_strays(lane_dir, checkouts, ctx)
+    lane_strays = lane_level_strays(lane_dir, checkouts)
     if lane_strays:
         item.reasons.append(f"untracked data outside any checkout ({lane_strays[0]})")
         return item
@@ -713,7 +770,7 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
         if keep_above(co, ctx):
             item.reasons.append(f"{keep_above(co, ctx)}")
             return item
-        marked = [p.name for _, p in candidates(co, ctx) if keep_marked(p)]
+        marked = [p.name for _, p in candidates(co) if keep_marked(p)]
         if marked:
             item.reasons.append(f"{co.name}: {KEEP_MARKER} present in {marked[0]}")
             return item
@@ -726,11 +783,11 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
         if not tracked_clean(co):
             item.reasons.append(f"{co.name}: tracked tree is dirty")
             return item
-        strays = status_strays(co, ctx, ignored=False)
+        strays = status_strays(co, ignored=False)
         if strays:
             item.reasons.append(f"{co.name}: untracked files outside enrolled dirs ({strays[0]})")
             return item
-        ignored = status_strays(co, ctx, ignored=True)
+        ignored = status_strays(co, ignored=True)
         if ignored:
             item.reasons.append(f"{co.name}: git-ignored files outside enrolled dirs ({ignored[0]})")
             return item
@@ -765,37 +822,39 @@ def assess_lane_tree(lane_dir: Path, ctx: Context) -> list[Item]:
         # is even offered.
         whole = Item("lane", lane_dir, lane, ident=ident(lane_dir))
         whole.reasons.append(veto)
-        return [whole]
-    checkouts = [lane_dir] if is_checkout(lane_dir) else find_checkouts(lane_dir, ctx)
+        return [*leftovers([lane_dir], lane), whole]
+    checkouts = [lane_dir] if is_checkout(lane_dir) else find_checkouts(lane_dir)
     whole = assess_lane(lane_dir, checkouts, ctx)
     if whole.reclaimable:
         whole.bytes = disk_bytes(lane_dir)
         return [whole]
-    items: list[Item] = []
+    items: list[Item] = leftovers(sorted({lane_dir, *checkouts}), lane)
     for co in checkouts:
         items.extend(assess_checkout(co, lane, lane_dir, ctx))
     items.append(whole)  # always last; non-reclaimable lanes carry the reason
     return items
 
 
-def journal_items(ctx: Context) -> list[Item]:
-    """Quarantines this tool made and did not finish deleting."""
+LEFTOVER_REASON = "left by an interrupted removal; a person must check it and delete it"
+
+
+def leftovers(dirs: list[Path], lane: str) -> list[Item]:
+    """`.reaping-*` entries directly inside each of dirs. They are only ever reported."""
     items = []
-    for path, entry in ctx.journal.pending():
-        try:
-            lane = path.relative_to(ctx.root).parts[0]
-        except (ValueError, IndexError):
-            lane = path.parent.name
-        it = Item("leftover", path, lane, disk_bytes(path), ident=ident(path))
-        if not under(ctx.root, path):
-            it.reasons.append("outside the root")
-        elif keep_above(path.parent, ctx):
-            it.reasons.append("a keep marker sits above it")
-        elif ctx.live.busy(path):
-            it.reasons.append("live process")
-        it.reclaimable = not it.reasons
-        items.append(it)
+    for d in dirs:
+        for e in sorted(safe_scandir(d), key=lambda e: e.name):
+            if e.name.startswith(REAPING_PREFIX):
+                p = Path(e.path)
+                it = Item("leftover", p, lane, 0 if e.is_symlink() else disk_bytes(p), ident=ident(p))
+                it.reasons.append(LEFTOVER_REASON)
+                items.append(it)
     return items
+
+
+def root_leftover_lane(path: Path) -> str:
+    """The lane a root-level `.reaping-<lane>-<pid>-<time>` entry came from, best effort."""
+    m = re.fullmatch(re.escape(REAPING_PREFIX) + r"(.+)-\d+-\d+", path.name)
+    return m.group(1) if m else path.name
 
 
 # ---------------------------------------------------------------------------
@@ -807,63 +866,144 @@ def under(root: Path, path: Path) -> bool:
     return (p == r or p.startswith(r + os.sep)) and os.path.realpath(path) != r
 
 
-def remove(item: Item, root: Path, journal: Journal | None = None) -> str:
-    """Rename then delete. Only ever deletes the renamed `.reaping-*` path."""
-    journal = journal or Journal(root)
+def acting_supported() -> str | None:
+    """Why this Python cannot remove a tree safely through an open directory, or None."""
+    if os.rename not in os.supports_dir_fd:
+        return "os.rename cannot work relative to an open directory here"
+    if not getattr(shutil.rmtree, "avoids_symlink_attacks", False):
+        return "shutil.rmtree is not safe against symlink attacks here"
+    if sys.version_info < (3, 11):
+        return "shutil.rmtree(dir_fd=) needs Python 3.11 or newer"
+    return None
+
+
+def keep_above_root(path: Path, root: Path) -> str | None:
+    p = path
+    while True:
+        if keep_marked(p):
+            return f"{KEEP_MARKER} present on {p.name or str(p)}"
+        if p == root or p.parent == p:
+            return None
+        p = p.parent
+
+
+def same(a: os.stat_result, b: tuple[int, int, int] | os.stat_result | None) -> bool:
+    if b is None:
+        return False
+    other = (b.st_dev, b.st_ino) if isinstance(b, os.stat_result) else tuple(b[:2])
+    return (a.st_dev, a.st_ino) == other
+
+
+def remove(item: Item, root: Path, own: dict[str, int] | None = None) -> str:
+    """Rename then delete, both through the parent directory the entry was assessed in."""
     p = item.path
+    if item.kind == "leftover":
+        return "refused: a leftover is never removed by this tool"
+    if (why := acting_supported()) is not None:
+        return f"refused: {why}"
     if p.is_symlink() or not p.exists():
         return "skipped: path is a symlink or missing"
     if not under(root, p):
         return "refused: path is outside the root"
     if item.kind == "lane" and p.parent.resolve() != root.resolve():
         return "refused: lane is not directly under the root"
-    if p.name in ("", ".", "..", ".git"):
+    if p.name in ("", ".", "..", ".git") or p.name.startswith(REAPING_PREFIX):
         return "refused: unsafe name"
-    if item.kind == "leftover":
-        if not journal.verified(p):
-            return "refused: not a quarantine this tool recorded"
-        target = p
-    else:
-        if item.kind != "lane" and not is_checkout(p.parent) and p.parent.parent != root:
-            return "refused: entry is not directly inside a checkout"
-        now = ident(p)
-        if item.ident is not None and (now is None or now[:2] != item.ident[:2]):
-            return "refused: the object changed since it was assessed"
-        target = p.parent / f"{REAPING_PREFIX}{p.name}-{os.getpid()}-{int(time.time())}"
-        # The intent is recorded before the rename, so a crash between the two
-        # leaves a journal row for a path that does not exist (ignored), never
-        # a quarantine the journal cannot vouch for.
-        journal.record(target, now[0], now[1], item.kind, p)
-        try:
-            os.rename(p, target)
-        except OSError as exc:
-            journal.forget(target)
-            return f"rename failed: {exc}"
-        after = ident(target)
-        if after is None or after[:2] != now[:2] or target.is_symlink():
-            return _put_back(target, p, journal, "refused: renamed path failed verification")
-        # Gates that could have flipped while the object was assessed: a keep
-        # marker or a write that landed after the last check puts it back.
-        if keep_marked(target) or (item.cutoff and modified_since(target, item.cutoff) is not False):
-            return _put_back(target, p, journal, "refused: it changed while it was being removed")
+    if item.kind != "lane" and not is_checkout(p.parent) and p.parent.parent != root:
+        return "refused: entry is not directly inside a checkout"
+    if item.ident is None or item.parent_ident is None:
+        return "refused: no recorded identity for the entry or its parent"
     try:
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
+        pfd = os.open(p.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
     except OSError as exc:
-        return f"renamed to {target.name}; delete incomplete: {exc}"
-    journal.forget(target)
+        return f"refused: the parent directory cannot be opened ({exc})"
+    try:
+        return _remove_at(item, root, pfd, own)
+    finally:
+        os.close(pfd)
+
+
+def _parent_unchanged(item: Item, pfd: int) -> bool:
+    try:
+        held, named = os.fstat(pfd), os.lstat(item.path.parent)
+    except OSError:
+        return False
+    return same(held, named) and same(held, item.parent_ident)
+
+
+def _remove_at(item: Item, root: Path, pfd: int, own: dict[str, int] | None) -> str:
+    p = item.path
+    if not _parent_unchanged(item, pfd):
+        return "refused: the parent directory changed since it was assessed"
+    try:
+        st = os.stat(p.name, dir_fd=pfd, follow_symlinks=False)
+    except OSError:
+        return "skipped: the entry is gone"
+    if not stat.S_ISDIR(st.st_mode) or not same(st, item.ident):
+        return "refused: the object changed since it was assessed"
+    tname = f"{REAPING_PREFIX}{p.name}-{os.getpid()}-{time.time_ns()}"
+    try:
+        os.rename(p.name, tname, src_dir_fd=pfd, dst_dir_fd=pfd)
+    except OSError as exc:
+        return f"rename failed: {exc}"
+    target = p.parent / tname
+    doubt = _doubt_after_rename(item, root, pfd, tname, target)
+    if doubt:
+        return _put_back(item, pfd, tname, doubt, own)
+    try:
+        shutil.rmtree(tname, dir_fd=pfd)
+    except OSError as exc:
+        return f"renamed to {tname}; delete incomplete: {exc}; it stays for a person to remove"
+    finally:
+        _record_own(item, pfd, own)
     return "removed"
 
 
-def _put_back(target: Path, original: Path, journal: Journal, message: str) -> str:
+def _doubt_after_rename(item: Item, root: Path, pfd: int, tname: str, target: Path) -> str | None:
+    """Any reason to put the entry back, checked after it left its name."""
     try:
-        os.rename(target, original)
-        journal.forget(target)
+        st = os.stat(tname, dir_fd=pfd, follow_symlinks=False)
+    except OSError:
+        return "refused: the renamed entry cannot be read"
+    if not stat.S_ISDIR(st.st_mode) or not same(st, item.ident):
+        return "refused: renamed path failed verification"
+    if not _parent_unchanged(item, pfd):
+        return "refused: the parent directory changed while it was being removed"
+    try:
+        live = LiveFiles()
+    except InstrumentUnavailable as exc:
+        return f"refused: process listing unavailable after the rename ({exc})"
+    if live.busy(target) or live.busy(item.path):
+        return "refused: a live process appeared while it was being removed"
+    if keep_marked(target) or keep_above_root(item.path.parent, root):
+        return "refused: it changed while it was being removed (a keep marker appeared)"
+    if item.cutoff and modified_since(target, item.cutoff) is not False:
+        return "refused: it changed while it was being removed"
+    return None
+
+
+def _record_own(item: Item, pfd: int, own: dict[str, int] | None) -> None:
+    if own is None:
+        return
+    try:
+        own[os.path.realpath(item.path.parent)] = os.fstat(pfd).st_mtime_ns
+    except OSError:
+        pass
+
+
+def _put_back(item: Item, pfd: int, tname: str, message: str, own: dict[str, int] | None) -> str:
+    try:
+        try:
+            os.stat(item.path.name, dir_fd=pfd, follow_symlinks=False)
+            return f"{message}; and could not be put back (its name is taken); it stays as {tname}"
+        except FileNotFoundError:
+            pass
+        os.rename(tname, item.path.name, src_dir_fd=pfd, dst_dir_fd=pfd)
         return message
     except OSError as exc:
-        return f"{message}; and could not be put back ({exc}); it stays recorded as {target.name}"
+        return f"{message}; and could not be put back ({exc}); it stays as {tname}"
+    finally:
+        _record_own(item, pfd, own)
 
 
 # ---------------------------------------------------------------------------
@@ -879,10 +1019,11 @@ def human(n: int) -> str:
     return str(n)
 
 
-def build_context(args: argparse.Namespace, live: LiveFiles, prs: PrStates, journal: Journal) -> Context:
+def build_context(args: argparse.Namespace, live: LiveFiles, prs: PrStates,
+                  own: dict[str, int] | None = None) -> Context:
     now = time.time()
-    return Context(Path(args.root), live, prs, journal, now - args.idle_hours * 3600,
-                   now - args.lane_idle_days * 86400)
+    return Context(Path(args.root), live, prs, now - args.idle_hours * 3600,
+                   now - args.lane_idle_days * 86400, own if own is not None else {})
 
 
 def collect(args: argparse.Namespace, ctx: Context) -> list[Item]:
@@ -891,8 +1032,11 @@ def collect(args: argparse.Namespace, ctx: Context) -> list[Item]:
         if args.lane and lane_dir.name not in args.lane:
             continue
         items.extend(assess_lane_tree(lane_dir, ctx))
-    if not args.lane:
-        items.extend(journal_items(ctx))
+    # Root-level leftovers (an interrupted whole-lane removal) are reported in
+    # every pass, scoped or not; they are never removed.
+    for it in leftovers([ctx.root], ""):
+        it.lane = root_leftover_lane(it.path)
+        items.append(it)
     return items
 
 
@@ -917,23 +1061,23 @@ def summarize(items: list[Item]) -> dict[str, dict]:
     return lanes
 
 
-def reassess(item: Item, args: argparse.Namespace, root: Path, journal: Journal) -> tuple[Item | None, str]:
+def reassess(item: Item, args: argparse.Namespace, root: Path,
+             own: dict[str, int]) -> tuple[Item | None, str]:
     """Assess one planned target again from scratch: fresh listing, no cached PR answers."""
+    if item.kind == "leftover":
+        return None, "a leftover is never removed by this tool"
     try:
         live = LiveFiles()
     except InstrumentUnavailable as exc:
         return None, f"process listing unavailable ({exc})"
     now = time.time()
-    ctx = Context(root, live, PrStates(None, 0), journal, now - args.idle_hours * 3600,
-                  now - args.lane_idle_days * 86400)
-    if item.kind == "leftover":
-        again = [i for i in journal_items(ctx) if i.path == item.path]
-    else:
-        lane_dir = item.path if item.kind == "lane" else next(
-            (a for a in item.path.parents if a.parent == root), None)
-        if lane_dir is None:
-            return None, "not under a lane"
-        again = [i for i in assess_lane_tree(lane_dir, ctx) if i.kind == item.kind and i.path == item.path]
+    ctx = Context(root, live, PrStates(None, 0), now - args.idle_hours * 3600,
+                  now - args.lane_idle_days * 86400, own)
+    lane_dir = item.path if item.kind == "lane" else next(
+        (a for a in item.path.parents if a.parent == root), None)
+    if lane_dir is None:
+        return None, "not under a lane"
+    again = [i for i in assess_lane_tree(lane_dir, ctx) if i.kind == item.kind and i.path == item.path]
     if not again:
         return None, "no longer a candidate"
     fresh = again[0]
@@ -942,6 +1086,25 @@ def reassess(item: Item, args: argparse.Namespace, root: Path, journal: Journal)
     if item.ident and (fresh.ident is None or fresh.ident[:2] != item.ident[:2]):
         return None, "the object was replaced since the plan"
     return fresh, ""
+
+
+def open_lock(root: Path) -> int:
+    """The root's lock file, opened without following a link and without truncating.
+
+    It must be a regular file this user owns with a single link, so a link
+    planted at the name can neither be written through nor have its referent
+    truncated. Raises OSError otherwise.
+    """
+    fd = os.open(root / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1:
+            raise OSError(f"{LOCK_NAME} is not a plain file this user owns")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
 
 
 def nonneg(text: str) -> float:
@@ -983,11 +1146,14 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_REFUSED
     lock = None
     if args.yes:
+        if (why := acting_supported()) is not None:
+            print(f"clean_lane_builds: refusing to act: {why}", file=sys.stderr)
+            return EXIT_REFUSED
         try:
-            lock = open(root / LOCK_NAME, "w", encoding="utf-8")
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            print("clean_lane_builds: another reaper holds the lock on this root", file=sys.stderr)
+            lock = open_lock(root)
+        except OSError as exc:
+            print(f"clean_lane_builds: refusing to act: cannot take the lock on this root ({exc})",
+                  file=sys.stderr)
             return EXIT_REFUSED
     try:
         live = LiveFiles()
@@ -998,8 +1164,8 @@ def main(argv: list[str] | None = None) -> int:
     # The acting pass keeps no PR answers between lookups; a dry run may cache.
     prs = PrStates(None, 0) if args.yes else PrStates(
         Path(args.cache_file) if args.cache_file else None, args.cache_ttl_hours)
-    journal = Journal(root)
-    ctx = build_context(args, live, prs, journal)
+    own: dict[str, int] = {}
+    ctx = build_context(args, live, prs, own)
     items = collect(args, ctx)
     prs.save()
     pid = plan_id(root, items)
@@ -1013,11 +1179,11 @@ def main(argv: list[str] | None = None) -> int:
         for it in items:
             if not it.reclaimable:
                 continue
-            fresh, why = reassess(it, args, root, journal)
+            fresh, why = reassess(it, args, root, own)
             if fresh is None:
                 results[str(it.path)] = f"skipped: {why}"
                 continue
-            results[str(it.path)] = remove(fresh, root, journal)
+            results[str(it.path)] = remove(fresh, root, own)
 
     lanes = summarize(items)
     total = sum(r["reclaimable"] for r in lanes.values())
@@ -1042,6 +1208,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"    {tag} {e['kind']:8} {human(e['bytes']):>10} {e['path']} {why}")
     print(f"TOTAL reclaimable {human(total)}; held {human(held)}; "
           f"PR API calls {prs.calls}")
+    # The plan id covers exactly these paths, so they are always listed.
+    for it in items:
+        if it.reclaimable:
+            print(f"  PLAN {it.kind:8} {human(it.bytes):>10} {it.path}")
+    for it in items:
+        if it.kind == "leftover":
+            print(f"  LEFTOVER {it.path}: {LEFTOVER_REASON}")
     for path, res in results.items():
         print(f"  {res}: {path}")
     return 1 if failed else 0
