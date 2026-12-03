@@ -595,9 +595,12 @@ one document. The exit status combines the compute probe's verdict with
 Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
 passes, `1` when either fails, and `2` otherwise. A compute failure therefore
 still produces exit `1` even when Vellum reports its rendering probe
-unavailable. While the Vellum SDK has no GPU adapter probe, a passing or
-unverified compute probe plus an unavailable `vellum diagnose-gpu` reports the
-check unavailable, so the command exits `2`.
+unavailable. `vellum diagnose-gpu` runs the SDK's own `vellum-gpu-adapter-probe`
+(shipped in `bin/` by Vellum SDKs that provide it), which renders a fixed scene and checks
+the adapter identity and three sampled pixels. Vellum exits `4` when the
+rendering capability is unavailable (no usable device, or an older Vellum with
+no probe); doctor gpu then says the check is unavailable, leaves the reason to
+Vellum's own report, and a passing or unverified compute probe exits `2`.
 `--no-render` runs neither.
 
 In this mode the printed verdict and the exit status are separate answers, so

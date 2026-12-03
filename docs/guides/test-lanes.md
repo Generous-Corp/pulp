@@ -327,11 +327,16 @@ stopped compiling and no Pulp check noticed.
   --dump-tree` and compares node rectangles with the Yoga goldens. Fixtures that
   use a property Vellum's authoring layout has no equivalent for are skipped by
   name; the runner exits 3 when it measured nothing.
-- **GPU adapter probe.** The bridge configure also builds
-  `pulp-vellum-gpu-adapter-probe`, which renders a fixed scene on the SDK's GPU
-  runtime and judges the adapter identity and three sampled pixels. Its
-  `pulp-vellum` ctest entries require a pass, and require that the same run with
-  the adapter name dropped fails with reason `empty-adapter`.
+- **GPU adapter probe.** The bridge configure registers the SDK's own
+  `bin/vellum-gpu-adapter-probe`, the probe `vellum diagnose-gpu` runs for
+  `pulp doctor gpu`. It renders a fixed scene on the SDK's GPU runtime and
+  judges the adapter identity and three sampled pixels. Its `pulp-vellum` ctest
+  entries require a pass, and require that the same run with the adapter name
+  dropped fails with reason `empty-adapter`; the probe's exit status and its one
+  JSON result are both checked exactly. In that configure (tests on), a Vellum
+  0.2.5 or later SDK without the probe fails it, which
+  `pulp-vellum-adapter-probe-configure` proves by configuring the project
+  against the SDK with only the probe left out.
 - **MCP UI tools.** After the bridge, the lane builds `pulp-test-mcp-server` in
   the same configure and runs its `[ui]` cases with
   `PULP_TEST_VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`. The live
