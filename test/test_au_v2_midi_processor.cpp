@@ -788,6 +788,10 @@ class AnnouncementProbe final : public TransposeProcessor {
         TransposeProcessor::define_parameters(store);
     }
 };
+
+std::unique_ptr<format::Processor> make_announcement_probe() {
+    return std::make_unique<AnnouncementProbe>();
+}
 } // namespace
 
 TEST_CASE("AU v2 MIDI processor announces the plug-in's bundle once, before define_parameters()",
@@ -796,8 +800,7 @@ TEST_CASE("AU v2 MIDI processor announces the plug-in's bundle once, before defi
     g_midi_processor_announced.clear();
     g_midi_processor_announced_at_define_parameters = -1;
     {
-        format::au::PulpAUMidiProcessor unit(nullptr,
-                                             [] { return std::make_unique<AnnouncementProbe>(); });
+        format::au::PulpAUMidiProcessor unit(nullptr, &make_announcement_probe);
     }
     CHECK(g_midi_processor_announced_at_define_parameters == 1);
     CHECK(midi_processor_announcements_of("com.pulp.test.au-midi-processor") == 1);
