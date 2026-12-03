@@ -113,3 +113,16 @@ function(pulp_gpu_audio_configure_provider_identity target)
         add_dependencies(${target} pulp-gpu-audio-provider-prelink)
     endif()
 endfunction()
+
+# The exact-provider proof drives the Dawn shared-I/O provider. A tree whose UI
+# comes from Vellum builds GPU audio without that provider until it is ported
+# onto Vellum's provider library, so the proof cannot link there: refuse the
+# combination rather than register probes that fail at link time.
+function(pulp_gpu_audio_check_option_combinations)
+    if(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND PULP_UI_FROM_VELLUM_IN_TREE
+       AND NOT PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+        message(FATAL_ERROR
+            "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs the Dawn shared-I/O provider, which "
+            "PULP_UI_FROM_VELLUM_IN_TREE does not build; turn one of them off")
+    endif()
+endfunction()

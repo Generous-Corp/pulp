@@ -7,6 +7,7 @@
 set -eu
 pulp_cpp=$1
 pin=$2
+[ -n "$pin" ] || { echo "FAIL: no pinned Vellum version was passed" >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/pulp-vellum-forward.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }

@@ -121,15 +121,10 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN AND NOT PULP_UI_FROM_VELLU
     endif()
 endif()
 
-# The exact-provider proof drives the Dawn shared-I/O provider, which a
-# Vellum-UI tree does not build (above); refuse the combination rather than
-# register probes that cannot link there.
-if(PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND PULP_UI_FROM_VELLUM_IN_TREE
-   AND NOT PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
-    message(FATAL_ERROR
-        "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF needs the Dawn shared-I/O provider, which "
-        "PULP_UI_FROM_VELLUM_IN_TREE does not build; turn one of them off")
-endif()
+# Option combinations GPU audio cannot build, refused at configure
+# (PulpGpuAudioProviderIdentity.cmake).
+include("${PROJECT_SOURCE_DIR}/tools/cmake/PulpGpuAudioProviderIdentity.cmake")
+pulp_gpu_audio_check_option_combinations()
 
 # GPU-agnostic real-time transport: depends only on the audio buffer/ring
 # primitives and the lock-free runtime. The public convolver classes are also
