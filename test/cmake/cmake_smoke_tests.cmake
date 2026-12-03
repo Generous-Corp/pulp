@@ -549,6 +549,15 @@ add_test(NAME cmake-gpu-audio-option-combinations
 set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
     LABELS "cmake;gpu-audio" TIMEOUT 60)
 
+# The GPU-audio boundary suite compiles its provider cases and registers their
+# ownership ctest under one condition (gpu_boundary_provider_cases.cmake).
+add_test(NAME cmake-gpu-boundary-provider-cases
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_boundary_provider_cases.cmake)
+set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
 # exported transport and custom GpuAudioNode contract.
 add_test(NAME cmake-gpu-audio-sdk-consumer
@@ -1963,6 +1972,16 @@ add_test(NAME cmake-examples-vellum-mode-selection
         "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
 set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
+
+# The private scratch directory those projects use: the temporary root choice
+# for both platforms on any host, the source-tree check, private allocation and
+# cleanup after a failure (test/cmake/test_scratch_temp_dir.cmake).
+add_test(NAME cmake-scratch-temp-dir
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/scratch-temp-dir
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_scratch_temp_dir.cmake)
+set_tests_properties(cmake-scratch-temp-dir PROPERTIES LABELS "cmake" TIMEOUT 30)
 
 # `pulp create --type app` and `--type bare` as standalone projects against the
 # installed SDK, whichever UI it serves: they configure, build and, on macOS,
