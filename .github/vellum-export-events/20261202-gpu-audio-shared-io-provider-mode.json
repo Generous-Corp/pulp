@@ -11,7 +11,8 @@
   "rationale": "New source in the exported render directory: the device layer's Dawn bootstrap for a Pulp tree whose device layer is Vellum's provider library. As each image loads it registers the provider's native bootstrap (provider code acting on provider data, so no Pulp code address is stored in the provider's process-wide proc-installer slot and an unloaded plug-in image leaves nothing behind); a host installer registered through pulp::render::set_dawn_proc_installer still decides for every Dawn object. No re-export carries it, since Vellum's framework transfer (export 20261107-f0ac0a4ff392) is in effect; Vellum needs an equivalent provider-owned default before core/render is deleted at cutover, tracked in Generous-Corp/vellum#962.",
   "covers_commits": [
     "a894cd86bee59cce4ceffd894437fc8e8d6b58b1",
-    "e207bb6db754c1c0fe67547deeb37de23c838ec1"
+    "e207bb6db754c1c0fe67547deeb37de23c838ec1",
+    "71be2a20dc9783a718e655997ba387385a264805"
   ],
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum#962"
