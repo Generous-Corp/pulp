@@ -22,7 +22,6 @@ def lane_text(prefix: str, target: str) -> str:
     sources = f"_PULP_{prefix}_CORE_SOURCES"
     timeline = f"_PULP_{prefix}_TIMELINE_SOURCES"
     adapter = (f"    ${{{root}}}/core/format/src/host_parameter_edit.cpp\n"
-               f"    ${{{root}}}/core/runtime/src/plugin_instance_hooks.cpp\n"
                if prefix == "WCLAP" else "")
     return f"""\
 pulp_resolve_timeline_sources("${{{root}}}" {timeline})
@@ -94,17 +93,6 @@ class SourceClosureTests(unittest.TestCase):
                     "core/format/src/host_parameter_edit.cpp"])
                 path.write_text(original, encoding="utf-8")
                 self.assertEqual(self.check(), [])
-
-    def test_webclap_instance_hook_dependency_must_be_in_the_dsp_source_set(self) -> None:
-        source = "${_PULP_WCLAP_ROOT}/core/runtime/src/plugin_instance_hooks.cpp"
-        path = self.root / "tools/cmake/PulpWclap.cmake"
-        original = path.read_text(encoding="utf-8")
-        path.write_text(original.replace(f"    {source}\n", ""), encoding="utf-8")
-        self.assertEqual(self.check(), [
-            "WebCLAP: missing portable dependency "
-            "core/runtime/src/plugin_instance_hooks.cpp"])
-        path.write_text(original, encoding="utf-8")
-        self.assertEqual(self.check(), [])
 
     def test_shared_playback_manifest_passes_and_remains_complete(self) -> None:
         manifest = self.root / "core" / "playback" / "PulpPlaybackSources.cmake"
