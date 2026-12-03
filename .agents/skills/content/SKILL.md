@@ -138,8 +138,14 @@ directory. A directory pack is copied there and checked
 again; its manifest must equal the validated one byte for byte, and the runtime
 takes its compatibility decision and destination from the staged copy.
 Publication is one exclusive rename (a plain rename would replace an empty
-directory). Every inventory reader skips entries named `.pulp-content-*`, and
-no plugin, package or version id may start with a dot.
+directory). Every inventory reader skips entries named `.pulp-content-*`, and that
+namespace alone is refused as a plugin, package or version id (other
+dot-prefixed ids stay valid). An install reads an archive only through its
+snapshot, and a path that changes between directory and archive is refused.
+An archive with two entries for one output path is refused, because digests
+are checked by name and entries extracted by index. The CLI writes
+`index.json` atomically (exclusive sibling, fsync, rename), and a successful
+install reports the published paths, not the stage.
 
 ## Archives are size-budgeted from the central directory
 
