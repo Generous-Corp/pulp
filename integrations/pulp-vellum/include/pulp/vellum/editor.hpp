@@ -248,12 +248,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
-        // Opening the editor is its first frame. The slices match the ones
-        // ViewBridge::prepare_first_frame() opens, so an editor open reads the
-        // same in a trace whichever UI layer drew it. The settle slice covers
-        // the root's open callback and the presentation decision.
-        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
-        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
+        // No editor_first_frame slices here: they time Pulp-UI's synchronous
+        // content-first open, which this editor does not do. An editor open is
+        // compared across UI layers from editor_attach_begin above to the
+        // host's editor_first_present.
         if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
             // The host presented the tree it had when it parented the view;
