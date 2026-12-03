@@ -1185,7 +1185,7 @@ class DurabilityGuards(Base):
     def test_unlistable_remote_holds_the_lane(self):
         repo = self.lane("a", age_days=9)
         subprocess.run(["git", "config", "--file", str(self.gitconfig), "--unset-all",
-                        f"url.{self.bares['a']}.insteadOf"], check=True)
+                        f"url.{str(self.bares['a'])[:-4]}.insteadOf"], check=True)
         self.map_remote(gh("a"), self.tmp / "missing.git")
         age(self.root / "a", 9)
         self.assertHeld(self.run_reaper(), "a", "lane", why="could not be listed")
