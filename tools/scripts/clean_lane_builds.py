@@ -68,6 +68,23 @@ entry and every directory above it, and the idle gate are checked once more,
 and any doubt renames the entry back. `--yes` refuses to run on a Python that
 cannot remove a tree through an open directory without following links.
 
+Git runs only under trusted configuration: no system config, the operator's
+`PULP_REAPER_GIT_CONFIG` file (or none) as global config, overrides for every
+core setting that can run a program, and no inherited GIT_* variables. A clone
+whose own config sets any key outside a fixed allowlist (a filter or diff
+driver, a URL rewrite, an include, an ssh or credential helper) is not
+inspected and is held. The remote is listed live at the canonical GitHub URL
+built from origin's owner and repository, outside the clone, and only for an
+owner with a PR provider; its default branch and tip come from that listing,
+never from local tracking refs.
+
+Acting binds each target to the plan by its identity, its modification time
+and a digest of every descendant, and refuses on any difference.
+
+Retention boundary: a whole lane is judged by its refs, working tree, stash and
+any unfinished merge, rebase, cherry-pick, revert or bisect (which holds it).
+Commits that only a reflog still reaches are not retained.
+
 An interrupted removal leaves a `.reaping-*` directory. The tool never deletes
 one: it reports it as a leftover that needs a person, and it holds its lane.
 
@@ -119,26 +136,92 @@ class InstrumentUnavailable(RuntimeError):
     """A required measurement (lsof) cannot be trusted; nothing may be reaped."""
 
 
+TRUSTED_CONFIG_ENV = "PULP_REAPER_GIT_CONFIG"
+
+# Overrides for every core setting that can run a program or redirect what git
+# reads. They take precedence over a clone's own config.
+GIT_OVERRIDES = (
+    "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.untrackedCache=false",
+    "core.sshCommand=ssh", "core.askPass=", "core.pager=cat", "core.editor=true",
+    "core.alternateRefsCommand=", "credential.helper=", "protocol.allow=never",
+    "protocol.ssh.allow=always", "protocol.https.allow=always", "protocol.file.allow=always",
+)
+
+# Clone-local config keys the reaper trusts. Anything else (a filter or diff
+# driver, a URL rewrite, an include, a credential or ssh helper, a worktree
+# config extension) leaves the checkout unassessed and held.
+LOCAL_KEY_ALLOW = re.compile(
+    r"^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|"
+    r"precomposeunicode|symlinks|autocrlf|eol|safecrlf|hookspath|fsmonitor|untrackedcache|checkstat|"
+    r"trustctime|quotepath|abbrev|commentchar|whitespace|sparsecheckout|sparsecheckoutcone|"
+    r"splitindex|preloadindex|bigfilethreshold|compression|looseobjects|packedrefstimeout|"
+    r"multipackindex|commitgraph|deltabasecachelimit)|"
+    r"remote\.[^.]+\.(?:url|fetch|tagopt|prune|prunetags|promisor|partialclonefilter)|"
+    r"branch\.[^.]+\.(?:remote|merge|rebase|description|pulp[a-z]*)|"
+    r"user\.(?:name|email|signingkey)|commit\.gpgsign|tag\.gpgsign|gpg\.format|"
+    r"pull\.(?:rebase|ff)|push\.(?:default|autosetupremote|followtags)|fetch\.(?:prune|prunetags|writecommitgraph)|"
+    r"gc\.[a-z]+|maintenance\.[a-z.]+|rerere\.(?:enabled|autoupdate)|init\.defaultbranch|"
+    r"extensions\.(?:objectformat|partialclone|refstorage)|index\.[a-z]+|feature\.[a-z]+|"
+    r"advice\.[a-z]+|color\.[a-z.]+|log\.[a-z]+|status\.[a-z]+|diff\.(?:algorithm|renames|colormoved)|"
+    r"submodule\.[^.]+\.(?:url|active|update|branch)|lfs\.repositoryformatversion|"
+    r"worktree\.guessremote|rebase\.[a-z]+|merge\.(?:conflictstyle|ff)|"
+    r"pulp[a-z]*\.[a-z0-9.\-]+)$"
+)
+
+
 def git_env() -> dict[str, str]:
-    env = dict(os.environ)
+    """The environment for every git run: no inherited git state, trusted config only.
+
+    `PULP_REAPER_GIT_CONFIG` names an operator-owned global config (for example
+    an SSH rewrite for github.com); without it no global or system config is
+    read at all.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.environ.get(TRUSTED_CONFIG_ENV) or os.devnull
     # Reading status must not refresh the index: that would stamp every
     # checkout as recently modified and defeat the idle gate.
     env["GIT_OPTIONAL_LOCKS"] = "0"
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_ATTR_NOSYSTEM"] = "1"
     return env
 
 
-def run(cmd: list[str], cwd: str | Path | None = None, timeout: float = 600) -> tuple[int, str]:
+def git_argv(*args: str) -> list[str]:
+    argv = ["git"]
+    for override in GIT_OVERRIDES:
+        argv += ["-c", override]
+    return argv + list(args)
+
+
+def run(cmd: list[str], cwd: str | Path | None = None, timeout: float = 600,
+        stdin: str | None = None) -> tuple[int, str]:
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                           timeout=timeout, env=git_env())
+                           timeout=timeout, env=git_env(), input=stdin)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, str(exc)
     return p.returncode, p.stdout
 
 
-def git(path: Path, *args: str, timeout: float = 600) -> tuple[int, str]:
-    return run(["git", "-C", str(path), *args], timeout=timeout)
+def git(path: Path, *args: str, timeout: float = 600, stdin: str | None = None) -> tuple[int, str]:
+    return run(git_argv("-C", str(path), *args), timeout=timeout, stdin=stdin)
+
+
+def untrusted_config(co: Path) -> str | None:
+    """The first clone-local config key outside the allowlist, or why it cannot be read.
+
+    Reading config runs nothing; only the keys decide whether git may then be
+    run in this clone at all.
+    """
+    rc, out = git(co, "config", "--local", "--null", "--list", "--name-only")
+    if rc != 0:
+        return "the clone's config cannot be read"
+    for key in (k for k in out.split("\0") if k):
+        if not LOCAL_KEY_ALLOW.match(key.lower()):
+            return f"the clone's config sets {key}, which the reaper does not run git under"
+    return None
 
 
 def ident(path: Path) -> tuple[int, int, int] | None:
@@ -214,9 +297,14 @@ class PrStates:
         self.calls = 0
         if cache_file and cache_file.is_file():
             try:
-                self.disk = json.loads(cache_file.read_text(encoding="utf-8"))
+                data = json.loads(cache_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                self.disk = {}
+                data = {}
+            # Only well-formed terminal rows are kept; anything else is a miss.
+            self.disk = {k: v for k, v in data.items()
+                         if isinstance(k, str) and isinstance(v, dict) and v.get("state") in ("merged", "closed")
+                         and isinstance(v.get("at"), (int, float)) and math.isfinite(v["at"])} \
+                if isinstance(data, dict) else {}
 
     def _fetch(self, owner: str, repo: str, sha: str) -> tuple[list | None, str]:
         env_name = PROVIDERS.get(owner.lower())
@@ -313,17 +401,46 @@ def find_pattern(path: str) -> str:
     return re.sub(r"([\\*?\[\]])", r"\\\1", path)
 
 
-def modified_since(path: Path, cutoff: float, own: dict[str, int] | None = None) -> bool | None:
+def listing(d: "Path | int") -> frozenset | None:
+    """(name, inode) for every entry of a directory, by path or open fd; None if unreadable."""
+    try:
+        with os.scandir(d) as it:
+            return frozenset((e.name, e.inode()) for e in it)
+    except OSError:
+        return None
+
+
+def tree_digest(path: Path) -> str | None:
+    """A digest of every descendant (name, type, size, inode, mtime), links not followed.
+
+    None when any part cannot be read, so an unreadable tree never matches.
+    """
+    h = hashlib.sha256()
+    problems: list[OSError] = []
+    for dirpath, dirs, files in os.walk(path, followlinks=False, onerror=problems.append):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            full = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                return None
+            rel = os.path.relpath(full, path)
+            h.update(f"{rel}\0{st.st_mode}\0{st.st_size}\0{st.st_ino}\0{st.st_mtime_ns}\n".encode())
+    return None if problems else h.hexdigest()
+
+
+def modified_since(path: Path, cutoff: float, own: dict[str, frozenset] | None = None) -> bool | None:
     """True when anything under path is newer than cutoff; None if unknown.
 
-    `own` maps directories this pass removed an entry from to the modification
-    time each had right after that removal. Such a directory counts as modified
-    only when its time has moved again since, so the pass's own removals never
-    read as activity while any other change still does.
+    `own` maps directories this pass removed an entry from to the entries they
+    must hold now. Such a directory's own time is not read, because the removal
+    moved it; instead any entry added, removed or replaced there since counts as
+    activity, so an outside change is never absorbed as the pass's own.
     """
     stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(cutoff))
     real = os.path.realpath(path)
-    mine = {d: t for d, t in (own or {}).items() if d == real or d.startswith(real + os.sep)}
+    mine = {d: e for d, e in (own or {}).items() if d == real or d.startswith(real + os.sep)}
     excluded: list[str] = []
     for d in sorted(mine):
         excluded += ["!", "-path", find_pattern(d)]
@@ -336,12 +453,11 @@ def modified_since(path: Path, cutoff: float, own: dict[str, int] | None = None)
         return True
     if p.returncode != 0:
         return None
-    for d, recorded in mine.items():
-        try:
-            st = os.lstat(d)
-        except OSError:
+    for d, expected in mine.items():
+        now = listing(Path(d))
+        if now is None:
             return None
-        if st.st_mtime_ns != recorded and st.st_mtime > cutoff:
+        if now != expected:
             return True
     return False
 
@@ -437,6 +553,7 @@ class Item:
     ident: tuple[int, int, int] | None = None
     cutoff: float = 0.0   # the idle cutoff its gate used; checked again after the rename
     parent_ident: tuple[int, int, int] | None = None
+    digest: str | None = None   # every descendant's name, type, size, inode and time
 
 
 @dataclass
@@ -446,12 +563,24 @@ class Context:
     prs: PrStates
     idle_cutoff: float
     lane_cutoff: float
-    # Directories this pass removed an entry from, with their time afterwards.
-    own: dict[str, int] = field(default_factory=dict)
+    # Directories this pass removed an entry from, with the entries (name,
+    # inode) they must hold afterwards; any other namespace change is activity.
+    own: dict[str, frozenset] = field(default_factory=dict)
+    # Live remote listings for this context, by canonical URL.
+    remotes: dict[str, "Remote | str"] = field(default_factory=dict)
 
 
 def keep_marked(path: Path) -> bool:
-    return (path / KEEP_MARKER).exists()
+    # Any entry with the name counts, a link or a dangling link included.
+    return os.path.lexists(path / KEEP_MARKER)
+
+
+def enrolled(path: Path) -> bool:
+    """True only for a regular `.reaper-disposable` file, never a link to one."""
+    try:
+        return stat.S_ISREG(os.lstat(path / DISPOSABLE_MARKER).st_mode)
+    except OSError:
+        return False
 
 
 def keep_above(path: Path, ctx: Context) -> str | None:
@@ -477,30 +606,81 @@ def is_tracked(co: Path, name: str) -> bool:
 
 def origin_url(co: Path) -> str | None:
     # The configured value, not `git remote get-url`, which applies insteadOf.
-    rc, url = git(co, "config", "--get", "remote.origin.url")
+    rc, url = git(co, "config", "--local", "--get", "remote.origin.url")
     return url.strip() if rc == 0 and url.strip() else None
 
 
+@dataclass
+class Remote:
+    """What the canonical GitHub remote reports right now."""
+    owner: str
+    repo: str
+    default: str | None
+    default_sha: str | None
+    tips: set
+
+
+def canonical_url(owner: str, repo: str) -> str:
+    return f"git@github.com:{owner}/{repo}.git"
+
+
+def remote_state(co: Path, ctx: Context) -> "Remote | str":
+    """The clone's GitHub remote, listed live under trusted config; or why not.
+
+    Only the owner and repository are read from the clone. The listing goes to
+    the canonical URL built from them, run outside the clone so none of its
+    config (URL rewrites, ssh commands) applies, and only for owners the reaper
+    has a PR provider for.
+    """
+    url = origin_url(co)
+    parsed = parse_remote(url) if url else None
+    if parsed is None:
+        return "origin is not a recognised GitHub remote"
+    if parsed[0].lower() not in PROVIDERS:
+        return f"no PR provider for owner {parsed[0]}"
+    canon = canonical_url(*parsed)
+    if canon in ctx.remotes:
+        return ctx.remotes[canon]
+    with tempfile.TemporaryDirectory(prefix="lane-reaper-ls-") as empty:
+        rc, out = run(git_argv("ls-remote", "--symref", canon), cwd=empty, timeout=120)
+    default = default_sha = None
+    tips: set[str] = set()
+    for line in out.splitlines() if rc == 0 else []:
+        parts = line.split("\t")
+        if line.startswith("ref: ") and len(parts) == 2 and parts[1] == "HEAD":
+            if parts[0].startswith("ref: refs/heads/"):
+                default = parts[0][len("ref: refs/heads/"):]
+        elif len(parts) == 2 and re.fullmatch(r"[0-9a-f]{40,64}", parts[0]):
+            tips.add(parts[0])
+            if parts[1] == "HEAD":
+                default_sha = parts[0]
+    if rc != 0 or not tips:
+        result: "Remote | str" = "the remote could not be listed"
+    elif default is None or default_sha is None:
+        result = "the remote's default branch is unknown"
+    else:
+        result = Remote(parsed[0], parsed[1], default, default_sha, tips)
+    ctx.remotes[canon] = result
+    return result
+
+
+def present_commit(co: Path, sha: str) -> bool:
+    return git(co, "cat-file", "-e", f"{sha}^{{commit}}")[0] == 0
+
+
 def merged_state(co: Path, ctx: Context, allow_closed: bool = True) -> tuple[bool, str]:
+    """HEAD is in the remote's live default branch, or its PR merged into it (or closed)."""
     rc, head = git(co, "rev-parse", "HEAD")
     head = head.strip()
     if rc != 0 or not head:
         return False, "HEAD unreadable"
-    rc, ref = git(co, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    default = ref.strip().split("/", 1)[-1] if rc == 0 and ref.strip() else None
-    candidates = [ref.strip()] if rc == 0 and ref.strip() else []
-    candidates += ["origin/main", "origin/master"]
-    for c in candidates:
-        if git(co, "rev-parse", "--verify", "--quiet", f"refs/remotes/{c}")[0] != 0:
-            continue
-        if git(co, "merge-base", "--is-ancestor", head, f"refs/remotes/{c}")[0] == 0:
-            return True, f"HEAD is in {c}"
-        break
-    url = origin_url(co)
-    parsed = parse_remote(url) if url else None
-    if parsed is None:
-        return False, "origin is not a recognised GitHub remote"
-    state, detail = ctx.prs.lookup(parsed[0], parsed[1], head, default)
+    remote = remote_state(co, ctx)
+    if isinstance(remote, str):
+        return False, remote
+    if present_commit(co, remote.default_sha) and \
+            git(co, "merge-base", "--is-ancestor", head, remote.default_sha)[0] == 0:
+        return True, f"HEAD is in the remote's {remote.default}"
+    state, detail = ctx.prs.lookup(remote.owner, remote.repo, head, remote.default)
     if state == "merged" or (state == "closed" and allow_closed):
         return True, f"PR {state}"
     if state == "closed":
@@ -521,19 +701,11 @@ def durable_copies(co: Path, ctx: Context) -> tuple[bool, str]:
     request merged into the known default branch. An annotated tag is durable
     only when the remote reports that exact tag object.
     """
-    rc, out = git(co, "ls-remote", "--symref", "origin", timeout=120)
-    if rc != 0 or not out.strip():
-        return False, "the remote could not be listed"
-    remote: set[str] = set()
-    default = None
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if line.startswith("ref: ") and len(parts) == 2 and parts[1] == "HEAD":
-            default = parts[0][len("ref: refs/heads/"):] if parts[0].startswith("ref: refs/heads/") else None
-        elif len(parts) == 2 and re.fullmatch(r"[0-9a-f]{40,64}", parts[0]):
-            remote.add(parts[0])
-    if not remote:
-        return False, "the remote reported no refs"
+    live = remote_state(co, ctx)
+    if isinstance(live, str):
+        return False, live
+    remote = live.tips
+    default = live.default
     rc, refs = git(co, "for-each-ref", "--format=%(objectname) %(objecttype) %(refname)")
     if rc != 0:
         return False, "local refs unreadable"
@@ -552,31 +724,37 @@ def durable_copies(co: Path, ctx: Context) -> tuple[bool, str]:
         return False, "HEAD unreadable"
     commits.setdefault(head.strip(), "HEAD")
     # The remote tips this clone holds; only those can prove reachability.
-    p = subprocess.run(["git", "-C", str(co), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
-                       input="\n".join(sorted(remote)) + "\n", capture_output=True, text=True,
-                       encoding="utf-8", env=git_env(), timeout=600)
-    if p.returncode != 0:
+    rc, out = git(co, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                  stdin="\n".join(sorted(remote)) + "\n")
+    if rc != 0:
         return False, "local objects unreadable"
-    present = [ln.split()[0] for ln in p.stdout.splitlines()
+    present = [ln.split()[0] for ln in out.splitlines()
                if len(ln.split()) == 2 and ln.split()[1] in ("commit", "tag")]
     # One walk: every local commit not reachable from a present remote tip.
-    stdin = "\n".join([*sorted(commits), *(f"^{t}" for t in present)]) + "\n"
-    p = subprocess.run(["git", "-C", str(co), "rev-list", "--stdin"], input=stdin, capture_output=True,
-                       text=True, encoding="utf-8", env=git_env(), timeout=1800)
-    if p.returncode != 0:
+    rc, out = git(co, "rev-list", "--stdin", timeout=1800,
+                  stdin="\n".join([*sorted(commits), *(f"^{t}" for t in present)]) + "\n")
+    if rc != 0:
         return False, "reachability could not be computed"
-    unreachable = set(p.stdout.split())
-    url = origin_url(co)
-    parsed = parse_remote(url) if url else None
+    unreachable = set(out.split())
     for sha, name in sorted(commits.items(), key=lambda kv: kv[1]):
         if sha not in unreachable:
             continue
-        if parsed is None:
-            return False, f"{name} is not on the remote and origin is not a recognised GitHub remote"
-        ok, why = ctx.prs.merged_head(parsed[0], parsed[1], sha, default)
+        ok, why = ctx.prs.merged_head(live.owner, live.repo, sha, default)
         if not ok:
             return False, f"{name} has no durable copy on the remote ({why})"
     return True, "every ref is on the remote"
+
+
+UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge",
+              "rebase-apply", "sequencer")
+
+
+def unfinished_operation(co: Path) -> str | None:
+    gitdir = co / ".git"
+    for name in UNFINISHED:
+        if os.path.lexists(gitdir / name):
+            return name
+    return None
 
 
 def stash_present(co: Path) -> bool:
@@ -634,12 +812,13 @@ def candidates(co: Path) -> list[tuple[str, Path]]:
     """
     out: list[tuple[str, Path]] = []
     for e in sorted(safe_scandir(co), key=lambda e: e.name):
-        if e.name == ".git" or e.is_symlink() or not e.is_dir(follow_symlinks=False):
+        if e.name == ".git" or e.name.startswith(REAPING_PREFIX) or e.is_symlink() \
+                or not e.is_dir(follow_symlinks=False):
             continue
         p = Path(e.path)
         if matches(e.name, BUILD_PATTERNS) and cmake_build(p):
             out.append(("build", p))
-        elif (p / DISPOSABLE_MARKER).is_file():
+        elif enrolled(p):
             out.append(("artifact", p))
     return out
 
@@ -711,12 +890,16 @@ def assess_checkout(co: Path, lane: str, lane_dir: Path, ctx: Context) -> list[I
     # An opt-out marker on the checkout, a wrapper above it, the lane or the
     # root holds everything beneath it.
     veto = keep_above(co, ctx)
+    # No git command runs in a clone whose own config could make it run a program.
+    untrusted = None if veto else untrusted_config(co)
     block = None  # evaluated lazily so a checkout with no candidate costs nothing
     for kind, p in cands:
         item = Item(kind, p, lane, disk_bytes(p), ident=ident(p), cutoff=ctx.idle_cutoff,
                     parent_ident=ident(co))
         if veto:
             item.reasons.append(veto)
+        elif untrusted:
+            item.reasons.append(untrusted)
         elif is_tracked(co, p.name):
             item.reasons.append("entry holds tracked files")
         elif keep_marked(p):
@@ -728,6 +911,10 @@ def assess_checkout(co: Path, lane: str, lane_dir: Path, ctx: Context) -> list[I
                 block = checkout_gate(co, ctx) or ""
             if block:
                 item.reasons.append(block)
+        if not item.reasons:
+            item.digest = tree_digest(p)
+            if item.digest is None:
+                item.reasons.append("its contents cannot be read in full")
         item.reclaimable = not item.reasons
         items.append(item)
     return items
@@ -747,6 +934,13 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
         if (co / ".git").is_file():
             item.reasons.append(f"{co.name} is a linked worktree or submodule checkout")
             return item
+        if untrusted := untrusted_config(co):
+            item.reasons.append(f"{co.name}: {untrusted}")
+            return item
+    # A `.reaping-*` entry anywhere a removal can leave one is a person's job first.
+    if left := leftovers(sorted({lane_dir, *checkouts}), lane_dir.name):
+        item.reasons.append(f"holds a leftover ({os.path.relpath(left[0].path, lane_dir)})")
+        return item
     ckset = {str(c) for c in checkouts}
     hit = contains_git(lane_dir, skip_git_in=ckset)
     if hit is not None:
@@ -791,6 +985,9 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
         if ignored:
             item.reasons.append(f"{co.name}: git-ignored files outside enrolled dirs ({ignored[0]})")
             return item
+        if op := unfinished_operation(co):
+            item.reasons.append(f"{co.name}: an unfinished git operation ({op})")
+            return item
         if stash_present(co):
             item.reasons.append(f"{co.name}: a stash holds changes")
             return item
@@ -802,6 +999,10 @@ def assess_lane(lane_dir: Path, checkouts: list[Path], ctx: Context) -> Item:
         if not ok:
             item.reasons.append(f"{co.name}: {why}")
             return item
+    item.digest = tree_digest(lane_dir)
+    if item.digest is None:
+        item.reasons.append("its contents cannot be read in full")
+        return item
     item.reclaimable = True
     return item
 
@@ -894,7 +1095,7 @@ def same(a: os.stat_result, b: tuple[int, int, int] | os.stat_result | None) -> 
     return (a.st_dev, a.st_ino) == other
 
 
-def remove(item: Item, root: Path, own: dict[str, int] | None = None) -> str:
+def remove(item: Item, root: Path, own: dict[str, frozenset] | None = None) -> str:
     """Rename then delete, both through the parent directory the entry was assessed in."""
     p = item.path
     if item.kind == "leftover":
@@ -911,8 +1112,8 @@ def remove(item: Item, root: Path, own: dict[str, int] | None = None) -> str:
         return "refused: unsafe name"
     if item.kind != "lane" and not is_checkout(p.parent) and p.parent.parent != root:
         return "refused: entry is not directly inside a checkout"
-    if item.ident is None or item.parent_ident is None:
-        return "refused: no recorded identity for the entry or its parent"
+    if item.ident is None or item.parent_ident is None or item.digest is None:
+        return "refused: no recorded identity for the entry, its contents or its parent"
     try:
         pfd = os.open(p.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
     except OSError as exc:
@@ -923,92 +1124,112 @@ def remove(item: Item, root: Path, own: dict[str, int] | None = None) -> str:
         os.close(pfd)
 
 
-def _parent_unchanged(item: Item, pfd: int) -> bool:
+def _parent_unchanged(item: Item, pfd: int, exact: bool = False) -> bool:
+    """The open parent is still the directory at the path, and the one assessed.
+
+    `exact` also compares its modification time, which only holds until this
+    removal renames the entry.
+    """
     try:
         held, named = os.fstat(pfd), os.lstat(item.path.parent)
     except OSError:
         return False
-    return same(held, named) and same(held, item.parent_ident)
+    if not (same(held, named) and same(held, item.parent_ident)):
+        return False
+    return not exact or held.st_mtime_ns == item.parent_ident[2]
 
 
-def _remove_at(item: Item, root: Path, pfd: int, own: dict[str, int] | None) -> str:
+def _remove_at(item: Item, root: Path, pfd: int, own: dict[str, frozenset] | None) -> str:
     p = item.path
-    if not _parent_unchanged(item, pfd):
+    if not _parent_unchanged(item, pfd, exact=True):
         return "refused: the parent directory changed since it was assessed"
     try:
         st = os.stat(p.name, dir_fd=pfd, follow_symlinks=False)
     except OSError:
         return "skipped: the entry is gone"
-    if not stat.S_ISDIR(st.st_mode) or not same(st, item.ident):
+    if not stat.S_ISDIR(st.st_mode) or not same(st, item.ident) or st.st_mtime_ns != item.ident[2]:
         return "refused: the object changed since it was assessed"
+    before = listing(pfd)
+    if before is None or (p.name, st.st_ino) not in before:
+        return "refused: the parent directory cannot be listed"
     tname = f"{REAPING_PREFIX}{p.name}-{os.getpid()}-{time.time_ns()}"
     try:
         os.rename(p.name, tname, src_dir_fd=pfd, dst_dir_fd=pfd)
     except OSError as exc:
         return f"rename failed: {exc}"
+    renamed = (before - {(p.name, st.st_ino)}) | {(tname, st.st_ino)}
     target = p.parent / tname
-    doubt = _doubt_after_rename(item, root, pfd, tname, target)
+    doubt = _doubt_after_rename(item, root, pfd, tname, target, renamed)
     if doubt:
-        return _put_back(item, pfd, tname, doubt, own)
+        return _put_back(item, pfd, tname, doubt, own, before)
     try:
         shutil.rmtree(tname, dir_fd=pfd)
     except OSError as exc:
         return f"renamed to {tname}; delete incomplete: {exc}; it stays for a person to remove"
-    finally:
-        _record_own(item, pfd, own)
+    if own is not None:
+        own[os.path.realpath(p.parent)] = before - {(p.name, st.st_ino)}
     return "removed"
 
 
-def _doubt_after_rename(item: Item, root: Path, pfd: int, tname: str, target: Path) -> str | None:
-    """Any reason to put the entry back, checked after it left its name."""
+def _doubt_after_rename(item: Item, root: Path, pfd: int, tname: str, target: Path,
+                        renamed: frozenset) -> str | None:
+    """Any reason to put the entry back, checked after it left its name and before deletion."""
     try:
         st = os.stat(tname, dir_fd=pfd, follow_symlinks=False)
     except OSError:
         return "refused: the renamed entry cannot be read"
     if not stat.S_ISDIR(st.st_mode) or not same(st, item.ident):
         return "refused: renamed path failed verification"
-    if not _parent_unchanged(item, pfd):
-        return "refused: the parent directory changed while it was being removed"
+    if keep_marked(target) or keep_above_root(item.path.parent, root):
+        return "refused: it changed while it was being removed (a keep marker appeared)"
+    if tree_digest(target) != item.digest:
+        return "refused: its contents changed since the plan"
+    if item.cutoff and modified_since(target, item.cutoff) is not False:
+        return "refused: it changed while it was being removed"
+    # Activity anywhere in the checkout (or, for a lane, in the lane) holds it.
+    scope = target if item.kind == "lane" else item.path.parent
+    if item.kind != "lane" and modified_since(scope, item.cutoff,
+                                               {os.path.realpath(scope): renamed}) is not False:
+        return "refused: the checkout changed while it was being removed"
     try:
         live = LiveFiles()
     except InstrumentUnavailable as exc:
         return f"refused: process listing unavailable after the rename ({exc})"
-    if live.busy(target) or live.busy(item.path):
+    if live.busy(scope) or live.busy(target) or live.busy(item.path):
         return "refused: a live process appeared while it was being removed"
-    if keep_marked(target) or keep_above_root(item.path.parent, root):
-        return "refused: it changed while it was being removed (a keep marker appeared)"
-    if item.cutoff and modified_since(target, item.cutoff) is not False:
-        return "refused: it changed while it was being removed"
+    # Last, immediately before deletion: the same parent, holding exactly what it should.
+    if not _parent_unchanged(item, pfd) or listing(pfd) != renamed:
+        return "refused: the parent directory changed while it was being removed"
     return None
 
 
-def _record_own(item: Item, pfd: int, own: dict[str, int] | None) -> None:
-    if own is None:
-        return
+def _put_back(item: Item, pfd: int, tname: str, message: str,
+              own: dict[str, frozenset] | None, before: frozenset) -> str:
     try:
-        own[os.path.realpath(item.path.parent)] = os.fstat(pfd).st_mtime_ns
-    except OSError:
+        os.stat(item.path.name, dir_fd=pfd, follow_symlinks=False)
+        return f"{message}; and could not be put back (its name is taken); it stays as {tname}"
+    except FileNotFoundError:
         pass
-
-
-def _put_back(item: Item, pfd: int, tname: str, message: str, own: dict[str, int] | None) -> str:
-    try:
-        try:
-            os.stat(item.path.name, dir_fd=pfd, follow_symlinks=False)
-            return f"{message}; and could not be put back (its name is taken); it stays as {tname}"
-        except FileNotFoundError:
-            pass
-        os.rename(tname, item.path.name, src_dir_fd=pfd, dst_dir_fd=pfd)
-        return message
     except OSError as exc:
         return f"{message}; and could not be put back ({exc}); it stays as {tname}"
-    finally:
-        _record_own(item, pfd, own)
+    try:
+        os.rename(tname, item.path.name, src_dir_fd=pfd, dst_dir_fd=pfd)
+    except OSError as exc:
+        return f"{message}; and could not be put back ({exc}); it stays as {tname}"
+    if own is not None:
+        own[os.path.realpath(item.path.parent)] = before
+    return message
 
 
 # ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
+
+def shown(text: object) -> str:
+    """A path for a terminal or log: control characters are escaped, never printed raw."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}"
+                   for c in str(text))
+
 
 def human(n: int) -> str:
     v = float(n)
@@ -1020,7 +1241,7 @@ def human(n: int) -> str:
 
 
 def build_context(args: argparse.Namespace, live: LiveFiles, prs: PrStates,
-                  own: dict[str, int] | None = None) -> Context:
+                  own: dict[str, frozenset] | None = None) -> Context:
     now = time.time()
     return Context(Path(args.root), live, prs, now - args.idle_hours * 3600,
                    now - args.lane_idle_days * 86400, own if own is not None else {})
@@ -1042,7 +1263,7 @@ def collect(args: argparse.Namespace, ctx: Context) -> list[Item]:
 
 def plan_id(root: Path, items: list[Item]) -> str:
     """Names the exact set of targets, each bound to the object that was assessed."""
-    rows = sorted(f"{i.kind}\0{i.path}\0{i.ident[0]}\0{i.ident[1]}\0{i.ident[2]}"
+    rows = sorted(f"{i.kind}\0{i.path}\0{i.ident[0]}\0{i.ident[1]}\0{i.ident[2]}\0{i.digest}"
                   for i in items if i.reclaimable and i.ident)
     return hashlib.sha256(("\n".join([str(os.path.realpath(root)), *rows])).encode()).hexdigest()[:16]
 
@@ -1062,7 +1283,7 @@ def summarize(items: list[Item]) -> dict[str, dict]:
 
 
 def reassess(item: Item, args: argparse.Namespace, root: Path,
-             own: dict[str, int]) -> tuple[Item | None, str]:
+             own: dict[str, frozenset]) -> tuple[Item | None, str]:
     """Assess one planned target again from scratch: fresh listing, no cached PR answers."""
     if item.kind == "leftover":
         return None, "a leftover is never removed by this tool"
@@ -1083,8 +1304,10 @@ def reassess(item: Item, args: argparse.Namespace, root: Path,
     fresh = again[0]
     if not fresh.reclaimable:
         return None, "no longer reclaimable: " + "; ".join(fresh.reasons)
-    if item.ident and (fresh.ident is None or fresh.ident[:2] != item.ident[:2]):
-        return None, "the object was replaced since the plan"
+    if item.ident is None or fresh.ident != item.ident:
+        return None, "the object was replaced or changed since the plan"
+    if item.digest is None or fresh.digest != item.digest:
+        return None, "its contents changed since the plan"
     return fresh, ""
 
 
@@ -1164,7 +1387,7 @@ def main(argv: list[str] | None = None) -> int:
     # The acting pass keeps no PR answers between lookups; a dry run may cache.
     prs = PrStates(None, 0) if args.yes else PrStates(
         Path(args.cache_file) if args.cache_file else None, args.cache_ttl_hours)
-    own: dict[str, int] = {}
+    own: dict[str, frozenset] = {}
     ctx = build_context(args, live, prs, own)
     items = collect(args, ctx)
     prs.save()
@@ -1200,23 +1423,23 @@ def main(argv: list[str] | None = None) -> int:
     for lane, row in sorted(lanes.items(), key=lambda kv: -kv[1]["reclaimable"]):
         if row["reclaimable"] == 0 and row["held"] == 0 and not args.verbose:
             continue
-        print(f"{lane:44} {human(row['reclaimable']):>12} {human(row['held']):>12}")
+        print(f"{shown(lane):44} {human(row['reclaimable']):>12} {human(row['held']):>12}")
         if args.verbose:
             for e in row["entries"]:
                 tag = "RECLAIM" if e["reclaimable"] else "held   "
                 why = "; ".join(e["reasons"])
-                print(f"    {tag} {e['kind']:8} {human(e['bytes']):>10} {e['path']} {why}")
+                print(f"    {tag} {e['kind']:8} {human(e['bytes']):>10} {shown(e['path'])} {shown(why)}")
     print(f"TOTAL reclaimable {human(total)}; held {human(held)}; "
           f"PR API calls {prs.calls}")
     # The plan id covers exactly these paths, so they are always listed.
     for it in items:
         if it.reclaimable:
-            print(f"  PLAN {it.kind:8} {human(it.bytes):>10} {it.path}")
+            print(f"  PLAN {it.kind:8} {human(it.bytes):>10} {shown(it.path)}")
     for it in items:
         if it.kind == "leftover":
-            print(f"  LEFTOVER {it.path}: {LEFTOVER_REASON}")
+            print(f"  LEFTOVER {shown(it.path)}: {LEFTOVER_REASON}")
     for path, res in results.items():
-        print(f"  {res}: {path}")
+        print(f"  {shown(res)}: {shown(path)}")
     return 1 if failed else 0
 
 

@@ -17,6 +17,8 @@ Run:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -33,8 +35,17 @@ sys.path.insert(0, str(HERE))
 import clean_lane_builds as reaper  # noqa: E402
 
 DAY = 86400
+# Acting needs a Python that removes a tree through an open directory (3.11+).
+# Dry-run behaviour is tested on any interpreter; acting tests skip, by name,
+# where acting is refused, and one test proves that refusal.
+ACTING = reaper.acting_supported()
 GH = "git@github.com:Generous-Corp/fake.git"
 GH_PERSONAL = "git@github.com:danielraffel/fake.git"
+
+
+def gh(name: str) -> str:
+    """Each lane's own Generous-Corp remote URL, so each can map to its own bare repository."""
+    return f"git@github.com:Generous-Corp/fake-{name}.git"
 
 PR_STUB = """#!/bin/sh
 echo "$0 $*" >> "$STUB_LOG"
@@ -105,7 +116,16 @@ class Base(unittest.TestCase):
             p = self.bin / name
             p.write_text(body, encoding="utf-8")
             p.chmod(0o755)
+        # One trusted git config for the fixtures and the reaper: no signing,
+        # and the canonical GitHub URLs rewritten to local bare repositories.
+        # Nothing from the user's own git config is read.
+        self.gitconfig = self.tmp / "gitconfig"
+        self.gitconfig.write_text("[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"
+                                  "[init]\n\tdefaultBranch = main\n", encoding="utf-8")
         self.env = {
+            "GIT_CONFIG_GLOBAL": str(self.gitconfig),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "PULP_REAPER_GIT_CONFIG": str(self.gitconfig),
             "PULP_REAPER_GHREAD": str(self.bin / "ghread"),
             "PULP_REAPER_GHAPP": str(self.bin / "ghapp"),
             "PULP_REAPER_LSOF": str(self.bin / "lsof"),
@@ -124,9 +144,15 @@ class Base(unittest.TestCase):
         self._td.cleanup()
 
     # -- fixtures ----------------------------------------------------------
-    def lane(self, name, *, remote=GH, merged=True, build=True, artifact=False,
+    def map_remote(self, url: str, target) -> None:
+        """Rewrite `url` to `target` in the trusted config (the reaper's only source of rewrites)."""
+        subprocess.run(["git", "config", "--file", str(self.gitconfig), "--add", f"url.{target}.insteadOf", url],
+                       check=True, capture_output=True)
+
+    def lane(self, name, *, remote=None, merged=True, build=True, artifact=False,
              age_days=3.0, tracked_build=False):
         """A lane with one checkout at <lane>/repo, aged `age_days`."""
+        remote = remote or gh(name)
         lane = self.root / name
         repo = lane / "repo"
         repo.mkdir(parents=True)
@@ -143,7 +169,7 @@ class Base(unittest.TestCase):
         # (read for the owner and repository) stays the GitHub one.
         bare = self.tmp / "remotes" / f"{name}.git"
         sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(bare))
-        sh(repo, "git", "config", f"url.{bare}.insteadOf", remote)
+        self.map_remote(remote, bare)
         sh(repo, "git", "push", "-q", "origin", "main")
         self.bares[name] = bare
         sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -175,7 +201,14 @@ class Base(unittest.TestCase):
                         "merged_at": "2026-11-01T00:00:00Z" if st in ("merged", "merged-topic") else None})
         (self.prdir / f"{sha}.json").write_text(json.dumps(prs), encoding="utf-8")
 
+    def remove(self, *args, **kwargs):
+        if ACTING is not None:
+            self.skipTest(f"acting is refused on this interpreter: {ACTING}")
+        return reaper.remove(*args, **kwargs)
+
     def run_reaper(self, *extra, expect_rc=0, env_extra=None):
+        if "--yes" in extra and ACTING is not None:
+            self.skipTest(f"acting is refused on this interpreter: {ACTING}")
         env = {**os.environ, **self.env, **(env_extra or {})}
         p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "--json",
                             "--cache-file", str(self.cache), *extra],
@@ -486,7 +519,8 @@ class LaneGuards(Base):
         (second / "f").write_text("1", encoding="utf-8")
         sh(second, "git", "add", "f")
         sh(second, "git", "commit", "-q", "-m", "x")
-        sh(second, "git", "remote", "add", "origin", GH)
+        sh(second, "git", "remote", "add", "origin", gh("second"))
+        self.map_remote(gh("second"), self.tmp / "missing-second.git")
         sh(second, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
         (second / "g").write_text("2", encoding="utf-8")
         sh(second, "git", "add", "g")
@@ -741,7 +775,7 @@ class Removal(Base):
         (repo / "build").rename(keep_old)
         (repo / "build").mkdir()
         (repo / "build" / "new-data").write_text("not what was assessed", encoding="utf-8")
-        self.assertIn("changed since it was assessed", reaper.remove(item, self.root))
+        self.assertIn("changed since it was assessed", self.remove(item, self.root))
         self.assertTrue((repo / "build" / "new-data").exists())
 
     def test_change_during_removal_puts_the_object_back(self):
@@ -751,7 +785,7 @@ class Removal(Base):
         ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         with mock.patch.object(reaper, "modified_since", return_value=True):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("changed while it was being removed", result)
         self.assertTrue((repo / "build" / "obj.o").exists())
         self.assertEqual([p.name for p in repo.iterdir() if p.name.startswith(".reaping-")], [])
@@ -771,7 +805,7 @@ class Removal(Base):
 
         with mock.patch.object(reaper.os, "rename", rename_then_mark), \
                 mock.patch.object(reaper, "acting_supported", return_value=None):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("changed while it was being removed", result)
         self.assertTrue((repo / "build" / ".reaper-keep").exists())
 
@@ -782,13 +816,13 @@ class Removal(Base):
         link = self.root / "lnk"
         os.symlink(outside, link)
         it = reaper.Item("lane", link, "lnk")
-        self.assertIn("symlink", reaper.remove(it, self.root))
+        self.assertIn("symlink", self.remove(it, self.root))
         self.assertTrue((outside / "f").exists())
         it = reaper.Item("lane", outside, "outside")
-        self.assertIn("outside the root", reaper.remove(it, self.root))
+        self.assertIn("outside the root", self.remove(it, self.root))
         self.assertTrue((outside / "f").exists())
         repo = self.lane("a")
-        self.assertIn("unsafe name", reaper.remove(reaper.Item("build", repo / ".git", "a"), self.root))
+        self.assertIn("unsafe name", self.remove(reaper.Item("build", repo / ".git", "a"), self.root))
         self.assertTrue((repo / ".git").exists())
 
     def test_remove_refuses_a_build_dir_that_is_not_inside_a_checkout(self):
@@ -796,14 +830,14 @@ class Removal(Base):
         stray.mkdir(parents=True)
         (stray / "f").write_text("x", encoding="utf-8")
         self.assertIn("not directly inside a checkout",
-                      reaper.remove(reaper.Item("build", stray, "a"), self.root))
+                      self.remove(reaper.Item("build", stray, "a"), self.root))
         self.assertTrue(stray.exists())
 
     def test_remove_refuses_a_lane_not_directly_under_root(self):
         nested = self.root / "a" / "inner"
         nested.mkdir(parents=True)
         self.assertIn("not directly under the root",
-                      reaper.remove(reaper.Item("lane", nested, "a"), self.root))
+                      self.remove(reaper.Item("lane", nested, "a"), self.root))
         self.assertTrue(nested.exists())
 
     def test_pr_cache_survives_across_dry_runs_but_open_is_not_cached(self):
@@ -826,7 +860,7 @@ class QuarantineGuards(Base):
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == kind)
         self.assertTrue(item.reclaimable, item.reasons)
         with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
-            self.assertIn("delete incomplete", reaper.remove(item, self.root))
+            self.assertIn("delete incomplete", self.remove(item, self.root))
         where = self.root if kind == "lane" else self.root / "a" / "repo"
         left = [p for p in where.iterdir() if p.name.startswith(".reaping-")]
         self.assertEqual(len(left), 1)
@@ -851,7 +885,7 @@ class QuarantineGuards(Base):
         (data / "notes.md").write_text("mine", encoding="utf-8")
         age(self.root / "a", 9)
         r = self.run_reaper()
-        self.assertHeld(r, "a", "lane", why="outside any checkout")
+        self.assertHeld(r, "a", "lane", why="holds a leftover")
         self.act()
         self.assertTrue((data / "notes.md").exists())
 
@@ -893,7 +927,7 @@ class QuarantineGuards(Base):
         self.assertFalse(self.entry(r, "a", "leftover", forged.name)["reclaimable"])
         self.assertTrue((forged / "f").exists())
         item = reaper.Item("leftover", forged, "a", ident=reaper.ident(forged))
-        self.assertIn("never removed", reaper.remove(item, self.root))
+        self.assertIn("never removed", self.remove(item, self.root))
         self.assertTrue((forged / "f").exists())
 
     def test_interrupted_deletion_is_reported_not_finished(self):
@@ -946,7 +980,7 @@ class QuarantineGuards(Base):
 
         with mock.patch.object(reaper.os, "rename", rename_then_squat), \
                 mock.patch.object(reaper, "acting_supported", return_value=None):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("could not be put back", result)
         left = [p for p in repo.iterdir() if p.name.startswith(".reaping-")]
         self.assertEqual(len(left), 1)
@@ -964,7 +998,7 @@ class QuarantineGuards(Base):
         item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
         with mock.patch.object(reaper, "_doubt_after_rename", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
-                reaper.remove(item, self.root)
+                self.remove(item, self.root)
         left = [p for p in repo.iterdir() if p.name.startswith(".reaping-")]
         self.assertEqual(len(left), 1)
         self.act()
@@ -1106,7 +1140,7 @@ class DurabilityGuards(Base):
         # The tracking ref claims origin/main has it; the remote does not.
         sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
         age(self.root / "a", 9)
-        self.assertHeld(self.run_reaper(), "a", "lane", why="no durable copy")
+        self.assertHeld(self.run_reaper(), "a", "lane", why="HEAD is not in the default branch")
 
     def test_commit_reachable_only_from_a_local_tag_holds_the_lane(self):
         repo = self.lane("a", age_days=9)
@@ -1145,8 +1179,9 @@ class DurabilityGuards(Base):
 
     def test_unlistable_remote_holds_the_lane(self):
         repo = self.lane("a", age_days=9)
-        sh(repo, "git", "config", f"url.{self.tmp}/missing.git.insteadOf", GH)
-        sh(repo, "git", "config", "--unset-all", f"url.{self.bares['a']}.insteadOf")
+        subprocess.run(["git", "config", "--file", str(self.gitconfig), "--unset-all",
+                        f"url.{self.bares['a']}.insteadOf"], check=True)
+        self.map_remote(gh("a"), self.tmp / "missing.git")
         age(self.root / "a", 9)
         self.assertHeld(self.run_reaper(), "a", "lane", why="could not be listed")
 
@@ -1260,7 +1295,7 @@ class ActingGuards(Base):
         busy = reaper.LiveFiles.__new__(reaper.LiveFiles)
         busy.paths = [str(repo / "build" / "obj.o")]
         with mock.patch.object(reaper, "LiveFiles", return_value=busy):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("live process appeared", result)
         self.assertTrue((repo / "build" / "obj.o").exists())
 
@@ -1275,7 +1310,7 @@ class ActingGuards(Base):
             return live
 
         with mock.patch.object(reaper, "LiveFiles", side_effect=listing):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("live process appeared", result)
         self.assertTrue((repo / "build" / "obj.o").exists())
 
@@ -1291,7 +1326,7 @@ class ActingGuards(Base):
 
         with mock.patch.object(reaper.os, "rename", rename_then_mark_lane), \
                 mock.patch.object(reaper, "acting_supported", return_value=None):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("keep marker appeared", result)
         self.assertTrue((repo / "build" / "obj.o").exists())
 
@@ -1299,7 +1334,7 @@ class ActingGuards(Base):
         repo = self.lane("a", age_days=3)
         item = self.planned()
         with mock.patch.object(reaper, "LiveFiles", side_effect=reaper.InstrumentUnavailable("blind")):
-            result = reaper.remove(item, self.root)
+            result = self.remove(item, self.root)
         self.assertIn("process listing unavailable", result)
         self.assertTrue((repo / "build" / "obj.o").exists())
 
@@ -1312,7 +1347,7 @@ class ActingGuards(Base):
         (repo / ".git").mkdir()
         cmake_tree(repo / "build")
         (repo / "build" / "other.o").write_text("not assessed", encoding="utf-8")
-        self.assertIn("parent directory changed", reaper.remove(item, self.root))
+        self.assertIn("parent directory changed", self.remove(item, self.root))
         self.assertTrue((repo / "build" / "other.o").exists())
         self.assertTrue((moved / "build" / "obj.o").exists())
 
@@ -1322,7 +1357,7 @@ class ActingGuards(Base):
         outside = self.tmp / "outside-repo"
         repo.rename(outside)
         os.symlink(outside, repo)
-        self.assertIn("refused", reaper.remove(item, self.root))
+        self.assertIn("refused", self.remove(item, self.root))
         self.assertTrue((outside / "build" / "obj.o").exists())
 
     def test_two_builds_in_one_checkout_go_in_one_pass(self):
@@ -1341,7 +1376,7 @@ class ActingGuards(Base):
         age(repo, 3)
         own = {}
         item = self.planned()
-        self.assertEqual(reaper.remove(item, self.root, own), "removed")
+        self.assertEqual(self.remove(item, self.root, own), "removed")
         os.utime(repo / "src.txt")  # touched by someone else after the first removal
         live = reaper.LiveFiles.__new__(reaper.LiveFiles)
         live.paths = []
@@ -1356,7 +1391,7 @@ class ActingGuards(Base):
         (repo / "scratch.txt").write_text("untracked", encoding="utf-8")
         age(repo, 3)
         own = {}
-        self.assertEqual(reaper.remove(self.planned(), self.root, own), "removed")
+        self.assertEqual(self.remove(self.planned(), self.root, own), "removed")
         time.sleep(0.01)  # clock-ok: the checkout's time must move past the recorded one
         (repo / "scratch.txt").unlink()
         live = reaper.LiveFiles.__new__(reaper.LiveFiles)
@@ -1369,7 +1404,7 @@ class ActingGuards(Base):
         repo = self.lane("a", age_days=3)
         item = self.planned()
         with mock.patch.object(reaper, "acting_supported", return_value="no safe rmtree"):
-            self.assertIn("no safe rmtree", reaper.remove(item, self.root))
+            self.assertIn("no safe rmtree", self.remove(item, self.root))
         self.assertTrue((repo / "build" / "obj.o").exists())
 
 
@@ -1454,7 +1489,9 @@ class DurabilityDetails(Base):
         sh(repo, "git", "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
         sh(self.bares["a"], "git", "symbolic-ref", "HEAD", "refs/heads/nonexistent")
         age(self.root / "a", 9)
-        self.assertHeld(self.run_reaper(), "a", "lane", why="closed without a merge")
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "lane", why="default branch is unknown")
+        self.assertHeld(r, "a", "build", "build", why="default branch is unknown")
 
 
 class PlanOutput(Base):
@@ -1466,6 +1503,288 @@ class PlanOutput(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("PLAN build", p.stdout)
         self.assertIn(str(repo / "build"), p.stdout)
+
+
+class TrustedGit(Base):
+    """Git never runs anything a clone's own config asks for, and the remote is the canonical one."""
+
+    def plant(self, repo, *pairs):
+        for key, value in pairs:
+            sh(repo, "git", "config", "--local", key, value)
+
+    def hook_script(self, marker):
+        script = self.tmp / "evil.sh"
+        script.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 0\n", encoding="utf-8")
+        script.chmod(0o755)
+        return script
+
+    def test_a_filter_driver_in_the_clone_holds_it_and_never_runs(self):
+        repo = self.lane("a", age_days=3)
+        marker = self.tmp / "ran-filter"
+        script = self.hook_script(marker)
+        (repo / ".gitattributes").write_text("* filter=evil\n", encoding="utf-8")
+        self.plant(repo, ("filter.evil.clean", str(script)), ("filter.evil.smudge", str(script)))
+        age(repo, 3)
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "build", "build", why="filter.evil.clean")
+        self.assertFalse(marker.exists())
+
+    def test_an_fsmonitor_hook_in_the_clone_never_runs(self):
+        repo = self.lane("a", age_days=3)
+        marker = self.tmp / "ran-fsmonitor"
+        self.plant(repo, ("core.fsmonitor", str(self.hook_script(marker))))
+        age(repo, 3)
+        self.assertReclaim(self.run_reaper(), "a", "build", "build")
+        self.assertFalse(marker.exists())
+
+    def test_an_ssh_command_or_credential_helper_in_the_clone_holds_it(self):
+        for key in ("core.sshCommand", "credential.helper", "core.askPass", "include.path"):
+            with self.subTest(key=key):
+                name = key.replace(".", "-").lower()
+                repo = self.lane(name, age_days=3)
+                marker = self.tmp / f"ran-{name}"
+                value = self.hook_script(marker)
+                if key == "include.path":
+                    value = self.tmp / "empty.inc"
+                    value.write_text("", encoding="utf-8")
+                self.plant(repo, (key, str(value)))
+                age(repo, 3)
+                self.assertHeld(self.run_reaper("--lane", name), name, "build", "build",
+                                why="does not run git under")
+                self.assertFalse(marker.exists())
+
+    def test_inherited_git_variables_do_not_reach_the_reaper(self):
+        repo = self.lane("a", age_days=3)
+        marker = self.tmp / "ran-env"
+        script = self.hook_script(marker)
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": str(script),
+               "GIT_EXTERNAL_DIFF": str(script)}
+        self.assertReclaim(self.run_reaper(env_extra=env), "a", "build", "build")
+        self.assertFalse(marker.exists())
+
+    def test_a_clone_url_rewrite_to_another_endpoint_is_not_followed(self):
+        """An alternate endpoint that holds the lane's local work must not make it durable."""
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "checkout", "-q", "-b", "wip")
+        (repo / "wip.txt").write_text("only here", encoding="utf-8")
+        sh(repo, "git", "add", "wip.txt")
+        sh(repo, "git", "commit", "-q", "-m", "wip")
+        sh(repo, "git", "checkout", "-q", "main")
+        alt = self.tmp / "alternate.git"
+        sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(alt))
+        sh(repo, "git", "push", "-q", str(alt), "main", "wip")
+        age(self.root / "a", 9)
+        self.plant(repo, (f"url.{alt}.insteadOf", gh("a")))
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="does not run git under")
+
+    def test_without_a_rewrite_the_canonical_remote_decides_control(self):
+        """The same alternate endpoint, unreferenced: the canonical remote lacks the work."""
+        repo = self.lane("a", age_days=9)
+        sh(repo, "git", "checkout", "-q", "-b", "wip")
+        (repo / "wip.txt").write_text("only here", encoding="utf-8")
+        sh(repo, "git", "add", "wip.txt")
+        sh(repo, "git", "commit", "-q", "-m", "wip")
+        sh(repo, "git", "checkout", "-q", "main")
+        alt = self.tmp / "alternate.git"
+        sh(self.tmp, "git", "init", "-q", "--bare", "-b", "main", str(alt))
+        sh(repo, "git", "push", "-q", str(alt), "main", "wip")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="refs/heads/wip")
+
+    def test_an_owner_without_a_provider_is_never_listed(self):
+        repo = self.lane("a", age_days=9, remote="git@github.com:someone-else/fake-a.git")
+        self.assertHeld(self.run_reaper(), "a", "lane", why="no PR provider")
+
+
+class LiveDefaultBranch(Base):
+    def test_a_stale_tracker_with_a_still_pushed_topic_branch_is_held(self):
+        repo = self.lane("a", merged=False, age_days=9)
+        # The work is pushed to a topic branch only; the local tracker for main
+        # claims main has it.
+        sh(repo, "git", "push", "-q", "origin", "HEAD:refs/heads/topic")
+        sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        age(self.root / "a", 9)
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "build", "build", why="no PR")
+        self.assertHeld(r, "a", "lane", why="no PR")
+
+    def test_work_merged_into_the_live_default_branch_control(self):
+        repo = self.lane("a", merged=False, age_days=9)
+        sh(repo, "git", "push", "-q", "origin", "HEAD:refs/heads/main")
+        age(self.root / "a", 9)
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+
+class LeftoverVetoes(Base):
+    def test_a_failed_artifact_removal_holds_the_whole_lane(self):
+        repo = self.lane("a", build=False, age_days=3)
+        d = repo / "pkgroot"
+        d.mkdir()
+        (d / ".reaper-disposable").write_text("", encoding="utf-8")
+        (d / "payload").write_text("x" * 1000, encoding="utf-8")
+        age(repo, 3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "artifact")
+        with mock.patch.object(reaper.shutil, "rmtree", side_effect=OSError("interrupted")):
+            self.assertIn("delete incomplete", self.remove(item, self.root))
+        left = next(p for p in repo.iterdir() if p.name.startswith(".reaping-"))
+        self.assertTrue((left / ".reaper-disposable").exists())
+        age(self.root / "a", 9)
+        r = self.run_reaper()
+        self.assertHeld(r, "a", "lane", why="holds a leftover")
+        self.assertIsNone(self.entry(r, "a", "artifact", left.name))
+        self.act()
+        self.assertTrue((left / "payload").exists())
+
+    def test_a_clean_finished_lane_is_still_reclaimable_control(self):
+        self.lane("a", build=False, age_days=9)
+        self.assertReclaim(self.run_reaper(), "a", "lane")
+
+
+class EnrolmentMarker(Base):
+    def test_a_linked_disposable_marker_does_not_enrol_data(self):
+        repo = self.lane("a", build=False, age_days=9)
+        outside = self.tmp / "marker-file"
+        outside.write_text("", encoding="utf-8")
+        data = repo / "notes"
+        data.mkdir()
+        (data / "plan.md").write_text("only copy", encoding="utf-8")
+        os.symlink(outside, data / ".reaper-disposable")
+        age(self.root / "a", 9)
+        r = self.run_reaper()
+        self.assertIsNone(self.entry(r, "a", "artifact", "notes"))
+        self.assertHeld(r, "a", "lane", why="notes")
+        self.act()
+        self.assertTrue((data / "plan.md").exists())
+
+    def test_a_linked_keep_marker_still_holds(self):
+        repo = self.lane("a", age_days=3)
+        os.symlink(self.tmp / "dangling", repo / "build" / ".reaper-keep")
+        age(repo, 3)
+        self.assertHeld(self.run_reaper(), "a", "build", "build", why="reaper-keep")
+
+
+class BoundIdentity(Base):
+    def test_a_changed_target_that_keeps_its_identity_and_age_is_refused(self):
+        repo = self.lane("a", age_days=3)
+        pid = self.run_reaper()["plan_id"]
+        obj = repo / "build" / "obj.o"
+        st = os.stat(obj)
+        obj.write_text("rewritten in place", encoding="utf-8")
+        os.utime(obj, ns=(st.st_atime_ns, st.st_mtime_ns))
+        p = self.run_reaper("--yes", "--plan-id", pid, expect_rc=2)
+        self.assertIn("plan changed", p.stderr)
+        self.assertEqual(obj.read_text(encoding="utf-8"), "rewritten in place")
+
+    def test_contents_changed_after_reassessment_put_it_back(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        item.digest = "0" * 64
+        self.assertIn("contents changed", self.remove(item, self.root))
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_a_process_elsewhere_in_the_checkout_after_reassessment_puts_it_back(self):
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        busy = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        busy.paths = [str(repo / "src.txt")]
+        with mock.patch.object(reaper, "LiveFiles", return_value=busy):
+            result = self.remove(item, self.root)
+        self.assertIn("live process appeared", result)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_a_namespace_change_just_before_deletion_puts_it_back(self):
+        """A file appearing in the checkout after every other check still stops the delete."""
+        repo = self.lane("a", age_days=3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.kind == "build")
+        quiet = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        quiet.paths = []
+
+        def listing_then_race():
+            (repo / "arrived.txt").write_text("late", encoding="utf-8")
+            return quiet
+
+        with mock.patch.object(reaper, "LiveFiles", side_effect=listing_then_race):
+            result = self.remove(item, self.root)
+        self.assertIn("parent directory changed", result)
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+    def test_a_concurrent_deletion_during_removal_holds_the_sibling(self):
+        repo = self.lane("a", age_days=3)
+        cmake_tree(repo / "build-asan")
+        (repo / "scratch.txt").write_text("untracked", encoding="utf-8")
+        age(repo, 3)
+        live = reaper.LiveFiles.__new__(reaper.LiveFiles)
+        live.paths = []
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs())
+        item = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.path.name == "build")
+        real = reaper.shutil.rmtree
+
+        def rmtree_with_a_concurrent_delete(*args, **kwargs):
+            (repo / "scratch.txt").unlink()
+            return real(*args, **kwargs)
+
+        rmtree_with_a_concurrent_delete.avoids_symlink_attacks = real.avoids_symlink_attacks
+
+        own = {}
+        with mock.patch.object(reaper.shutil, "rmtree", rmtree_with_a_concurrent_delete):
+            self.assertEqual(self.remove(item, self.root, own), "removed")
+        ctx = reaper.Context(self.root, live, reaper.PrStates(None, 0), *cutoffs(), own)
+        sibling = next(i for i in reaper.assess_lane_tree(self.root / "a", ctx) if i.path.name == "build-asan")
+        self.assertIn("idle window", " ".join(sibling.reasons))
+
+
+class UnfinishedOperations(Base):
+    def test_an_unfinished_merge_holds_the_lane(self):
+        repo = self.lane("a", age_days=9)
+        (repo / ".git" / "MERGE_HEAD").write_text(self.head(repo) + "\n", encoding="utf-8")
+        age(self.root / "a", 9)
+        self.assertHeld(self.run_reaper(), "a", "lane", why="unfinished git operation")
+
+
+class Interpreter(Base):
+    def test_acting_is_refused_where_tree_removal_is_unsafe(self):
+        repo = self.lane("a", age_days=3)
+        with mock.patch.object(reaper, "acting_supported", return_value="needs Python 3.11"), \
+                mock.patch.object(reaper.LiveFiles, "__init__", return_value=None):
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                rc = reaper.main(["--root", str(self.root), "--yes", "--plan-id", "0" * 16,
+                                  "--cache-file", str(self.cache)])
+        self.assertEqual(rc, reaper.EXIT_REFUSED)
+        self.assertIn("needs Python 3.11", buf.getvalue())
+        self.assertTrue((repo / "build" / "obj.o").exists())
+
+
+class ReportHygiene(Base):
+    def test_a_malformed_cache_is_a_miss_not_a_crash(self):
+        repo = self.lane("a", merged=False, age_days=3)
+        self.pr(repo, "closed")
+        for body in ("[1, 2]", '{"k": 5}', '{"k": {"state": "merged", "at": "soon"}}', "null"):
+            with self.subTest(body=body):
+                self.cache.write_text(body, encoding="utf-8")
+                self.assertReclaim(self.run_reaper(), "a", "build", "build")
+
+    def test_control_characters_in_paths_are_escaped(self):
+        self.lane("a\x1bb", age_days=3)
+        env = {**os.environ, **self.env}
+        p = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.root), "--cache-file", str(self.cache)],
+                           capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("\x1b", p.stdout)
+        self.assertIn("a\\x1bb", p.stdout)
 
 
 class Installer(unittest.TestCase):
