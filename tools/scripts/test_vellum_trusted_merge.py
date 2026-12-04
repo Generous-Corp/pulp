@@ -28,11 +28,13 @@ def git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-class VellumTrustedMergeTests(unittest.TestCase):
+class VellumTrustedMergeTestsMixin:
+    object_format: str
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp.name)
-        git(self.repo, "init", "-q", "--object-format=sha256")
+        git(self.repo, "init", "-q", f"--object-format={self.object_format}")
         git(self.repo, "config", "user.name", "Test")
         git(self.repo, "config", "user.email", "test@example.invalid")
         (self.repo / "shared.txt").write_text("base\n", encoding="utf-8")
@@ -120,15 +122,30 @@ class VellumTrustedMergeTests(unittest.TestCase):
         self.assertEqual(completed.stdout, "")
         self.assertRegex(output.read_text(), r"^([0-9a-f]{64}|[0-9a-f]{40})\n$")
 
-    def test_a_short_prefix_of_a_sha256_id_is_rejected(self) -> None:
+    def test_a_short_prefix_of_an_object_id_is_rejected(self) -> None:
         full_head = self.base
         self.assertEqual(MERGE.SHA_RE.fullmatch(full_head).group(), full_head)
-        with self.assertRaisesRegex(MERGE.TrustedMergeError, "expected exact commit"):
-            MERGE._exact_commit(self.repo, full_head[:40], "head")
-        for length in range(41, 64):
+        self.assertEqual(MERGE._exact_commit(self.repo, full_head, "head"), full_head)
+        if len(full_head) == 64:
+            with self.assertRaisesRegex(MERGE.TrustedMergeError, "expected exact commit"):
+                MERGE._exact_commit(self.repo, full_head[:40], "head")
+        for length in range(1, len(full_head)):
             with self.subTest(length=length):
-                with self.assertRaisesRegex(MERGE.TrustedMergeError, "full lowercase"):
+                expected_error = (
+                    "expected exact commit"
+                    if len(full_head) == 64 and length == 40
+                    else "full lowercase"
+                )
+                with self.assertRaisesRegex(MERGE.TrustedMergeError, expected_error):
                     MERGE._exact_commit(self.repo, full_head[:length], "head")
+
+
+class VellumTrustedMergeSha1Tests(VellumTrustedMergeTestsMixin, unittest.TestCase):
+    object_format = "sha1"
+
+
+class VellumTrustedMergeSha256Tests(VellumTrustedMergeTestsMixin, unittest.TestCase):
+    object_format = "sha256"
 
 
 if __name__ == "__main__":
