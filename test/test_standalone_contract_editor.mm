@@ -443,6 +443,52 @@ TEST_CASE("a standalone contract window holds the editor's aspect and limits whi
     REQUIRE(ran);
 }
 
+TEST_CASE("a standalone contract window follows a one-edge drag at the editor's aspect",
+          "[standalone][editor-host][standalone-contract][resize-hints]") {
+    // Dragging one edge of a window with a locked aspect moves that edge, and
+    // the other dimension follows it, as AppKit does for a window with a
+    // content aspect ratio. Fitting the drag inside the aspect instead would
+    // keep the unchanged dimension and pull the dragged edge back, so a
+    // window could only be resized from a corner.
+    EditorEnvironment env;
+    reset_contract_recording();
+    contract_config().identity_adjust = true;
+    bool ran = false;
+    REQUIRE(run_window(0, 0, nullptr, [&](NSWindow* window) {
+        ran = true;
+        const NSSize start = window.contentView.frame.size;
+        const NSSize frame = window.frame.size;
+        const auto aspect_held = [](NSSize s) {
+            return std::abs(s.width - s.height * 4.0 / 3.0) <= 1.0;
+        };
+        REQUIRE(aspect_held(start));
+        // Control: the start leaves room to grow and shrink on either axis.
+        REQUIRE(start.width + 100 <= 800);
+        REQUIRE(start.width - 100 >= 200);
+
+        const NSSize wider = content_after_drag(window, frame.width + 100, frame.height);
+        INFO("right edge +100: " << wider.width << "x" << wider.height);
+        CHECK(aspect_held(wider));
+        CHECK(std::abs(wider.width - (start.width + 100)) <= 1.0);
+
+        const NSSize taller = content_after_drag(window, frame.width, frame.height + 75);
+        INFO("bottom edge +75: " << taller.width << "x" << taller.height);
+        CHECK(aspect_held(taller));
+        CHECK(std::abs(taller.height - (start.height + 75)) <= 1.0);
+
+        const NSSize narrower = content_after_drag(window, frame.width - 100, frame.height);
+        INFO("right edge -100: " << narrower.width << "x" << narrower.height);
+        CHECK(aspect_held(narrower));
+        CHECK(std::abs(narrower.width - (start.width - 100)) <= 1.0);
+
+        // A one-edge drag past the limits stops at them, still at the aspect.
+        const NSSize widest = content_after_drag(window, frame.width + 2000, frame.height);
+        CHECK(widest.width == 800);
+        CHECK(widest.height == 600);
+    }));
+    REQUIRE(ran);
+}
+
 TEST_CASE(
     "a standalone contract window leaves an editor with default hints at the size it asked for",
     "[standalone][editor-host][standalone-contract][resize-hints]") {
