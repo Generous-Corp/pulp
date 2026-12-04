@@ -130,6 +130,22 @@ private:
     std::weak_ptr<const void> clock_alive_;
     int sub_id_ = -1;
 };
+
+class MyEditorView final : public ::vellum::view::View {
+public:
+    // The editor calls the root view type's editor_idle() on every idle tick.
+    // Measure dt here: the tick runs at the host's idle rate, not a fixed one.
+    void editor_idle() {
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = last_tick_ ? std::chrono::duration<float>(now - *last_tick_).count() : 0.0f;
+        last_tick_ = now;
+        decay_->idle_tick(dt);
+    }
+
+private:
+    Decay* decay_ = nullptr;   // a child, set when the tree is built
+    std::optional<std::chrono::steady_clock::time_point> last_tick_;
+};
 ```
 
 The subscription exists only while something moves: a settled view returns
