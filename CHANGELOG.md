@@ -9,6 +9,14 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12781"></a>
+## [1.278.1] - 2026-12-03
+
+- release/version bump ([#13355](https://github.com/Generous-Corp/pulp/pull/13355))
+- fix/midi events at sample offset ([#13352](https://github.com/Generous-Corp/pulp/pull/13352))
+- chore/retire pulp vellum gpu adapter probe ([#13288](https://github.com/Generous-Corp/pulp/pull/13288))
+- fix/audio render midi instrument ([#13351](https://github.com/Generous-Corp/pulp/pull/13351))
+
 <a id="v12780"></a>
 ## [1.278.0] - 2026-12-03
 
@@ -14374,6 +14382,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.278.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.278.1
 [1.278.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.278.0
 [1.277.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.277.1
 [1.277.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.277.0
