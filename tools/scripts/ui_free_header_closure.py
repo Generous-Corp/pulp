@@ -292,6 +292,8 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
     semantics, not INTERFACE_SYSTEM_INCLUDE_DIRECTORIES entries. The compile
     database preserves both, including conditional and transitive imports.
     Refuse heterogeneous source contexts instead of choosing a safe subset.
+    Clang/GCC search all -I directories before all -isystem directories,
+    regardless of option interleaving; preserve order within each category.
     """
     with open(database, encoding="utf-8") as stream:
         entries = json.load(stream)

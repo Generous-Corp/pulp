@@ -574,6 +574,25 @@ endforeach()
             "--system-include-dir-file", str(build / "ui-free-probe_system-system-Release.args")])
         self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
 
+    def test_plain_includes_precede_system_regardless_of_option_order(self) -> None:
+        root = self.tree({"pulp/format/shell.hpp": "#include <choice.hpp>\n"})
+        plain, system = root / "plain", root / "system"
+        plain.mkdir()
+        system.mkdir()
+        (plain / "choice.hpp").write_text("#include <pulp/view/view.hpp>\n")
+        (system / "choice.hpp").write_text("#pragma once\n")
+        forbidden = plain / "pulp/view/view.hpp"
+        forbidden.parent.mkdir(parents=True)
+        forbidden.write_text("#pragma once\n")
+        # These flags reach the actual compiler in the given order. Both
+        # permutations select plain/choice.hpp, not system/choice.hpp.
+        for flags in ((f"-isystem{system}", f"-I{plain}"),
+                      (f"-I{plain}", f"-isystem{system}")):
+            result = self.run_check(root, "pulp/format/shell.hpp",
+                                    extra=[f"--flag={flag}" for flag in flags])
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("pulp/view/view.hpp", result.stderr)
+
     def test_compile_context_refuses_missing_target_and_mixed_sources(self) -> None:
         root = self.tree({"pulp/format/shell.hpp": "#pragma once\n"})
         database = root / "compile_commands.json"
