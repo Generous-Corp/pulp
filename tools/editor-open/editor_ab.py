@@ -466,7 +466,7 @@ def first_event_ms(run):
     return min(t) if t else None
 
 
-def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0):
+def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_overlap_s=0.5):
     """Null residual of B against A (dB) after lining both outputs up on their first input event.
 
     Each run's output WAV starts at its own first audio block; an editor that opens later shifts
@@ -474,38 +474,47 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0):
     when it is only an open-time difference. The event times give the shift; a search of
     +-refine_ms around it then finds the sample lag that nulls best (the input signal is locked to
     the audio start, so the carrier and the events cannot both line up to the sample).
-    Returns (residual_db, lag_ms applied to B), or (None, None) without the timing to align."""
+
+    Every channel counts, and every lag is scored over the same frames of A: the span after the
+    event that B covers at every lag in the search. The score is residual energy over A's energy
+    on that span, so a lag cannot win by overlapping less. Returns (residual_db, lag_ms applied to
+    B), or (None, None) without the timing to align or without min_overlap_s of common audio."""
     ea, eb = first_event_ms(a_run), first_event_ms(b_run)
     if ea is None or eb is None or a_run.get("audio_start_ms", -1) < 0 or b_run.get("audio_start_ms", -1) < 0:
         return None, None
     oa, ob = ea - a_run["audio_start_ms"], eb - b_run["audio_start_ms"]
     a, b = read_wav(a_run["_wav"]), read_wav(b_run["_wav"])
-    la, lb = a[0::channels], b[0::channels]
+    fa, fb = len(a) // channels, len(b) // channels
     start = max(0, int(oa * rate / 1000))
     center = int(round((ob - oa) * rate / 1000))
     span = int(refine_ms * rate / 1000)
+    lags = range(center - span, center + span + 1)
+    # Frames k of A that B covers (0 <= k + lag < fb) at every searched lag.
+    first = max(start, -lags[0])
+    last = min(fa, fb - lags[-1])
+    if last - first < int(min_overlap_s * rate):
+        return None, None
 
-    def residual(lag, first, last, step):
+    def ratio(lag, lo, hi, step):
         sig = res = 0.0
-        for k in range(first, last, step):
-            j = k + lag
-            if 0 <= j < len(lb):
-                x = la[k]
-                d = x - lb[j]
+        for k in range(lo, hi, step):
+            ia, ib = k * channels, (k + lag) * channels
+            for c in range(channels):
+                x = a[ia + c]
+                d = x - b[ib + c]
                 sig += x * x
                 res += d * d
-        return res, sig
+        return res / sig if sig > 0 else math.inf
 
-    # Coarse search on a 0.25 s window just after the event, every 4th sample.
-    win_end = min(len(la), start + rate // 4)
-    best = min(range(center - span, center + span + 1),
-               key=lambda lag: residual(lag, start, win_end, 4)[0])
-    res, sig = residual(best, start, len(la), 1)
-    if sig <= 0:
+    # Coarse search on the first 0.25 s of the common span, every 4th frame.
+    coarse_end = min(last, first + rate // 4)
+    best = min(lags, key=lambda lag: ratio(lag, first, coarse_end, 4))
+    r = ratio(best, first, last, 1)
+    if math.isinf(r):
         return None, None
     # Below -100 dB both sides are identical for any purpose here; clamp so float noise between
     # two bit-identical renders cannot decide the comparison.
-    return max(-100.0, 10 * math.log10(res / sig + 1e-30)), best * 1000.0 / rate
+    return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate
 
 
 def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):

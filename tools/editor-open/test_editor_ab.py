@@ -306,22 +306,25 @@ class Reopen(unittest.TestCase):
         self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "size-stable"), "FAIL")
 
 
-def write_wav(path, frames, rate=48000):
+def write_wav(path, frames, rate=48000, right=None):
     import struct as st
-    data = st.pack(f"<{len(frames) * 2}f", *[v for f in frames for v in (f, f)])
+    right = frames if right is None else right
+    data = st.pack(f"<{len(frames) * 2}f", *[v for f, g in zip(frames, right) for v in (f, g)])
     hdr = (b"RIFF" + st.pack("<I", 36 + len(data)) + b"WAVEfmt " + st.pack("<IHHIIHH", 16, 3, 2, rate, rate * 8, 8, 32)
            + b"data" + st.pack("<I", len(data)))
     Path(path).write_bytes(hdr + data)
 
 
-def audio_run(tmp, name, event_ms, gain_after=1.0, rate=48000):
-    """A 1 s render whose level steps up at the first input event (a scripted parameter change)."""
+def audio_run(tmp, name, event_ms, gain_after=1.0, rate=48000, right_sign_after=1.0):
+    """A 1 s render whose level steps up at the first input event (a scripted parameter change).
+    right_sign_after flips the right channel after the event: an RMS-preserving right-only change."""
     import math as m
     n = rate
     ev = int(event_ms * rate / 1000)
     frames = [0.25 * m.sin(2 * m.pi * 440 * i / rate) * (1.0 if i < ev else 2.0 * gain_after) for i in range(n)]
+    right = [v * (1.0 if i < ev else right_sign_after) for i, v in enumerate(frames)]
     path = Path(tmp) / f"{name}.wav"
-    write_wav(path, frames, rate)
+    write_wav(path, frames, rate, right)
     r = run()
     r["audio_start_ms"] = 1000.0
     r["steps"][3]["event_spans"] = [[1000.0 + event_ms, 1.0]]
@@ -332,7 +335,9 @@ def audio_run(tmp, name, event_ms, gain_after=1.0, rate=48000):
 class AudioWithEditor(unittest.TestCase):
     def setUp(self):
         import tempfile
-        self.tmp = tempfile.mkdtemp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
 
     def test_a_later_open_is_not_an_audio_difference(self):
         a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
@@ -345,6 +350,16 @@ class AudioWithEditor(unittest.TestCase):
         a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
         b = [audio_run(self.tmp, f"c{i}", 400.0, gain_after=0.8) for i in range(3)]
         self.assertEqual(gate(a, b, "audio-with-editor"), "FAIL")
+
+    def test_a_right_channel_only_change_fails(self):
+        a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
+        b = [audio_run(self.tmp, f"r{i}", 300.0, right_sign_after=-1.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "FAIL")
+
+    def test_too_little_common_audio_is_inconclusive(self):
+        a = [audio_run(self.tmp, f"a{i}", 800.0) for i in range(3)]  # 200 ms left after the event
+        b = [audio_run(self.tmp, f"s{i}", 800.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "INCONCLUSIVE")
 
 
 class QuietWindow(unittest.TestCase):
