@@ -11,6 +11,24 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 
+// The view's backing layer. Metal releases a presented drawable from a worker
+// on its notification queue, which opens an implicit Core Animation transaction
+// there that nothing commits, and that transaction keeps the layer alive until
+// the worker thread exits. The drawable's presented handler runs afterwards on
+// the same worker, so flushing there commits it.
+@interface PulpMetalLayer : CAMetalLayer
+@end
+
+@implementation PulpMetalLayer
+- (id<CAMetalDrawable>)nextDrawable {
+    id<CAMetalDrawable> drawable = [super nextDrawable];
+    [drawable addPresentedHandler:^(id<MTLDrawable>) {
+      [CATransaction flush];
+    }];
+    return drawable;
+}
+@end
+
 @implementation PulpMetalView
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -19,7 +37,7 @@
         self.hostOwnsRootLayout = YES;
         self.wantsLayer = YES;
 
-        CAMetalLayer* layer = [CAMetalLayer layer];
+        CAMetalLayer* layer = [PulpMetalLayer layer];
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         layer.device = device;
 #if !__has_feature(objc_arc)
@@ -35,7 +53,9 @@
         layer.drawableSize = backing;
 
         layer.opaque = YES;
-        layer.backgroundColor = pulp::view::mac_host::cg_host_clear_color();
+        CGColorRef clear = pulp::view::mac_host::cg_host_clear_color(); // created: +1
+        layer.backgroundColor = clear;
+        CGColorRelease(clear);
         layer.contentsGravity = kCAGravityTopLeft;
 
         self.layer = layer;

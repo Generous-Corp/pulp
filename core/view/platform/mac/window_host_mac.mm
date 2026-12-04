@@ -1825,8 +1825,7 @@ public:
         stop_display_link();
         render_dispatch_queued_.store(false, std::memory_order_release);
 
-        delegate_.onClose = nil;
-        delegate_.onResize = nil;
+        delegate_.onClose = nil, delegate_.onResize = nil;
         detach_and_close_window(window_);
 
         skia_surface_.reset();
@@ -1841,6 +1840,7 @@ public:
         metal_view_.rootView = nullptr;
         root_.set_window_host(nullptr);
         root_.set_frame_clock(nullptr);
+        [window_ setContentView:nil]; // first, so no resize writes a drawable after
         [metal_view_ releaseDrawables];
         release_closed_host_window(window_, metal_view_, delegate_);
         metal_view_ = nil, window_ = nil, delegate_ = nil;

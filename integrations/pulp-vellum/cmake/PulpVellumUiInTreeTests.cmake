@@ -658,6 +658,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-win-pointer-input|pulp-ui"
     "pulp-test-window-host-first-frame-macos|pulp-ui"
     "pulp-test-window-host-repaint|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-window-host-teardown-macos|pulp-ui"
     "pulp-test-window-host-web|pulp-ui"
     "pulp-test-window-manager|pulp-ui"
     "pulp-test-yoga-layout-bench|pulp-ui"

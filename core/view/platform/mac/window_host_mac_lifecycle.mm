@@ -182,4 +182,13 @@ void pump_cocoa_main_thread_until(const std::function<bool()>& ready_to_return) 
     return newFrame.size;
 }
 
+#if !__has_feature(objc_arc)
+// Compiled without ARC: the copied callback blocks go with the delegate.
+- (void)dealloc {
+    self.onClose = nil;
+    self.onResize = nil;
+    [super dealloc];
+}
+#endif
+
 @end

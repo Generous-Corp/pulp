@@ -27,7 +27,12 @@
 #include <pulp/view/view.hpp>
 #include <pulp/view/window_host.hpp>
 
+#include <atomic>
 #include <memory>
+
+#import <Metal/Metal.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 
 using namespace pulp::view;
 
@@ -56,6 +61,7 @@ void drain_main_queue() {
 }
 
 struct Closed {
+    __weak id delegate = nil;
     __weak NSWindow* window = nil;
     __weak NSView* view = nil;
     __weak CALayer* layer = nil;
@@ -77,12 +83,17 @@ Closed open_and_destroy(Use use) {
         REQUIRE(window != nil);
         REQUIRE(view != nil);
         view.wantsLayer = YES;
+        out.delegate = window.delegate;
+        REQUIRE(out.delegate != nil);
         out.window = window;
         out.view = view;
         out.layer = view.layer;
         REQUIRE(out.layer != nil);
-        if (use == Use::gpu_rendered)
+        if (use == Use::gpu_rendered) {
             CHECK_FALSE(host->capture_back_buffer_png().empty());
+            if (host->supports_gpu_submission_evidence())
+                CHECK(host->last_frame_gpu_submission_observed());
+        }
         window = nil;
         view = nil;
         host.reset();
@@ -103,7 +114,56 @@ TEST_CASE("CPU window host: destroying the host releases its window, view and la
         CHECK(closed.view == nil);
         CHECK(closed.layer == nil);
         CHECK(closed.window == nil);
+        CHECK(closed.delegate == nil);
     }
+}
+
+TEST_CASE("CPU window host: the window delegate releases its callback blocks",
+          "[window-host][teardown][macos]") {
+    // The delegate holds copied blocks that capture the host; releasing the
+    // delegate must release them too. A sentinel captured by one shows it.
+    [NSApplication sharedApplication];
+    __weak NSObject* captured = nil;
+    @autoreleasepool {
+        View root;
+        auto host = WindowHost::create(root, hidden_options(false));
+        REQUIRE(host);
+        id delegate = ((__bridge NSWindow*)host->native_window_handle()).delegate;
+        REQUIRE(delegate != nil);
+        NSObject* sentinel = [NSObject new];
+        captured = sentinel;
+        void (^resize)(float, float) = ^(float, float) {
+          (void)sentinel;
+        };
+        [delegate setValue:resize forKey:@"onResize"];
+        sentinel = nil;
+        resize = nil;
+        delegate = nil;
+        REQUIRE(captured != nil);
+        host.reset();
+    }
+    drain_main_queue();
+    CHECK(captured == nil);
+}
+
+TEST_CASE("CPU window host: a replaced tracking area is released",
+          "[window-host][teardown][macos]") {
+    [NSApplication sharedApplication];
+    View root;
+    auto host = WindowHost::create(root, hidden_options(false));
+    REQUIRE(host);
+    NSView* view = (__bridge NSView*)host->native_content_view_handle();
+    REQUIRE(view != nil);
+    __weak NSTrackingArea* replaced = nil;
+    @autoreleasepool {
+        [view updateTrackingAreas];
+        replaced = [view valueForKey:@"trackingArea"];
+        REQUIRE(replaced != nil);
+        [view updateTrackingAreas];
+        CHECK([view valueForKey:@"trackingArea"] != replaced);
+    }
+    drain_main_queue();
+    CHECK(replaced == nil);
 }
 
 #ifdef PULP_HAS_SKIA
@@ -117,6 +177,7 @@ TEST_CASE("GPU window host: destroying the host releases its window, view and CA
         CHECK(closed.view == nil);
         CHECK(closed.layer == nil);
         CHECK(closed.window == nil);
+        CHECK(closed.delegate == nil);
     }
 }
 
@@ -129,7 +190,55 @@ TEST_CASE("GPU window host: a window that rendered releases its window and view"
             SKIP("no Dawn/Metal adapter in this process");
         CHECK(closed.view == nil);
         CHECK(closed.window == nil);
+        CHECK(closed.delegate == nil);
     }
+}
+
+TEST_CASE("GPU window host: a view that outlives its host has no host callbacks left",
+          "[window-host][teardown][macos][gpu]") {
+    // The repaint and backing-change blocks capture the host; a view someone
+    // else still holds must not call into a destroyed one.
+    [NSApplication sharedApplication];
+    NSView* kept = nil;
+    @autoreleasepool {
+        View root;
+        auto host = WindowHost::create(root, hidden_options(true));
+        REQUIRE(host);
+        if (!host->is_gpu_backed())
+            SKIP("no Dawn/Metal adapter in this process");
+        kept = (__bridge NSView*)host->native_content_view_handle();
+        REQUIRE([kept valueForKey:@"backingChangedBlock"] != nil);
+        host.reset();
+    }
+    drain_main_queue();
+    CHECK([kept valueForKey:@"backingChangedBlock"] == nil);
+    CHECK([kept valueForKey:@"repaintBlock"] == nil);
+}
+
+TEST_CASE("GPU window host: each view gives back the Metal device reference it took",
+          "[window-host][teardown][macos][gpu]") {
+    [NSApplication sharedApplication];
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device == nil)
+        SKIP("no Metal device");
+    // One host first, so anything created once per process is already held.
+    if (!open_and_destroy(Use::gpu_unrendered).ran)
+        SKIP("no Dawn/Metal adapter in this process");
+    // Metal and Dawn take and drop their own references to the shared device,
+    // so the count drifts by one or two either way. A view that keeps the
+    // reference it took adds one per view: across 8 views that is 8.
+    constexpr int kViews = 8;
+    // -retainCount, asked through the runtime because ARC forbids naming it.
+    auto retain_count = [&] {
+        return reinterpret_cast<NSUInteger (*)(id, SEL)>(objc_msgSend)(
+            device, sel_registerName("retainCount"));
+    };
+    const auto before = static_cast<long>(retain_count());
+    for (int i = 0; i < kViews; ++i)
+        REQUIRE(open_and_destroy(Use::gpu_unrendered).ran);
+    const long grown = static_cast<long>(retain_count()) - before;
+    INFO("device retain count grew by " << grown << " across " << kViews << " views");
+    CHECK(grown <= 2);
 }
 
 TEST_CASE("GPU window host: a destroyed host gives up its layer's drawables",
@@ -155,6 +264,96 @@ TEST_CASE("GPU window host: a destroyed host gives up its layer's drawables",
     CHECK(held.contents == nil);
     CHECK(held.drawableSize.width == 1);
     CHECK(held.drawableSize.height == 1);
+}
+namespace {
+
+std::atomic<int> g_drawables{0};
+std::atomic<int> g_presented_handlers{0};
+
+// Counts every drawable a CAMetalLayer hands out and every presented handler a
+// drawable registers, by wrapping the two methods for this object's lifetime.
+// The wrappers only count and call through; the destructor puts the original
+// implementations back so no other test runs with them.
+class DrawableCounters {
+  public:
+    DrawableCounters() {
+        Class drawable_class = NSClassFromString(@"CAMetalDrawable");
+        add_ = drawable_class
+                   ? class_getInstanceMethod(drawable_class, @selector(addPresentedHandler:))
+                   : nullptr;
+        next_ = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
+        if (add_ == nullptr || next_ == nullptr)
+            return;
+        using AddFn = void (*)(id, SEL, MTLDrawablePresentedHandler);
+        using NextFn = id (*)(id, SEL);
+        original_add_ = method_getImplementation(add_);
+        original_next_ = method_getImplementation(next_);
+        auto add = reinterpret_cast<AddFn>(original_add_);
+        auto next = reinterpret_cast<NextFn>(original_next_);
+        method_setImplementation(
+            add_, imp_implementationWithBlock(^(id self, MTLDrawablePresentedHandler handler) {
+              ++g_presented_handlers;
+              add(self, @selector(addPresentedHandler:), handler);
+            }));
+        method_setImplementation(next_, imp_implementationWithBlock(^id(id self) {
+                                   id drawable = next(self, @selector(nextDrawable));
+                                   if (drawable)
+                                       ++g_drawables;
+                                   return drawable;
+                                 }));
+    }
+    ~DrawableCounters() {
+        if (original_add_)
+            method_setImplementation(add_, original_add_);
+        if (original_next_)
+            method_setImplementation(next_, original_next_);
+    }
+    DrawableCounters(const DrawableCounters&) = delete;
+    DrawableCounters& operator=(const DrawableCounters&) = delete;
+    bool installed() const {
+        return original_add_ != nullptr && original_next_ != nullptr;
+    }
+
+  private:
+    Method add_ = nullptr;
+    Method next_ = nullptr;
+    IMP original_add_ = nullptr;
+    IMP original_next_ = nullptr;
+};
+
+} // namespace
+
+TEST_CASE("GPU window host: every drawable it presents flushes Core Animation when presented",
+          "[window-host][teardown][macos][gpu]") {
+    // Metal releases a presented drawable on a notification-queue worker, which
+    // opens an implicit Core Animation transaction there that nothing commits
+    // and that keeps the layer alive until the worker exits. The layer
+    // registers a presented handler on every drawable it hands out, which
+    // flushes that transaction. The leak itself needs Metal's notification
+    // queue and does not reproduce in a quiet test process, so the hook is
+    // what is checked.
+    [NSApplication sharedApplication];
+    DrawableCounters counters;
+    if (!counters.installed())
+        SKIP("CAMetalDrawable's presented-handler method is not reachable here");
+    @autoreleasepool {
+        View root;
+        auto host = WindowHost::create(root, hidden_options(true));
+        REQUIRE(host);
+        if (!host->is_gpu_backed())
+            SKIP("no Dawn/Metal adapter in this process");
+        const int drawables_before = g_drawables.load();
+        const int handlers_before = g_presented_handlers.load();
+        for (int i = 0; i < kOpens; ++i)
+            CHECK_FALSE(host->capture_back_buffer_png().empty());
+        const int drawables = g_drawables.load() - drawables_before;
+        const int handlers = g_presented_handlers.load() - handlers_before;
+        INFO("drawables " << drawables << ", presented handlers " << handlers);
+        REQUIRE(drawables > 0); // the control: frames really took drawables
+        CHECK(handlers >= drawables);
+        host.reset();
+    }
+    drain_main_queue();
 }
 #endif
 

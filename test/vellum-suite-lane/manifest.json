@@ -1613,6 +1613,9 @@
   "pulp-test-window-host-repaint": {
    "disposition": "vellum-side-render"
   },
+  "pulp-test-window-host-teardown-macos": {
+   "disposition": "triage-pending"
+  },
   "pulp-test-window-host-web": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/web/web_event_translate.hpp"
