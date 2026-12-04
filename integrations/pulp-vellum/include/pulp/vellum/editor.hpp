@@ -20,6 +20,7 @@
 #include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
+#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
@@ -30,6 +31,10 @@
 #include <pulp/vellum/visual_port_feed.hpp>
 
 #include <vellum/view/plugin_view_host.hpp>
+#if __has_include(<vellum/view/scripted_ui_prewarm.hpp>)
+#include <vellum/view/scripted_ui_prewarm.hpp>
+#define PULP_VELLUM_EDITOR_HAS_PREWARM 1
+#endif
 #include <vellum/graphics/dawn_native_bootstrap.hpp>
 #include <vellum/view/view.hpp>
 
@@ -47,6 +52,33 @@
 #include <vector>
 
 namespace pulp::vellum {
+
+#ifdef PULP_VELLUM_EDITOR_HAS_PREWARM
+namespace detail {
+
+/// Hand a processor's `editor_prewarm()` to Vellum's background worker, which
+/// compiles its scripts and verifies its materialized documents before the
+/// editor opens. Format adapters ask for this right after a host instantiates
+/// the plug-in, long before any editor factory runs, so the scheduler is
+/// installed when the image loads, not when the first editor is created.
+PULP_FORMAT_IMAGE_LOCAL inline void
+schedule_editor_prewarm(const format::Processor::EditorPrewarm& request) {
+    ::vellum::view::prewarm_scripted_ui({
+        {request.scripts.begin(), request.scripts.end()},
+        {request.materialized_documents.begin(), request.materialized_documents.end()},
+    });
+}
+
+/// Every image that includes this header gets the scheduler. The scripted
+/// editor package installs the same function, so linking both leaves one
+/// scheduler, not two.
+[[maybe_unused]] PULP_FORMAT_IMAGE_LOCAL inline const bool editor_prewarm_scheduler_installed = [] {
+    format::set_editor_prewarm_scheduler(&schedule_editor_prewarm);
+    return true;
+}();
+
+} // namespace detail
+#endif
 
 /// Install Dawn's proc table before Vellum creates the first GPU editor host.
 /// The process owns that table; the installed Vellum SDK registers it through
