@@ -100,6 +100,82 @@ def _balanced(text: str) -> bool:
     return depth == 0
 
 
+def _genex_parts(text: str) -> tuple[str, str | None]:
+    """Split one balanced generator expression at its top-level colon."""
+    if not text.startswith("$<") or not text.endswith(">") or not _balanced(text):
+        raise CensusError(f"unparsable generator expression in link property: {text!r}")
+    inner = text[2:-1]
+    depth = 0
+    index = 0
+    while index < len(inner):
+        if inner.startswith("$<", index):
+            depth += 1
+            index += 2
+            continue
+        if inner[index] == ">":
+            depth -= 1
+            if depth < 0:
+                raise CensusError(f"unparsable generator expression in link property: {text!r}")
+        elif inner[index] == ":" and depth == 0:
+            return inner[:index], inner[index + 1 :]
+        index += 1
+    return inner, None
+
+
+def _genex_arguments(body: str) -> list[str]:
+    """Split comma-separated generator-expression arguments at top level."""
+    arguments: list[str] = []
+    start = 0
+    depth = 0
+    index = 0
+    while index < len(body):
+        if body.startswith("$<", index):
+            depth += 1
+            index += 2
+            continue
+        if body[index] == ">":
+            depth -= 1
+            if depth < 0:
+                raise CensusError(f"unparsable generator expression arguments: {body!r}")
+        elif body[index] == "," and depth == 0:
+            arguments.append(body[start:index].strip())
+            start = index + 1
+        index += 1
+    if depth:
+        raise CensusError(f"unparsable generator expression arguments: {body!r}")
+    arguments.append(body[start:].strip())
+    return arguments
+
+
+def _cmake_bool(value: str) -> bool:
+    """Apply CMake's documented false-value set to a literal condition."""
+    normalized = value.strip().upper()
+    return bool(normalized) and normalized not in {
+        "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"
+    } and not normalized.endswith("-NOTFOUND")
+
+
+def _condition_value(expression: str) -> bool:
+    """Evaluate the boolean generator expressions used in link properties."""
+    text = expression.strip()
+    if not text.startswith("$<"):
+        return _cmake_bool(text)
+    head, body = _genex_parts(text)
+    if body is None:
+        raise CensusError(f"unsupported generator-expression condition {expression!r}")
+    if head == "BOOL":
+        return _condition_value(body) if body.strip().startswith("$<") else _cmake_bool(body)
+    if head == "NOT":
+        return not _condition_value(body)
+    if head in {"AND", "OR"}:
+        arguments = _genex_arguments(body)
+        if not arguments:
+            raise CensusError(f"empty ${head} generator-expression condition")
+        values = [_condition_value(argument) for argument in arguments]
+        return all(values) if head == "AND" else any(values)
+    raise CensusError(f"unsupported generator-expression condition {expression!r}")
+
+
 def resolve_genex(entry: str) -> tuple[str, str] | None:
     """Reduce one raw link entry to a ``(kind, name)`` pair.
 
@@ -111,15 +187,32 @@ def resolve_genex(entry: str) -> tuple[str, str] | None:
     for _ in range(16):
         if not text.startswith("$<"):
             break
-        if not text.endswith(">") or not _balanced(text):
-            raise CensusError(f"unparsable generator expression in link property: {entry!r}")
-        head, _, body = text[2:-1].partition(":")
+        head, body = _genex_parts(text)
         if head in GENEX_DROP:
             return None
         if head in GENEX_PASSTHROUGH:
+            if body is None:
+                raise CensusError(f"missing body for generator expression in {entry!r}")
             text = body.strip()
             continue
+        if head.startswith("$<"):
+            if body is None:
+                raise CensusError(f"missing conditional body in {entry!r}")
+            if _condition_value(head):
+                text = body.strip()
+                continue
+            return None
+        if head == "IF":
+            if body is None:
+                raise CensusError(f"missing IF arguments in {entry!r}")
+            arguments = _genex_arguments(body)
+            if len(arguments) != 3:
+                raise CensusError(f"$<IF:...> requires three arguments in {entry!r}")
+            text = (arguments[1] if _condition_value(arguments[0]) else arguments[2]).strip()
+            continue
         if head == GENEX_LINK_LIBRARY:
+            if body is None:
+                raise CensusError(f"missing LINK_LIBRARY arguments in {entry!r}")
             feature, _, argument = body.partition(",")
             if feature in FRAMEWORK_FEATURES:
                 return ("framework", argument.strip())

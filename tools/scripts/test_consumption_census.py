@@ -322,6 +322,25 @@ class StaleFactsGuard(unittest.TestCase):
         self.assertNotIn("refusing to write", proc.stderr)
 
 
+class GeneratorExpressionResolution(unittest.TestCase):
+    """Nested conditionals from CMake's LINK_ONLY edges stay measurable."""
+
+    def test_nested_bool_conditional_inside_link_only_is_reached(self) -> None:
+        self.assertEqual(
+            cc.resolve_genex("$<LINK_ONLY:$<$<BOOL:TRUE>:pulp-test-context>>"),
+            ("name", "pulp-test-context"),
+        )
+
+    def test_false_nested_bool_conditional_is_dropped(self) -> None:
+        self.assertIsNone(
+            cc.resolve_genex("$<LINK_ONLY:$<$<BOOL:FALSE>:pulp-test-context>>")
+        )
+
+    def test_unknown_nested_condition_remains_fail_closed(self) -> None:
+        with self.assertRaises(cc.CensusError):
+            cc.resolve_genex("$<LINK_ONLY:$<$<HOST_LINK:TRUE>:pulp-test-context>>")
+
+
 class OtherDriftKindsStayAccurate(unittest.TestCase):
     def setUp(self) -> None:
         self.recorded = committed_profile()
