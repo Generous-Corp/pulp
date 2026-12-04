@@ -308,30 +308,60 @@ struct Vst3Plugin : Plugin {
     double latency_samples() override {
         return proc ? (double)proc->getLatencySamples() : -1;
     }
-    bool prepare(double rate, uint32_t block) override {
+    bool prepare(double rate, uint32_t block, std::string* err) override {
         using namespace Steinberg;
         using namespace Steinberg::Vst;
         rate_ = rate;
         n_in = comp->getBusCount(kAudio, kInput);
         n_out = comp->getBusCount(kAudio, kOutput);
+        if (n_out < 1) {
+            *err = "no audio output bus";
+            return false;
+        }
         std::vector<SpeakerArrangement> ins(n_in, SpeakerArr::kStereo),
             outs(n_out, SpeakerArr::kStereo);
-        proc->setBusArrangements(ins.data(), n_in, outs.data(), n_out);
-        for (int32 i = 0; i < n_in; ++i)
-            comp->activateBus(kAudio, kInput, i, i == 0);
-        for (int32 i = 0; i < n_out; ++i)
-            comp->activateBus(kAudio, kOutput, i, i == 0);
+        if (proc->setBusArrangements(ins.data(), n_in, outs.data(), n_out) != kResultTrue) {
+            // Refused: the plug-in keeps its own arrangement, which must still be stereo on the
+            // main buses the probe renders through.
+            SpeakerArrangement a = 0;
+            if (proc->getBusArrangement(kOutput, 0, a) != kResultTrue || a != SpeakerArr::kStereo ||
+                (n_in > 0 && (proc->getBusArrangement(kInput, 0, a) != kResultTrue ||
+                              a != SpeakerArr::kStereo))) {
+                *err = "stereo bus arrangement refused";
+                return false;
+            }
+        }
+        if (n_in > 0 && comp->activateBus(kAudio, kInput, 0, true) != kResultOk) {
+            *err = "activateBus(main input) failed";
+            return false;
+        }
+        if (comp->activateBus(kAudio, kOutput, 0, true) != kResultOk) {
+            *err = "activateBus(main output) failed";
+            return false;
+        }
+        for (int32 i = 1; i < n_in; ++i)
+            comp->activateBus(kAudio, kInput, i, false);
+        for (int32 i = 1; i < n_out; ++i)
+            comp->activateBus(kAudio, kOutput, i, false);
         if (comp->getBusCount(kEvent, kInput) > 0)
             comp->activateBus(kEvent, kInput, 0, true);
         ProcessSetup ps{kRealtime, kSample32, (int32)block, rate};
-        if (proc->setupProcessing(ps) != kResultOk)
+        if (proc->setupProcessing(ps) != kResultOk) {
+            *err = "setupProcessing failed";
             return false;
-        if (comp->setActive(true) != kResultOk)
+        }
+        if (comp->setActive(true) != kResultOk) {
+            *err = "setActive failed";
             return false;
-        proc->setProcessing(true);
+        }
+        const tresult sp = proc->setProcessing(true);
+        if (sp != kResultOk && sp != kNotImplemented) {
+            *err = "setProcessing failed";
+            return false;
+        }
         return true;
     }
-    void process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
+    bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
         using namespace Steinberg;
         using namespace Steinberg::Vst;
         events.ev.clear();
@@ -404,8 +434,9 @@ struct Vst3Plugin : Plugin {
         d.inputEvents = &events;
         d.outputEvents = &out_events;
         d.processContext = &ctx;
-        proc->process(d);
+        const bool ok = proc->process(d) == kResultOk;
         sample_pos += n;
+        return ok;
     }
     std::map<uint32_t, double> params() override {
         std::map<uint32_t, double> m;
@@ -442,20 +473,28 @@ struct Vst3Plugin : Plugin {
         return pv && pv->attached((__bridge void*)parent, Steinberg::kPlatformTypeNSView) ==
                          Steinberg::kResultOk;
     }
-    bool resize_editor(double w, double h, std::string* note) override {
+    Resize resize_editor(double w, double h, std::string* note) override {
         using namespace Steinberg;
+        if (!pv || pv->canResize() != kResultTrue) {
+            *note += "canResize=0 ";
+            return Resize::unsupported;
+        }
         ViewRect r(0, 0, (int32)w, (int32)h);
-        const bool can = pv && pv->canResize() == kResultTrue;
-        if (pv)
-            pv->checkSizeConstraint(&r);
+        pv->checkSizeConstraint(&r);
         [g_window setContentSize:NSMakeSize(r.getWidth(), r.getHeight())];
         [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-        const bool ok = pv && pv->onSize(&r) == kResultOk;
+        const bool ok = pv->onSize(&r) == kResultOk;
         std::ostringstream n;
-        n << "canResize=" << can << " onSize(" << r.getWidth() << "x" << r.getHeight() << ")=" << ok
-          << " ";
+        n << "onSize(" << r.getWidth() << "x" << r.getHeight() << ")=" << ok << " ";
         *note += n.str();
-        return ok;
+        if (ok)
+            return Resize::ok;
+        ViewRect cur{};
+        if (pv->getSize(&cur) == kResultOk) {
+            [g_window setContentSize:NSMakeSize(cur.getWidth(), cur.getHeight())];
+            [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        }
+        return Resize::rejected;
     }
     void close_editor() override {
         if (pv) {
@@ -465,30 +504,47 @@ struct Vst3Plugin : Plugin {
             pv = nullptr;
         }
     }
-    bool state_round_trip(std::string* note) override {
-        using namespace Steinberg;
+    bool save_state(std::vector<uint8_t>* blob, std::string* note) override {
         editor_ab_vst3::MemStream s;
-        const auto before = params();
-        if (comp->getState(&s) != kResultOk) {
+        if (comp->getState(&s) != Steinberg::kResultOk) {
             *note += "getState failed ";
             return false;
         }
-        const size_t bytes = s.data.size();
+        blob->assign(s.data.begin(), s.data.end());
+        return true;
+    }
+    bool load_state(const std::vector<uint8_t>& blob, std::string* note) override {
+        using namespace Steinberg;
+        editor_ab_vst3::MemStream s;
+        s.data.assign(blob.begin(), blob.end());
         s.seek(0, IBStream::kIBSeekSet, nullptr);
-        const bool ok = comp->setState(&s) == kResultOk;
-        if (separate_ctl) {
-            s.seek(0, IBStream::kIBSeekSet, nullptr);
-            ctl->setComponentState(&s);
+        if (comp->setState(&s) != kResultOk) {
+            *note += "setState failed ";
+            return false;
         }
-        const auto after = params();
-        int diff = 0;
-        for (auto& [id, v] : before)
-            if (!after.count(id) || std::fabs(after.at(id) - v) > 1e-6)
-                ++diff;
-        std::ostringstream n;
-        n << "state bytes=" << bytes << " setState=" << ok << " params_differing=" << diff << " ";
-        *note += n.str();
-        return ok && diff == 0;
+        if (separate_ctl && ctl) {
+            s.seek(0, IBStream::kIBSeekSet, nullptr);
+            const tresult cr = ctl->setComponentState(&s);
+            if (cr != kResultOk && cr != kNotImplemented) {
+                *note += "setComponentState failed ";
+                return false;
+            }
+        }
+        return true;
+    }
+    std::map<uint32_t, double> moved_targets(const std::map<uint32_t, double>& cur) override {
+        std::map<uint32_t, double> m;
+        if (!ctl)
+            return m;
+        for (Steinberg::int32 i = 0, n = ctl->getParameterCount(); i < n; ++i) {
+            Steinberg::Vst::ParameterInfo pi{};
+            if (ctl->getParameterInfo(i, pi) != Steinberg::kResultOk ||
+                !(pi.flags & Steinberg::Vst::ParameterInfo::kCanAutomate) ||
+                (pi.flags & Steinberg::Vst::ParameterInfo::kIsReadOnly) || !cur.count(pi.id))
+                continue;
+            m[pi.id] = cur.at(pi.id) < 0.5 ? 1.0 : 0.0;
+        }
+        return m;
     }
     void shutdown() override {
         if (proc)

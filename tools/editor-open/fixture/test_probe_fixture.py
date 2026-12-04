@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Run pulp-editor-ab-probe on the fixture plug-in and check what it reports.
+
+Each case runs the probe on EditorAbFixture.clap in one fixture mode and asserts the field that
+mode is built to move, so a probe that stops seeing the behaviour fails here. Every assertion is
+two-sided: the well-behaved mode must read clean and the bad mode must read flagged.
+
+  test_probe_fixture.py --probe <pulp-editor-ab-probe> --fixture <EditorAbFixture.clap>
+                        [--windowed] [--case NAME ...]
+
+Without --windowed only cases that open no window run (the probe is given --no-editor, or it
+exits before loading the plug-in). --windowed runs the cases that open the editor in an
+off-screen window instead.
+"""
+
+import argparse
+import array
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CASES = {}
+
+
+def case(windowed=False):
+    def reg(fn):
+        CASES[fn.__name__] = (fn, windowed)
+        return fn
+    return reg
+
+
+class Ctx:
+    def __init__(self, probe, fixture, tmp):
+        self.probe = probe
+        self.fixture = fixture
+        self.tmp = Path(tmp)
+        self.n = 0
+
+    def run(self, mode, *args, editor=False, bundle=None, script=None, timeout=90):
+        """Run the probe in `mode`; returns (exit code, parsed JSON or None, stderr, run dir)."""
+        self.n += 1
+        d = self.tmp / f"run{self.n}-{mode}"
+        d.mkdir()
+        out, wav = d / "out.json", d / "out.wav"
+        cmd = [self.probe, "--format", "clap", "--plugin", str(bundle or self.fixture),
+               "--out", str(out), "--wav", str(wav), "--settle-ms", "200", *args]
+        if not editor:
+            cmd.append("--no-editor")
+        if script is not None:
+            sp = d / "editor.script"
+            sp.write_text(script)
+            cmd += ["--script", str(sp)]
+        env = dict(os.environ, EDITOR_AB_FIXTURE_MODE=mode)
+        p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
+        data = None
+        if out.exists():
+            try:
+                data = json.loads(out.read_text())
+            except json.JSONDecodeError as e:
+                data = {"_unparsable": str(e)}
+        return p.returncode, data, p.stderr, d
+
+
+def check(failures, cond, msg):
+    if not cond:
+        failures.append(msg)
+
+
+@case()
+def json_escapes_names_and_paths(ctx):
+    """A plug-in name and bundle path holding a quote and a backslash come back intact."""
+    f = []
+    odd = ctx.tmp / 'odd "dir" \\ name'
+    odd.mkdir()
+    bundle = odd / "EditorAbFixture.clap"
+    shutil.copytree(ctx.fixture, bundle, symlinks=True)
+    rc, d, err, _ = ctx.run("good", bundle=bundle)
+    check(f, rc == 0, f"exit {rc}: {err.strip()}")
+    if d is None:
+        return f + ["no JSON written"]
+    if "_unparsable" in d:
+        return f + [f"probe JSON does not parse: {d['_unparsable']}"]
+    check(f, d.get("schema_version") == 2, f"schema_version {d.get('schema_version')!r}")
+    check(f, d.get("plugin") == 'Editor "AB" \\ Fixture', f"plugin {d.get('plugin')!r}")
+    check(f, d.get("bundle") == str(bundle), f"bundle {d.get('bundle')!r}")
+    check(f, str(bundle) in d.get("loaded_images", ""), "loaded_images lacks the bundle path")
+    return f
+
+
+BAD_SCRIPTS = [
+    # (script, line the probe must name, words its message must contain)
+    ("click 10 10\n", 1, "before the first label"),
+    ("idle 5\nlive_resize 400 300 500 400 3 16\nlabel late\n", 2, "before the first label"),
+    ("label a\nwatch 100\nidle 10\nwatch 100\n", 4, "second watch"),
+    ("label a\nidle 5\nlabel a\n", 3, "already used"),
+    ("label editor_open\n", 1, "already used"),
+    ("label reopen_1\n", 1, "reserved"),
+    ("label a\nfrobnicate 1\n", 2, "unknown op"),
+    ("label a\nclick 10\n", 2, "takes 2 argument"),
+    ("label a\ndrag 1 2 3 x 5 5\n", 2, "not a number"),
+    ("# comment\n\nlabel a\nkey zz\n", 4, "not a key name"),
+    ("label a\nkey a meta\n", 2, "modifier"),
+    ("label a\nreopen 0 100\n", 2, "reopen needs"),
+]
+
+
+@case()
+def script_errors_name_their_line(ctx):
+    """An ambiguous or malformed script exits 2 naming its line, before anything is measured."""
+    f = []
+    for text, line, words in BAD_SCRIPTS:
+        rc, d, err, _ = ctx.run("good", script=text, timeout=30)
+        tag = text.strip().replace("\n", " | ")
+        check(f, rc == 2, f"[{tag}] exit {rc}, expected 2")
+        check(f, f"script line {line}:" in err and words in err,
+              f"[{tag}] stderr {err.strip()!r} lacks 'script line {line}:' and {words!r}")
+        check(f, d is None, f"[{tag}] wrote observations")
+    run_dir = ctx.tmp / "missing-script"
+    run_dir.mkdir()
+    missing = run_dir / "missing.script"
+    rc2 = subprocess.run([ctx.probe, "--format", "clap", "--plugin", str(ctx.fixture), "--no-editor",
+                          "--script", str(missing), "--out", str(run_dir / "m.json")],
+                         capture_output=True, text=True, timeout=30)
+    check(f, rc2.returncode == 2 and "cannot read" in rc2.stderr,
+          f"unreadable script: exit {rc2.returncode}, stderr {rc2.stderr.strip()!r}")
+    # The control: a well-formed script with labelled input and one watch per step is accepted.
+    good = ("# input under labels\nlabel turn\nclick 10 10\ndrag 10 10 40 40 3 16\n"
+            "label look\nwatch 200\nlabel grow\nlive_resize 400 300 480 360 2 16\n"
+            "right_click 5 5\nkey a shift\ntext hi there\nreopen 1 100\n")
+    rc, d, err, _ = ctx.run("good", script=good, timeout=60)
+    check(f, rc == 0 and d is not None, f"valid script rejected: exit {rc}, {err.strip()!r}")
+    return f
+
+
+@case()
+def state_restore_must_restore(ctx):
+    """state_ok holds only when a restore brings moved parameters back to the saved state."""
+    f = []
+    rc, d, err, _ = ctx.run("good")
+    check(f, rc == 0 and d is not None and d.get("state_ok") is True,
+          f"good: exit {rc}, state_ok {d and d.get('state_ok')!r}, state {d and d.get('state')!r}")
+    if d:
+        check(f, "moved=2/2" in d.get("state", ""), f"good: parameters not moved: {d.get('state')!r}")
+    rc, d, err, _ = ctx.run("noop_restore")
+    check(f, rc == 0 and d is not None and d.get("state_ok") is False,
+          f"noop_restore: exit {rc}, state_ok {d and d.get('state_ok')!r}")
+    if d:
+        check(f, "params_differing=2" in d.get("state", "") and "mismatched" in d.get("state", ""),
+              f"noop_restore: mismatch not named: {d.get('state')!r}")
+    return f
+
+
+def wav_peak(path):
+    """Largest absolute sample in the probe's float32 stereo WAV."""
+    data = Path(path).read_bytes()
+    at = data.index(b"data") + 8
+    samples = array.array("f")
+    samples.frombytes(data[at:at + (len(data) - at) // 4 * 4])
+    return max((abs(x) for x in samples), default=0.0), len(samples)
+
+
+@case()
+def render_failures_are_counted_and_dropped(ctx):
+    """A block the plug-in reports failed is counted and its output never reaches the WAV."""
+    f = []
+    rc, d, err, run = ctx.run("good")
+    check(f, rc == 0 and d is not None, f"good: exit {rc}: {err.strip()}")
+    if d:
+        check(f, d.get("render_errors") == 0, f"good: render_errors {d.get('render_errors')!r}")
+        check(f, all(isinstance(s.get("block_cpu_ms_p99"), float) for s in d["steps"]),
+              "good: a step lacks block_cpu_ms_p99")
+        peak, n = wav_peak(run / "out.wav")
+        check(f, 0.05 < peak < 0.5 and n > 0, f"good: WAV peak {peak} over {n} samples")
+    rc, d, err, run = ctx.run("render_fail")
+    check(f, rc == 0 and d is not None, f"render_fail: exit {rc}: {err.strip()}")
+    if d:
+        total = d.get("render_errors")
+        check(f, isinstance(total, int) and total > 0, f"render_fail: render_errors {total!r}")
+        per_step = sum(s.get("render_errors", 0) for s in d["steps"])
+        check(f, 0 < per_step <= (total or 0), f"render_fail: steps count {per_step} of {total}")
+        peak, n = wav_peak(run / "out.wav")
+        check(f, peak < 0.5, f"render_fail: a failed block's 0.9 level reached the WAV (peak {peak})")
+    return f
+
+
+@case()
+def setup_failures_exit_3(ctx):
+    """A factory with no plug-in, or no factory at all, is a load failure with no observations."""
+    f = []
+    for mode, words in (("no_factory", "no CLAP plug-in factory"),
+                        ("empty_factory", "lists no plug-in")):
+        rc, d, err, _ = ctx.run(mode, timeout=30)
+        check(f, rc == 3 and d is None and words in err,
+              f"{mode}: exit {rc}, wrote JSON {d is not None}, stderr {err.strip()!r}")
+    return f
+
+
+@case()
+def rt_audio_reports_whether_it_applied(ctx):
+    """rt_audio says whether the time-constraint policy was asked for and whether it took."""
+    f = []
+    rc, d, err, _ = ctx.run("good")
+    rt = (d or {}).get("rt_audio", {})
+    check(f, rt.get("requested") is False and rt.get("applied") is False,
+          f"without --rt-audio: {rt!r}")
+    rc, d, err, _ = ctx.run("good", "--rt-audio")
+    rt = (d or {}).get("rt_audio", {})
+    check(f, rt.get("requested") is True and isinstance(rt.get("applied"), bool)
+          and isinstance(rt.get("kr"), int), f"with --rt-audio: {rt!r}")
+    check(f, not rt.get("applied") or rt.get("kr") == 0, f"applied with a failing kr: {rt!r}")
+    print(f"     note: rt_audio here = {rt!r}")
+    return f
+
+
+def step(d, name):
+    return next((s for s in (d or {}).get("steps", []) if s["name"] == name), None)
+
+
+GOOD_SCRIPT = ("label turn\nclick 100 100\nlabel grow\nlive_resize 400 300 480 360 3 32\n"
+               "label look\nwatch 300\nreopen 1 200\n")
+
+
+@case(windowed=True)
+def good_editor_reads_clean(ctx):
+    """The well-behaved editor: attached, content early from Metal, every resize performed,
+    every reopen recorded, frames read back, and nothing drawing after the final close."""
+    f = []
+    rc, d, err, _ = ctx.run("good", "--check-frames", editor=True, script=GOOD_SCRIPT)
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if not d:
+        return f
+    check(f, d.get("attach_ok") is True, f"attach_ok {d.get('attach_ok')!r}")
+    fc = d.get("editor_first_content_ms", -1)
+    check(f, 0 <= fc < 1500 and d.get("first_content_via") == "metal",
+          f"first content {fc} via {d.get('first_content_via')!r}")
+    grow = step(d, "grow") or {}
+    check(f, grow.get("resize_results") == ["ok"] * 4, f"grow resize_results {grow.get('resize_results')!r}")
+    check(f, len(grow.get("resize_step_frames", [])) == 4 and len(grow.get("resize_step_main_ms", [])) == 4,
+          f"grow per-step lists {grow.get('resize_step_frames')!r} {grow.get('resize_step_main_ms')!r}")
+    check(f, (step(d, "turn") or {}).get("ops") == ["click"], f"turn ops {(step(d, 'turn') or {}).get('ops')!r}")
+    check(f, (step(d, "look") or {}).get("ops") == ["watch", "reopen"],
+          f"look ops {(step(d, 'look') or {}).get('ops')!r}")
+    ro = d.get("reopens", [])
+    check(f, len(ro) == 1 and ro[0].get("index") == 0 and ro[0].get("ok") is True
+          and ro[0].get("attach_ok") is True and ro[0].get("first_content_ms", -1) >= 0,
+          f"reopens {ro!r}")
+    of = d.get("opens_frames", {})
+    check(f, d.get("check_frames") is True and of.get("frames_observed", 0) > 0
+          and of.get("frames_observed", 0) + of.get("frames_unreadable", 0) <= of.get("frames_expected", 0),
+          f"opens_frames {of!r}")
+    if ro:
+        check(f, ro[0].get("frames_observed", 0) > 0, f"reopen frames {ro[0]!r}")
+    fin = step(d, "final_close")
+    check(f, fin is not None and fin.get("drawables_no_window") == 0,
+          f"final_close {fin and {k: fin[k] for k in ('frames', 'presents', 'drawables_no_window')}!r}")
+    check(f, d.get("render_errors") == 0, f"render_errors {d.get('render_errors')!r}")
+    return f
+
+
+@case(windowed=True)
+def drawrect_super_chain_does_not_recurse(ctx):
+    """A drawRect: subclass that calls super over a base that also overrides it is drawn once."""
+    f = []
+    rc, d, err, _ = ctx.run("super_draw", editor=True)
+    check(f, rc == 0 and d is not None, f"exit {rc} (a recursing hook crashes): {err.strip()[-200:]}")
+    if d:
+        op = step(d, "editor_open") or {}
+        check(f, op.get("cpu_draws", 0) > 0, f"cpu_draws {op.get('cpu_draws')!r}")
+        check(f, d.get("first_content_via") in ("cpu", "forced") and d.get("editor_first_content_ms", -1) >= 0,
+              f"first content {d.get('editor_first_content_ms')} via {d.get('first_content_via')!r}")
+    return f
+
+
+@case(windowed=True)
+def cpu_content_is_judged_by_its_pixels(ctx):
+    """A CPU editor that draws only background for 700 ms has its first content after that."""
+    f = []
+    rc, d, err, _ = ctx.run("cpu_late", editor=True)
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if d:
+        fc = d.get("editor_first_content_ms", -1)
+        check(f, fc >= 650 and d.get("first_content_via") in ("cpu", "forced"),
+              f"first content {fc} via {d.get('first_content_via')!r}; content appears at 700 ms")
+    return f
+
+
+@case(windowed=True)
+def background_renderer_is_counted(ctx):
+    """Drawables taken and presented off the main thread count for the step and the open."""
+    f = []
+    rc, d, err, _ = ctx.run("background_render", "--check-frames", editor=True)
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if d:
+        op = step(d, "editor_open") or {}
+        check(f, op.get("frames", 0) > 0 and op.get("presents", 0) > 0,
+              f"editor_open frames {op.get('frames')!r} presents {op.get('presents')!r}")
+        check(f, op.get("drawables_no_window") == 0, f"drawables_no_window {op.get('drawables_no_window')!r}")
+        check(f, d.get("first_content_via") == "metal" and d.get("editor_first_content_ms", -1) >= 0,
+              f"first content {d.get('editor_first_content_ms')} via {d.get('first_content_via')!r}")
+        check(f, d.get("opens_frames", {}).get("frames_expected", 0) > 0, f"opens_frames {d.get('opens_frames')!r}")
+    return f
+
+
+RESIZE_SCRIPT = "label grow\nresize 480 360\nlive_resize 400 300 480 360 2 32\n"
+
+
+@case(windowed=True)
+def resize_outcomes_are_reported(ctx):
+    """A refused resize reads rejected, an unoffered one unsupported; neither counts frames."""
+    f = []
+    for mode, want in (("reject_resize", "rejected"), ("fixed_size", "unsupported"), ("good", "ok")):
+        rc, d, err, _ = ctx.run(mode, editor=True, script=RESIZE_SCRIPT)
+        grow = step(d, "grow") or {}
+        check(f, rc == 0 and grow.get("resize_results") == [want] * 4,
+              f"{mode}: exit {rc}, resize_results {grow.get('resize_results')!r}")
+        n = 4 if want == "ok" else 0
+        check(f, len(grow.get("resize_step_frames", [None] * 9)) == n,
+              f"{mode}: resize_step_frames {grow.get('resize_step_frames')!r}")
+    return f
+
+
+@case(windowed=True)
+def drawing_after_final_close_is_seen(ctx):
+    """An editor whose detached layer keeps presenting after close shows it in final_close."""
+    f = []
+    rc, d, err, _ = ctx.run("draw_after_close", editor=True)
+    fin = step(d, "final_close")
+    check(f, rc == 0 and fin is not None, f"exit {rc}, final_close {fin is not None}")
+    if fin:
+        check(f, fin.get("drawables_no_window", 0) > 0 and fin.get("presents", 0) > 0,
+              f"final_close drawables_no_window {fin.get('drawables_no_window')!r} presents {fin.get('presents')!r}")
+    return f
+
+
+@case(windowed=True)
+def blank_and_detached_frames_are_not_content(ctx):
+    """Background-only frames, and content from a layer in no window, do not end the wait."""
+    f = []
+    for mode in ("blank_first_frame", "detached_first_frame"):
+        rc, d, err, _ = ctx.run(mode, editor=True)
+        fc = (d or {}).get("editor_first_content_ms", -1)
+        check(f, rc == 0 and fc >= 350 and (d or {}).get("first_content_via") == "metal",
+              f"{mode}: exit {rc}, first content {fc} via {(d or {}).get('first_content_via')!r}; "
+              "real content starts at 400 ms")
+    return f
+
+
+@case(windowed=True)
+def attach_failure_is_reported(ctx):
+    """An editor that refuses its parent window is attach_ok false and exit 4; a reopen that
+    fails is still one reopens entry per attempt."""
+    f = []
+    rc, d, err, _ = ctx.run("attach_fail", editor=True, script="label a\nclick 10 10\n")
+    check(f, rc == 4 and d is not None and d.get("attach_ok") is False,
+          f"exit {rc}, attach_ok {(d or {}).get('attach_ok')!r}")
+    rc, d, err, _ = ctx.run("reopen_fail", editor=True, script="label a\nreopen 2 100\n")
+    ro = (d or {}).get("reopens", [])
+    check(f, rc == 0 and (d or {}).get("attach_ok") is True, f"reopen_fail: exit {rc}, first open {d and d.get('attach_ok')!r}")
+    check(f, [r.get("index") for r in ro] == [0, 1]
+          and all(r.get("ok") is False and r.get("attach_ok") is False for r in ro),
+          f"reopen_fail: every failed attempt must be recorded: {ro!r}")
+    return f
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--probe", required=True)
+    ap.add_argument("--fixture", required=True)
+    ap.add_argument("--windowed", action="store_true")
+    ap.add_argument("--case", action="append", default=[])
+    args = ap.parse_args()
+    names = args.case or [n for n, (_, w) in CASES.items() if w == args.windowed]
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="editor-ab-fixture-") as tmp:
+        ctx = Ctx(args.probe, Path(args.fixture).resolve(), tmp)
+        for name in names:
+            fn, _ = CASES[name]
+            try:
+                fails = fn(ctx)
+            except Exception as e:  # a crash or timeout in one case must not hide the others
+                fails = [f"{type(e).__name__}: {e}"]
+            print(("FAIL " if fails else "ok   ") + name)
+            for msg in fails:
+                print("     " + msg)
+            failed += bool(fails)
+    if not names:
+        print("no cases selected")
+        return 1
+    print(f"{len(names) - failed}/{len(names)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
