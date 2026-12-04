@@ -1,0 +1,8 @@
+{
+ "name": "editor-ab-probe-fixture-windowed",
+ "record": {
+  "entry": "tools/editor-open/fixture/test_probe_fixture.py",
+  "inputs": [],
+  "kind": "python"
+ }
+}
