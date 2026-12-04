@@ -2095,7 +2095,7 @@ id<CAMetalDrawable> next_drawable_committing_on_present(id self, SEL cmd) {
         reinterpret_cast<id (*)(objc_super*, SEL)>(objc_msgSendSuper)(&super_layer, cmd);
     // The handler captures nothing, so it cannot keep the drawable alive.
     [drawable addPresentedHandler:^(id<MTLDrawable>) {
-        [CATransaction flush];
+      [CATransaction flush];
     }];
     return drawable;
 }
@@ -2107,7 +2107,8 @@ Class gpu_plugin_layer_class() {
         char name[96];
         std::snprintf(name, sizeof name, "PulpGpuPluginLayer_%p",
                       reinterpret_cast<void*>(&next_drawable_committing_on_present));
-        if (Class existing = objc_getClass(name)) return existing;
+        if (Class existing = objc_getClass(name))
+            return existing;
         Class c = objc_allocateClassPair([CAMetalLayer class], name, 0);
         class_addMethod(c, @selector(nextDrawable),
                         reinterpret_cast<IMP>(next_drawable_committing_on_present), "@@:");

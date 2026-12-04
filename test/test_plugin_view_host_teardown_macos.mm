@@ -177,7 +177,8 @@ IMP g_next_drawable = nullptr;
 
 id counting_next_drawable(id self, SEL cmd) {
     id drawable = reinterpret_cast<id (*)(id, SEL)>(g_next_drawable)(self, cmd);
-    if (drawable) g_drawables.fetch_add(1);
+    if (drawable)
+        g_drawables.fetch_add(1);
     return drawable;
 }
 
@@ -218,20 +219,23 @@ TEST_CASE("GPU plug-in host: every presented drawable commits its Core Animation
     // handler, so every drawable the editor acquires gets one.
     [NSApplication sharedApplication];
     id<MTLDevice> device = [CAMetalLayer layer].preferredDevice;
-    if (device == nil) SKIP("no Metal device in this process");
+    if (device == nil)
+        SKIP("no Metal device in this process");
     REQUIRE(count_presented_handlers(device));
     const int handlers = g_presented_handlers.load();
     const int drawables = g_drawables.load();
     View root;
     auto host = make_host(root, /*use_gpu=*/true);
     REQUIRE(host);
-    if (host->gpu_surface() == nullptr) SKIP("no Dawn/Metal adapter in this process");
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
     CAMetalLayer* layer = (CAMetalLayer*)((__bridge NSView*)host->native_handle()).layer;
     REQUIRE([layer isKindOfClass:[CAMetalLayer class]]);
     NSWindow* window = hidden_window();
     host->attach_to_parent((__bridge void*)window.contentView);
     host->present_first_frame();
-    for (uint32_t w : {80u, 96u, 72u}) host->set_size(w, 48);
+    for (uint32_t w : {80u, 96u, 72u})
+        host->set_size(w, 48);
     // Every drawable the editor acquired carries the commit.
     const int acquired = g_drawables.load() - drawables;
     CHECK(acquired > 0);
