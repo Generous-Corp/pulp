@@ -310,7 +310,7 @@ if outcome == "pass":
                 start_new_session=True,
             )
             if os.environ.get("PULP_A3_TEST_HOST_PID_LOG"):
-                with open(os.environ["PULP_A3_TEST_HOST_PID_LOG"], "a") as log:
+                with open(os.environ["PULP_A3_TEST_HOST_PID_LOG"], "a", encoding="utf-8") as log:
                     log.write(f"{hosts[row['process_id']].pid}\n")
     try:
         for index, row in enumerate(cold + warm):
@@ -855,7 +855,7 @@ def live_hosts(pids: list[int], root: Path) -> list[int]:
     for pid in pids:
         command = subprocess.run(
             ["ps", "-o", "comm=", "-p", str(pid)],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, encoding="utf-8", check=False,
         ).stdout.strip()
         # A recycled pid runs some other program; only our own hosts count.
         if command.startswith(str(root)) or command.startswith(str(root.resolve())):
@@ -870,7 +870,7 @@ def assert_no_host_survives(pid_log: Path, root: Path, label: str) -> None:
     """
     if not pid_log.is_file():
         return
-    pids = [int(line) for line in pid_log.read_text().split()]
+    pids = [int(line) for line in pid_log.read_text(encoding="utf-8").split()]
     deadline = time.monotonic() + 3
     alive = live_hosts(pids, root)
     while alive and time.monotonic() < deadline:
