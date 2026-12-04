@@ -51,14 +51,21 @@ class SessionVisualPort final : public VisualPort {
     explicit SessionVisualPort(std::unique_ptr<ValueChannelVisualPort> inner)
         : inner_(std::move(inner)) {}
 
+    // Waits for every registered read to finish, with no time limit, the same
+    // policy as StateStoreParamPort::disconnect(): a host that disposes of the
+    // plug-in off the main thread can wait here, but returning earlier would
+    // let a descheduled read touch the sources after the processor is gone. A
+    // read takes no lock and cannot block, and disconnect() never runs inside a
+    // read on the same thread, so the wait ends.
     void disconnect() noexcept {
         connected_.store(false);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        const auto slow = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        bool reported = false;
         while (readers_.load() != 0) {
-            if (std::chrono::steady_clock::now() > deadline) {
-                runtime::log_error("editor host: a visual read is still running while its "
-                                   "owner goes away; not waiting longer");
-                return;
+            if (!reported && std::chrono::steady_clock::now() > slow) {
+                runtime::log_error("editor host: a visual read is still running while its owner "
+                                   "goes away; waiting for it");
+                reported = true;
             }
             std::this_thread::yield();
         }
