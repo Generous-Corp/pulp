@@ -90,6 +90,51 @@ def json_escapes_names_and_paths(ctx):
     return f
 
 
+BAD_SCRIPTS = [
+    # (script, line the probe must name, words its message must contain)
+    ("click 10 10\n", 1, "before the first label"),
+    ("idle 5\nlive_resize 400 300 500 400 3 16\nlabel late\n", 2, "before the first label"),
+    ("label a\nwatch 100\nidle 10\nwatch 100\n", 4, "second watch"),
+    ("label a\nidle 5\nlabel a\n", 3, "already used"),
+    ("label editor_open\n", 1, "already used"),
+    ("label reopen_1\n", 1, "reserved"),
+    ("label a\nfrobnicate 1\n", 2, "unknown op"),
+    ("label a\nclick 10\n", 2, "takes 2 argument"),
+    ("label a\ndrag 1 2 3 x 5 5\n", 2, "not a number"),
+    ("# comment\n\nlabel a\nkey zz\n", 4, "not a key name"),
+    ("label a\nkey a meta\n", 2, "modifier"),
+    ("label a\nreopen 0 100\n", 2, "reopen needs"),
+]
+
+
+@case()
+def script_errors_name_their_line(ctx):
+    """An ambiguous or malformed script exits 2 naming its line, before anything is measured."""
+    f = []
+    for text, line, words in BAD_SCRIPTS:
+        rc, d, err, _ = ctx.run("good", script=text, timeout=30)
+        tag = text.strip().replace("\n", " | ")
+        check(f, rc == 2, f"[{tag}] exit {rc}, expected 2")
+        check(f, f"script line {line}:" in err and words in err,
+              f"[{tag}] stderr {err.strip()!r} lacks 'script line {line}:' and {words!r}")
+        check(f, d is None, f"[{tag}] wrote observations")
+    run_dir = ctx.tmp / "missing-script"
+    run_dir.mkdir()
+    missing = run_dir / "missing.script"
+    rc2 = subprocess.run([ctx.probe, "--format", "clap", "--plugin", str(ctx.fixture), "--no-editor",
+                          "--script", str(missing), "--out", str(run_dir / "m.json")],
+                         capture_output=True, text=True, timeout=30)
+    check(f, rc2.returncode == 2 and "cannot read" in rc2.stderr,
+          f"unreadable script: exit {rc2.returncode}, stderr {rc2.stderr.strip()!r}")
+    # The control: a well-formed script with labelled input and one watch per step is accepted.
+    good = ("# input under labels\nlabel turn\nclick 10 10\ndrag 10 10 40 40 3 16\n"
+            "label look\nwatch 200\nlabel grow\nlive_resize 400 300 480 360 2 16\n"
+            "right_click 5 5\nkey a shift\ntext hi there\nreopen 1 100\n")
+    rc, d, err, _ = ctx.run("good", script=good, timeout=60)
+    check(f, rc == 0 and d is not None, f"valid script rejected: exit {rc}, {err.strip()!r}")
+    return f
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", required=True)

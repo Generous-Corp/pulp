@@ -30,6 +30,10 @@
 //   watch <ms> | snapshot <name> | film_start <dir> | film_stop | sample <dir> <ms> <every_ms> |
 //   rclick <x> <y> | key <name|code> [shift|cmd|alt|ctrl...] | text <characters> |
 //   scroll <x> <y> <dx> <dy> | reopen <n> <settle_ms>
+// The script is checked before the plug-in loads; any problem exits 2 with "script line N: ...":
+// an unknown op, a wrong argument count or a non-number, input (click, rclick, drag, move, key,
+// text, scroll, resize, live_resize, watch) before the first label, two watches under one
+// label, or a label used twice. Each step reports the ops it ran ("ops").
 // A step named idle* is not interaction.
 // Output: one JSON object, "schema_version": 2, every string escaped.
 // Exit: 0 written, 2 usage, 3 load or prepare failed, 5 an output file could not be written.
@@ -61,6 +65,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -110,6 +115,7 @@ struct Step {
     int watch_frames = 0,
         watch_changed = 0;               // watch op: frames seen and frames whose content changed
     std::vector<int> resize_step_frames; // live_resize: frames painted per step
+    std::vector<std::string> ops;        // script ops run in this step
 };
 std::deque<Step> g_steps;
 Step* g_cur = nullptr;
@@ -966,6 +972,154 @@ bool write_wav(const std::string& path, const std::vector<float>& l, const std::
     }
     return write_file(path, buf.data(), buf.size());
 }
+// ── script ───────────────────────────────────────────────────────────────────
+// The whole script is read and checked before anything is measured, so a typo or an ambiguous
+// script is an exit 2 naming its line rather than a run that silently measured something else.
+struct ScriptOp {
+    int line = 0;
+    std::string kind;
+    std::string text; // the line as written; arguments are re-read from it when the op runs
+};
+bool parse_number(const std::string& t, double* v) {
+    if (t.empty())
+        return false;
+    char* end = nullptr;
+    errno = 0;
+    const double d = std::strtod(t.c_str(), &end);
+    if (errno != 0 || end != t.c_str() + t.size() || !std::isfinite(d))
+        return false;
+    *v = d;
+    return true;
+}
+bool is_interaction(const std::string& k) {
+    static const char* ops[] = {"click", "rclick", "drag", "move", "key", "text", "scroll",
+                                "live_resize", "resize", "watch"};
+    for (const char* o : ops)
+        if (k == o)
+            return true;
+    return false;
+}
+// Returns false with `err` set to "script line N: ..." on the first problem.
+bool parse_script(const std::string& path, std::vector<ScriptOp>* out, std::string* err) {
+    std::ifstream sc(path);
+    if (!sc) {
+        *err = "script: cannot read " + path;
+        return false;
+    }
+    // Each op: argument count range and, per argument, n (number) or s (word).
+    struct Spec {
+        size_t min, max;
+        const char* types;
+    };
+    static const std::map<std::string, Spec> specs = {
+        {"label", {1, 1, "s"}},      {"idle", {1, 1, "n"}},        {"click", {2, 2, "nn"}},
+        {"rclick", {2, 2, "nn"}},    {"drag", {6, 6, "nnnnnn"}},   {"move", {6, 6, "nnnnnn"}},
+        {"resize", {2, 2, "nn"}},    {"live_resize", {6, 6, "nnnnnn"}},
+        {"set_param", {2, 2, "nn"}}, {"watch", {1, 1, "n"}},       {"snapshot", {1, 1, "s"}},
+        {"film_start", {1, 1, "s"}}, {"film_stop", {0, 0, ""}},    {"sample", {3, 3, "snn"}},
+        {"scroll", {4, 4, "nnnn"}},  {"reopen", {0, 2, "nn"}},
+    };
+    static const std::map<std::string, int> key_names = {
+        {"tab", 0},  {"enter", 0}, {"return", 0}, {"escape", 0}, {"space", 0},
+        {"backspace", 0}, {"delete", 0}, {"left", 0}, {"right", 0}, {"down", 0},
+        {"up", 0},   {"home", 0},  {"end", 0}};
+    std::set<std::string> names = {"audio_editor_closed", "editor_open", "idle_end", "state",
+                                   "final_close"};
+    bool labelled = false, watched = false;
+    std::string step = "editor_open";
+    std::string line;
+    int n = 0;
+    auto fail = [&](const std::string& m) {
+        *err = "script line " + std::to_string(n) + ": " + m;
+        return false;
+    };
+    while (std::getline(sc, line)) {
+        ++n;
+        std::istringstream in(line);
+        std::string op;
+        in >> op;
+        if (op.empty() || op[0] == '#')
+            continue;
+        std::string kind = op == "right_click" ? "rclick" : op;
+        if (kind == "key") {
+            std::string k, m;
+            if (!(in >> k))
+                return fail("key needs a key name or code");
+            double code = 0;
+            if (!key_names.count(k) && k.size() != 1 &&
+                (!parse_number(k, &code) || code < 0 || code > 127 || code != std::floor(code)))
+                return fail("key '" + k + "' is not a key name, one character or a key code");
+            while (in >> m)
+                if (m != "shift" && m != "cmd" && m != "alt" && m != "ctrl")
+                    return fail("key modifier '" + m + "' is not shift, cmd, alt or ctrl");
+        } else if (kind == "text") {
+            std::string rest;
+            std::getline(in, rest);
+            if (rest.find_first_not_of(' ') == std::string::npos)
+                return fail("text needs characters to type");
+        } else {
+            auto it = specs.find(kind);
+            if (it == specs.end())
+                return fail("unknown op '" + op + "'");
+            std::vector<std::string> args;
+            for (std::string a; in >> a;)
+                args.push_back(a);
+            const Spec& sp = it->second;
+            if (args.size() < sp.min || args.size() > sp.max)
+                return fail(op + " takes " +
+                            (sp.min == sp.max ? std::to_string(sp.min)
+                                              : std::to_string(sp.min) + " to " +
+                                                    std::to_string(sp.max)) +
+                            " argument(s), got " + std::to_string(args.size()));
+            std::vector<double> v(args.size(), 0);
+            for (size_t i = 0; i < args.size(); ++i)
+                if (sp.types[i] == 'n' && !parse_number(args[i], &v[i]))
+                    return fail(op + " argument " + std::to_string(i + 1) + " '" + args[i] +
+                                "' is not a number");
+            auto whole = [](double d) { return d == std::floor(d); };
+            if ((kind == "drag" || kind == "move" || kind == "live_resize") &&
+                (v[4] < 1 || !whole(v[4]) || v[5] < 0))
+                return fail(op + " needs a whole step count of at least 1 and a step time >= 0");
+            if (kind == "resize" && (v[0] <= 0 || v[1] <= 0))
+                return fail("resize needs a positive size");
+            if (kind == "live_resize" && (v[0] <= 0 || v[1] <= 0 || v[2] <= 0 || v[3] <= 0))
+                return fail("live_resize needs positive sizes");
+            if (kind == "watch" && v[0] <= 0)
+                return fail("watch needs a duration above 0 ms");
+            if (kind == "idle" && v[0] < 0)
+                return fail("idle needs a duration >= 0 ms");
+            if (kind == "sample" && (v[1] < 0 || v[2] <= 0))
+                return fail("sample needs a duration >= 0 and an interval above 0 ms");
+            if (kind == "set_param" && (v[0] < 0 || !whole(v[0]) || v[0] > 4294967295.0))
+                return fail("set_param needs a parameter id (a whole number)");
+            if (kind == "reopen" && ((v.size() > 0 && (v[0] < 1 || !whole(v[0]))) ||
+                                     (v.size() > 1 && v[1] < 0)))
+                return fail("reopen needs a whole count of at least 1 and a settle time >= 0");
+            if (kind == "label") {
+                const std::string& nm = args[0];
+                if (nm.rfind("reopen_", 0) == 0)
+                    return fail("step name '" + nm + "' is reserved for reopen steps");
+                if (!names.insert(nm).second)
+                    return fail("step name '" + nm + "' is already used");
+                labelled = true;
+                watched = false;
+                step = nm;
+            }
+        }
+        if (is_interaction(kind) && !labelled)
+            return fail(op + " before the first label: input needs a labelled step");
+        if (kind == "watch") {
+            if (watched)
+                return fail("a second watch in step '" + step + "'; give each watch its own label");
+            watched = true;
+        }
+        out->push_back({n, kind, line});
+    }
+    if (sc.bad())
+        return fail("read error");
+    return true;
+}
+
 } // namespace
 
 @interface EditorAbWindow : NSWindow
@@ -994,6 +1148,17 @@ int main(int argc, char** argv) {
         uint32_t block = 128;
         double rate = 48000, settle_ms = 1000;
         bool instrument = false, editor = true;
+        std::string bad_arg;
+        // A numeric option outside [lo, hi] or not a number is a usage error (exit 2).
+        auto num_arg = [&](const std::string& name, const std::string& v, double lo, double hi) {
+            double d = 0;
+            if (!parse_number(v, &d) || d < lo || d > hi) {
+                bad_arg = name + " needs a number from " + std::to_string(lo) + " to " +
+                          std::to_string(hi) + ", got '" + v + "'";
+                return lo;
+            }
+            return d;
+        };
         for (int i = 1; i < argc; ++i) {
             std::string a = argv[i];
             auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -1008,23 +1173,29 @@ int main(int argc, char** argv) {
             else if (a == "--wav")
                 wav = next();
             else if (a == "--block")
-                block = (uint32_t)std::stoul(next());
+                block = (uint32_t)num_arg(a, next(), 1, 1 << 16);
             else if (a == "--rate")
-                rate = std::stod(next());
+                rate = num_arg(a, next(), 1000, 1e6);
             else if (a == "--instrument")
                 instrument = true;
             else if (a == "--no-editor")
                 editor = false;
             else if (a == "--settle-ms")
-                settle_ms = std::stod(next());
+                settle_ms = num_arg(a, next(), 0, 600000);
             else if (a == "--shots-dir")
                 shots_dir = next();
             else if (a == "--scale")
-                g_scale = std::stod(next());
+                g_scale = num_arg(a, next(), 0, 8);
             else if (a == "--check-frames")
                 g_check_frames = true;
             else if (a == "--rt-audio")
                 rt_audio = true;
+            else
+                bad_arg = "unknown argument " + a;
+        }
+        if (!bad_arg.empty()) {
+            fprintf(stderr, "editor-ab-probe: %s\n", bad_arg.c_str());
+            return 2;
         }
         if (bundle.empty() || (format != "clap" && format != "au" && format != "vst3")) {
             fprintf(stderr,
@@ -1032,6 +1203,14 @@ int main(int argc, char** argv) {
                     "<file>] "
                     "[--out <json>] [--wav <wav>] [--instrument] [--no-editor] [--scale <f>]\n");
             return 2;
+        }
+        std::vector<ScriptOp> script_ops;
+        if (!script.empty()) {
+            std::string err;
+            if (!parse_script(script, &script_ops, &err)) {
+                fprintf(stderr, "editor-ab-probe: %s\n", err.c_str());
+                return 2;
+            }
         }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -1215,15 +1394,15 @@ int main(int argc, char** argv) {
             g_steps.push_back(s);
             g_cur = &g_steps.back();
         };
-        if (editor && g_window && !script.empty()) {
-            std::ifstream sc(script);
-            std::string line;
-            while (std::getline(sc, line)) {
-                std::istringstream in(line);
+        if (editor && g_window) {
+            for (const ScriptOp& sop : script_ops) {
+                std::istringstream in(sop.text);
                 std::string op;
                 in >> op;
-                if (op.empty() || op[0] == '#')
-                    continue;
+                if (op == "right_click")
+                    op = "rclick";
+                if (op != "label")
+                    g_cur->ops.push_back(op);
                 if (op == "label") {
                     std::string n;
                     in >> n;
@@ -1645,6 +1824,9 @@ int main(int argc, char** argv) {
             j.arr("event_spans");
             for (size_t k = 0; k < s.event_ms.size() && k < s.event_start_ms.size(); ++k)
                 j.arr().num(nullptr, s.event_start_ms[k], 3).num(nullptr, s.event_ms[k], 3).end_arr();
+            j.end_arr().arr("ops");
+            for (const std::string& o : s.ops)
+                j.str(nullptr, o);
             j.end_arr().str("note", s.note).end_obj();
         }
         j.end_arr().arr("reopens");
