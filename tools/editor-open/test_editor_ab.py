@@ -128,6 +128,29 @@ class Gates(unittest.TestCase):
         self.assertEqual(gate(runs(), b, "state"), "FAIL")
 
 
+def cpu_run(**over):
+    r = run(**over)
+    for s in r["steps"]:
+        s["cpu_draws"], s["frames"], s["presents"] = s.get("presents", 0), 0, 0
+        s["resize_step_frames"] = []
+    r["attach_frames"] = 0
+    return r
+
+
+class CpuReference(unittest.TestCase):
+    def test_a_cpu_reference_counts_its_draws_as_frames(self):
+        a = [cpu_run() for _ in range(5)]
+        rows = editor_ab.summarize(a, runs())
+        self.assertEqual(next(r for r in rows if r["metric"] == "interaction_presents")["verdict"], "pass")
+        self.assertEqual(gate(a, runs(), "attach-frames"), "pass")
+        self.assertEqual(gate(a, runs(attach_frames=4), "attach-frames"), "FAIL")
+
+    def test_double_presents_still_fail_against_a_cpu_reference(self):
+        a = [cpu_run() for _ in range(5)]
+        b = [with_step(r, "knob", presents_within_half_refresh=5) for r in runs()]
+        self.assertEqual(gate(a, b, "present-per-refresh"), "FAIL")
+
+
 class Ratchet(unittest.TestCase):
     def row(self, rows, name):
         return next(r for r in rows if r["metric"] == name)

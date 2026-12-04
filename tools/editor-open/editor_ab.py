@@ -90,6 +90,18 @@ def smax(run, pred, key):
     return max(v) if v else 0.0
 
 
+def cpu_drawn(run):
+    """An editor that drew on the CPU (drawRect:) and presented no Metal frame at all."""
+    return (sum(s.get("frames", 0) for s in run["steps"]) == 0
+            and sum(s.get("cpu_draws", 0) for s in run["steps"]) > 0)
+
+
+def frames_of(run, pred):
+    """Frames an editor produced in the matching steps: Metal presents, or drawRect: calls for a
+    CPU-drawn editor, so a CPU reference is not read as one that never draws."""
+    return ssum(run, pred, "cpu_draws" if cpu_drawn(run) else "presents")
+
+
 def resize_frames(run):
     return [f for s in run["steps"] for f in s.get("resize_step_frames", [])]
 
@@ -103,7 +115,7 @@ METRICS = [
     ("max_rss_mb", lambda r: r["max_rss_bytes"] / 1048576, 4.0, True),
     ("interaction_main_ms", lambda r: ssum(r, interaction, "event_ms_total"), 2.0, True),
     ("interaction_main_ms_max_event", lambda r: smax(r, interaction, "event_ms_max"), 1.0, True),
-    ("interaction_presents", lambda r: ssum(r, interaction, "presents"), 2.0, True),
+    ("interaction_presents", lambda r: frames_of(r, interaction), 2.0, True),
     ("interaction_cpu_ms", lambda r: ssum(r, interaction, "cpu_ms"), 10.0, True),
     ("idle_cpu_ms", lambda r: ssum(r, lambda n: n.startswith("idle"), "cpu_ms"), 10.0, True),
     ("resize_step_main_ms_p95", lambda r: (lambda v: sorted(v)[int(0.95 * (len(v) - 1))] if v else 0.0)(
@@ -179,11 +191,18 @@ def gates(a_runs, b_runs):
     # The reference itself presents twice in a refresh now and then (a resize, a late frame), so
     # the limit is the worst A run, not zero.
     b_close = median([close_presents(r) for r in b_runs])
-    a_worst = max(close_presents(r) for r in a_runs)
-    g("present-per-refresh", "pass" if b_close <= a_worst else "FAIL",
-      f"B median presents closer than half a refresh: {b_close} (limit: A worst run {a_worst})")
+    if all(cpu_drawn(r) for r in a_runs):
+        # A CPU reference has no present timestamps to compare; hold B to the absolute rule.
+        g("present-per-refresh", "pass" if b_close == 0 else "FAIL",
+          f"B median presents closer than half a refresh: {b_close} (A draws on the CPU; limit 0)")
+    else:
+        a_worst = max(close_presents(r) for r in a_runs)
+        g("present-per-refresh", "pass" if b_close <= a_worst else "FAIL",
+          f"B median presents closer than half a refresh: {b_close} (limit: A worst run {a_worst})")
 
     a_att = max(r.get("attach_frames", -1) for r in a_runs)
+    if all(cpu_drawn(r) for r in a_runs):
+        a_att = 1  # a CPU reference draws once when it attaches; it takes no drawable
     b_att = median([r.get("attach_frames", -1) for r in b_runs])
     if b_att is None or b_att < 0:
         g("attach-frames", "INCONCLUSIVE", "probe did not report attach_frames")
@@ -198,7 +217,11 @@ def gates(a_runs, b_runs):
     elif sum(b_rf) == 0 and all(r and ssum(r, lambda n: n == "live_resize", "cpu_draws") for r in b_runs):
         g("resize-one-frame", "INCONCLUSIVE", "B draws on the CPU (no Metal frames to count)")
     else:
-        ok = statistics.median(b_rf) <= 1 and max(b_rf) <= max(1, max(a_rf) if a_rf else 1)
+        a_cpu = all(cpu_drawn(r) for r in a_runs)
+        # A CPU reference records no Metal frames per resize step; then the limit is the rule
+        # itself, one frame per step, with the same one-step slack a Metal reference shows.
+        a_max = 2 if a_cpu else (max(a_rf) if a_rf else 1)
+        ok = statistics.median(b_rf) <= 1 and max(b_rf) <= max(1, a_max)
         g("resize-one-frame", "pass" if ok else "FAIL",
           f"B frames per resize step median {statistics.median(b_rf)} max {max(b_rf)} "
           f"(A median {statistics.median(a_rf) if a_rf else 'n/a'} max {max(a_rf) if a_rf else 'n/a'})")
