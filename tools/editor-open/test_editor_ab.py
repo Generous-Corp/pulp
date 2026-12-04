@@ -15,7 +15,7 @@ import editor_ab  # noqa: E402
 def step(name, **kw):
     s = {"name": name, "frames": 0, "presents": 0, "event_ms_total": 0.0, "event_ms_max": 0.0, "cpu_ms": 0.0,
          "inval_full": 0, "cpu_draws": 0, "drawables_in_handler": 0, "presents_in_handler": 0,
-         "presents_within_half_refresh": 0, "watch_frames": 0, "watch_changed": 0, "block_ms_p99": 0.1,
+         "presents_within_half_refresh": 0, "watch_frames": 0, "watch_changed": 0, "block_ms_p99": 0.1, "block_cpu_ms_p99": 0.05,
          "blocks_over_budget": 0, "resize_step_frames": [], "resize_step_main_ms": [], "note": ""}
     s.update(kw)
     return s
@@ -129,6 +129,30 @@ class Gates(unittest.TestCase):
     def test_computing_overruns_fail(self):
         b = [with_step(r, "knob", blocks_over_budget=5, blocks_over_budget_waiting=0) for r in runs()]
         self.assertEqual(gate(runs(), b, "audio-unchanged"), "FAIL")
+
+    def test_waiting_overruns_and_wall_clock_spikes_do_not_fail_the_aggregate(self):
+        # Preemption inflates wall time and makes overruns that waited; the CPU time is unchanged.
+        b = [with_step(r, "knob", blocks_over_budget=11, blocks_over_budget_waiting=11, block_ms_p99=9.0)
+             for r in runs()]
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(runs(), b), editor_ab.gates(runs(), b)), 0)
+
+    def test_computing_overruns_fail_the_aggregate(self):
+        b = [with_step(r, "knob", blocks_over_budget=5, blocks_over_budget_waiting=0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["blocks_over_budget_computing"], "FAIL")
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(runs(), b), editor_ab.gates(runs(), b)), 1)
+
+    def test_more_audio_cpu_per_block_fails(self):
+        b = [with_step(r, "knob", block_cpu_ms_p99=2.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["block_cpu_ms_p99_editor_in_use"], "FAIL")
+
+    def test_a_real_time_policy_that_did_not_take_is_inconclusive(self):
+        a = [dict(r, rt_audio={"requested": True, "applied": True, "kr": 0}) for r in runs()]
+        b = [dict(r, rt_audio={"requested": True, "applied": False, "kr": 4}) for r in runs()]
+        self.assertEqual(gate(a, b, "audio-unchanged"), "INCONCLUSIVE")
+        self.assertEqual(gate(a, [dict(r, rt_audio={"requested": True, "applied": True, "kr": 0}) for r in runs()],
+                              "audio-unchanged"), "pass")
 
     def test_state_failure_fails(self):
         b = runs()

@@ -20,7 +20,8 @@ behaviour gates are absolute; each names the failure it is built to catch:
                         least half as many frames (an editor that stops animating is not faster)
   audio-unchanged       editor-closed output RMS within 0.05 dB of A, and no more computing
                         overruns than A (blocks over budget that were on the CPU; waiting ones,
-                        preemption or a block, are reported); --rt-audio gives the DAW policy
+                        preemption or a block, are reported); --rt-audio gives the DAW policy,
+                        and a run that asked for it without getting it makes the gate inconclusive
   audio-with-editor     (coarse) with the editor in use, B nulls against A within 3 dB of A against A,
                         after lining the outputs up on the first input event (an editor that
                         opens later shifts the whole script; that is open time, not audio)
@@ -107,6 +108,22 @@ def cpu_drawn(run):
             and sum(s.get("cpu_draws", 0) for s in run["steps"]) > 0)
 
 
+def smax_present(run, pred, key):
+    """Largest value of key over matching steps, or None when no step recorded it."""
+    v = [s[key] for s in steps(run, pred) if key in s]
+    return max(v) if v else None
+
+
+def rt_policy_problem(runs):
+    """Why --rt-audio timings from these runs do not reflect a real-time audio thread, or None."""
+    bad = [r.get("rt_audio", {}) for r in runs if r.get("rt_audio", {}).get("requested")]
+    failed = [x for x in bad if not x.get("applied")]
+    if failed:
+        return (f"{len(failed)} of {len(bad)} runs asked for the real-time thread policy and did not get it "
+                f"(kern_return {sorted({x.get('kr') for x in failed})})")
+    return None
+
+
 def frames_of(run, pred):
     """Frames an editor produced in the matching steps: Metal presents, or drawRect: calls for a
     CPU-drawn editor, so a CPU reference is not read as one that never draws."""
@@ -132,8 +149,14 @@ METRICS = [
     ("resize_step_main_ms_p95", lambda r: (lambda v: sorted(v)[int(0.95 * (len(v) - 1))] if v else 0.0)(
         [m for s in r["steps"] for m in s.get("resize_step_main_ms", [])]), 1.0, True),
     # 0.5 ms is a fifth of a 128-sample block at 48 kHz: below that, p99 moves with host load.
-    ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, True),
-    ("blocks_over_budget", lambda r: ssum(r, lambda n: True, "blocks_over_budget"), 0.0, True),
+    # Audio timing follows the waiting-overrun policy: what is gated is time the audio thread spent
+    # on the CPU, which preemption or a blocked thread cannot inflate. Wall-clock p99 and the
+    # overruns that waited are reported beside it.
+    ("block_cpu_ms_p99_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p99"), 0.5, True),
+    ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, False),
+    ("blocks_over_budget_computing", lambda r: ssum(r, lambda n: True, "blocks_over_budget")
+     - ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, True),
+    ("blocks_over_budget", lambda r: ssum(r, lambda n: True, "blocks_over_budget"), 0.0, False),
     ("blocks_over_budget_waiting", lambda r: ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, False),
     # Informational: not comparable across UI stacks or not lower-is-better.
     ("interaction_inval_full", lambda r: ssum(r, interaction, "inval_full"), 0.0, False),
@@ -281,8 +304,11 @@ def gates(a_runs, b_runs):
         return ssum(r, lambda n: True, "blocks_over_budget") - ssum(r, lambda n: True, "blocks_over_budget_waiting")
     over = max(ssum(r, lambda n: True, "blocks_over_budget") for r in b_runs)
     comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
+    rt_bad = rt_policy_problem(a_runs + b_runs)
     if ra is None or rb is None:
         g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
+    elif rt_bad:
+        g("audio-unchanged", "INCONCLUSIVE", f"{rt_bad}, so overrun counts may be scheduling, not the plug-in")
     else:
         g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and comp_b <= comp_a else "FAIL",
           f"editor-closed RMS A {ra:.2f} dB, B {rb:.2f} dB; computing overruns (worst run) B {comp_b}, "
