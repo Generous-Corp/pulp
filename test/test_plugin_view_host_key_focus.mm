@@ -1159,18 +1159,6 @@ TEST_CASE("PluginViewHost (mac CPU) — a host that moves the keyboard while "
         [pulp_view syncKeyFocus];
         CHECK(window.firstResponder == host_field);
 
-        // A real host grab suppresses only the overlay that was displaced. A
-        // later dialog opened by a shortcut must be allowed to claim Escape.
-        popover->release_overlay();
-        auto replacement_overlay_owned = std::make_unique<FocusRecordingView>();
-        auto* replacement_overlay = replacement_overlay_owned.get();
-        replacement_overlay->text_input = false;
-        replacement_overlay->set_overlay_consumes_outside_click(true);
-        root.add_child(std::move(replacement_overlay_owned));
-        replacement_overlay->claim_overlay();
-        [pulp_view syncKeyFocus];
-        CHECK(window.firstResponder == pulp_view);
-
         host->detach();
         host.reset();
         [window close];
@@ -1251,6 +1239,18 @@ TEST_CASE("PluginViewHost (mac CPU) — a host that takes the keyboard keeps it 
         CHECK_FALSE([pulp_view acceptsFirstResponder]);
         [pulp_view syncKeyFocus];
         CHECK(window.firstResponder == host_field);
+
+        // A real host grab suppresses only the overlay that was displaced. A
+        // later dialog opened by a shortcut must be allowed to claim Escape.
+        popover->release_overlay();
+        auto replacement_overlay_owned = std::make_unique<FocusRecordingView>();
+        auto* replacement_overlay = replacement_overlay_owned.get();
+        replacement_overlay->text_input = false;
+        replacement_overlay->set_overlay_consumes_outside_click(true);
+        root.add_child(std::move(replacement_overlay_owned));
+        replacement_overlay->claim_overlay();
+        [pulp_view syncKeyFocus];
+        CHECK(window.firstResponder == pulp_view);
 
         host->detach();
         host.reset();
