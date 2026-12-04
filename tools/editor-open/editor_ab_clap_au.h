@@ -112,7 +112,8 @@ struct ClapPlugin : Plugin {
             return false;
         }
         if (!in_ch.empty() && in_ch[0] != 2) {
-            *err = "main input has " + std::to_string(in_ch[0]) + " channels; the probe feeds stereo";
+            *err =
+                "main input has " + std::to_string(in_ch[0]) + " channels; the probe feeds stereo";
             return false;
         }
         uint32_t extra = 0;
@@ -344,9 +345,11 @@ struct AuPlugin : Plugin {
         }
         // type, subtype and manufacturer must each be four ASCII characters, and name and
         // factoryFunction strings, before any of them is read.
-        for (NSString* k in @[ @"type", @"subtype", @"manufacturer", @"name", @"factoryFunction" ]) {
+        for (NSString* k in
+             @[ @"type", @"subtype", @"manufacturer", @"name", @"factoryFunction" ]) {
             id v = comp[k];
-            const bool code = ![k isEqualToString:@"name"] && ![k isEqualToString:@"factoryFunction"];
+            const bool code =
+                ![k isEqualToString:@"name"] && ![k isEqualToString:@"factoryFunction"];
             if (![v isKindOfClass:[NSString class]] ||
                 (code && strlen([(NSString*)v UTF8String]) != 4) ||
                 (!code && [(NSString*)v length] == 0)) {
@@ -518,8 +521,8 @@ struct AuPlugin : Plugin {
             *note += "ClassInfo get failed ";
             return false;
         }
-        CFDataRef data = CFPropertyListCreateData(nullptr, pl, kCFPropertyListBinaryFormat_v1_0,
-                                                  0, nullptr);
+        CFDataRef data =
+            CFPropertyListCreateData(nullptr, pl, kCFPropertyListBinaryFormat_v1_0, 0, nullptr);
         CFRelease(pl);
         if (!data) {
             *note += "ClassInfo not serializable ";
@@ -532,10 +535,9 @@ struct AuPlugin : Plugin {
     }
     bool load_state(const std::vector<uint8_t>& blob, std::string* note) override {
         CFDataRef data = CFDataCreate(nullptr, blob.data(), (CFIndex)blob.size());
-        CFPropertyListRef pl =
-            data ? CFPropertyListCreateWithData(nullptr, data, kCFPropertyListImmutable, nullptr,
-                                                nullptr)
-                 : nullptr;
+        CFPropertyListRef pl = data ? CFPropertyListCreateWithData(
+                                          nullptr, data, kCFPropertyListImmutable, nullptr, nullptr)
+                                    : nullptr;
         if (data)
             CFRelease(data);
         if (!pl) {
@@ -562,7 +564,7 @@ struct AuPlugin : Plugin {
                 !(info.maxValue > info.minValue))
                 continue;
             m[id] = v - info.minValue < (info.maxValue - info.minValue) / 2 ? info.maxValue
-                                                                              : info.minValue;
+                                                                            : info.minValue;
         }
         return m;
     }

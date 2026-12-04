@@ -64,9 +64,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
-#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -210,7 +210,8 @@ const void* kCheckGenKey = &kCheckGenKey;
 void probe_present(id self, SEL sel, id drawable) {
     const double t = now_ms();
     if (drawable) {
-        objc_setAssociatedObject(drawable, kPresentTimeKey, @(t), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(drawable, kPresentTimeKey, @(t),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (NSNumber* g = objc_getAssociatedObject(drawable, kCheckGenKey)) {
             objc_setAssociatedObject(drawable, kPresentCountedKey, @YES,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -475,7 +476,7 @@ std::string loaded_plugin_images() {
 // it replaced, so a subclass whose drawRect: calls super runs the superclass's original next
 // (not its own again). Nested calls (that super chain) count as one draw.
 std::set<Class> g_draw_hooked;
-int g_draw_depth = 0; // main thread only
+int g_draw_depth = 0;    // main thread only
 bool g_sampling = false; // the probe itself is rendering the view tree; not the editor drawing
 void on_cpu_draw(double ms);
 void hook_class_draw(Class k, Method m) {
@@ -671,7 +672,8 @@ double nondominant_pct(const std::vector<uint8_t>& px, size_t w, size_t h, size_
 // away from the dominant colour). First content is the first frame that is not blank.
 constexpr double kBackgroundOnlyPct = 2.0;
 bool frame_blank(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px) {
-    return !has_content(px, w, h, stride_px) || nondominant_pct(px, w, h, stride_px) < kBackgroundOnlyPct;
+    return !has_content(px, w, h, stride_px) ||
+           nondominant_pct(px, w, h, stride_px) < kBackgroundOnlyPct;
 }
 // A presented frame of the open `gen`, from a layer that was in the window: first content if it
 // is not blank. A frame finishing after its open closed is dropped.
@@ -1373,8 +1375,8 @@ bool parse_number(const std::string& t, double* v) {
     return true;
 }
 bool is_interaction(const std::string& k) {
-    static const char* ops[] = {"click", "rclick", "drag", "move", "key", "text", "scroll",
-                                "live_resize", "resize", "watch"};
+    static const char* ops[] = {"click", "rclick", "drag",        "move",   "key",
+                                "text",  "scroll", "live_resize", "resize", "watch"};
     for (const char* o : ops)
         if (k == o)
             return true;
@@ -1393,17 +1395,19 @@ bool parse_script(const std::string& path, std::vector<ScriptOp>* out, std::stri
         const char* types;
     };
     static const std::map<std::string, Spec> specs = {
-        {"label", {1, 1, "s"}},      {"idle", {1, 1, "n"}},        {"click", {2, 2, "nn"}},
-        {"rclick", {2, 2, "nn"}},    {"drag", {6, 6, "nnnnnn"}},   {"move", {6, 6, "nnnnnn"}},
+        {"label", {1, 1, "s"}},      {"idle", {1, 1, "n"}},
+        {"click", {2, 2, "nn"}},     {"rclick", {2, 2, "nn"}},
+        {"drag", {6, 6, "nnnnnn"}},  {"move", {6, 6, "nnnnnn"}},
         {"resize", {2, 2, "nn"}},    {"live_resize", {6, 6, "nnnnnn"}},
-        {"set_param", {2, 2, "nn"}}, {"watch", {1, 1, "n"}},       {"snapshot", {1, 1, "s"}},
-        {"film_start", {1, 1, "s"}}, {"film_stop", {0, 0, ""}},    {"sample", {3, 3, "snn"}},
+        {"set_param", {2, 2, "nn"}}, {"watch", {1, 1, "n"}},
+        {"snapshot", {1, 1, "s"}},   {"film_start", {1, 1, "s"}},
+        {"film_stop", {0, 0, ""}},   {"sample", {3, 3, "snn"}},
         {"scroll", {4, 4, "nnnn"}},  {"reopen", {0, 2, "nn"}},
     };
     static const std::map<std::string, int> key_names = {
-        {"tab", 0},  {"enter", 0}, {"return", 0}, {"escape", 0}, {"space", 0},
-        {"backspace", 0}, {"delete", 0}, {"left", 0}, {"right", 0}, {"down", 0},
-        {"up", 0},   {"home", 0},  {"end", 0}};
+        {"tab", 0},       {"enter", 0},  {"return", 0}, {"escape", 0}, {"space", 0},
+        {"backspace", 0}, {"delete", 0}, {"left", 0},   {"right", 0},  {"down", 0},
+        {"up", 0},        {"home", 0},   {"end", 0}};
     std::set<std::string> names = {"audio_editor_closed", "editor_open", "idle_end", "state",
                                    "final_close"};
     bool labelled = false, watched = false;
@@ -1448,9 +1452,9 @@ bool parse_script(const std::string& path, std::vector<ScriptOp>* out, std::stri
             const Spec& sp = it->second;
             if (args.size() < sp.min || args.size() > sp.max)
                 return fail(op + " takes " +
-                            (sp.min == sp.max ? std::to_string(sp.min)
-                                              : std::to_string(sp.min) + " to " +
-                                                    std::to_string(sp.max)) +
+                            (sp.min == sp.max
+                                 ? std::to_string(sp.min)
+                                 : std::to_string(sp.min) + " to " + std::to_string(sp.max)) +
                             " argument(s), got " + std::to_string(args.size()));
             std::vector<double> v(args.size(), 0);
             for (size_t i = 0; i < args.size(); ++i)
@@ -1473,8 +1477,8 @@ bool parse_script(const std::string& path, std::vector<ScriptOp>* out, std::stri
                 return fail("sample needs a duration >= 0 and an interval above 0 ms");
             if (kind == "set_param" && (v[0] < 0 || !whole(v[0]) || v[0] > 4294967295.0))
                 return fail("set_param needs a parameter id (a whole number)");
-            if (kind == "reopen" && ((v.size() > 0 && (v[0] < 1 || !whole(v[0]))) ||
-                                     (v.size() > 1 && v[1] < 0)))
+            if (kind == "reopen" &&
+                ((v.size() > 0 && (v[0] < 1 || !whole(v[0]))) || (v.size() > 1 && v[1] < 0)))
                 return fail("reopen needs a whole count of at least 1 and a settle time >= 0");
             if (kind == "label") {
                 const std::string& nm = args[0];
@@ -1652,17 +1656,15 @@ int main(int argc, char** argv) {
                 pol.constraint = (uint32_t)(period_ns / ns_per_abs);
                 pol.preemptible = 1;
                 const thread_act_t th = pthread_mach_thread_np(pthread_self());
-                rt_kr = thread_policy_set(th, THREAD_TIME_CONSTRAINT_POLICY,
-                                          (thread_policy_t)&pol,
+                rt_kr = thread_policy_set(th, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&pol,
                                           THREAD_TIME_CONSTRAINT_POLICY_COUNT);
                 // Applied only if the kernel reports the time-constraint policy back, not the
                 // default it returns for a thread that never got one.
                 thread_time_constraint_policy_data_t got{};
                 mach_msg_type_number_t cnt = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
                 boolean_t get_default = FALSE;
-                const kern_return_t gk =
-                    thread_policy_get(th, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&got,
-                                      &cnt, &get_default);
+                const kern_return_t gk = thread_policy_get(
+                    th, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&got, &cnt, &get_default);
                 rt_applied = rt_kr == KERN_SUCCESS && gk == KERN_SUCCESS && !get_default &&
                              got.period == pol.period;
             }
@@ -1758,7 +1760,8 @@ int main(int argc, char** argv) {
         }
         // One resize request: performed, refused or unsupported, and for a performed one the
         // frames painted in the `settle` that follows and the main-thread time of the request.
-        auto resize_once = [&](double w, double h, double settle, bool as_event, std::string* note) {
+        auto resize_once = [&](double w, double h, double settle, bool as_event,
+                               std::string* note) {
             const double t0 = now_ms();
             const size_t f0 = cur_drawables();
             g_in_handler = as_event;
@@ -2122,7 +2125,8 @@ int main(int argc, char** argv) {
             }
         }
         j.end_arr();
-        j.integer("attach_frames", attach_frames).num("editor_first_content_ms", first_content_ms, 2);
+        j.integer("attach_frames", attach_frames)
+            .num("editor_first_content_ms", first_content_ms, 2);
         j.str("first_content_via", first_content_via).num("refresh_hz", refresh_hz, 1);
         j.num("backing_scale", g_window ? (double)g_window.backingScaleFactor : 0.0, 1);
         j.num("audio_start_ms", audio_start_ms, 3);
@@ -2136,7 +2140,8 @@ int main(int argc, char** argv) {
             j.integer("render_errors", errors);
         }
         j.obj("clock").num("probe_ms", clk_probe_ms, 6).integer("mach_ns", (long long)clk_mach);
-        j.integer("monotonic_ns", (long long)clk_mono).integer("monotonic_raw_ns", (long long)clk_raw);
+        j.integer("monotonic_ns", (long long)clk_mono)
+            .integer("monotonic_raw_ns", (long long)clk_raw);
         j.integer("uptime_raw_ns", (long long)clk_up).end_obj();
         j.arr("steps");
         for (size_t i = 0; i < g_steps.size(); ++i) {
@@ -2172,7 +2177,8 @@ int main(int argc, char** argv) {
             j.obj().str("name", s.name).num("duration_ms", s.end_ms - s.start_ms, 1);
             j.integer("frames", (long long)s.drawables.size());
             j.num("frame_gap_p50", pct(gaps, .5), 2).num("frame_gap_p95", pct(gaps, .95), 2);
-            j.num("frame_gap_max", gaps.empty() ? 0 : *std::max_element(gaps.begin(), gaps.end()), 2);
+            j.num("frame_gap_max", gaps.empty() ? 0 : *std::max_element(gaps.begin(), gaps.end()),
+                  2);
             j.integer("events", (long long)ev.size()).num("event_ms_total", evt, 2);
             j.num("event_ms_p50", pct(ev, .5), 2);
             j.num("event_ms_max", ev.empty() ? 0 : *std::max_element(ev.begin(), ev.end()), 2);
@@ -2181,9 +2187,11 @@ int main(int argc, char** argv) {
             j.integer("audio_blocks", (long long)bl.size()).num("block_ms_p50", pct(bl, .5));
             j.num("block_ms_p99", pct(bl, .99));
             j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
-            j.integer("blocks_over_budget", over).integer("blocks_over_budget_waiting", over_waiting);
+            j.integer("blocks_over_budget", over)
+                .integer("blocks_over_budget_waiting", over_waiting);
             j.num("block_cpu_ms_p99", pct(bl_cpu, .99)).integer("render_errors", render_errors);
-            j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms), 1);
+            j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
+                  1);
             j.integer("transaction_presents", s.transaction_presents);
             j.integer("cpu_draws", s.cpu_draws).num("cpu_draw_ms", s.cpu_draw_ms, 2);
             j.integer("drawables_in_handler", s.drawables_in_handler);
@@ -2203,11 +2211,17 @@ int main(int argc, char** argv) {
                 j.str(nullptr, r);
             j.end_arr().obj("params_changed");
             for (auto& [id, bv] : s.changed)
-                j.arr(std::to_string(id).c_str()).num(nullptr, bv.first, 6).num(nullptr, bv.second, 6).end_arr();
+                j.arr(std::to_string(id).c_str())
+                    .num(nullptr, bv.first, 6)
+                    .num(nullptr, bv.second, 6)
+                    .end_arr();
             j.end_obj().num("start_ms", s.start_ms, 3).num("end_ms", s.end_ms, 3);
             j.arr("event_spans");
             for (size_t k = 0; k < s.event_ms.size() && k < s.event_start_ms.size(); ++k)
-                j.arr().num(nullptr, s.event_start_ms[k], 3).num(nullptr, s.event_ms[k], 3).end_arr();
+                j.arr()
+                    .num(nullptr, s.event_start_ms[k], 3)
+                    .num(nullptr, s.event_ms[k], 3)
+                    .end_arr();
             j.end_arr().arr("ops");
             for (const std::string& o : s.ops)
                 j.str(nullptr, o);
@@ -2223,7 +2237,8 @@ int main(int argc, char** argv) {
             const OpenFrames of = frames(r.gen);
             j.obj().integer("index", r.index).boolean("ok", r.ok).boolean("attach_ok", r.attach_ok);
             j.num("attached_ms", r.attached_ms, 2).num("first_content_ms", r.first_content_ms, 2);
-            j.str("first_content_via", r.first_content_via).integer("attach_frames", r.attach_frames);
+            j.str("first_content_via", r.first_content_via)
+                .integer("attach_frames", r.attach_frames);
             j.num("footprint_after_close_mb", r.footprint_after_close_mb, 2);
             j.integer("layers_alive_after_close", r.layers_alive_after_close);
             j.integer("frames_expected", of.expected).integer("frames_observed", of.observed);

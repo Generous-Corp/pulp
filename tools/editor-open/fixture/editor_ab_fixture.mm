@@ -86,7 +86,9 @@ void present(CAMetalLayer* layer, id<MTLCommandQueue> q, Frame f) {
                                                            mipmapped:NO];
         td.storageMode = MTLStorageModeShared;
         id<MTLTexture> src = [q.device newTextureWithDescriptor:td];
-        [src replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:px.data()
+        [src replaceRegion:MTLRegionMake2D(0, 0, w, h)
+               mipmapLevel:0
+                 withBytes:px.data()
                bytesPerRow:w * 4];
         id<MTLCommandBuffer> cb = [q commandBuffer];
         id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
@@ -135,8 +137,8 @@ CAMetalLayer* make_metal_layer(id<MTLDevice> dev) {
 - (void)setFrameSize:(NSSize)s {
     [super setFrameSize:s];
     const CGFloat scale = self.window ? self.window.backingScaleFactor : 1.0;
-    self.metalLayer.drawableSize = CGSizeMake(std::max(1.0, s.width * scale),
-                                              std::max(1.0, s.height * scale));
+    self.metalLayer.drawableSize =
+        CGSizeMake(std::max(1.0, s.width * scale), std::max(1.0, s.height * scale));
 }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
@@ -164,7 +166,8 @@ CAMetalLayer* make_metal_layer(id<MTLDevice> dev) {
 }
 - (void)start {
     if (mode("background_render")) {
-        dispatch_queue_t q = dispatch_queue_create("editor-ab-fixture.render", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_t q =
+            dispatch_queue_create("editor-ab-fixture.render", DISPATCH_QUEUE_SERIAL);
         self.bgTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
         dispatch_source_set_timer(self.bgTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 60,
                                   NSEC_PER_MSEC);
@@ -211,7 +214,8 @@ bool cpu_content_ready() {
     NSRectFill(self.bounds);
     if (cpu_content_ready()) {
         [[NSColor colorWithCalibratedRed:0.25 green:0.75 blue:0.88 alpha:1] setFill];
-        NSRectFill(NSInsetRect(self.bounds, self.bounds.size.width / 4, self.bounds.size.height / 4));
+        NSRectFill(
+            NSInsetRect(self.bounds, self.bounds.size.width / 4, self.bounds.size.height / 4));
     }
 }
 @end
@@ -255,15 +259,15 @@ namespace {
 // ── plug-in ─────────────────────────────────────────────────────────────────
 const char* kFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 clap_plugin_descriptor_t kDesc{CLAP_VERSION_INIT,
-                                     "org.pulp.editor-ab-fixture",
-                                     "Editor \"AB\" \\ Fixture",
-                                     "Pulp",
-                                     "",
-                                     "",
-                                     "",
-                                     "1.0",
-                                     "Fixture for pulp-editor-ab-probe",
-                                     kFeatures};
+                               "org.pulp.editor-ab-fixture",
+                               "Editor \"AB\" \\ Fixture",
+                               "Pulp",
+                               "",
+                               "",
+                               "",
+                               "1.0",
+                               "Fixture for pulp-editor-ab-probe",
+                               kFeatures};
 
 struct Fixture {
     clap_plugin_t plugin{};
@@ -328,8 +332,8 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in,
                   const clap_output_events_t*) {
     apply_events(fx(p), in);
 }
-const clap_plugin_params_t kParams{params_count, params_info,  params_value,
-                                   params_v2t,   params_t2v, params_flush};
+const clap_plugin_params_t kParams{params_count, params_info, params_value,
+                                   params_v2t,   params_t2v,  params_flush};
 
 // State: gain and tone as two doubles.
 bool state_save(const clap_plugin_t* p, const clap_ostream_t* os) {
@@ -458,10 +462,9 @@ bool gui_show(const clap_plugin_t*) {
 bool gui_hide(const clap_plugin_t*) {
     return true;
 }
-const clap_plugin_gui_t kGui{gui_api,     gui_pref,       gui_create,     gui_destroy,
-                             gui_scale,   gui_get_size,   gui_can_resize, gui_hints,
-                             gui_adjust,  gui_set_size,   gui_set_parent, gui_transient,
-                             gui_title,   gui_show,       gui_hide};
+const clap_plugin_gui_t kGui{gui_api,        gui_pref,       gui_create, gui_destroy, gui_scale,
+                             gui_get_size,   gui_can_resize, gui_hints,  gui_adjust,  gui_set_size,
+                             gui_set_parent, gui_transient,  gui_title,  gui_show,    gui_hide};
 
 bool p_init(const clap_plugin_t*) {
     return true;
@@ -553,8 +556,8 @@ bool e_init(const char* path) {
     const size_t at = p.rfind(key);
     if (at != std::string::npos) {
         const size_t end = p.find(".clap", at);
-        g_mode = p.substr(at + key.size(), end == std::string::npos ? std::string::npos
-                                                                    : end - at - key.size());
+        g_mode = p.substr(at + key.size(),
+                          end == std::string::npos ? std::string::npos : end - at - key.size());
     }
     return true;
 }
