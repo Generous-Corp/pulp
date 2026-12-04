@@ -110,6 +110,8 @@ METRICS = [
         [m for s in r["steps"] for m in s.get("resize_step_main_ms", [])]), 1.0, True),
     # 0.5 ms is a fifth of a 128-sample block at 48 kHz: below that, p99 moves with host load.
     ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, True),
+    ("blocks_over_budget", lambda r: ssum(r, lambda n: True, "blocks_over_budget"), 0.0, True),
+    ("blocks_over_budget_waiting", lambda r: ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, False),
     # Informational: not comparable across UI stacks or not lower-is-better.
     ("interaction_inval_full", lambda r: ssum(r, interaction, "inval_full"), 0.0, False),
     ("editor_create_to_attached_ms", lambda r: r["editor_open_ms"], 0.0, False),
@@ -456,6 +458,8 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--script", args.script]
     if args.instrument:
         cmd += ["--instrument"]
+    if args.rt_audio:
+        cmd += ["--rt-audio"]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
@@ -510,6 +514,7 @@ def main(argv=None):
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--scales", default="1,2")
     ap.add_argument("--instrument", action="store_true")
+    ap.add_argument("--rt-audio", action="store_true", help="run the probe's audio thread with real-time scheduling")
     ap.add_argument("--out-dir", default="editor-ab-out")
     ap.add_argument("--label", default="editor-ab")
     ap.add_argument("--probe", default=None, help="pulp-editor-ab-probe (default: build/tools/editor-open/)")

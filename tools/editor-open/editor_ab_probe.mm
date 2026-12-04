@@ -23,6 +23,7 @@
 // Usage: pulp-editor-ab-probe --format clap|au|vst3 --plugin <bundle> [--script <file>]
 //          [--out <json>] [--wav <out.wav>] [--block <n>] [--rate <hz>] [--instrument]
 //          [--no-editor] [--settle-ms <ms>] [--scale <factor>] [--shots-dir <dir>] [--check-frames]
+//          [--rt-audio]   (time-constraint audio thread, as a DAW runs it)
 // Script ops (editor points, top-left origin): label <name> | idle <ms> | click <x> <y> |
 //   drag <x0> <y0> <x1> <y1> <steps> <step_ms> | move <x0> <y0> <x1> <y1> <steps> <step_ms> |
 //   resize <w> <h> | live_resize <w0> <h0> <w1> <h1> <steps> <step_ms> | set_param <id> <value> |
@@ -114,6 +115,7 @@ NSWindow* g_window = nil;
 struct BlockRec {
     double t_ms;
     double dur_ms;
+    double cpu_ms; // audio thread CPU time inside process(); wall far above it means waiting
 };
 std::mutex g_block_mu;
 std::vector<BlockRec> g_blocks;
@@ -852,6 +854,7 @@ double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's 
 int main(int argc, char** argv) {
     @autoreleasepool {
         std::string format = "clap", bundle, script, out = "editor-ab.json", wav, shots_dir;
+        bool rt_audio = false;
         uint32_t block = 128;
         double rate = 48000, settle_ms = 1000;
         bool instrument = false, editor = true;
@@ -884,6 +887,8 @@ int main(int argc, char** argv) {
                 g_scale = std::stod(next());
             else if (a == "--check-frames")
                 g_check_frames = true;
+            else if (a == "--rt-audio")
+                rt_audio = true;
         }
         if (bundle.empty() || (format != "clap" && format != "au" && format != "vst3")) {
             fprintf(stderr,
@@ -937,6 +942,22 @@ int main(int argc, char** argv) {
         std::vector<float> out_l, out_r;
         g_audio_run = true; // before the thread starts, or its first check can see false and exit
         std::thread audio([&]() {
+            // --rt-audio: the time-constraint scheduling a DAW gives its audio thread, so that an
+            // overrun measures the plug-in and not a default-priority thread losing the CPU.
+            if (rt_audio) {
+                mach_timebase_info_data_t tb;
+                mach_timebase_info(&tb);
+                const double ns_per_abs = (double)tb.numer / tb.denom;
+                const double period_ns = block * 1e9 / rate;
+                thread_time_constraint_policy_data_t pol;
+                pol.period = (uint32_t)(period_ns / ns_per_abs);
+                pol.computation = (uint32_t)(period_ns * 0.5 / ns_per_abs);
+                pol.constraint = (uint32_t)(period_ns / ns_per_abs);
+                pol.preemptible = 1;
+                thread_policy_set(pthread_mach_thread_np(pthread_self()),
+                                  THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&pol,
+                                  THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+            }
             std::vector<float> il(block), ir(block), ol(block), orr(block);
             float* in[2] = {il.data(), ir.data()};
             float* ob[2] = {ol.data(), orr.data()};
@@ -956,11 +977,13 @@ int main(int argc, char** argv) {
                 }
                 const bool on = instrument && blocks == 0;
                 const double t0 = now_ms();
+                const uint64_t c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
                 pl->process(in, ob, block, on, false);
                 const double d = now_ms() - t0;
+                const double c = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - c0) / 1e6;
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
-                    g_blocks.push_back({t0, d});
+                    g_blocks.push_back({t0, d, c});
                 }
                 out_l.insert(out_l.end(), ol.begin(), ol.end());
                 out_r.insert(out_r.end(), orr.begin(), orr.end());
@@ -1432,14 +1455,19 @@ int main(int argc, char** argv) {
             std::vector<double> gaps, ev = s.event_ms, bl;
             for (size_t k = 1; k < s.drawables.size(); ++k)
                 gaps.push_back(s.drawables[k] - s.drawables[k - 1]);
-            int over = 0;
+            int over = 0, over_waiting = 0;
             {
                 std::lock_guard<std::mutex> lk(g_block_mu);
                 for (auto& b : g_blocks)
                     if (b.t_ms >= s.start_ms && b.t_ms < s.end_ms) {
                         bl.push_back(b.dur_ms);
-                        if (b.dur_ms > g_budget_ms)
+                        if (b.dur_ms > g_budget_ms) {
                             ++over;
+                            // Under half the wall time on the CPU: the block waited (a lock, the
+                            // GPU, the main thread, or preemption), rather than computed.
+                            if (b.cpu_ms < 0.5 * b.dur_ms)
+                                ++over_waiting;
+                        }
                     }
             }
             double evt = 0;
@@ -1453,7 +1481,7 @@ int main(int argc, char** argv) {
                 "2f,"
                 "\"inval_full\":%d,\"inval_partial\":%d,\"frames_per_event\":%.2f,"
                 "\"audio_blocks\":%zu,\"block_ms_p50\":%.4f,\"block_ms_p99\":%.4f,\"block_ms_max\":"
-                "%.4f,\"blocks_over_budget\":%d,"
+                "%.4f,\"blocks_over_budget\":%d,\"blocks_over_budget_waiting\":%d,"
                 "\"cpu_ms\":%.1f,\"transaction_presents\":%d,\"cpu_draws\":%d,\"cpu_draw_ms\":%.2f,"
                 "\"drawables_in_handler\":%d,\"presents_in_handler\":%d,\"presents\":%zu,"
                 "\"presents_within_half_refresh\":%d,\"watch_frames\":%d,\"watch_changed\":%d,"
@@ -1464,7 +1492,7 @@ int main(int argc, char** argv) {
                 pct(ev, .5), ev.empty() ? 0 : *std::max_element(ev.begin(), ev.end()), s.inval_full,
                 s.inval_partial, ev.empty() ? 0.0 : (double)s.drawables.size() / ev.size(),
                 bl.size(), pct(bl, .5), pct(bl, .99),
-                bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()), over,
+                bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()), over, over_waiting,
                 (nx.cpu_user_ms + nx.cpu_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                 s.transaction_presents, s.cpu_draws, s.cpu_draw_ms, s.drawables_in_handler,
                 s.presents_in_handler, s.presents.size(),
