@@ -207,6 +207,15 @@ Pulp libraries, embeds the blobs, and the product hands each to
 `editor_prewarm()`). A cache miss then takes the embedded bytecode
 (`stats.embedded`) instead of compiling.
 
+- A scripted **Vellum** editor gets this without per-product CMake:
+  `_pulp_apply_ui_script_definition` calls `_pulp_vellum_embed_script_bytecode`
+  (`integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake`), which runs
+  Vellum's `vellum_add_js_bytecode(... WIDGET_BRIDGE_SCRIPT)` on the UI script
+  and adds a generated registrar to the target. `PULP_VELLUM_EMBED_SCRIPT_BYTECODE=OFF`
+  opts out; a script under the engine's 2 KiB cache floor is skipped. Scripts a
+  processor loads after mount (a design or help script) still need the product's
+  own `register_embedded_script_bytecode()` calls. Covered by
+  `pulp-vellum-embedded-bytecode`.
 - The blob is trusted code because it sits in the signed binary. That is the
   only reason this does not contradict "never load bytecode from anywhere
   else" above. Never register bytes read from a writable location.
