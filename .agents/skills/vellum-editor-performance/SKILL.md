@@ -272,6 +272,15 @@ or below A plus the floor.
 | Load, editor lifecycle, audio identity with the editor open, loaded images | `tools/editor-open/host_lane_probe.sh` |
 | Audio unchanged | `pulp audio render` A and B, null residual against an A/A null (`audio-harness`) |
 
+The `row10-editor-ab` verdict decides only its own metrics: editor CPU time
+(cold and warm), idle CPU, steady RSS after open and at idle, bundle size,
+frame p95 and open-to-first-present. A passing verdict says nothing about the
+rest of the contract, so measure those separately against the same A/A floor:
+main-thread time and presents per input event (`trace_frame_cost.py` over a
+scripted interaction), peak RSS and load time (the host-lane probe's load facts
+and dyld census), and audio block p99 with the editor open and in use (a
+real-time audio thread, as below).
+
 Capture a trace by setting `PULP_TRACE_PATH` and `PULP_TRACE_SECONDS` on the
 DAW or standalone process with a `pulp build --trace` bundle; see
 `docs/guides/tracing.md`.
