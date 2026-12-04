@@ -976,6 +976,29 @@ if(APPLE AND NOT IOS AND TARGET pulp::host AND PROJECT_IS_TOP_LEVEL)
         PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
 endif()
 
+# editor_ab.py (tools/editor-open): every gate passes a well-behaved candidate and fails the
+# defect it exists to catch, on synthetic probe runs. pulp-editor-ab-probe must refuse to run
+# without a plug-in (exit 2) and report an unloadable bundle as a load failure (exit 3) without
+# writing observations.
+if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-ab-gates
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
+        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+    endif()
+    # The probe target is defined later (tools/editor-open); test on the same condition it uses.
+    if(TARGET clap)
+        add_test(NAME editor-ab-probe-requires-plugin
+            COMMAND sh -c "\"$1\" >/dev/null 2>&1; test $? -eq 2" sh $<TARGET_FILE:pulp-editor-ab-probe>)
+        add_test(NAME editor-ab-probe-unloadable-bundle
+            COMMAND sh -c "rm -f \"$2\"; \"$1\" --format clap --plugin /nonexistent/Missing.clap --out \"$2\" >/dev/null 2>&1; test $? -eq 3 && test ! -e \"$2\""
+                sh $<TARGET_FILE:pulp-editor-ab-probe> ${CMAKE_CURRENT_BINARY_DIR}/editor-ab-missing.json)
+        set_tests_properties(editor-ab-probe-requires-plugin editor-ab-probe-unloadable-bundle
+            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+    endif()
+endif()
+
 # Exact CLAP descriptor selection uses a hermetic multi-descriptor factory.
 if(PULP_HAS_CLAP AND NOT IOS AND NOT ANDROID)
     add_library(pulp-test-fixture-clap-identity MODULE fixtures/clap_identity/plugin.cpp)

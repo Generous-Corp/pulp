@@ -23,3 +23,22 @@ if(APPLE AND NOT IOS AND TARGET pulp::host)
     # to the host's copy, which is the very behavior the probe observes.
     target_link_options(pulp-host-lane-probe PRIVATE "-Wl,-dead_strip_dylibs")
 endif()
+
+# pulp-editor-ab-probe — one plug-in bundle (CLAP, VST3 or AU v2) hosted through its own format
+# API, editor off-screen, a script of input events; writes the observations editor_ab.py
+# compares between two builds. Links no Pulp runtime so it observes the plug-in as a DAW would.
+if(APPLE AND NOT IOS AND TARGET clap)
+    add_executable(pulp-editor-ab-probe editor_ab_probe.mm)
+    set_source_files_properties(editor_ab_probe.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_compile_features(pulp-editor-ab-probe PRIVATE cxx_std_20)
+    # VST3 hosting needs the developer-fetched SDK; without it the probe hosts CLAP and AU only.
+    if(TARGET vst3-sdk)
+        target_link_libraries(pulp-editor-ab-probe PRIVATE vst3-sdk)
+        target_compile_definitions(pulp-editor-ab-probe PRIVATE EDITOR_AB_WITH_VST3=1)
+    endif()
+    target_link_libraries(pulp-editor-ab-probe PRIVATE clap
+        "-framework AppKit" "-framework AudioToolbox" "-framework AudioUnit" "-framework CoreAudioKit"
+        "-framework Metal" "-framework QuartzCore")
+    # Same reason as the host-lane probe: hold no GPU runtime a plug-in could bind to.
+    target_link_options(pulp-editor-ab-probe PRIVATE "-Wl,-dead_strip_dylibs")
+endif()

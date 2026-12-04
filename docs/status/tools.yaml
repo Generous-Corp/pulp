@@ -54,6 +54,16 @@ tools:
   availability: always
   skill: view-bridge
   caveat: Records observations, never a verdict — the paired comparison and its negative controls live in Vellum tools/parity/host_lane.py. Read-back uses CGWindowListCreateImage on the probe's own off-screen window; a frame with read=false is a blind instrument, not an empty editor. Animated editors do not reproduce pixel for pixel across runs.
+- name: editor-ab
+  path: tools/editor-open/editor_ab.py
+  category: editor-open
+  use_when: You need to know whether a candidate build of a plug-in's editor is at least as fast and as smooth as a reference build (the Pulp-UI build for a UI-stack change or a Vellum pin bump, pinned main otherwise), with gates that fail on the specific defects of a slow embedded editor.
+  invocation: python3 tools/editor-open/editor_ab.py --a A/Product.clap --b B/Product.clap --format clap --script product-editor.script --runs 10 --scales 1,2 --out-dir out --label product-clap
+  inputs: Two built bundles of the same plug-in (CLAP, VST3 or AU v2, loaded from their paths; an AU is registered with the probe process only, nothing is installed), an editor script of input events with at least one watch step, and the pulp-editor-ab-probe build target.
+  outputs: LABEL.md (per scale, each metric's A and B medians against A's own run-to-run floor, and the behaviour gates with their evidence), LABEL-runs.json (every run, re-judged with --evaluate), the per-run probe JSON and WAV. Exit 0 pass, 1 a gate failed, 3 inconclusive, 2 setup error.
+  availability: always
+  skill: view-bridge
+  caveat: Editors run off-screen and never key, so focus, keyboard, on-screen vsync and a host's own window handling are out of reach; frame counts are relative between A and B, not real fps. Ratchet verdicts are only as good as A's floor, which is wide on a loaded host (a busy host has put a 700 ms spread on one build's open time), so run it under a lease. A first run is the cold load and is reported apart. The watch gates fingerprint presented frames, so an editor whose content is static in A but animates in B fails idle-static, and one that animates only on input needs a watch step after input.
 - name: reaper-perf-capture
   path: tools/testing/daw-smoke/reaper_perf_capture.py
   category: editor-open
