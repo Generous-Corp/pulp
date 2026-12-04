@@ -188,6 +188,13 @@ class FrameGates(unittest.TestCase):
         b["checked_frames"].insert(5, frame("knob", thumb="00", uniform=True))
         self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "FAIL")
 
+    def test_a_background_only_frame_after_content_fails(self):
+        b = frames_ok()
+        f = frame("knob")
+        f["nondominant_pct"] = 0.8  # chrome lines on a cleared canvas: not uniform, still empty
+        b["checked_frames"].insert(5, f)
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "FAIL")
+
     def test_blank_frames_before_first_content_are_allowed(self):
         b = frames_ok()
         b["checked_frames"].insert(0, frame("editor_open", thumb="00", uniform=True))

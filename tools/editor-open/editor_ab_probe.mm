@@ -478,8 +478,26 @@ struct CheckedFrame {
     std::string step;
     size_t w, h;
     bool uniform;
-    std::string thumb; // 32x24 luminance, hex
+    double nondominant_pct; // pixels whose 5-bit colour differs from the most common one
+    std::string thumb;      // 32x24 luminance, hex
 };
+// Share of a sparse pixel grid that is NOT the frame's most common colour (5 bits per
+// channel). A cleared or background-only frame reads near 0 even when a few lines of chrome
+// lift its luminance spread above the uniform threshold.
+double nondominant_pct(const std::vector<uint8_t>& px, size_t w, size_t h) {
+    std::map<uint32_t, uint32_t> hist;
+    uint32_t n = 0;
+    for (size_t y = 0; y < h; y += 4)
+        for (size_t x = 0; x < w; x += 4) {
+            const uint8_t* q = &px[(y * w + x) * 4];
+            ++hist[((uint32_t)(q[0] >> 3) << 10) | ((uint32_t)(q[1] >> 3) << 5) | (q[2] >> 3)];
+            ++n;
+        }
+    uint32_t top = 0;
+    for (auto& [k, c] : hist)
+        top = std::max(top, c);
+    return n ? 100.0 * (n - top) / n : 0.0;
+}
 std::mutex g_checked_mu;
 std::vector<CheckedFrame> g_checked;
 void check_frame(id<MTLDrawable> d, double t, std::string step) {
@@ -507,7 +525,9 @@ void check_frame(id<MTLDrawable> d, double t, std::string step) {
             thumb += hex[v & 15];
         }
     std::lock_guard<std::mutex> lk(g_checked_mu);
-    g_checked.push_back({t, std::move(step), w, h, !has_content(px, w, h, w), std::move(thumb)});
+    const double nd = nondominant_pct(px, w, h);
+    g_checked.push_back(
+        {t, std::move(step), w, h, !has_content(px, w, h, w), nd, std::move(thumb)});
 }
 std::string g_film_dir;
 std::mutex g_film_mu;
@@ -1487,9 +1507,9 @@ int main(int argc, char** argv) {
                 const auto& c = g_checked[k];
                 fprintf(f,
                         "%s{\"t\":%.3f,\"step\":\"%s\",\"w\":%zu,\"h\":%zu,\"uniform\":%s,"
-                        "\"thumb\":\"%s\"}",
+                        "\"nondominant_pct\":%.2f,\"thumb\":\"%s\"}",
                         k ? ",\n" : "", c.t, c.step.c_str(), c.w, c.h, c.uniform ? "true" : "false",
-                        c.thumb.c_str());
+                        c.nondominant_pct, c.thumb.c_str());
             }
         }
         fprintf(f, "]}\n");

@@ -23,7 +23,8 @@ behaviour gates are absolute; each names the failure it is built to catch:
                         after lining the outputs up on the first input event (an editor that
                         opens later shifts the whole script; that is open time, not audio)
   state                 every run restores every parameter
-  no-empty-frame        no presented frame is a uniform fill (black, empty, background only)
+  no-empty-frame        no presented frame is a uniform fill or background only (under 2% of
+                        pixels away from the dominant colour)
                         once the editor has shown content
   no-flash              no more one-to-three-frame flashes (frames that differ from both
                         neighbours while the neighbours agree, e.g. a canvas cleared and redrawn,
@@ -332,6 +333,11 @@ def frame_gates(a_check, b_check):
         return out
     # Each open (the first one, then every reopen_<k>) may present blank frames before its first
     # content; after that, a uniform frame is an empty frame the user saw.
+    # Blank: a uniform fill, or background only (under 2% of pixels away from the dominant colour,
+    # which a few lines of chrome on a cleared canvas do not lift).
+    def blank(f):
+        return f["uniform"] or f.get("nondominant_pct", 100.0) < 2.0
+
     def is_open(step):
         return step == "editor_open" or (step.startswith("reopen_") and not step.startswith("reopen_close_"))
     empty, seen_content, never = [], False, False
@@ -340,7 +346,7 @@ def frame_gates(a_check, b_check):
             if i > 0 and not seen_content:
                 never = True
             seen_content = False
-        if not f["uniform"]:
+        if not blank(f):
             seen_content = True
         elif seen_content and f["step"] not in ("end",) and not f["step"].startswith("reopen_close_"):
             empty.append(f)
@@ -351,7 +357,8 @@ def frame_gates(a_check, b_check):
       + (f" (steps: {sorted(set(f['step'] for f in empty))})" if empty else "")
       + ("; an open of B never presented content" if never else ""))
     def closing_blanks(frames):
-        return sum(1 for f in frames if f["uniform"] and (f["step"] == "end" or f["step"].startswith("reopen_close_")))
+        return sum(1 for f in frames if (f["uniform"] or f.get("nondominant_pct", 100.0) < 2.0)
+                   and (f["step"] == "end" or f["step"].startswith("reopen_close_")))
     cb_, ca_ = closing_blanks(fb), closing_blanks(fa)
     g("close-clean", "pass" if cb_ <= ca_ else "FAIL",
       f"blank frames presented while the editor closes: B {cb_}, A {ca_}")
