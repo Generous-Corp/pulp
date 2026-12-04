@@ -22,36 +22,237 @@ if(NOT _n EQUAL 1)
     message(FATAL_ERROR "expected one generated PulpTargets.cmake, found ${_n}: ${_exports}")
 endif()
 
-# Every link item that names Pulp's Skia, a Dawn or wgpu-native, in any form an
-# export can spell it: a bare or namespaced target (webgpu, wgpu-native,
-# skia::skia, dawn::webgpu_dawn), any target in such a vendor's namespace
-# (wgpu::native), a library path of any kind (libdawn_proc_compat.a,
-# libwgpu_native.dylib, wgpu_native.dll.lib), or either wrapped in generator
-# expressions ($<LINK_ONLY:webgpu>, $<$<CONFIG:Release>:...>), or a linker
-# flag (-lwgpu_native, -Wl,-lwebgpu, -l:libwgpu_native.so). The items are
-# the pieces left after splitting on the genex punctuation, keeping "::" and
-# a Windows drive's colon (C:/sdk/lib/wgpu_native.dll.lib stays one item).
-function(_pulp_forbidden_links links out)
-    string(REPLACE "::" "@PULP_NS@" _flat "${links}")
-    string(REGEX REPLACE "(^|[;<>,:])([A-Za-z]):([/\\])" "\\1\\2@PULP_DRIVE@\\3"
-        _flat "${_flat}")
-    string(REGEX REPLACE "[$<>,:]" ";" _flat "${_flat}")
-    string(REPLACE "@PULP_NS@" "::" _flat "${_flat}")
-    string(REPLACE "@PULP_DRIVE@" ":" _flat "${_flat}")
-    set(_bad "")
-    foreach(_item IN LISTS _flat)
-        string(STRIP "${_item}" _item)
-        if(_item STREQUAL "")
+# Every link item that names Pulp's Skia, a Dawn or wgpu-native. The matcher
+# normalizes rather than enumerating spellings: each link list is split into
+# items on generator-expression punctuation (keeping "::" and a Windows
+# drive's colon), and each item is reduced to the names it carries by
+# stripping a -framework or -l flag, the directory (either separator), the
+# lib prefix and the library extensions (.a, .so and its versions, .dylib,
+# .lib, .dll, .tbd, .framework). A namespaced target carries every segment of
+# its name. An item is forbidden when any of its names, case-insensitively,
+# starts with skia, dawn, webgpu or wgpu. The one Dawn an export may link,
+# Vellum::SkiaDawnProvider, is named exactly and allowed.
+function(_pulp_link_item_names item out)
+    string(TOLOWER "${item}" _x)
+    string(REPLACE "\\" "/" _x "${_x}")
+    string(REGEX REPLACE "^-framework[ \t]+" "" _x "${_x}")
+    string(REGEX REPLACE "^-l" "" _x "${_x}")
+    string(REGEX REPLACE "^.*/" "" _x "${_x}")
+    string(REPLACE "::" ";" _segments "${_x}")
+    set(_names "")
+    foreach(_name IN LISTS _segments)
+        string(REGEX REPLACE "^lib" "" _name "${_name}")
+        set(_previous "")
+        while(NOT _name STREQUAL _previous)
+            set(_previous "${_name}")
+            string(REGEX REPLACE "\\.(a|so|dylib|lib|dll|tbd|framework|[0-9]+)$" "" _name "${_name}")
+        endwhile()
+        if(NOT _name STREQUAL "")
+            list(APPEND _names "${_name}")
+        endif()
+    endforeach()
+    set(${out} "${_names}" PARENT_SCOPE)
+endfunction()
+
+# Split one generator expression "$<HEAD:VALUE>" at the first ':' that is not
+# inside a nested "$<...>". Sets <out_ok> FALSE when <text> is not a single
+# balanced generator expression or has no such ':'.
+function(_pulp_genex_split text out_ok out_head out_value)
+    set(${out_ok} FALSE PARENT_SCOPE)
+    string(LENGTH "${text}" _n)
+    if(_n LESS 4 OR NOT text MATCHES "^\\$<" OR NOT text MATCHES ">$")
+        return()
+    endif()
+    math(EXPR _last "${_n} - 1")
+    set(_depth 0)
+    set(_colon -1)
+    set(_i 0)
+    while(_i LESS _n)
+        string(SUBSTRING "${text}" ${_i} 2 _pair)
+        string(SUBSTRING "${text}" ${_i} 1 _c)
+        if(_pair STREQUAL "$<")
+            math(EXPR _depth "${_depth} + 1")
+            math(EXPR _i "${_i} + 2")
+            continue()
+        elseif(_c STREQUAL ">")
+            math(EXPR _depth "${_depth} - 1")
+            if(_depth EQUAL 0 AND NOT _i EQUAL _last)
+                return()  # the outer expression closes before the end
+            endif()
+        elseif(_c STREQUAL ":" AND _depth EQUAL 1 AND _colon EQUAL -1)
+            set(_colon ${_i})
+        endif()
+        math(EXPR _i "${_i} + 1")
+    endwhile()
+    if(NOT _depth EQUAL 0 OR _colon EQUAL -1)
+        return()
+    endif()
+    math(EXPR _head_len "${_colon} - 2")
+    math(EXPR _value_at "${_colon} + 1")
+    math(EXPR _value_len "${_last} - ${_value_at}")
+    string(SUBSTRING "${text}" 2 ${_head_len} _head)
+    string(SUBSTRING "${text}" ${_value_at} ${_value_len} _value)
+    set(${out_ok} TRUE PARENT_SCOPE)
+    set(${out_head} "${_head}" PARENT_SCOPE)
+    set(${out_value} "${_value}" PARENT_SCOPE)
+endfunction()
+
+# Split <text> at the commas that are not inside a nested "$<...>".
+function(_pulp_genex_top_level_args text out)
+    set(_args "")
+    set(_current "")
+    set(_depth 0)
+    string(LENGTH "${text}" _n)
+    set(_i 0)
+    while(_i LESS _n)
+        string(SUBSTRING "${text}" ${_i} 2 _pair)
+        string(SUBSTRING "${text}" ${_i} 1 _c)
+        if(_pair STREQUAL "$<")
+            math(EXPR _depth "${_depth} + 1")
+            string(APPEND _current "$<")
+            math(EXPR _i "${_i} + 2")
+            continue()
+        elseif(_c STREQUAL ">")
+            math(EXPR _depth "${_depth} - 1")
+        elseif(_c STREQUAL "," AND _depth EQUAL 0)
+            list(APPEND _args "${_current}")
+            set(_current "")
+            math(EXPR _i "${_i} + 1")
             continue()
         endif()
-        string(TOLOWER "${_item}" _lower)
-        string(REPLACE "\\" "/" _path "${_lower}")
-        get_filename_component(_base "${_path}" NAME)
-        if(_lower MATCHES "^skia::"
-           OR _lower MATCHES "^-l(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*$"
-           OR _lower MATCHES "^(skia|dawn|webgpu|wgpu)[a-z0-9_-]*::"
-           OR _lower MATCHES "^([a-z0-9_]+::)?(skia|(dawn|webgpu|wgpu)[a-z0-9_-]*)$"
-           OR _base MATCHES "^(lib)?(skia|dawn|webgpu|wgpu)[a-z0-9_.-]*\\.(a|lib|dylib|so|dll)(\\.[0-9.]+)?$")
+        string(APPEND _current "${_c}")
+        math(EXPR _i "${_i} + 1")
+    endwhile()
+    list(APPEND _args "${_current}")
+    set(${out} "${_args}" PARENT_SCOPE)
+endfunction()
+
+function(_pulp_link_item_value item out)
+    set(_value "${item}")
+    # Keep only the value carried by a generator expression. The condition,
+    # however deeply nested ($<$<AND:$<CONFIG:SkiaDebug>,...>:...>), is not a
+    # link: CONFIG:SkiaDebug does not name a library called SkiaDebug. An IF
+    # carries two links, either of which the build can take, so both branches
+    # are kept (as a list) and its condition is dropped.
+    while(1)
+        _pulp_genex_split("${_value}" _ok _head _inner)
+        if(NOT _ok)
+            break()
+        endif()
+        if(_head STREQUAL "IF")
+            _pulp_genex_top_level_args("${_inner}" _if_args)
+            list(LENGTH _if_args _if_count)
+            if(_if_count EQUAL 3)
+                list(GET _if_args 1 _then)
+                list(GET _if_args 2 _else)
+                set(_value "${_then};${_else}")
+                break()
+            endif()
+        endif()
+        set(_value "${_inner}")
+    endwhile()
+    set(${out} "${_value}" PARENT_SCOPE)
+endfunction()
+
+# Whether <links> links Vellum::SkiaDawnProvider for real: as a top-level item,
+# bare or as $<LINK_ONLY:...> (how CMake exports a private link of a static
+# library). A mention inside any condition, even $<1:...>, does not count: the
+# control proves the provider is linked, not that a branch could link it.
+function(_pulp_links_provider links out)
+    set(${out} FALSE PARENT_SCOPE)
+    set(_pending "")
+    set(_have_pending FALSE)
+    foreach(_raw IN LISTS links)
+        if(_have_pending)
+            set(_pending "${_pending};${_raw}")
+        else()
+            set(_pending "${_raw}")
+            set(_have_pending TRUE)
+        endif()
+        string(REGEX MATCHALL "\\$<" _opens "${_pending}")
+        string(REGEX MATCHALL ">" _closes "${_pending}")
+        list(LENGTH _opens _open_count)
+        list(LENGTH _closes _close_count)
+        if(_open_count GREATER _close_count)
+            continue()
+        endif()
+        string(STRIP "${_pending}" _item)
+        if(_item STREQUAL "Vellum::SkiaDawnProvider"
+           OR _item STREQUAL "$<LINK_ONLY:Vellum::SkiaDawnProvider>")
+            set(${out} TRUE PARENT_SCOPE)
+            return()
+        endif()
+        set(_have_pending FALSE)
+    endforeach()
+endfunction()
+
+function(_pulp_link_items links out)
+    # CMake splits a list on every ';', including one inside a generator
+    # expression ($<$<CONFIG:X>:a;b>). Rejoin the pieces until each item's
+    # "$<" and ">" balance, then unwrap it.
+    set(_items "")
+    set(_pending "")
+    set(_have_pending FALSE)
+    foreach(_raw IN LISTS links)
+        if(_have_pending)
+            set(_pending "${_pending};${_raw}")
+        else()
+            set(_pending "${_raw}")
+            set(_have_pending TRUE)
+        endif()
+        string(REGEX MATCHALL "\\$<" _opens "${_pending}")
+        string(REGEX MATCHALL ">" _closes "${_pending}")
+        list(LENGTH _opens _open_count)
+        list(LENGTH _closes _close_count)
+        if(_open_count GREATER _close_count)
+            continue()
+        endif()
+        _pulp_link_item_value("${_pending}" _item)
+        if(NOT _item STREQUAL _pending AND _item MATCHES ";")
+            # The unwrapped value is itself a list, which may hold further
+            # generator expressions: split and unwrap it the same way.
+            _pulp_link_items("${_item}" _item)
+        endif()
+        list(APPEND _items "${_item}")
+        set(_have_pending FALSE)
+    endforeach()
+    if(_have_pending)
+        list(APPEND _items "${_pending}")  # unbalanced: match it as written
+    endif()
+    set(${out} "${_items}" PARENT_SCOPE)
+endfunction()
+
+function(_pulp_forbidden_links links out)
+    _pulp_link_items("${links}" _items)
+    set(_bad "")
+    foreach(_item IN LISTS _items)
+        string(STRIP "${_item}" _item)
+        if(_item STREQUAL "" OR _item STREQUAL "Vellum::SkiaDawnProvider")
+            continue()
+        endif()
+        # A comma is a separator inside linker flags such as -Wl,-lskia;
+        # preserve that existing export spelling while retaining namespaces
+        # and Windows drive letters.
+        string(REPLACE "::" "@PULP_NS@" _flat "${_item}")
+        string(REGEX REPLACE "(^|[;<>,:])([A-Za-z]):([/\\])" "\\1\\2@PULP_DRIVE@\\3"
+            _flat "${_flat}")
+        string(REGEX REPLACE "[$<>,:]" ";" _flat "${_flat}")
+        string(REPLACE "@PULP_NS@" "::" _flat "${_flat}")
+        string(REPLACE "@PULP_DRIVE@" ":" _flat "${_flat}")
+        set(_found FALSE)
+        foreach(_part IN LISTS _flat)
+            _pulp_link_item_names("${_part}" _names)
+            foreach(_name IN LISTS _names)
+                if(_name MATCHES "^(skia|dawn|webgpu|wgpu)")
+                    set(_found TRUE)
+                    break()
+                endif()
+            endforeach()
+            if(_found)
+                break()
+            endif()
+        endforeach()
+        if(_found)
             list(APPEND _bad "${_item}")
         endif()
     endforeach()
@@ -83,7 +284,8 @@ foreach(_line IN LISTS _lines)
         list(APPEND _failures "the export names pulp-wgsl-validate")
     endif()
 endforeach()
-if(NOT _device_links MATCHES "Vellum::SkiaDawnProvider")
+_pulp_links_provider("${_device_links}" _links_provider)
+if(NOT _links_provider)
     message(FATAL_ERROR "control: Pulp::gpu-device in ${_exports} does not link "
         "Vellum::SkiaDawnProvider (links: '${_device_links}'); this is not a Vellum-UI SDK export")
 endif()
