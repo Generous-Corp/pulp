@@ -18,12 +18,17 @@ measured regression against the Pulp-UI build.
   itself. Painting inside the request turns a knob drag into dozens of full
   frames on the main thread, and a repaint requested from `paint()` can
   recurse until the host crashes.
-- **Don't assume a frame clock.** In a plug-in host `frame_clock()` can be
-  null. Then `requestAnimationFrame`, clock subscribers and clock-driven
-  animation never run, and nothing reports it: an analyser or a menu
-  animation just stops. Subscribe in `on_frame_clock_changed()` when a clock
-  exists, and otherwise advance from the editor's idle tick (`editor_idle()`
-  on the root view, which forwards it to any animated children).
+- **Send meter and analyser data through a visual port.** Publish it from the
+  processor on a `VisualPort` channel and read it from `env.visuals` in the
+  view's `paint()`. The editor asks for a frame only when a channel has been
+  published, so the view needs no timer or clock of its own.
+- **Don't assume a frame clock.** Motion that isn't new data (decay, easing,
+  menu animation, `requestAnimationFrame`) needs a clock, and in a plug-in
+  host `frame_clock()` can be null. Then clock subscribers never run, and
+  nothing reports it: the animation just stops. Subscribe in
+  `on_frame_clock_changed()` when a clock exists, and otherwise advance from
+  the editor's idle tick (`editor_idle()` on the root view, which forwards it
+  to any animated children).
 - **Stop timers when there is nothing to do.** Don't animate with a private
   timer. A timer that starts on a click must stop on the first tick with no
   work.

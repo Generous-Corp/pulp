@@ -37,37 +37,42 @@ its own `paint()` recurses until the stack runs out.
   input handler, a parameter listener, a timer, or `paint()` itself.
 - Don't: acquire a drawable or present inside a mouse, key or resize handler.
 
-**`frame_clock()` can be null.** A plug-in host may not give the root view a
-`FrameClock`. When it doesn't, `requestAnimationFrame`, `FrameClock`
-subscribers and clock-driven CSS or widget animations never tick. Nothing
-errors: the analyser or the dropdown motion simply freezes. Build every
-time-driven view so it works either way:
+**Processor data rides a `VisualPort`, not a clock.** Meters, analyser bins
+and scopes are new data from the processor. Publish them on a
+`format::VisualPort` channel and read them in the view from `env.visuals`
+(a `vellum::value::ValueFeed`) inside `paint()`. On the `editor_factory`
+route, the editor's idle tick compares each channel's publish count and calls
+`request_frame()` when one changed, so the view repaints exactly when there
+is something new and needs no timer, clock subscription or idle hook of its
+own. Nothing published means no frames.
+
+**`frame_clock()` can be null.** Time-driven motion that is not new data
+(decay, easing, a playhead interpolated between transport reads, CSS or
+widget animation, `requestAnimationFrame`) needs a clock, and a plug-in host
+may not give the root view a `FrameClock`. Then clock subscribers never tick.
+Nothing errors: the motion simply freezes. Build such a view so it works
+either way:
 
 ```cpp
-class Meter final : public ::vellum::view::View {
+class Decay final : public ::vellum::view::View {
 public:
     void on_frame_clock_changed() override {
         if (auto* clock = frame_clock(); clock && sub_id_ < 0)
-            sub_id_ = clock->subscribe([this](float) { return advance(); });
+            sub_id_ = clock->subscribe([this](float dt) { return step(dt); });
     }
     // Fallback when the host gives no clock: the root forwards the editor's
     // idle tick here.
-    void idle_tick() { if (!frame_clock()) advance(); }
+    void idle_tick(float dt) { if (!frame_clock()) step(dt); }
 
 private:
-    bool advance() {
-        if (consume_new_meter_data())   // nothing new: no repaint
-            request_repaint();
-        return true;                    // stay subscribed
+    bool step(float dt) {
+        if (level_ <= 0.0f) return true;     // settled: no repaint
+        level_ = std::max(0.0f, level_ - dt * kFallPerSecond);
+        request_repaint();
+        return true;                         // stay subscribed
     }
+    float level_ = 0.0f;
     int sub_id_ = -1;
-};
-
-class MyEditorView final : public ::vellum::view::View {
-public:
-    void editor_idle() { meter_->idle_tick(); }   // called on every idle tick
-private:
-    Meter* meter_ = nullptr;
 };
 ```
 
@@ -75,9 +80,10 @@ Which view gets the idle tick depends on the editor route. A
 `pulp_add_vellum_editor_package` editor (what `pulp create --ui vellum`
 generates) calls `editor_idle()` on the root view type only, so the root
 forwards it. A `ViewEditorFactory` editor calls it on every view in the tree
-that implements `pulp::vellum::EditorIdleTarget`. Unsubscribe from the clock
-when the view detaches, and return `false` from a subscriber whose animation
-has finished, so the clock can go idle.
+that implements `pulp::vellum::EditorIdleTarget`. The idle tick runs at the
+host's idle rate, not the display rate, so measure `dt` rather than assuming
+one. Unsubscribe from the clock when the view detaches, and return `false`
+from a subscriber whose animation has finished, so the clock can go idle.
 
 **Timers stop when idle.** Never drive animation from a private timer. A
 timer started by a click must stop on the first tick that has no work left. A
