@@ -107,12 +107,14 @@ Give any cache you own a size limit.
 
 Compare your Vellum build (B) with the same product's Pulp-UI build (A) on the
 same machine, under the same load. Run A against A first to find the noise
-floor; B passes when it is at or below A plus that floor.
+floor; B passes a time or memory metric when it is at or below A plus that
+floor. Frame counts pass differently: fewer frames counts only when every
+animated part still moves at least at A's rate.
 
 | What | How |
 |---|---|
-| Editor open, idle CPU, memory, with a verdict | `tools/testing/daw-smoke/reaper_perf_capture.py --editor --recipe row10-editor-ab --runs 10` ([DAW smoke](daw-smoke.md)) |
-| Cost per frame, repaints and layouts per frame | `tools/scripts/trace_frame_cost.py` on a [Perfetto trace](tracing.md) |
+| Editor open, idle CPU, memory, with a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py --editor --recipe row10-editor-ab --runs 10` ([DAW smoke](daw-smoke.md)) |
+| Cost per frame, repaints and layouts per frame | `python3 tools/scripts/trace_frame_cost.py` on a [Perfetto trace](tracing.md) |
 | What the window showed while opening | `tools/editor-open/editor_open_oop_probe.sh` |
 | Audio unchanged | `pulp audio render` both builds and null them against an A/A null |
 

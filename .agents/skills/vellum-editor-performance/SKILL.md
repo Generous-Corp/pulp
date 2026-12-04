@@ -7,9 +7,12 @@ description: The performance contract for a plug-in editor built with Pulp and V
 
 A Vellum-mode editor must be at least as fast as the same product built with
 Pulp's own UI, on every lower-is-better metric: editor open, first content,
-main-thread time per input event, frames per interaction, idle frame rate,
-peak RSS, load time, and audio block p99 with the editor open. The baseline is
-always the Pulp-UI build, never an earlier Vellum release. Aim to beat it.
+main-thread time per input event, peak RSS, load time, and audio block p99
+with the editor open. Frame counts (frames per interaction, idle frames) pass
+differently: fewer frames is only a win when every animated part still moves
+at least at the Pulp-UI build's rate, because a frozen meter also draws fewer
+frames. The baseline is always the Pulp-UI build, never an earlier Vellum
+release. Aim to beat it.
 
 These rules come from porting shipped plug-ins (a spectrum EQ, a synth, a
 neural amp player and the Forge apps) to Vellum. Each one was found as a
@@ -247,7 +250,7 @@ or below A plus the floor.
 | Question | Instrument |
 |---|---|
 | Open to first content, idle CPU, RSS, per-slice cost, with a noise floor and a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py ... --editor --recipe row10-editor-ab --runs 10` (the `daw-smoke` skill) |
-| Per-frame cost by stage, repaint requests and layout passes per frame | `tools/scripts/trace_frame_cost.py --trace X.pftrace --frame plugin_editor_frame` |
+| Per-frame cost by stage, repaint requests and layout passes per frame | `python3 tools/scripts/trace_frame_cost.py --trace X.pftrace --frame plugin_editor_frame` |
 | Why a frame or an open was slow | `pulp trace query` with the `trace-analysis` and `trace-sql` skills |
 | What the host window showed during open: empty, background-only or framework-navy frames, size pops | `tools/editor-open/editor_open_oop_probe.sh` |
 | Load, editor lifecycle, audio identity with the editor open, loaded images | `tools/editor-open/host_lane_probe.sh` |
