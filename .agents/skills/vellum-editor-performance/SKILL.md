@@ -31,11 +31,13 @@ turns one knob drag into dozens of full frames on the main thread. It also
 re-enters: a host that paints inside the request recurses when a view requests
 a repaint from its own `paint()`.
 
-The host has deliberate exceptions, which are not the author's to copy: a view
-in continuous-repaint mode composites every frame without damage, and the
-content-first open and a host resize before the first display-link tick
-present synchronously (see the `view-bridge` skill). Measure an editor's own
-frames outside those windows.
+Hosts have deliberate exceptions, which are not the author's to copy. A view
+in continuous-repaint mode composites every frame without damage. Pulp's own UI
+host on macOS presents synchronously for its content-first open and for a host
+resize before its first display-link tick (see the `view-bridge` skill). A
+Vellum editor whose root returns `editor_defers_presentation()` true opens with
+the host's layer showing and resumes presentation on a later idle tick. Measure
+an editor's own frames outside those windows.
 
 - Do: call `request_repaint()` (or the bounded `request_repaint(rect)`) and
   return.
@@ -49,8 +51,9 @@ motion. Read them on the editor's idle tick and call `request_repaint()` only
 when the value changed or a decay is still visibly moving, the way
 `pulp::vellum_audio::LevelMeter::sample()` does. They need no timer and no
 clock subscription. Have the processor stop publishing while its output is
-silent, so an idle editor on a stopped transport costs nothing, but publish
-the transition first: one silent frame (or an explicit reset) before going
+silent, so a stopped transport causes no publish-driven repaints (the idle
+sampling and the host's publish-count check still run), but publish the
+transition first: one silent frame (or an explicit reset) before going
 quiet, or a meter or scope keeps showing the last non-zero value.
 
 Treat `env.visuals` as optional. An `editor_factory` editor requests a frame
@@ -90,6 +93,8 @@ public:
     void idle_tick(float dt) {
         if (!frame_clock() && level_ > 0.0f) step(dt);
     }
+
+    static constexpr float kFallPerSecond = 1.0f;   // level units per second
 
 private:
     void subscribe_while_moving() {
@@ -153,14 +158,15 @@ each relayout request. Opening a sheet that clears ten rows, each requesting
 its own relayout, costs ten layouts and paints inside one click. Batch the
 state changes, then request once.
 
-**Invalidate layout when state changes outside input.** A Vellum plug-in host
-lays out only when the tree's layout is invalidated; Pulp's own host laid out
-more eagerly, so code that relied on that breaks quietly. A product that
-changes a layout-affecting property (a minimum height, a content size, a
-scroll extent) from `poll()`, an idle tick or any other path that is not an
-input event must call `invalidate_layout()` on the view and request a
-repaint. Otherwise the old layout stays on screen: a preview panel sized
-before its viewport was laid out sat visibly low until the next input.
+**Invalidate layout when state changes outside input.** Don't count on the
+host laying the tree out again by itself. The Vellum editor lays out when the
+editor resizes and when layout is invalidated, not on every frame the way
+Pulp's own host relaid out, so code that relied on the eager relayout breaks
+quietly. A product that changes a layout-affecting property (a minimum height,
+a content size, a scroll extent) from `poll()`, an idle tick or any other path
+that is not an input event must call `invalidate_layout()` on the view and
+request a repaint. Otherwise the old layout can stay on screen: a preview
+panel sized before its viewport was laid out sat visibly low.
 
 **Coalesce drags.** Deliver held drag motion once per refresh with the latest
 sample. Don't write framework state per pointer sample; see
@@ -190,7 +196,10 @@ scheduler at instantiation, and parsing then happens on a background worker
 instead of on the open path. The scheduler is a function pointer installed at
 static initialization by the view layer (`pulp-format-view`, or the
 `pulp-vellum` scripted editor factory). If the image never links that object,
-a prewarm request is silently a no-op. Check it in a trace of a cold process:
+a prewarm request is silently a no-op; it is also skipped when the environment
+blocks editors (headless, CI) or `PULP_EDITOR_PREWARM=0`, and it runs once per
+bundle per process. An editor that opens while its scripts are still compiling
+waits for that compile. Check it in a trace of a cold process:
 the prewarm span (`scripted_ui_prewarm` in Pulp's own UI) runs on a worker
 thread before the editor opens, and the open's own `script_compile` time
 drops. Comparing open times with and without `PULP_EDITOR_PREWARM=0` is a
@@ -199,11 +208,11 @@ times are inconclusive, not proof that prewarm never ran. A native C++ `View`
 editor has no script and nothing to prewarm.
 
 **Declare the editor background.** The host shows
-`Processor::editor_background()` before the editor's first frame; `nullopt`
-means the root theme's `bg.primary`. Whenever the root paints anything else
-(always for a scripted UI, and for a native editor that sets its own
-background), override it with that colour, or every open flashes the wrong
-colour first.
+`Processor::editor_background()` before the editor's first frame. With
+`nullopt`, Pulp's own UI uses the root theme's `bg.primary`, while a Vellum
+editor leaves its host at the default clear colour, `kEditorHostClearRgb`
+(0x1E1E2E). Whenever the root paints anything other than that default, return
+the colour it paints, or every open flashes the wrong colour first.
 
 **Keep the UI image small and lazy.** Load time and resident memory follow the
 mapped images and their exports: dead-strip, hide inline and implementation
