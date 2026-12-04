@@ -24,6 +24,7 @@ int cmd_sdk(const std::vector<std::string>& args) {
         std::cout << "  install [--version X.Y.Z]   Download and cache the SDK from GitHub releases\n";
         std::cout << "  install --local             Build and install the SDK from the current checkout\n";
         std::cout << "  install --local --profile forge-dev [--print-path]\n";
+        std::cout << "  install --local --profile forge-dev-vellum [--print-path]\n";
         std::cout << "                              Build an immutable arm64 Forge development SDK\n";
         std::cout << "  install --local --profile trace [--print-path]\n";
         std::cout << "                              Same, with Perfetto tracing compiled in.\n";
@@ -71,6 +72,8 @@ int cmd_sdk(const std::vector<std::string>& args) {
                 sdk = ensure_trace_sdk(repo_root);
             else if (request.profile == pulp::cli::local_sdk::kForgeProfileName)
                 sdk = ensure_forge_dev_sdk(repo_root);
+            else if (request.profile == pulp::cli::local_sdk::kForgeVellumProfileName)
+                sdk = ensure_forge_vellum_sdk(repo_root);
             else
                 sdk = ensure_checkout_sdk(repo_root, request.version);
             if (sdk.empty()) {
@@ -145,7 +148,7 @@ int cmd_sdk(const std::vector<std::string>& args) {
                 if (!entry.is_regular_file() || entry.path().filename() != "sdk-provenance.json")
                     continue;
                 // Report the profile the marker itself claims rather than
-                // assuming forge-dev: two profiles now live under sdk-dev/, and
+                // assuming forge-dev: several profiles live under sdk-dev/, and
                 // a prefix that misreports which one it is would be the same
                 // class of defect the trace profile exists to prevent.
                 std::string marker;
