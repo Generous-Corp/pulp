@@ -58,6 +58,13 @@ GENEX_PASSTHROUGH = {"LINK_ONLY", "TARGET_NAME", "BUILD_INTERFACE"}
 GENEX_DROP = {"INSTALL_INTERFACE"}
 GENEX_LINK_LIBRARY = "LINK_LIBRARY"
 FRAMEWORK_FEATURES = {"FRAMEWORK", "WEAK_FRAMEWORK", "NEEDED_FRAMEWORK", "REEXPORT_FRAMEWORK"}
+# The one GENEX_EVAL form the census understands: an entry that stands for
+# another build-tree target's whole link interface. It is expanded to that
+# target's own entries, so the census reads the same edges CMake evaluates.
+# Any other GENEX_EVAL still refuses to run.
+GENEX_EVAL_LINK_INTERFACE_RE = re.compile(
+    r"^\$<GENEX_EVAL:\$<TARGET_PROPERTY:([A-Za-z0-9_.+:-]+),INTERFACE_LINK_LIBRARIES>>$"
+)
 
 # Directories whose targets are Pulp's own code. Anything else a build tree
 # defines (fetched dependencies, vendored sources) is third-party weight from a
@@ -264,9 +271,24 @@ class Graph:
                 | set(target.get("manually_added_dependencies", ()))
             )
 
-    def _resolve_edges(self, entries: list[str]) -> list[str]:
+    def _resolve_edges(self, entries: list[str], expanding: tuple[str, ...] = ()) -> list[str]:
         out: list[str] = []
         for entry in entries:
+            forwarded = GENEX_EVAL_LINK_INTERFACE_RE.match(entry.strip())
+            if forwarded is not None:
+                name = forwarded.group(1)
+                resolution = self.resolution.get(name)
+                real = resolution["target"] if resolution is not None else name
+                if real not in self.targets:
+                    raise CensusError(
+                        f"{entry!r} forwards the link interface of {name!r}, which is not "
+                        f"a target in this build tree"
+                    )
+                if real in expanding:
+                    raise CensusError(f"{entry!r} forwards a link interface that forwards itself")
+                out.extend(self._resolve_edges(
+                    self.targets[real]["interface_link_libraries"], (*expanding, real)))
+                continue
             resolved = resolve_genex(entry)
             if resolved is None:
                 continue

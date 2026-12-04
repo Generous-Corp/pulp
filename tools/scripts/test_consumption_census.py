@@ -341,6 +341,50 @@ class GeneratorExpressionResolution(unittest.TestCase):
             cc.resolve_genex("$<LINK_ONLY:$<$<HOST_LINK:TRUE>:pulp-test-context>>")
 
 
+class ForwardedLinkInterface(unittest.TestCase):
+    """$<GENEX_EVAL:$<TARGET_PROPERTY:t,INTERFACE_LINK_LIBRARIES>> reads t's own edges."""
+
+    @staticmethod
+    def graph(targets: dict[str, list[str]]) -> "cc.Graph":
+        return cc.Graph({
+            "targets": {
+                name: {"interface_link_libraries": entries, "source_dir": "test/"}
+                for name, entries in targets.items()
+            },
+            "name_resolution": {name: {"target": name} for name in targets},
+        })
+
+    def test_forwarded_interface_expands_to_the_targets_edges(self) -> None:
+        graph = self.graph({
+            "lib": [],
+            "root": ["lib", "$<LINK_ONLY:$<$<BOOL:TRUE>:lib>>", "m"],
+            "context": ["$<GENEX_EVAL:$<TARGET_PROPERTY:root,INTERFACE_LINK_LIBRARIES>>"],
+        })
+        self.assertEqual(graph.edges["context"], graph.edges["root"])
+        self.assertEqual(graph.closure("context"), {"context", "lib", "system:m"})
+
+    def test_forwarding_an_unknown_target_is_refused(self) -> None:
+        with self.assertRaisesRegex(cc.CensusError, "not a target"):
+            self.graph({"context": [
+                "$<GENEX_EVAL:$<TARGET_PROPERTY:missing,INTERFACE_LINK_LIBRARIES>>"]})
+
+    def test_a_forwarding_cycle_is_refused(self) -> None:
+        with self.assertRaisesRegex(cc.CensusError, "forwards itself"):
+            self.graph({
+                "a": ["$<GENEX_EVAL:$<TARGET_PROPERTY:b,INTERFACE_LINK_LIBRARIES>>"],
+                "b": ["$<GENEX_EVAL:$<TARGET_PROPERTY:a,INTERFACE_LINK_LIBRARIES>>"],
+            })
+
+    def test_any_other_genex_eval_stays_fail_closed(self) -> None:
+        for entry in (
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,LINK_LIBRARIES>>",
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,INTERFACE_LINK_LIBRARIES>>-extra",
+            "$<GENEX_EVAL:${some_list}>",
+        ):
+            with self.subTest(entry=entry), self.assertRaises(cc.CensusError):
+                self.graph({"lib": [], "context": [entry]})
+
+
 class OtherDriftKindsStayAccurate(unittest.TestCase):
     def setUp(self) -> None:
         self.recorded = committed_profile()
