@@ -265,7 +265,7 @@ or below A plus the floor.
 
 | Question | Instrument |
 |---|---|
-| Open to first content, idle CPU, RSS, per-slice cost, with a noise floor and a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py ... --editor --recipe row10-editor-ab --runs 10` (the `daw-smoke` skill) |
+| Open to first content, idle CPU, RSS, per-slice cost, with a noise floor and a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py --baseline trace=A_TRACE.clap,ship=A.clap --candidate trace=B_TRACE.clap,ship=B.clap --editor --recipe row10-editor-ab --runs 10 --out cmp.json` (`--build trace=...,ship=...` alone for the A/A control) (the `daw-smoke` skill) |
 | Per-frame cost by stage, repaint requests and layout passes per frame | `python3 tools/scripts/trace_frame_cost.py --trace X.pftrace --frame plugin_editor_frame` |
 | Why a frame or an open was slow | `pulp trace query` with the `trace-analysis` and `trace-sql` skills |
 | What the host window showed during open: empty, background-only or framework-navy frames, size pops | `tools/editor-open/editor_open_oop_probe.sh` |

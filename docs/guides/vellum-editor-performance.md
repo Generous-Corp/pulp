@@ -113,7 +113,7 @@ animated part still moves at least at A's rate.
 
 | What | How |
 |---|---|
-| Editor open, idle CPU, memory, with a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py --editor --recipe row10-editor-ab --runs 10` ([DAW smoke](daw-smoke.md)) |
+| Editor open, idle CPU, memory, with a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py --baseline trace=A_TRACE.clap,ship=A.clap --candidate trace=B_TRACE.clap,ship=B.clap --editor --recipe row10-editor-ab --runs 10 --out cmp.json` ([DAW smoke](daw-smoke.md)) |
 | Cost per frame, repaints and layouts per frame | `python3 tools/scripts/trace_frame_cost.py` on a [Perfetto trace](tracing.md) |
 | What the window showed while opening | `tools/editor-open/editor_open_oop_probe.sh` |
 | Audio unchanged | `pulp audio render` both builds and null them against an A/A null |
