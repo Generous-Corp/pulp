@@ -277,9 +277,11 @@ The `row10-editor-ab` verdict decides only its own metrics: editor CPU time
 frame p95 and open-to-first-present. A passing verdict says nothing about the
 rest of the contract, so measure those separately against the same A/A floor:
 main-thread time and presents per input event (`trace_frame_cost.py` over a
-scripted interaction), peak RSS and load time (the host-lane probe's load facts
-and dyld census), and audio block p99 with the editor open and in use (a
-real-time audio thread, as below).
+scripted interaction), load time and RSS after load (the same capture reports
+its instantiate timing and RSS for every run, as data rather than verdict),
+peak RSS (`/usr/bin/time -l`'s maximum resident set size for the host
+process), and audio block p99 with the editor open and in use (a real-time
+audio thread, as below).
 
 Capture a trace by setting `PULP_TRACE_PATH` and `PULP_TRACE_SECONDS` on the
 DAW or standalone process with a `pulp build --trace` bundle; see
@@ -305,8 +307,10 @@ DAW or standalone process with a `pulp build --trace` bundle; see
 - **Prove the swapped binary loaded.** A DAW or AU registry can load the
   installed release instead of the bundle you built. Check the loaded image
   path (`lsof`, the probe's dyld census) on every run that swaps a binary.
-- **Traced absolute times are inflated.** Use traces to attribute cost; take
-  the verdict from shipping (untraced) builds and counts.
+- **Traced absolute times are inflated.** Compare traced numbers only traced A
+  against traced B, with a traced A/A floor, as the recipe does for frame p95
+  and open-to-first-present; never compare a traced time with an untraced one,
+  and use traces to attribute cost.
 - **Wall time on a shared host is noise.** Report it; don't let it decide.
 - **Hold a quiet window for timing verdicts, through a file, not messages.**
   Another agent's GPU or audio probes running during your timed runs move
