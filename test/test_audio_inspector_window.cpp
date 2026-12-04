@@ -259,6 +259,38 @@ TEST_CASE("AudioInspectorWindow stage selector follows the observed probe",
     REQUIRE(window.panel().status() == AudioInspectorPanel::Status::kNoProbe);
 }
 
+TEST_CASE("A hidden Audio Inspector leaves the probe's capture ring to its other reader",
+          "[view][audio-inspector][audio-harness]") {
+    // The standalone's capture dumps (PULP_AUDIO_CAPTURE_WAV, the scope JSON)
+    // drain the same single-reader capture ring. An inspector that is not on
+    // screen must not take frames from it, or the dump comes out with whole
+    // blocks missing.
+    AudioProbe probe;
+    AudioProbe::CaptureConfig cap;
+    cap.capture_frames = 512;
+    probe.prepare(1, 128, 48000.0, AudioProbeStage::kStandaloneOutputBoundary, cap);
+    StereoBlock block(128);
+    for (std::size_t i = 0; i < block.left.size(); ++i)
+        block.left[i] = 0.5f * std::sin(static_cast<float>(i) * 0.2f);
+    for (int b = 0; b < 4; ++b)
+        probe.analyze_output(block.view());
+
+    int hosts = 0;
+    AudioInspectorWindow window(nullptr, nullptr, null_host_factory(&hosts));
+    window.set_probe(&probe);
+    REQUIRE_FALSE(window.is_visible());
+    window.poll_when_visible();
+
+    std::vector<float> drained(512, 0.0f);
+    CHECK(probe.read_capture(drained.data(), 512) == 512);
+
+    // Control: poll() itself drains, so the check above can see a drain.
+    for (int b = 0; b < 4; ++b)
+        probe.analyze_output(block.view());
+    window.poll();
+    CHECK(probe.read_capture(drained.data(), 512) < 512);
+}
+
 TEST_CASE("AudioInspectorWindow copies a fixed-capacity waveform off the probe",
           "[view][audio-inspector][audio-harness]") {
     AudioProbe probe;

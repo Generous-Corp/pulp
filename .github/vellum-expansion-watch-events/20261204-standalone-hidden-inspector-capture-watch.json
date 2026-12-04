@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261204-standalone-hidden-inspector-capture-watch",
+  "created_at": "2026-12-04T05:41:13Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "The Pulp-UI standalone's Audio Inspector now polls (and drains the output probe's capture ring) only while its window is on screen, so a hidden inspector no longer takes blocks from the PULP_AUDIO_CAPTURE_WAV and scope-JSON dumps. Adds AudioInspectorWindow::poll_when_visible() and uses it from the standalone idle loop. No rendering, design-import, Chromium or packaging behaviour changes; the inspector's drawing is untouched.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-group-view-host",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
