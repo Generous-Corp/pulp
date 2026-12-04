@@ -280,6 +280,19 @@ DAW or standalone process with a `pulp build --trace` bundle; see
 - **Traced absolute times are inflated.** Use traces to attribute cost; take
   the verdict from shipping (untraced) builds and counts.
 - **Wall time on a shared host is noise.** Report it; don't let it decide.
+- **Hold a quiet window for timing verdicts, through a file, not messages.**
+  Another agent's GPU or audio probes running during your timed runs move
+  every timing metric. Before the first timed run, write the host's quiet-window
+  flag file (`~/.config/pulp/QUIET-WINDOW`: owner, start, expected end in ISO
+  time, reason); remove it after the last run; and check it between runs before
+  starting your own. Messages announcing a window can arrive hours late; a file
+  does not. A window long past its expected end is abandoned: warn, and do not
+  wait on it forever.
+- **Judge audio overruns on a real-time audio thread.** A probe that renders on
+  a default-priority thread is preempted under load, and those overruns hit the
+  Pulp-UI reference as often as the Vellum build. Render on a thread with a
+  DAW-like real-time policy, and read an overrun as the editor's only when its
+  CPU time, not its waiting time, grew.
 - **Pair every zero with a control.** Zero presents while idle is only a
   finding if the same instrument counts the presents a click produces.
 
