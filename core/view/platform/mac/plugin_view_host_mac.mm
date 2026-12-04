@@ -771,8 +771,7 @@ static bool pulp_modal_dialog_key(const pulp::view::KeyEvent& key) {
 // control focused behind the dialog is never offered the key: focus moves into
 // the dialog. The focus is read again after the control's handler runs, so a
 // handler that moved focus keeps its move and a removed control is never used.
-static bool pulp_dialog_tab(NSView* host, pulp::view::View& root,
-                            pulp::view::View* dialog,
+static bool pulp_dialog_tab(NSView* host, pulp::view::View& root, pulp::view::View* dialog,
                             const pulp::view::KeyEvent& key) {
     auto* current = pulp_focus_under_root(&root);
     pulp::view::View* from = nullptr;
@@ -1174,8 +1173,7 @@ bool pulp_plugin_key_equivalent(pulp::view::View* root, NSEvent* event) {
     ke.modifiers = pulp::view::mac_geometry::modifiers_from_ns_flags(event.modifierFlags);
     ke.is_down = true;
     ke.is_repeat = event.isARepeat;
-    if (auto* fv = focus;
-        fv && fv->accepts_text_input()) {
+    if (auto* fv = focus; fv && fv->accepts_text_input()) {
         if (pulp::view::deliver_key_event(*fv, ke)) {
             root->request_repaint();
             return true;
@@ -1377,8 +1375,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
                     // Focus-loss callbacks can tear down the C++ root while
                     // retaining this native view. Reacquire the live root
                     // before touching it after cleanup.
-                    if (self.superview != nil && self.window != nil &&
-                        pulp_live_root(self) == root)
+                    if (self.superview != nil && self.window != nil && pulp_live_root(self) == root)
                         root->request_repaint();
                 } else {
                     pulp_set_host_took_keyboard(self, nullptr, false);
@@ -1575,7 +1572,8 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 }
 - (void)mouseDown:(NSEvent*)event {
     if (!self.rootView) return;
-    pulp_set_host_took_keyboard(self, self.rootView, false); // a press in the editor is a new interaction
+    pulp_set_host_took_keyboard(self, self.rootView,
+                                false); // a press in the editor is a new interaction
     pulp_plugin_mouse_down(self, self.rootView, event, [self localPoint:event], &_dragTarget);
     [self setNeedsDisplay:YES];
     [self syncKeyFocus];
@@ -2561,7 +2559,8 @@ private:
 }
 - (void)mouseDown:(NSEvent*)event {
     if (!self.rootView) return;
-    pulp_set_host_took_keyboard(self, self.rootView, false); // a press in the editor is a new interaction
+    pulp_set_host_took_keyboard(self, self.rootView,
+                                false); // a press in the editor is a new interaction
     pulp_plugin_mouse_down(self, self.rootView, event, [self localPoint:event], &_dragTarget);
     if (self.rootView) self.rootView->request_repaint();
     [self syncKeyFocus];
