@@ -527,12 +527,12 @@ class ClosureTests(unittest.TestCase):
         helper = re.search(r"function\(_pulp_ui_free_system_include_args .*?endfunction\(\)",
                            registration, re.S).group(0)
         (root / "CMakeLists.txt").write_text(
-            "cmake_minimum_required(VERSION 3.25)\nproject(context LANGUAGES CXX)\n" + helper + "\n" +
+            "cmake_minimum_required(VERSION 3.24)\nproject(context LANGUAGES CXX)\n" + helper + "\n" +
             """add_library(imported INTERFACE IMPORTED)
 set_target_properties(imported PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/imported;${CMAKE_SOURCE_DIR}/explicit"
     INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/explicit")
 add_library(ordinary INTERFACE IMPORTED)
-set_target_properties(ordinary PROPERTIES SYSTEM FALSE
+set_target_properties(ordinary PROPERTIES SYSTEM FALSE IMPORTED_NO_SYSTEM TRUE
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/imported")
 add_library(plain INTERFACE)
 target_include_directories(plain INTERFACE "${CMAKE_SOURCE_DIR}/plain")
