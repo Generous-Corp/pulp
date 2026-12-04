@@ -396,6 +396,36 @@ class ZeroObservations(unittest.TestCase):
             self.assertIn(editor_ab.main(["--evaluate", str(p)]), (0, 1, 3))
 
 
+class BundleIdentity(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for b in ("Foo.clap", "Foo.clap2.clap"):
+            (self.root / b / "Contents" / "MacOS").mkdir(parents=True)
+            (self.root / b / "Contents" / "MacOS" / "Foo").write_bytes(b"")
+        (self.root / "Foo.clap" / "Contents" / "Frameworks").mkdir()
+        (self.root / "Foo.clap" / "Contents" / "Frameworks" / "libx.dylib").write_bytes(b"")
+
+    def img(self, bundle, rel):
+        return str(self.root / bundle / rel)
+
+    def test_the_requested_bundle_passes(self):
+        imgs = "|".join([self.img("Foo.clap", "Contents/MacOS/Foo"), self.img("Foo.clap", "Contents/Frameworks/libx.dylib"),
+                         "/usr/lib/libSystem.B.dylib"])
+        self.assertIsNone(editor_ab.foreign_images(str(self.root / "Foo.clap"), imgs))
+
+    def test_a_similarly_named_bundle_is_foreign(self):
+        # The requested bundle's executable loaded too; only ancestry can tell the other one apart.
+        imgs = "|".join([self.img("Foo.clap", "Contents/MacOS/Foo"), self.img("Foo.clap2.clap", "Contents/MacOS/Foo")])
+        self.assertIsNotNone(editor_ab.foreign_images(str(self.root / "Foo.clap"), imgs))
+
+    def test_a_bundle_whose_executable_never_loaded_is_refused(self):
+        imgs = self.img("Foo.clap", "Contents/Frameworks/libx.dylib")
+        self.assertIsNotNone(editor_ab.foreign_images(str(self.root / "Foo.clap"), imgs))
+
+
 class QuietWindow(unittest.TestCase):
     def setUp(self):
         import tempfile

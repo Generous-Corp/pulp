@@ -517,6 +517,26 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_ove
     return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate
 
 
+def foreign_images(bundle, loaded_images):
+    """Why the loaded plug-in images are not the bundle asked for, or None.
+
+    An AU loaded by path can resolve to a registered copy with the same component ID and version,
+    so every plug-in image must sit inside the requested bundle (by resolved path ancestry, not a
+    string prefix: Foo.clap-old is not inside Foo.clap), and the bundle's own executable must be
+    among them."""
+    root = Path(bundle).resolve()
+    imgs = [p for p in loaded_images.split("|") if any(x in p for x in (".clap/", ".component/", ".vst3/"))]
+    if not imgs:
+        return "no plug-in image was loaded"
+    foreign = [p for p in imgs if not Path(p).resolve().is_relative_to(root)]
+    if foreign:
+        return f"plug-in images outside the bundle: {foreign}"
+    macos = root / "Contents" / "MacOS"
+    if not any(Path(p).resolve().parent == macos for p in imgs):
+        return f"the bundle's executable in {macos} is not among the loaded images: {imgs}"
+    return None
+
+
 def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     # Another agent's quiet window (quiet_window.py) means its timings need this host to itself.
     import quiet_window
@@ -533,13 +553,9 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
     data = json.loads(Path(out_json).read_text(encoding="utf-8"))
-    # The measured binary must be the bundle asked for: an AU loaded by path can otherwise resolve
-    # to a registered copy with the same component ID and version.
-    root = str(Path(bundle).resolve())
-    imgs = [p for p in data.get("loaded_images", "").split("|") if any(x in p for x in (".clap/", ".component/", ".vst3/"))]
-    foreign = [p for p in imgs if not str(Path(p).resolve()).startswith(root)]
-    if not imgs or foreign:
-        raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; plug-in images: {imgs or 'none'}")
+    problem = foreign_images(bundle, data.get("loaded_images", ""))
+    if problem:
+        raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
     data["_wav"] = str(Path(out_wav).resolve())
     return data
 
