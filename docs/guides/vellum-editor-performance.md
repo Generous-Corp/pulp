@@ -1,0 +1,98 @@
+# Keeping a Vellum editor fast
+
+A plug-in editor built with Pulp and Vellum should open, draw and respond at
+least as fast as the same product built with Pulp's own UI, and use no more
+memory. This guide lists the rules that keep it that way and how to check
+them. Agents get the same contract, with measurement detail, from the
+`vellum-editor-performance` skill.
+
+The rules come from moving shipped plug-ins to Vellum. Each was found as a
+measured regression against the Pulp-UI build.
+
+## Drawing
+
+- **Ask for a repaint; never paint on the spot.** Call `request_repaint()` and
+  return. The host draws on the next display refresh, at most once per
+  refresh, and only if something changed. Never call a paint or present
+  helper from an input handler, a parameter listener, a timer or `paint()`
+  itself. Painting inside the request turns a knob drag into dozens of full
+  frames on the main thread, and a repaint requested from `paint()` can
+  recurse until the host crashes.
+- **Don't assume a frame clock.** In a plug-in host `frame_clock()` can be
+  null. Then `requestAnimationFrame`, clock subscribers and clock-driven
+  animation never run, and nothing reports it: an analyser or a menu
+  animation just stops. Subscribe in `on_frame_clock_changed()` when a clock
+  exists, and otherwise advance from the editor's idle tick (`editor_idle()`
+  on the root view, which forwards it to any animated children).
+- **Stop timers when there is nothing to do.** Don't animate with a private
+  timer. A timer that starts on a click must stop on the first tick with no
+  work.
+- **One frame per resize step.** Record the new size during a live resize and
+  draw once at the next refresh. Open at the final size, so the first frame
+  is not resized.
+- **One relayout per user action.** Change all the state an action touches,
+  then request one relayout. A host may lay out and draw inside every
+  request.
+- **Keep drags cheap.** Use one update per refresh with the latest pointer
+  position, and no framework state writes per pointer sample. See
+  [Keeping a drag interaction cheap](interaction-cost.md).
+
+## Clicks and the keyboard
+
+- **The first click works.** A click on a control in a window that is not
+  active must reach the control.
+- **A knob click doesn't take the keyboard.** Take keyboard focus only when a
+  text field is focused, and give it back afterwards. Taking it on every
+  click steals the DAW's shortcuts. On macOS it also loads several hundred
+  system frameworks on the first click, about 24 MB resident.
+
+## Opening and loading
+
+- **Prewarm scripts.** A scripted editor returns its scripts from
+  `Processor::editor_prewarm()`, so they compile on a background worker when
+  the plug-in loads rather than when the editor opens. Check that prewarm
+  runs: open-to-content time should rise with `PULP_EDITOR_PREWARM=0`.
+- **Declare the background.** If the editor's root paints anything other than
+  its theme's `bg.primary`, return that colour from
+  `Processor::editor_background()`. The host shows it before the first
+  frame, so the open doesn't flash another colour.
+- **Load UI code only when the editor opens.** Dead-strip, hide inline
+  symbols, and keep the editor's code in an image that only an open editor
+  loads. Audio-only instances, scans and bounces then pay nothing for it.
+
+## Caches
+
+Text layouts are cached per distinct string and size, across the process, and
+stay after the editor closes. Keep the number of distinct strings and sizes
+small:
+- show readouts at the precision the label displays;
+- scale font sizes in steps rather than continuously with the window size.
+
+Give any cache you own a size limit.
+
+## Checking it
+
+Compare your Vellum build (B) with the same product's Pulp-UI build (A) on the
+same machine, under the same load. Run A against A first to find the noise
+floor; B passes when it is at or below A plus that floor.
+
+| What | How |
+|---|---|
+| Editor open, idle CPU, memory, with a verdict | `tools/testing/daw-smoke/reaper_perf_capture.py --editor --recipe row10-editor-ab --runs 10` ([DAW smoke](daw-smoke.md)) |
+| Cost per frame, repaints and layouts per frame | `tools/scripts/trace_frame_cost.py` on a [Perfetto trace](tracing.md) |
+| What the window showed while opening | `tools/editor-open/editor_open_oop_probe.sh` |
+| Audio unchanged | `pulp audio render` both builds and null them against an A/A null |
+
+Read the results with care:
+- **Open time ends at the first frame with content**, not when attach
+  returns or a background-only frame appears.
+- **Fewer frames is not automatically a win.** An idle editor that draws less
+  than A may have a frozen meter or analyser. Play audio and check that the
+  animated parts move at A's rate.
+- **Check which binary loaded.** A DAW can load the installed release instead
+  of your build. Confirm the loaded path on every run.
+- **Trust counts over times.** Presents, layouts and repaint requests per
+  action are stable; wall times on a busy machine are not.
+
+Related: [Partial Repaint](partial-repaint.md), [View Bridge](view-bridge.md),
+[Editor host contract](editor-host-contract.md).

@@ -1,0 +1,218 @@
+---
+name: vellum-editor-performance
+description: The performance contract for a plug-in editor built with Pulp and Vellum (`--ui vellum`, `pulp_add_vellum_editor_package`, a scripted Vellum editor). Load before writing or reviewing an editor's animation, meters, analysers, repaint or relayout calls, caches, focus or click handling, resize behaviour, or load-time packaging, and before claiming a Vellum editor is as fast as its Pulp-UI build. Covers frame-driven painting, a FrameClock that may be absent, idle-tick fallbacks, timers that must stop, one relayout per action, cache growth, first-click and first-responder rules, script prewarm, and how to measure with Perfetto, the REAPER A/B capture, the editor-open probe and an A/A noise floor, including the trap that fewer frames can mean a frozen animation.
+---
+
+# Vellum editor performance
+
+A Vellum-mode editor must be at least as fast as the same product built with
+Pulp's own UI, on every lower-is-better metric: editor open, first content,
+main-thread time per input event, frames per interaction, idle frame rate,
+peak RSS, load time, and audio block p99 with the editor open. The baseline is
+always the Pulp-UI build, never an earlier Vellum release. Aim to beat it.
+
+These rules come from porting shipped plug-ins (a spectrum EQ, a synth, a
+neural amp player and the Forge apps) to Vellum. Each one was found as a
+measured regression, not a guess. The author-facing summary is
+[docs/guides/vellum-editor-performance.md](../../../docs/guides/vellum-editor-performance.md).
+
+Related skills: `view-bridge` (editor lifecycle and the realtime UI
+checklist), `trace-analysis` and `trace-sql` (reading a Perfetto trace),
+`proxy-first-eval` (choosing what to measure), `daw-smoke` (the REAPER perf
+capture), `audio-harness` (the audio side), `prove-before-showing`.
+
+## Frames
+
+**Paint from the frame driver, never from the request.** A repaint request
+(`View::request_repaint()`, `setNeedsDisplay:`) marks the editor dirty. The
+host presents from a display-link frame, only when something is dirty, at
+most once per refresh. Code that paints, or waits for a drawable, inside the
+call that asked for the paint turns one knob drag into dozens of full frames
+on the main thread. It also re-enters: a view that requests a repaint from
+its own `paint()` recurses until the stack runs out.
+
+- Do: call `request_repaint()` (or the bounded `request_repaint(rect)`) and
+  return.
+- Don't: call a host's `paint()`, `present()` or a "paint now" helper from an
+  input handler, a parameter listener, a timer, or `paint()` itself.
+- Don't: acquire a drawable or present inside a mouse, key or resize handler.
+
+**`frame_clock()` can be null.** A plug-in host may not give the root view a
+`FrameClock`. When it doesn't, `requestAnimationFrame`, `FrameClock`
+subscribers and clock-driven CSS or widget animations never tick. Nothing
+errors: the analyser or the dropdown motion simply freezes. Build every
+time-driven view so it works either way:
+
+```cpp
+class Meter final : public ::vellum::view::View {
+public:
+    void on_frame_clock_changed() override {
+        if (auto* clock = frame_clock(); clock && sub_id_ < 0)
+            sub_id_ = clock->subscribe([this](float) { return advance(); });
+    }
+    // Fallback when the host gives no clock: the root forwards the editor's
+    // idle tick here.
+    void idle_tick() { if (!frame_clock()) advance(); }
+
+private:
+    bool advance() {
+        if (consume_new_meter_data())   // nothing new: no repaint
+            request_repaint();
+        return true;                    // stay subscribed
+    }
+    int sub_id_ = -1;
+};
+
+class MyEditorView final : public ::vellum::view::View {
+public:
+    void editor_idle() { meter_->idle_tick(); }   // called on every idle tick
+private:
+    Meter* meter_ = nullptr;
+};
+```
+
+Which view gets the idle tick depends on the editor route. A
+`pulp_add_vellum_editor_package` editor (what `pulp create --ui vellum`
+generates) calls `editor_idle()` on the root view type only, so the root
+forwards it. A `ViewEditorFactory` editor calls it on every view in the tree
+that implements `pulp::vellum::EditorIdleTarget`. Unsubscribe from the clock
+when the view detaches, and return `false` from a subscriber whose animation
+has finished, so the clock can go idle.
+
+**Timers stop when idle.** Never drive animation from a private timer. A
+timer started by a click must stop on the first tick that has no work left. A
+timer whose stop condition reads "the frame clock has no subscribers" never
+stops when there is no frame clock, and the editor then repaints at 60 Hz for
+the rest of the session.
+
+**One present per resize step.** During a live resize, a step records the new
+size; the next refresh resizes the surfaces and paints once. Painting and
+reconfiguring the swapchain inside each resize callback costs one or more full
+frames per step. The first presented frame should already be at the final
+editor size.
+
+**One relayout request per user action.** A host can lay out and paint inside
+each relayout request. Opening a sheet that clears ten rows, each requesting
+its own relayout, costs ten layouts and paints inside one click. Batch the
+state changes, then request once.
+
+**Coalesce drags.** Deliver held drag motion once per refresh with the latest
+sample. Don't write framework state per pointer sample; see
+`docs/guides/interaction-cost.md`.
+
+## Input and focus
+
+**Accept the first click in an inactive window.** A plug-in editor is an
+instrument surface: the first press on a knob in a non-key window must reach
+the knob, not only bring the window forward. Pulp UI's plug-in host views
+answer YES to `acceptsFirstMouse:`, and a Vellum host view must match.
+
+**Never take first responder on a non-text click.** A click on a knob must
+leave the DAW's keyboard where it was. Take the keyboard only when a text
+field (or a keyboard-navigable view) gains focus, and give it back to the view
+that had it. Besides stealing the DAW's shortcuts, any first-responder change
+makes AppKit initialize `NSTextInputContext`, which soft-links several hundred
+system frameworks: about +24 MB resident on the first click in a host that had
+not loaded them. Offer an input context only while a text field is focused.
+
+## Open and load
+
+**Prewarm a scripted editor's script.** A scripted editor's
+`Processor::editor_prewarm()` returns the scripts and materialized documents
+it evaluates on every open. Format adapters hand that to the installed
+scheduler at instantiation, and parsing then happens on a background worker
+instead of on the open path. The scheduler is a function pointer installed at
+static initialization by the view layer (`pulp-format-view`, or the
+`pulp-vellum` scripted editor factory). If the image never links that object,
+a prewarm request is silently a no-op. Check it: set `PULP_EDITOR_PREWARM=0`
+and compare first-content time; no difference means prewarm never ran. A
+native C++ `View` editor has no script and nothing to prewarm.
+
+**Declare the editor background.** The host shows
+`Processor::editor_background()` before the editor's first frame; `nullopt`
+means the root theme's `bg.primary`. Whenever the root paints anything else
+(always for a scripted UI, and for a native editor that sets its own
+background), override it with that colour, or every open flashes the wrong
+colour first.
+
+**Keep the UI image small and lazy.** Load time and resident memory follow the
+mapped images and their exports: dead-strip, hide inline and implementation
+symbols, export a deliberate ABI, and load the editor's image at the first
+editor open, so audio-only instances, scans and bounces load no UI code.
+Verify with `host_lane_probe.sh`'s dyld census, not by reading CMake.
+
+## Caches
+
+**Bound what you put in caches.** Vellum's paragraph cache is process-wide,
+capped (about 1,024 entries and an estimated 16 MiB), and keeps its entries
+after the editor closes. Every distinct string at every distinct size is one
+entry. Two product patterns fill it with entries that are never drawn again:
+- a readout that formats a new string for every value (`-12.371 dB`) during a
+  drag. Quantize readouts to the precision the label shows.
+- font sizes that scale continuously with the window. Each live-resize step
+  lays out every label at a new size. Snap scaled font sizes to steps.
+Give any cache you own a byte budget and an eviction rule.
+
+## Measuring
+
+Measure the mechanism, not wall time (`proxy-first-eval`). Every row compares
+the Pulp-UI build (A) against the Vellum build (B) on the same host, under the
+same load, after an A/A run that sets the noise floor. B passes when it is at
+or below A plus the floor.
+
+| Question | Instrument |
+|---|---|
+| Open to first content, idle CPU, RSS, per-slice cost, with a noise floor and a verdict | `python3 tools/testing/daw-smoke/reaper_perf_capture.py ... --editor --recipe row10-editor-ab --runs 10` (the `daw-smoke` skill) |
+| Per-frame cost by stage, repaint requests and layout passes per frame | `tools/scripts/trace_frame_cost.py --trace X.pftrace --frame plugin_editor_frame` |
+| Why a frame or an open was slow | `pulp trace query` with the `trace-analysis` and `trace-sql` skills |
+| What the host window showed during open: empty, background-only or framework-navy frames, size pops | `tools/editor-open/editor_open_oop_probe.sh` |
+| Load, editor lifecycle, audio identity with the editor open, loaded images | `tools/editor-open/host_lane_probe.sh` |
+| Audio unchanged | `pulp audio render` A and B, null residual against an A/A null (`audio-harness`) |
+
+Capture a trace by setting `PULP_TRACE_PATH` and `PULP_TRACE_SECONDS` on the
+DAW or standalone process with a `pulp build --trace` bundle; see
+`docs/guides/tracing.md`.
+
+### Rules that keep the numbers honest
+
+- **Open time is open-to-first-content.** Attach returning, or the first
+  present of a background-only frame, is not "open". Use the
+  `editor_attach_begin` to first `editor_first_present` interval, and confirm
+  with the open probe that the first counted frame shows content.
+- **Check that both sides emit the slices.** A slice one stack does not emit
+  reads as INCONCLUSIVE or as a free win. Before trusting a row, confirm the
+  start and end slices exist in A's trace and in B's.
+- **Count presents and drawables inside input handlers.** Main-thread time per
+  event is the symptom; a present or drawable acquisition inside a handler is
+  the cause, and it should be zero.
+- **Fewer frames can mean a frozen animation.** An idle editor that presents
+  fewer frames than A, or none, may have an analyser, meter or playhead that
+  stopped. Treat any idle "win" as missing animation until a test with live
+  audio shows the animated element changing at A's rate (lit pixels, ticks per
+  second, or frames that differ).
+- **Prove the swapped binary loaded.** A DAW or AU registry can load the
+  installed release instead of the bundle you built. Check the loaded image
+  path (`lsof`, the probe's dyld census) on every run that swaps a binary.
+- **Traced absolute times are inflated.** Use traces to attribute cost; take
+  the verdict from shipping (untraced) builds and counts.
+- **Wall time on a shared host is noise.** Report it; don't let it decide.
+- **Pair every zero with a control.** Zero presents while idle is only a
+  finding if the same instrument counts the presents a click produces.
+
+## Pitfalls
+
+- An editor that requests a repaint from `paint()` crashes a host that paints
+  synchronously from the request. Request from the clock or idle tick instead.
+- A "paint" category in a trace can include repaint-request self time. Count
+  presents, not paint calls.
+- A full-view invalidation per frame while idle means something requests
+  repaints with nothing changed. Find the requester; don't hide it with
+  partial repaint.
+- Off-screen windows can run at a different refresh rate than the display.
+  Compare frame counts at the same rate, or as a ratio to A.
+- With the editor open, realtime-paced audio from A and B can differ slightly
+  because UI events land on different blocks. Audio identity is proven with
+  the editor closed and offline; editor-open differences need an explanation,
+  not a pass.
+- Live-resize cost and hover cost are the hardest rows to match. Measure them
+  explicitly at 1x and 2x, in CLAP, AU and VST3.

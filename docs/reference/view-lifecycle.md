@@ -146,6 +146,11 @@ pass notifies it exactly once. Follow-up passes are bounded: a hook that
 generates work indefinitely loses the remaining notifications rather than
 hanging the UI thread.
 
+A root can also have no clock at all: a plug-in host may never set one, and
+then `frame_clock()` stays null. A view that animates must not depend on the
+clock existing; the fallback pattern is in
+[Keeping a Vellum editor fast](../guides/vellum-editor-performance.md).
+
 ## Exceptions: first error wins
 
 Cleanup and rollback run under `catch (...)` and complete even if they
