@@ -27,17 +27,35 @@ inline constexpr const char* kForgeProfileName = "forge-dev";
 // this profile exists to make impossible.
 inline constexpr int kTraceProfileRevision = 4;
 inline constexpr const char* kTraceProfileName = "trace";
+
+// The Vellum-mode profile: the forge-dev feature set with Pulp's UI target
+// names served from the pulp.lock-pinned Vellum SDK (PULP_UI_FROM_VELLUM_IN_TREE).
+// A separate profile, like trace, because it links different UI
+// libraries and must never share a prefix with forge-dev. The pinned Vellum is
+// part of its identity and its provenance.
+inline constexpr int kForgeVellumProfileRevision = 1;
+inline constexpr const char* kForgeVellumProfileName = "forge-dev-vellum";
 inline constexpr const char* kProvenanceSchema = "pulp.sdk-provenance.v1";
-// Both profiles are development SDKs: they keep design import and the GPU on
+// Every profile is a development SDK: they keep design import and the GPU on
 // and are never distributable, so they configure under the dev profile and say
 // so, rather than borrowing the release profile's enforced set.
 inline constexpr const char* kBuildProfile = "dev";
 
+enum class Profile {
+    forge_dev,
+    // Perfetto tracing compiled in.
+    trace,
+    // Pulp's UI served from the pinned Vellum SDK.
+    forge_dev_vellum,
+};
+
+const char* profile_name(Profile profile);
+
 struct Identity {
-    // Perfetto tracing compiled in. Part of the identity, not a side channel:
-    // it changes every object file, so it must change the content-addressed
-    // prefix too, or a traced and an untraced build would land on the same path.
-    bool tracing = false;
+    // Part of the identity, not a side channel: each profile changes the
+    // compiled output, so it must change the content-addressed prefix too, or
+    // two profiles would land on the same path.
+    Profile profile = Profile::forge_dev;
     std::string sdk_version;
     std::string source_git_sha;
     std::string platform;
@@ -49,6 +67,10 @@ struct Identity {
     std::string skia_identity;
     std::string vst3_git_sha;
     std::string ausdk_git_sha;
+    // pulp.lock's pinned Vellum release. Set, and part of the fingerprint, only
+    // for the forge-dev-vellum profile.
+    std::string vellum_tag;
+    std::string vellum_sdk_digest;
 };
 
 bool operator==(const Identity& lhs, const Identity& rhs);
@@ -86,6 +108,19 @@ InstallRequest parse_install_arguments(const std::vector<std::string>& args,
 // still need an arm64 slice, but changing their bytes invalidates that lock.
 ArchiveSliceAction archive_slice_action(const fs::path& relative_archive,
                                         const std::string& lipo_architectures);
+// Whether a profile's install is bound by the agent-capability handoff, which
+// hashes bin/pulp-import-design. The Vellum UI mode leaves that executable
+// unbuilt (it includes Pulp's own view headers), so that profile publishes
+// without a handoff and its provenance says the importer is absent.
+// Temporary: pulp#13362 makes the handoff mode-aware (importer null, agent
+// capabilities still bound). Once it lands, this profile stamps that handoff
+// like the others, sdk_capability_handoff.py's development profile list gains
+// forge-dev-vellum, and this exemption is removed.
+bool requires_capability_handoff(Profile profile);
+
+// The directory under `sdk-dev/` (and `sdk-build-dev/`) a profile installs
+// into. Profiles never share one, so none can serve another's archives.
+std::string profile_root(Profile profile);
 std::string input_fingerprint(const Identity& identity);
 Paths profile_paths(const fs::path& pulp_home, const Identity& identity);
 /// `node_runtime`, when present, is staged beside `pulp-import-design` as the

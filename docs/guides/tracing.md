@@ -70,6 +70,42 @@ rejected rather than published, so a prefix under that root always traces.
 Reuse is free — a second call with the same commit and toolchain returns the
 existing prefix without rebuilding.
 
+### With a Vellum UI
+
+A plug-in with a Vellum UI holds two kinds of code that trace: Pulp's (the
+processor, the editor bridge) and Vellum's (the view host, the renderer). One
+Perfetto runtime per plug-in keeps them in one trace, so with `PULP_TRACING=ON`
+and the Vellum bridge enabled (`PULP_UI=vellum` turns it on), the configure
+reads the Vellum SDK's package config:
+
+- **`Vellum_TRACING` is `ON`** (an SDK built with `VELLUM_ENABLE_TRACING=ON`).
+  Pulp builds no Perfetto of its own. Its trace macros compile against the
+  Vellum foundation library's runtime and registry, and `pulp::runtime::Tracing`
+  forwards to `vellum::runtime::Tracing`, which owns the environment autostart.
+  The bridge does this through `pulp_tracing_set_runtime_provider()`
+  (`tools/cmake/PulpTracing.cmake`), which hands `pulp::tracing` to the
+  forwarding library `pulp-vellum-tracing`; Pulp's core names no Vellum.
+  Configure stops if the SDK's Perfetto release (`Vellum_PERFETTO_VERSION`,
+  `Vellum_PERFETTO_SHA256`) differs from Pulp's pin, or if the two `trace.hpp`
+  category lists differ in name or order. Each trace macro compiles in its
+  category's index, so a reordered or partial list would put events in the
+  wrong category without any error. Point `Vellum_DIR` at such an SDK to get
+  `editor_attach_begin` and the host's `editor_first_present` in one file.
+- **`Vellum_TRACING` is `OFF`** (every released SDK). Pulp keeps its own
+  Perfetto and says so at configure time. Pulp's events are traced and the
+  Vellum UI's own are not.
+
+Every image in such a build links the foundation library through
+`pulp::tracing`, editor-less plug-ins included. That is a development build
+only, like any `PULP_TRACING=ON` build.
+
+The runtime is per plug-in image set, not per DAW process. Two plug-ins built
+against different Vellum commits carry different foundation libraries (the file
+name includes a hash of the Vellum source revision), and a Pulp-UI plug-in
+carries its own Perfetto. Each keeps its own session. All of them read the same
+`PULP_TRACE_PATH`, so when several load into one DAW they write the same file,
+and the last one to stop overwrites the others' traces.
+
 ### Checking what you have
 
 ```bash
@@ -665,5 +701,7 @@ build-time guarantee that a default configure never defines `PULP_TRACING`.
 ## See also
 
 - The `trace-analysis` and `trace-sql` skills under `.agents/skills/`.
+- [Keeping a Vellum editor fast](vellum-editor-performance.md) — what to
+  measure when comparing a Vellum editor with its Pulp-UI build.
 - The `motion` skill and `docs/guides/motion-observability.md` — the
   what-changed complement to this where-time-went view.
