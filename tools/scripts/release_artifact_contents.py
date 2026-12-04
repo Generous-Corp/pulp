@@ -139,6 +139,11 @@ CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS = {
 }
 
 SDK_PULP_CONFIG_MEMBER = "pulp-sdk/lib/cmake/Pulp/PulpConfig.cmake"
+# The CLI archive's record of the UI mode its own build used. The CLI and the
+# SDK are separate builds, so the CLI's Standalone host is judged by this, not
+# by the SDK's PulpConfig.cmake.
+CLI_UI_MODE_MEMBER = "pulp-cli-ui-mode.json"
+CLI_UI_MODE_SCHEMA = "pulp.cli-ui-mode.v1"
 
 
 def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple[str, ...], ...]:
@@ -319,6 +324,36 @@ def control_standalone_host_required(
     )
 
 
+def cli_ui_mode_required(
+    platform: str, matrix: "ProductMatrix", version: str | None
+) -> bool:
+    """Whether the CLI archive must record the UI mode of its own build."""
+    return (
+        control_standalone_host_required(platform, matrix, version)
+        and version is not None
+        and version_tuple(version) >= version_tuple(matrix.cli_ui_mode_floor)
+    )
+
+
+def cli_recorded_ui_from_vellum(archive: "Archive") -> bool:
+    """The UI mode the CLI archive records for its own build; refuses anything else."""
+    try:
+        document = json.loads(archive.read(CLI_UI_MODE_MEMBER, limit=4096).decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ContentError(f"{archive.path.name}: invalid {CLI_UI_MODE_MEMBER}: {exc}") from exc
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"schema", "ui_from_vellum"}
+        or document["schema"] != CLI_UI_MODE_SCHEMA
+        or not isinstance(document["ui_from_vellum"], bool)
+    ):
+        raise ContentError(
+            f"{archive.path.name}: {CLI_UI_MODE_MEMBER} must be "
+            f'{{"schema": "{CLI_UI_MODE_SCHEMA}", "ui_from_vellum": true|false}}'
+        )
+    return document["ui_from_vellum"]
+
+
 def materialized_binding_contract_required(
     matrix: ProductMatrix, version: str | None
 ) -> bool:
@@ -380,6 +415,9 @@ class ProductMatrix:
     # Pulp's own UI archives, which an SDK whose UI comes from Vellum does not
     # build and must not ship. Matrices from before that mode list none.
     ui_from_vellum_absent_library_stems: frozenset[str] = frozenset()
+    # The first release whose CLI archive records its own UI mode. Matrices
+    # from before the record never require it.
+    cli_ui_mode_floor: str = "999999.0.0"
 
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
@@ -410,6 +448,7 @@ class ProductMatrix:
                 control_broker_floor=str(
                     doc.get("control_broker_floor", "999999.0.0")
                 ),
+                cli_ui_mode_floor=str(doc.get("cli_ui_mode_floor", "999999.0.0")),
                 control_standalone_host_floor=str(
                     doc.get("control_standalone_host_floor", "999999.0.0")
                 ),
@@ -787,6 +826,8 @@ def cli_members(
         }
     if control_standalone_host_required(platform, matrix, version):
         members |= {CONTROL_STANDALONE_HOST_CLI_MANIFEST}
+    if cli_ui_mode_required(platform, matrix, version):
+        members |= {CLI_UI_MODE_MEMBER}
     return frozenset(members)
 
 
@@ -1251,6 +1292,10 @@ def verify_cli_archive(
             require_executable(
                 archive, cli_binary_members(platform, matrix, version)
             )
+        # From the floor on, the CLI records the mode its own build used and
+        # its host is judged by that; before it, by the mode the caller passes.
+        if cli_ui_mode_required(platform, matrix, version):
+            ui_from_vellum = cli_recorded_ui_from_vellum(archive)
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MEMBER, 0o700)
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MANIFEST, 0o600)
@@ -1566,8 +1611,10 @@ def verify_platform(
     for path in (cli, sdk):
         if not path.is_file():
             raise ContentError(f"missing release archive: {path.name}")
-    # The CLI archive carries no PulpConfig; its Standalone host comes from the
-    # same build as the SDK, so the SDK says where the UI comes from.
+    # The CLI and the SDK are separate builds (release-cli builds the CLI in
+    # build/ and the SDK in build-sdk/), so they can differ in UI mode. A CLI
+    # archive at or past cli_ui_mode_floor records its own mode and is judged by
+    # it; an older one predates the Vellum UI mode, and the SDK's mode stands in.
     with Archive(sdk) as sdk_archive:
         ui_from_vellum = sdk_ui_from_vellum(sdk_archive)
     verify_cli_archive(

@@ -310,7 +310,14 @@ def standalone_host_payload(
     return "\0".join(parts).encode()
 
 
+def cli_ui_mode_payload(ui_from_vellum: bool) -> bytes:
+    return (json.dumps({"schema": rac.CLI_UI_MODE_SCHEMA,
+                        "ui_from_vellum": ui_from_vellum}) + "\n").encode()
+
+
 def member_payload(name: str, platform: str = "linux-x64") -> bytes:
+    if name == rac.CLI_UI_MODE_MEMBER:
+        return cli_ui_mode_payload(False)
     if name == "pulp-sdk/share/pulp/gpu-recipes.yaml":
         return (ROOT / "docs/status/gpu-recipes.yaml").read_bytes()
     if name == "pulp-sdk/share/pulp/gpu-recipes.schema.json":
@@ -475,6 +482,7 @@ def vellum_mode_sdk_overrides(platform: str) -> dict[str, bytes]:
         member_payload("pulp-sdk/share/pulp/agent-capability-handoff.json", platform)
     )
     handoff["importer"] = None
+    handoff["ui_from_vellum"] = True
     return {
         rac.SDK_PULP_CONFIG_MEMBER: b'set(PULP_SDK_UI_FROM_VELLUM "ON")\n',
         "pulp-sdk/sdk-provenance.json": (json.dumps(provenance) + "\n").encode(),
@@ -2397,8 +2405,13 @@ def cmake_standalone_capability_declaration() -> tuple[list[str], list[str], lis
     return base, optional, contract
 
 
-def standalone_capability_archive(root: Path, capabilities: list[str]) -> Path:
-    """A darwin CLI archive whose standalone host declares exactly these."""
+def standalone_capability_archive(
+    root: Path, capabilities: list[str], ui_from_vellum: bool = False
+) -> Path:
+    """A darwin CLI archive whose standalone host declares exactly these.
+
+    It records `ui_from_vellum` as the mode of the build that made it.
+    """
 
     path = root / rac.cli_asset_name("darwin-arm64")
     write_archive(
@@ -2413,6 +2426,7 @@ def standalone_capability_archive(root: Path, capabilities: list[str]) -> Path:
             rac.CONTROL_STANDALONE_HOST_CLI_MEMBER: standalone_host_payload(
                 capabilities
             ),
+            rac.CLI_UI_MODE_MEMBER: cli_ui_mode_payload(ui_from_vellum),
         },
     )
     return path
@@ -2485,8 +2499,9 @@ class StandaloneHostCapabilityConfigurations(unittest.TestCase):
                     STANDALONE_BASE_CAPABILITIES
                     + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
                 ),
+                ui_from_vellum=True,
             )
-            rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
+            rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_contract_composition_is_refused_where_pulp_provides_the_ui(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -2502,15 +2517,17 @@ class StandaloneHostCapabilityConfigurations(unittest.TestCase):
 
     def test_full_composition_is_refused_where_the_ui_comes_from_vellum(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            path = standalone_capability_archive(Path(td), STANDALONE_GPU_CAPABILITIES)
+            path = standalone_capability_archive(
+                Path(td), STANDALONE_GPU_CAPABILITIES, ui_from_vellum=True)
             with self.assertRaisesRegex(rac.ContentError, "capabilities"):
-                rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
+                rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_minimal_composition_verifies_either_way(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            path = standalone_capability_archive(Path(td), STANDALONE_BASE_CAPABILITIES)
-            rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
-            rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=False)
+            for ui_from_vellum in (True, False):
+                path = standalone_capability_archive(
+                    Path(td), STANDALONE_BASE_CAPABILITIES, ui_from_vellum)
+                rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_negative_control_rejects_contract_and_gpu_together(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -2612,19 +2629,35 @@ class SdkUiSourceDetection(unittest.TestCase):
                 with rac.Archive(ui_config_archive(Path(td), config)) as archive:
                     self.assertIs(rac.sdk_ui_from_vellum(archive), expected)
 
-    def _platform(self, root: Path, capabilities: list[str], ui_from_vellum: str) -> None:
+    def _platform(
+        self,
+        root: Path,
+        cli_capabilities: list[str],
+        ui_from_vellum: str,
+        cli_ui_from_vellum: bool | None,
+    ) -> None:
+        """A darwin-arm64 release: an SDK in `ui_from_vellum`'s mode, and a CLI
+        whose host declares `cli_capabilities` and that records
+        `cli_ui_from_vellum` as its own build's mode (None: no record)."""
         platform = "darwin-arm64"
-        hosts = {
-            rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: standalone_manifest_payload(capabilities),
-            rac.CONTROL_STANDALONE_HOST_CLI_MEMBER: standalone_host_payload(capabilities),
-        }
+        cli = set(rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION))
+        if cli_ui_from_vellum is None:
+            cli.discard(rac.CLI_UI_MODE_MEMBER)
         write_archive(
             root / rac.cli_asset_name(platform),
-            set(rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION)),
+            cli,
             as_zip=False,
             platform=platform,
-            payload_overrides=hosts,
+            payload_overrides={
+                rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: standalone_manifest_payload(cli_capabilities),
+                rac.CONTROL_STANDALONE_HOST_CLI_MEMBER: standalone_host_payload(cli_capabilities),
+                rac.CLI_UI_MODE_MEMBER: cli_ui_mode_payload(bool(cli_ui_from_vellum)),
+            },
         )
+        contract = sorted(
+            STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
+        )
+        sdk_capabilities = contract if ui_from_vellum == "ON" else STANDALONE_GPU_CAPABILITIES
         write_archive(
             root / rac.sdk_asset_name(platform),
             set(rac.required_sdk_members(
@@ -2633,40 +2666,58 @@ class SdkUiSourceDetection(unittest.TestCase):
             platform=platform,
             payload_overrides={
                 **(vellum_mode_sdk_overrides(platform) if ui_from_vellum == "ON" else {}),
-                rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(capabilities),
-                rac.CONTROL_STANDALONE_HOST_SDK_MEMBER: standalone_host_payload(capabilities),
+                rac.CONTROL_STANDALONE_HOST_SDK_MANIFEST: standalone_manifest_payload(sdk_capabilities),
+                rac.CONTROL_STANDALONE_HOST_SDK_MEMBER: standalone_host_payload(sdk_capabilities),
                 rac.SDK_PULP_CONFIG_MEMBER: (
                     f'set(PULP_SDK_UI_FROM_VELLUM "{ui_from_vellum}")\n'.encode()
                 ),
             },
         )
 
-    def test_verify_platform_reads_the_sdk_for_both_archives(self) -> None:
+    def verify(self, root: Path) -> None:
+        rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False)
+
+    def test_vellum_mode_sdk_beside_a_pulp_ui_cli_verifies(self) -> None:
+        # The release ships both: the SDK built in the Vellum UI mode, the CLI
+        # built with Pulp's own UI and a host that declares GPU health.
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "ON", False)
+            self.verify(Path(td))
+
+    def test_cli_host_is_judged_by_the_cli_record_not_the_sdk(self) -> None:
         contract = sorted(
             STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
         )
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            self._platform(root, contract, "ON")
-            rac.verify_platform(root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False)
-        # Control: the same contract hosts in an SDK with Pulp's own UI fail,
-        # so the pass above came from the SDK's flag.
+            self._platform(Path(td), contract, "OFF", True)
+            self.verify(Path(td))
+        # Control: the same contract host recorded as a Pulp-UI build is
+        # refused, so the pass above came from the CLI's own record.
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            self._platform(root, contract, "OFF")
+            self._platform(Path(td), contract, "ON", False)
             with self.assertRaisesRegex(rac.ContentError, "capabilities"):
-                rac.verify_platform(
-                    root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False
-                )
+                self.verify(Path(td))
 
-    def test_verify_platform_refuses_a_full_host_in_a_vellum_sdk(self) -> None:
+    def test_cli_without_a_recorded_mode_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            self._platform(root, STANDALONE_GPU_CAPABILITIES, "ON")
-            with self.assertRaisesRegex(rac.ContentError, "capabilities"):
-                rac.verify_platform(
-                    root, "darwin-arm64", VERSION, SOURCE_SHA, native_signatures=False
-                )
+            self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "ON", None)
+            with self.assertRaisesRegex(rac.ContentError, rac.CLI_UI_MODE_MEMBER):
+                self.verify(Path(td))
+
+    def test_malformed_cli_mode_record_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = standalone_capability_archive(Path(td), STANDALONE_GPU_CAPABILITIES)
+            with tarfile.open(path, "r:gz") as source:
+                members = [(m, source.extractfile(m).read() if m.isfile() else None)
+                           for m in source.getmembers()]
+            with tarfile.open(path, "w:gz") as target:
+                for info, data in members:
+                    if info.name == rac.CLI_UI_MODE_MEMBER:
+                        data = b'{"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": "OFF"}\n'
+                        info.size = len(data)
+                    target.addfile(info, io.BytesIO(data) if data is not None else None)
+            with self.assertRaisesRegex(rac.ContentError, "must be"):
+                rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_the_installed_config_template_sets_the_flag_the_reader_parses(self) -> None:
         # Control: the reader is only meaningful if the template writes the
@@ -2733,9 +2784,9 @@ class VellumModeSdkArchive(unittest.TestCase):
         with self.assertRaisesRegex(rac.ContentError, "agent-capability-handoff.json"):
             self.verify(members)
 
-    def test_mode_sdk_handoff_must_not_claim_an_importer(self) -> None:
+    def test_mode_sdk_handoff_must_record_the_mode(self) -> None:
         handoff = member_payload("pulp-sdk/share/pulp/agent-capability-handoff.json", self.PLATFORM)
-        with self.assertRaisesRegex(rac.ContentError, "records a Pulp design importer"):
+        with self.assertRaisesRegex(rac.ContentError, "records ui_from_vellum false"):
             self.verify(self.members(),
                         {"pulp-sdk/share/pulp/agent-capability-handoff.json": handoff})
 
@@ -2774,7 +2825,8 @@ class StandaloneHostCapabilityMarkers(unittest.TestCase):
         STANDALONE_BASE_CAPABILITIES + list(rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES)
     )
 
-    def _cli(self, root: Path, capabilities: list[str], omit: tuple[str, ...] = ()) -> Path:
+    def _cli(self, root: Path, capabilities: list[str], omit: tuple[str, ...] = (),
+             ui_from_vellum: bool = False) -> Path:
         path = root / rac.cli_asset_name("darwin-arm64")
         write_archive(
             path,
@@ -2784,6 +2836,7 @@ class StandaloneHostCapabilityMarkers(unittest.TestCase):
             payload_overrides={
                 rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: standalone_manifest_payload(capabilities),
                 rac.CONTROL_STANDALONE_HOST_CLI_MEMBER: standalone_host_payload(capabilities, omit),
+                rac.CLI_UI_MODE_MEMBER: cli_ui_mode_payload(ui_from_vellum),
             },
         )
         return path
@@ -2798,15 +2851,15 @@ class StandaloneHostCapabilityMarkers(unittest.TestCase):
 
     def test_contract_host_carrying_every_marker_verifies(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            path = self._cli(Path(td), self.CONTRACT)
-            rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
+            path = self._cli(Path(td), self.CONTRACT, ui_from_vellum=True)
+            rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_contract_declared_without_its_markers_is_refused(self) -> None:
         for missing in rac.CONTROL_STANDALONE_HOST_CONTRACT_CAPABILITIES:
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as td:
-                path = self._cli(Path(td), self.CONTRACT, omit=(missing,))
+                path = self._cli(Path(td), self.CONTRACT, omit=(missing,), ui_from_vellum=True)
                 with self.assertRaisesRegex(rac.ContentError, "missing markers"):
-                    rac.verify_cli_archive(path, "darwin-arm64", VERSION, ui_from_vellum=True)
+                    rac.verify_cli_archive(path, "darwin-arm64", VERSION)
 
     def test_gpu_declared_without_its_marker_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
