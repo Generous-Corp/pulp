@@ -227,9 +227,12 @@ struct ClapPlugin : Plugin {
         cw.cocoa = (__bridge void*)parent;
         return gui->set_parent(p, &cw) && gui->show(p);
     }
-    bool resize_editor(double w, double h, std::string* note) override {
+    Resize resize_editor(double w, double h, std::string* note) override {
+        if (!gui->can_resize || !gui->set_size || !gui->can_resize(p)) {
+            *note += "can_resize=0 ";
+            return Resize::unsupported;
+        }
         uint32_t aw = (uint32_t)w, ah = (uint32_t)h;
-        const bool can = gui->can_resize ? gui->can_resize(p) : false;
         if (gui->adjust_size)
             gui->adjust_size(p, &aw, &ah);
         // Host order: resize the parent first, then tell the plug-in. The other order lets the
@@ -238,9 +241,17 @@ struct ClapPlugin : Plugin {
         [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
         const bool ok = gui->set_size(p, aw, ah);
         std::ostringstream n;
-        n << "can_resize=" << can << " set_size(" << aw << "x" << ah << ")=" << ok << " ";
+        n << "set_size(" << aw << "x" << ah << ")=" << ok << " ";
         *note += n.str();
-        return ok;
+        if (ok)
+            return Resize::ok;
+        // Refused: put the window back around the size the editor kept.
+        uint32_t cw = 0, ch = 0;
+        if (gui->get_size(p, &cw, &ch)) {
+            [g_window setContentSize:NSMakeSize(cw, ch)];
+            [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        }
+        return Resize::rejected;
     }
     void close_editor() override {
         if (gui) {
@@ -479,15 +490,20 @@ struct AuPlugin : Plugin {
         [parent addSubview:view];
         return true;
     }
-    bool resize_editor(double w, double h, std::string* note) override {
+    // An AU v2 Cocoa view is sized by its host; a view that keeps another size refused.
+    Resize resize_editor(double w, double h, std::string* note) override {
         [g_window setContentSize:NSMakeSize(w, h)];
         [view setFrameSize:NSMakeSize(w, h)];
         [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        const NSSize got = view.frame.size;
         std::ostringstream n;
-        n << "au view now " << (int)view.frame.size.width << "x" << (int)view.frame.size.height
-          << " ";
+        n << "au view now " << (int)got.width << "x" << (int)got.height << " ";
         *note += n.str();
-        return true;
+        if (std::fabs(got.width - w) < 0.5 && std::fabs(got.height - h) < 0.5)
+            return Resize::ok;
+        [g_window setContentSize:got];
+        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        return Resize::rejected;
     }
     void close_editor() override {
         [view removeFromSuperview];

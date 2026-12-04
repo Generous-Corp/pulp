@@ -473,20 +473,28 @@ struct Vst3Plugin : Plugin {
         return pv && pv->attached((__bridge void*)parent, Steinberg::kPlatformTypeNSView) ==
                          Steinberg::kResultOk;
     }
-    bool resize_editor(double w, double h, std::string* note) override {
+    Resize resize_editor(double w, double h, std::string* note) override {
         using namespace Steinberg;
+        if (!pv || pv->canResize() != kResultTrue) {
+            *note += "canResize=0 ";
+            return Resize::unsupported;
+        }
         ViewRect r(0, 0, (int32)w, (int32)h);
-        const bool can = pv && pv->canResize() == kResultTrue;
-        if (pv)
-            pv->checkSizeConstraint(&r);
+        pv->checkSizeConstraint(&r);
         [g_window setContentSize:NSMakeSize(r.getWidth(), r.getHeight())];
         [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-        const bool ok = pv && pv->onSize(&r) == kResultOk;
+        const bool ok = pv->onSize(&r) == kResultOk;
         std::ostringstream n;
-        n << "canResize=" << can << " onSize(" << r.getWidth() << "x" << r.getHeight() << ")=" << ok
-          << " ";
+        n << "onSize(" << r.getWidth() << "x" << r.getHeight() << ")=" << ok << " ";
         *note += n.str();
-        return ok;
+        if (ok)
+            return Resize::ok;
+        ViewRect cur{};
+        if (pv->getSize(&cur) == kResultOk) {
+            [g_window setContentSize:NSMakeSize(cur.getWidth(), cur.getHeight())];
+            [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        }
+        return Resize::rejected;
     }
     void close_editor() override {
         if (pv) {

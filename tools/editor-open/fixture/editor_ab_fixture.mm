@@ -56,8 +56,11 @@ void paint(std::vector<uint32_t>& px, size_t w, size_t h, Frame f) {
     if (f == Frame::uniform)
         return;
     if (f == Frame::background_line) {
+        // One white row on a row index divisible by 8, so a sparse luminance grid sees it: the
+        // frame has contrast, yet under 2% of its pixels differ from the background.
+        const size_t row = (h / 2) & ~(size_t)7;
         for (size_t x = 0; x < w; ++x)
-            px[(h / 2) * w + x] = 0xffffffff;
+            px[row * w + x] = 0xffffffff;
         return;
     }
     for (size_t y = h / 4; y < h * 3 / 4; ++y)

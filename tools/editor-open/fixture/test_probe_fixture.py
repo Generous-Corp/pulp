@@ -216,6 +216,149 @@ def rt_audio_reports_whether_it_applied(ctx):
     return f
 
 
+def step(d, name):
+    return next((s for s in (d or {}).get("steps", []) if s["name"] == name), None)
+
+
+GOOD_SCRIPT = ("label turn\nclick 100 100\nlabel grow\nlive_resize 400 300 480 360 3 32\n"
+               "label look\nwatch 300\nreopen 1 200\n")
+
+
+@case(windowed=True)
+def good_editor_reads_clean(ctx):
+    """The well-behaved editor: attached, content early from Metal, every resize performed,
+    every reopen recorded, frames read back, and nothing drawing after the final close."""
+    f = []
+    rc, d, err, _ = ctx.run("good", "--check-frames", editor=True, script=GOOD_SCRIPT)
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if not d:
+        return f
+    check(f, d.get("attach_ok") is True, f"attach_ok {d.get('attach_ok')!r}")
+    fc = d.get("editor_first_content_ms", -1)
+    check(f, 0 <= fc < 300 and d.get("first_content_via") == "metal",
+          f"first content {fc} via {d.get('first_content_via')!r}")
+    grow = step(d, "grow") or {}
+    check(f, grow.get("resize_results") == ["ok"] * 4, f"grow resize_results {grow.get('resize_results')!r}")
+    check(f, len(grow.get("resize_step_frames", [])) == 4 and len(grow.get("resize_step_main_ms", [])) == 4,
+          f"grow per-step lists {grow.get('resize_step_frames')!r} {grow.get('resize_step_main_ms')!r}")
+    check(f, (step(d, "turn") or {}).get("ops") == ["click"], f"turn ops {(step(d, 'turn') or {}).get('ops')!r}")
+    check(f, (step(d, "look") or {}).get("ops") == ["watch", "reopen"],
+          f"look ops {(step(d, 'look') or {}).get('ops')!r}")
+    ro = d.get("reopens", [])
+    check(f, len(ro) == 1 and ro[0].get("index") == 0 and ro[0].get("ok") is True
+          and ro[0].get("attach_ok") is True and ro[0].get("first_content_ms", -1) >= 0,
+          f"reopens {ro!r}")
+    of = d.get("opens_frames", {})
+    check(f, d.get("check_frames") is True and of.get("frames_observed", 0) > 0
+          and of.get("frames_observed", 0) + of.get("frames_unreadable", 0) <= of.get("frames_expected", 0),
+          f"opens_frames {of!r}")
+    if ro:
+        check(f, ro[0].get("frames_observed", 0) > 0, f"reopen frames {ro[0]!r}")
+    fin = step(d, "final_close")
+    check(f, fin is not None and fin.get("drawables_no_window") == 0,
+          f"final_close {fin and {k: fin[k] for k in ('frames', 'presents', 'drawables_no_window')}!r}")
+    check(f, d.get("render_errors") == 0, f"render_errors {d.get('render_errors')!r}")
+    return f
+
+
+@case(windowed=True)
+def drawrect_super_chain_does_not_recurse(ctx):
+    """A drawRect: subclass that calls super over a base that also overrides it is drawn once."""
+    f = []
+    rc, d, err, _ = ctx.run("super_draw", editor=True)
+    check(f, rc == 0 and d is not None, f"exit {rc} (a recursing hook crashes): {err.strip()[-200:]}")
+    if d:
+        op = step(d, "editor_open") or {}
+        check(f, op.get("cpu_draws", 0) > 0, f"cpu_draws {op.get('cpu_draws')!r}")
+        check(f, d.get("first_content_via") in ("cpu", "forced") and d.get("editor_first_content_ms", -1) >= 0,
+              f"first content {d.get('editor_first_content_ms')} via {d.get('first_content_via')!r}")
+    return f
+
+
+@case(windowed=True)
+def cpu_content_is_judged_by_its_pixels(ctx):
+    """A CPU editor that draws only background for 700 ms has its first content after that."""
+    f = []
+    rc, d, err, _ = ctx.run("cpu_late", editor=True)
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if d:
+        fc = d.get("editor_first_content_ms", -1)
+        check(f, fc >= 650 and d.get("first_content_via") in ("cpu", "forced"),
+              f"first content {fc} via {d.get('first_content_via')!r}; content appears at 700 ms")
+    return f
+
+
+@case(windowed=True)
+def background_renderer_is_counted(ctx):
+    """Drawables taken and presented off the main thread count for the step and the open."""
+    f = []
+    rc, d, err, _ = ctx.run("background_render", "--check-frames", editor=True)
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if d:
+        op = step(d, "editor_open") or {}
+        check(f, op.get("frames", 0) > 0 and op.get("presents", 0) > 0,
+              f"editor_open frames {op.get('frames')!r} presents {op.get('presents')!r}")
+        check(f, op.get("drawables_no_window") == 0, f"drawables_no_window {op.get('drawables_no_window')!r}")
+        check(f, d.get("first_content_via") == "metal" and d.get("editor_first_content_ms", -1) >= 0,
+              f"first content {d.get('editor_first_content_ms')} via {d.get('first_content_via')!r}")
+        check(f, d.get("opens_frames", {}).get("frames_expected", 0) > 0, f"opens_frames {d.get('opens_frames')!r}")
+    return f
+
+
+RESIZE_SCRIPT = "label grow\nresize 480 360\nlive_resize 400 300 480 360 2 32\n"
+
+
+@case(windowed=True)
+def resize_outcomes_are_reported(ctx):
+    """A refused resize reads rejected, an unoffered one unsupported; neither counts frames."""
+    f = []
+    for mode, want in (("reject_resize", "rejected"), ("fixed_size", "unsupported"), ("good", "ok")):
+        rc, d, err, _ = ctx.run(mode, editor=True, script=RESIZE_SCRIPT)
+        grow = step(d, "grow") or {}
+        check(f, rc == 0 and grow.get("resize_results") == [want] * 4,
+              f"{mode}: exit {rc}, resize_results {grow.get('resize_results')!r}")
+        n = 4 if want == "ok" else 0
+        check(f, len(grow.get("resize_step_frames", [None] * 9)) == n,
+              f"{mode}: resize_step_frames {grow.get('resize_step_frames')!r}")
+    return f
+
+
+@case(windowed=True)
+def drawing_after_final_close_is_seen(ctx):
+    """An editor whose detached layer keeps presenting after close shows it in final_close."""
+    f = []
+    rc, d, err, _ = ctx.run("draw_after_close", editor=True)
+    fin = step(d, "final_close")
+    check(f, rc == 0 and fin is not None, f"exit {rc}, final_close {fin is not None}")
+    if fin:
+        check(f, fin.get("drawables_no_window", 0) > 0 and fin.get("presents", 0) > 0,
+              f"final_close drawables_no_window {fin.get('drawables_no_window')!r} presents {fin.get('presents')!r}")
+    return f
+
+
+@case(windowed=True)
+def blank_and_detached_frames_are_not_content(ctx):
+    """Background-only frames, and content from a layer in no window, do not end the wait."""
+    f = []
+    for mode in ("blank_first_frame", "detached_first_frame"):
+        rc, d, err, _ = ctx.run(mode, editor=True)
+        fc = (d or {}).get("editor_first_content_ms", -1)
+        check(f, rc == 0 and fc >= 350 and (d or {}).get("first_content_via") == "metal",
+              f"{mode}: exit {rc}, first content {fc} via {(d or {}).get('first_content_via')!r}; "
+              "real content starts at 400 ms")
+    return f
+
+
+@case(windowed=True)
+def attach_failure_is_reported(ctx):
+    """An editor that refuses its parent window is attach_ok false and exit 4."""
+    f = []
+    rc, d, err, _ = ctx.run("attach_fail", editor=True, script="label a\nclick 10 10\n")
+    check(f, rc == 4 and d is not None and d.get("attach_ok") is False,
+          f"exit {rc}, attach_ok {(d or {}).get('attach_ok')!r}")
+    return f
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", required=True)

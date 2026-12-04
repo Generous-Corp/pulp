@@ -35,10 +35,17 @@
 // text, scroll, resize, live_resize, watch) before the first label, two watches under one
 // label, or a label used twice. Each step reports the ops it ran ("ops").
 // A step named idle* is not interaction.
-// Output: one JSON object, "schema_version": 2, every string escaped.
-// Exit: 0 written, 2 usage, 3 load or setup failed (no stereo I/O, a refused format, a failed
-// activate or start), 5 an output file could not be written. A block the plug-in reports failed
-// is counted in render_errors and left out of the WAV.
+// Output: one JSON object, "schema_version": 2, every string escaped. "attach_ok" is false when
+// the editor was not requested (--no-editor) or did not open. The final close is the step
+// "final_close", observed for 500 ms after the editor closed. Each open (opens_frames for the
+// first, frames_* in each reopens entry) counts the frames its in-window layers presented,
+// read back and failed to read back (readback runs only with --check-frames). Each resize
+// request reports ok, rejected or unsupported in resize_results; resize_step_frames and
+// resize_step_main_ms cover the performed ones. A block the plug-in reports failed is counted
+// in render_errors and left out of the WAV.
+// Exit: 0 written; 4 written, but the requested editor did not open or attach; 2 usage or
+// script error; 3 load or setup failed (no stereo I/O, a refused format, a failed activate or
+// start); 5 an output file could not be written.
 
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -89,6 +96,9 @@ using Clock = std::chrono::steady_clock;
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #endif
 
+@interface EditorAbWindow : NSWindow
+@end
+
 namespace {
 
 double now_ms() {
@@ -96,33 +106,43 @@ double now_ms() {
 }
 
 // ── per-step record ──────────────────────────────────────────────────────────
+// Steps are created and closed on the main thread. Hooks that can run on a renderer's own
+// thread (nextDrawable, presentDrawable:, presented handlers) touch a step only under g_mu and
+// never touch AppKit; the main thread reads those fields under g_mu while the editor is open.
 struct Step {
     std::string name;
     double start_ms = 0, end_ms = 0;
-    std::vector<double> drawables;
+    std::vector<double> drawables; // g_mu
     int inval_full = 0, inval_partial = 0;
     std::vector<double> event_ms;
     std::vector<double> event_start_ms; // probe clock; see "clock" to map into a trace
     std::map<uint32_t, std::pair<double, double>> changed;
     std::string note;
-    double cpu_user_ms = 0, cpu_sys_ms = 0;
-    int transaction_presents = 0; // presentsWithTransaction set to YES
+    double cpu_user_ms = 0, cpu_sys_ms = 0;         // process CPU when the step started
+    double cpu_end_user_ms = 0, cpu_end_sys_ms = 0; // and when it ended
+    int transaction_presents = 0;                   // presentsWithTransaction set to YES (g_mu)
     int cpu_draws = 0;
     double cpu_draw_ms = 0;       // drawRect: calls in the editor (CPU-drawn editors)
     int drawables_in_handler = 0; // nextDrawable while an injected input event is being handled
-    int drawables_no_window =
-        0; // nextDrawable from a layer that is in no window (never composited)
+    int drawables_no_window = 0;  // nextDrawable from a layer in no window (never composited)
     int presents_in_handler = 0;  // -present while an injected input event is being handled
-    std::vector<double> presents; // -present call times
+    std::vector<double> presents; // -present call times (g_mu)
     int watch_frames = 0,
-        watch_changed = 0;               // watch op: frames seen and frames whose content changed
-    std::vector<int> resize_step_frames; // live_resize: frames painted per step
-    std::vector<std::string> ops;        // script ops run in this step
+        watch_changed = 0; // watch op: frames seen and frames whose content changed
+    std::vector<std::string> resize_results; // one per resize request: ok, rejected, unsupported
+    std::vector<int> resize_step_frames;     // frames painted after each performed resize
+    std::vector<double> resize_step_main_ms; // main-thread time of each performed resize
+    std::vector<std::string> ops;            // script ops run in this step
 };
+std::mutex g_mu;
 std::deque<Step> g_steps;
-Step* g_cur = nullptr;
+Step* g_cur = nullptr; // g_mu for readers off the main thread; null once the run has ended
 NSView* g_root = nil;
 NSWindow* g_window = nil;
+size_t cur_drawables() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_cur ? g_cur->drawables.size() : 0;
+}
 
 // ── audio thread record ─────────────────────────────────────────────────────
 struct BlockRec {
@@ -136,44 +156,75 @@ std::vector<BlockRec> g_blocks;
 std::atomic<bool> g_audio_run{false};
 double g_budget_ms = 0;
 
+// ── opens ────────────────────────────────────────────────────────────────────
+// Every editor open and every close bumps the generation. A frame, presented callback or
+// content reading carries the generation it was registered under and is dropped, or kept with
+// its own open, when it completes after the editor it belongs to has closed or reopened.
+std::atomic<int> g_gen{0};
+struct OpenFrames {
+    int expected = 0;   // presents from an in-window layer while this open was current
+    int observed = 0;   // of those, read back
+    int unreadable = 0; // of those, the readback failed or the pixel format is not read
+};
+std::map<int, OpenFrames> g_open_frames; // by generation (g_mu)
+std::atomic<int> g_open_inwin_drawables{0};
+// First content of the current open: time, how it was seen, and the open it belongs to (g_mu).
+struct Content {
+    int gen = -1;
+    double at = -1;
+    std::string via;
+} g_content;
+void note_content(double at, const char* via, int gen) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_content.gen == gen && g_content.at < 0) {
+        g_content.at = at;
+        g_content.via = via;
+    }
+}
+
 // ── swizzles ─────────────────────────────────────────────────────────────────
 IMP g_orig_nd = nullptr, g_orig_snd = nullptr, g_orig_sndr = nullptr;
 // Snapshots: while g_capture_next is set, the next drawable the editor asks for is kept so its
 // texture (the presented frame) can be read back. framebufferOnly is cleared so it can be copied.
-bool g_capture_next = false;
-id g_captured = nil;
+bool g_capture_next = false; // g_mu
+id g_captured = nil;         // g_mu
 // Film: while on, every drawable the editor takes is read back once it has been presented, so a
 // frame that presents for one vsync (a cleared canvas before its redraw) is caught.
-bool g_filming = false;
+std::atomic<bool> g_filming{false};
 void film_frame(id<MTLDrawable> d, int idx, double t_ms);
-int g_film_idx = 0;
-bool g_in_handler = false; // an injected input event (or resize step) is being dispatched
-int g_attach_frames = -1;  // drawables taken while the editor is created and attached
+std::atomic<int> g_film_idx{0};
+bool g_in_handler = false; // an injected input event (or resize step) is being dispatched (main)
+int g_attach_frames = -1;  // drawables taken while the editor is created and attached (g_mu)
 IMP g_orig_present = nullptr;
+std::once_flag g_present_once;
 // Dawn presents with -[MTLCommandBuffer presentDrawable:]; the command buffer class is private,
 // so the hook goes on whichever class defines that method for this device's command buffers.
-// First content: the editor's first frame that shows something (not a uniform fill), timed at
-// the presentDrawable: call that put it on screen, or at the end of the first drawRect: for an
-// editor that draws on the CPU. Seeking runs from editor creation until it is found.
+// First content: the open's first frame that shows something (the same blank test the frame
+// gates use), from a layer in the window, timed at the presentDrawable: call that put it on
+// screen; or, for an editor that draws on the CPU, at the end of the first drawRect: whose
+// rendering is not blank. Seeking runs from editor creation until it is found.
 std::atomic<bool> g_seek_content{false};
-std::atomic<double> g_first_content_at{-1};
-std::string g_first_content_via;
 const void* kPresentTimeKey = &kPresentTimeKey;
-void note_content(double at, const char* via) {
-    double expected = -1;
-    if (g_first_content_at.compare_exchange_strong(expected, at)) {
-        g_first_content_via = via;
-        g_seek_content = false;
-    }
-}
+const void* kPresentCountedKey = &kPresentCountedKey;
+const void* kCheckGenKey = &kCheckGenKey;
 void probe_present(id self, SEL sel, id drawable) {
-    if (g_seek_content && drawable)
-        objc_setAssociatedObject(drawable, kPresentTimeKey, @(now_ms()),
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (g_cur && [NSThread isMainThread]) {
-        g_cur->presents.push_back(now_ms());
-        if (g_in_handler)
-            g_cur->presents_in_handler++;
+    const double t = now_ms();
+    if (drawable) {
+        objc_setAssociatedObject(drawable, kPresentTimeKey, @(t), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (NSNumber* g = objc_getAssociatedObject(drawable, kCheckGenKey)) {
+            objc_setAssociatedObject(drawable, kPresentCountedKey, @YES,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_open_frames[g.intValue].expected++;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_cur) {
+            g_cur->presents.push_back(t);
+            if (g_in_handler && [NSThread isMainThread])
+                g_cur->presents_in_handler++;
+        }
     }
     reinterpret_cast<void (*)(id, SEL, id)>(g_orig_present)(self, sel, drawable);
 }
@@ -194,22 +245,23 @@ void hook_present(id<MTLDevice> dev) {
         }
     }
 }
-void watch_frame(id<MTLDrawable> d);
-void content_frame(id<MTLDrawable> d);
-bool g_watching = false;
+void watch_frame(id<MTLDrawable> d, int watch_gen);
+void content_frame(id<MTLDrawable> d, int gen);
+std::atomic<bool> g_watching{false};
+std::atomic<int> g_watch_gen{0};
 // --check-frames: every presented frame is read back once it is on screen and recorded with
 // its size, whether it is a uniform fill, and a 32x24 luminance thumbnail, so empty frames,
 // one-frame flashes and size pops can be found afterwards. It costs a readback per frame, so it
 // belongs in a run of its own, never in one whose timings are compared.
-// Every CAMetalLayer the editor took a drawable from, held weakly: those still alive after the
-// editor closed are layers the plug-in leaked.
+// Every CAMetalLayer the editor took a drawable from, held weakly (g_mu): those still alive after
+// the editor closed are layers the plug-in leaked.
 NSHashTable* g_layers = nil;
 bool g_check_frames = false;
 bool under_root(NSView* v);
-void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window);
+void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window, int gen);
 // Whether a layer is composited: its hosting view (the first layer up the tree whose delegate is
 // a view) sits under the probe window's content view. A frame presented by a layer in no window
-// reaches no screen; it is counted, but not judged as something a user saw.
+// reaches no screen; it is counted, but not judged as something a user saw. Main thread only.
 bool layer_in_window(CALayer* layer) {
     for (CALayer* l = layer; l; l = l.superlayer) {
         id del = l.delegate;
@@ -220,46 +272,99 @@ bool layer_in_window(CALayer* layer) {
     }
     return false;
 }
+// What the main thread last saw of each layer, for drawables taken on other threads: whether it
+// was in the window, and under which open (g_mu). Refreshed on every pump.
+std::map<void*, std::pair<int, bool>> g_layer_in_window;
+enum class InWin { no, yes, unknown };
+void refresh_layer_cache() {
+    NSArray* layers = nil;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        layers = g_layers ? [g_layers allObjects] : nil;
+    }
+    if (!layers.count)
+        return;
+    const int gen = g_gen;
+    std::vector<std::pair<void*, bool>> seen;
+    for (CALayer* l in layers)
+        seen.push_back({(__bridge void*)l, layer_in_window(l)});
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [ptr, in] : seen)
+        g_layer_in_window[ptr] = {gen, in};
+}
 id probe_next_drawable(id self, SEL sel) {
-    if (g_cur && [NSThread isMainThread])
-        g_cur->drawables.push_back(now_ms());
-    if (g_cur && g_in_handler && [NSThread isMainThread])
-        g_cur->drawables_in_handler++;
-    if (g_attach_frames >= 0)
-        g_attach_frames++;
-    if (!g_layers)
-        g_layers = [NSHashTable weakObjectsHashTable];
-    [g_layers addObject:self];
-    if ((g_watching || g_seek_content || g_check_frames) && ((CAMetalLayer*)self).framebufferOnly)
-        ((CAMetalLayer*)self).framebufferOnly = NO;
-    if ((g_capture_next || g_filming) && ((CAMetalLayer*)self).framebufferOnly)
+    const bool main = [NSThread isMainThread];
+    const int gen = g_gen;
+    InWin iw = InWin::unknown;
+    if (main)
+        iw = layer_in_window((CALayer*)self) ? InWin::yes : InWin::no;
+    std::string step_name = "open";
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (main) {
+            g_layer_in_window[(__bridge void*)self] = {gen, iw == InWin::yes};
+        } else if (auto it = g_layer_in_window.find((__bridge void*)self);
+                   it != g_layer_in_window.end() && it->second.first == gen) {
+            iw = it->second.second ? InWin::yes : InWin::no;
+        }
+        if (!g_layers)
+            g_layers = [NSHashTable weakObjectsHashTable];
+        [g_layers addObject:self];
+        if (g_cur) {
+            step_name = g_cur->name;
+            g_cur->drawables.push_back(now_ms());
+            if (main && g_in_handler)
+                g_cur->drawables_in_handler++;
+            if (iw == InWin::no)
+                g_cur->drawables_no_window++;
+        }
+        if (g_attach_frames >= 0)
+            g_attach_frames++;
+    }
+    if (iw == InWin::yes)
+        g_open_inwin_drawables++;
+    bool capture;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        capture = g_capture_next;
+    }
+    if ((g_watching || g_seek_content || g_check_frames || capture || g_filming) &&
+        ((CAMetalLayer*)self).framebufferOnly)
         ((CAMetalLayer*)self).framebufferOnly = NO;
     id d = reinterpret_cast<id (*)(id, SEL)>(g_orig_nd)(self, sel);
-    if (g_capture_next && d) {
-        g_captured = d;
-        g_capture_next = false;
+    if (!d)
+        return d;
+    if (!g_orig_present) {
+        id<MTLDevice> dev = ((CAMetalLayer*)self).device;
+        std::call_once(g_present_once, [&] { hook_present(dev); });
     }
-    if (d && !g_orig_present)
-        hook_present(((CAMetalLayer*)self).device);
-    if (g_watching && d)
+    if (capture) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_capture_next) {
+            g_captured = d;
+            g_capture_next = false;
+        }
+    }
+    if (g_watching) {
+        const int wg = g_watch_gen;
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
-          watch_frame(dd);
+          watch_frame(dd, wg);
         }];
-    if (g_seek_content && d)
+    }
+    if (g_seek_content && iw == InWin::yes)
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
-          content_frame(dd);
+          content_frame(dd, gen);
         }];
-    const bool in_window = layer_in_window((CALayer*)self);
-    if (!in_window && g_cur && [NSThread isMainThread])
-        g_cur->drawables_no_window++;
-    if (g_check_frames && d) {
+    if (g_check_frames) {
         const double t = now_ms();
-        std::string step = g_cur ? g_cur->name : std::string("open");
+        const bool in_window = iw == InWin::yes;
+        if (in_window)
+            objc_setAssociatedObject(d, kCheckGenKey, @(gen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
-          check_frame(dd, t, step, in_window);
+          check_frame(dd, t, step_name, in_window, gen);
         }];
     }
-    if (g_filming && d) {
+    if (g_filming) {
         const int idx = g_film_idx++;
         const double t = now_ms();
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
@@ -274,24 +379,32 @@ bool under_root(NSView* v) {
             return true;
     return false;
 }
+extern bool g_sampling;
+// Invalidations are counted on the main thread only: off it, walking the view tree is unsafe.
 void probe_snd(NSView* self, SEL sel, BOOL flag) {
-    if (flag && g_cur && under_root(self))
-        g_cur->inval_full++;
+    if (flag && !g_sampling && [NSThread isMainThread] && under_root(self)) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_cur)
+            g_cur->inval_full++;
+    }
     reinterpret_cast<void (*)(id, SEL, BOOL)>(g_orig_snd)(self, sel, flag);
 }
 void probe_sndr(NSView* self, SEL sel, NSRect r) {
-    if (g_cur && under_root(self)) {
-        if (NSEqualRects(NSIntersectionRect(r, self.bounds), self.bounds))
-            g_cur->inval_full++;
-        else
-            g_cur->inval_partial++;
+    if (!g_sampling && [NSThread isMainThread] && under_root(self)) {
+        const bool full = NSEqualRects(NSIntersectionRect(r, self.bounds), self.bounds);
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_cur)
+            (full ? g_cur->inval_full : g_cur->inval_partial)++;
     }
     reinterpret_cast<void (*)(id, SEL, NSRect)>(g_orig_sndr)(self, sel, r);
 }
 IMP g_orig_pwt = nullptr;
 void probe_set_pwt(id self, SEL sel, BOOL v) {
-    if (v && g_cur)
-        g_cur->transaction_presents++;
+    if (v) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_cur)
+            g_cur->transaction_presents++;
+    }
     reinterpret_cast<void (*)(id, SEL, BOOL)>(g_orig_pwt)(self, sel, v);
 }
 void swizzle(Class cls, SEL sel, IMP repl, IMP* orig) {
@@ -299,6 +412,11 @@ void swizzle(Class cls, SEL sel, IMP repl, IMP* orig) {
 }
 
 // ── plug-in abstraction ─────────────────────────────────────────────────────
+// A resize request's outcome: performed, refused by the plug-in, or not offered by it at all.
+enum class Resize { ok, rejected, unsupported };
+const char* resize_name(Resize r) {
+    return r == Resize::ok ? "ok" : r == Resize::rejected ? "rejected" : "unsupported";
+}
 struct Plugin {
     virtual ~Plugin() = default;
     virtual bool load(const std::string& bundle) = 0;
@@ -313,7 +431,7 @@ struct Plugin {
     virtual bool set_param(uint32_t id, double v) = 0;
     virtual NSView* open_editor(NSSize* size) = 0; // returns the view, parented by caller
     virtual bool attach_into(NSView* parent) = 0;  // CLAP parents itself
-    virtual bool resize_editor(double w, double h, std::string* note) = 0;
+    virtual Resize resize_editor(double w, double h, std::string* note) = 0;
     virtual void close_editor() = 0;
     // State as an opaque blob, saved and restored through the format's own API.
     virtual bool save_state(std::vector<uint8_t>* blob, std::string* note) = 0;
@@ -350,48 +468,66 @@ std::string loaded_plugin_images() {
 }
 
 // ── CPU-drawn editors: count and time drawRect: on every editor view class that overrides it ──
-std::map<Class, IMP> g_draw_orig;
-void probe_draw_rect(NSView* self, SEL sel, NSRect r) {
-    IMP orig = nullptr;
-    for (Class c = object_getClass(self); c && !orig; c = class_getSuperclass(c)) {
-        auto it = g_draw_orig.find(c);
-        if (it != g_draw_orig.end())
-            orig = it->second;
-    }
-    const double t0 = now_ms();
-    if (orig)
-        reinterpret_cast<void (*)(id, SEL, NSRect)>(orig)(self, sel, r);
-    if (g_cur && [NSThread isMainThread]) {
-        g_cur->cpu_draws++;
-        g_cur->cpu_draw_ms += now_ms() - t0;
-    }
-    if (g_seek_content)
-        note_content(now_ms(), "cpu");
+// Each class that defines its own drawRect: gets its own trampoline bound to the implementation
+// it replaced, so a subclass whose drawRect: calls super runs the superclass's original next
+// (not its own again). Nested calls (that super chain) count as one draw.
+std::set<Class> g_draw_hooked;
+int g_draw_depth = 0; // main thread only
+bool g_sampling = false; // the probe itself is rendering the view tree; not the editor drawing
+void on_cpu_draw(double ms);
+void hook_class_draw(Class k, Method m) {
+    const IMP orig = method_getImplementation(m);
+    IMP tramp = imp_implementationWithBlock(^(NSView* view, NSRect r) {
+      const bool main = [NSThread isMainThread];
+      const bool outer = main && g_draw_depth == 0;
+      if (main)
+          ++g_draw_depth;
+      const double t0 = now_ms();
+      reinterpret_cast<void (*)(id, SEL, NSRect)>(orig)(view, @selector(drawRect:), r);
+      if (main)
+          --g_draw_depth;
+      if (outer && !g_sampling)
+          on_cpu_draw(now_ms() - t0);
+    });
+    method_setImplementation(m, tramp);
 }
 void hook_draw_rect(NSView* v) {
     static IMP base = class_getMethodImplementation([NSView class], @selector(drawRect:));
-    Class c = object_getClass(v);
-    Method m = class_getInstanceMethod(c, @selector(drawRect:));
-    // Hook the class that actually defines the override (once), so subclasses route through it.
-    for (Class k = c; k; k = class_getSuperclass(k)) {
+    // Hook every class up the chain that defines its own drawRect: (once each).
+    for (Class k = object_getClass(v); k && k != [NSView class]; k = class_getSuperclass(k)) {
+        if (g_draw_hooked.count(k))
+            continue;
         unsigned n = 0;
         Method* ms = class_copyMethodList(k, &n);
-        bool own = false;
+        Method own = nullptr;
         for (unsigned i = 0; i < n; ++i)
             if (method_getName(ms[i]) == @selector(drawRect:))
-                own = true;
+                own = ms[i];
         free(ms);
-        if (own) {
-            if (!g_draw_orig.count(k) &&
-                method_getImplementation(class_getInstanceMethod(k, @selector(drawRect:))) != base)
-                g_draw_orig[k] = method_setImplementation(
-                    class_getInstanceMethod(k, @selector(drawRect:)), (IMP)probe_draw_rect);
-            break;
+        if (own && method_getImplementation(own) != base) {
+            g_draw_hooked.insert(k);
+            hook_class_draw(k, own);
         }
     }
-    (void)m;
     for (NSView* c2 in v.subviews)
         hook_draw_rect(c2);
+}
+// CPU draws of the current open (main thread): how many, when the last one ended, and whether
+// the probe forced it.
+int g_open_cpu_draws = 0;
+double g_last_cpu_draw_end = -1;
+bool g_forcing = false, g_last_cpu_draw_forced = false;
+void on_cpu_draw(double ms) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_cur) {
+            g_cur->cpu_draws++;
+            g_cur->cpu_draw_ms += ms;
+        }
+    }
+    ++g_open_cpu_draws;
+    g_last_cpu_draw_end = now_ms();
+    g_last_cpu_draw_forced = g_forcing;
 }
 // Image loads: dyld reports each image as it is added; the gap from the previous add is that
 // image's share of the plug-in's load time (mapping, binding and the previous image's work).
@@ -490,13 +626,16 @@ void watch_note(uint64_t f) {
     g_watch_prev = f;
     g_watch_have_prev = true;
 }
-void watch_frame(id<MTLDrawable> d) {
+// A frame presented for a watch that has already ended is dropped.
+void watch_frame(id<MTLDrawable> d, int watch_gen) {
+    if (watch_gen != g_watch_gen)
+        return;
     std::vector<uint8_t> px;
     size_t w = 0, h = 0;
-    if (tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h))
+    if (tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h) && watch_gen == g_watch_gen)
         watch_note(fingerprint(px, w, h, w));
 }
-// Content means more than a uniform fill: luminance spread over a sparse grid of at least 16.
+// Uniform: luminance spread over a sparse grid under 16.
 bool has_content(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px) {
     unsigned lo = 255, hi = 0;
     for (size_t y = 0; y < h; y += 8)
@@ -508,14 +647,53 @@ bool has_content(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stri
         }
     return hi - lo >= 16;
 }
-void content_frame(id<MTLDrawable> d) {
-    if (!g_seek_content)
+// Share of a sparse pixel grid that is NOT the frame's most common colour (5 bits per
+// channel). A cleared or background-only frame reads near 0 even when a few lines of chrome
+// lift its luminance spread above the uniform threshold.
+double nondominant_pct(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px) {
+    std::map<uint32_t, uint32_t> hist;
+    uint32_t n = 0;
+    for (size_t y = 0; y < h; y += 4)
+        for (size_t x = 0; x < w; x += 4) {
+            const uint8_t* q = &px[(y * stride_px + x) * 4];
+            ++hist[((uint32_t)(q[0] >> 3) << 10) | ((uint32_t)(q[1] >> 3) << 5) | (q[2] >> 3)];
+            ++n;
+        }
+    uint32_t top = 0;
+    for (auto& [k, c] : hist)
+        top = std::max(top, c);
+    return n ? 100.0 * (n - top) / n : 0.0;
+}
+// Blank, as the frame gates judge it: a uniform fill, or background only (under 2% of pixels
+// away from the dominant colour). First content is the first frame that is not blank.
+constexpr double kBackgroundOnlyPct = 2.0;
+bool frame_blank(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px) {
+    return !has_content(px, w, h, stride_px) || nondominant_pct(px, w, h, stride_px) < kBackgroundOnlyPct;
+}
+// A presented frame of the open `gen`, from a layer that was in the window: first content if it
+// is not blank. A frame finishing after its open closed is dropped.
+void content_frame(id<MTLDrawable> d, int gen) {
+    if (!g_seek_content || gen != g_gen)
         return;
     NSNumber* at = objc_getAssociatedObject(d, kPresentTimeKey);
     std::vector<uint8_t> px;
     size_t w = 0, h = 0;
-    if (at && tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h) && has_content(px, w, h, w))
-        note_content(at.doubleValue, "metal");
+    if (tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h) && !frame_blank(px, w, h, w))
+        note_content(at ? at.doubleValue : now_ms(), "metal", gen);
+}
+// The editor's view tree as the CPU draws it, rendered by the probe; true if blank or unreadable.
+bool root_blank() {
+    if (!g_root || NSIsEmptyRect(g_root.bounds))
+        return true;
+    g_sampling = true;
+    NSBitmapImageRep* rep = [g_root bitmapImageRepForCachingDisplayInRect:g_root.bounds];
+    [g_root cacheDisplayInRect:g_root.bounds toBitmapImageRep:rep];
+    g_sampling = false;
+    if (!rep || rep.bitsPerPixel != 32 || rep.isPlanar || !rep.bitmapData)
+        return true;
+    std::vector<uint8_t> px((size_t)rep.bytesPerRow * rep.pixelsHigh);
+    memcpy(px.data(), rep.bitmapData, px.size());
+    return frame_blank(px, rep.pixelsWide, rep.pixelsHigh, rep.bytesPerRow / 4);
 }
 
 struct CheckedFrame {
@@ -527,29 +705,24 @@ struct CheckedFrame {
     double nondominant_pct; // pixels whose 5-bit colour differs from the most common one
     std::string thumb;      // 32x24 luminance, hex
 };
-// Share of a sparse pixel grid that is NOT the frame's most common colour (5 bits per
-// channel). A cleared or background-only frame reads near 0 even when a few lines of chrome
-// lift its luminance spread above the uniform threshold.
-double nondominant_pct(const std::vector<uint8_t>& px, size_t w, size_t h) {
-    std::map<uint32_t, uint32_t> hist;
-    uint32_t n = 0;
-    for (size_t y = 0; y < h; y += 4)
-        for (size_t x = 0; x < w; x += 4) {
-            const uint8_t* q = &px[(y * w + x) * 4];
-            ++hist[((uint32_t)(q[0] >> 3) << 10) | ((uint32_t)(q[1] >> 3) << 5) | (q[2] >> 3)];
-            ++n;
-        }
-    uint32_t top = 0;
-    for (auto& [k, c] : hist)
-        top = std::max(top, c);
-    return n ? 100.0 * (n - top) / n : 0.0;
-}
 std::mutex g_checked_mu;
 std::vector<CheckedFrame> g_checked;
-void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window) {
+// Every presented frame is read back. One from an in-window layer counts toward its open's
+// expected frames (if presentDrawable: did not already count it) and then observed or
+// unreadable: a failed readback is never silently dropped.
+void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window, int gen) {
     std::vector<uint8_t> px;
     size_t w = 0, h = 0;
-    if (!tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h))
+    const bool read = tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h);
+    if (in_window) {
+        const bool counted = objc_getAssociatedObject(d, kPresentCountedKey) != nil;
+        std::lock_guard<std::mutex> lk(g_mu);
+        OpenFrames& of = g_open_frames[gen];
+        if (!counted)
+            of.expected++;
+        (read ? of.observed : of.unreadable)++;
+    }
+    if (!read)
         return;
     constexpr int TW = 32, TH = 24;
     static const char* hex = "0123456789abcdef";
@@ -570,8 +743,8 @@ void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window) 
             thumb += hex[v >> 4];
             thumb += hex[v & 15];
         }
+    const double nd = nondominant_pct(px, w, h, w);
     std::lock_guard<std::mutex> lk(g_checked_mu);
-    const double nd = nondominant_pct(px, w, h);
     g_checked.push_back(
         {t, std::move(step), w, h, !has_content(px, w, h, w), in_window, nd, std::move(thumb)});
 }
@@ -617,19 +790,33 @@ std::string snapshot(const std::string& path) {
 std::string snapshot_impl(const std::string& path) {
     if (!g_root)
         return "snapshot: no editor ";
-    g_captured = nil;
-    g_capture_next = true;
+    auto captured = [] {
+        std::lock_guard<std::mutex> lk(g_mu);
+        return g_captured != nil;
+    };
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_captured = nil;
+        g_capture_next = true;
+    }
     const double until = now_ms() + 1500;
     force_repaint(g_root);
-    while (!g_captured && now_ms() < until) {
+    while (!captured() && now_ms() < until) {
         pump(16);
-        if (!g_captured)
+        if (!captured())
             force_repaint(g_root);
     }
-    g_capture_next = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_capture_next = false;
+    }
     pump(150); // let the captured frame finish rendering and present
-    id<CAMetalDrawable> d = g_captured;
-    g_captured = nil;
+    id<CAMetalDrawable> d;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        d = g_captured;
+        g_captured = nil;
+    }
     if (!d)
         return "snapshot: no frame ";
     id<MTLTexture> t = d.texture;
@@ -699,6 +886,7 @@ void pump(double ms) {
         @autoreleasepool {
             [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
                                   beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+            refresh_layer_cache();
         }
 }
 NSView* g_target = nil;
@@ -823,8 +1011,146 @@ double footprint_mb() {
         return -1;
     return vm.phys_footprint / 1048576.0;
 }
+void cpu_times(double* user_ms, double* sys_ms);
+
+// ── opening and closing the editor ───────────────────────────────────────────
+struct OpenResult {
+    int gen = 0;
+    bool attach_ok = false;
+    double attached_ms = -1, first_frame_ms = -1, first_content_ms = -1;
+    std::string via;
+    int attach_frames = -1;
+    NSSize size = NSZeroSize;
+};
+bool g_editor_open = false;
+// One wait for first content, whatever draws the editor: a non-blank frame presented from an
+// in-window layer of this open, or a CPU drawRect: whose rendering is not blank. An editor that
+// has taken no in-window drawable by 500 ms is asked to display, again every 250 ms, until
+// content or the 3 s deadline (a CPU editor whose display cycle does not run off-screen); a
+// draw the probe forced reports "forced".
+void wait_first_content(double t0, int gen) {
+    const double deadline = t0 + 3000;
+    int seen = 0;
+    double next_force = t0 + 500;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_content.at >= 0)
+                break;
+        }
+        if (now_ms() >= deadline)
+            break;
+        pump(1);
+        if (g_open_cpu_draws != seen) {
+            seen = g_open_cpu_draws;
+            const double end = g_last_cpu_draw_end;
+            const bool forced = g_last_cpu_draw_forced;
+            if (!root_blank())
+                note_content(end, forced ? "forced" : "cpu", gen);
+            continue;
+        }
+        if (now_ms() >= next_force && g_open_inwin_drawables == 0) {
+            g_forcing = true;
+            [g_root display];
+            g_forcing = false;
+            next_force = now_ms() + 250;
+        }
+    }
+    g_seek_content = false;
+}
+// Create the editor, place it in the off-screen window (made on first use) and wait for its
+// first content. attach_ok is false when the plug-in offers no editor or refuses the parent.
+OpenResult open_editor_now(Plugin* pl) {
+    OpenResult r;
+    const double t0 = now_ms();
+    r.gen = ++g_gen;
+    g_open_inwin_drawables = 0;
+    g_open_cpu_draws = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_content = {r.gen, -1, ""};
+        g_open_frames[r.gen] = {};
+        g_attach_frames = 0;
+    }
+    g_seek_content = true;
+    auto stop = [&] {
+        g_seek_content = false;
+        std::lock_guard<std::mutex> lk(g_mu);
+        r.attach_frames = g_attach_frames;
+        g_attach_frames = -1;
+    };
+    NSView* v = pl->open_editor(&r.size);
+    if (!v) {
+        stop();
+        return r;
+    }
+    const bool first = g_window == nil;
+    if (first) {
+        g_window = [[EditorAbWindow alloc]
+            initWithContentRect:NSMakeRect(-30000, -30000, r.size.width, r.size.height)
+                      styleMask:NSWindowStyleMaskBorderless
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        [g_window setReleasedWhenClosed:NO];
+        g_root = g_window.contentView;
+    } else {
+        [g_window setContentSize:r.size];
+        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+    }
+    if (!pl->attach_into(g_window.contentView)) {
+        stop();
+        @autoreleasepool {
+            pl->close_editor();
+            for (NSView* sub in [g_window.contentView.subviews copy])
+                [sub removeFromSuperview];
+        }
+        return r;
+    }
+    hook_draw_rect(g_window.contentView);
+    stop();
+    g_seek_content = true; // stop() ended the attach count; the content wait continues
+    if (first) {
+        [g_window orderFrontRegardless];
+        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+    }
+    r.attach_ok = true;
+    g_editor_open = true;
+    r.attached_ms = now_ms() - t0;
+    wait_first_content(t0, r.gen);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_content.at >= 0) {
+            r.first_content_ms = g_content.at - t0;
+            r.via = g_content.via;
+        }
+        if (g_cur)
+            for (double t : g_cur->drawables)
+                if (t >= t0) {
+                    r.first_frame_ms = t - t0;
+                    break;
+                }
+    }
+    return r;
+}
+// Close the editor and take its views out of the window. Draining the autorelease pool matters:
+// main() runs inside one pool, and without it every closed editor would look leaked.
+void close_editor_now(Plugin* pl) {
+    ++g_gen;
+    g_target = nil; // the last hit view; holding it would keep the old editor
+    if (!g_editor_open)
+        return;
+    g_editor_open = false;
+    @autoreleasepool {
+        pl->close_editor();
+        for (NSView* sub in [g_window.contentView.subviews copy])
+            [sub removeFromSuperview];
+    }
+}
 struct ReopenRec {
+    int index = 0, gen = 0;
+    bool ok = false, attach_ok = false;
     double attached_ms = -1, first_content_ms = -1, footprint_after_close_mb = -1;
+    std::string first_content_via;
     int attach_frames = -1, layers_alive_after_close = -1;
 };
 std::vector<ReopenRec> g_reopens;
@@ -1174,8 +1500,6 @@ bool parse_script(const std::string& path, std::vector<ScriptOp>* out, std::stri
 
 } // namespace
 
-@interface EditorAbWindow : NSWindow
-@end
 double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's own)
 @implementation EditorAbWindow
 - (NSRect)constrainFrameRect:(NSRect)r toScreen:(NSScreen*)s {
@@ -1378,92 +1702,78 @@ int main(int argc, char** argv) {
             }
         });
 
-        Step s0;
-        s0.name = "audio_editor_closed";
-        s0.start_ms = now_ms();
-        cpu_times(&s0.cpu_user_ms, &s0.cpu_sys_ms);
-        g_steps.push_back(s0);
-        g_cur = &g_steps.back();
-        pump(2000);
-        double editor_open_ms = -1, first_frame_ms = -1;
-        int attach_frames = -1;
-        double first_content_ms = -1;
-        std::string editor_note;
-        if (editor) {
-            Step s;
-            s.name = "editor_open";
-            s.start_ms = now_ms();
-            cpu_times(&s.cpu_user_ms, &s.cpu_sys_ms);
-            g_cur->end_ms = s.start_ms;
-            g_steps.push_back(s);
-            g_cur = &g_steps.back();
-            NSSize sz = NSZeroSize;
-            const double t0 = now_ms();
-            g_attach_frames = 0;
-            g_first_content_at = -1;
-            g_seek_content = true;
-            NSView* v = pl->open_editor(&sz);
-            if (!v)
-                editor_note = "no editor";
-            else {
-                g_window = [[EditorAbWindow alloc]
-                    initWithContentRect:NSMakeRect(-30000, -30000, sz.width, sz.height)
-                              styleMask:NSWindowStyleMaskBorderless
-                                backing:NSBackingStoreBuffered
-                                  defer:NO];
-                [g_window setReleasedWhenClosed:NO];
-                g_root = g_window.contentView;
-                pl->attach_into(g_window.contentView);
-                hook_draw_rect(g_window.contentView);
-                attach_frames = g_attach_frames;
-                g_attach_frames = -1;
-                [g_window orderFrontRegardless];
-                [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-                editor_open_ms = now_ms() - t0;
-                const double until = now_ms() + 3000;
-                while (g_cur->drawables.empty() && now_ms() < until)
-                    pump(1);
-                if (!g_cur->drawables.empty())
-                    first_frame_ms = g_cur->drawables.front() - t0;
-                // Wait for the first content. An editor that has drawn nothing after 500 ms and
-                // takes no drawables (a CPU editor whose display cycle does not run off-screen) is
-                // asked to display once, and that drawRect is timed and flagged "forced".
-                const double content_until = t0 + 3000;
-                while (g_first_content_at < 0 && now_ms() < content_until) {
-                    pump(1);
-                    if (g_first_content_at < 0 && now_ms() > t0 + 500 && g_cur->drawables.empty() &&
-                        g_cur->cpu_draws == 0) {
-                        [g_root display];
-                        if (g_first_content_at >= 0)
-                            g_first_content_via = "forced";
-                        break;
-                    }
-                }
-                g_seek_content = false;
-                if (g_first_content_at >= 0)
-                    first_content_ms = g_first_content_at - t0;
-                pump(settle_ms);
-                std::ostringstream n;
-                n << "editor " << (int)sz.width << "x" << (int)sz.height;
-                editor_note = n.str();
-            }
-        }
         std::map<uint32_t, double> before = pl->params();
-        auto begin = [&](const std::string& name) {
+        // Close the current step (its end time, CPU and the parameters that changed in it) and
+        // start the next. The step list is shared with hooks on other threads; see Step.
+        auto finish = [&]() {
+            if (!g_cur)
+                return;
             g_cur->end_ms = now_ms();
+            cpu_times(&g_cur->cpu_end_user_ms, &g_cur->cpu_end_sys_ms);
             auto after = pl->params();
             for (auto& [id, v] : after)
                 if (before.count(id) && std::fabs(before[id] - v) > 1e-9)
                     g_cur->changed[id] = {before[id], v};
             before = after;
+        };
+        auto begin = [&](const std::string& name) {
+            finish();
             Step s;
             s.name = name;
             s.start_ms = now_ms();
             cpu_times(&s.cpu_user_ms, &s.cpu_sys_ms);
+            std::lock_guard<std::mutex> lk(g_mu);
             g_steps.push_back(s);
             g_cur = &g_steps.back();
         };
-        if (editor && g_window) {
+        begin("audio_editor_closed");
+        pump(2000);
+        double editor_open_ms = -1, first_frame_ms = -1;
+        int attach_frames = -1;
+        double first_content_ms = -1;
+        std::string editor_note = editor ? "" : "not requested", first_content_via;
+        bool attach_ok = false;
+        int open_gen = -1;
+        if (editor) {
+            begin("editor_open");
+            const OpenResult o = open_editor_now(pl.get());
+            attach_ok = o.attach_ok;
+            attach_frames = o.attach_frames;
+            open_gen = o.gen;
+            if (!o.attach_ok) {
+                editor_note = g_window ? "editor did not attach" : "no editor";
+            } else {
+                editor_open_ms = o.attached_ms;
+                first_frame_ms = o.first_frame_ms;
+                first_content_ms = o.first_content_ms;
+                first_content_via = o.via;
+                pump(settle_ms);
+                std::ostringstream n;
+                n << "editor " << (int)o.size.width << "x" << (int)o.size.height;
+                editor_note = n.str();
+            }
+        }
+        // One resize request: performed, refused or unsupported, and for a performed one the
+        // frames painted in the `settle` that follows and the main-thread time of the request.
+        auto resize_once = [&](double w, double h, double settle, bool as_event, std::string* note) {
+            const double t0 = now_ms();
+            const size_t f0 = cur_drawables();
+            g_in_handler = as_event;
+            const Resize rr = pl->resize_editor(w, h, note);
+            g_in_handler = false;
+            const double main_ms = now_ms() - t0;
+            if (as_event) {
+                g_cur->event_ms.push_back(main_ms);
+                g_cur->event_start_ms.push_back(t0);
+            }
+            pump(settle);
+            g_cur->resize_results.push_back(resize_name(rr));
+            if (rr == Resize::ok) {
+                g_cur->resize_step_frames.push_back((int)(cur_drawables() - f0));
+                g_cur->resize_step_main_ms.push_back(main_ms);
+            }
+        };
+        if (editor && attach_ok) {
             for (const ScriptOp& sop : script_ops) {
                 std::istringstream in(sop.text);
                 std::string op;
@@ -1507,8 +1817,7 @@ int main(int argc, char** argv) {
                 } else if (op == "resize") {
                     double w, h;
                     in >> w >> h;
-                    pl->resize_editor(w, h, &g_cur->note);
-                    pump(300);
+                    resize_once(w, h, 300, false, &g_cur->note);
                 } else if (op == "live_resize") {
                     double w0, h0, w1, h1, st, ms;
                     in >> w0 >> h0 >> w1 >> h1 >> st >> ms;
@@ -1522,15 +1831,7 @@ int main(int argc, char** argv) {
                     walk(g_window.contentView, @selector(viewWillStartLiveResize));
                     for (int i = 0; i <= (int)st; ++i) {
                         const double t = i / st;
-                        const double t0 = now_ms();
-                        const size_t f0 = g_cur->drawables.size();
-                        g_in_handler = true;
-                        pl->resize_editor(w0 + (w1 - w0) * t, h0 + (h1 - h0) * t, &scratch);
-                        g_in_handler = false;
-                        g_cur->event_ms.push_back(now_ms() - t0);
-                        g_cur->event_start_ms.push_back(t0);
-                        pump(ms);
-                        g_cur->resize_step_frames.push_back((int)(g_cur->drawables.size() - f0));
+                        resize_once(w0 + (w1 - w0) * t, h0 + (h1 - h0) * t, ms, true, &scratch);
                     }
                     walk(g_window.contentView, @selector(viewDidEndLiveResize));
                     pump(ms);
@@ -1591,81 +1892,64 @@ int main(int argc, char** argv) {
                     scroll(NSMakePoint(x, y), dx, dy);
                     pump(50);
                 } else if (op == "reopen") {
-                    // reopen <n> <settle_ms>: close the editor and open it again n times. Each
-                    // reopen records create-to-attached and create-to-first-content, drawables
-                    // taken while attaching, and, measured after the close, the physical
-                    // footprint and the CAMetalLayers still alive (a leak keeps them).
+                    // reopen <n> <settle_ms>: close the editor and open it again n times. Every
+                    // attempt is recorded, a failed one too: create-to-attached and
+                    // create-to-first-content, drawables taken while attaching, and, measured
+                    // after the close, the physical footprint and the CAMetalLayers still alive
+                    // (a leak keeps them).
                     int n = 1;
                     double settle = 500;
                     in >> n >> settle;
                     for (int k = 0; k < n; ++k) {
                         begin("reopen_close_" + std::to_string(k));
-                        // The probe's main() runs inside one autorelease pool; drain what the
-                        // close autoreleases, or every closed editor looks leaked.
-                        g_target = nil; // the last hit view; holding it would keep the old editor
-                        @autoreleasepool {
-                            pl->close_editor();
-                            for (NSView* sub in [g_window.contentView.subviews copy])
-                                [sub removeFromSuperview];
-                        }
+                        g_cur->ops.push_back("reopen");
+                        close_editor_now(pl.get());
                         for (int d = 0; d < 4; ++d)
                             @autoreleasepool {
                                 pump(100);
                             }
                         ReopenRec rec;
+                        rec.index = k;
                         rec.footprint_after_close_mb = footprint_mb();
-                        rec.layers_alive_after_close = (int)[g_layers allObjects].count;
+                        {
+                            std::lock_guard<std::mutex> lk(g_mu);
+                            rec.layers_alive_after_close =
+                                g_layers ? (int)[g_layers allObjects].count : 0;
+                        }
                         begin("reopen_" + std::to_string(k));
-                        const double t0 = now_ms();
-                        g_first_content_at = -1;
-                        g_seek_content = true;
-                        g_attach_frames = 0;
-                        NSSize sz2 = NSZeroSize;
-                        NSView* v2 = pl->open_editor(&sz2);
-                        if (!v2) {
-                            g_cur->note += "reopen: no editor ";
-                            g_attach_frames = -1;
-                            g_seek_content = false;
-                            break;
+                        g_cur->ops.push_back("reopen");
+                        const OpenResult o = open_editor_now(pl.get());
+                        rec.gen = o.gen;
+                        rec.ok = rec.attach_ok = o.attach_ok;
+                        rec.attach_frames = o.attach_frames;
+                        if (o.attach_ok) {
+                            rec.attached_ms = o.attached_ms;
+                            rec.first_content_ms = o.first_content_ms;
+                            rec.first_content_via = o.via;
+                            pump(settle);
+                        } else {
+                            g_cur->note += "reopen: editor did not open ";
                         }
-                        [g_window setContentSize:sz2];
-                        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-                        pl->attach_into(g_window.contentView);
-                        hook_draw_rect(g_window.contentView);
-                        rec.attach_frames = g_attach_frames;
-                        g_attach_frames = -1;
-                        rec.attached_ms = now_ms() - t0;
-                        const double until2 = t0 + 3000;
-                        while (g_first_content_at < 0 && now_ms() < until2) {
-                            pump(1);
-                            if (g_first_content_at < 0 && now_ms() > t0 + 500 &&
-                                g_cur->drawables.empty() && g_cur->cpu_draws == 0) {
-                                [g_root display];
-                                break;
-                            }
-                        }
-                        g_seek_content = false;
-                        rec.first_content_ms =
-                            g_first_content_at >= 0 ? g_first_content_at - t0 : -1;
                         g_reopens.push_back(rec);
-                        pump(settle);
                     }
                 } else if (op == "watch") {
                     // Passive: count presented frames and how many changed content. A CPU-drawn
                     // editor (no Metal frames) is sampled every 50 ms from its view tree instead.
                     double ms = 0;
                     in >> ms;
+                    ++g_watch_gen;
                     {
                         std::lock_guard<std::mutex> lk(g_watch_mu);
                         g_watch_frames = g_watch_changed = 0;
                         g_watch_have_prev = false;
                     }
-                    const size_t f0 = g_cur->drawables.size();
+                    const size_t f0 = cur_drawables();
                     g_watching = true;
                     pump(ms);
                     g_watching = false;
                     pump(100);
-                    bool cpu = g_cur->drawables.size() == f0 && g_cur->cpu_draws > 0;
+                    ++g_watch_gen; // a frame of this watch presented later is not counted
+                    bool cpu = cur_drawables() == f0 && g_cur->cpu_draws > 0;
                     if (cpu) {
                         {
                             std::lock_guard<std::mutex> lk(g_watch_mu);
@@ -1678,7 +1962,9 @@ int main(int argc, char** argv) {
                             NSView* v = g_root;
                             NSBitmapImageRep* rep =
                                 [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+                            g_sampling = true;
                             [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+                            g_sampling = false;
                             std::vector<uint8_t> px((size_t)rep.bytesPerRow * rep.pixelsHigh);
                             memcpy(px.data(), rep.bitmapData, px.size());
                             watch_note(fingerprint(px, rep.pixelsWide, rep.pixelsHigh,
@@ -1751,13 +2037,24 @@ int main(int argc, char** argv) {
         const bool state_ok = check_state(pl.get(), &state_note);
         g_cur->note += state_note;
         const std::string loaded_images = loaded_plugin_images();
-        begin("end");
+        // The final close is a step like any other, followed by an observation window: a layer
+        // the editor leaves drawing shows up here as drawables_no_window and presents.
+        begin("final_close");
+        if (g_editor_open)
+            close_editor_now(pl.get());
+        for (int d = 0; d < 5; ++d)
+            @autoreleasepool {
+                pump(100);
+            }
+        finish();
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_cur = nullptr; // hooks stop recording into steps
+        }
+        if (g_window)
+            [g_window orderOut:nil];
         g_audio_run = false;
         audio.join();
-        if (editor && g_window) {
-            pl->close_editor();
-            [g_window orderOut:nil];
-        }
         if (!wav.empty() && !write_wav(wav, out_l, out_r, (int)rate))
             return 5;
 
@@ -1802,6 +2099,7 @@ int main(int argc, char** argv) {
         Json j;
         j.obj();
         j.integer("schema_version", 2);
+        j.boolean("attach_ok", attach_ok).boolean("check_frames", g_check_frames);
         j.str("plugin", pl->name()).str("format", format).str("bundle", bundle);
         j.num("rate", rate, 1).integer("block", block).num("load_ms", load_ms, 2);
         j.num("latency_samples", latency, 1).num("editor_open_ms", editor_open_ms, 2);
@@ -1822,7 +2120,7 @@ int main(int argc, char** argv) {
         }
         j.end_arr();
         j.integer("attach_frames", attach_frames).num("editor_first_content_ms", first_content_ms, 2);
-        j.str("first_content_via", g_first_content_via).num("refresh_hz", refresh_hz, 1);
+        j.str("first_content_via", first_content_via).num("refresh_hz", refresh_hz, 1);
         j.num("backing_scale", g_window ? (double)g_window.backingScaleFactor : 0.0, 1);
         j.num("audio_start_ms", audio_start_ms, 3);
         j.obj("rt_audio").boolean("requested", rt_audio).boolean("applied", rt_audio && rt_applied);
@@ -1838,9 +2136,8 @@ int main(int argc, char** argv) {
         j.integer("monotonic_ns", (long long)clk_mono).integer("monotonic_raw_ns", (long long)clk_raw);
         j.integer("uptime_raw_ns", (long long)clk_up).end_obj();
         j.arr("steps");
-        for (size_t i = 0; i + 1 < g_steps.size(); ++i) {
+        for (size_t i = 0; i < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
-            const Step& nx = g_steps[i + 1];
             std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu;
             int render_errors = 0;
             for (size_t k = 1; k < s.drawables.size(); ++k)
@@ -1883,7 +2180,7 @@ int main(int argc, char** argv) {
             j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
             j.integer("blocks_over_budget", over).integer("blocks_over_budget_waiting", over_waiting);
             j.num("block_cpu_ms_p99", pct(bl_cpu, .99)).integer("render_errors", render_errors);
-            j.num("cpu_ms", (nx.cpu_user_ms + nx.cpu_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms), 1);
+            j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms), 1);
             j.integer("transaction_presents", s.transaction_presents);
             j.integer("cpu_draws", s.cpu_draws).num("cpu_draw_ms", s.cpu_draw_ms, 2);
             j.integer("drawables_in_handler", s.drawables_in_handler);
@@ -1896,9 +2193,11 @@ int main(int argc, char** argv) {
             for (int fr : s.resize_step_frames)
                 j.integer(nullptr, fr);
             j.end_arr().arr("resize_step_main_ms");
-            if (!s.resize_step_frames.empty())
-                for (double e : s.event_ms)
-                    j.num(nullptr, e, 2);
+            for (double e : s.resize_step_main_ms)
+                j.num(nullptr, e, 2);
+            j.end_arr().arr("resize_results");
+            for (const std::string& r : s.resize_results)
+                j.str(nullptr, r);
             j.end_arr().obj("params_changed");
             for (auto& [id, bv] : s.changed)
                 j.arr(std::to_string(id).c_str()).num(nullptr, bv.first, 6).num(nullptr, bv.second, 6).end_arr();
@@ -1911,14 +2210,29 @@ int main(int argc, char** argv) {
                 j.str(nullptr, o);
             j.end_arr().str("note", s.note).end_obj();
         }
+        auto frames = [&](int gen) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            auto it = g_open_frames.find(gen);
+            return it == g_open_frames.end() ? OpenFrames{} : it->second;
+        };
         j.end_arr().arr("reopens");
         for (const auto& r : g_reopens) {
-            j.obj().num("attached_ms", r.attached_ms, 2).num("first_content_ms", r.first_content_ms, 2);
-            j.integer("attach_frames", r.attach_frames);
+            const OpenFrames of = frames(r.gen);
+            j.obj().integer("index", r.index).boolean("ok", r.ok).boolean("attach_ok", r.attach_ok);
+            j.num("attached_ms", r.attached_ms, 2).num("first_content_ms", r.first_content_ms, 2);
+            j.str("first_content_via", r.first_content_via).integer("attach_frames", r.attach_frames);
             j.num("footprint_after_close_mb", r.footprint_after_close_mb, 2);
-            j.integer("layers_alive_after_close", r.layers_alive_after_close).end_obj();
+            j.integer("layers_alive_after_close", r.layers_alive_after_close);
+            j.integer("frames_expected", of.expected).integer("frames_observed", of.observed);
+            j.integer("frames_unreadable", of.unreadable).end_obj();
         }
-        j.end_arr().arr("checked_frames");
+        {
+            const OpenFrames of = open_gen >= 0 ? frames(open_gen) : OpenFrames{};
+            j.end_arr().obj("opens_frames").integer("frames_expected", of.expected);
+            j.integer("frames_observed", of.observed).integer("frames_unreadable", of.unreadable);
+            j.end_obj();
+        }
+        j.arr("checked_frames");
         {
             std::lock_guard<std::mutex> lk(g_checked_mu);
             std::sort(g_checked.begin(), g_checked.end(),
@@ -1935,6 +2249,6 @@ int main(int argc, char** argv) {
         if (!write_file(out, j.out.data(), j.out.size()))
             return 5;
         pl->shutdown();
-        return 0;
+        return editor && !attach_ok ? 4 : 0;
     }
 }
