@@ -28,7 +28,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/canvas/canvas.hpp>
+#include <pulp/view/modal.hpp>
 #include <pulp/view/plugin_view_host.hpp>
+#include <pulp/view/pointer_dispatch.hpp>
 #include <pulp/view/text_editor.hpp>
 #include <pulp/view/ui_components.hpp>
 #include <pulp/view/view.hpp>
@@ -1042,6 +1044,110 @@ TEST_CASE("PluginViewHost (mac CPU) — Escape dismisses a claimed overlay and "
         // -keyDown: re-syncs, so the keyboard goes straight back to the host.
         REQUIRE_FALSE([pulp_view acceptsFirstResponder]);
         REQUIRE(window.firstResponder == host_field);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
+// A button in a dialog: Space and Enter press it, and it takes no other key.
+class DialogButton : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool on_key_event(const KeyEvent& e) override {
+        if (e.is_down && (e.key == KeyCode::space || e.key == KeyCode::enter)) {
+            ++presses;
+            return true;
+        }
+        return false;
+    }
+    int presses = 0;
+};
+
+// A modal dialog is something the user works in, so it keeps the keys that
+// operate it: Tab and Shift-Tab move between its controls and wrap inside it,
+// Space presses one, Escape dismisses it. Every other key, Musical Typing
+// included, still reaches the DAW.
+TEST_CASE("PluginViewHost (mac CPU) — a modal dialog keeps Tab, Space and Escape "
+          "and hands the DAW every other key",
+          "[plugin-view-host][key-focus][mac][cpu][modal][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — modal key test skipped.");
+        }
+        PulpTestForwardRecorder* daw =
+            [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        window.contentView = daw;
+
+        View root;
+        root.set_bounds({0, 0, 400, 300});
+        auto knob_owned = std::make_unique<DialogButton>();
+        knob_owned->set_focusable(true);
+        knob_owned->set_bounds({10, 10, 40, 40});
+        auto* behind = knob_owned.get();
+        root.add_child(std::move(knob_owned));
+        bool dismissed = false;
+        auto modal_owned = std::make_unique<ModalOverlay>();
+        auto* modal = modal_owned.get();
+        modal->set_bounds({0, 0, 400, 300});
+        modal->on_dismiss = [&dismissed] { dismissed = true; };
+        auto first_owned = std::make_unique<DialogButton>();
+        auto* first = first_owned.get();
+        first->set_focusable(true);
+        first->set_bounds({100, 120, 90, 40});
+        modal->add_child(std::move(first_owned));
+        auto second_owned = std::make_unique<DialogButton>();
+        auto* second = second_owned.get();
+        second->set_focusable(true);
+        second->set_bounds({210, 120, 90, 40});
+        modal->add_child(std::move(second_owned));
+        root.add_child(std::move(modal_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 300u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        [pulp_view keyDown:make_key_event(0, 0, @"a")];
+        [pulp_view keyDown:make_key_event(13, 0, @"w")];
+        REQUIRE(daw.forwardedKeyDowns == 2);
+
+        pulp::view::transfer_input_focus(root, first);
+        [pulp_view keyDown:make_key_event(48, 0, @"\t")];
+        CHECK(View::focused_input_ == second);
+        [pulp_view keyDown:make_key_event(48, 0, @"\t")];
+        CHECK(View::focused_input_ == first);
+        [pulp_view keyDown:make_key_event(48, NSEventModifierFlagShift, @"\x19")];
+        CHECK(View::focused_input_ == second);
+        [pulp_view keyDown:make_key_event(48, NSEventModifierFlagShift, @"\x19")];
+        CHECK(View::focused_input_ == first);
+        CHECK(View::focused_input_ != behind);
+        CHECK(daw.forwardedKeyDowns == 2);
+
+        [pulp_view keyDown:make_key_event(49, 0, @" ")];
+        CHECK(first->presses == 1);
+        CHECK(daw.forwardedKeyDowns == 2);
+
+        [pulp_view keyDown:make_key_event(1, 0, @"s")];
+        CHECK(daw.forwardedKeyDowns == 3);
+        CHECK(View::focused_input_ == first);
+        CHECK(window.firstResponder == pulp_view);
+
+        [pulp_view keyDown:make_key_event(53, 0, @"\x1b")];
+        CHECK(dismissed);
+        CHECK(daw.forwardedKeyDowns == 3);
 
         host->detach();
         host.reset();

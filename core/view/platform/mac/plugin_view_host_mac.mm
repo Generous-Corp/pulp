@@ -19,6 +19,7 @@
 #include <pulp/view/host_drag_coalescer.hpp> // per-presented-frame drag coalescing
 #include <pulp/view/input_events.hpp>
 #include "../../src/pending_resize.hpp"
+#include <pulp/view/modal.hpp>
 #include <pulp/view/overlay_dismissal.hpp>
 #include <pulp/view/platform/ns_role_mapping.hpp>
 #include <pulp/view/pointer_dispatch.hpp> // dispatch_context_menu (no-Skia builds too)
@@ -688,6 +689,47 @@ bool pulp_plugin_event_has_private_use_function_character(NSEvent* event) {
     return false;
 }
 
+// The topmost modal dialog on screen under `root`, or nullptr. Topmost = last
+// child wins, depth first, as it is painted; a hidden subtree is not on screen.
+static pulp::view::ModalOverlay* pulp_open_modal_dialog(pulp::view::View* root) {
+    if (root == nullptr || !root->visible())
+        return nullptr;
+    for (std::size_t i = root->child_count(); i > 0; --i)
+        if (auto* modal = pulp_open_modal_dialog(root->child_at(i - 1)))
+            return modal;
+    return dynamic_cast<pulp::view::ModalOverlay*>(root);
+}
+
+// The keys a modal dialog keeps while the user works in it: Tab and Shift-Tab
+// move between its controls, Space and Enter press the focused one, Escape
+// dismisses it and the arrows adjust or move. No chord is kept. Every other key,
+// Musical Typing included, goes to the DAW. An open menu (inside the dialog or
+// not) and a focused navigation view keep their narrower navigation set.
+static bool pulp_modal_dialog_key(const pulp::view::KeyEvent& key) {
+    constexpr std::uint16_t kChordModifiers =
+        pulp::view::kModCtrl | pulp::view::kModAlt | pulp::view::kModMeta | pulp::view::kModCmd;
+    if ((key.modifiers & kChordModifiers) != 0)
+        return false;
+    using pulp::view::KeyCode;
+    return key.key == KeyCode::tab || key.key == KeyCode::space || key.key == KeyCode::enter ||
+           key.key == KeyCode::escape || key.key == KeyCode::left || key.key == KeyCode::right ||
+           key.key == KeyCode::up || key.key == KeyCode::down;
+}
+
+// Move focus to the dialog's next (or, with Shift, previous) control, wrapping
+// inside the dialog so keyboard focus never lands behind it.
+static void pulp_move_focus_in_modal(pulp::view::View& root, pulp::view::ModalOverlay& modal,
+                                     pulp::view::View* current, bool backwards) {
+    bool in_modal = false;
+    for (auto* v = current; v != nullptr && !in_modal; v = v->parent())
+        in_modal = v == &modal;
+    auto* from = in_modal ? current : nullptr;
+    auto* next = backwards ? pulp::view::View::focus_prev(modal, from)
+                           : pulp::view::View::focus_next(modal, from);
+    if (next != nullptr)
+        pulp::view::transfer_input_focus(root, next, pulp::view::FocusCause::keyboard);
+}
+
 bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
                           pulp::view::PluginScriptKeys& script_keys) {
     try {
@@ -733,6 +775,21 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
         // overlay Escape, then the focused view. Anything neither claimed is
         // the DAW's.
         const auto disposition = pulp::view::route_plugin_key(*root, offer);
+
+        // A modal dialog keeps the keys that operate it even when the focused
+        // control declined them; Tab nobody claimed moves focus in the dialog.
+        auto* modal = (!text_focused && !nav_focused &&
+                       pulp::view::ComboBox::active_popup_in(*root) == nullptr)
+                          ? pulp_open_modal_dialog(root)
+                          : nullptr;
+        if (modal != nullptr && pulp_modal_dialog_key(offer.key) &&
+            disposition == pulp::view::PluginKeyDisposition::forward_to_host) {
+            if (offer.key.key == pulp::view::KeyCode::tab)
+                pulp_move_focus_in_modal(*root, *modal, fv,
+                                         (offer.key.modifiers & pulp::view::kModShift) != 0);
+            root->request_repaint();
+            return true;
+        }
 
         if (!text_focused) {
             if (disposition == pulp::view::PluginKeyDisposition::forward_to_host) {
