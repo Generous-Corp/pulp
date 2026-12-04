@@ -1049,6 +1049,131 @@ TEST_CASE("PluginViewHost (mac CPU) — Escape dismisses a claimed overlay and "
     }
 }
 
+// An open menu holds the DAW keyboard for its navigation keys only. Logic's
+// Musical Typing keys and Space still reach the DAW while it is open, and the
+// menu keeps the arrows.
+TEST_CASE("PluginViewHost (mac CPU) — an open ComboBox hands Musical Typing "
+          "keys to the DAW and keeps its navigation keys",
+          "[plugin-view-host][key-focus][mac][cpu][combo][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — ComboBox key-forwarding test skipped.");
+        }
+        PulpTestForwardRecorder* daw =
+            [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+        window.contentView = daw;
+
+        View root;
+        root.set_bounds({0, 0, 800, 600});
+        auto owned = std::make_unique<ComboBox>();
+        auto* combo = owned.get();
+        combo->set_bounds({10, 10, 160, 24});
+        combo->set_items({"A", "B", "C"});
+        root.add_child(std::move(owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {800u, 600u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+
+        KeyEvent open{.key = KeyCode::enter, .is_down = true};
+        REQUIRE(combo->on_key_event(open));
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        [pulp_view keyDown:make_key_event(0, 0, @"a")];
+        [pulp_view keyDown:make_key_event(13, 0, @"w")];
+        [pulp_view keyDown:make_key_event(1, 0, @"s")];
+        [pulp_view keyDown:make_key_event(49, 0, @" ")];
+        REQUIRE(daw.forwardedKeyDowns == 4);
+        REQUIRE(combo->is_open());
+
+        [pulp_view keyDown:make_key_event(119, 0, @"")]; // End
+        REQUIRE(combo->hovered_index() == 2);
+        REQUIRE(daw.forwardedKeyDowns == 4);
+        REQUIRE(window.firstResponder == pulp_view);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
+// An open popover holds the DAW keyboard so it can take Escape. A control
+// focused inside it that claims neither text nor navigation is not a reason
+// to keep any other key: Logic's Musical Typing keys must still reach the DAW,
+// and handing them on must not cost the control its focus.
+TEST_CASE("PluginViewHost (mac CPU) — an open overlay with a focused control "
+          "hands Musical Typing keys to the DAW",
+          "[plugin-view-host][key-focus][overlay][mac][cpu][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — overlay key-forwarding test skipped.");
+        }
+        PulpTestForwardRecorder* daw =
+            [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        auto popover_owned = std::make_unique<FocusRecordingView>();
+        auto* popover = popover_owned.get();
+        popover->text_input = false;
+        popover->set_bounds({100, 50, 200, 100});
+        auto control_owned = std::make_unique<FocusRecordingView>();
+        auto* control = control_owned.get();
+        control->text_input = false;
+        control->set_focusable(true);
+        control->set_bounds({10, 10, 60, 30});
+        popover->add_child(std::move(control_owned));
+        root.add_child(std::move(popover_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+
+        popover->claim_overlay();
+        popover->set_overlay_consumes_outside_click(true);
+        control->claim_input_focus();
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        // a, w and s play notes; Space is transport.
+        [pulp_view keyDown:make_key_event(0, 0, @"a")];
+        [pulp_view keyDown:make_key_event(13, 0, @"w")];
+        [pulp_view keyDown:make_key_event(1, 0, @"s")];
+        [pulp_view keyDown:make_key_event(49, 0, @" ")];
+        REQUIRE(daw.forwardedKeyDowns == 4);
+        CHECK(control->lost_count == 0);
+        CHECK(View::focused_input_ == control);
+        CHECK(window.firstResponder == pulp_view);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
 TEST_CASE("PluginViewHost (mac CPU) — keys the editor did not consume reach the DAW",
           "[plugin-view-host][key-focus][mac][cpu][host-forward]") {
     @autoreleasepool {
@@ -1104,6 +1229,10 @@ TEST_CASE("PluginViewHost (mac CPU) — keys the editor did not consume reach th
         // field declined that cannot be text has nothing left to become.
         [pulp_view keyDown:make_key_event(1, NSEventModifierFlagCommand, @"s")];
         REQUIRE(daw.forwardedKeyDowns == 1);
+        // Handing the chord to the host does not end the field's input: it
+        // keeps focus and the editor keeps the keyboard for the next key.
+        CHECK(View::focused_input_ == field);
+        CHECK(window.firstResponder == pulp_view);
 
         // ⌃Space is a host chord too.
         [pulp_view keyDown:make_key_event(49, NSEventModifierFlagControl, @" ")];

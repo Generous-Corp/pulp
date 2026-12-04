@@ -742,13 +742,13 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
                 if (nav_focused)
                     return script_keys.dispatch(root, event);
                 // A view holding the focus slot while claiming NEITHER keyboard
-                // is not why this editor has the key: acceptsFirstResponder is
-                // false for it, so the DAW already owns the keyboard and there
-                // is nothing to hand back. Forwarding anyway would still move
-                // first responder to the host view, and THAT ends the widget's
-                // focus out from under it — a custom control that uses Escape
-                // for its own purpose would lose focus on the first press.
-                if (fv != nullptr) {
+                // is not why this editor has the key. With no open overlay,
+                // acceptsFirstResponder is false for it, so the DAW already
+                // owns the keyboard and there is nothing to hand back. While an
+                // overlay holds the keyboard for Escape, though, this editor IS
+                // the first responder, and a key nobody claimed (Musical
+                // Typing, Space for transport) must go on to the DAW.
+                if (fv != nullptr && !pulp_editor_should_hold_keyboard(root)) {
                     root->request_repaint();
                     return true;
                 }
@@ -1024,6 +1024,21 @@ void pulp_plugin_apply_held_button_cursor(NSView* view, NSEvent* event,
   }
 }
 
+// True only while pulp_plugin_forward_key_to_host briefly hands first
+// responder to the host's view. That handoff is not the host taking the
+// keyboard, so it must not end the focused widget's input or forget the
+// responder to restore.
+static bool g_pulp_forwarding_key_to_host = false;
+
+struct PulpForwardingHandoff {
+    PulpForwardingHandoff() {
+        g_pulp_forwarding_key_to_host = true;
+    }
+    ~PulpForwardingHandoff() {
+        g_pulp_forwarding_key_to_host = false;
+    }
+};
+
 // Forward a key the plugin did NOT consume to the DAW host, so transport keys
 // (Space = play/stop, R = record, …) keep working while a plugin editor is
 // frontmost. The DAW embeds our editor as a SUBVIEW of its own container view
@@ -1049,7 +1064,10 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     NSWindow* win = self.window;
     if (host_view == nil || win == nil) return false;
     s_forwarding_ts = ts;
-    [win makeFirstResponder:host_view];
+    {
+        PulpForwardingHandoff handoff;
+        [win makeFirstResponder:host_view];
+    }
     [host_view keyDown:event];
     if (self.superview != nil && self.window != nil)
       [self.window makeFirstResponder:self];
@@ -1126,6 +1144,8 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // true and steals the keyboard back, which reads as "the plugin killed
 // Musical Typing again".
 - (BOOL)resignFirstResponder {
+    if (g_pulp_forwarding_key_to_host)
+        return [super resignFirstResponder];
     _priorResponder = nil;  // the host chose a new responder; nothing to restore
     if (pulp_plugin_end_key_input(self, self.rootView)) [self setNeedsDisplay:YES];
     return [super resignFirstResponder];
@@ -2107,6 +2127,8 @@ private:
 // Host took the keyboard while a type-in was open: close it, don't re-claim.
 // See PulpPluginView::resignFirstResponder.
 - (BOOL)resignFirstResponder {
+    if (g_pulp_forwarding_key_to_host)
+        return [super resignFirstResponder];
     _priorResponder = nil;
     if (pulp_plugin_end_key_input(self, self.rootView) && self.rootView)
         self.rootView->request_repaint();
