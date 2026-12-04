@@ -36,7 +36,9 @@
 // label, or a label used twice. Each step reports the ops it ran ("ops").
 // A step named idle* is not interaction.
 // Output: one JSON object, "schema_version": 2, every string escaped.
-// Exit: 0 written, 2 usage, 3 load or prepare failed, 5 an output file could not be written.
+// Exit: 0 written, 2 usage, 3 load or setup failed (no stereo I/O, a refused format, a failed
+// activate or start), 5 an output file could not be written. A block the plug-in reports failed
+// is counted in render_errors and left out of the WAV.
 
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -127,6 +129,7 @@ struct BlockRec {
     double t_ms;
     double dur_ms;
     double cpu_ms; // audio thread CPU time inside process(); wall far above it means waiting
+    bool ok;       // false: the plug-in reported the block failed
 };
 std::mutex g_block_mu;
 std::vector<BlockRec> g_blocks;
@@ -301,9 +304,11 @@ struct Plugin {
     virtual bool load(const std::string& bundle) = 0;
     virtual std::string name() = 0;
     virtual double latency_samples() = 0;
-    virtual bool prepare(double rate, uint32_t block) = 0;
-    // Render one block: in/out are 2 channels of `n` floats.
-    virtual void process(float** in, float** out, uint32_t n, bool note_on, bool note_off) = 0;
+    // Negotiate stereo I/O and start processing; false with the reason in `err`.
+    virtual bool prepare(double rate, uint32_t block, std::string* err) = 0;
+    // Render one block: in/out are 2 channels of `n` floats. False when the plug-in reports the
+    // block failed; that block's output is not used.
+    virtual bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) = 0;
     virtual std::map<uint32_t, double> params() = 0;
     virtual bool set_param(uint32_t id, double v) = 0;
     virtual NSView* open_editor(NSSize* size) = 0; // returns the view, parented by caller
@@ -1292,8 +1297,9 @@ int main(int argc, char** argv) {
         }
         const double load_ms = now_ms() - t_load0;
         const double t_load_end = now_ms();
-        if (!pl->prepare(rate, block)) {
-            fprintf(stderr, "editor-ab-probe: prepare failed\n");
+        std::string setup_err;
+        if (!pl->prepare(rate, block, &setup_err)) {
+            fprintf(stderr, "editor-ab-probe: setup failed: %s\n", setup_err.c_str());
             return 3;
         }
         const double latency = pl->latency_samples();
@@ -1302,6 +1308,8 @@ int main(int argc, char** argv) {
         // Audio thread: real-time paced, the whole run. Input: a 440 Hz sine at -12 dBFS plus
         // a quiet deterministic noise; an instrument instead gets a held note 60.
         std::vector<float> out_l, out_r;
+        kern_return_t rt_kr = KERN_SUCCESS; // written by the audio thread, read after join
+        bool rt_applied = false;
         g_audio_run = true; // before the thread starts, or its first check can see false and exit
         std::thread audio([&]() {
             // --rt-audio: the time-constraint scheduling a DAW gives its audio thread, so that an
@@ -1316,9 +1324,20 @@ int main(int argc, char** argv) {
                 pol.computation = (uint32_t)(period_ns * 0.5 / ns_per_abs);
                 pol.constraint = (uint32_t)(period_ns / ns_per_abs);
                 pol.preemptible = 1;
-                thread_policy_set(pthread_mach_thread_np(pthread_self()),
-                                  THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&pol,
-                                  THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+                const thread_act_t th = pthread_mach_thread_np(pthread_self());
+                rt_kr = thread_policy_set(th, THREAD_TIME_CONSTRAINT_POLICY,
+                                          (thread_policy_t)&pol,
+                                          THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+                // Applied only if the kernel reports the time-constraint policy back, not the
+                // default it returns for a thread that never got one.
+                thread_time_constraint_policy_data_t got{};
+                mach_msg_type_number_t cnt = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+                boolean_t get_default = FALSE;
+                const kern_return_t gk =
+                    thread_policy_get(th, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&got,
+                                      &cnt, &get_default);
+                rt_applied = rt_kr == KERN_SUCCESS && gk == KERN_SUCCESS && !get_default &&
+                             got.period == pol.period;
             }
             std::vector<float> il(block), ir(block), ol(block), orr(block);
             float* in[2] = {il.data(), ir.data()};
@@ -1340,15 +1359,18 @@ int main(int argc, char** argv) {
                 const bool on = instrument && blocks == 0;
                 const double t0 = now_ms();
                 const uint64_t c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
-                pl->process(in, ob, block, on, false);
+                const bool ok = pl->process(in, ob, block, on, false);
                 const double d = now_ms() - t0;
                 const double c = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - c0) / 1e6;
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
-                    g_blocks.push_back({t0, d, c});
+                    g_blocks.push_back({t0, d, c, ok});
                 }
-                out_l.insert(out_l.end(), ol.begin(), ol.end());
-                out_r.insert(out_r.end(), orr.begin(), orr.end());
+                // A failed block's buffers hold whatever the plug-in left there: never output.
+                if (ok) {
+                    out_l.insert(out_l.end(), ol.begin(), ol.end());
+                    out_r.insert(out_r.end(), orr.begin(), orr.end());
+                }
                 frame += block;
                 ++blocks;
                 next_deadline += std::chrono::microseconds((long long)(block * 1e6 / rate));
@@ -1803,6 +1825,15 @@ int main(int argc, char** argv) {
         j.str("first_content_via", g_first_content_via).num("refresh_hz", refresh_hz, 1);
         j.num("backing_scale", g_window ? (double)g_window.backingScaleFactor : 0.0, 1);
         j.num("audio_start_ms", audio_start_ms, 3);
+        j.obj("rt_audio").boolean("requested", rt_audio).boolean("applied", rt_audio && rt_applied);
+        j.integer("kr", rt_kr).end_obj();
+        {
+            long long errors = 0;
+            std::lock_guard<std::mutex> lk(g_block_mu);
+            for (auto& b : g_blocks)
+                errors += !b.ok;
+            j.integer("render_errors", errors);
+        }
         j.obj("clock").num("probe_ms", clk_probe_ms, 6).integer("mach_ns", (long long)clk_mach);
         j.integer("monotonic_ns", (long long)clk_mono).integer("monotonic_raw_ns", (long long)clk_raw);
         j.integer("uptime_raw_ns", (long long)clk_up).end_obj();
@@ -1810,7 +1841,8 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i + 1 < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
             const Step& nx = g_steps[i + 1];
-            std::vector<double> gaps, ev = s.event_ms, bl;
+            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu;
+            int render_errors = 0;
             for (size_t k = 1; k < s.drawables.size(); ++k)
                 gaps.push_back(s.drawables[k] - s.drawables[k - 1]);
             int over = 0, over_waiting = 0;
@@ -1819,6 +1851,8 @@ int main(int argc, char** argv) {
                 for (auto& b : g_blocks)
                     if (b.t_ms >= s.start_ms && b.t_ms < s.end_ms) {
                         bl.push_back(b.dur_ms);
+                        bl_cpu.push_back(b.cpu_ms);
+                        render_errors += !b.ok;
                         if (b.dur_ms > g_budget_ms) {
                             ++over;
                             // Under half the wall time on the CPU: the block waited (a lock, the
@@ -1848,6 +1882,7 @@ int main(int argc, char** argv) {
             j.num("block_ms_p99", pct(bl, .99));
             j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
             j.integer("blocks_over_budget", over).integer("blocks_over_budget_waiting", over_waiting);
+            j.num("block_cpu_ms_p99", pct(bl_cpu, .99)).integer("render_errors", render_errors);
             j.num("cpu_ms", (nx.cpu_user_ms + nx.cpu_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms), 1);
             j.integer("transaction_presents", s.transaction_presents);
             j.integer("cpu_draws", s.cpu_draws).num("cpu_draw_ms", s.cpu_draw_ms, 2);

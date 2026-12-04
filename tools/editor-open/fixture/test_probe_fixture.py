@@ -14,6 +14,7 @@ off-screen window instead.
 """
 
 import argparse
+import array
 import json
 import os
 import shutil
@@ -150,6 +151,68 @@ def state_restore_must_restore(ctx):
     if d:
         check(f, "params_differing=2" in d.get("state", "") and "mismatched" in d.get("state", ""),
               f"noop_restore: mismatch not named: {d.get('state')!r}")
+    return f
+
+
+def wav_peak(path):
+    """Largest absolute sample in the probe's float32 stereo WAV."""
+    data = Path(path).read_bytes()
+    at = data.index(b"data") + 8
+    samples = array.array("f")
+    samples.frombytes(data[at:at + (len(data) - at) // 4 * 4])
+    return max((abs(x) for x in samples), default=0.0), len(samples)
+
+
+@case()
+def render_failures_are_counted_and_dropped(ctx):
+    """A block the plug-in reports failed is counted and its output never reaches the WAV."""
+    f = []
+    rc, d, err, run = ctx.run("good")
+    check(f, rc == 0 and d is not None, f"good: exit {rc}: {err.strip()}")
+    if d:
+        check(f, d.get("render_errors") == 0, f"good: render_errors {d.get('render_errors')!r}")
+        check(f, all(isinstance(s.get("block_cpu_ms_p99"), float) for s in d["steps"]),
+              "good: a step lacks block_cpu_ms_p99")
+        peak, n = wav_peak(run / "out.wav")
+        check(f, 0.05 < peak < 0.5 and n > 0, f"good: WAV peak {peak} over {n} samples")
+    rc, d, err, run = ctx.run("render_fail")
+    check(f, rc == 0 and d is not None, f"render_fail: exit {rc}: {err.strip()}")
+    if d:
+        total = d.get("render_errors")
+        check(f, isinstance(total, int) and total > 0, f"render_fail: render_errors {total!r}")
+        per_step = sum(s.get("render_errors", 0) for s in d["steps"])
+        check(f, 0 < per_step <= (total or 0), f"render_fail: steps count {per_step} of {total}")
+        peak, n = wav_peak(run / "out.wav")
+        check(f, peak < 0.5, f"render_fail: a failed block's 0.9 level reached the WAV (peak {peak})")
+    return f
+
+
+@case()
+def setup_failures_exit_3(ctx):
+    """A factory with no plug-in, or no factory at all, is a load failure with no observations."""
+    f = []
+    for mode, words in (("no_factory", "no CLAP plug-in factory"),
+                        ("empty_factory", "lists no plug-in")):
+        rc, d, err, _ = ctx.run(mode, timeout=30)
+        check(f, rc == 3 and d is None and words in err,
+              f"{mode}: exit {rc}, wrote JSON {d is not None}, stderr {err.strip()!r}")
+    return f
+
+
+@case()
+def rt_audio_reports_whether_it_applied(ctx):
+    """rt_audio says whether the time-constraint policy was asked for and whether it took."""
+    f = []
+    rc, d, err, _ = ctx.run("good")
+    rt = (d or {}).get("rt_audio", {})
+    check(f, rt.get("requested") is False and rt.get("applied") is False,
+          f"without --rt-audio: {rt!r}")
+    rc, d, err, _ = ctx.run("good", "--rt-audio")
+    rt = (d or {}).get("rt_audio", {})
+    check(f, rt.get("requested") is True and isinstance(rt.get("applied"), bool)
+          and isinstance(rt.get("kr"), int), f"with --rt-audio: {rt!r}")
+    check(f, not rt.get("applied") or rt.get("kr") == 0, f"applied with a failing kr: {rt!r}")
+    print(f"     note: rt_audio here = {rt!r}")
     return f
 
 

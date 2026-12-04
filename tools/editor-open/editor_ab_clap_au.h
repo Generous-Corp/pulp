@@ -56,8 +56,17 @@ struct ClapPlugin : Plugin {
         if (!entry || !entry->init(bundle.c_str()))
             return false;
         auto* f = (const clap_plugin_factory_t*)entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
-        auto* d = f->get_plugin_descriptor(f, 0);
-        desc_name = d->name;
+        if (!f || !f->get_plugin_count || !f->get_plugin_descriptor || !f->create_plugin) {
+            fprintf(stderr, "editor-ab-probe: no CLAP plug-in factory\n");
+            return false;
+        }
+        const clap_plugin_descriptor_t* d =
+            f->get_plugin_count(f) > 0 ? f->get_plugin_descriptor(f, 0) : nullptr;
+        if (!d || !d->id) {
+            fprintf(stderr, "editor-ab-probe: the CLAP factory lists no plug-in\n");
+            return false;
+        }
+        desc_name = d->name ? d->name : "";
         p = f->create_plugin(f, &g_host, d->id);
         g_clap = p;
         if (!p || !p->init(p))
@@ -74,10 +83,55 @@ struct ClapPlugin : Plugin {
     double latency_samples() override {
         return lat ? (double)lat->get(p) : -1;
     }
-    bool prepare(double rate, uint32_t block) override {
-        return p->activate(p, rate, 1, block) && p->start_processing(p);
+    // Audio ports: the main input (if any) and the main output must be stereo; other ports get
+    // silent inputs and scratch outputs of their own channel counts.
+    std::vector<uint32_t> in_ch, out_ch;
+    std::vector<float> scratch;
+    bool prepare(double rate, uint32_t block, std::string* err) override {
+        auto* ap = (const clap_plugin_audio_ports_t*)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
+        if (!ap) {
+            *err = "no audio-ports extension";
+            return false;
+        }
+        for (bool is_in : {true, false}) {
+            auto& ch = is_in ? in_ch : out_ch;
+            for (uint32_t i = 0, n = ap->count(p, is_in); i < n; ++i) {
+                clap_audio_port_info_t info{};
+                if (!ap->get(p, i, is_in, &info)) {
+                    *err = std::string("audio port ") + (is_in ? "in " : "out ") +
+                           std::to_string(i) + " has no info";
+                    return false;
+                }
+                ch.push_back(info.channel_count);
+            }
+        }
+        if (out_ch.empty() || out_ch[0] != 2) {
+            *err = out_ch.empty() ? "no audio output port"
+                                  : "main output has " + std::to_string(out_ch[0]) +
+                                        " channels; the probe renders stereo";
+            return false;
+        }
+        if (!in_ch.empty() && in_ch[0] != 2) {
+            *err = "main input has " + std::to_string(in_ch[0]) + " channels; the probe feeds stereo";
+            return false;
+        }
+        uint32_t extra = 0;
+        for (size_t i = 1; i < in_ch.size(); ++i)
+            extra += in_ch[i];
+        for (size_t i = 1; i < out_ch.size(); ++i)
+            extra += out_ch[i];
+        scratch.assign((size_t)extra * block, 0.f);
+        if (!p->activate(p, rate, 1, block)) {
+            *err = "activate failed";
+            return false;
+        }
+        if (!p->start_processing(p)) {
+            *err = "start_processing failed";
+            return false;
+        }
+        return true;
     }
-    void process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
+    bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
         ClapEvents ev;
         if (note_on || note_off) {
             clap_event_note_t e{};
@@ -112,18 +166,35 @@ struct ClapPlugin : Plugin {
             ev.list.push_back(&e.header);
         clap_input_events_t ie{&ev, in_size, in_get};
         clap_output_events_t oe{nullptr, out_push};
-        clap_audio_buffer_t ib{in, nullptr, 2, 0, 0}, ob{out, nullptr, 2, 0, 0};
+        std::vector<clap_audio_buffer_t> ib(in_ch.size()), ob(out_ch.size());
+        std::vector<std::vector<float*>> chans(in_ch.size() + out_ch.size());
+        size_t off = 0;
+        for (size_t i = 0; i < in_ch.size() + out_ch.size(); ++i) {
+            const bool is_in = i < in_ch.size();
+            const size_t port = is_in ? i : i - in_ch.size();
+            const uint32_t nc = is_in ? in_ch[port] : out_ch[port];
+            auto& c = chans[i];
+            if (port == 0)
+                c = {is_in ? in[0] : out[0], is_in ? in[1] : out[1]};
+            else
+                for (uint32_t k = 0; k < nc; ++k, off += n) {
+                    c.push_back(scratch.data() + off);
+                    if (is_in)
+                        std::fill(c.back(), c.back() + n, 0.f);
+                }
+            (is_in ? ib[port] : ob[port]) = {c.data(), nullptr, nc, 0, 0};
+        }
         clap_process_t pr{};
         pr.steady_time = -1;
         pr.frames_count = n;
         pr.transport = nullptr;
-        pr.audio_inputs = &ib;
-        pr.audio_outputs = &ob;
-        pr.audio_inputs_count = 1;
-        pr.audio_outputs_count = 1;
+        pr.audio_inputs = ib.empty() ? nullptr : ib.data();
+        pr.audio_outputs = ob.data();
+        pr.audio_inputs_count = (uint32_t)ib.size();
+        pr.audio_outputs_count = (uint32_t)ob.size();
         pr.in_events = &ie;
         pr.out_events = &oe;
-        p->process(p, &pr);
+        return p->process(p, &pr) != CLAP_PROCESS_ERROR;
     }
     std::map<uint32_t, double> params() override {
         std::map<uint32_t, double> m;
@@ -254,11 +325,27 @@ struct AuPlugin : Plugin {
         if (!b || !CFBundleLoadExecutable(b))
             return false;
         NSDictionary* info = (__bridge NSDictionary*)CFBundleGetInfoDictionary(b);
-        NSDictionary* comp = [info[@"AudioComponents"] firstObject];
-        if (!comp)
+        id comps = info[@"AudioComponents"];
+        NSDictionary* comp = [comps isKindOfClass:[NSArray class]] ? [comps firstObject] : nil;
+        if (![comp isKindOfClass:[NSDictionary class]]) {
+            fprintf(stderr, "editor-ab-probe: no AudioComponents entry\n");
             return false;
+        }
+        // type, subtype and manufacturer must each be four ASCII characters, and name and
+        // factoryFunction strings, before any of them is read.
+        for (NSString* k in @[ @"type", @"subtype", @"manufacturer", @"name", @"factoryFunction" ]) {
+            id v = comp[k];
+            const bool code = ![k isEqualToString:@"name"] && ![k isEqualToString:@"factoryFunction"];
+            if (![v isKindOfClass:[NSString class]] ||
+                (code && strlen([(NSString*)v UTF8String]) != 4) ||
+                (!code && [(NSString*)v length] == 0)) {
+                fprintf(stderr, "editor-ab-probe: AudioComponents %s is missing or malformed\n",
+                        k.UTF8String);
+                return false;
+            }
+        }
         auto fourcc = [](NSString* s) {
-            const char* c = s.UTF8String;
+            const unsigned char* c = (const unsigned char*)s.UTF8String;
             return (OSType)((c[0] << 24) | (c[1] << 16) | (c[2] << 8) | c[3]);
         };
         desc.componentType = fourcc(comp[@"type"]);
@@ -287,7 +374,14 @@ struct AuPlugin : Plugin {
             return -1;
         return lat * 48000.0;
     }
-    bool prepare(double rate, uint32_t block) override {
+    bool prepare(double rate, uint32_t block, std::string* err) override {
+        auto set = [&](const char* what, AudioUnitPropertyID id, AudioUnitScope scope,
+                       const void* v, UInt32 sz) {
+            const OSStatus st = AudioUnitSetProperty(au, id, scope, 0, v, sz);
+            if (st != noErr)
+                *err = std::string(what) + " refused (" + std::to_string((int)st) + ")";
+            return st == noErr;
+        };
         AudioStreamBasicDescription f{};
         f.mSampleRate = rate;
         f.mFormatID = kAudioFormatLinearPCM;
@@ -298,22 +392,30 @@ struct AuPlugin : Plugin {
         f.mBytesPerFrame = 4;
         f.mChannelsPerFrame = 2;
         f.mBitsPerChannel = 32;
-        AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &f,
-                             sizeof(f));
+        if (!set("stereo output format", kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output,
+                 &f, sizeof(f)))
+            return false;
         if (desc.componentType != kAudioUnitType_MusicDevice) {
-            AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f,
-                                 sizeof(f));
             AURenderCallbackStruct cb{au_input, this};
-            AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
-                                 &cb, sizeof(cb));
+            if (!set("stereo input format", kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input,
+                     &f, sizeof(f)) ||
+                !set("input render callback", kAudioUnitProperty_SetRenderCallback,
+                     kAudioUnitScope_Input, &cb, sizeof(cb)))
+                return false;
         }
         UInt32 mf = block;
-        AudioUnitSetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global,
-                             0, &mf, sizeof(mf));
-        return AudioUnitInitialize(au) == noErr;
+        if (!set("maximum frames per slice", kAudioUnitProperty_MaximumFramesPerSlice,
+                 kAudioUnitScope_Global, &mf, sizeof(mf)))
+            return false;
+        const OSStatus st = AudioUnitInitialize(au);
+        if (st != noErr) {
+            *err = "AudioUnitInitialize failed (" + std::to_string((int)st) + ")";
+            return false;
+        }
+        return true;
     }
     double sample_time = 0;
-    void process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
+    bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) override {
         cur_in = in;
         if (desc.componentType == kAudioUnitType_MusicDevice) {
             if (note_on)
@@ -330,7 +432,7 @@ struct AuPlugin : Plugin {
             AudioBuffer b[2];
         } abl{2, {{1, n * 4, out[0]}, {1, n * 4, out[1]}}};
         AudioUnitRenderActionFlags fl = 0;
-        AudioUnitRender(au, &fl, &ts, 0, n, (AudioBufferList*)&abl);
+        return AudioUnitRender(au, &fl, &ts, 0, n, (AudioBufferList*)&abl) == noErr;
     }
     std::map<uint32_t, double> params() override {
         std::map<uint32_t, double> m;
