@@ -28,7 +28,9 @@
 #include <pulp/view/window_host.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
+#include <thread>
 
 #import <Metal/Metal.h>
 #import <objc/message.h>
@@ -265,10 +267,40 @@ TEST_CASE("GPU window host: a destroyed host gives up its layer's drawables",
     CHECK(held.drawableSize.width == 1);
     CHECK(held.drawableSize.height == 1);
 }
+
+TEST_CASE("GPU window host: replacing the seeded background balances its color ownership",
+          "[window-host][teardown][macos][gpu]") {
+    [NSApplication sharedApplication];
+    CGColorRef seeded = nullptr;
+    @autoreleasepool {
+        View root;
+        auto host = WindowHost::create(root, hidden_options(true));
+        REQUIRE(host);
+        if (!host->is_gpu_backed())
+            SKIP("no Dawn/Metal adapter in this process");
+        NSView* view = (__bridge NSView*)host->native_content_view_handle();
+        REQUIRE(view != nil);
+        seeded = view.layer.backgroundColor;
+        REQUIRE(seeded != nullptr);
+        // Hold the old color while the view replaces it, so a leaked create-
+        // owned reference remains observable after the layer releases it.
+        CFRetain(seeded);
+        [view setValue:@(0x123456u) forKey:@"backgroundRGB"];
+        host.reset();
+    }
+    drain_main_queue();
+    const auto remaining = CFGetRetainCount(seeded);
+    INFO("seeded background color retain count after replacement: " << remaining);
+    CHECK(remaining == 1); // this test's explicit retain is the only owner
+    CFRelease(seeded);
+}
+
 namespace {
 
 std::atomic<int> g_drawables{0};
 std::atomic<int> g_presented_handlers{0};
+std::atomic<int> g_presented_flushes{0};
+thread_local bool g_in_presented_handler = false;
 
 // Counts every drawable a CAMetalLayer hands out and every presented handler a
 // drawable registers, by wrapping the two methods for this object's lifetime.
@@ -282,43 +314,72 @@ class DrawableCounters {
                    ? class_getInstanceMethod(drawable_class, @selector(addPresentedHandler:))
                    : nullptr;
         next_ = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
-        if (add_ == nullptr || next_ == nullptr)
+        flush_ = class_getClassMethod([CATransaction class], @selector(flush));
+        if (add_ == nullptr || next_ == nullptr || flush_ == nullptr)
             return;
         using AddFn = void (*)(id, SEL, MTLDrawablePresentedHandler);
         using NextFn = id (*)(id, SEL);
+        using FlushFn = void (*)(id, SEL);
         original_add_ = method_getImplementation(add_);
         original_next_ = method_getImplementation(next_);
+        original_flush_ = method_getImplementation(flush_);
         auto add = reinterpret_cast<AddFn>(original_add_);
         auto next = reinterpret_cast<NextFn>(original_next_);
-        method_setImplementation(
-            add_, imp_implementationWithBlock(^(id self, MTLDrawablePresentedHandler handler) {
-              ++g_presented_handlers;
-              add(self, @selector(addPresentedHandler:), handler);
-            }));
-        method_setImplementation(next_, imp_implementationWithBlock(^id(id self) {
-                                   id drawable = next(self, @selector(nextDrawable));
-                                   if (drawable)
-                                       ++g_drawables;
-                                   return drawable;
-                                 }));
+        auto flush = reinterpret_cast<FlushFn>(original_flush_);
+        add_block_ = imp_implementationWithBlock(^(id self, MTLDrawablePresentedHandler handler) {
+          ++g_presented_handlers;
+          MTLDrawablePresentedHandler observed = ^(id drawable) {
+            g_in_presented_handler = true;
+            handler(drawable);
+            g_in_presented_handler = false;
+          };
+          add(self, @selector(addPresentedHandler:), observed);
+        });
+        next_block_ = imp_implementationWithBlock(^id(id self) {
+          id drawable = next(self, @selector(nextDrawable));
+          if (drawable)
+              ++g_drawables;
+          return drawable;
+        });
+        flush_block_ = imp_implementationWithBlock(^(id self) {
+          if (g_in_presented_handler)
+              ++g_presented_flushes;
+          flush(self, @selector(flush));
+        });
+        method_setImplementation(add_, add_block_);
+        method_setImplementation(next_, next_block_);
+        method_setImplementation(flush_, flush_block_);
     }
     ~DrawableCounters() {
         if (original_add_)
             method_setImplementation(add_, original_add_);
         if (original_next_)
             method_setImplementation(next_, original_next_);
+        if (original_flush_)
+            method_setImplementation(flush_, original_flush_);
+        if (add_block_)
+            imp_removeBlock(add_block_);
+        if (next_block_)
+            imp_removeBlock(next_block_);
+        if (flush_block_)
+            imp_removeBlock(flush_block_);
     }
     DrawableCounters(const DrawableCounters&) = delete;
     DrawableCounters& operator=(const DrawableCounters&) = delete;
     bool installed() const {
-        return original_add_ != nullptr && original_next_ != nullptr;
+        return original_add_ != nullptr && original_next_ != nullptr && original_flush_ != nullptr;
     }
 
   private:
     Method add_ = nullptr;
     Method next_ = nullptr;
+    Method flush_ = nullptr;
     IMP original_add_ = nullptr;
     IMP original_next_ = nullptr;
+    IMP original_flush_ = nullptr;
+    IMP add_block_ = nullptr;
+    IMP next_block_ = nullptr;
+    IMP flush_block_ = nullptr;
 };
 
 } // namespace
@@ -353,7 +414,11 @@ TEST_CASE("GPU window host: every drawable it presents flushes Core Animation wh
         CHECK(handlers >= drawables);
         host.reset();
     }
-    drain_main_queue();
+    for (int i = 0; i < 50 && g_presented_flushes.load() == 0; ++i) {
+        drain_main_queue();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(g_presented_flushes.load() > 0);
 }
 #endif
 

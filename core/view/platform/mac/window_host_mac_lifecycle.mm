@@ -142,11 +142,21 @@ void pump_cocoa_main_thread_until(const std::function<bool()>& ready_to_return) 
 @implementation PulpWindowDelegate
 
 - (BOOL)windowShouldClose:(NSWindow*)sender {
+#if !__has_feature(objc_arc)
+    // A close callback may synchronously destroy its host. Keep both objects
+    // alive until this delegate callback has finished using them.
+    PulpWindowDelegate* keep_delegate = [self retain];
+    NSWindow* keep_sender = [sender retain];
+#endif
     if (self.onClose)
         self.onClose();
     [sender orderOut:nil];
     if (!self.isSecondaryWindow)
         pulp::view::mac_lifecycle::request_cocoa_app_stop();
+#if !__has_feature(objc_arc)
+    [keep_sender release];
+    [keep_delegate release];
+#endif
     return YES;
 }
 
