@@ -9,6 +9,7 @@
 
 #include <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
 
 @implementation PulpMetalView
 
@@ -19,7 +20,12 @@
         self.wantsLayer = YES;
 
         CAMetalLayer* layer = [CAMetalLayer layer];
-        layer.device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        layer.device = device;
+#if !__has_feature(objc_arc)
+        // MTLCreateSystemDefaultDevice returns a +1 reference; the layer holds its own.
+        [device release];
+#endif
         layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         layer.framebufferOnly = NO;
         CGFloat scale =
@@ -119,6 +125,24 @@
     if (self.backingChangedBlock)
         self.backingChangedBlock();
 }
+
+- (void)releaseDrawables {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _metalLayer.contents = nil;
+    _metalLayer.drawableSize = CGSizeMake(1, 1);
+    [CATransaction commit];
+}
+
+#if !__has_feature(objc_arc)
+// Compiled without ARC: release the copied blocks; PulpView's dealloc releases
+// the rest and frees the view.
+- (void)dealloc {
+    self.repaintBlock = nil;
+    self.backingChangedBlock = nil;
+    [super dealloc];
+}
+#endif
 
 @end
 
