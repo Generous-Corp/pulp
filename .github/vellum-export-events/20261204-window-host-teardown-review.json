@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261204-window-host-teardown-review",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-04T14:06:46Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/platform/mac/pulp_mac_objc_names.h",
+    "core/view/platform/mac/window_host_mac_lifecycle.mm"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Review follow-up to the standalone window host release: PulpWindowDelegate releases its callback blocks, PulpMetalView releases its seeded CGColor and its layer becomes a CAMetalLayer subclass whose drawables flush Core Animation when presented, and the GPU host takes the view out of the window before shrinking its drawables. A Pulp-only edit after the framework transfer; Vellum's framework copy is tracked in vellum#1001.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1001",
+  "covers_commits": [
+    "08f9fbabdf34b5a9aa071f52372c61f557baba21"
+  ]
+}
