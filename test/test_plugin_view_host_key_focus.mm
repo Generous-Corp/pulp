@@ -43,6 +43,7 @@
 #include <stdexcept>
 
 #import <Cocoa/Cocoa.h>
+#include <objc/message.h>
 
 using namespace pulp::view;
 
@@ -103,6 +104,7 @@ using namespace pulp::view;
 @interface PulpTestRedirectingHost : NSView
 @property(nonatomic, assign) int forwardedKeyDowns;
 @property(nonatomic, strong) NSView* redirectTo;
+@property(nonatomic, copy) void (^afterRedirect)(void); // runs inside the DAW's handler
 @end
 @implementation PulpTestRedirectingHost
 - (BOOL)acceptsFirstResponder {
@@ -113,6 +115,8 @@ using namespace pulp::view;
     _forwardedKeyDowns++;
     if (_redirectTo)
         [self.window makeFirstResponder:_redirectTo];
+    if (_afterRedirect)
+        _afterRedirect();
 }
 @end
 
@@ -1242,6 +1246,71 @@ TEST_CASE("PluginViewHost (mac CPU) — a host that takes the keyboard keeps it 
     }
 }
 
+// The DAW moves the keyboard to its own control while handling a forwarded key
+// and, still inside its handler, something asks the editor to sync its focus.
+// The open popover and the preserved field must not pull the keyboard back.
+TEST_CASE("PluginViewHost (mac CPU) — a focus sync inside the DAW's handler does "
+          "not take the keyboard back",
+          "[plugin-view-host][key-focus][mac][cpu][host-forward][overlay]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — re-entrant sync test skipped.");
+        }
+        PulpTestRedirectingHost* daw =
+            [[PulpTestRedirectingHost alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [daw addSubview:host_field];
+
+        View root_view;
+        View* root = &root_view;
+        root->set_bounds({0, 0, 400, 200});
+        auto popover_owned = std::make_unique<FocusRecordingView>();
+        auto* popover = popover_owned.get();
+        popover->text_input = false;
+        popover->set_bounds({100, 50, 200, 120});
+        auto field_owned = std::make_unique<ScriptedTextInputView>();
+        auto* field = field_owned.get();
+        field->set_bounds({10, 10, 150, 30});
+        popover->add_child(std::move(field_owned));
+        root->add_child(std::move(popover_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(*root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+        popover->claim_overlay();
+        popover->set_overlay_consumes_outside_click(true);
+        field->claim_input_focus();
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        daw.redirectTo = host_field;
+        daw.afterRedirect = ^{
+          [pulp_view syncKeyFocus];
+        };
+        [pulp_view keyDown:make_key_event(3, NSEventModifierFlagCommand, @"f")];
+        CHECK(daw.forwardedKeyDowns == 1);
+        CHECK(window.firstResponder == host_field);
+        [pulp_view syncKeyFocus];
+        CHECK(window.firstResponder == host_field);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
 // A dialog control that declines every key, counting what it was offered.
 class DecliningControl : public View {
   public:
@@ -1343,6 +1412,159 @@ struct DialogFixture {
         [window close];
     }
 };
+
+// A text field or an open menu left focused behind a dialog is as inert as the
+// rest of the content behind it: no key reaches it, Tab moves the focus into
+// the dialog, and Musical Typing keys reach the DAW instead of being typed.
+TEST_CASE("PluginViewHost (mac CPU) — a field or menu focused behind a dialog is "
+          "inert",
+          "[plugin-view-host][key-focus][mac][cpu][modal]") {
+    @autoreleasepool {
+        for (const bool menu : {false, true}) {
+            FocusGuard guard;
+            std::vector<std::unique_ptr<View>> controls;
+            controls.push_back(std::make_unique<DialogButton>());
+            View* first = controls.back().get();
+            controls.push_back(std::make_unique<DialogButton>());
+            DialogFixture f;
+            if (!f.open(std::move(controls))) {
+                SKIP("No Cocoa window — background focus test skipped.");
+            }
+            // Behind the dialog in paint order: insert under the dialog.
+            auto field_owned = std::make_unique<TextEditor>();
+            auto* field = field_owned.get();
+            field->set_bounds({10, 10, 150, 30});
+            auto combo_owned = std::make_unique<ComboBox>();
+            auto* combo = combo_owned.get();
+            combo->set_bounds({200, 10, 150, 24});
+            combo->set_items({"A", "B", "C"});
+            combo->set_focusable(true);
+            auto dialog_owned = f.root.remove_child(f.dialog);
+            f.root.add_child(std::move(field_owned));
+            f.root.add_child(std::move(combo_owned));
+            f.root.add_child(std::move(dialog_owned));
+            if (menu) {
+                pulp::view::transfer_input_focus(f.root, combo);
+                KeyEvent open{.key = KeyCode::enter, .is_down = true};
+                REQUIRE(combo->on_key_event(open));
+            } else {
+                pulp::view::transfer_input_focus(f.root, field);
+            }
+            const int selected_before = combo->selected();
+            [f.view syncKeyFocus];
+            REQUIRE(f.window.firstResponder == f.view);
+
+            f.press(49, @" ");
+            f.press(36, @"\r");
+            f.press(125, [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey]);
+            CHECK(f.daw.forwardedKeyDowns == 0);
+            CHECK(f.daw.claimed == 0);
+            CHECK(field->text().empty());
+            CHECK(combo->selected() == selected_before);
+
+            f.press(0, @"a");
+            CHECK(f.daw.forwardedKeyDowns == 1);
+            CHECK(field->text().empty());
+
+            f.press(48, @"\t");
+            CHECK(View::focused_input_ == first);
+        }
+    }
+}
+
+// A dialog built in a scripted UI is a claimed popover whose role is dialog,
+// not a ModalOverlay. It gets the same keys: Tab moves and wraps inside it,
+// Space stays with it even from a DAW that claims transport keys, and Musical
+// Typing reaches the DAW.
+TEST_CASE("PluginViewHost (mac CPU) — a dialog-role popover keeps Tab and Space",
+          "[plugin-view-host][key-focus][mac][cpu][modal][overlay]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        DialogFixture f;
+        if (!f.open({})) {
+            SKIP("No Cocoa window — dialog-role popover test skipped.");
+        }
+        auto removed = f.root.remove_child(f.dialog);
+        f.dialog = nullptr;
+        auto popover_owned = std::make_unique<FocusRecordingView>();
+        auto* popover = popover_owned.get();
+        popover->text_input = false;
+        popover->set_bounds({50, 50, 300, 200});
+        std::vector<DialogButton*> buttons;
+        for (int i = 0; i < 2; ++i) {
+            auto b = std::make_unique<DialogButton>();
+            b->set_focusable(true);
+            b->set_bounds({20.0f + 110.0f * i, 20, 90, 30});
+            buttons.push_back(b.get());
+            popover->add_child(std::move(b));
+        }
+        f.root.add_child(std::move(popover_owned));
+        popover->set_access_role(View::AccessRole::dialog);
+        popover->claim_overlay();
+        popover->set_overlay_consumes_outside_click(true);
+        pulp::view::transfer_input_focus(f.root, buttons[0]);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        f.press(48, @"\t");
+        CHECK(View::focused_input_ == buttons[1]);
+        f.press(48, @"\t");
+        CHECK(View::focused_input_ == buttons[0]);
+        f.press(49, @" ");
+        CHECK(buttons[0]->presses == 1);
+        CHECK(f.daw.claimed == 0);
+        CHECK(f.daw.forwardedKeyDowns == 0);
+        f.press(13, @"w");
+        CHECK(f.daw.forwardedKeyDowns == 1);
+    }
+}
+
+// The editor giving the keyboard back on its own (Escape closes a popover) is
+// not the DAW taking it: a dialog opened afterwards by a shortcut still takes
+// the keyboard.
+TEST_CASE("PluginViewHost (mac CPU) — handing the keyboard back after a popover "
+          "closes does not block the next dialog",
+          "[plugin-view-host][key-focus][mac][cpu][overlay]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        DialogFixture f;
+        if (!f.open({})) {
+            SKIP("No Cocoa window — popover reopen test skipped.");
+        }
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [f.daw addSubview:host_field];
+        auto removed = f.root.remove_child(f.dialog);
+        f.dialog = nullptr;
+        REQUIRE([f.window makeFirstResponder:host_field]);
+
+        auto popover_owned = std::make_unique<FocusRecordingView>();
+        auto* popover = popover_owned.get();
+        popover->text_input = false;
+        popover->set_bounds({50, 50, 200, 100});
+        f.root.add_child(std::move(popover_owned));
+        popover->claim_overlay();
+        popover->set_overlay_consumes_outside_click(true);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        [f.view keyDown:make_key_event(53, 0, @"\x1b")]; // Escape closes it
+        REQUIRE(f.root.interaction().active_overlay == nullptr);
+        REQUIRE(f.window.firstResponder == host_field);
+
+        // A shortcut opens a dialog: the editor takes the keyboard for it.
+        auto dialog_owned = std::make_unique<FocusRecordingView>();
+        auto* dialog = dialog_owned.get();
+        dialog->text_input = false;
+        dialog->set_bounds({50, 50, 200, 100});
+        f.root.add_child(std::move(dialog_owned));
+        dialog->set_access_role(View::AccessRole::dialog);
+        dialog->claim_overlay();
+        dialog->set_overlay_consumes_outside_click(true);
+        [f.view syncKeyFocus];
+        CHECK(f.window.firstResponder == f.view);
+    }
+}
 
 // The dialog keeps Space, Return and the arrows even when its focused control
 // declines them, and even from a DAW that claims Space and Return as key
