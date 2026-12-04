@@ -135,6 +135,24 @@ def script_errors_name_their_line(ctx):
     return f
 
 
+@case()
+def state_restore_must_restore(ctx):
+    """state_ok holds only when a restore brings moved parameters back to the saved state."""
+    f = []
+    rc, d, err, _ = ctx.run("good")
+    check(f, rc == 0 and d is not None and d.get("state_ok") is True,
+          f"good: exit {rc}, state_ok {d and d.get('state_ok')!r}, state {d and d.get('state')!r}")
+    if d:
+        check(f, "moved=2/2" in d.get("state", ""), f"good: parameters not moved: {d.get('state')!r}")
+    rc, d, err, _ = ctx.run("noop_restore")
+    check(f, rc == 0 and d is not None and d.get("state_ok") is False,
+          f"noop_restore: exit {rc}, state_ok {d and d.get('state_ok')!r}")
+    if d:
+        check(f, "params_differing=2" in d.get("state", "") and "mismatched" in d.get("state", ""),
+              f"noop_restore: mismatch not named: {d.get('state')!r}")
+    return f
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", required=True)

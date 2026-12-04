@@ -20,7 +20,8 @@
 //   attach_fail           set_parent fails.
 //   no_factory            the entry returns no plug-in factory.
 //   empty_factory         the factory lists no plug-ins.
-// The descriptor name holds a quote and a backslash so the probe's JSON escaping is exercised.
+// The descriptor name holds a quote and a backslash so the probe's JSON escaping is exercised;
+// EDITOR_AB_FIXTURE_NAME overrides it.
 
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
@@ -249,7 +250,7 @@ namespace {
 
 // ── plug-in ─────────────────────────────────────────────────────────────────
 const char* kFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
-const clap_plugin_descriptor_t kDesc{CLAP_VERSION_INIT,
+clap_plugin_descriptor_t kDesc{CLAP_VERSION_INIT,
                                      "org.pulp.editor-ab-fixture",
                                      "Editor \"AB\" \\ Fixture",
                                      "Pulp",
@@ -530,6 +531,13 @@ const clap_plugin_t* f_create(const clap_plugin_factory_t*, const clap_host_t*, 
 const clap_plugin_factory_t kFactory{f_count, f_desc, f_create};
 
 bool e_init(const char* path) {
+    // EDITOR_AB_FIXTURE_NAME replaces the descriptor name (a probe that cannot escape JSON can
+    // then still be run against the other modes).
+    static std::string name;
+    if (const char* n = getenv("EDITOR_AB_FIXTURE_NAME"); n && *n) {
+        name = n;
+        kDesc.name = name.c_str();
+    }
     if (const char* m = getenv("EDITOR_AB_FIXTURE_MODE"); m && *m) {
         g_mode = m;
         return true;

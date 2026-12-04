@@ -310,7 +310,11 @@ struct Plugin {
     virtual bool attach_into(NSView* parent) = 0;  // CLAP parents itself
     virtual bool resize_editor(double w, double h, std::string* note) = 0;
     virtual void close_editor() = 0;
-    virtual bool state_round_trip(std::string* note) = 0;
+    // State as an opaque blob, saved and restored through the format's own API.
+    virtual bool save_state(std::vector<uint8_t>* blob, std::string* note) = 0;
+    virtual bool load_state(const std::vector<uint8_t>& blob, std::string* note) = 0;
+    // For every automatable, writable parameter: a value (in params()' domain) far from `cur`.
+    virtual std::map<uint32_t, double> moved_targets(const std::map<uint32_t, double>& cur) = 0;
     virtual void shutdown() = 0;
 };
 
@@ -972,6 +976,49 @@ bool write_wav(const std::string& path, const std::vector<float>& l, const std::
     }
     return write_file(path, buf.data(), buf.size());
 }
+// State: save S0, move every automatable parameter somewhere else, restore S0, and require
+// every parameter back at its S0 value. Restoring the state a plug-in already holds would pass a
+// loader that restores nothing; this only passes one that actually restored.
+bool check_state(Plugin* pl, std::string* note) {
+    const auto s0 = pl->params();
+    std::vector<uint8_t> blob;
+    if (!pl->save_state(&blob, note))
+        return false;
+    const auto targets = pl->moved_targets(s0);
+    for (auto& [id, v] : targets)
+        pl->set_param(id, v);
+    pump(300); // parameter changes reach a CLAP or VST3 processor on the audio thread
+    const auto moved_to = pl->params();
+    int moved = 0;
+    for (auto& [id, v] : s0)
+        if (moved_to.count(id) && std::fabs(moved_to.at(id) - v) > 1e-6)
+            ++moved;
+    const bool loaded = pl->load_state(blob, note);
+    pump(300);
+    const auto after = pl->params();
+    std::string mismatched;
+    int mismatch = 0;
+    for (auto& [id, v] : s0)
+        if (!after.count(id) || std::fabs(after.at(id) - v) > 1e-6) {
+            ++mismatch;
+            if (mismatch <= 8) {
+                char b[96];
+                snprintf(b, sizeof b, "%s%u=%g(want %g)", mismatch > 1 ? "," : "", id,
+                         after.count(id) ? after.at(id) : NAN, v);
+                mismatched += b;
+            }
+        }
+    std::ostringstream n;
+    n << "state bytes=" << blob.size() << " load=" << loaded << " moved=" << moved << "/"
+      << targets.size() << " params_differing=" << mismatch << " ";
+    if (mismatch)
+        n << "mismatched " << mismatched << " ";
+    if (!targets.empty() && moved == 0)
+        n << "no parameter moved, restore unverified ";
+    *note += n.str();
+    return loaded && mismatch == 0 && (targets.empty() || moved > 0);
+}
+
 // ── script ───────────────────────────────────────────────────────────────────
 // The whole script is read and checked before anything is measured, so a typo or an ambiguous
 // script is an exit 2 naming its line rather than a run that silently measured something else.
@@ -1679,7 +1726,7 @@ int main(int argc, char** argv) {
         pump(2000);
         begin("state");
         std::string state_note;
-        const bool state_ok = pl->state_round_trip(&state_note);
+        const bool state_ok = check_state(pl.get(), &state_note);
         g_cur->note += state_note;
         const std::string loaded_images = loaded_plugin_images();
         begin("end");

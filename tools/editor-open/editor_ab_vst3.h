@@ -465,30 +465,47 @@ struct Vst3Plugin : Plugin {
             pv = nullptr;
         }
     }
-    bool state_round_trip(std::string* note) override {
-        using namespace Steinberg;
+    bool save_state(std::vector<uint8_t>* blob, std::string* note) override {
         editor_ab_vst3::MemStream s;
-        const auto before = params();
-        if (comp->getState(&s) != kResultOk) {
+        if (comp->getState(&s) != Steinberg::kResultOk) {
             *note += "getState failed ";
             return false;
         }
-        const size_t bytes = s.data.size();
+        blob->assign(s.data.begin(), s.data.end());
+        return true;
+    }
+    bool load_state(const std::vector<uint8_t>& blob, std::string* note) override {
+        using namespace Steinberg;
+        editor_ab_vst3::MemStream s;
+        s.data.assign(blob.begin(), blob.end());
         s.seek(0, IBStream::kIBSeekSet, nullptr);
-        const bool ok = comp->setState(&s) == kResultOk;
-        if (separate_ctl) {
-            s.seek(0, IBStream::kIBSeekSet, nullptr);
-            ctl->setComponentState(&s);
+        if (comp->setState(&s) != kResultOk) {
+            *note += "setState failed ";
+            return false;
         }
-        const auto after = params();
-        int diff = 0;
-        for (auto& [id, v] : before)
-            if (!after.count(id) || std::fabs(after.at(id) - v) > 1e-6)
-                ++diff;
-        std::ostringstream n;
-        n << "state bytes=" << bytes << " setState=" << ok << " params_differing=" << diff << " ";
-        *note += n.str();
-        return ok && diff == 0;
+        if (separate_ctl && ctl) {
+            s.seek(0, IBStream::kIBSeekSet, nullptr);
+            const tresult cr = ctl->setComponentState(&s);
+            if (cr != kResultOk && cr != kNotImplemented) {
+                *note += "setComponentState failed ";
+                return false;
+            }
+        }
+        return true;
+    }
+    std::map<uint32_t, double> moved_targets(const std::map<uint32_t, double>& cur) override {
+        std::map<uint32_t, double> m;
+        if (!ctl)
+            return m;
+        for (Steinberg::int32 i = 0, n = ctl->getParameterCount(); i < n; ++i) {
+            Steinberg::Vst::ParameterInfo pi{};
+            if (ctl->getParameterInfo(i, pi) != Steinberg::kResultOk ||
+                !(pi.flags & Steinberg::Vst::ParameterInfo::kCanAutomate) ||
+                (pi.flags & Steinberg::Vst::ParameterInfo::kIsReadOnly) || !cur.count(pi.id))
+                continue;
+            m[pi.id] = cur.at(pi.id) < 0.5 ? 1.0 : 0.0;
+        }
+        return m;
     }
     void shutdown() override {
         if (proc)

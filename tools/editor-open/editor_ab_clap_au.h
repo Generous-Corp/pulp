@@ -177,24 +177,25 @@ struct ClapPlugin : Plugin {
             gui->destroy(p);
         }
     }
-    bool state_round_trip(std::string* note) override {
+    bool save_state(std::vector<uint8_t>* blob, std::string* note) override {
         if (!state) {
             *note += "no state ext ";
             return false;
         }
-        std::vector<uint8_t> blob;
-        clap_ostream_t os{&blob, [](const clap_ostream_t* s, const void* b, uint64_t n) -> int64_t {
+        clap_ostream_t os{blob, [](const clap_ostream_t* s, const void* b, uint64_t n) -> int64_t {
                               auto* v = (std::vector<uint8_t>*)s->ctx;
                               v->insert(v->end(), (const uint8_t*)b, (const uint8_t*)b + n);
                               return (int64_t)n;
                           }};
-        const auto before = params();
         if (!state->save(p, &os)) {
             *note += "save failed ";
             return false;
         }
+        return true;
+    }
+    bool load_state(const std::vector<uint8_t>& blob, std::string* note) override {
         struct R {
-            std::vector<uint8_t>* v;
+            const std::vector<uint8_t>* v;
             size_t pos;
         } r{&blob, 0};
         clap_istream_t is{&r, [](const clap_istream_t* s, void* b, uint64_t n) -> int64_t {
@@ -204,16 +205,28 @@ struct ClapPlugin : Plugin {
                               rr->pos += k;
                               return (int64_t)k;
                           }};
-        const bool ok = state->load(p, &is);
-        const auto after = params();
-        int diff = 0;
-        for (auto& [id, v] : before)
-            if (!after.count(id) || std::fabs(after.at(id) - v) > 1e-6)
-                ++diff;
-        std::ostringstream n;
-        n << "state bytes=" << blob.size() << " load=" << ok << " params_differing=" << diff << " ";
-        *note += n.str();
-        return ok && diff == 0;
+        if (!state || !state->load(p, &is)) {
+            *note += "load failed ";
+            return false;
+        }
+        return true;
+    }
+    std::map<uint32_t, double> moved_targets(const std::map<uint32_t, double>& cur) override {
+        std::map<uint32_t, double> m;
+        if (!pext)
+            return m;
+        for (uint32_t i = 0, n = pext->count(p); i < n; ++i) {
+            clap_param_info_t info{};
+            if (!pext->get_info(p, i, &info) || !(info.flags & CLAP_PARAM_IS_AUTOMATABLE) ||
+                (info.flags & CLAP_PARAM_IS_READONLY) || !cur.count(info.id) ||
+                !(info.max_value > info.min_value))
+                continue;
+            const double v = cur.at(info.id);
+            m[info.id] = v - info.min_value < (info.max_value - info.min_value) / 2
+                             ? info.max_value
+                             : info.min_value;
+        }
+        return m;
     }
     void shutdown() override {
         p->stop_processing(p);
@@ -378,28 +391,62 @@ struct AuPlugin : Plugin {
         [view removeFromSuperview];
         view = nil;
     }
-    bool state_round_trip(std::string* note) override {
+    bool save_state(std::vector<uint8_t>* blob, std::string* note) override {
         CFPropertyListRef pl = nullptr;
         UInt32 sz = sizeof(pl);
-        const auto before = params();
         if (AudioUnitGetProperty(au, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &pl,
                                  &sz) != noErr ||
             !pl) {
             *note += "ClassInfo get failed ";
             return false;
         }
-        const bool ok = AudioUnitSetProperty(au, kAudioUnitProperty_ClassInfo,
-                                             kAudioUnitScope_Global, 0, &pl, sizeof(pl)) == noErr;
+        CFDataRef data = CFPropertyListCreateData(nullptr, pl, kCFPropertyListBinaryFormat_v1_0,
+                                                  0, nullptr);
         CFRelease(pl);
-        const auto after = params();
-        int diff = 0;
-        for (auto& [id, v] : before)
-            if (!after.count(id) || std::fabs(after.at(id) - v) > 1e-6)
-                ++diff;
-        std::ostringstream n;
-        n << "ClassInfo restore=" << ok << " params_differing=" << diff << " ";
-        *note += n.str();
-        return ok && diff == 0;
+        if (!data) {
+            *note += "ClassInfo not serializable ";
+            return false;
+        }
+        const UInt8* b = CFDataGetBytePtr(data);
+        blob->assign(b, b + CFDataGetLength(data));
+        CFRelease(data);
+        return true;
+    }
+    bool load_state(const std::vector<uint8_t>& blob, std::string* note) override {
+        CFDataRef data = CFDataCreate(nullptr, blob.data(), (CFIndex)blob.size());
+        CFPropertyListRef pl =
+            data ? CFPropertyListCreateWithData(nullptr, data, kCFPropertyListImmutable, nullptr,
+                                                nullptr)
+                 : nullptr;
+        if (data)
+            CFRelease(data);
+        if (!pl) {
+            *note += "ClassInfo not readable ";
+            return false;
+        }
+        const OSStatus st = AudioUnitSetProperty(au, kAudioUnitProperty_ClassInfo,
+                                                 kAudioUnitScope_Global, 0, &pl, sizeof(pl));
+        CFRelease(pl);
+        if (st != noErr) {
+            *note += "ClassInfo restore failed (" + std::to_string((int)st) + ") ";
+            return false;
+        }
+        return true;
+    }
+    std::map<uint32_t, double> moved_targets(const std::map<uint32_t, double>& cur) override {
+        std::map<uint32_t, double> m;
+        for (auto& [id, v] : cur) {
+            AudioUnitParameterInfo info{};
+            UInt32 sz = sizeof(info);
+            if (AudioUnitGetProperty(au, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global,
+                                     id, &info, &sz) != noErr ||
+                !(info.flags & kAudioUnitParameterFlag_IsWritable) ||
+                !(info.maxValue > info.minValue))
+                continue;
+            m[id] = v - info.minValue < (info.maxValue - info.minValue) / 2 ? info.maxValue
+                                                                              : info.minValue;
+        }
+        return m;
     }
     void shutdown() override {
         AudioUnitUninitialize(au);
