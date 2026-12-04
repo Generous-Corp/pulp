@@ -356,6 +356,12 @@ GROUP BY name ORDER BY avg_all_us DESC;
 - **Empty result ≠ zero cost.** An empty query often means the category was not
   traced, or the ring overflowed and the trace is silently truncated. Check
   `SELECT DISTINCT category FROM slice` before concluding "nothing was slow."
+- **An A/B delta needs the slice on both sides.** Two UI stacks can name or
+  emit their spans differently: a Vellum editor build and its Pulp-UI build do
+  not share every `render` or editor-open slice. A query that finds the slice in
+  A and nothing in B reads as a huge win. Count each slice name per trace first,
+  and treat a one-sided slice as unmeasured. The `vellum-editor-performance`
+  skill lists the comparison rules.
 - **Wall time, not CPU time.** `slice.dur` is wall-clock span duration. A long
   slice may be *blocked*, not computing — the `trace-analysis` skill's
   wall-time-vs-CPU-time rule (join to `thread_state`) decides which.
