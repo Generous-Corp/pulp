@@ -3852,6 +3852,26 @@ Gotchas:
   configures local SDK builds with `-DPULP_ENABLE_AUDIO_PROBES=OFF` so
   `pulp sdk install --local` and checkout-backed standalone resolution do not
   export the dev standalone audio-probe surface in cached SDK artifacts.
+- **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
+  Vellum UI mode options (the set CMakeLists.txt requires together) plus
+  `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
+  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
+  release, so the configure runs under `env -u` for those (and `PULP_UI`,
+  `PULP_VELLUM`); and the C++ validator only reads markers, so the install also
+  runs the release SDK's `bundle_vellum_sdk.py` and
+  `check_vellum_sdk_staging.py --archive` to prove the bundled Vellum matches the
+  pinned archive file by file. Profile-specific identity lines and provenance
+  keys are appended only for this profile, so forge-dev and trace prefixes keep
+  their fingerprints (pinned in `test_cli_local_sdk_profile.cpp`); a field added
+  to every profile's identity text moves every existing prefix. The mode leaves
+  `pulp-import-design` unbuilt, so the `sdk_capability_handoff.py` stamp (which
+  hashes it) cannot run; `requires_capability_handoff()` exempts this profile at
+  all three call sites (stamp, prefix reuse, publish race), and the provenance
+  says `design_importer_executable: false`. Two checks that pass on a planted
+  fixture failed only in a real install: `Pulp::render` is not in
+  `PulpTargets.cmake` in this mode (PulpVellumUiCompat.cmake defines it), and the
+  handoff. Run the real install after changing this profile.
 - **`--profile forge-dev` is an immutable development SDK, not a release
   shortcut.** `pulp sdk install --local --profile forge-dev --print-path`
   requires a completely clean committed Apple Silicon checkout, creates a

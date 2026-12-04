@@ -410,6 +410,7 @@ grounds the analysis in Pulp's real seams and names the specific traps:
 | Dawn submit/present stalls, Graphite record cost, per-pass GPU time | `references/hints_gpu.md` |
 | Shared-I/O GPU audio admission, terminal/delivery correlation, and quiescent recovery | `references/hints_gpu_audio.md` |
 | a drag/scroll/hover that feels sluggish while frame medians look fine; frames stall only while the mouse moves; huge bridge-call counts over one interaction | `docs/guides/interaction-cost.md` |
+| a Vellum editor slower than its Pulp-UI build: frames per drag, idle frames, open-to-content, first-click RSS; an idle "win" that may be a frozen animation | the `vellum-editor-performance` skill |
 | a live editor (meters, analyzer, modulation) that feels sluggish mid-stroke, after release, or during zoom; classifying the worst frame gaps | `references/ui_jank_playbook.md` (+ `references/ui_jank.sql`) |
 | standalone vs plugin-in-DAW vs iOS/iPadOS AUv3 vs Android/Oboe vs Simulator; sample-position args, thread naming, atrace interleave | `references/hints_crossplatform.md` |
 
@@ -616,6 +617,18 @@ the `perfetto::Category(...)` block in `pulp/runtime/trace.hpp`) compiles in a
 release build and fails only here, with
 `kCatIndex_ADD_TO_PERFETTO_DEFINE_CATEGORIES_IF_FAILS_<line>`; lint category
 literals against that header in the plug-in's own tests.
+
+With a Vellum UI, the Perfetto check above reads differently. Built against a
+Vellum SDK that has tracing (`Vellum_TRACING` in its package config), Pulp
+traces through the Vellum foundation library: there is no
+`libpulp-perfetto.a`, the plug-in references the runtime (`nm -u` shows
+`kCategoryRegistry`), and the foundation dylib defines it. Measure an editor
+open as `editor_attach_begin` → `editor_first_present` only in such a build.
+Against a released SDK (no tracing), Pulp keeps its own Perfetto and the
+Vellum host's `editor_first_present` is never recorded.
+`tools/scripts/check_perfetto_consumer.py <image>` checks that an image carries
+no Perfetto runtime of its own; `docs/guides/tracing.md` ("With a Vellum UI")
+has the configure rules.
 
 ### Editor open out of process (AUHostingService), with spans
 

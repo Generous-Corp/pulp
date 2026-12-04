@@ -13,7 +13,12 @@ from typing import Any
 from json_schema_lite import UnsupportedKeyword, validate
 
 
-SCHEMA = "pulp.agent-capability-handoff.v1"
+# Version 2 records ui_from_vellum, and its importer is null exactly when that
+# is true. Version 1 handoffs come only from SDKs with Pulp's own UI and always
+# carry an importer object; a v1 reader keeps that guarantee because nothing
+# writes v1 any more.
+SCHEMA = "pulp.agent-capability-handoff.v2"
+SCHEMA_V1 = "pulp.agent-capability-handoff.v1"
 HANDOFF_PATH = Path("share/pulp/agent-capability-handoff.json")
 HANDOFF_SCHEMA_PATH = Path("share/pulp/agent-capability-handoff.schema.json")
 CAPABILITIES_PATH = Path("share/pulp/agent-capabilities.json")
@@ -108,32 +113,61 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _require_no_importer(prefix: Path, platform: str) -> None:
+    """An SDK without an importer contract must not ship one either."""
+    importer = importer_path(platform)
+    shipped = [importer.as_posix()] if (prefix / importer).exists() else []
+    for root in (IMPORTER_RUNTIME_ROOT, Path("bin/jsx-runtime"), Path("bin/import-design")):
+        if (prefix / root).exists():
+            shipped.append(root.as_posix())
+    if shipped:
+        raise HandoffError(
+            "an SDK whose UI comes from Vellum ships no Pulp design importer, but "
+            f"this one installs {', '.join(shipped)}"
+        )
+
+
 def build_handoff(
     prefix: Path,
     *,
     sdk_source_sha: str,
     platform: str,
-    expected_importer_runtime_paths: set[str],
+    expected_importer_runtime_paths: set[str] | None,
 ) -> dict[str, object]:
+    """The handoff document for an installed SDK.
+
+    `expected_importer_runtime_paths` is None for an SDK whose UI comes from
+    Vellum: it ships no Pulp importer, so the handoff records `importer: null`
+    and still binds the agent capability manifest.
+    """
     capability_bytes = _read_bytes(prefix / CAPABILITIES_PATH)
     capability_document = _json(capability_bytes, str(CAPABILITIES_PATH))
     capability_schema_bytes = _read_bytes(prefix / CAPABILITIES_SCHEMA_PATH)
     capability_schema = _json(capability_schema_bytes, str(CAPABILITIES_SCHEMA_PATH))
     _validate(capability_document, capability_schema, str(CAPABILITIES_PATH))
-    importer = importer_path(platform)
-    importer_bytes = _read_bytes(prefix / importer, limit=512 * 1024 * 1024)
-    runtime_bytes = _installed_importer_runtime(
-        prefix, expected_importer_runtime_paths
-    )
-    runtime = [
-        {"path": path, "sha256": sha256(payload)}
-        for path, payload in runtime_bytes.items()
-    ]
+    importer_document: dict[str, object] | None = None
+    if expected_importer_runtime_paths is None:
+        _require_no_importer(prefix, platform)
+    else:
+        importer = importer_path(platform)
+        importer_bytes = _read_bytes(prefix / importer, limit=512 * 1024 * 1024)
+        runtime_bytes = _installed_importer_runtime(
+            prefix, expected_importer_runtime_paths
+        )
+        importer_document = {
+            "path": importer.as_posix(),
+            "sha256": sha256(importer_bytes),
+            "runtime": [
+                {"path": path, "sha256": sha256(payload)}
+                for path, payload in runtime_bytes.items()
+            ],
+        }
     document: dict[str, object] = {
         "$schema": HANDOFF_SCHEMA_PATH.name,
         "schema": SCHEMA,
         "sdk_source_sha": sdk_source_sha,
         "platform": platform,
+        "ui_from_vellum": expected_importer_runtime_paths is None,
         "schemas": {
             "handoff": {
                 "path": HANDOFF_SCHEMA_PATH.as_posix(),
@@ -144,11 +178,7 @@ def build_handoff(
                 "sha256": sha256(capability_schema_bytes),
             },
         },
-        "importer": {
-            "path": importer.as_posix(),
-            "sha256": sha256(importer_bytes),
-            "runtime": runtime,
-        },
+        "importer": importer_document,
         "agent_capabilities": {
             "path": CAPABILITIES_PATH.as_posix(),
             "sha256": sha256(capability_bytes),
@@ -188,8 +218,8 @@ def verify_payload(
     *,
     handoff_bytes: bytes,
     handoff_schema_bytes: bytes,
-    importer_bytes: bytes,
-    importer_runtime_bytes: dict[str, bytes],
+    importer_bytes: bytes | None,
+    importer_runtime_bytes: dict[str, bytes] | None,
     capability_bytes: bytes,
     capability_schema_bytes: bytes,
     expected_sdk_source_sha: str,
@@ -238,10 +268,52 @@ def verify_payload(
             f"{HANDOFF_PATH}: platform is {document.get('platform')!r}, "
             f"expected {expected_platform!r}"
         )
-    expected_importer = importer_path(expected_platform).as_posix()
+    ships_importer = importer_bytes is not None and importer_runtime_bytes is not None
+    version = document.get("schema")
+    if version == SCHEMA_V1:
+        if not ships_importer:
+            raise HandoffError(
+                f"{HANDOFF_PATH}: a {SCHEMA_V1} handoff cannot describe an SDK whose "
+                f"UI comes from Vellum; it must be {SCHEMA}"
+            )
+    elif version == SCHEMA:
+        if document.get("ui_from_vellum") is ships_importer:
+            actual = "is Pulp's own" if ships_importer else "comes from Vellum"
+            raise HandoffError(
+                f"{HANDOFF_PATH}: records ui_from_vellum "
+                f"{str(document.get('ui_from_vellum')).lower()}, but this SDK's UI {actual}"
+            )
+    else:
+        raise HandoffError(f"{HANDOFF_PATH}: unknown handoff schema {version!r}")
     importer = document["importer"]
     capabilities = document["agent_capabilities"]
-    assert isinstance(importer, dict) and isinstance(capabilities, dict)
+    assert isinstance(capabilities, dict)
+    if not ships_importer:
+        # An SDK whose UI comes from Vellum: no importer to bind.
+        if importer is not None:
+            raise HandoffError(
+                f"{HANDOFF_PATH}: records a Pulp design importer, but this SDK's UI "
+                "comes from Vellum and it ships none"
+            )
+    elif importer is None:
+        raise HandoffError(
+            f"{HANDOFF_PATH}: records no design importer, but this SDK ships "
+            f"{importer_path(expected_platform).as_posix()}"
+        )
+    else:
+        _verify_importer(importer, importer_bytes, importer_runtime_bytes, expected_platform)
+    _verify_capabilities(capabilities, capability_bytes, capability_schema_bytes)
+    return document
+
+
+def _verify_importer(
+    importer: object,
+    importer_bytes: bytes,
+    importer_runtime_bytes: dict[str, bytes],
+    expected_platform: str,
+) -> None:
+    assert isinstance(importer, dict)
+    expected_importer = importer_path(expected_platform).as_posix()
     if importer["path"] != expected_importer:
         raise HandoffError(
             f"{HANDOFF_PATH}: importer path is {importer['path']!r}, "
@@ -266,6 +338,13 @@ def verify_payload(
             raise HandoffError(
                 f"{HANDOFF_PATH}: importer runtime sha256 does not match installed {path}"
             )
+
+
+def _verify_capabilities(
+    capabilities: dict[str, object],
+    capability_bytes: bytes,
+    capability_schema_bytes: bytes,
+) -> None:
     actual_capability_hash = sha256(capability_bytes)
     if capabilities["sha256"] != actual_capability_hash:
         raise HandoffError(
@@ -280,7 +359,6 @@ def verify_payload(
         )
     capability_schema = _json(capability_schema_bytes, str(CAPABILITIES_SCHEMA_PATH))
     _validate(capability_document, capability_schema, str(CAPABILITIES_PATH))
-    return document
 
 
 def verify_handoff(
@@ -288,16 +366,24 @@ def verify_handoff(
     *,
     expected_sdk_source_sha: str,
     expected_platform: str,
-    expected_importer_runtime_paths: set[str],
+    expected_importer_runtime_paths: set[str] | None,
 ) -> dict[str, object]:
-    importer = importer_path(expected_platform)
+    importer_bytes: bytes | None = None
+    runtime_bytes: dict[str, bytes] | None = None
+    if expected_importer_runtime_paths is None:
+        _require_no_importer(prefix, expected_platform)
+    else:
+        importer_bytes = _read_bytes(
+            prefix / importer_path(expected_platform), limit=512 * 1024 * 1024
+        )
+        runtime_bytes = _installed_importer_runtime(
+            prefix, expected_importer_runtime_paths
+        )
     return verify_payload(
         handoff_bytes=_read_bytes(prefix / HANDOFF_PATH),
         handoff_schema_bytes=_read_bytes(prefix / HANDOFF_SCHEMA_PATH),
-        importer_bytes=_read_bytes(prefix / importer, limit=512 * 1024 * 1024),
-        importer_runtime_bytes=_installed_importer_runtime(
-            prefix, expected_importer_runtime_paths
-        ),
+        importer_bytes=importer_bytes,
+        importer_runtime_bytes=runtime_bytes,
         capability_bytes=_read_bytes(prefix / CAPABILITIES_PATH),
         capability_schema_bytes=_read_bytes(prefix / CAPABILITIES_SCHEMA_PATH),
         expected_sdk_source_sha=expected_sdk_source_sha,
@@ -368,8 +454,8 @@ def main(argv: list[str] | None = None) -> int:
             prefix, source_dir=args.source_dir, source_sha=args.source_sha, platform=args.platform)
         # Imported here because the official-release producer imports this module.
         # Only its runtime-list authority is used; no official marker is emitted.
-        from sdk_provenance import _importer_runtime_paths
-        runtime_paths = _importer_runtime_paths(prefix, args.platform)
+        from sdk_provenance import importer_runtime_contract
+        runtime_paths = importer_runtime_contract(prefix, args.platform)
         if args.command == "stamp-dev":
             document = build_handoff(prefix, sdk_source_sha=args.source_sha,
                                      platform=args.platform,

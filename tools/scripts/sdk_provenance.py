@@ -62,13 +62,115 @@ class ProvenanceError(RuntimeError):
     pass
 
 
-def _coherence_paths(platform: str) -> tuple[Path, Path]:
+PULP_CONFIG_PATH = Path("lib/cmake/Pulp/PulpConfig.cmake")
+VELLUM_BUNDLE_ROOT = Path("share/pulp/vellum-sdk")
+VELLUM_RECORD_NAME = "pulp-vellum-provenance.json"
+VELLUM_RECORD_SCHEMA = "pulp.vellum-sdk-provenance.v1"
+HEX64_RE = re.compile(r"[0-9a-f]{64}")
+# The one form the install writes the SDK's UI mode in (PulpConfig.cmake.in).
+# check_vellum_sdk_staging.py is the strict gate on every other spelling; this
+# producer only needs to read the value the release build installed.
+UI_MODE_LINE_RE = re.compile(r'set\(PULP_SDK_UI_FROM_VELLUM "([^"]*)"\)')
+
+
+def installed_ui_from_vellum(prefix: Path) -> bool:
+    """Whether the installed PulpConfig.cmake records an SDK whose UI comes from Vellum.
+
+    An SDK from before the flag existed records nothing and has Pulp's own UI.
+    """
+    config = prefix / PULP_CONFIG_PATH
+    if not config.is_file():
+        return False
+    found = []
+    for line in _read_text(config).splitlines():
+        match = UI_MODE_LINE_RE.fullmatch(line.split("#", 1)[0].strip())
+        if match:
+            found.append(match.group(1))
+    if len(found) > 1:
+        raise ProvenanceError(
+            f"{PULP_CONFIG_PATH} records PULP_SDK_UI_FROM_VELLUM {len(found)} times"
+        )
+    if found and found[0] not in ("ON", "OFF"):
+        raise ProvenanceError(
+            f"{PULP_CONFIG_PATH} records PULP_SDK_UI_FROM_VELLUM {found[0]!r}, not ON or OFF"
+        )
+    return bool(found) and found[0] == "ON"
+
+
+def _pulp_view_pair(platform: str) -> tuple[Path, Path]:
     archive = (
         Path("lib/pulp-view-script.lib")
         if platform.startswith("windows-")
         else Path("lib/libpulp-view-script.a")
     )
     return Path("include/pulp/view/widget_bridge.hpp"), archive
+
+
+def vellum_record_path(prefix: Path) -> Path:
+    """The bundled Vellum's provenance record, relative to the prefix.
+
+    It must be the one record under share/pulp/vellum-sdk, a regular file that
+    names a verified pinned release whose tag matches its directory.
+    """
+    root = prefix / VELLUM_BUNDLE_ROOT
+    try:
+        versions = sorted(child.name for child in root.iterdir() if child.is_dir())
+    except OSError as exc:
+        raise ProvenanceError(
+            f"an SDK whose UI comes from Vellum must bundle it under {VELLUM_BUNDLE_ROOT}: {exc}"
+        ) from exc
+    if len(versions) != 1:
+        raise ProvenanceError(
+            f"{VELLUM_BUNDLE_ROOT} must hold exactly one Vellum SDK, found {versions}"
+        )
+    version = versions[0]
+    relative = VELLUM_BUNDLE_ROOT / version / VELLUM_RECORD_NAME
+    path = prefix / relative
+    if path.is_symlink() or not path.is_file():
+        raise ProvenanceError(f"{relative} is missing or not a regular file")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProvenanceError(f"cannot read {relative}: {exc}") from exc
+    if not isinstance(record, dict):
+        raise ProvenanceError(f"{relative} is not an object")
+    if (
+        record.get("schema") != VELLUM_RECORD_SCHEMA
+        or record.get("source") != "pinned-release"
+        or record.get("verified") is not True
+        or record.get("version") != version
+        or record.get("tag") != f"v{version}"
+        or not HEX64_RE.fullmatch(str(record.get("archive_sha256", "")))
+        or not HEX64_RE.fullmatch(str(record.get("manifest_sha256", "")))
+    ):
+        reason = f" ({record['reason']})" if record.get("reason") else ""
+        raise ProvenanceError(
+            f"{relative} does not record a verified pinned Vellum release{reason}"
+        )
+    return relative
+
+
+def _coherence_paths(
+    prefix: Path, platform: str, ui_from_vellum: bool
+) -> tuple[Path, Path]:
+    """The two files an official SDK binds so a consumer cannot mix SDKs.
+
+    With Pulp's own UI they are WidgetBridge's header and the pulp-view-script
+    archive that implements it. An SDK whose UI comes from Vellum ships
+    neither; it binds the bundled Vellum's verified provenance record and the
+    PulpConfig.cmake that records the mode.
+    """
+    if not ui_from_vellum:
+        return _pulp_view_pair(platform)
+    shipped = [
+        path.as_posix() for path in _pulp_view_pair(platform) if (prefix / path).exists()
+    ]
+    if shipped:
+        raise ProvenanceError(
+            "an SDK whose UI comes from Vellum must not ship Pulp's own view "
+            f"({', '.join(shipped)})"
+        )
+    return vellum_record_path(prefix), PULP_CONFIG_PATH
 
 
 def _sha256(path: Path) -> str:
@@ -82,21 +184,59 @@ def _sha256(path: Path) -> str:
         raise ProvenanceError(f"cannot hash SDK coherence member {path}: {exc}") from exc
 
 
-def build_integrity(prefix: Path, platform: str) -> dict[str, object]:
+def build_integrity(
+    prefix: Path, platform: str, ui_from_vellum: bool = False
+) -> dict[str, object]:
     files = {
         path.as_posix(): _sha256(prefix / path)
-        for path in _coherence_paths(platform)
+        for path in _coherence_paths(prefix, platform, ui_from_vellum)
     }
     return {"schema": INTEGRITY_SCHEMA, "algorithm": "sha256", "files": files}
 
 
-def verify_integrity(prefix: Path, platform: str, value: object) -> None:
-    expected = build_integrity(prefix, platform)
+def verify_integrity(
+    prefix: Path, platform: str, value: object, ui_from_vellum: bool = False
+) -> None:
+    expected = build_integrity(prefix, platform, ui_from_vellum)
     if value != expected:
-        raise ProvenanceError(
-            "SDK coherence integrity mismatch: widget_bridge.hpp and "
-            "pulp-view-script must come from the same stamped SDK"
+        pair = (
+            "the bundled Vellum's provenance record and PulpConfig.cmake"
+            if ui_from_vellum
+            else "widget_bridge.hpp and pulp-view-script"
         )
+        raise ProvenanceError(
+            f"SDK coherence integrity mismatch: {pair} must come from the same stamped SDK"
+        )
+
+
+def _verify_vellum_against_lock(prefix: Path, source_dir: Path) -> None:
+    """The bundled Vellum must be the release this source's pulp.lock pins."""
+    try:
+        vellum = json.loads(_read_text(source_dir / "pulp.lock"))["vellum"]
+        tag, digest = str(vellum["tag"]), str(vellum["sdk_digest"])
+        manifest = str(vellum["sdk_manifest_digest"])
+    except (KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise ProvenanceError(f"cannot read the pinned Vellum from pulp.lock: {exc}") from exc
+    relative = vellum_record_path(prefix)
+    record = json.loads((prefix / relative).read_text(encoding="utf-8"))
+    if (
+        record.get("tag") != tag
+        or record.get("archive_sha256") != digest
+        or record.get("manifest_sha256") != manifest
+    ):
+        raise ProvenanceError(
+            f"{relative} records Vellum {record.get('tag')!r}, not pulp.lock's pinned {tag}"
+        )
+
+
+def importer_runtime_contract(prefix: Path, platform: str) -> set[str] | None:
+    """The importer runtime the capability handoff binds, or None when there is none.
+
+    An SDK whose UI comes from Vellum ships no Pulp design importer.
+    """
+    if installed_ui_from_vellum(prefix):
+        return None
+    return _importer_runtime_paths(prefix, platform)
 
 
 def _version_tuple(value: str) -> tuple[int, int, int]:
@@ -520,6 +660,17 @@ def build_release_marker(
             f"GPU-audio provider ({detail})"
         )
 
+    ui_from_vellum = _cache_bool_or(build_dir, "PULP_UI_FROM_VELLUM_IN_TREE", False)
+    installed_mode = installed_ui_from_vellum(prefix)
+    if installed_mode != ui_from_vellum:
+        raise ProvenanceError(
+            "the build configured PULP_UI_FROM_VELLUM_IN_TREE="
+            f"{'ON' if ui_from_vellum else 'OFF'}, but the installed {PULP_CONFIG_PATH} "
+            f"records PULP_SDK_UI_FROM_VELLUM {'ON' if installed_mode else 'OFF'}"
+        )
+    if ui_from_vellum:
+        _verify_vellum_against_lock(prefix, source_dir)
+
     marker = {
         "schema": SCHEMA,
         "kind": "release",
@@ -538,12 +689,13 @@ def build_release_marker(
             "inspector": expected_inspector,
             "tracing": False,
         },
+        "ui_from_vellum": ui_from_vellum,
     }
     gpu_audio = _build_gpu_audio_capability_receipt(prefix, build_dir, platform)
     if gpu_audio is not None:
         marker["gpu_audio"] = gpu_audio
     if _version_tuple(version) >= INTEGRITY_SDK_FLOOR:
-        marker["integrity"] = build_integrity(prefix, platform)
+        marker["integrity"] = build_integrity(prefix, platform, ui_from_vellum)
     verify_installed_build_info(
         prefix,
         expected_version=version,
@@ -642,8 +794,24 @@ def verify_release_marker(
             prefix, expected_platform, gpu_audio["capabilities"]
         ):
             raise ProvenanceError("GPU-audio capability integrity mismatch")
+    # `ui_from_vellum` is newer than the integrity contract: a marker without it
+    # was minted for an SDK with Pulp's own UI. Either way it must agree with
+    # the mode the installed PulpConfig.cmake records.
+    claimed_ui = marker.get("ui_from_vellum", False)
+    if not isinstance(claimed_ui, bool):
+        raise ProvenanceError(f"{path}: ui_from_vellum is not a boolean")
+    installed_ui = installed_ui_from_vellum(prefix)
+    if claimed_ui != installed_ui:
+        claimed = "comes from Vellum" if claimed_ui else "is Pulp's own"
+        raise ProvenanceError(
+            f"{path}: the marker records an SDK whose UI {claimed}, but "
+            f"{PULP_CONFIG_PATH} records PULP_SDK_UI_FROM_VELLUM "
+            f"{'ON' if installed_ui else 'OFF'}"
+        )
     if _version_tuple(version) >= INTEGRITY_SDK_FLOOR:
-        verify_integrity(prefix, expected_platform, marker.get("integrity"))
+        verify_integrity(
+            prefix, expected_platform, marker.get("integrity"), installed_ui
+        )
     if _read_text(prefix / "version.txt") != version:
         raise ProvenanceError(f"{path}: marker version does not match selected SDK prefix")
     if _read_text(prefix / "sdk_build_type.txt") != "Release":
@@ -670,7 +838,7 @@ def verify_release_sdk(
             prefix,
             expected_platform=expected_platform,
             expected_sdk_source_sha=expected_source_sha,
-            expected_importer_runtime_paths=_importer_runtime_paths(
+            expected_importer_runtime_paths=importer_runtime_contract(
                 prefix, expected_platform
             ),
         )
@@ -708,7 +876,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             handoff = None
             if _capability_handoff_required(args.prefix):
-                runtime_paths = _importer_runtime_paths(
+                runtime_paths = importer_runtime_contract(
                     args.prefix, args.platform
                 )
                 handoff = build_handoff(

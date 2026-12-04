@@ -1,7 +1,8 @@
 // trace.cpp — process-global tracing controller (see trace_session.hpp).
 //
 // DEV ONLY. Under PULP_TRACING=OFF this compiles to trivial no-op stubs and
-// pulls in zero Perfetto headers/symbols. Under ON it drives Perfetto's
+// pulls in zero Perfetto headers/symbols. Under ON, unless another library
+// owns the runtime (PULP_TRACING_EXTERNAL_RUNTIME), it drives Perfetto's
 // in-process backend: one process-wide session, call_once initialization
 // (Initialize + Register are process singletons), reference-counted attachment
 // for multi-instance hosts.
@@ -25,7 +26,8 @@ bool tracing_reminder_first_time(std::atomic<bool>& already_emitted) {
 
 }  // namespace pulp::runtime
 
-#if defined(PULP_TRACING_ENABLED) && PULP_TRACING_ENABLED
+#if defined(PULP_TRACING_ENABLED) && PULP_TRACING_ENABLED &&                                       \
+    !(defined(PULP_TRACING_EXTERNAL_RUNTIME) && PULP_TRACING_EXTERNAL_RUNTIME)
 
 #include <cstdlib>
 #include <filesystem>
@@ -432,6 +434,36 @@ void Tracing::detach() {
 }
 
 }  // namespace pulp::runtime
+
+#elif defined(PULP_TRACING_ENABLED) && PULP_TRACING_ENABLED
+
+// An external tracing runtime (PULP_TRACING_EXTERNAL_RUNTIME, set through
+// pulp_tracing_set_runtime_provider() in PulpTracing.cmake): another library
+// linked into the image owns the one Perfetto runtime, its track-event storage
+// and the Tracing session API, so this file defines none of them. The trace
+// macros still compile in, so the ship guard and the reminder stay.
+
+#include <pulp/runtime/log.hpp>
+
+#if defined(_MSC_VER)
+#define PULP_TRACING_KEEP_SYMBOL __declspec(dllexport)
+#else
+#define PULP_TRACING_KEEP_SYMBOL __attribute__((used, visibility("default")))
+#endif
+extern "C" PULP_TRACING_KEEP_SYMBOL const char pulp_tracing_ship_sentinel[] =
+    "PULP_TRACING_COMPILED_IN__DO_NOT_SHIP";
+
+namespace pulp::runtime {
+
+void log_tracing_reminder() {
+    static std::atomic<bool> emitted{false};
+    if (tracing_reminder_first_time(emitted)) {
+        log_info("Perfetto tracing compiled in (dev build) — not for release. "
+                 "Reconfigure with -DPULP_TRACING=OFF to disable.");
+    }
+}
+
+} // namespace pulp::runtime
 
 #else  // PULP_TRACING_ENABLED — OFF: trivial stubs, no Perfetto.
 

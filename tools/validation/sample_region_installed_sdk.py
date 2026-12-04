@@ -92,10 +92,10 @@ def verify_sdk_identity(sdk: Path, output: Path, source_sha: str, sdk_platform: 
     sys.path.insert(0, str(scripts))
     try:
         from sdk_capability_handoff import verify_handoff
-        from sdk_provenance import _importer_runtime_paths
+        from sdk_provenance import importer_runtime_contract
         verify_handoff(sdk, expected_sdk_source_sha=source_sha,
                        expected_platform=sdk_platform,
-                       expected_importer_runtime_paths=_importer_runtime_paths(sdk, sdk_platform))
+                       expected_importer_runtime_paths=importer_runtime_contract(sdk, sdk_platform))
     finally:
         sys.path.pop(0)
     handoff_path = sdk / "share/pulp/agent-capability-handoff.json"

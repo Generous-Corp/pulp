@@ -284,7 +284,13 @@ stopped compiling and no Pulp check noticed.
   test (`test/test_standalone_contract_editor.mm` and the recording editor it
   uses) trigger it too: `pulp-test-standalone-vellum-editor` builds that test
   with a Vellum editor and checks which keys its main and settings windows
-  receive. A nightly run stops after the
+  receive. Pull requests that touch Pulp's trace categories or tracing module
+  (`core/runtime/include/pulp/runtime/trace.hpp`, `core/runtime/src/trace.cpp`,
+  `tools/cmake/PulpTracing.cmake`) or the two tracing checks trigger it as
+  well: `pulp-vellum-trace-categories` requires Pulp's categories to equal the
+  SDK's in name and order, because a tracing build against a tracing Vellum SDK
+  compiles Pulp's trace macros against the Vellum foundation's registry. A
+  nightly run stops after the
   resolve step when Vellum main's head equals the head the last green run
   checked, so it costs a few API calls when Vellum has not moved.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the

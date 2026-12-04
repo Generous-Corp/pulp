@@ -408,6 +408,13 @@ reference without touching it and makes no further host calls.
 `Window` id in `window_id`), or `none` for an offscreen editor. A host asks
 `supports_parent()` before choosing a windowing API.
 
+## Performance
+
+An editor opened through the contract owes the host the same frame, focus
+and load behaviour as a Pulp-UI editor. The rules for a Vellum editor, and how
+to measure them, are in
+[Keeping a Vellum editor fast](vellum-editor-performance.md).
+
 ## ABI
 
 `Processor::editor_factory()` is appended at the end of `Processor`'s vtable,
