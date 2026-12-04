@@ -13,6 +13,7 @@
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum#1001",
   "covers_commits": [
-    "08f9fbabdf34b5a9aa071f52372c61f557baba21"
+    "08f9fbabdf34b5a9aa071f52372c61f557baba21",
+    "e3b8926a7a7f07d893a87da025a17ecbfa9c0886"
   ]
 }
