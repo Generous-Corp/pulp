@@ -1695,7 +1695,7 @@ public:
             if (options_initially_hidden_) {
                 [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
             } else {
-                [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+                [NSApp setActivationPolicy:pulp::platform::foreground_activation_policy()];
                 mac_menu::install_application_menu(
                     menu_commands_, [] { pulp::view::mac_lifecycle::request_cocoa_app_stop(); });
                 show();

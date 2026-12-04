@@ -339,6 +339,50 @@ TEST_CASE("an ordered-in test window is invisible to the user", "[offscreen][mac
     [window orderOut:nil];
 }
 
+TEST_CASE("a CPU window host's event loop stays out of the Dock under the test default",
+          "[offscreen][mac]") {
+    if (!is_main_thread()) {
+        SKIP("not on the main thread");
+    }
+    OffscreenEnvGuard off("PULP_TEST_OFFSCREEN", "1");
+    OffscreenEnvGuard show("PULP_TEST_SHOW_WINDOWS", nullptr);
+    (void)[NSApplication sharedApplication];
+    // Start from no Dock presence so the reading below is the host's choice.
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+
+    pulp::view::View root;
+    pulp::view::WindowOptions opts;
+    opts.width = 240;
+    opts.height = 160;
+    opts.use_gpu = false; // the CoreGraphics host
+    auto host = pulp::view::WindowHost::create(root, opts);
+    REQUIRE(host != nullptr);
+
+    // run_event_loop_until() blocks in [NSApp run]; stop it from the queue the
+    // same way production's request_cocoa_app_stop() does.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                   ^{
+                     [NSApp stop:nil];
+                     NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                                        location:NSZeroPoint
+                                                   modifierFlags:0
+                                                       timestamp:0
+                                                    windowNumber:0
+                                                         context:nil
+                                                         subtype:0
+                                                           data1:0
+                                                           data2:0];
+                     [NSApp postEvent:wake atStart:NO];
+                   });
+    host->run_event_loop_until([] { return true; });
+
+    // A Regular policy here is a Dock icon and an app-switcher entry for every
+    // test or probe that runs the CPU host's loop.
+    CHECK(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory);
+    CHECK_FALSE(NSApp.isActive);
+    host->hide();
+}
+
 TEST_CASE("a window host under the test default still presents frames", "[offscreen][mac]") {
     OffscreenEnvGuard off("PULP_TEST_OFFSCREEN", "1");
     OffscreenEnvGuard show("PULP_TEST_SHOW_WINDOWS", nullptr);
