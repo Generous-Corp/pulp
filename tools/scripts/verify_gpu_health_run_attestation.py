@@ -85,7 +85,7 @@ def git_blob_oid(repo: Path, revision: str, path: str) -> str:
     result = git(repo, "rev-parse", "--verify", f"{revision}:{path}")
     require(result.returncode == 0, f"{path} has no blob identity at revision {revision}")
     value = result.stdout.decode().strip()
-    require(len(value) == 40 and all(c in "0123456789abcdef" for c in value),
+    require(len(value) in (40, 64) and all(c in "0123456789abcdef" for c in value),
             f"{path} has a malformed blob identity at revision {revision}")
     return value
 
@@ -152,7 +152,7 @@ def resolve_commit(repo: Path, revision: str, label: str) -> str:
     result = git(repo, "rev-parse", "--verify", f"{revision}^{{commit}}")
     require(result.returncode == 0, f"{label} does not resolve to a commit")
     resolved = result.stdout.decode().strip()
-    require(len(resolved) == 40 and all(c in "0123456789abcdef" for c in resolved),
+    require(len(resolved) in (40, 64) and all(c in "0123456789abcdef" for c in resolved),
             f"{label} did not resolve to an exact lowercase Git revision")
     return resolved
 

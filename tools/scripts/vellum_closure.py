@@ -29,7 +29,7 @@ FORBIDDEN_INCLUDE = re.compile(rf"^pulp/(?:{_FORBIDDEN})(?:/|$)", re.I)
 FORBIDDEN_ROOTS = vellum_policy.roots()
 TEXT_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm", ".cmake"}
 RESOURCE_EXTS = {".sksl", ".glsl", ".frag", ".vert", ".ttf", ".otf", ".woff", ".woff2"}
-FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+FULL_SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 # The Pulp-built Skia support library; the extraction unit that carries it is
 # where Skia enters the unit graph.
 SKIA_SUPPORT_TARGET = "pulp-skia-chromium-raw-ptr-compat"
@@ -268,10 +268,10 @@ def fetchcontent_pins(source: Path) -> dict[str, dict]:
             continue
         repository = row.get("repository")
         upstream = row.get("upstream") if isinstance(row.get("upstream"), dict) else {}
-        match = re.search(r"\b[0-9a-f]{40}\b", str(row.get("version", "")))
+        match = re.search(r"\b(?:[0-9a-f]{64}|[0-9a-f]{40})\b", str(row.get("version", "")))
         pin = match.group(0) if match else str(upstream.get("ref", ""))
         setup_match = re.search(
-            rf'ensure_shared_git_source_with_retry\s+"{re.escape(name)}"[^\n]*\n\s+"([0-9a-f]{{40}})"',
+            rf'ensure_shared_git_source_with_retry\s+"{re.escape(name)}"[^\n]*\n\s+"((?:[0-9a-f]{{64}}|[0-9a-f]{{40}}))"',
             setup_text,
             re.IGNORECASE,
         )
@@ -501,7 +501,7 @@ def patch_violations(row: dict, source: Path | None) -> list[str]:
     base = row.get("base_modification")
     copy = row.get("copy_tree")
     if not isinstance(patch_set, dict) or not isinstance(recipe, dict) or recipe.get("id") != PATCH_RECIPE_ID \
-            or not SHA256_RE.fullmatch(str(patch_set.get("key", ""))) or not re.fullmatch(r"[0-9a-f]{40}", str(patch_set.get("pulp_blob", ""))) \
+            or not SHA256_RE.fullmatch(str(patch_set.get("key", ""))) or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", str(patch_set.get("pulp_blob", ""))) \
             or not isinstance(patch_set.get("pulp_path"), str) or host_path(patch_set["pulp_path"]) \
             or not (base == "" or SHA256_RE.fullmatch(str(base))) or not SHA256_RE.fullmatch(str(copy)):
         return [f"patched external input lacks its patch-set provenance {path}"]
@@ -3073,8 +3073,8 @@ def exportable_closure(manifest: dict, unit_name: str, cpu_only_units: Iterable[
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    if not re.fullmatch(r"[0-9a-f]{40}", args.pulp_sha):
-        raise SystemExit("--pulp-sha must be a full 40-hex commit SHA")
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", args.pulp_sha):
+        raise SystemExit("--pulp-sha must be a full 40-or-64-hex commit SHA")
     manifests = [json.loads(Path(path).read_text(encoding="utf-8")) for path in args.manifest]
     closures = [
         exportable_closure(manifest, args.unit_name[index] if index < len(args.unit_name) else Path(args.manifest[index]).stem,

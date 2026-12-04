@@ -86,7 +86,7 @@ gh_api() {
 read_ref() {
     local sha listing
     sha="$(gh_api "repos/${REPO}/commits/${REF}" --jq .sha 2>/dev/null)"
-    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ "$sha" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]] || return 1
     listing="$(gh_api "repos/${REPO}/contents/tools/ci?ref=${sha}" \
         --jq '.[] | [.name, .sha] | @tsv' 2>/dev/null)"
     [ -n "$listing" ] || return 1

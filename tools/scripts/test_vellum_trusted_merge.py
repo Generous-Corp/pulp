@@ -118,7 +118,11 @@ class VellumTrustedMergeTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stdout, "")
-        self.assertRegex(output.read_text(), r"^[0-9a-f]{40}\n$")
+        self.assertRegex(output.read_text(), r"^([0-9a-f]{64}|[0-9a-f]{40})\n$")
+
+    def test_a_short_prefix_of_a_sha256_id_is_rejected(self) -> None:
+        self.assertEqual(MERGE.SHA_RE.search("a" * 64).group(), "a" * 64)
+        self.assertEqual(MERGE.SHA_RE.fullmatch("a" * 40).group(), "a" * 40)
 
 
 if __name__ == "__main__":

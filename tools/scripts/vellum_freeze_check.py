@@ -36,7 +36,7 @@ EXPECTED_CHECK_APP_IDS = {
     "sterile-consumer": 15368,
 }
 EXPECTED_VELLUM_READER_APP_ID = 3878000
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 EVENT_ID_RE = re.compile(r"^[0-9]{8}-[a-z0-9][a-z0-9-]{2,79}$")
 SLICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,79}$")
@@ -224,7 +224,7 @@ def validate_map(mapping: dict[str, Any]) -> None:
         raise FreezeError("activation.state must be prepared or active")
     base = activation.get("pulp_extraction_base")
     if not isinstance(base, str) or not SHA_RE.fullmatch(base):
-        raise FreezeError("activation.pulp_extraction_base must be a 40-character SHA")
+        raise FreezeError("activation.pulp_extraction_base must be a 40- or 64-character SHA")
     if state == "prepared":
         if any(activation.get(field) is not None for field in (
             "vellum_authority_commit",
@@ -569,7 +569,7 @@ def validate_event(
             allowed.add("framework_commit")
             commit = event.get("framework_commit")
             if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
-                raise FreezeError(f"event {path} needs a 40-character framework_commit")
+                raise FreezeError(f"event {path} needs a 40- or 64-character framework_commit")
         elif disposition == "emergency-exception":
             allowed.update({"owner", "expiry", "follow_up"})
             owner = event.get("owner")
@@ -618,7 +618,7 @@ def validate_event(
             raise FreezeError(f"event {path} has an invalid authority transition shape")
         commit = event.get("vellum_authority_commit")
         if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
-            raise FreezeError(f"event {path} needs a 40-character authority commit")
+                raise FreezeError(f"event {path} needs a 40- or 64-character authority commit")
         if event.get("approved_by") != EXPECTED_FREEZE_OWNER:
             raise FreezeError(f"event {path} requires the freeze owner's approval")
         counterpart = event.get("counterpart")

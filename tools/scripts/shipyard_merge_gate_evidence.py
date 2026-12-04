@@ -19,7 +19,7 @@ from typing import Any
 
 SCHEMA = "shipyard-merge-gate-evidence/v1"
 DOMAIN = b"shipyard-merge-gate-evidence-v1\0"
-SHA = re.compile(r"^[0-9a-f]{40}$")
+SHA = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 HASH = re.compile(r"^[0-9a-f]{64}$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 RFC3339_UTC = re.compile(

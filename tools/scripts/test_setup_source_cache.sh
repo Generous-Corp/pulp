@@ -419,7 +419,7 @@ echo "== the three.js seed and the CMake registration agree on a cache directory
     cmake_ref="$(sed -n 's/.*pulp_register_fetchcontent_source(threejs REF \([0-9a-f]*\)).*/\1/p' \
         "$repo_root/tools/cmake/PulpDependencies.cmake" | head -1)"
     setup_ref="$(grep -A2 'mrdoob/three\.js\.git' "$repo_root/setup.sh" \
-        | grep -oE '[0-9a-f]{40}' | head -1)"
+        | grep -oE '([0-9a-f]{64}|[0-9a-f]{40})' | head -1)"
 
     check "$(test -n "$cmake_ref" && echo found || echo missing)" "found" \
         "PulpDependencies.cmake registers a threejs ref"
@@ -473,7 +473,7 @@ echo "== all shared FetchContent registrations seeded by setup agree with CMake"
     # every build directory could silently clone another dependency copy.
     choc_cmake_ref="$(sed -n 's/.*pulp_register_fetchcontent_source(choc REF \([^)]*\)).*/\1/p' "$deps" | head -1)"
     choc_setup_cache_ref="$(grep -A1 'danielraffel/choc\.git' "$repo_root/setup.sh" \
-        | grep -oE '[0-9a-f]{40}' | head -1)"
+        | grep -oE '([0-9a-f]{64}|[0-9a-f]{40})' | head -1)"
     clap_cmake_ref="$(registered_ref clap "$deps")"
     clap_setup_ref="$(seeded_ref 'free-audio/clap\.git')"
 

@@ -158,7 +158,7 @@ def main() -> int:
 
     for label, revision in (("implementation", args.implementation_revision),
                             ("evidence publication", args.evidence_publication_revision)):
-        if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        if len(revision) not in (40, 64) or any(c not in "0123456789abcdef" for c in revision):
             fail(f"{label} revision must be an exact lowercase 40-character Git SHA")
     repo = args.repository.resolve()
     health_bytes = git_bytes(repo, args.evidence_publication_revision, args.health_result)

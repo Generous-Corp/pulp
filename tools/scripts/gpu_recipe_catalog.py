@@ -548,14 +548,14 @@ def validate_handoff(document: Any) -> list[str]:
                 if (
                     row["repo"] != repo or row["state"] not in states
                     or not isinstance(revision, str)
-                    or re.fullmatch(r"[0-9a-f]{40}", revision) is None
+                    or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", revision) is None
                     or not isinstance(path, str) or not _safe_relative(path)
                     or any(token in path for token in ("*", "?", "[", "]"))
                 ):
                     problems.append(f"{row_prefix} is not an exact pinned path object")
                 if field == "pulp_paths" and (
                     not isinstance(object_id, str)
-                    or re.fullmatch(r"[0-9a-f]{40}", object_id) is None
+                    or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", object_id) is None
                     or object_type not in {"blob", "tree"}
                 ):
                     problems.append(f"{row_prefix} lacks exact Pulp object identity")

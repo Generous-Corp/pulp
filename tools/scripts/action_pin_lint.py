@@ -12,7 +12,7 @@ import re
 import sys
 
 USES = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:\s+#\s*(.*))?\s*$")
-SHA = re.compile(r"^[0-9a-f]{40}$")
+SHA = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 VERSION = re.compile(r"^v\d+(?:\.\d+){0,3}$")
 FIRST_PARTY = ("actions/", "github/")
 

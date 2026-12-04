@@ -327,7 +327,7 @@ class EveryExternalRowTests(unittest.TestCase):
 
     def test_forged_commit_for_former_tag_dependency_is_rejected(self):
         commit = self.pins["sdl3"]["pin"]
-        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+        self.assertRegex(commit, r"^([0-9a-f]{64}|[0-9a-f]{40})$")
         row = {"path": f"@external/sdl3/{commit}/include/SDL3/SDL.h", "source": self.pins["sdl3"]["source"], "pin": commit, "sha256": "a" * 64}
         self.assertEqual(self.check(row), [])
         forged = "0" * 40
@@ -336,7 +336,7 @@ class EveryExternalRowTests(unittest.TestCase):
 
     def test_closure_dependencies_carry_checked_in_commits(self):
         for name in ("sdl3", "yaml-cpp", "yoga", "sheenbidi", "choc", "brotli", "highway", "woff2", "mbed tls"):
-            self.assertRegex(self.pins[name]["pin"], r"^[0-9a-f]{40}$", name)
+            self.assertRegex(self.pins[name]["pin"], r"^([0-9a-f]{64}|[0-9a-f]{40})$", name)
         self.assertEqual(self.pins["sheenbidi"]["pin"], "cfe430e7375a7845b679adae9d51dac6deaa8858")
 
     def test_dependency_known_only_by_tag_is_rejected(self):

@@ -26,7 +26,7 @@ SCHEMA = "pulp.sdk-provenance.v1"
 PROFILE = "official-release"
 # The PULP_PROFILE a release configure is held to; recorded as `build_profile`.
 BUILD_PROFILE = "release"
-SHA_RE = re.compile(r"[0-9a-f]{40}")
+SHA_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # ARM64EC is a separate Windows ABI; the ordinary ARM64 SDK cannot substitute.
 PLATFORM_RE = re.compile(r"(?:(?:darwin|linux|windows)-(?:arm64|x64)|windows-arm64ec)")
@@ -282,7 +282,7 @@ def verify_build_info_text(
     short_sha = build_info["kGitSha"]
     if (
         not isinstance(short_sha, str)
-        or re.fullmatch(r"[0-9a-f]{7,40}", short_sha) is None
+        or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{7,40})", short_sha) is None
         or not expected_source_sha.startswith(short_sha)
     ):
         raise ProvenanceError(

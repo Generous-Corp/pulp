@@ -113,7 +113,7 @@ def verify_artifacts(raw_jsonl: Path, perfetto_json: Path, run_manifest: Path, *
                  for key in required if key not in ("upid", "expected_admissions")),
              "run manifest is missing required identity or artifact digest")
     for key in ("source_revision", "provider_revision"):
-        _require(len(manifest[key]) == 40 and HEX.fullmatch(manifest[key]) is not None,
+        _require(len(manifest[key]) in (40, 64) and HEX.fullmatch(manifest[key]) is not None,
                  f"run manifest {key} is not a git revision")
     for key in ("binary_sha256", "provider_asset_sha256", "model_sha256", "resident_plan_sha256", "raw_sha256", "trace_sha256"):
         _require(len(manifest[key]) == 64 and HEX.fullmatch(manifest[key]) is not None,
@@ -259,7 +259,7 @@ def _identity(receipt: dict[str, Any]) -> dict[str, str]:
     for key in ("executable_sha256", "model_sha256", "resident_plan_sha256"):
         _require(len(value[key]) == 64 and HEX.fullmatch(value[key]) is not None,
                  f"identity.{key} must be a 64-character hex digest")
-    _require(len(value["source_revision"]) == 40 and HEX.fullmatch(value["source_revision"]) is not None,
+    _require(len(value["source_revision"]) in (40, 64) and HEX.fullmatch(value["source_revision"]) is not None,
              "identity.source_revision must be a 40-character hex revision")
     return {key: value[key] for key in required}
 

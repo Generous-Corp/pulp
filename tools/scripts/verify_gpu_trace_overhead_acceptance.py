@@ -40,7 +40,7 @@ contract = _load_local_source(
 EXPECTED_PLAN_REVISION = "641649b7e7fece6baae34380b6e719904506af22"
 EXPECTED_PLAN_SHA256 = "00bdb8bd55fb90fb42d98a09442d2b168505a23a4208cb5b9edb67b01de69f07"
 EXPECTED_PLAN_BLOB = "2d1c461d3ea640f75786a72c312d074f68f59028"
-SOURCE_STAMP = re.compile(r"^[0-9a-f]{7,40}$")
+SOURCE_STAMP = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{7,40})$")
 _SCOPE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 
 

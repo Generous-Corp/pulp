@@ -33,7 +33,7 @@ BUMP_SUBJECT = "chore: bump versions"
 BOT_NAME = "pulp-release-bot"
 BOT_EMAIL = "25807+danielraffel@users.noreply.github.com"
 BOT_LOGIN = "danielraffel"
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 # The release bot's SSH signing key(s), read from the PROTECTED BASE only. An
 # author name, email or GitHub login is free text any signer can claim; the key
 # that produced the signature is the identity.

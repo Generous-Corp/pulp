@@ -320,7 +320,7 @@ def _assess(receipt: dict[str, Any], min_blocks: int) -> dict[str, Any]:
     if receipt.get("receipt_sha256") != receipt_digest(receipt):
         refusals.append("receipt_digest_mismatch")
     source_revision = receipt.get("source_revision")
-    if not isinstance(source_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", source_revision):
+    if not isinstance(source_revision, str) or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", source_revision):
         refusals.append("source_revision_invalid")
     for field in ("source_dirty", "source_git_error"):
         value = receipt.get(field)

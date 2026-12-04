@@ -1449,7 +1449,7 @@ def retain_git_source_tree(
         path = Path(relative)
         if (
             path.is_absolute() or ".." in path.parts or path.as_posix() != relative
-            or not re.fullmatch(r"[0-9a-f]{40}", blob)
+            or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", blob)
         ):
             raise ValueError(f"unsafe exact source inventory for {label}")
         if mode == "160000" and kind == "commit":
