@@ -209,9 +209,12 @@ editor has no script and nothing to prewarm.
 
 **Declare the editor background.** The host shows
 `Processor::editor_background()` before the editor's first frame. With
-`nullopt`, Pulp's own UI uses the root theme's `bg.primary`, while a Vellum
+`nullopt`, Pulp's own UI uses the root theme's `bg.primary`
+(`format::resolve_editor_background()`, the `ViewBridge` path), while a Vellum
 editor leaves its host at the default clear colour, `kEditorHostClearRgb`
-(0x1E1E2E). Whenever the root paints anything other than that default, return
+(0x1E1E2E): `pulp::vellum::Editor` sets `PluginViewHost::Options::background_rgb`
+only from a declared colour, and that option defaults to `kEditorHostClearRgb`
+with no theme lookup. Whenever the root paints anything other than that default, return
 the colour it paints, or every open flashes the wrong colour first.
 
 **Keep the UI image small and lazy.** Load time and resident memory follow the

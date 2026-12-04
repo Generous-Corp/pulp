@@ -84,7 +84,8 @@ measured regression against the Pulp-UI build.
   cache and prove nothing.
 - **Declare the background.** The host shows
   `Processor::editor_background()` before the first frame. Without one, a
-  Vellum editor's host shows its default clear colour (0x1E1E2E). If the root
+  Vellum editor's host shows its default clear colour (0x1E1E2E), not the
+  theme's `bg.primary` that Pulp's own UI falls back to. If the root
   paints anything else, return that colour, so the open doesn't flash
   another.
 - **Load UI code only when the editor opens.** Dead-strip, hide inline
