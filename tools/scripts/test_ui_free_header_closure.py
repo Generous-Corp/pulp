@@ -570,8 +570,8 @@ endforeach()
         # Mutation control: the former property-only reconstruction chooses
         # the harmless imported header first, unlike the real system target.
         old = self.run_check(root, "pulp/format/shell.hpp", extra=[
-            "--include-dir-file", str(build / "ui-free-probe_system-include-Release.args"),
-            "--system-include-dir-file", str(build / "ui-free-probe_system-system-Release.args")])
+            "--include-dir-file", str(build / "ui-free-probe_system-include-Release.txt"),
+            "--system-include-dir-file", str(build / "ui-free-probe_system-system-Release.txt")])
         self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
 
     def test_plain_includes_precede_system_regardless_of_option_order(self) -> None:

@@ -126,10 +126,12 @@ function(_pulp_ui_free_system_include_args out target)
         target_link_libraries("${_context}" INTERFACE
             "$<GENEX_EVAL:$<TARGET_PROPERTY:${target},LINK_LIBRARIES>>")
     endif()
+    # These are configure-generated text inputs, not build products. The
+    # changed-surface selector recognizes .txt as such.
     set(_system_file
-        "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-system-$<CONFIG>.args")
+        "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-system-$<CONFIG>.txt")
     set(_include_file
-        "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-include-$<CONFIG>.args")
+        "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-include-$<CONFIG>.txt")
     file(GENERATE OUTPUT "${_system_file}" CONTENT
         "$<JOIN:$<GENEX_EVAL:$<TARGET_PROPERTY:${_context},INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>>,\n>")
     file(GENERATE OUTPUT "${_include_file}" CONTENT
@@ -199,9 +201,9 @@ _pulp_ui_free_include_args(_ui_free_context_regression_include_args
     pulp-test-ui-free-context-root)
 string(MAKE_C_IDENTIFIER "pulp-test-ui-free-context-root" _ui_free_context_regression_id)
 set(_ui_free_context_regression_system_file
-    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_ui_free_context_regression_id}-system-$<CONFIG>.args")
+    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_ui_free_context_regression_id}-system-$<CONFIG>.txt")
 set(_ui_free_context_regression_include_file
-    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_ui_free_context_regression_id}-include-$<CONFIG>.args")
+    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_ui_free_context_regression_id}-include-$<CONFIG>.txt")
 add_test(NAME format-core-ui-free-system-context-selftest
     COMMAND ${CMAKE_COMMAND}
         "-DSYSTEM_FILE=${_ui_free_context_regression_system_file}"
