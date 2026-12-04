@@ -111,8 +111,18 @@ def main(argv=None) -> int:
     if w.get("owner") != args.owner:
         print(f"quiet window belongs to {w.get('owner')}, not {args.owner}; left open", file=sys.stderr)
         return 1
-    path.unlink()
-    print("quiet window closed")
+    return close_flag(path)
+
+
+def close_flag(path: Path) -> int:
+    """Remove the flag itself. When the path is a symlink to a shared flag, the shared file is what
+    every other agent reads, so that is what goes; the link stays for the next window."""
+    target = path.resolve() if path.is_symlink() else path
+    target.unlink(missing_ok=True)
+    if read(path) is not None:
+        print(f"quiet window flag still readable at {path}; not closed", file=sys.stderr)
+        return 1
+    print(f"quiet window closed ({target})")
     return 0
 
 

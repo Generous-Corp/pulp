@@ -383,6 +383,19 @@ class QuietWindow(unittest.TestCase):
         self.write("other", -45)  # ended 45 minutes ago and never closed
         self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "stale")
 
+    def test_close_through_a_symlink_removes_the_shared_flag(self):
+        # A host links ~/.config/pulp/QUIET-WINDOW to a shared flag. Unlinking the link instead of
+        # the flag left the window open for every other reader of the shared path.
+        shared = self.path.parent / "shared-QUIET-WINDOW"
+        self.path = shared
+        self.write("me", 60)
+        link = shared.parent / "link-QUIET-WINDOW"
+        link.symlink_to(shared)
+        self.assertEqual(self.qw.close_flag(link), 0)
+        self.assertFalse(shared.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertIsNone(self.qw.read(link))
+
 
 if __name__ == "__main__":
     unittest.main()
