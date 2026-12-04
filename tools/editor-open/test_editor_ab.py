@@ -356,7 +356,7 @@ class QuietWindow(unittest.TestCase):
 
     def write(self, owner, end_offset_min):
         import datetime as dt
-        now = dt.datetime.now().astimezone()
+        now = dt.datetime.now().astimezone()  # clock-ok: windows are written relative to now, so the date never matters
         self.path.write_text(f"owner: {owner}\nstart: {now.isoformat()}\n"
                              f"expected_end: {(now + dt.timedelta(minutes=end_offset_min)).isoformat()}\nreason: test\n",
                              encoding="utf-8")
