@@ -67,10 +67,12 @@ processor in hand; its views get the idle tick through
 
 **`frame_clock()` can be null.** Time-driven motion that is not new data
 (decay, easing, a playhead interpolated between transport reads, CSS or
-widget animation, `requestAnimationFrame`) needs a clock, and a plug-in host
-may not give the root view a `FrameClock`. Then clock subscribers never tick.
-Nothing errors: the motion simply freezes. Build such a view so it works
-either way:
+widget animation driven by the clock) needs a clock, and a plug-in host may
+not give the root view a `FrameClock`. Then clock subscribers never tick.
+Nothing errors: the motion simply freezes. (`requestAnimationFrame` is not in
+this group: the widget bridge queues its callback and requests a frame itself,
+so it runs without a clock as long as the host draws requested frames.) Build
+a clock-driven view so it works either way:
 
 ```cpp
 class Decay final : public ::vellum::view::View {

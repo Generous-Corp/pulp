@@ -32,8 +32,9 @@ measured regression against the Pulp-UI build.
   showing the last level. Treat `env.visuals` as optional: a host may
   supply no visual port, so a view needs another route to its data.
 - **Don't assume a frame clock.** Motion that isn't new data (decay, easing,
-  menu animation, `requestAnimationFrame`) needs a clock, and in a plug-in
-  host `frame_clock()` can be null. Then clock subscribers never run, and
+  clock-driven menu animation) needs a clock, and in a plug-in host
+  `frame_clock()` can be null. (`requestAnimationFrame` asks for a frame
+  itself, so it does not need one.) Then clock subscribers never run, and
   nothing reports it: the animation just stops. Subscribe in
   `on_frame_clock_changed()` when a clock exists and something is moving,
   and again when motion starts on a clock that already exists, return
