@@ -5,7 +5,7 @@ Each case runs the probe on EditorAbFixture.clap in one fixture mode and asserts
 mode is built to move, so a probe that stops seeing the behaviour fails here. Every assertion is
 two-sided: the well-behaved mode must read clean and the bad mode must read flagged.
 
-  test_probe_fixture.py --probe <pulp-editor-ab-probe> --fixture <EditorAbFixture.clap>
+  test_probe_fixture.py --probe <pulp-editor-ab-probe> --fixture <EditorAbFixture.clap or its executable>
                         [--windowed] [--case NAME ...]
 
 Without --windowed only cases that open no window run (the probe is given --no-editor, or it
@@ -396,6 +396,15 @@ def attach_failure_is_reported(ctx):
     return f
 
 
+def fixture_bundle(path):
+    """The fixture's bundle directory, given either the bundle or the executable inside it (the
+    ctest passes the executable, which is the build product the test registry can name)."""
+    p = Path(path).resolve()
+    if p.is_file() and p.parent.name == "MacOS" and p.parent.parent.name == "Contents":
+        return p.parent.parent.parent
+    return p
+
+
 SKIP_NO_GUI = 77  # ctest SKIP_RETURN_CODE for the windowed test
 
 
@@ -435,7 +444,7 @@ def main():
             return SKIP_NO_GUI
     failed = 0
     with tempfile.TemporaryDirectory(prefix="editor-ab-fixture-") as tmp:
-        ctx = Ctx(args.probe, Path(args.fixture).resolve(), tmp)
+        ctx = Ctx(args.probe, fixture_bundle(args.fixture), tmp)
         for name in names:
             fn, _ = CASES[name]
             try:
