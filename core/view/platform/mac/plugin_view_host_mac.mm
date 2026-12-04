@@ -1088,7 +1088,13 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     if (handler)
         handler();
 #if !__has_feature(objc_arc)
+    // Compiled without ARC: the view's own references go with it.
     [handler release];
+    [_trackingArea release];
+    self.onResize = nil;
+    self.onWindowChange = nil;
+    self.onNeedsDisplay = nil;
+    self.pointTransform = nil;
     [super dealloc];
 #endif
 }
@@ -1198,7 +1204,13 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // tracking rect auto-follows the view bounds (NSTrackingInVisibleRect).
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_trackingArea) { [self removeTrackingArea:_trackingArea]; _trackingArea = nil; }
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+#if !__has_feature(objc_arc)
+        [_trackingArea release];
+#endif
+        _trackingArea = nil;
+    }
     _trackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
              options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
@@ -1554,6 +1566,12 @@ public:
             view_.onNeedsDisplay = nil;
         }
         detach();
+#if !__has_feature(objc_arc)
+        // The constructor's alloc is this host's reference; without the
+        // release the view outlives the editor.
+        [view_ release];
+#endif
+        view_ = nil;
     }
 
     NativeViewHandle native_handle() override {
@@ -2083,7 +2101,14 @@ private:
     if (handler)
         handler();
 #if !__has_feature(objc_arc)
+    // Compiled without ARC: the view's own references go with it.
     [handler release];
+    [_trackingArea release];
+    self.onResize = nil;
+    self.onWindowChange = nil;
+    self.onBackingChange = nil;
+    self.onHide = nil;
+    self.pointTransform = nil;
     [super dealloc];
 #endif
 }
@@ -2175,7 +2200,13 @@ private:
 // tracking rect auto-follows the view bounds (NSTrackingInVisibleRect).
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_trackingArea) { [self removeTrackingArea:_trackingArea]; _trackingArea = nil; }
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+#if !__has_feature(objc_arc)
+        [_trackingArea release];
+#endif
+        _trackingArea = nil;
+    }
     _trackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
              options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
@@ -2340,7 +2371,12 @@ private:
 // is the view's real backing layer in every embedding, not a demoted sublayer.
 - (CALayer*)makeBackingLayer {
     CAMetalLayer* layer = [CAMetalLayer layer];
-    layer.device = MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    layer.device = device;
+#if !__has_feature(objc_arc)
+    // MTLCreateSystemDefaultDevice returns a +1 reference; the layer holds its own.
+    [device release];
+#endif
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     // framebufferOnly = NO so the embedded back buffer can be read back for
     // headless capture (`capture_back_buffer_png`) — matches MacGpuWindowHost.
@@ -2518,6 +2554,26 @@ public:
         gpu_surface_.reset();
         metal_view_.rootView = nullptr;
         root_.set_frame_clock(nullptr);
+        @autoreleasepool {
+            // Core Animation can keep a layer that has presented alive from a
+            // worker thread's transaction after the view lets go of it; give
+            // up its drawables now so a held layer pins no editor-sized
+            // surfaces.
+            if (CAMetalLayer* layer = metal_view_.metalLayer) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                layer.contents = nil;
+                layer.drawableSize = CGSizeMake(1, 1);
+                [CATransaction commit];
+            }
+            [metal_view_ removeFromSuperview];
+        }
+#if !__has_feature(objc_arc)
+        // The constructor's alloc is this host's reference; without the
+        // release the view and its CAMetalLayer outlive the editor.
+        [metal_view_ release];
+#endif
+        metal_view_ = nil;
     }
 
     NativeViewHandle native_handle() override {
