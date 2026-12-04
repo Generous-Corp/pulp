@@ -429,15 +429,18 @@ def frame_gates(a_check, b_check):
     if not opens:
         g("size-stable", "INCONCLUSIVE", "no frame presented while the editor opened")
     else:
-        bad = []
+        bad, quarter = [], 0
         for step, fs in opens.items():
             settled = (fs[-1]["w"], fs[-1]["h"])
             other = [f for f in fs if (f["w"], f["h"]) != settled]
+            # A frame at half the settled width and height drew at 1x into a 2x window.
+            quarter += sum(1 for f in other if 2 * f["w"] == settled[0] and 2 * f["h"] == settled[1])
             if other:
                 bad.append(f"{step}: first {fs[0]['w']}x{fs[0]['h']}, settled {settled[0]}x{settled[1]}, "
                            f"{len(other)} frame(s) at another size")
         g("size-stable", "pass" if not bad else "FAIL",
-          "; ".join(bad) or f"{len(opens)} open(s), each presented only at its settled size")
+          ("; ".join(bad) or f"{len(opens)} open(s), each presented only at its settled size")
+          + f"; quarter-size in-window frames: {quarter}")
     return out
 
 
