@@ -106,18 +106,18 @@ set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
 
 # The --system-include-dir arguments for `target`: ask CMake to evaluate the
 # configured probe's actual compile closure. A small interface context links
-# the target's raw LINK_LIBRARIES in link context, so conditional expressions
+# the target's effective interface link context, so conditional expressions
 # use the active configuration and LINK_ONLY edges stay out of transitive
 # compile properties. CMake then applies INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
-# exactly as it does for the probe's own compiler invocation. The checker drops
-# a -I directory that is also a system one.
+# exactly as it does for the probe's compiler invocation. The checker drops a
+# -I directory that is also a system one.
 function(_pulp_ui_free_system_include_args out target)
     string(MAKE_C_IDENTIFIER "${target}" _id)
     set(_context "pulp-ui-free-system-context-${_id}")
     if(NOT TARGET "${_context}")
         add_library("${_context}" INTERFACE)
         target_link_libraries("${_context}" INTERFACE
-            "$<GENEX_EVAL:$<TARGET_PROPERTY:${target},LINK_LIBRARIES>>")
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:${target},INTERFACE_LINK_LIBRARIES>>")
     endif()
     set(_system_file
         "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-system-$<CONFIG>.args")
@@ -152,7 +152,9 @@ file(MAKE_DIRECTORY "${_ui_free_context_regression_dir}/system"
     "${_ui_free_context_regression_dir}/conditional"
     "${_ui_free_context_regression_dir}/inactive"
     "${_ui_free_context_regression_dir}/link-only"
-    "${_ui_free_context_regression_dir}/plain")
+    "${_ui_free_context_regression_dir}/plain"
+    "${_ui_free_context_regression_dir}/lookup-first"
+    "${_ui_free_context_regression_dir}/lookup-second")
 add_library(pulp-test-ui-free-context-system INTERFACE)
 target_include_directories(pulp-test-ui-free-context-system SYSTEM INTERFACE
     "${_ui_free_context_regression_dir}/system")
@@ -168,6 +170,10 @@ target_include_directories(pulp-test-ui-free-context-link-only SYSTEM INTERFACE
 add_library(pulp-test-ui-free-context-plain INTERFACE)
 target_include_directories(pulp-test-ui-free-context-plain INTERFACE
     "${_ui_free_context_regression_dir}/plain")
+add_library(pulp-test-ui-free-context-lookup INTERFACE)
+target_include_directories(pulp-test-ui-free-context-lookup INTERFACE
+    "${_ui_free_context_regression_dir}/lookup-first"
+    "${_ui_free_context_regression_dir}/lookup-second")
 file(WRITE "${_ui_free_context_regression_dir}/empty.cpp" "int pulp_ui_free_context_regression() { return 0; }\n")
 add_library(pulp-test-ui-free-context-root STATIC EXCLUDE_FROM_ALL
     "${_ui_free_context_regression_dir}/empty.cpp")
@@ -176,7 +182,8 @@ target_link_libraries(pulp-test-ui-free-context-root PRIVATE
     "$<$<BOOL:TRUE>:pulp-test-ui-free-context-conditional>"
     "$<$<BOOL:FALSE>:pulp-test-ui-free-context-inactive>"
     "$<LINK_ONLY:pulp-test-ui-free-context-link-only>"
-    pulp-test-ui-free-context-plain)
+    pulp-test-ui-free-context-plain
+    pulp-test-ui-free-context-lookup)
 _pulp_ui_free_system_include_args(_ui_free_context_regression_system_args
     pulp-test-ui-free-context-root)
 _pulp_ui_free_include_args(_ui_free_context_regression_include_args

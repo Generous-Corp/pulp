@@ -158,8 +158,26 @@ class ParseTests(unittest.TestCase):
             alias.symlink_to(flat)
             self.assertEqual(closure.classify(str(alias), []), "vellum/x.hpp")
 
+    def test_external_vellum_headers_and_aliases_are_classified(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            direct = root / "External" / "Headers" / "vellum" / "direct.hpp"
+            target = root / "Elsewhere" / "Headers" / "vellum" / "aliased.hpp"
+            alias = root / "External" / "Headers" / "pulp" / "format" / "alias.hpp"
+            direct.parent.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            alias.parent.mkdir(parents=True)
+            direct.write_text("", encoding="utf-8")
+            target.write_text("", encoding="utf-8")
+            alias.symlink_to(target)
+            self.assertEqual(closure.classify(str(direct), []), "vellum/direct.hpp")
+            self.assertEqual(closure.classify(str(alias), []), "vellum/aliased.hpp")
+
     def test_dependency_rule_rejects_trailing_escape(self) -> None:
         self.assertIsNone(closure.dependency_rule("x: /a/valid.hpp " + "\\"))
+
+    def test_dependency_rule_rejects_unindented_continuation_payload(self) -> None:
+        self.assertIsNone(closure.dependency_rule("x: /a/valid.hpp \\\n/a/not-a-prerequisite.hpp\n"))
 
 
 @unittest.skipIf(COMPILER is None, "no C++ compiler on PATH or in PULP_TEST_CXX")

@@ -145,11 +145,16 @@ def dependency_rule(make_rule: str) -> tuple[str, list[str]] | None:
     if not lines:
         return None
     # `-M` may wrap one rule, but every physical line except the last must be
-    # explicitly continued. An uncontinued second line is a second rule or
-    # compiler chatter, never a prerequisite of the first one.
-    for line in lines[:-1]:
+    # explicitly continued. Continuation lines emitted by make syntax are
+    # indented; an unindented line is a second rule or compiler chatter, never
+    # a prerequisite of the first one.
+    for index, line in enumerate(lines[:-1]):
         if not line.rstrip().endswith("\\"):
             return None
+        if index + 1 >= len(lines) or not lines[index + 1].startswith((" ", "\t")):
+            return None
+    if len(lines) > 1 and not lines[-1].startswith((" ", "\t")):
+        return None
     parsed_dependencies = _dependency_tokens(make_rule)
     if parsed_dependencies is None:
         return None
@@ -196,12 +201,23 @@ _FRAMEWORK_ANYWHERE = re.compile(
     re.IGNORECASE,
 )
 
+_VELLUM_LAYOUT_ANYWHERE = re.compile(
+    r"(?:^|/)(?:include|Headers|PrivateHeaders)/vellum/(?P<rest>.+)$",
+    re.IGNORECASE,
+)
+
 
 def _framework_in_path(path: str) -> str | None:
     """Name a header under any Name.framework/(Versions/V/)Headers/ directory,
     wherever that directory sits, as Name/rest."""
     match = _FRAMEWORK_ANYWHERE.search(path)
     return f"{match.group('name')}/{match.group('rest')}" if match else None
+
+
+def _vellum_in_path(path: str) -> str | None:
+    """Name Vellum headers under common include and framework header layouts."""
+    match = _VELLUM_LAYOUT_ANYWHERE.search(path)
+    return f"vellum/{match.group('rest')}" if match else None
 
 
 def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
@@ -217,6 +233,9 @@ def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
         if framework_name:
             candidates.append(framework_name)
             candidates.append(framework_name.lower())
+        vellum_name = _vellum_in_path(candidate)
+        if vellum_name:
+            candidates.append(vellum_name)
     for root, framework in roots:
         for candidate, candidate_root in (
             (dep, root),
@@ -248,6 +267,9 @@ def classify(dep: str, roots: list[tuple[str, bool]] | list[str]) -> str | None:
                 return name[name.index(f"/{marker}") + 1:]
         if f"/include/{VELLUM_PREFIX}" in name:
             return name[name.index("/include/") + len("/include/"):]
+        vellum_match = _VELLUM_LAYOUT_ANYWHERE.search(name)
+        if vellum_match:
+            return f"vellum/{vellum_match.group('rest')}"
     return None
 
 
