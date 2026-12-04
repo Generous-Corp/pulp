@@ -20,6 +20,7 @@
 #include <pulp/view/input_events.hpp>
 #include "../../src/pending_resize.hpp"
 #include <pulp/view/modal.hpp>
+#include <objc/runtime.h>
 #include <pulp/view/overlay_dismissal.hpp>
 #include <pulp/view/platform/ns_role_mapping.hpp>
 #include <pulp/view/pointer_dispatch.hpp> // dispatch_context_menu (no-Skia builds too)
@@ -689,22 +690,59 @@ bool pulp_plugin_event_has_private_use_function_character(NSEvent* event) {
     return false;
 }
 
-// The topmost modal dialog on screen under `root`, or nullptr. Topmost = last
+// The topmost ModalOverlay on screen under `view`, or nullptr. Topmost = last
 // child wins, depth first, as it is painted; a hidden subtree is not on screen.
-static pulp::view::ModalOverlay* pulp_open_modal_dialog(pulp::view::View* root) {
-    if (root == nullptr || !root->visible())
+static pulp::view::ModalOverlay* pulp_topmost_modal_overlay(pulp::view::View* view) {
+    if (view == nullptr || !view->visible())
         return nullptr;
-    for (std::size_t i = root->child_count(); i > 0; --i)
-        if (auto* modal = pulp_open_modal_dialog(root->child_at(i - 1)))
+    for (std::size_t i = view->child_count(); i > 0; --i)
+        if (auto* modal = pulp_topmost_modal_overlay(view->child_at(i - 1)))
             return modal;
-    return dynamic_cast<pulp::view::ModalOverlay*>(root);
+    return dynamic_cast<pulp::view::ModalOverlay*>(view);
 }
 
-// The keys a modal dialog keeps while the user works in it: Tab and Shift-Tab
-// move between its controls, Space and Enter press the focused one, Escape
-// dismisses it and the arrows adjust or move. No chord is kept. Every other key,
-// Musical Typing included, goes to the DAW. An open menu (inside the dialog or
-// not) and a focused navigation view keep their narrower navigation set.
+// The open dialog under `root`, or nullptr: a ModalOverlay, or the active
+// claimed overlay whose accessible role is dialog (role="dialog" or
+// role="alertdialog"), the same definition overlay dismissal uses.
+static pulp::view::View* pulp_open_dialog(pulp::view::View* root) {
+    if (root == nullptr)
+        return nullptr;
+    if (auto* modal = pulp_topmost_modal_overlay(root))
+        return modal;
+    auto* state = root->existing_interaction();
+    auto* overlay = state != nullptr ? state->active_overlay : nullptr;
+    if (overlay == nullptr || overlay->access_role() != pulp::view::View::AccessRole::dialog)
+        return nullptr;
+    pulp::view::View* top = overlay;
+    for (auto* v = overlay; v != nullptr; v = v->parent()) {
+        if (!v->visible())
+            return nullptr;
+        top = v;
+    }
+    return top == root ? overlay : nullptr;
+}
+
+// The dialog that governs the keyboard, or nullptr when an open menu or a
+// focused navigation view has it instead.
+static pulp::view::View* pulp_dialog_holding_keys(pulp::view::View* root, pulp::view::View* focus) {
+    if (root == nullptr || pulp::view::ComboBox::active_popup_in(*root) != nullptr ||
+        (focus != nullptr && !focus->accepts_text_input() && focus->accepts_navigation_input()))
+        return nullptr;
+    return pulp_open_dialog(root);
+}
+
+static bool pulp_is_inside(pulp::view::View* view, pulp::view::View* ancestor) {
+    for (auto* v = view; v != nullptr; v = v->parent())
+        if (v == ancestor)
+            return true;
+    return false;
+}
+
+// The keys a dialog keeps while the user works in it: Tab and Shift-Tab move
+// between its controls, Space and Enter press the focused one, Escape dismisses
+// it and the arrows adjust or move. No chord is kept. Every other key, Musical
+// Typing included, goes to the DAW. An open menu (inside the dialog or not) and
+// a focused navigation view keep their narrower navigation set.
 static bool pulp_modal_dialog_key(const pulp::view::KeyEvent& key) {
     constexpr std::uint16_t kChordModifiers =
         pulp::view::kModCtrl | pulp::view::kModAlt | pulp::view::kModMeta | pulp::view::kModCmd;
@@ -716,18 +754,76 @@ static bool pulp_modal_dialog_key(const pulp::view::KeyEvent& key) {
            key.key == KeyCode::up || key.key == KeyCode::down;
 }
 
-// Move focus to the dialog's next (or, with Shift, previous) control, wrapping
-// inside the dialog so keyboard focus never lands behind it.
-static void pulp_move_focus_in_modal(pulp::view::View& root, pulp::view::ModalOverlay& modal,
-                                     pulp::view::View* current, bool backwards) {
-    bool in_modal = false;
-    for (auto* v = current; v != nullptr && !in_modal; v = v->parent())
-        in_modal = v == &modal;
-    auto* from = in_modal ? current : nullptr;
-    auto* next = backwards ? pulp::view::View::focus_prev(modal, from)
-                           : pulp::view::View::focus_next(modal, from);
+// Tab or Shift-Tab while a dialog holds the keys. The focused control inside the
+// dialog (a text field included) is offered the key first. If it declines,
+// focus moves to the dialog's next or previous control, wrapping inside it. A
+// control focused behind the dialog is never offered the key: focus moves into
+// the dialog. The focus is read again after the control's handler runs, so a
+// handler that moved focus keeps its move and a removed control is never used.
+static void pulp_dialog_tab(pulp::view::View& root, pulp::view::View* dialog,
+                            const pulp::view::KeyEvent& key) {
+    auto* current = pulp_focus_under_root(&root);
+    pulp::view::View* from = nullptr;
+    if (pulp_is_inside(current, dialog)) {
+        if (pulp::view::deliver_key_event(*current, key))
+            return;
+        auto* after = pulp_focus_under_root(&root);
+        if (after != nullptr && after != current)
+            return;
+        dialog = pulp_dialog_holding_keys(&root, after);
+        if (dialog == nullptr)
+            return;
+        from = pulp_is_inside(after, dialog) ? after : nullptr;
+    }
+    const bool backwards = (key.modifiers & pulp::view::kModShift) != 0;
+    auto* next = backwards ? pulp::view::View::focus_prev(*dialog, from)
+                           : pulp::view::View::focus_next(*dialog, from);
     if (next != nullptr)
         pulp::view::transfer_input_focus(root, next, pulp::view::FocusCause::keyboard);
+}
+
+// Set while the DAW has taken the keyboard from this editor (it moved first
+// responder to its own view). An open overlay alone then no longer pulls the
+// keyboard back; a new press inside the editor ends it. Kept on the NSView so
+// the CPU and GPU editor views share it.
+static char kPulpHostTookKeyboardKey = 0;
+
+static void pulp_set_host_took_keyboard(NSView* view, bool took) {
+    objc_setAssociatedObject(view, &kPulpHostTookKeyboardKey, took ? @YES : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static bool pulp_host_took_keyboard(NSView* view) {
+    return objc_getAssociatedObject(view, &kPulpHostTookKeyboardKey) != nil;
+}
+
+// Whether this editor view should hold the DAW keyboard right now: a focused
+// text or navigation view always, an open overlay unless the DAW has since
+// taken the keyboard.
+static bool pulp_view_should_hold_keyboard(NSView* view, pulp::view::View* root) {
+    if (pulp_key_input_focused_under_root(root))
+        return true;
+    return root != nullptr && !pulp_host_took_keyboard(view) &&
+           pulp::view::root_overlay_owns_keyboard(*root);
+}
+
+// A dialog key offered as a key equivalent while a dialog holds this editor's
+// keyboard. A DAW may claim Space or Return there for its transport before the
+// key reaches keyDown:, so the editor takes it first.
+static bool pulp_dialog_key_equivalent(NSView* host, pulp::view::View* root, NSEvent* event) {
+    if (root == nullptr || host.window.firstResponder != host)
+        return false;
+    if ((event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0)
+        return false;
+    auto* focus = pulp_focus_under_root(root);
+    if (focus != nullptr && focus->accepts_text_input())
+        return false;
+    if (pulp_dialog_holding_keys(root, focus) == nullptr)
+        return false;
+    pulp::view::KeyEvent key;
+    key.key = pulp::view::mac_geometry::key_code_from_ns(event.keyCode);
+    key.modifiers = pulp::view::mac_geometry::modifiers_from_ns_flags(event.modifierFlags);
+    return pulp_modal_dialog_key(key);
 }
 
 bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
@@ -771,22 +867,33 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
         const bool nav_focused = fv != nullptr && !text_focused && fv->accepts_navigation_input();
         const auto handled_focus = pulp_focus_identity(fv);
 
+        // A dialog owns Tab and Shift-Tab, for a text field inside it too, and
+        // the content behind it is inert: a control focused there is never
+        // offered the dialog's keys. Escape still goes through the policy,
+        // which dismisses the dialog.
+        auto* dialog = pulp_dialog_holding_keys(root, fv);
+        if (dialog != nullptr && pulp_modal_dialog_key(offer.key)) {
+            if (offer.key.key == pulp::view::KeyCode::tab) {
+                pulp_dialog_tab(*root, dialog, offer.key);
+                root->request_repaint();
+                return true;
+            }
+            if (!text_focused && !pulp_is_inside(fv, dialog) &&
+                offer.key.key != pulp::view::KeyCode::escape) {
+                root->request_repaint();
+                return true;
+            }
+        }
+
         // Who consumes this key is the shared policy's answer, not this host's:
         // overlay Escape, then the focused view. Anything neither claimed is
         // the DAW's.
         const auto disposition = pulp::view::route_plugin_key(*root, offer);
 
-        // A modal dialog keeps the keys that operate it even when the focused
-        // control declined them; Tab nobody claimed moves focus in the dialog.
-        auto* modal = (!text_focused && !nav_focused &&
-                       pulp::view::ComboBox::active_popup_in(*root) == nullptr)
-                          ? pulp_open_modal_dialog(root)
-                          : nullptr;
-        if (modal != nullptr && pulp_modal_dialog_key(offer.key) &&
+        // A dialog keeps the keys that operate it even when the focused control
+        // declined them.
+        if (dialog != nullptr && !text_focused && pulp_modal_dialog_key(offer.key) &&
             disposition == pulp::view::PluginKeyDisposition::forward_to_host) {
-            if (offer.key.key == pulp::view::KeyCode::tab)
-                pulp_move_focus_in_modal(*root, *modal, fv,
-                                         (offer.key.modifiers & pulp::view::kModShift) != 0);
             root->request_repaint();
             return true;
         }
@@ -918,7 +1025,7 @@ static void pulp_plugin_sync_key_focus(NSView* host,
                                        NSResponder*& prior) {
     NSWindow* win = host.window;
     if (!win) return;
-    const bool wants = pulp_editor_should_hold_keyboard(root);
+    const bool wants = pulp_view_should_hold_keyboard(host, root);
     if (wants && win.firstResponder != host) {
         prior = win.firstResponder;
         [win makeFirstResponder:host];
@@ -975,9 +1082,9 @@ bool pulp_plugin_key_equivalent(pulp::view::View* root, NSEvent* event) {
             return true;
         }
     }
-    // The focused view declined. A framework-level global hook — e.g. a
+    // The focused view declined. A framework-level global hook (e.g. a
     // CommandRegistry carrying the open-settings convention
-    // (kCommandOpenSettings, Cmd+,) — sees the chord next. The DAW owns the
+    // (kCommandOpenSettings, Cmd+,)) sees the chord next. The DAW owns the
     // keyboard: a chord no view and no hook claims returns false here and
     // forwards to the host unchanged, so an app that never registered a
     // settings command changes nothing about what the host receives.
@@ -1002,7 +1109,7 @@ void pulp_plugin_apply_hover_cursor(pulp::view::View* root, pulp::view::Point lo
     // Remember the position so the frame path can re-resolve after content
     // moves under a pointer that never moves again.
     if (tracker) tracker->set_pointer(local);
-    // Route hover over an OPEN dropdown to the combo so every row highlights —
+    // Route hover over an OPEN dropdown to the combo so every row highlights:
     // the menu overlays sibling views, so a plain hit_test/simulate_hover would
     // land on the sibling under the lower rows and they'd never highlight.
     if (pulp_plugin_route_to_open_popup(
@@ -1033,7 +1140,7 @@ void pulp_plugin_apply_hover_cursor(pulp::view::View* root, pulp::view::Point lo
 // cursor stays until the next move or click.
 // An attached native child (a WKWebView, a hosted editor) is not in the Pulp
 // View tree and picks its own cursor, but the editor's tracking area is not
-// occluded by subviews — so -mouseMoved:/-cursorUpdate: still arrive over it.
+// occluded by subviews, so -mouseMoved:/-cursorUpdate: still arrive over it.
 // Publishing a Pulp-tree answer there sets the arrow on every button-less move
 // and wipes the child's choice, which reads as "the cursor only changes after a
 // mouse down": the drag path publishes the captured cursor instead, and no
@@ -1129,17 +1236,24 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, pulp::view::View* root
             PulpForwardingHandoff handoff(self);
             [win makeFirstResponder:host_view];
         }
+        // Whatever holds first responder now is the baseline: the host's view,
+        // or still this view if the host's view refused it.
+        NSResponder* baseline = win.firstResponder;
         [host_view keyDown:event];
         // Take the keyboard back only if the host left it where the handoff put
         // it. A host that moved it to one of its own controls while handling the
         // key has taken the keyboard: end the editor's input as any host grab
-        // does, so the next focus sync does not take it back.
+        // does, and keep an open overlay from pulling it back.
         if (self.superview != nil && self.window != nil) {
-            if (self.window.firstResponder == host_view) {
-                [self.window makeFirstResponder:self];
-            } else if (self.window.firstResponder != self &&
-                       pulp_plugin_end_key_input(self, root)) {
+            if (self.window.firstResponder == baseline) {
+                if (baseline != self)
+                    [self.window makeFirstResponder:self];
+            } else if (self.window.firstResponder != self) {
+                pulp_set_host_took_keyboard(self, true);
+                pulp_plugin_end_key_input(self, root);
                 [self setNeedsDisplay:YES];
+                if (root != nullptr)
+                    root->request_repaint();
             }
         }
         s_forwarding_ts = prev_ts;
@@ -1203,7 +1317,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, pulp::view::View* root
     // Borrow the keyboard only for text entry, an explicitly active bounded
     // navigation interaction, or an overlay that owns Escape. Mere
     // focusability never takes it from the DAW.
-    return pulp_editor_should_hold_keyboard(self.rootView);
+    return pulp_view_should_hold_keyboard(self, self.rootView);
 }
 - (void)syncKeyFocus {
     pulp_plugin_sync_key_focus(self, self.rootView, _priorResponder);
@@ -1217,6 +1331,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, pulp::view::View* root
 - (BOOL)resignFirstResponder {
     if (g_pulp_key_handoff_view == self)
         return [super resignFirstResponder];
+    pulp_set_host_took_keyboard(self, true);
     _priorResponder = nil;  // the host chose a new responder; nothing to restore
     if (pulp_plugin_end_key_input(self, self.rootView)) [self setNeedsDisplay:YES];
     return [super resignFirstResponder];
@@ -1254,6 +1369,10 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, pulp::view::View* root
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     if (pulp_plugin_key_equivalent(self.rootView, event)) {
         [self setNeedsDisplay:YES];
+        return YES;
+    }
+    if (pulp_dialog_key_equivalent(self, self.rootView, event)) {
+        [self keyDown:event];
         return YES;
     }
     // A focused text field must ALSO win plain printable keys the host otherwise
@@ -1325,6 +1444,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, pulp::view::View* root
 }
 - (void)mouseDown:(NSEvent*)event {
     if (!self.rootView) return;
+    pulp_set_host_took_keyboard(self, false); // a press in the editor is a new interaction
     pulp_plugin_mouse_down(self, self.rootView, event, [self localPoint:event], &_dragTarget);
     [self setNeedsDisplay:YES];
     [self syncKeyFocus];
@@ -2190,7 +2310,7 @@ private:
 - (BOOL)acceptsFirstResponder {
     // Same bounded text / navigation / keyboard-owning-overlay contract as
     // the CPU plugin view.
-    return pulp_editor_should_hold_keyboard(self.rootView);
+    return pulp_view_should_hold_keyboard(self, self.rootView);
 }
 - (void)syncKeyFocus {
     pulp_plugin_sync_key_focus(self, self.rootView, _priorResponder);
@@ -2200,6 +2320,7 @@ private:
 - (BOOL)resignFirstResponder {
     if (g_pulp_key_handoff_view == self)
         return [super resignFirstResponder];
+    pulp_set_host_took_keyboard(self, true);
     _priorResponder = nil;
     if (pulp_plugin_end_key_input(self, self.rootView) && self.rootView)
         self.rootView->request_repaint();
@@ -2238,6 +2359,10 @@ private:
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     if (pulp_plugin_key_equivalent(self.rootView, event)) {
         self.rootView ? self.rootView->request_repaint() : (void)0;
+        return YES;
+    }
+    if (pulp_dialog_key_equivalent(self, self.rootView, event)) {
+        [self keyDown:event];
         return YES;
     }
     // See PulpPluginView::performKeyEquivalent: — a focused text field must win
@@ -2304,6 +2429,7 @@ private:
 }
 - (void)mouseDown:(NSEvent*)event {
     if (!self.rootView) return;
+    pulp_set_host_took_keyboard(self, false); // a press in the editor is a new interaction
     pulp_plugin_mouse_down(self, self.rootView, event, [self localPoint:event], &_dragTarget);
     if (self.rootView) self.rootView->request_repaint();
     [self syncKeyFocus];

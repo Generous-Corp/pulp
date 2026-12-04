@@ -37,6 +37,8 @@
 
 #if defined(__APPLE__)
 #include <atomic>
+#include <memory>
+#include <vector>
 #include <new>
 #include <stdexcept>
 
@@ -68,6 +70,31 @@ using namespace pulp::view;
 - (void)keyDown:(NSEvent*)event {
     (void)event;
     _forwardedKeyDowns++;
+}
+@end
+
+// A DAW view that offers key equivalents to its subviews (the plug-in editor)
+// first, then claims Space and Return for its transport, and records keys.
+@interface PulpTestTransportHost : NSView
+@property(nonatomic, assign) int forwardedKeyDowns;
+@property(nonatomic, assign) int claimed;
+@end
+@implementation PulpTestTransportHost
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)keyDown:(NSEvent*)event {
+    (void)event;
+    _forwardedKeyDowns++;
+}
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+    if ([super performKeyEquivalent:event])
+        return YES;
+    if (event.keyCode == 49 || event.keyCode == 36) {
+        _claimed++;
+        return YES;
+    }
+    return NO;
 }
 @end
 
@@ -1048,8 +1075,8 @@ TEST_CASE("PluginViewHost (mac CPU) — Escape dismisses a claimed overlay and "
         REQUIRE_FALSE([pulp_view acceptsFirstResponder]);
         REQUIRE(window.firstResponder == host_field);
 
-        // Declaring the view a popover — what `<View overlay>` and
-        // data-overlay="true" both do — is the statement that qualifies.
+        // Declaring the view a popover (what `<View overlay>` and
+        // data-overlay="true" both do) is the statement that qualifies.
         popover->set_overlay_consumes_outside_click(true);
         [pulp_view syncKeyFocus];
         REQUIRE([pulp_view acceptsFirstResponder]);
@@ -1152,6 +1179,278 @@ class DialogButton : public View {
 // operate it: Tab and Shift-Tab move between its controls and wrap inside it,
 // Space presses one, Escape dismisses it. Every other key, Musical Typing
 // included, still reaches the DAW.
+// The same host grab with a declared popover open: the popover's claim on the
+// keyboard must not pull it back from the DAW on the next focus sync.
+TEST_CASE("PluginViewHost (mac CPU) — a host that takes the keyboard keeps it "
+          "while a popover is open",
+          "[plugin-view-host][key-focus][mac][cpu][host-forward][overlay]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — popover redirect test skipped.");
+        }
+        PulpTestRedirectingHost* daw =
+            [[PulpTestRedirectingHost alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [daw addSubview:host_field];
+
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        auto popover_owned = std::make_unique<FocusRecordingView>();
+        auto* popover = popover_owned.get();
+        popover->text_input = false;
+        popover->set_bounds({100, 50, 200, 120});
+        auto field_owned = std::make_unique<ScriptedTextInputView>();
+        auto* field = field_owned.get();
+        field->set_bounds({10, 10, 150, 30});
+        popover->add_child(std::move(field_owned));
+        root.add_child(std::move(popover_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+
+        popover->claim_overlay();
+        popover->set_overlay_consumes_outside_click(true);
+        field->claim_input_focus();
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        daw.redirectTo = host_field;
+        [pulp_view keyDown:make_key_event(3, NSEventModifierFlagCommand, @"f")];
+        REQUIRE(daw.forwardedKeyDowns == 1);
+        CHECK(window.firstResponder == host_field);
+        CHECK(View::focused_input_ == nullptr);
+        CHECK_FALSE([pulp_view acceptsFirstResponder]);
+        [pulp_view syncKeyFocus];
+        CHECK(window.firstResponder == host_field);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
+// A dialog control that declines every key, counting what it was offered.
+class DecliningControl : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool on_key_event(const KeyEvent& e) override {
+        if (e.is_down)
+            ++offered;
+        return false;
+    }
+    int offered = 0;
+};
+
+// A control that acts on every key it is offered.
+class EagerControl : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool on_key_event(const KeyEvent& e) override {
+        if (e.is_down)
+            ++taken;
+        return true;
+    }
+    int taken = 0;
+};
+
+std::vector<std::unique_ptr<View>>& removed_views() {
+    static std::vector<std::unique_ptr<View>> views;
+    return views;
+}
+
+// A dialog control whose Tab handler removes it from the dialog and declines.
+class SelfRemovingControl : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool on_key_event(const KeyEvent& e) override {
+        if (e.is_down && e.key == KeyCode::tab && parent() != nullptr) {
+            left = true;
+            removed_views().push_back(parent()->remove_child(this));
+        }
+        return false;
+    }
+    bool left = false;
+};
+
+// One editor in a borderless window over a DAW view, with a ModalOverlay
+// holding the given controls left to right.
+struct DialogFixture {
+    NSWindow* window = nil;
+    PulpTestTransportHost* daw = nil;
+    View root;
+    ModalOverlay* dialog = nullptr;
+    std::unique_ptr<PluginViewHost> host;
+    NSView* view = nil;
+
+    bool open(std::vector<std::unique_ptr<View>> controls) {
+        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                             styleMask:NSWindowStyleMaskBorderless
+                                               backing:NSBackingStoreBuffered
+                                                 defer:NO];
+        if (!window || !window.contentView)
+            return false;
+        daw = [[PulpTestTransportHost alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        window.contentView = daw;
+        root.set_bounds({0, 0, 400, 300});
+        auto modal = std::make_unique<ModalOverlay>();
+        dialog = modal.get();
+        modal->set_bounds({0, 0, 400, 300});
+        float x = 40;
+        for (auto& c : controls) {
+            c->set_focusable(true);
+            c->set_bounds({x, 120, 90, 30});
+            x += 110;
+            modal->add_child(std::move(c));
+        }
+        root.add_child(std::move(modal));
+        PluginViewHost::Options opts;
+        opts.size = {400u, 300u};
+        opts.use_gpu = false;
+        host = PluginViewHost::create(root, opts);
+        if (!host)
+            return false;
+        host->attach_to_parent((__bridge void*)daw);
+        view = find_pulp_plugin_view(daw);
+        return view != nil;
+    }
+
+    // One press as AppKit delivers it: key equivalents down the hierarchy,
+    // then keyDown: to the first responder when nobody claimed it.
+    void press(unsigned short code, NSString* chars, NSEventModifierFlags mods = 0) {
+        NSEvent* e = make_key_event(code, mods, chars);
+        if (![window performKeyEquivalent:e])
+            [window.firstResponder keyDown:e];
+    }
+
+    ~DialogFixture() {
+        if (host) {
+            host->detach();
+            host.reset();
+        }
+        [window close];
+    }
+};
+
+// The dialog keeps Space, Return and the arrows even when its focused control
+// declines them, and even from a DAW that claims Space and Return as key
+// equivalents before keyDown:. A control that acts on Space acts once.
+TEST_CASE("PluginViewHost (mac CPU) — a dialog keeps its keys from a DAW that "
+          "claims transport keys",
+          "[plugin-view-host][key-focus][mac][cpu][modal][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        std::vector<std::unique_ptr<View>> controls;
+        controls.push_back(std::make_unique<DecliningControl>());
+        auto* declining = static_cast<DecliningControl*>(controls.back().get());
+        controls.push_back(std::make_unique<DialogButton>());
+        auto* button = static_cast<DialogButton*>(controls.back().get());
+        DialogFixture f;
+        if (!f.open(std::move(controls))) {
+            SKIP("No Cocoa window — dialog transport test skipped.");
+        }
+        pulp::view::transfer_input_focus(f.root, declining);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        f.press(49, @" ");
+        f.press(36, @"\r");
+        f.press(125, [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey]);
+        f.press(123, [NSString stringWithFormat:@"%C", (unichar)NSLeftArrowFunctionKey]);
+        CHECK(declining->offered == 4);
+        CHECK(f.daw.forwardedKeyDowns == 0);
+        CHECK(f.daw.claimed == 0);
+
+        pulp::view::transfer_input_focus(f.root, button);
+        f.press(49, @" ");
+        CHECK(button->presses == 1);
+        CHECK(f.daw.claimed == 0);
+
+        f.press(13, @"w");
+        CHECK(f.daw.forwardedKeyDowns == 1);
+    }
+}
+
+// Tab from a text field inside a dialog moves to the dialog's next control and
+// wraps back to the field, instead of only blurring it.
+TEST_CASE("PluginViewHost (mac CPU) — Tab moves between a dialog's text field "
+          "and its controls",
+          "[plugin-view-host][key-focus][mac][cpu][modal]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        std::vector<std::unique_ptr<View>> controls;
+        controls.push_back(std::make_unique<TextEditor>());
+        View* field = controls.back().get();
+        controls.push_back(std::make_unique<DialogButton>());
+        View* button = controls.back().get();
+        DialogFixture f;
+        if (!f.open(std::move(controls))) {
+            SKIP("No Cocoa window — dialog text field test skipped.");
+        }
+        pulp::view::transfer_input_focus(f.root, field);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        f.press(48, @"\t");
+        CHECK(View::focused_input_ == button);
+        f.press(48, @"\t");
+        CHECK(View::focused_input_ == field);
+        f.press(48, @"\x19", NSEventModifierFlagShift);
+        CHECK(View::focused_input_ == button);
+        CHECK(f.daw.forwardedKeyDowns == 0);
+    }
+}
+
+// A control focused behind a dialog is inert: Tab moves focus into the dialog
+// and the dialog's keys never reach it. A control that removes itself while
+// handling Tab is not touched again; focus moves to one still in the dialog.
+TEST_CASE("PluginViewHost (mac CPU) — a dialog takes Tab from behind it and "
+          "survives a control that removes itself",
+          "[plugin-view-host][key-focus][mac][cpu][modal]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        std::vector<std::unique_ptr<View>> controls;
+        controls.push_back(std::make_unique<SelfRemovingControl>());
+        auto* leaving = static_cast<SelfRemovingControl*>(controls.back().get());
+        controls.push_back(std::make_unique<DialogButton>());
+        View* staying = controls.back().get();
+        DialogFixture f;
+        if (!f.open(std::move(controls))) {
+            SKIP("No Cocoa window — dialog focus test skipped.");
+        }
+        auto behind_owned = std::make_unique<EagerControl>();
+        auto* behind = behind_owned.get();
+        behind->set_focusable(true);
+        behind->set_bounds({10, 250, 40, 30});
+        f.root.add_child(std::move(behind_owned));
+        pulp::view::transfer_input_focus(f.root, behind);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        f.press(49, @" ");
+        f.press(48, @"\t");
+        CHECK(behind->taken == 0);
+        CHECK(View::focused_input_ == leaving);
+
+        f.press(48, @"\t");
+        CHECK(leaving->left);
+        CHECK(View::focused_input_ == staying);
+        CHECK(f.daw.forwardedKeyDowns == 0);
+    }
+}
+
 TEST_CASE("PluginViewHost (mac CPU) — a modal dialog keeps Tab, Space and Escape "
           "and hands the DAW every other key",
           "[plugin-view-host][key-focus][mac][cpu][modal][host-forward]") {
