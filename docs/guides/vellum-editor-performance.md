@@ -22,8 +22,8 @@ measured regression against the Pulp-UI build.
   editor's idle tick and repaint only when the value moved, as
   `pulp::vellum_audio::LevelMeter::sample()` does. No timer or clock is
   needed. Stop publishing from the processor while its output is silent, so
-  an idle editor costs nothing. Don't rely on `env.visuals`: the format
-  adapters don't supply a visual port to the editor, so it is null in a host.
+  an idle editor costs nothing. Treat `env.visuals` as optional: a host may
+  supply no visual port, so a view needs another route to its data.
 - **Don't assume a frame clock.** Motion that isn't new data (decay, easing,
   menu animation, `requestAnimationFrame`) needs a clock, and in a plug-in
   host `frame_clock()` can be null. Then clock subscribers never run, and

@@ -45,11 +45,12 @@ when the value changed or a decay is still visibly moving, the way
 clock subscription. Have the processor stop publishing while its output is
 silent, so an idle editor on a stopped transport costs nothing.
 
-`env.visuals` can be null. The editor-host contract offers a `VisualPort`
-(`EditorContext::visuals()`), and an `editor_factory` editor requests a frame
-when one of its channels publishes, but the format adapters' shared editor
-session returns no port. In a real host, reach processor data through a
-`pulp::vellum::ViewProcessor` editor, which builds the view with the
+Treat `env.visuals` as optional. An `editor_factory` editor requests a frame
+when a channel of its `VisualPort` publishes, but a host may supply no port,
+and the format adapters' session supplies none for a processor that declares
+no value channels or hands them out only under a reload lease
+(`visit_value_channels()`). When the view has no port, reach processor data
+through a `pulp::vellum::ViewProcessor` editor, which builds the view with the
 processor in hand; its views get the idle tick through
 `pulp::vellum::EditorIdleTarget`.
 
