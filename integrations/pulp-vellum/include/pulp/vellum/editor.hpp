@@ -461,7 +461,11 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         const auto width = design ? view_size_->design_width : size_.width;
         const auto height = design ? view_size_->design_height : size_.height;
         root_->set_bounds({0, 0, static_cast<float>(width), static_cast<float>(height)});
-        root_->layout_children();
+        // Under a design viewport the root keeps its authored size at every
+        // host size, so a live resize leaves the tree's geometry unchanged and
+        // needs no pass; a new root size or any layout change since the last
+        // pass still gets one.
+        root_->layout_children_if_needed();
     }
 
     ParamPortModel model_;
