@@ -23,13 +23,19 @@ capture), `audio-harness` (the audio side), `prove-before-showing`.
 
 ## Frames
 
-**Paint from the frame driver, never from the request.** A repaint request
-(`View::request_repaint()`, `setNeedsDisplay:`) marks the editor dirty. The
-host presents from a display-link frame, only when something is dirty, at
-most once per refresh. Code that paints, or waits for a drawable, inside the
-call that asked for the paint turns one knob drag into dozens of full frames
-on the main thread. It also re-enters: a view that requests a repaint from
-its own `paint()` recurses until the stack runs out.
+**Paint from the frame driver, never from the request.** An ordinary repaint
+request (`View::request_repaint()`, `setNeedsDisplay:`) marks the editor dirty,
+and the host presents it from its next frame, at most once per refresh. Code
+that paints, or waits for a drawable, inside the call that asked for the paint
+turns one knob drag into dozens of full frames on the main thread. It also
+re-enters: a host that paints inside the request recurses when a view requests
+a repaint from its own `paint()`.
+
+The host has deliberate exceptions, which are not the author's to copy: a view
+in continuous-repaint mode composites every frame without damage, and the
+content-first open and a host resize before the first display-link tick
+present synchronously (see the `view-bridge` skill). Measure an editor's own
+frames outside those windows.
 
 - Do: call `request_repaint()` (or the bounded `request_repaint(rect)`) and
   return.
@@ -43,7 +49,9 @@ motion. Read them on the editor's idle tick and call `request_repaint()` only
 when the value changed or a decay is still visibly moving, the way
 `pulp::vellum_audio::LevelMeter::sample()` does. They need no timer and no
 clock subscription. Have the processor stop publishing while its output is
-silent, so an idle editor on a stopped transport costs nothing.
+silent, so an idle editor on a stopped transport costs nothing, but publish
+the transition first: one silent frame (or an explicit reset) before going
+quiet, or a meter or scope keeps showing the last non-zero value.
 
 Treat `env.visuals` as optional. An `editor_factory` editor requests a frame
 when a channel of its `VisualPort` publishes, but a host may supply no port,
@@ -64,25 +72,61 @@ either way:
 ```cpp
 class Decay final : public ::vellum::view::View {
 public:
+    ~Decay() override { release(); }
+
+    // New data: jump up, then fall back over time.
+    void kick(float level) {
+        level_ = std::max(level_, level);
+        request_repaint();
+        subscribe_while_moving();
+    }
+    // The clock appeared, changed or went away: let go of the old one.
     void on_frame_clock_changed() override {
-        if (auto* clock = frame_clock(); clock && sub_id_ < 0)
-            sub_id_ = clock->subscribe([this](float dt) { return step(dt); });
+        release();
+        subscribe_while_moving();
     }
     // Fallback when the host gives no clock: the root forwards the editor's
-    // idle tick here.
-    void idle_tick(float dt) { if (!frame_clock()) step(dt); }
+    // idle tick here with the time since the last tick.
+    void idle_tick(float dt) {
+        if (!frame_clock() && level_ > 0.0f) step(dt);
+    }
 
 private:
+    void subscribe_while_moving() {
+        auto* clock = frame_clock();
+        if (!clock || sub_id_ >= 0 || level_ <= 0.0f) return;
+        clock_ = clock;
+        clock_alive_ = clock->liveness_token();
+        sub_id_ = clock->subscribe([this](float dt) { return step(dt); });
+    }
+    void release() {
+        if (sub_id_ >= 0 && !clock_alive_.expired()) clock_->unsubscribe(sub_id_);
+        clock_ = nullptr;
+        clock_alive_.reset();
+        sub_id_ = -1;
+    }
     bool step(float dt) {
-        if (level_ <= 0.0f) return true;     // settled: no repaint
         level_ = std::max(0.0f, level_ - dt * kFallPerSecond);
         request_repaint();
-        return true;                         // stay subscribed
+        if (level_ > 0.0f) return true;   // still moving
+        clock_ = nullptr;                 // returning false unsubscribes
+        clock_alive_.reset();
+        sub_id_ = -1;
+        return false;
     }
+
     float level_ = 0.0f;
+    ::vellum::view::FrameClock* clock_ = nullptr;
+    std::weak_ptr<const void> clock_alive_;
     int sub_id_ = -1;
 };
 ```
+
+The subscription exists only while something moves: a settled view returns
+`false` and the clock goes idle, and the next `kick()` subscribes again.
+`on_frame_clock_changed()` also fires when the view detaches, so the old
+clock is always released, and the liveness token keeps `release()` from
+touching a clock that is already gone.
 
 Which view gets the idle tick depends on the editor route. A
 `pulp_add_vellum_editor_package` editor (what `pulp create --ui vellum`
@@ -90,8 +134,7 @@ generates) calls `editor_idle()` on the root view type only, so the root
 forwards it. A `ViewEditorFactory` editor calls it on every view in the tree
 that implements `pulp::vellum::EditorIdleTarget`. The idle tick runs at the
 host's idle rate, not the display rate, so measure `dt` rather than assuming
-one. Unsubscribe from the clock when the view detaches, and return `false`
-from a subscriber whose animation has finished, so the clock can go idle.
+one.
 
 **Timers stop when idle.** Never drive animation from a private timer. A
 timer started by a click must stop on the first tick that has no work left. A
@@ -109,6 +152,15 @@ editor size.
 each relayout request. Opening a sheet that clears ten rows, each requesting
 its own relayout, costs ten layouts and paints inside one click. Batch the
 state changes, then request once.
+
+**Invalidate layout when state changes outside input.** A Vellum plug-in host
+lays out only when the tree's layout is invalidated; Pulp's own host laid out
+more eagerly, so code that relied on that breaks quietly. A product that
+changes a layout-affecting property (a minimum height, a content size, a
+scroll extent) from `poll()`, an idle tick or any other path that is not an
+input event must call `invalidate_layout()` on the view and request a
+repaint. Otherwise the old layout stays on screen: a preview panel sized
+before its viewport was laid out sat visibly low until the next input.
 
 **Coalesce drags.** Deliver held drag motion once per refresh with the latest
 sample. Don't write framework state per pointer sample; see
@@ -138,9 +190,13 @@ scheduler at instantiation, and parsing then happens on a background worker
 instead of on the open path. The scheduler is a function pointer installed at
 static initialization by the view layer (`pulp-format-view`, or the
 `pulp-vellum` scripted editor factory). If the image never links that object,
-a prewarm request is silently a no-op. Check it: set `PULP_EDITOR_PREWARM=0`
-and compare first-content time; no difference means prewarm never ran. A
-native C++ `View` editor has no script and nothing to prewarm.
+a prewarm request is silently a no-op. Check it in a trace of a cold process:
+the prewarm span (`scripted_ui_prewarm` in Pulp's own UI) runs on a worker
+thread before the editor opens, and the open's own `script_compile` time
+drops. Comparing open times with and without `PULP_EDITOR_PREWARM=0` is a
+hint only: a warm cache or a small script can hide the difference, so equal
+times are inconclusive, not proof that prewarm never ran. A native C++ `View`
+editor has no script and nothing to prewarm.
 
 **Declare the editor background.** The host shows
 `Processor::editor_background()` before the editor's first frame; `nullopt`

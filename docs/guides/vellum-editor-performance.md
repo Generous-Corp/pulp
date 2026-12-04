@@ -12,8 +12,12 @@ measured regression against the Pulp-UI build.
 ## Drawing
 
 - **Ask for a repaint; never paint on the spot.** Call `request_repaint()` and
-  return. The host draws on the next display refresh, at most once per
-  refresh, and only if something changed. Never call a paint or present
+  return. For an ordinary request the host draws on the next display
+  refresh, at most once per refresh, and only if something changed. (The
+  host itself presents synchronously when it opens an editor content-first
+  and for a resize before its first refresh, and a view in continuous-repaint
+  mode draws every frame; those are the host's exceptions, not a pattern to
+  copy.) Never call a paint or present
   helper from an input handler, a parameter listener, a timer or `paint()`
   itself. Painting inside the request turns a knob drag into dozens of full
   frames on the main thread, and a repaint requested from `paint()` can
@@ -22,15 +26,18 @@ measured regression against the Pulp-UI build.
   editor's idle tick and repaint only when the value moved, as
   `pulp::vellum_audio::LevelMeter::sample()` does. No timer or clock is
   needed. Stop publishing from the processor while its output is silent, so
-  an idle editor costs nothing. Treat `env.visuals` as optional: a host may
+  an idle editor costs nothing, but publish one silent frame first, or the
+  meter keeps showing the last level. Treat `env.visuals` as optional: a host may
   supply no visual port, so a view needs another route to its data.
 - **Don't assume a frame clock.** Motion that isn't new data (decay, easing,
   menu animation, `requestAnimationFrame`) needs a clock, and in a plug-in
   host `frame_clock()` can be null. Then clock subscribers never run, and
   nothing reports it: the animation just stops. Subscribe in
-  `on_frame_clock_changed()` when a clock exists, and otherwise advance from
-  the editor's idle tick (`editor_idle()` on the root view, which forwards it
-  to any animated children).
+  `on_frame_clock_changed()` when a clock exists and something is moving,
+  return `false` from the subscriber once it settles, release the
+  subscription when the clock changes or the view goes away, and otherwise
+  advance from the editor's idle tick (`editor_idle()` on the root view,
+  which forwards it to any animated children).
 - **Stop timers when there is nothing to do.** Don't animate with a private
   timer. A timer that starts on a click must stop on the first tick with no
   work.
@@ -40,6 +47,11 @@ measured regression against the Pulp-UI build.
 - **One relayout per user action.** Change all the state an action touches,
   then request one relayout. A host may lay out and draw inside every
   request.
+- **Invalidate layout when state changes outside input.** A Vellum plug-in
+  host lays out only when layout is invalidated. If `poll()`, an idle tick or
+  any other non-input path changes something that affects layout (a minimum
+  height, a content size, a scroll extent), call `invalidate_layout()` and
+  request a repaint, or the old layout stays on screen until the next click.
 - **Keep drags cheap.** Use one update per refresh with the latest pointer
   position, and no framework state writes per pointer sample. See
   [Keeping a drag interaction cheap](interaction-cost.md).
@@ -49,7 +61,8 @@ measured regression against the Pulp-UI build.
 - **The first click works.** A click on a control in a window that is not
   active must reach the control.
 - **A knob click doesn't take the keyboard.** Take keyboard focus only when a
-  text field is focused, and give it back afterwards. Taking it on every
+  text field, or a control that navigates by keyboard while it is open (such
+  as an open combo box), is focused, and give it back afterwards. Taking it on every
   click steals the DAW's shortcuts. On macOS it also loads several hundred
   system frameworks on the first click, about 24 MB resident.
 
@@ -58,7 +71,10 @@ measured regression against the Pulp-UI build.
 - **Prewarm scripts.** A scripted editor returns its scripts from
   `Processor::editor_prewarm()`, so they compile on a background worker when
   the plug-in loads rather than when the editor opens. Check that prewarm
-  runs: open-to-content time should rise with `PULP_EDITOR_PREWARM=0`.
+  runs in a trace of a cold process: the prewarm work appears on a worker
+  thread before the editor opens. Comparing open times with
+  `PULP_EDITOR_PREWARM=0` is only a hint; equal times can come from a warm
+  cache and prove nothing.
 - **Declare the background.** If the editor's root paints anything other than
   its theme's `bg.primary`, return that colour from
   `Processor::editor_background()`. The host shows it before the first
