@@ -369,7 +369,13 @@ void on_add_image(const struct mach_header* mh, intptr_t) {
 // ── helpers ──────────────────────────────────────────────────────────────────
 void pump(double ms);
 // Copy a drawable texture to CPU as RGBA8. Returns false for formats it does not read.
+bool tex_rgba_impl(id<MTLTexture> t, std::vector<uint8_t>& rgba, size_t& w, size_t& h);
 bool tex_rgba(id<MTLTexture> t, std::vector<uint8_t>& rgba, size_t& w, size_t& h) {
+    @autoreleasepool {
+        return tex_rgba_impl(t, rgba, w, h);
+    }
+}
+bool tex_rgba_impl(id<MTLTexture> t, std::vector<uint8_t>& rgba, size_t& w, size_t& h) {
     const MTLPixelFormat pf = t.pixelFormat;
     const bool bgra8 = pf == MTLPixelFormatBGRA8Unorm || pf == MTLPixelFormatBGRA8Unorm_sRGB;
     const bool rgba8 = pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatRGBA8Unorm_sRGB;
@@ -560,7 +566,15 @@ void force_repaint(NSView* v) {
         force_repaint(c);
 }
 // Repaint the editor, keep the frame it presents, and write it as PNG. Returns a note.
+std::string snapshot_impl(const std::string& path);
+// The script runs inside main()'s one autorelease pool; without a pool of its own every snapshot
+// would keep its command buffer and readback texture (a full frame) until the probe exits.
 std::string snapshot(const std::string& path) {
+    @autoreleasepool {
+        return snapshot_impl(path);
+    }
+}
+std::string snapshot_impl(const std::string& path) {
     if (!g_root)
         return "snapshot: no editor ";
     g_captured = nil;
