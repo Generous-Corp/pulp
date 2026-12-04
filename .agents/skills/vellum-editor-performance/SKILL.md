@@ -325,6 +325,17 @@ DAW or standalone process with a `pulp build --trace` bundle; see
   Pulp-UI reference as often as the Vellum build. Render on a thread with a
   DAW-like real-time policy, and read an overrun as the editor's only when its
   CPU time, not its waiting time, grew.
+- **Keep reopens out of AU overrun runs.** An AU editor keeps its frame driver
+  running until its view leaves the window, so a script that closes and reopens
+  the editor can stack drivers, and their cost lands on later steps. Measure
+  overruns on a single open, or count live frame drivers after each close and
+  treat a growing count as its own finding.
+- **Check drawable sizes at the target scale.** At 2x, list the editor's
+  `CAMetalLayer Display Drawable` surfaces with `vmmap -v <pid>` once it is
+  idle after opening. Every drawable should be at the window's pixel size; a
+  1x drawable next to 2x ones means the surfaces were configured before the
+  view had a window and never resynced. A lower IOSurface total in that case
+  is the bug, not a saving.
 - **Pair every zero with a control.** Zero presents while idle is only a
   finding if the same instrument counts the presents a click produces.
 
@@ -337,6 +348,16 @@ DAW or standalone process with a `pulp build --trace` bundle; see
 - A full-view invalidation per frame while idle means something requests
   repaints with nothing changed. Find the requester; don't hide it with
   partial repaint.
+- A view created before it has a window sets up its surfaces at the layer's
+  default scale. AppKit sends `viewDidChangeBackingProperties` on joining a
+  window only when the effective scale changes, and a window that reports its
+  own backing scale (as test and probe windows often do) may get none, so
+  compare the window's scale with the surfaces' own scale when the view joins
+  the window, not the layer's, which AppKit can update without telling you.
+- A present committed in a Core Animation transaction into a window that is not
+  yet visible can be lost, leaving the first visible frame blank or stale.
+  Present again once the window is on screen rather than relying on the
+  earlier commit.
 - Off-screen windows can run at a different refresh rate than the display.
   Compare frame counts at the same rate, or as a ratio to A.
 - With the editor open, realtime-paced audio from A and B can differ slightly
