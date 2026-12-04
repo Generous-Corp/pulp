@@ -271,6 +271,18 @@ class FrameGates(unittest.TestCase):
         self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-flash"), "FAIL")
         self.assertEqual(len(editor_ab.flashes(fs)), 1)
 
+    def test_a_reopen_warming_up_into_the_closed_picture_is_not_a_flash(self):
+        # The closed editor's last frame shows the band; the reopened one shows it after two
+        # frames. The new instance's first frames are not a flash of the old one.
+        fs = [frame("editor_open", "60"), frame("knob", "60"), frame("reopen_close_0", "60"),
+              frame("reopen_0", "40"), frame("reopen_0", "40"), frame("reopen_0", "60"), frame("reopen_0", "60")]
+        self.assertEqual(editor_ab.flashes(fs), [])
+
+    def test_a_flash_inside_a_reopened_editor_still_counts(self):
+        fs = [frame("reopen_close_0", "60"), frame("reopen_0", "60"), frame("reopen_0", "60"),
+              frame("reopen_0", "20"), frame("reopen_0", "60"), frame("reopen_0", "60")]
+        self.assertEqual(len(editor_ab.flashes(fs)), 1)
+
     def test_steady_animation_is_not_a_flash(self):
         fs = [frame("watch", f"{0x20 + 3 * i:02x}") for i in range(20)]
         self.assertEqual(editor_ab.flashes(fs), [])

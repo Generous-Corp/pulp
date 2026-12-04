@@ -399,11 +399,24 @@ def _diff(a, b):
     return sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
 
 
+def is_open_step(step):
+    return step == "editor_open" or (step.startswith("reopen_") and not step.startswith("reopen_close_"))
+
+
 def flashes(frames, threshold=1.5, max_len=3):
     """Runs of 1-3 frames that differ from the frame before and the frame after while those two
-    agree: something showed briefly and went away (a cleared canvas, a popup shown for one frame)."""
+    agree: something showed briefly and went away (a cleared canvas, a popup shown for one frame).
+
+    Each open (the first and every reopen) starts a new editor instance, so its first frames are
+    never compared with the previous instance's last frame: an editor that warms up into the same
+    picture it closed on is not flashing."""
     lum = [_lum(f["thumb"]) for f in frames]
-    size = [(f["w"], f["h"]) for f in frames]
+    seg, k = [], 0
+    for j, f in enumerate(frames):
+        if j > 0 and is_open_step(f["step"]) and frames[j - 1]["step"] != f["step"]:
+            k += 1
+        seg.append(k)
+    size = [(f["w"], f["h"], seg[j]) for j, f in enumerate(frames)]
     out, i = [], 1
     while i < len(frames) - 1:
         hit = None
