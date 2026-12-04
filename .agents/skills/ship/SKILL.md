@@ -1765,8 +1765,10 @@ and the coherence pair it binds is the bundled Vellum's verified
 build's `PULP_UI_FROM_VELLUM_IN_TREE` and refuses when the installed
 `PulpConfig.cmake` records the other mode, when the bundled Vellum is not
 pulp.lock's verified pinned release, or when the SDK still ships Pulp's view.
-`find_package(Pulp)` applies the same rules, which is why `PulpConfig.cmake.in`
-sets `PULP_SDK_UI_FROM_VELLUM` before it includes `PulpSdkProvenance.cmake`.
+`find_package(Pulp)` applies the same rules. `PulpSdkProvenance.cmake` runs
+before `PulpConfig.cmake` sets `PULP_SDK_UI_FROM_VELLUM`, so it reads the mode
+from the installed `PulpConfig.cmake` file. Do not move that `set` line: the
+Vellum UI compat package tests copy the block that starts with it.
 
 ### Shipyard pin: one source of truth
 

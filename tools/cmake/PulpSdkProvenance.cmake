@@ -212,8 +212,9 @@ if(EXISTS "${_pulp_sdk_provenance}")
 
         # The marker records whether the SDK's UI comes from Vellum; markers
         # minted before the key existed describe Pulp's own UI. It must agree
-        # with the mode PulpConfig.cmake records (PULP_SDK_UI_FROM_VELLUM, set
-        # before this module runs; unset reads as Pulp's own UI).
+        # with the one set(PULP_SDK_UI_FROM_VELLUM "ON"|"OFF") line the
+        # installed PulpConfig.cmake carries. That line runs after this module,
+        # so it is read from the file, which an SDK from before the flag lacks.
         string(JSON _pulp_sdk_ui_type ERROR_VARIABLE _pulp_sdk_ui_error
                TYPE "${_pulp_sdk_provenance_json}" ui_from_vellum)
         if(_pulp_sdk_ui_error)
@@ -225,10 +226,27 @@ if(EXISTS "${_pulp_sdk_provenance}")
                 "Pulp SDK provenance at ${_pulp_sdk_provenance} records a non-boolean "
                 "ui_from_vellum; refusing to consume it.")
         endif()
-        if(PULP_SDK_UI_FROM_VELLUM)
-            set(_pulp_sdk_config_ui TRUE)
-        else()
-            set(_pulp_sdk_config_ui FALSE)
+        set(_pulp_sdk_config_ui FALSE)
+        set(_pulp_sdk_config "${PULP_SDK_DIR}/lib/cmake/Pulp/PulpConfig.cmake")
+        if(EXISTS "${_pulp_sdk_config}")
+            file(STRINGS "${_pulp_sdk_config}" _pulp_sdk_config_modes
+                 REGEX "^set\\(PULP_SDK_UI_FROM_VELLUM \"[^\"]*\"\\)$")
+            list(LENGTH _pulp_sdk_config_modes _pulp_sdk_config_mode_count)
+            string(REGEX REPLACE "^set\\(PULP_SDK_UI_FROM_VELLUM \"([^\"]*)\"\\)$" "\\1"
+                   _pulp_sdk_config_mode "${_pulp_sdk_config_modes}")
+            if(_pulp_sdk_config_mode_count GREATER 1)
+                message(FATAL_ERROR
+                    "Pulp SDK at ${PULP_SDK_DIR} records its UI mode "
+                    "${_pulp_sdk_config_mode_count} times in PulpConfig.cmake; "
+                    "refusing to consume it.")
+            elseif(_pulp_sdk_config_mode STREQUAL "ON")
+                set(_pulp_sdk_config_ui TRUE)
+            elseif(_pulp_sdk_config_mode_count EQUAL 1 AND
+                   NOT _pulp_sdk_config_mode STREQUAL "OFF")
+                message(FATAL_ERROR
+                    "Pulp SDK at ${PULP_SDK_DIR} records an unknown UI mode "
+                    "'${_pulp_sdk_config_mode}'; refusing to consume it.")
+            endif()
         endif()
         if(_pulp_sdk_marker_ui AND NOT _pulp_sdk_config_ui)
             message(FATAL_ERROR

@@ -421,13 +421,16 @@ function(_write_vellum_mode_sdk marker_ui record_source)
         "\"${_vconfig_rel}\":\"${_config_hash}\"}}}")
 endfunction()
 
-# Runs the module against the Vellum-mode fixture with PulpConfig's recorded
-# mode, and checks it passes, or fails with `pattern` in its diagnostic.
+# Runs the module against the Vellum-mode fixture, with `config_ui` as the mode
+# its PulpConfig.cmake records (KEEP leaves the fixture's file alone), and
+# checks it passes, or fails with `pattern` in its diagnostic.
 function(_check_vellum_mode label config_ui pattern)
+    if(NOT config_ui STREQUAL "KEEP")
+        file(WRITE "${_vsdk}/${_vconfig_rel}" "set(PULP_SDK_UI_FROM_VELLUM \"${config_ui}\")\n")
+    endif()
     execute_process(
         COMMAND "${CMAKE_COMMAND}"
             "-DPULP_SDK_DIR=${_vsdk}"
-            "-DPULP_SDK_UI_FROM_VELLUM=${config_ui}"
             -P "${_module}"
         RESULT_VARIABLE _result
         OUTPUT_VARIABLE _stdout
@@ -450,7 +453,7 @@ function(_check_vellum_mode label config_ui pattern)
 endfunction()
 
 _write_vellum_mode_sdk(true "pinned-release")
-_check_vellum_mode("Vellum-mode release SDK" ON "")
+_check_vellum_mode("Vellum-mode release SDK" KEEP "")
 
 _write_vellum_mode_sdk(false "pinned-release")
 _check_vellum_mode("Vellum-mode SDK whose marker claims Pulp's own UI" ON
@@ -486,3 +489,7 @@ file(MAKE_DIRECTORY "${_vsdk}/share/pulp/vellum-sdk/4.5.7")
 file(WRITE "${_vsdk}/share/pulp/vellum-sdk/4.5.7/pulp-vellum-provenance.json" "{}\n")
 _check_vellum_mode("Vellum-mode SDK bundling two Vellum SDKs" ON
     "does not bundle exactly one Vellum SDK")
+
+_write_vellum_mode_sdk(true "pinned-release")
+file(APPEND "${_vsdk}/${_vconfig_rel}" "set(PULP_SDK_UI_FROM_VELLUM \"OFF\")\n")
+_check_vellum_mode("SDK recording its UI mode twice" KEEP "records its UI mode 2 times")
