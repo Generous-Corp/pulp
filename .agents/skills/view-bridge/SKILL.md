@@ -12,6 +12,11 @@ AAX, Standalone) opens its editor through
 the invariants the API enforces and the pitfalls that bit us enough
 times to be worth remembering.
 
+For a Vellum editor (`--ui vellum`, `pulp_add_vellum_editor_package`, a
+scripted Vellum editor), the frame, focus, open-time and cache rules, and the
+A/B-against-Pulp-UI measurement discipline, live in the
+`vellum-editor-performance` skill.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
