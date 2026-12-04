@@ -170,6 +170,19 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             # The live-swap UI stage over a real Vellum scripted session.
             target_sources(pulp-test-pulp-vellum-editor PRIVATE test_scripted_ui_swap_unit.cpp)
         endif()
+        if(TARGET Vellum::MirrorView_script AND COMMAND _pulp_vellum_embed_script_bytecode)
+            # The build-time bytecode a scripted editor target embeds for its UI
+            # script (the helper _pulp_apply_ui_script_definition calls).
+            add_executable(pulp-test-vellum-embedded-bytecode test_embedded_script_bytecode.cpp)
+            target_link_libraries(pulp-test-vellum-embedded-bytecode PRIVATE
+                Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_SCRIPT="${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode.js")
+            _pulp_vellum_embed_script_bytecode(pulp-test-vellum-embedded-bytecode
+                "${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode.js")
+            catch_discover_tests(pulp-test-vellum-embedded-bytecode PROPERTIES
+                LABELS pulp-vellum-editor TIMEOUT 60)
+        endif()
         if(TARGET pulp-vellum-scripted)
             add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)
             target_include_directories(pulp-test-vellum-scripted-wiring PRIVATE ${PULP_ROOT_DIR}/test)
