@@ -106,9 +106,10 @@ set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
 
 # The --system-include-dir arguments for `target`: ask CMake to evaluate the
 # configured probe's actual compile closure. A small interface context links
-# the target's effective interface link context, so conditional expressions
-# use the active configuration and LINK_ONLY edges stay out of transitive
-# compile properties. CMake then applies INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
+# what the probe itself links (its LINK_LIBRARIES, PRIVATE edges included,
+# since those are what its compiler sees), so conditional expressions use the
+# active configuration and LINK_ONLY edges stay out of transitive compile
+# properties. CMake then applies INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
 # exactly as it does for the probe's compiler invocation. The checker drops a
 # -I directory that is also a system one.
 function(_pulp_ui_free_system_include_args out target)
@@ -117,7 +118,7 @@ function(_pulp_ui_free_system_include_args out target)
     if(NOT TARGET "${_context}")
         add_library("${_context}" INTERFACE)
         target_link_libraries("${_context}" INTERFACE
-            "$<GENEX_EVAL:$<TARGET_PROPERTY:${target},INTERFACE_LINK_LIBRARIES>>")
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:${target},LINK_LIBRARIES>>")
     endif()
     set(_system_file
         "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-system-$<CONFIG>.args")
@@ -649,8 +650,10 @@ add_test(NAME format-core-public-headers-ui-free-closure
         ${_ui_free_closure_arch_args}
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
     COMMAND_EXPAND_LISTS)
+# One isolated preprocessor run per public header (175 of them), about 1.4 s
+# each on a loaded shared host, so 120 s timed out at about half the list.
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
-    LABELS "format" TIMEOUT 120
+    LABELS "format" TIMEOUT 600
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 unset(_ui_free_header_args)
 unset(_ui_free_header_flags)

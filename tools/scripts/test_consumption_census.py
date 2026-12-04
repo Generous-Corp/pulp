@@ -342,13 +342,15 @@ class GeneratorExpressionResolution(unittest.TestCase):
 
 
 class ForwardedLinkInterface(unittest.TestCase):
-    """$<GENEX_EVAL:$<TARGET_PROPERTY:t,INTERFACE_LINK_LIBRARIES>> reads t's own edges."""
+    """$<GENEX_EVAL:$<TARGET_PROPERTY:t,(INTERFACE_)LINK_LIBRARIES>> reads t's own edges."""
 
     @staticmethod
-    def graph(targets: dict[str, list[str]]) -> "cc.Graph":
+    def graph(targets: dict[str, list[str]],
+              link: dict[str, list[str]] | None = None) -> "cc.Graph":
         return cc.Graph({
             "targets": {
-                name: {"interface_link_libraries": entries, "source_dir": "test/"}
+                name: {"interface_link_libraries": entries, "source_dir": "test/",
+                       **({"link_libraries": link[name]} if link and name in link else {})}
                 for name, entries in targets.items()
             },
             "name_resolution": {name: {"target": name} for name in targets},
@@ -362,6 +364,21 @@ class ForwardedLinkInterface(unittest.TestCase):
         })
         self.assertEqual(graph.edges["context"], graph.edges["root"])
         self.assertEqual(graph.closure("context"), {"context", "lib", "system:m"})
+
+    def test_forwarded_link_libraries_expand_to_what_the_target_links(self) -> None:
+        # A static library's PRIVATE links reach its interface only as
+        # LINK_ONLY; LINK_LIBRARIES is what its own compile sees.
+        graph = self.graph(
+            {"lib": [], "probe": ["$<LINK_ONLY:lib>"],
+             "context": ["$<GENEX_EVAL:$<TARGET_PROPERTY:probe,LINK_LIBRARIES>>"]},
+            link={"lib": [], "probe": ["lib", "$<$<BOOL:TRUE>:m>"]},
+        )
+        self.assertEqual(graph.edges["context"], ["lib", "system:m"])
+
+    def test_forwarding_an_unrecorded_link_list_is_refused(self) -> None:
+        with self.assertRaisesRegex(cc.CensusError, "does not record"):
+            self.graph({"lib": [], "context": [
+                "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,LINK_LIBRARIES>>"]})
 
     def test_forwarding_an_unknown_target_is_refused(self) -> None:
         with self.assertRaisesRegex(cc.CensusError, "not a target"):
@@ -377,7 +394,7 @@ class ForwardedLinkInterface(unittest.TestCase):
 
     def test_any_other_genex_eval_stays_fail_closed(self) -> None:
         for entry in (
-            "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,LINK_LIBRARIES>>",
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,INTERFACE_INCLUDE_DIRECTORIES>>",
             "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,INTERFACE_LINK_LIBRARIES>>-extra",
             "$<GENEX_EVAL:${some_list}>",
         ):

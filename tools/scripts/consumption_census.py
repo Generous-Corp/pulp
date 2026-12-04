@@ -59,12 +59,17 @@ GENEX_DROP = {"INSTALL_INTERFACE"}
 GENEX_LINK_LIBRARY = "LINK_LIBRARY"
 FRAMEWORK_FEATURES = {"FRAMEWORK", "WEAK_FRAMEWORK", "NEEDED_FRAMEWORK", "REEXPORT_FRAMEWORK"}
 # The one GENEX_EVAL form the census understands: an entry that stands for
-# another build-tree target's whole link interface. It is expanded to that
-# target's own entries, so the census reads the same edges CMake evaluates.
-# Any other GENEX_EVAL still refuses to run.
-GENEX_EVAL_LINK_INTERFACE_RE = re.compile(
-    r"^\$<GENEX_EVAL:\$<TARGET_PROPERTY:([A-Za-z0-9_.+:-]+),INTERFACE_LINK_LIBRARIES>>$"
+# another build-tree target's whole link list, its link interface
+# (INTERFACE_LINK_LIBRARIES) or what it links itself (LINK_LIBRARIES). It is
+# expanded to that target's own entries, so the census reads the same edges
+# CMake evaluates. Any other GENEX_EVAL still refuses to run.
+GENEX_EVAL_LINK_LIST_RE = re.compile(
+    r"^\$<GENEX_EVAL:\$<TARGET_PROPERTY:([A-Za-z0-9_.+:-]+),(INTERFACE_LINK_LIBRARIES|LINK_LIBRARIES)>>$"
 )
+GENEX_EVAL_LINK_LIST_FACT = {
+    "INTERFACE_LINK_LIBRARIES": "interface_link_libraries",
+    "LINK_LIBRARIES": "link_libraries",
+}
 
 # Directories whose targets are Pulp's own code. Anything else a build tree
 # defines (fetched dependencies, vendored sources) is third-party weight from a
@@ -274,7 +279,7 @@ class Graph:
     def _resolve_edges(self, entries: list[str], expanding: tuple[str, ...] = ()) -> list[str]:
         out: list[str] = []
         for entry in entries:
-            forwarded = GENEX_EVAL_LINK_INTERFACE_RE.match(entry.strip())
+            forwarded = GENEX_EVAL_LINK_LIST_RE.match(entry.strip())
             if forwarded is not None:
                 name = forwarded.group(1)
                 resolution = self.resolution.get(name)
@@ -284,10 +289,15 @@ class Graph:
                         f"{entry!r} forwards the link interface of {name!r}, which is not "
                         f"a target in this build tree"
                     )
+                fact = GENEX_EVAL_LINK_LIST_FACT[forwarded.group(2)]
+                if fact not in self.targets[real]:
+                    raise CensusError(
+                        f"{entry!r} forwards {forwarded.group(2)} of {real!r}, which the "
+                        f"facts dump does not record (an imported target)"
+                    )
                 if real in expanding:
-                    raise CensusError(f"{entry!r} forwards a link interface that forwards itself")
-                out.extend(self._resolve_edges(
-                    self.targets[real]["interface_link_libraries"], (*expanding, real)))
+                    raise CensusError(f"{entry!r} forwards a link list that forwards itself")
+                out.extend(self._resolve_edges(self.targets[real][fact], (*expanding, real)))
                 continue
             resolved = resolve_genex(entry)
             if resolved is None:
