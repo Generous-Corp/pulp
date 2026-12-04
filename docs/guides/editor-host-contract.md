@@ -31,6 +31,27 @@ choose at run time.
 Roles are `editor`, `inspector` and `settings`; several editors, of one role or
 several, can be alive at once over one processor.
 
+## Visual data
+
+The format adapters open every contract editor through one shared session
+(`contract_editor_session.hpp`). Its `visuals()` is a `ValueChannelVisualPort`
+over the processor's `value_channels()`, so an editor reads the same meters,
+scalars, vectors and events the processor publishes from `process()`:
+
+- A processor that declares no channels (or an empty set) gives its editor no
+  port: `visuals()` is null.
+- A processor that hands its channels out only through
+  `visit_value_channels()`, as the reloadable shell does, can replace them on
+  a reload. The port resolves its channels once, so that editor gets no port
+  rather than one that could point into a replaced set. The session logs this
+  once per process.
+- When the owner goes away, the session cuts the port with the parameter port.
+  Afterwards it reports no channels and reads nothing, even if the processor
+  is destroyed on another thread straight after.
+
+Declare channels before audio runs and keep the set for the processor's life;
+the port relies on it.
+
 ## Driving an editor from a host process: `pulp.editor-automation`
 
 A built plug-in exports only `clap_entry`, so a test host that dlopens the
