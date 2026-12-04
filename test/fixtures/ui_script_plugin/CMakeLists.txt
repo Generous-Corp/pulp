@@ -101,6 +101,17 @@ foreach(_fmt IN LISTS _ui_script_formats)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_vellum_route.cmake")
     set_tests_properties(ui-script-vellum-route-${_route_format} PROPERTIES
         LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 60)
+    # A tracing build that traces through the Vellum foundation's Perfetto
+    # (integrations/pulp-vellum/cmake/PulpVellumTracing.cmake): the plug-in
+    # image carries no Perfetto runtime of its own.
+    if(TARGET pulp-vellum-tracing AND Python3_EXECUTABLE)
+        add_test(NAME ui-script-vellum-single-perfetto-${_route_format}
+            COMMAND "${Python3_EXECUTABLE}" -I
+                "${PROJECT_SOURCE_DIR}/tools/scripts/check_perfetto_consumer.py"
+                "$<TARGET_FILE:PulpUiScriptVellumFixture_${_fmt}>")
+        set_tests_properties(ui-script-vellum-single-perfetto-${_route_format} PROPERTIES
+            LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 60)
+    endif()
 endforeach()
 add_custom_target(pulp-ui-script-vellum-fixture DEPENDS ${_vellum_route_targets})
 # The census reads built plug-in images, which no labelled test executable
@@ -113,7 +124,8 @@ set_tests_properties(ui-script-vellum-route-build PROPERTIES
     LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 1800
     FIXTURES_SETUP ui-script-vellum-route)
 get_property(_vellum_route_tests DIRECTORY PROPERTY TESTS)
-list(FILTER _vellum_route_tests INCLUDE REGEX "^ui-script-vellum-route-(vst3|clap|au|standalone)$")
+list(FILTER _vellum_route_tests INCLUDE REGEX
+    "^ui-script-vellum-(route|single-perfetto)-(vst3|clap|au|standalone)$")
 set_tests_properties(${_vellum_route_tests} PROPERTIES FIXTURES_REQUIRED ui-script-vellum-route)
 
 add_executable(pulp-ui-script-editor-probe editor_probe.mm)

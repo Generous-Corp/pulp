@@ -11,6 +11,9 @@ find_package(Vellum CONFIG REQUIRED GLOBAL)
 # stages beside the Pulp archives (PulpInstallRules.cmake).
 set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION "${Vellum_VERSION}")
 set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_DIR "${Vellum_DIR}")
+# A tracing build traces through the Vellum foundation's Perfetto when the SDK
+# carries one (PulpVellumTracing.cmake).
+include("${PULP_ROOT_DIR}/integrations/pulp-vellum/cmake/PulpVellumTracing.cmake")
 
 add_library(pulp-vellum STATIC
     src/mapping.cpp

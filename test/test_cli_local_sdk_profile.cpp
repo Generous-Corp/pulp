@@ -398,7 +398,7 @@ namespace {
 
 local_sdk::Identity trace_identity() {
     auto i = identity();
-    i.tracing = true;
+    i.profile = local_sdk::Profile::trace;
     return i;
 }
 
@@ -594,4 +594,269 @@ TEST_CASE("the from-source checkout SDK configures with the dev profile", "[cli]
     REQUIRE(contains("-DPULP_BUILD_EXAMPLES=OFF"));
     REQUIRE(contains("-DPULP_ENABLE_AUDIO_PROBES=OFF"));
     REQUIRE(contains("-DPULP_DEV_BRIDGE_EXEC=OFF"));
+}
+
+// The Vellum-mode development SDK: forge-dev's feature set with Pulp's UI served
+// from the pulp.lock-pinned Vellum.
+namespace {
+
+constexpr const char* kLockVellumDigest =
+    "6425c4e567eabb75bfc1c37408d2b92da03f04ccdd8582e249d1ea9a3921f2e3";
+
+local_sdk::Identity vellum_identity() {
+    auto i = identity();
+    i.profile = local_sdk::Profile::forge_dev_vellum;
+    i.vellum_tag = "v0.2.5";
+    i.vellum_sdk_digest = kLockVellumDigest;
+    return i;
+}
+
+const std::vector<std::string> kVellumModeFlags = {
+    "-DPULP_ENABLE_PULP_VELLUM=ON",
+    "-DPULP_ENABLE_PULP_VELLUM_AUDIO=ON",
+    "-DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON",
+    "-DPULP_ENABLE_PULP_VELLUM_GRAPH=ON",
+    "-DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON",
+    "-DPULP_UI_FROM_VELLUM_IN_TREE=ON",
+    "-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF",
+    "-DPULP_VELLUM=pinned",
+};
+
+// What a real Vellum-mode install leaves behind: the cache records the mode,
+// the installed PulpConfig records it for consumers, and the pinned Vellum is
+// staged inside the prefix with the provenance its install verified.
+void plant_vellum_evidence(const fs::path& prefix, const fs::path& build,
+                           const std::string& recorded_digest = kLockVellumDigest) {
+    write_file(build / "CMakeCache.txt", "CMAKE_BUILD_TYPE:STRING=Release\n"
+                                         "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n"
+                                         "CMAKE_OSX_DEPLOYMENT_TARGET:STRING=13.4\n"
+                                         "SKIA_DIR:PATH=/source/external/skia-build\n"
+                                         "PULP_ENABLE_GPU:BOOL=ON\n"
+                                         "PULP_HAS_SKIA:INTERNAL=TRUE\n"
+                                         "PULP_ENABLE_DESIGN_IMPORT:BOOL=ON\n"
+                                         "PULP_BUILD_WEBVIEW:BOOL=ON\n"
+                                         "PULP_HAS_VST3:INTERNAL=TRUE\n"
+                                         "PULP_HAS_AUSDK:INTERNAL=TRUE\n"
+                                         "PULP_HAS_CLAP:INTERNAL=TRUE\n"
+                                         "PULP_ENABLE_AUDIO_PROBES:BOOL=OFF\n"
+                                         "PULP_ENABLE_INSPECTOR:BOOL=OFF\n"
+                                         "PULP_DEV_BRIDGE_EXEC:BOOL=OFF\n"
+                                         "PULP_PROFILE:STRING=dev\n"
+                                         "PULP_ENABLE_PULP_VELLUM:BOOL=ON\n"
+                                         "PULP_ENABLE_PULP_VELLUM_AUDIO:BOOL=ON\n"
+                                         "PULP_ENABLE_PULP_VELLUM_SCRIPTED:BOOL=ON\n"
+                                         "PULP_ENABLE_PULP_VELLUM_GRAPH:BOOL=ON\n"
+                                         "PULP_ENABLE_PULP_VELLUM_COMPONENTS:BOOL=ON\n"
+                                         "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n"
+                                         "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF\n");
+    write_file(prefix / "lib/cmake/Pulp/PulpConfig.cmake",
+               "# config\nset(PULP_SDK_UI_FROM_VELLUM \"ON\")\n");
+    // Pulp's own UI libraries are not exported in this mode; PulpConfig defines
+    // Pulp::render and its siblings over Vellum through the compat module.
+    write_file(prefix / "lib/cmake/Pulp/PulpTargets.cmake",
+               "Pulp::format Pulp::standalone Pulp::clap Pulp::vst3-sdk Pulp::ausdk\n");
+    write_file(prefix / "lib/cmake/Pulp/PulpVellumUiCompat.cmake",
+               "function(pulp_define_vellum_ui_compat_targets)\nendfunction()\n");
+    write_file(prefix / "share/pulp/vellum-sdk/0.2.5/pulp-vellum-provenance.json",
+               "{\n  \"lock_sdk_digest\" : \"" + recorded_digest +
+                   "\",\n  \"lock_tag\" : \"v0.2.5\",\n"
+                   "  \"schema\" : \"pulp.vellum-sdk-provenance.v1\",\n"
+                   "  \"source\" : \"pinned-release\",\n  \"verified\" : true\n}\n");
+}
+
+bool says(const local_sdk::Validation& v, const std::string& needle) {
+    return std::any_of(v.errors.begin(), v.errors.end(),
+                       [&](const std::string& e) { return e.find(needle) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("existing development SDK profiles keep their fingerprints", "[cli][sdk][forge-dev]") {
+    // Pinned values: adding a profile must not move a forge-dev or trace prefix,
+    // or every SDK a developer already built would be rebuilt for nothing.
+    REQUIRE(local_sdk::input_fingerprint(identity()) == "c20c6c50c1fa");
+    REQUIRE(local_sdk::input_fingerprint(trace_identity()) == "99b11280be99");
+}
+
+TEST_CASE("Vellum-mode SDK install arguments parse beside forge-dev",
+          "[cli][sdk][forge-dev-vellum]") {
+    const auto valid = local_sdk::parse_install_arguments(
+        {"--local", "--profile", "forge-dev-vellum", "--print-path"}, "1.0.0");
+    REQUIRE(valid.ok);
+    REQUIRE(valid.print_path);
+    REQUIRE(valid.profile == local_sdk::kForgeVellumProfileName);
+    REQUIRE_FALSE(
+        local_sdk::parse_install_arguments({"--profile", "forge-dev-vellum"}, "1.0.0").ok);
+    REQUIRE_FALSE(
+        local_sdk::parse_install_arguments({"--local", "--profile", "vellum"}, "1.0.0").ok);
+}
+
+TEST_CASE("Vellum-mode SDK installs under its own immutable root", "[cli][sdk][forge-dev-vellum]") {
+    const auto vellum = local_sdk::profile_paths("/tmp/pulp-home", vellum_identity());
+    const auto forge = local_sdk::profile_paths("/tmp/pulp-home", identity());
+    REQUIRE(vellum.install_prefix.string().find("sdk-dev/forge-vellum-v1/darwin-arm64") !=
+            std::string::npos);
+    REQUIRE(vellum.input_fingerprint != forge.input_fingerprint);
+
+    // The pinned Vellum is an input: a different lock digest is a different SDK.
+    auto other = vellum_identity();
+    other.vellum_sdk_digest = std::string(64, 'e');
+    REQUIRE(local_sdk::input_fingerprint(other) != vellum.input_fingerprint);
+    auto other_tag = vellum_identity();
+    other_tag.vellum_tag = "v0.2.6";
+    REQUIRE(local_sdk::input_fingerprint(other_tag) != vellum.input_fingerprint);
+}
+
+TEST_CASE("Vellum-mode SDK configure turns the mode on and forge-dev does not",
+          "[cli][sdk][forge-dev-vellum]") {
+    const auto vellum = local_sdk::configure_arguments("/source", "/build", "/stage",
+                                                       vellum_identity(), std::nullopt);
+    const auto forge =
+        local_sdk::configure_arguments("/source", "/build", "/stage", identity(), std::nullopt);
+    const auto has = [](const std::vector<std::string>& args, const std::string& value) {
+        return std::find(args.begin(), args.end(), value) != args.end();
+    };
+    for (const auto& flag : kVellumModeFlags) {
+        INFO(flag);
+        REQUIRE(has(vellum, flag));
+        REQUIRE_FALSE(has(forge, flag));
+    }
+    // Control: both carry the shared development set.
+    REQUIRE(has(vellum, "-DPULP_ENABLE_DESIGN_IMPORT=ON"));
+    REQUIRE(has(vellum, "-DPULP_PROFILE=dev"));
+    REQUIRE(has(forge, "-DPULP_ENABLE_DESIGN_IMPORT=ON"));
+}
+
+TEST_CASE("Vellum-mode SDK validation accepts a build that really serves UI from Vellum",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto expected = vellum_identity();
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, expected);
+    plant_vellum_evidence(prefix, build);
+
+    const auto staged =
+        local_sdk::validate_staged_install(prefix, build, expected, "/source/external/skia-build");
+    INFO((staged.errors.empty() ? std::string{} : staged.errors.front()));
+    REQUIRE(staged.ok);
+}
+
+TEST_CASE("Vellum-mode SDK validation rejects a default-mode build wearing the profile",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto expected = vellum_identity();
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, expected);
+    // Deliberately no plant_vellum_evidence: Pulp's own UI, no staged Vellum.
+
+    const auto staged =
+        local_sdk::validate_staged_install(prefix, build, expected, "/source/external/skia-build");
+    REQUIRE_FALSE(staged.ok);
+    REQUIRE(says(staged, "PULP_UI_FROM_VELLUM_IN_TREE was not enabled"));
+    REQUIRE(says(staged, "PULP_ENABLE_PULP_VELLUM_GRAPH was not enabled"));
+    REQUIRE(says(staged, "does not record PULP_SDK_UI_FROM_VELLUM ON"));
+    REQUIRE(says(staged, "no verified pinned Vellum provenance"));
+
+    // Control: the same fixture is a valid forge-dev SDK, so the errors above
+    // come from the Vellum contract and not from a broken fixture.
+    REQUIRE(
+        local_sdk::validate_staged_install(prefix, build, identity(), "/source/external/skia-build")
+            .ok);
+}
+
+TEST_CASE("Vellum-mode SDK validation requires the Vellum-backed GPU runtime",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto expected = vellum_identity();
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, expected);
+    plant_vellum_evidence(prefix, build);
+    fs::remove(prefix / "lib/cmake/Pulp/PulpVellumUiCompat.cmake");
+
+    const auto staged =
+        local_sdk::validate_staged_install(prefix, build, expected, "/source/external/skia-build");
+    REQUIRE_FALSE(staged.ok);
+    REQUIRE(says(staged, "does not expose the GPU runtime"));
+}
+
+TEST_CASE("Vellum-mode SDK validation rejects an importer its provenance calls absent",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto expected = vellum_identity();
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, expected);
+    plant_vellum_evidence(prefix, build);
+    write_file(prefix / "bin/pulp-import-design", "importer");
+
+    const auto staged =
+        local_sdk::validate_staged_install(prefix, build, expected, "/source/external/skia-build");
+    REQUIRE_FALSE(staged.ok);
+    REQUIRE(says(staged, "ships bin/pulp-import-design"));
+}
+
+TEST_CASE("only the Vellum-mode SDK publishes without a capability handoff",
+          "[cli][sdk][forge-dev-vellum]") {
+    REQUIRE(local_sdk::requires_capability_handoff(local_sdk::Profile::forge_dev));
+    REQUIRE(local_sdk::requires_capability_handoff(local_sdk::Profile::trace));
+    REQUIRE_FALSE(local_sdk::requires_capability_handoff(local_sdk::Profile::forge_dev_vellum));
+}
+
+TEST_CASE("Vellum-mode SDK validation rejects a Vellum other than the lock's",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto expected = vellum_identity();
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, expected);
+    plant_vellum_evidence(prefix, build, std::string(64, 'f'));
+
+    const auto staged =
+        local_sdk::validate_staged_install(prefix, build, expected, "/source/external/skia-build");
+    REQUIRE_FALSE(staged.ok);
+    REQUIRE(says(staged, "no verified pinned Vellum provenance"));
+}
+
+TEST_CASE("forge-dev validation rejects a build that quietly served UI from Vellum",
+          "[cli][sdk][forge-dev-vellum]") {
+    TempDir tmp;
+    const auto prefix = tmp.path / "prefix";
+    const auto build = tmp.path / "build";
+    plant_install(prefix, build, identity());
+    plant_vellum_evidence(prefix, build);
+
+    const auto staged = local_sdk::validate_staged_install(prefix, build, identity(),
+                                                           "/source/external/skia-build");
+    REQUIRE_FALSE(staged.ok);
+    // Two independent readings: the build cache, and the installed PulpConfig a
+    // consumer reads.
+    REQUIRE(says(staged, "PULP_UI_FROM_VELLUM_IN_TREE is ON in the build cache"));
+    REQUIRE(says(staged, "the installed PulpConfig serves UI from Vellum"));
+}
+
+TEST_CASE("Vellum-mode SDK provenance records the mode and the pinned Vellum",
+          "[cli][sdk][forge-dev-vellum]") {
+    const auto expected = vellum_identity();
+    const auto json =
+        local_sdk::serialize_provenance(expected, local_sdk::input_fingerprint(expected));
+    REQUIRE(json.find("\"kind\": \"development\"") != std::string::npos);
+    REQUIRE(json.find("\"distribution_eligible\": false") != std::string::npos);
+    REQUIRE(json.find("\"profile\": \"forge-dev-vellum\"") != std::string::npos);
+    REQUIRE(json.find("\"profile_revision\": 1") != std::string::npos);
+    REQUIRE(json.find("\"ui_from_vellum\": true") != std::string::npos);
+    REQUIRE(json.find("\"design_importer_executable\": false") != std::string::npos);
+    REQUIRE(json.find("\"vellum_tag\": \"v0.2.5\"") != std::string::npos);
+    REQUIRE(json.find(std::string("\"vellum_sdk_digest\": \"") + kLockVellumDigest + "\"") !=
+            std::string::npos);
+
+    // Control: forge-dev and trace say nothing about Vellum.
+    const auto forge =
+        local_sdk::serialize_provenance(identity(), local_sdk::input_fingerprint(identity()));
+    REQUIRE(forge.find("vellum") == std::string::npos);
+    const auto traced = local_sdk::serialize_provenance(
+        trace_identity(), local_sdk::input_fingerprint(trace_identity()));
+    REQUIRE(traced.find("vellum") == std::string::npos);
 }

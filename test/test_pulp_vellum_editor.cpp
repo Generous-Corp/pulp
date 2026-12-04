@@ -2146,6 +2146,52 @@ TEST_CASE("A Vellum editor's attach marks editor_attach_begin in a trace",
     CHECK(idle->find("editor_attach_begin") == std::string::npos);
 }
 
+namespace {
+// A root whose open callback lets the editor present the opened tree before
+// attach returns, as a plug-in editor's does.
+class OpenedView final : public ::vellum::view::View {
+  public:
+    explicit OpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+} // namespace
+
+// One trace holds an editor open end to end: the Vellum editor's attach marks
+// `editor_attach_begin` from this image, and the Vellum host marks
+// `editor_first_present` from the Vellum libraries. Both reach the one session
+// only when Pulp traces through the Vellum foundation's Perfetto; a Perfetto of
+// this image's own would take the attach mark into a runtime nobody started.
+TEST_CASE("One trace holds a Vellum editor's attach and its first present",
+          "[pulp-vellum][editor][trace]") {
+#if !defined(PULP_TRACING_EXTERNAL_RUNTIME) || !PULP_TRACING_EXTERNAL_RUNTIME || !defined(__APPLE__)
+    SKIP("needs a macOS tracing build that traces through a tracing Vellum SDK");
+#else
+    REQUIRE(pulp::vellum::register_editor_dawn_bootstrap("com.pulp.test-vellum"));
+    Fixture fixture;
+    Context context(*fixture.port);
+    context.offscreen = true;
+    Processor processor;
+    pulp::vellum::EditorFactory<OpenedView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    ::vellum::view::View parent_root;
+    auto parent = ::vellum::view::PluginViewHost::create(
+        parent_root, ::vellum::view::PluginViewHost::Size{400, 300});
+    REQUIRE(parent != nullptr);
+
+    const auto bytes = trace_bytes_around("pulp-vellum-open-end-to-end.pftrace", [&] {
+        REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::cocoa_view,
+                                .handle = parent->native_handle()}));
+        editor->idle();
+    });
+    REQUIRE(bytes);
+    CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    CHECK(bytes->find("editor_first_present") != std::string::npos);
+    editor->detach();
+    editor->invalidate();
+#endif
+}
+
 // ── A VST3 host opening a Vellum editor ─────────────────────────────────────
 //
 // PulpVst3Processor::createView() returns the view-free ContractPlugView,

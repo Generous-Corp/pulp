@@ -46,11 +46,83 @@ bool cache_true(const std::map<std::string, std::string>& cache, const std::stri
 }
 
 const char* profile_name_for(const Identity& i) {
-    return i.tracing ? kTraceProfileName : kForgeProfileName;
+    return profile_name(i.profile);
 }
 
 int profile_revision_for(const Identity& i) {
-    return i.tracing ? kTraceProfileRevision : kForgeProfileRevision;
+    switch (i.profile) {
+    case Profile::trace:
+        return kTraceProfileRevision;
+    case Profile::forge_dev_vellum:
+        return kForgeVellumProfileRevision;
+    case Profile::forge_dev:
+        break;
+    }
+    return kForgeProfileRevision;
+}
+
+bool vellum_mode(const Identity& i) {
+    return i.profile == Profile::forge_dev_vellum;
+}
+
+// The options the Vellum UI mode needs. Each one must reach the cache;
+// PULP_UI_FROM_VELLUM_IN_TREE refuses to configure without the integration
+// packages behind it.
+constexpr const char* kVellumModeOptions[] = {
+    "PULP_ENABLE_PULP_VELLUM",
+    "PULP_ENABLE_PULP_VELLUM_AUDIO",
+    "PULP_ENABLE_PULP_VELLUM_SCRIPTED",
+    "PULP_ENABLE_PULP_VELLUM_GRAPH",
+    "PULP_ENABLE_PULP_VELLUM_COMPONENTS",
+    "PULP_UI_FROM_VELLUM_IN_TREE",
+};
+
+std::string strip_spaces(std::string text) {
+    text.erase(std::remove_if(text.begin(), text.end(),
+                              [](unsigned char c) { return std::isspace(c) != 0; }),
+               text.end());
+    return text;
+}
+
+// The installed SDK, read the way a consumer reads it: PulpConfig records the
+// UI mode, and a Vellum-mode prefix carries the pinned Vellum its install
+// verified against pulp.lock. Checked for both the staged and the published
+// prefix, so a published SDK can never drift from its profile.
+void check_installed_ui_mode(const fs::path& prefix, const Identity& expected, Validation& out) {
+    const auto config = read_file(prefix / "lib" / "cmake" / "Pulp" / "PulpConfig.cmake");
+    const bool records_vellum =
+        config.find("set(PULP_SDK_UI_FROM_VELLUM \"ON\")") != std::string::npos;
+    if (!vellum_mode(expected)) {
+        require(!records_vellum,
+                "the installed PulpConfig serves UI from Vellum; Vellum UI mode must stay off "
+                "outside the forge-dev-vellum profile",
+                out);
+        return;
+    }
+    require(records_vellum, "the installed PulpConfig does not record PULP_SDK_UI_FROM_VELLUM ON",
+            out);
+    // The provenance records the importer as absent; an SDK that ships one
+    // anyway would make that record false.
+    require(!fs::exists(prefix / "bin" / "pulp-import-design"),
+            "a Vellum-mode SDK ships bin/pulp-import-design, which its provenance records as "
+            "absent",
+            out);
+    auto version = expected.vellum_tag;
+    if (!version.empty() && version.front() == 'v')
+        version.erase(version.begin());
+    const auto provenance = strip_spaces(read_file(prefix / "share" / "pulp" / "vellum-sdk" /
+                                                   version / "pulp-vellum-provenance.json"));
+    const bool pinned =
+        !expected.vellum_sdk_digest.empty() && !expected.vellum_tag.empty() &&
+        provenance.find("\"lock_sdk_digest\":\"" + expected.vellum_sdk_digest + "\"") !=
+            std::string::npos &&
+        provenance.find("\"lock_tag\":\"" + expected.vellum_tag + "\"") != std::string::npos &&
+        provenance.find("\"source\":\"pinned-release\"") != std::string::npos &&
+        provenance.find("\"verified\":true") != std::string::npos;
+    require(pinned,
+            "the installed SDK carries no verified pinned Vellum provenance for " +
+                expected.vellum_tag + " (" + expected.vellum_sdk_digest + ")",
+            out);
 }
 
 std::string normalized_identity(const Identity& i) {
@@ -71,6 +143,12 @@ std::string normalized_identity(const Identity& i) {
         << "skia=" << i.skia_identity << "\n"
         << "vst3=" << i.vst3_git_sha << "\n"
         << "ausdk=" << i.ausdk_git_sha << "\n";
+    // Appended only for the Vellum profile, so forge-dev and trace keep the
+    // exact text, and so the fingerprints, of every prefix already built.
+    if (vellum_mode(i))
+        out << "ui_from_vellum=1\n"
+            << "vellum_tag=" << i.vellum_tag << "\n"
+            << "vellum_sdk_digest=" << i.vellum_sdk_digest << "\n";
     return out.str();
 }
 
@@ -114,8 +192,18 @@ Validation validate_common(const fs::path& prefix, const Identity& expected) {
             "installed SDK does not expose VST3", out);
     require(targets_text.find("Pulp::ausdk") != std::string::npos,
             "installed SDK does not expose Audio Unit", out);
-    require(targets_text.find("Pulp::render") != std::string::npos,
-            "installed SDK does not expose the GPU runtime", out);
+    if (vellum_mode(expected)) {
+        // Pulp's own render library is not built in this mode: find_package(Pulp)
+        // defines Pulp::render (with view, canvas and design-import) over the
+        // bundled Vellum, through the compat module PulpConfig includes.
+        const auto compat =
+            read_file(prefix / "lib" / "cmake" / "Pulp" / "PulpVellumUiCompat.cmake");
+        require(compat.find("pulp_define_vellum_ui_compat_targets") != std::string::npos,
+                "installed SDK does not expose the GPU runtime (no Vellum UI compat targets)", out);
+    } else {
+        require(targets_text.find("Pulp::render") != std::string::npos,
+                "installed SDK does not expose the GPU runtime", out);
+    }
     require(targets_text.find("Pulp::standalone") != std::string::npos,
             "installed SDK does not expose the standalone application runtime", out);
     require(targets_text.find("Pulp::format") != std::string::npos,
@@ -127,14 +215,26 @@ Validation validate_common(const fs::path& prefix, const Identity& expected) {
 
 } // namespace
 
+const char* profile_name(Profile profile) {
+    switch (profile) {
+    case Profile::trace:
+        return kTraceProfileName;
+    case Profile::forge_dev_vellum:
+        return kForgeVellumProfileName;
+    case Profile::forge_dev:
+        break;
+    }
+    return kForgeProfileName;
+}
+
 bool operator==(const Identity& lhs, const Identity& rhs) {
     return lhs.sdk_version == rhs.sdk_version && lhs.source_git_sha == rhs.source_git_sha &&
            lhs.platform == rhs.platform && lhs.cmake_version == rhs.cmake_version &&
            lhs.generator == rhs.generator && lhs.compiler == rhs.compiler &&
-           lhs.macos_sdk == rhs.macos_sdk &&
-           lhs.deployment_target == rhs.deployment_target &&
+           lhs.macos_sdk == rhs.macos_sdk && lhs.deployment_target == rhs.deployment_target &&
            lhs.skia_identity == rhs.skia_identity && lhs.vst3_git_sha == rhs.vst3_git_sha &&
-           lhs.ausdk_git_sha == rhs.ausdk_git_sha && lhs.tracing == rhs.tracing;
+           lhs.ausdk_git_sha == rhs.ausdk_git_sha && lhs.profile == rhs.profile &&
+           lhs.vellum_tag == rhs.vellum_tag && lhs.vellum_sdk_digest == rhs.vellum_sdk_digest;
 }
 
 InstallRequest parse_install_arguments(const std::vector<std::string>& args,
@@ -166,8 +266,10 @@ InstallRequest parse_install_arguments(const std::vector<std::string>& args,
             return out;
         }
     }
-    if (!out.profile.empty() && out.profile != kForgeProfileName &&
-        out.profile != kTraceProfileName) {
+    const bool known_profile = out.profile == kForgeProfileName ||
+                               out.profile == kTraceProfileName ||
+                               out.profile == kForgeVellumProfileName;
+    if (!out.profile.empty() && !known_profile) {
         out.error = "unknown local SDK profile: " + out.profile;
         return out;
     }
@@ -175,14 +277,12 @@ InstallRequest parse_install_arguments(const std::vector<std::string>& args,
         out.error = "--profile and --print-path require --local";
         return out;
     }
-    if (out.print_path && out.profile != kForgeProfileName &&
-        out.profile != kTraceProfileName) {
-        out.error = std::string("--print-path requires --profile ") + kForgeProfileName + " or --profile " +
-                    kTraceProfileName;
+    if (out.print_path && !known_profile) {
+        out.error = std::string("--print-path requires --profile ") + kForgeProfileName + ", " +
+                    kForgeVellumProfileName + " or " + kTraceProfileName;
         return out;
     }
-    if (out.version_explicit &&
-        (out.profile == kForgeProfileName || out.profile == kTraceProfileName)) {
+    if (out.version_explicit && known_profile) {
         out.error = "--version cannot be combined with --profile " + out.profile +
                     "; the version comes from the selected checkout";
         return out;
@@ -210,6 +310,22 @@ ArchiveSliceAction archive_slice_action(const fs::path& relative_archive,
     return count == 1 ? ArchiveSliceAction::Keep : ArchiveSliceAction::ThinToArm64;
 }
 
+bool requires_capability_handoff(Profile profile) {
+    return profile != Profile::forge_dev_vellum;
+}
+
+std::string profile_root(Profile profile) {
+    switch (profile) {
+    case Profile::trace:
+        return "trace-v1";
+    case Profile::forge_dev_vellum:
+        return "forge-vellum-v1";
+    case Profile::forge_dev:
+        break;
+    }
+    return "forge-v1";
+}
+
 std::string input_fingerprint(const Identity& identity) {
     return fnv1a_64_hex(normalized_identity(identity)).substr(0, 12);
 }
@@ -220,7 +336,7 @@ Paths profile_paths(const fs::path& pulp_home, const Identity& identity) {
     // A traced SDK lives under its own root. It is never reachable by walking
     // the release or forge-dev trees, so nothing can pick it up by accident,
     // and it can never overwrite a prefix that carries release provenance.
-    const std::string root = identity.tracing ? "trace-v1" : "forge-v1";
+    const std::string root = profile_root(identity.profile);
     out.install_prefix = pulp_home / "sdk-dev" / root / identity.platform /
                          identity.source_git_sha / out.input_fingerprint;
     out.build_dir = pulp_home / "sdk-build-dev" / root / identity.platform /
@@ -248,12 +364,22 @@ std::vector<std::string> configure_arguments(const fs::path& source, const fs::p
         // Explicit so the cache records the profile the provenance claims;
         // dev, not release, because this SDK keeps development surfaces on.
         std::string("-DPULP_PROFILE=") + kBuildProfile};
-    if (identity.tracing) {
+    if (identity.profile == Profile::trace) {
         // Deliberately the SAME feature set as forge-dev, plus Perfetto. A
         // traced SDK built with GPU or design-import off would produce traces
         // whose render, gpu and layout categories are empty — a profile of a
         // program the developer does not actually run.
         args.push_back("-DPULP_TRACING=ON");
+    }
+    if (vellum_mode(identity)) {
+        for (const char* option : kVellumModeOptions)
+            args.push_back(std::string("-D") + option + "=ON");
+        // The exact-provider proof binds GPU audio to Pulp's own Skia/Dawn,
+        // which this mode does not link, and the mode refuses it.
+        args.push_back("-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF");
+        // pulp.lock's release, never latest or a tag from the environment or
+        // a pulp.toml; the identity records that release.
+        args.push_back("-DPULP_VELLUM=pinned");
     }
     if (node_runtime)
         args.push_back("-DPULP_NODE_RUNTIME_EXECUTABLE=" + node_runtime->string());
@@ -331,7 +457,21 @@ Validation validate_staged_install(const fs::path& prefix, const fs::path& build
     // silently acquire an unshippable Perfetto ring. This branch is also what
     // gives the traced checks teeth: run them against a release-shaped build
     // and they must fail, which is asserted as a negative control in the tests.
-    if (expected.tracing) {
+    if (vellum_mode(expected)) {
+        for (const char* option : kVellumModeOptions)
+            require(cache_true(cache, option),
+                    std::string(option) + " was not enabled, so this SDK does not serve its UI "
+                                          "from Vellum",
+                    out);
+    } else {
+        require(!cache_true(cache, "PULP_UI_FROM_VELLUM_IN_TREE"),
+                "PULP_UI_FROM_VELLUM_IN_TREE is ON in the build cache; Vellum UI mode must "
+                "stay off outside the forge-dev-vellum profile",
+                out);
+    }
+    check_installed_ui_mode(prefix, expected, out);
+
+    if (expected.profile == Profile::trace) {
         require(cache_true(cache, "PULP_TRACING"),
                 "PULP_TRACING was not enabled, so this SDK cannot trace", out);
         // The runtime emits a retained sentinel byte-string under PULP_TRACING=ON
@@ -356,6 +496,7 @@ Validation validate_staged_install(const fs::path& prefix, const fs::path& build
 
 Validation validate_published_install(const fs::path& prefix, const Identity& expected) {
     auto out = validate_common(prefix, expected);
+    check_installed_ui_mode(prefix, expected, out);
     const auto provenance = read_file(prefix / "sdk-provenance.json");
     require(provenance == serialize_provenance(expected, input_fingerprint(expected)),
             "SDK provenance does not exactly match the requested immutable profile", out);
@@ -376,7 +517,7 @@ std::string serialize_provenance(const Identity& i, const std::string& fingerpri
         // validator proves the cache agrees before this text is written.
         << "  \"build_profile\": " << json_string(kBuildProfile)
         << ",\n"
-        // Always false, for both profiles. PulpSdkProvenance.cmake fails closed
+        // Always false, for every profile. PulpSdkProvenance.cmake fails closed
         // on a development SDK that claims eligibility, and a traced SDK must
         // never be distributable under any circumstances.
         << "  \"distribution_eligible\": false,\n"
@@ -392,23 +533,31 @@ std::string serialize_provenance(const Identity& i, const std::string& fingerpri
         << "  \"macos_sdk\": " << json_string(i.macos_sdk) << ",\n"
         << "  \"deployment_target\": " << json_string(i.deployment_target)
         << ",\n"
-        // `bridge_exec` is always false: both profiles configure with
+        // `bridge_exec` is always false: every profile configures with
         // PULP_DEV_BRIDGE_EXEC=OFF and the staged-install validator proves it,
         // so a downstream consumer can assert the shell bridge is absent from
         // the archive without opening it. The traced variant adds the one key
-        // that distinguishes it. Adding a feature key changes this exact text,
-        // which is why each profile revision moved when it arrived.
-        << (i.tracing ? "  \"features\": {\"gpu\": true, \"design_import\": true, "
-                        "\"webview\": true, \"audio_probes\": false, \"inspector\": false, "
-                        "\"bridge_exec\": false, \"tracing\": true},\n"
-                      : "  \"features\": {\"gpu\": true, \"design_import\": true, "
-                        "\"webview\": true, \"audio_probes\": false, \"inspector\": false, "
-                        "\"bridge_exec\": false},\n")
+        // that distinguishes it, and the Vellum-mode one adds ui_from_vellum.
+        // Adding a feature key changes this exact text, which is why each
+        // profile revision moved when it arrived.
+        << "  \"features\": {\"gpu\": true, \"design_import\": true, "
+           "\"webview\": true, \"audio_probes\": false, \"inspector\": false, "
+           "\"bridge_exec\": false"
+        << (i.profile == Profile::trace ? ", \"tracing\": true" : "")
+        // Vellum mode serves the design-import library from Vellum but leaves
+        // the pulp-import-design executable unbuilt, so it says so.
+        << (vellum_mode(i) ? ", \"ui_from_vellum\": true, \"design_importer_executable\": false"
+                           : "")
+        << "},\n"
         << "  \"formats\": {\"AU\": true, \"VST3\": true, \"CLAP\": true, "
            "\"Standalone\": true},\n"
         << "  \"dependencies\": {\"skia\": " << json_string(i.skia_identity)
         << ", \"vst3_git_sha\": " << json_string(i.vst3_git_sha)
-        << ", \"ausdk_git_sha\": " << json_string(i.ausdk_git_sha) << "},\n"
+        << ", \"ausdk_git_sha\": " << json_string(i.ausdk_git_sha);
+    if (vellum_mode(i))
+        out << ", \"vellum_tag\": " << json_string(i.vellum_tag)
+            << ", \"vellum_sdk_digest\": " << json_string(i.vellum_sdk_digest);
+    out << "},\n"
         << "  \"input_fingerprint\": " << json_string(fingerprint) << "\n"
         << "}\n";
     return out.str();

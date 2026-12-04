@@ -14178,6 +14178,16 @@ because the mode cannot configure with tests on until the UI test suites are
 ported. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
 
+The lane is also the one CI place that compares Pulp's trace categories with
+the SDK's (`pulp-vellum-trace-categories`, label `pulp-vellum`): a tracing
+build against a tracing Vellum SDK compiles Pulp's trace macros against the
+Vellum foundation's registry, so the lists must match in name and order. The
+required gate configures no Vellum, so the lane's `paths:` carry
+`core/runtime/include/pulp/runtime/trace.hpp`, `core/runtime/src/trace.cpp`,
+`tools/cmake/PulpTracing.cmake` and the two tracing check scripts; widen them
+if the category list moves. The lane is advisory, so a mismatch shows as a red
+advisory check on the pull request and on the nightly run, not a merge block.
+
 The lane also runs the Yoga layout fixtures on Vellum's layout (`runner.py
 --verify --engine vellum`, `VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`).
 Keep it a parallel mode: the `pulp-test-visual` lane stays until the UI cutover,

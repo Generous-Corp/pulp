@@ -498,6 +498,16 @@ Two other capture-shaping facts worth knowing before you blame a query:
   `pulp status` prints a `Tracing:` line for the current checkout, and
   `pulp build --trace` produces a build that can emit. A prefix or directory
   whose *name* contains `trace` proves nothing; only the cache does.
+- **A Vellum-UI capture without the host's marks may be two runtimes.** With
+  a Vellum SDK built without tracing (every released one), Pulp keeps its own
+  Perfetto and the Vellum UI emits nothing, so `editor_first_present` and the
+  renderer's `graphics.*` tracks are absent from a healthy capture. With a
+  tracing Vellum SDK both stacks share one runtime and one file. The configure
+  output says which: "tracing through the Vellum foundation library's
+  Perfetto" or "a Vellum SDK built without tracing". Several plug-ins in one
+  DAW (a Pulp-UI one, or Vellum-UI ones built against different Vellum
+  commits) each keep their own session and all write `PULP_TRACE_PATH`; the
+  last to stop overwrites the file.
 - **Zero rows for `frame`/`gpu_*` can mean the host never emitted them.** A
   query over render spans returning nothing is not automatically a bad query or
   a bad capture: an editor that is neither scripted nor declares
