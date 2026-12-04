@@ -45,6 +45,7 @@ is no verdict.
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import re
 import shlex
@@ -220,10 +221,17 @@ def _vellum_in_path(path: str) -> str | None:
     return f"vellum/{match.group('rest')}" if match else None
 
 
+# One run resolves the same search roots and closure headers for every header
+# it checks (about a thousand files, a few dozen roots, well over a hundred
+# headers), and resolving them was nearly all of its time. The tree does not
+# change during a run, so each path is resolved once.
+_realpath = functools.lru_cache(maxsize=None)(os.path.realpath)
+
+
 def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
     """`dep` as written, then as named under each search root holding it; a
     framework's Name.framework/Headers/x.h is named Name/x.h."""
-    real = os.path.realpath(dep).replace(os.sep, "/")
+    real = _realpath(dep).replace(os.sep, "/")
     candidates = [os.path.abspath(os.path.normpath(dep)).replace(os.sep, "/"),
                   real, dep.replace(os.sep, "/")]
     # A framework header reached by a direct path or an alias, with no
@@ -239,8 +247,8 @@ def spellings(dep: str, roots: list[tuple[str, bool]]) -> list[str]:
     for root, framework in roots:
         for candidate, candidate_root in (
             (dep, root),
-            (real, os.path.realpath(root)),
-            (dep, os.path.realpath(root)),
+            (real, _realpath(root)),
+            (dep, _realpath(root)),
             (real, root),
         ):
             rel = _relative(candidate, candidate_root)
@@ -384,10 +392,10 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
         print(f"FAIL: the preprocessor reported no search list (-v); the dependencies "
               f"cannot be classified, so there is no verdict\n{result.stderr}", file=sys.stderr)
         return 2
-    read = {os.path.realpath(d) for d in deps if os.path.isabs(d)}
+    read = {_realpath(d) for d in deps if os.path.isabs(d)}
     # The generated translation unit must be listed too: a report naming only
     # the header was not produced from the source this check preprocessed.
-    absent = [h for h in [header, *requested, source] if os.path.realpath(h) not in read]
+    absent = [h for h in [header, *requested, source] if _realpath(h) not in read]
     if absent:
         print(f"FAIL: the dependency list does not name {', '.join(absent)}; the output is not "
               f"what this check reads, so there is no verdict:\n{result.stdout}", file=sys.stderr)

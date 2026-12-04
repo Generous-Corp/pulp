@@ -650,10 +650,8 @@ add_test(NAME format-core-public-headers-ui-free-closure
         ${_ui_free_closure_arch_args}
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
     COMMAND_EXPAND_LISTS)
-# One isolated preprocessor run per public header (175 of them), about 1.4 s
-# each on a loaded shared host, so 120 s timed out at about half the list.
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
-    LABELS "format" TIMEOUT 600
+    LABELS "format" TIMEOUT 120
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 unset(_ui_free_header_args)
 unset(_ui_free_header_flags)
