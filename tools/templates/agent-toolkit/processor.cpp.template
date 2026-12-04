@@ -14,19 +14,32 @@ void {{CLASS_NAME}}::process(
     pulp::midi::MidiBuffer& /*midi_out*/,
     const pulp::format::ProcessContext& ctx)
 {
-    for (const auto& event : midi_in) {
+    const double level = level_.get();
+    const double detune = detune_.get();
+    const auto step_for_note = [&] {
+        if (!note_)
+            return 0.0;
+        const double pitch = static_cast<double>(*note_) + detune;
+        return 2.0 * std::numbers::pi * 440.0 * std::pow(2.0, (pitch - 69.0) / 12.0) /
+               sample_rate_;
+    };
+    const auto apply = [&](const pulp::midi::MidiEvent& event) {
         if (event.is_note_on() && event.velocity() > 0)
             note_ = event.note();
         else if ((event.is_note_off() || event.is_note_on()) && note_ == event.note())
             note_.reset();
-    }
+    };
 
-    const double level = level_.get();
-    const double pitch = note_ ? static_cast<double>(*note_) + detune_.get() : 0.0;
-    const double step =
-        2.0 * std::numbers::pi * 440.0 * std::pow(2.0, (pitch - 69.0) / 12.0) / sample_rate_;
-
+    // Each event takes effect at its own sample offset (the adapters deliver
+    // them sorted), so a note that starts and ends inside one block still sounds.
+    double step = step_for_note();
+    auto event = midi_in.begin();
+    const auto end = midi_in.end();
     for (int frame = 0; frame < ctx.num_samples; ++frame) {
+        for (; event != end && event->sample_offset <= frame; ++event) {
+            apply(*event);
+            step = step_for_note();
+        }
         float sample = 0.0f;
         if (note_) {
             sample = static_cast<float>(level * std::sin(phase_));
@@ -35,6 +48,8 @@ void {{CLASS_NAME}}::process(
         for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
             output.channel_ptr(channel)[static_cast<std::size_t>(frame)] = sample;
     }
+    for (; event != end; ++event)
+        apply(*event);
 }
 
 } // namespace {{NAMESPACE}}

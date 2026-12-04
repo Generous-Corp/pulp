@@ -294,6 +294,11 @@ void AudioInspectorWindow::toggle() {
         show();
 }
 
+void AudioInspectorWindow::poll_when_visible() {
+    if (is_visible())
+        poll();
+}
+
 bool AudioInspectorWindow::is_visible() const {
     return window_host_ && window_host_->is_visible();
 }

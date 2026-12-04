@@ -2881,6 +2881,46 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-7fe4f9799c1a"
+paths = ["tools/scripts/test_check_perfetto_consumer.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "perfetto-consumer-check-selftest",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-983b51c4e597"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
@@ -3251,6 +3291,46 @@ tests = [
   "changed-surface-script-families-selftest",
   "changed-surface-shadow-plans-selftest",
   "clean-build-cov-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-fa0b5bcfefc5"
+paths = ["tools/scripts/test_clean_lane_builds.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-lane-builds-selftest",
   "clean-worktree-planning-selftest",
   "configure-only-selftest",
   "flake-exoneration-selftest",
@@ -8568,6 +8648,46 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-3792cd2d4ec1"
+paths = ["tools/scripts/test_trace_categories_check.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "trace-categories-check-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-83131bdb73eb"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
@@ -10462,6 +10582,7 @@ paths = [
   "tools/scripts/test_check_host_matrix_evidence.py",
   "tools/scripts/test_check_installed_rpaths.py",
   "tools/scripts/test_check_manifest_mirrors.py",
+  "tools/scripts/test_check_perfetto_consumer.py",
   "tools/scripts/test_check_sdk_complete.py",
   "tools/scripts/test_check_skip_not_pass.py",
   "tools/scripts/test_check_test_file_paths.py",
@@ -10475,6 +10596,7 @@ paths = [
   "tools/scripts/test_clap_preset_library_gate.py",
   "tools/scripts/test_claude_plugin_command_discovery.py",
   "tools/scripts/test_clean_build_cov.py",
+  "tools/scripts/test_clean_lane_builds.py",
   "tools/scripts/test_clean_worktree_builds.py",
   "tools/scripts/test_clean_worktree_planning.py",
   "tools/scripts/test_clean_worktrees.py",
@@ -10750,6 +10872,7 @@ paths = [
   "tools/scripts/test_timeline_fixture_coverage_check.py",
   "tools/scripts/test_tmp_leak_guard.py",
   "tools/scripts/test_tools_registry_check.py",
+  "tools/scripts/test_trace_categories_check.py",
   "tools/scripts/test_trace_frame_cost.py",
   "tools/scripts/test_trace_span_category_lint.py",
   "tools/scripts/test_unbounded_wait_lint.py",
@@ -11116,6 +11239,7 @@ paths = [
   "tools/scripts/test_check_host_matrix_evidence.py",
   "tools/scripts/test_check_installed_rpaths.py",
   "tools/scripts/test_check_manifest_mirrors.py",
+  "tools/scripts/test_check_perfetto_consumer.py",
   "tools/scripts/test_check_sdk_complete.py",
   "tools/scripts/test_check_skip_not_pass.py",
   "tools/scripts/test_check_test_file_paths.py",
@@ -11129,6 +11253,7 @@ paths = [
   "tools/scripts/test_clap_preset_library_gate.py",
   "tools/scripts/test_claude_plugin_command_discovery.py",
   "tools/scripts/test_clean_build_cov.py",
+  "tools/scripts/test_clean_lane_builds.py",
   "tools/scripts/test_clean_worktree_builds.py",
   "tools/scripts/test_clean_worktree_planning.py",
   "tools/scripts/test_clean_worktrees.py",
@@ -11404,6 +11529,7 @@ paths = [
   "tools/scripts/test_timeline_fixture_coverage_check.py",
   "tools/scripts/test_tmp_leak_guard.py",
   "tools/scripts/test_tools_registry_check.py",
+  "tools/scripts/test_trace_categories_check.py",
   "tools/scripts/test_trace_frame_cost.py",
   "tools/scripts/test_trace_span_category_lint.py",
   "tools/scripts/test_unbounded_wait_lint.py",

@@ -2790,7 +2790,7 @@ commands:
     summary: Manage the pinned Pulp SDK installation at ~/.pulp/sdk*/ used by standalone projects.
     subcommands:
       - name: install
-        summary: Download and cache the pinned SDK from GitHub releases, verified against the release's SHA256SUMS before extraction; --local builds from the current checkout; --profile forge-dev and --profile trace create immutable development-only arm64 SDKs; --version X.Y.Z pins a version
+        summary: Download and cache the pinned SDK from GitHub releases, verified against the release's SHA256SUMS before extraction; --local builds from the current checkout; --profile forge-dev, --profile forge-dev-vellum (UI served from the pinned Vellum) and --profile trace create immutable development-only arm64 SDKs; --version X.Y.Z pins a version
         args:
           - name: --version
             kind: option

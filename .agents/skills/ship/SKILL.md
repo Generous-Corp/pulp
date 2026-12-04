@@ -1752,6 +1752,24 @@ authoritative capability floor in the manual-backfill helper overlay; otherwise
 current releases fail closed or historical releases are incorrectly forced to
 synthesize a contract they predate.
 
+An SDK whose UI comes from Vellum (`PULP_SDK_UI_FROM_VELLUM` ON in its
+`PulpConfig.cmake`) ships neither Pulp's view nor the design importer, so two
+rules change for it. The handoff is schema v2 (`pulp.agent-capability-handoff.v2`),
+which records `ui_from_vellum` and has `importer: null` exactly when that is
+true; it still binds the capability manifest either way. Nothing writes v1 any
+more, so a v1 reader keeps its "importer is an object" guarantee, and the
+verifier refuses a v1 handoff from an SDK whose UI comes from Vellum. Its release marker records `ui_from_vellum: true`,
+and the coherence pair it binds is the bundled Vellum's verified
+`pulp-vellum-provenance.json` plus that `PulpConfig.cmake`, in place of
+`widget_bridge.hpp` and `pulp-view-script`. The stamp reads the mode from the
+build's `PULP_UI_FROM_VELLUM_IN_TREE` and refuses when the installed
+`PulpConfig.cmake` records the other mode, when the bundled Vellum is not
+pulp.lock's verified pinned release, or when the SDK still ships Pulp's view.
+`find_package(Pulp)` applies the same rules. `PulpSdkProvenance.cmake` runs
+before `PulpConfig.cmake` sets `PULP_SDK_UI_FROM_VELLUM`, so it reads the mode
+from the installed `PulpConfig.cmake` file. Do not move that `set` line: the
+Vellum UI compat package tests copy the block that starts with it.
+
 ### Shipyard pin: one source of truth
 
 `tools/shipyard.toml` is the only Shipyard pin. Local installs, `shipyard pr`,

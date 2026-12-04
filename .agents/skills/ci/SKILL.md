@@ -187,7 +187,10 @@ on a real PR. Do them in order.
    `test/test_standalone_contract_editor.mm` against the standalone contract
    window. While neither was listed, a change to that window ran the test only
    in the nightly, and a host-kind regression first showed up there as
-   `0 == 2` hook offers.
+   `0 == 2` hook offers. The converse holds too: when a source the lane
+   compiled is deleted, drop its path. The GPU adapter probe is now the SDK's
+   own `bin/vellum-gpu-adapter-probe`, which the bridge configure registers as
+   the `vellum-sdk-gpu-adapter-probe` ctests, so no Pulp source feeds it.
 2. **Know the required contexts, and only those.** They come from branch
    protection, not from the check list on the PR page:
 
@@ -14162,6 +14165,16 @@ configure that is never built; that tree only supplies the registered commands,
 because the mode cannot configure with tests on until the UI test suites are
 ported. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
+
+The lane is also the one CI place that compares Pulp's trace categories with
+the SDK's (`pulp-vellum-trace-categories`, label `pulp-vellum`): a tracing
+build against a tracing Vellum SDK compiles Pulp's trace macros against the
+Vellum foundation's registry, so the lists must match in name and order. The
+required gate configures no Vellum, so the lane's `paths:` carry
+`core/runtime/include/pulp/runtime/trace.hpp`, `core/runtime/src/trace.cpp`,
+`tools/cmake/PulpTracing.cmake` and the two tracing check scripts; widen them
+if the category list moves. The lane is advisory, so a mismatch shows as a red
+advisory check on the pull request and on the nightly run, not a merge block.
 
 The lane also runs the Yoga layout fixtures on Vellum's layout (`runner.py
 --verify --engine vellum`, `VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`).

@@ -3852,6 +3852,26 @@ Gotchas:
   configures local SDK builds with `-DPULP_ENABLE_AUDIO_PROBES=OFF` so
   `pulp sdk install --local` and checkout-backed standalone resolution do not
   export the dev standalone audio-probe surface in cached SDK artifacts.
+- **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
+  Vellum UI mode options (the set CMakeLists.txt requires together) plus
+  `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
+  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
+  release, so the configure runs under `env -u` for those (and `PULP_UI`,
+  `PULP_VELLUM`); and the C++ validator only reads markers, so the install also
+  runs the release SDK's `bundle_vellum_sdk.py` and
+  `check_vellum_sdk_staging.py --archive` to prove the bundled Vellum matches the
+  pinned archive file by file. Profile-specific identity lines and provenance
+  keys are appended only for this profile, so forge-dev and trace prefixes keep
+  their fingerprints (pinned in `test_cli_local_sdk_profile.cpp`); a field added
+  to every profile's identity text moves every existing prefix. The mode leaves
+  `pulp-import-design` unbuilt, so the `sdk_capability_handoff.py` stamp (which
+  hashes it) cannot run; `requires_capability_handoff()` exempts this profile at
+  all three call sites (stamp, prefix reuse, publish race), and the provenance
+  says `design_importer_executable: false`. Two checks that pass on a planted
+  fixture failed only in a real install: `Pulp::render` is not in
+  `PulpTargets.cmake` in this mode (PulpVellumUiCompat.cmake defines it), and the
+  handoff. Run the real install after changing this profile.
 - **`--profile forge-dev` is an immutable development SDK, not a release
   shortcut.** `pulp sdk install --local --profile forge-dev --print-path`
   requires a completely clean committed Apple Silicon checkout, creates a
@@ -4748,14 +4768,35 @@ before building and refuses the install when the lock is missing or malformed.
 A snapshot without `tools/deps/pulp_lock.py` is treated as a failure, not
 skipped.
 
-## The GPU adapter probe's verdict rules have no GPU dependency
+## The GPU adapter probe is Vellum's
 
-`tools/cli/gpu_probe/src/adapter_probe.cpp` judges adapter evidence and sampled
-pixels with plain structs, so its unit test runs in the default build. The
-probe executable that fills the structs from Vellum's GPU runtime lives in
-`integrations/pulp-vellum` and compiles that source directly; it is not part of
-the `pulp doctor gpu` or `pulp gpu probe` recipe registry. `unavailable` (no
-device) and `fail` (device came up wrong) stay distinct exit codes (2 and 1).
+Pulp no longer builds its own adapter probe. Vellum ships
+`vellum-gpu-adapter-probe` in the SDK's `bin/` in SDK releases that provide it, and
+`vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
+rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
+`PULP_BUILD_TESTS` and Catch2 (the only one that adds the bridge's tests),
+`integrations/pulp-vellum/tests` registers the SDK's binary as the
+`vellum-sdk-gpu-adapter-probe` ctests: a pass with exit 0, and a fail with
+exit 1 under `--simulate-empty-adapter`. `run_adapter_probe.cmake` checks the
+exit status and parses the one JSON result exactly: schema, verdict, reason,
+and the swatch counts as numbers, with a pass needing all three swatches checked
+and none mismatched. CMake's JSON reader stops after the first value and keeps
+the last of two equal keys, so the line is also parsed as the sole element of an
+array and every key must occur once. `PASS_REGULAR_EXPRESSION` alone ignored the
+exit status and matched substrings. In that same configure, an SDK new enough
+to require the probe but without it fails configure (`PulpVellumAdapterProbe.cmake`, called
+from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
+the guard. `pulp-vellum-adapter-probe-configure` (registered only for an SDK
+new enough to require the probe) configures the whole project against the found
+SDK staged intact, with only its probe left out, and restated as an older
+version without the probe (which must configure and register no probe test), so
+dropping the call or the include fails it, and
+`pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
+Exit 4 from
+diagnose-gpu only means the capability was unavailable: the selected Vellum
+(`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
+check is unavailable and leaves the reason to Vellum's report, never claiming
+the probe ran.
 
 ## `pulp audio` image PNGs are encoded without the render layer
 

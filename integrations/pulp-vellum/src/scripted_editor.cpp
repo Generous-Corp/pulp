@@ -2,11 +2,9 @@
 
 #include "scripted_editor_root.hpp"
 
-#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/editor_ui_source.hpp>
 
 #include <vellum/view/scripted_ui.hpp>
-#include <vellum/view/scripted_ui_prewarm.hpp>
 
 #include <string>
 
@@ -35,22 +33,8 @@ namespace detail {
 
 } // namespace detail
 
-namespace {
-
-void schedule_scripted_ui_prewarm(const format::Processor::EditorPrewarm& request) {
-    ::vellum::view::prewarm_scripted_ui({
-        {request.scripts.begin(), request.scripts.end()},
-        {request.materialized_documents.begin(), request.materialized_documents.end()},
-    });
-}
-
-// This object is linked into the image by the scripted editor package's factory.
-[[maybe_unused]] const bool prewarm_installed = [] {
-    format::set_editor_prewarm_scheduler(&schedule_scripted_ui_prewarm);
-    return true;
-}();
-
-} // namespace
+// The prewarm scheduler is installed by <pulp/vellum/editor.hpp>, which every
+// Vellum editor package includes; this package needs nothing more.
 
 format::EditorFactory* scripted_editor_factory() {
     return editor_factory<detail::ScriptedEditorRoot<::vellum::view::ScriptedUiSession>>();

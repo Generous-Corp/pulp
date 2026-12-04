@@ -96,3 +96,7 @@ covered pixel). Letterboxed editors get partial repaint like anything else.
 - A host that draws into the Pulp surface out of band while the flag is on would
   need to invalidate through the host API — the persistent scene target is
   authoritative in that mode.
+
+Partial repaint saves work per frame; it does not fix an editor that presents
+frames nobody asked for. Find and remove those requests first, as described in
+[Keeping a Vellum editor fast](vellum-editor-performance.md).

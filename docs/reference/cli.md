@@ -595,9 +595,12 @@ one document. The exit status combines the compute probe's verdict with
 Vellum's: `0` only when the compute probe passes and `vellum diagnose-gpu`
 passes, `1` when either fails, and `2` otherwise. A compute failure therefore
 still produces exit `1` even when Vellum reports its rendering probe
-unavailable. While the Vellum SDK has no GPU adapter probe, a passing or
-unverified compute probe plus an unavailable `vellum diagnose-gpu` reports the
-check unavailable, so the command exits `2`.
+unavailable. `vellum diagnose-gpu` runs the SDK's own `vellum-gpu-adapter-probe`
+(shipped in `bin/` by Vellum SDKs that provide it), which renders a fixed scene and checks
+the adapter identity and three sampled pixels. Vellum exits `4` when the
+rendering capability is unavailable (no usable device, or an older Vellum with
+no probe); doctor gpu then says the check is unavailable, leaves the reason to
+Vellum's own report, and a passing or unverified compute probe exits `2`.
 `--no-render` runs neither.
 
 In this mode the printed verdict and the exit status are separate answers, so
@@ -2712,6 +2715,8 @@ pulp sdk install --local --profile forge-dev --print-path
                                               # Print an immutable Apple Silicon Forge-development SDK prefix
 pulp sdk install --local --profile trace --print-path
                                               # Same, with Perfetto tracing compiled in
+pulp sdk install --local --profile forge-dev-vellum --print-path
+                                              # Same, with Pulp's UI served from the pinned Vellum
 pulp sdk available                            # List SDK versions available on GitHub releases
 pulp sdk status                               # Show cached and locally-built SDK versions
 pulp sdk clean                                # Remove all cached SDK versions
@@ -2790,6 +2795,39 @@ endif()
 Traced SDKs are development artifacts: `sdk-provenance.json` records
 `"profile": "trace"` with `"tracing": true` and keeps
 `distribution_eligible: false`, and `pulp ship` refuses the resulting build.
+
+#### `--profile forge-dev-vellum`
+
+The `forge-dev-vellum` profile is the forge-dev flow in Vellum UI mode: Pulp's
+UI target names come from the Vellum SDK that `pulp.lock` pins. It configures with `PULP_UI_FROM_VELLUM_IN_TREE=ON`, the Vellum, audio,
+scripted, graph and components integrations ON,
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` (the mode refuses it) and
+`PULP_VELLUM=pinned`, and publishes under
+`$PULP_HOME/sdk-dev/forge-vellum-v1/...`.
+
+The pinned Vellum tag and archive digest are part of the SDK identity, so a lock
+change moves the prefix. A Vellum named by the caller's `CMAKE_PREFIX_PATH` or
+`Vellum_DIR`, and a `PULP_UI` or `PULP_VELLUM` in the environment, are removed
+from the configure. The staged install is rejected unless:
+
+- every Vellum-mode option is `ON` in the build cache,
+- the installed `PulpConfig.cmake` records `PULP_SDK_UI_FROM_VELLUM` `ON`,
+- the bundled Vellum carries verified `pinned-release` provenance for the
+  locked tag and digest, and
+- `check_vellum_sdk_staging.py` finds the bundled Vellum identical, file by
+  file, to the lock-verified release archive.
+
+The other profiles are rejected if they serve UI from Vellum.
+`sdk-provenance.json` records `"profile": "forge-dev-vellum"`,
+`"ui_from_vellum": true` and the Vellum tag and digest, and keeps
+`distribution_eligible: false`.
+
+Vellum UI mode leaves the `pulp-import-design` executable unbuilt (it includes
+Pulp's own view headers), while `Pulp::design-import` comes from Vellum. The
+provenance therefore records `"design_importer_executable": false`, the
+validator rejects a prefix that ships one, and the profile publishes without the
+agent-capability handoff, which hashes that executable. A consumer that needs
+the authored-HTML importer, such as Forge Designer, reports it missing.
 
 ### dev
 
