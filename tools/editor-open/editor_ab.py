@@ -78,6 +78,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -596,6 +597,44 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_ove
     return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate
 
 
+def run_in_own_group(cmd, timeout, env=None):
+    """Run `cmd` as a foreground child in its own process group and reap the whole group.
+
+    The probe and anything it spawns are TERMed, then KILLed, when the probe exits, on timeout
+    and on an exception, so no helper outlives the run. Output goes through files, so a helper
+    holding the probe's stdout cannot keep the run waiting. The group is a new process group, not
+    a new session: the probe's responsible process (what macOS privacy prompts are charged to)
+    stays this shell's.
+    """
+    import signal
+    import tempfile
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, process_group=0, env=env)
+        code = None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = 124
+        finally:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    break
+                if sig == signal.SIGTERM:
+                    time.sleep(0.5)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        out.seek(0)
+        err.seek(0)
+        stderr = err.read().decode("utf-8", "replace")
+        if code == 124:
+            stderr += f"\neditor_ab: probe exceeded {timeout}s and was stopped"
+        return subprocess.CompletedProcess(cmd, code, out.read().decode("utf-8", "replace"), stderr)
+
+
 def foreign_images(bundle, loaded_images):
     """Why the loaded plug-in images are not the bundle asked for, or None.
 
@@ -628,7 +667,7 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--instrument"]
     if args.rt_audio:
         cmd += ["--rt-audio"]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    r = run_in_own_group(cmd, timeout=600)
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
     data = json.loads(Path(out_json).read_text(encoding="utf-8"))

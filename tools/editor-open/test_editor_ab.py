@@ -633,5 +633,40 @@ class QuietWindow(unittest.TestCase):
         self.assertEqual(len(sleeps), 1)
 
 
+class OwnGroupRunner(unittest.TestCase):
+    """run_in_own_group leaves nothing of the probe's process group behind."""
+
+    def helper_alive(self, pid_file):
+        import os
+        pid = int(Path(pid_file).read_text())
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def test_a_helper_is_reaped_on_normal_exit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = Path(d) / "helper.pid"
+            code = ("import subprocess, sys, pathlib; "
+                    "h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                    f"pathlib.Path({str(pid_file)!r}).write_text(str(h.pid))")
+            r = editor_ab.run_in_own_group([sys.executable, "-c", code], timeout=30)
+            self.assertEqual(r.returncode, 0)
+            self.assertFalse(self.helper_alive(pid_file))
+
+    def test_a_timeout_stops_the_group(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = Path(d) / "helper.pid"
+            code = ("import subprocess, sys, pathlib, time; "
+                    "h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                    f"pathlib.Path({str(pid_file)!r}).write_text(str(h.pid)); time.sleep(60)")
+            r = editor_ab.run_in_own_group([sys.executable, "-c", code], timeout=2)
+            self.assertEqual(r.returncode, 124)
+            self.assertFalse(self.helper_alive(pid_file))
+
+
 if __name__ == "__main__":
     unittest.main()
