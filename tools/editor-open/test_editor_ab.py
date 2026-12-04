@@ -347,5 +347,42 @@ class AudioWithEditor(unittest.TestCase):
         self.assertEqual(gate(a, b, "audio-with-editor"), "FAIL")
 
 
+class QuietWindow(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import quiet_window
+        self.qw = quiet_window
+        self.path = Path(tempfile.mkdtemp()) / "QUIET-WINDOW"
+
+    def write(self, owner, end_offset_min):
+        import datetime as dt
+        now = dt.datetime.now().astimezone()
+        self.path.write_text(f"owner: {owner}\nstart: {now.isoformat()}\n"
+                             f"expected_end: {(now + dt.timedelta(minutes=end_offset_min)).isoformat()}\nreason: test\n",
+                             encoding="utf-8")
+
+    def test_no_window_is_clear(self):
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "clear")
+
+    def test_own_window_does_not_block(self):
+        self.write("me", 60)
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "own")
+
+    def test_someone_elses_window_blocks_until_closed(self):
+        self.write("other", 60)
+        sleeps = []
+
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 3:
+                self.path.unlink()
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None, sleep=sleep), "clear")
+        self.assertEqual(len(sleeps), 3)
+
+    def test_an_abandoned_window_does_not_stall_the_host(self):
+        self.write("other", -45)  # ended 45 minutes ago and never closed
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "stale")
+
+
 if __name__ == "__main__":
     unittest.main()

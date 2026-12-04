@@ -51,6 +51,9 @@ from one extra run per build per scale that is kept out of the timing statistics
 The first run of each build is the cold load and is reported on its own row; the warm load row
 uses the remaining runs, so one cold outlier cannot widen the floor until nothing can fail.
 
+Before every probe run it waits while someone else's quiet window is open (quiet_window.py: a
+host-wide flag file asking batches to hold off while a timing verdict runs).
+
 Usage:
   editor_ab.py --a A.clap --b B.clap --format clap|au|vst3 --script editor.script
                [--runs 10] [--scales 1,2] [--instrument] [--out-dir DIR] [--label NAME]
@@ -68,6 +71,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import math
 import statistics
 import struct
@@ -502,6 +506,9 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0):
 
 
 def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
+    # Another agent's quiet window (quiet_window.py) means its timings need this host to itself.
+    import quiet_window
+    quiet_window.wait_for_quiet(args.owner, log=lambda m: print(f"editor_ab: {m}", file=sys.stderr))
     cmd = [str(probe), "--format", args.format, "--plugin", bundle, "--scale", str(scale),
            "--out", str(out_json), "--wav", str(out_wav), *extra]
     if args.script:
@@ -565,6 +572,8 @@ def main(argv=None):
     ap.add_argument("--scales", default="1,2")
     ap.add_argument("--instrument", action="store_true")
     ap.add_argument("--rt-audio", action="store_true", help="run the probe's audio thread with real-time scheduling")
+    ap.add_argument("--owner", default=os.environ.get("EDITOR_AB_OWNER"),
+                    help="who is running this; a quiet window opened by the same owner does not block it")
     ap.add_argument("--out-dir", default="editor-ab-out")
     ap.add_argument("--label", default="editor-ab")
     ap.add_argument("--probe", default=None, help="pulp-editor-ab-probe (default: build/tools/editor-open/)")
