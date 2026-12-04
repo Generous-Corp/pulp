@@ -156,5 +156,94 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(self.row(editor_ab.summarize(runs(), b), "interaction_inval_full")["verdict"], "info")
 
 
+def frame(step, thumb="40", w=600, h=400, uniform=False):
+    return {"t": 0.0, "step": step, "w": w, "h": h, "uniform": uniform, "thumb": thumb * (32 * 24)}
+
+
+def frames_ok():
+    """Open at the final size, then a knob drag that changes content steadily."""
+    fs = [frame("editor_open"), frame("editor_open")]
+    fs += [frame("knob", thumb=f"{0x40 + 4 * i:02x}") for i in range(10)]
+    return {"checked_frames": fs}
+
+
+def fgate(a, b, name):
+    return next(g for g in editor_ab.frame_gates(a, b) if g["gate"] == name)["verdict"]
+
+
+class FrameGates(unittest.TestCase):
+    def test_clean_frames_pass(self):
+        for n in ("no-empty-frame", "no-flash", "size-stable"):
+            self.assertEqual(fgate(frames_ok(), frames_ok(), n), "pass", n)
+
+    def test_a_blank_frame_after_content_fails(self):
+        b = frames_ok()
+        b["checked_frames"].insert(5, frame("knob", thumb="00", uniform=True))
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "FAIL")
+
+    def test_blank_frames_before_first_content_are_allowed(self):
+        b = frames_ok()
+        b["checked_frames"].insert(0, frame("editor_open", thumb="00", uniform=True))
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "pass")
+
+    def test_a_cleared_canvas_for_two_frames_is_a_flash(self):
+        # bars, cleared, cleared, bars: the clear presented between Spectr's clear and redraw.
+        fs = [frame("editor_open"), frame("band_draw", "60"), frame("band_draw", "60"),
+              frame("band_draw", "20"), frame("band_draw", "20"), frame("band_draw", "60"), frame("band_draw", "60")]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-flash"), "FAIL")
+        self.assertEqual(len(editor_ab.flashes(fs)), 1)
+
+    def test_steady_animation_is_not_a_flash(self):
+        fs = [frame("watch", f"{0x20 + 3 * i:02x}") for i in range(20)]
+        self.assertEqual(editor_ab.flashes(fs), [])
+
+    def test_a_size_pop_while_opening_fails(self):
+        b = frames_ok()
+        b["checked_frames"].insert(0, frame("editor_open", w=300, h=200))
+        self.assertEqual(fgate(frames_ok(), b, "size-stable"), "FAIL")
+
+    def test_blank_frames_while_closing_fail(self):
+        b = frames_ok()
+        b["checked_frames"] += [frame("end", thumb="00", uniform=True)] * 3
+        self.assertEqual(fgate(frames_ok(), b, "close-clean"), "FAIL")
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "pass")
+
+    def test_no_check_run_is_inconclusive(self):
+        self.assertEqual(fgate({}, {}, "no-flash"), "INCONCLUSIVE")
+
+
+def reopens(content=150.0, foot_step=5.0, layer_step=1):
+    return [{"attached_ms": 50.0, "first_content_ms": content, "attach_frames": 1,
+             "footprint_after_close_mb": 300.0 + foot_step * k, "layers_alive_after_close": 1 + layer_step * k}
+            for k in range(5)]
+
+
+class Reopen(unittest.TestCase):
+    def test_same_as_reference_passes(self):
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens()), "reopen"), "pass")
+
+    def test_slower_reopen_fails(self):
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens(content=400.0)), "reopen"), "FAIL")
+
+    def test_faster_memory_growth_fails(self):
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens(foot_step=20.0)), "reopen"), "FAIL")
+
+    def test_leaking_a_layer_per_reopen_fails(self):
+        self.assertEqual(gate(runs(reopens=reopens(layer_step=0)), runs(reopens=reopens(layer_step=1)), "reopen"), "FAIL")
+
+    def test_blank_frames_before_a_reopen_shows_content_are_allowed(self):
+        fs = [frame("editor_open"), frame("knob"), frame("reopen_close_0"),
+              frame("reopen_0", thumb="00", uniform=True), frame("reopen_0")]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-empty-frame"), "pass")
+
+    def test_a_reopen_that_never_shows_content_fails(self):
+        fs = [frame("editor_open"), frame("knob"), frame("reopen_0", thumb="00", uniform=True)]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-empty-frame"), "FAIL")
+
+    def test_a_size_pop_on_reopen_fails(self):
+        fs = [frame("editor_open"), frame("reopen_0", w=300, h=200), frame("reopen_0")]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "size-stable"), "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,11 +22,13 @@
 //
 // Usage: pulp-editor-ab-probe --format clap|au|vst3 --plugin <bundle> [--script <file>]
 //          [--out <json>] [--wav <out.wav>] [--block <n>] [--rate <hz>] [--instrument]
-//          [--no-editor] [--settle-ms <ms>] [--scale <factor>] [--shots-dir <dir>]
+//          [--no-editor] [--settle-ms <ms>] [--scale <factor>] [--shots-dir <dir>] [--check-frames]
 // Script ops (editor points, top-left origin): label <name> | idle <ms> | click <x> <y> |
 //   drag <x0> <y0> <x1> <y1> <steps> <step_ms> | move <x0> <y0> <x1> <y1> <steps> <step_ms> |
 //   resize <w> <h> | live_resize <w0> <h0> <w1> <h1> <steps> <step_ms> | set_param <id> <value> |
-//   watch <ms> | snapshot <name> | film_start <dir> | film_stop | sample <dir> <ms> <every_ms>
+//   watch <ms> | snapshot <name> | film_start <dir> | film_stop | sample <dir> <ms> <every_ms> |
+//   rclick <x> <y> | key <name|code> [shift|cmd|alt|ctrl...] | text <characters> |
+//   scroll <x> <y> <dx> <dy> | reopen <n> <settle_ms>
 // A step named idle* is not interaction. Exit: 0 written, 2 usage, 3 load or prepare failed.
 
 #import <AppKit/AppKit.h>
@@ -179,6 +181,15 @@ void hook_present(id<MTLDevice> dev) {
 void watch_frame(id<MTLDrawable> d);
 void content_frame(id<MTLDrawable> d);
 bool g_watching = false;
+// --check-frames: every presented frame is read back once it is on screen and recorded with
+// its size, whether it is a uniform fill, and a 32x24 luminance thumbnail, so empty frames,
+// one-frame flashes and size pops can be found afterwards. It costs a readback per frame, so it
+// belongs in a run of its own, never in one whose timings are compared.
+// Every CAMetalLayer the editor took a drawable from, held weakly: those still alive after the
+// editor closed are layers the plug-in leaked.
+NSHashTable* g_layers = nil;
+bool g_check_frames = false;
+void check_frame(id<MTLDrawable> d, double t, std::string step);
 id probe_next_drawable(id self, SEL sel) {
     if (g_cur && [NSThread isMainThread])
         g_cur->drawables.push_back(now_ms());
@@ -186,7 +197,10 @@ id probe_next_drawable(id self, SEL sel) {
         g_cur->drawables_in_handler++;
     if (g_attach_frames >= 0)
         g_attach_frames++;
-    if ((g_watching || g_seek_content) && ((CAMetalLayer*)self).framebufferOnly)
+    if (!g_layers)
+        g_layers = [NSHashTable weakObjectsHashTable];
+    [g_layers addObject:self];
+    if ((g_watching || g_seek_content || g_check_frames) && ((CAMetalLayer*)self).framebufferOnly)
         ((CAMetalLayer*)self).framebufferOnly = NO;
     if ((g_capture_next || g_filming) && ((CAMetalLayer*)self).framebufferOnly)
         ((CAMetalLayer*)self).framebufferOnly = NO;
@@ -205,6 +219,13 @@ id probe_next_drawable(id self, SEL sel) {
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
           content_frame(dd);
         }];
+    if (g_check_frames && d) {
+        const double t = now_ms();
+        std::string step = g_cur ? g_cur->name : std::string("open");
+        [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
+          check_frame(dd, t, step);
+        }];
+    }
     if (g_filming && d) {
         const int idx = g_film_idx++;
         const double t = now_ms();
@@ -859,6 +880,43 @@ void content_frame(id<MTLDrawable> d) {
     if (at && tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h) && has_content(px, w, h, w))
         note_content(at.doubleValue, "metal");
 }
+
+struct CheckedFrame {
+    double t;
+    std::string step;
+    size_t w, h;
+    bool uniform;
+    std::string thumb; // 32x24 luminance, hex
+};
+std::mutex g_checked_mu;
+std::vector<CheckedFrame> g_checked;
+void check_frame(id<MTLDrawable> d, double t, std::string step) {
+    std::vector<uint8_t> px;
+    size_t w = 0, h = 0;
+    if (!tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h))
+        return;
+    constexpr int TW = 32, TH = 24;
+    static const char* hex = "0123456789abcdef";
+    std::string thumb;
+    thumb.reserve(TW * TH * 2);
+    for (int ty = 0; ty < TH; ++ty)
+        for (int tx = 0; tx < TW; ++tx) {
+            const size_t x0 = tx * w / TW, x1 = std::max(x0 + 1, (tx + 1) * w / TW);
+            const size_t y0 = ty * h / TH, y1 = std::max(y0 + 1, (ty + 1) * h / TH);
+            unsigned long acc = 0, n = 0;
+            for (size_t y = y0; y < y1; y += 2)
+                for (size_t x = x0; x < x1; x += 2) {
+                    const uint8_t* q = &px[(y * w + x) * 4];
+                    acc += (q[0] * 54u + q[1] * 183u + q[2] * 19u) >> 8;
+                    ++n;
+                }
+            const unsigned v = n ? (unsigned)(acc / n) : 0;
+            thumb += hex[v >> 4];
+            thumb += hex[v & 15];
+        }
+    std::lock_guard<std::mutex> lk(g_checked_mu);
+    g_checked.push_back({t, std::move(step), w, h, !has_content(px, w, h, w), std::move(thumb)});
+}
 std::string g_film_dir;
 std::mutex g_film_mu;
 std::vector<std::string> g_film_rows;
@@ -972,8 +1030,10 @@ std::string snapshot(const std::string& path) {
 void pump(double ms) {
     const double until = now_ms() + ms;
     while (now_ms() < until)
-        [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
-                              beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+        @autoreleasepool {
+            [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
+                                  beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+        }
 }
 NSView* g_target = nil;
 void mouse(NSEventType type, NSPoint ep) {
@@ -991,7 +1051,8 @@ void mouse(NSEventType type, NSPoint ep) {
                   pressure:(type == NSEventTypeLeftMouseUp || type == NSEventTypeMouseMoved ? 0
                                                                                             : 1)];
     NSView* fv = g_window.contentView;
-    if (type == NSEventTypeLeftMouseDown || type == NSEventTypeMouseMoved)
+    if (type == NSEventTypeLeftMouseDown || type == NSEventTypeMouseMoved ||
+        type == NSEventTypeRightMouseDown)
         g_target = [fv hitTest:[fv convertPoint:p fromView:nil]];
     const double t0 = now_ms();
     g_in_handler = true;
@@ -1006,6 +1067,12 @@ void mouse(NSEventType type, NSPoint ep) {
         case NSEventTypeLeftMouseUp:
             [g_target mouseUp:e];
             break;
+        case NSEventTypeRightMouseDown:
+            [g_target rightMouseDown:e];
+            break;
+        case NSEventTypeRightMouseUp:
+            [g_target rightMouseUp:e];
+            break;
         default:
             [g_target mouseMoved:e];
             break;
@@ -1017,6 +1084,85 @@ void mouse(NSEventType type, NSPoint ep) {
         g_cur->event_start_ms.push_back(t0);
     }
 }
+// Key events go to the window's first responder when it is an editor view (a text field the
+// script clicked into), otherwise to the view the last click hit.
+NSView* key_target() {
+    NSResponder* r = g_window.firstResponder;
+    if ([r isKindOfClass:[NSView class]] && under_root((NSView*)r))
+        return (NSView*)r;
+    return g_target;
+}
+void key(unsigned short code, NSString* chars, NSEventModifierFlags mods) {
+    NSView* t = key_target();
+    if (!t)
+        return;
+    const double t0 = now_ms();
+    g_in_handler = true;
+    for (NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+        NSEvent* e = [NSEvent keyEventWithType:type
+                                      location:NSZeroPoint
+                                 modifierFlags:mods
+                                     timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                  windowNumber:g_window.windowNumber
+                                       context:nil
+                                    characters:chars
+                   charactersIgnoringModifiers:chars
+                                     isARepeat:NO
+                                       keyCode:code];
+        if (type == NSEventTypeKeyDown)
+            [t keyDown:e];
+        else
+            [t keyUp:e];
+    }
+    g_in_handler = false;
+    if (g_cur) {
+        g_cur->event_ms.push_back(now_ms() - t0);
+        g_cur->event_start_ms.push_back(t0);
+    }
+}
+void scroll(NSPoint ep, double dx, double dy) {
+    const NSRect cr = g_window.contentView.frame;
+    const NSPoint p = NSMakePoint(ep.x, cr.size.height - ep.y);
+    CGEventRef ce = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 2, (int32_t)dy,
+                                                  (int32_t)dx);
+    NSEvent* base = [NSEvent eventWithCGEvent:ce];
+    CFRelease(ce);
+    NSView* fv = g_window.contentView;
+    NSView* t = [fv hitTest:[fv convertPoint:p fromView:nil]];
+    if (!t || !base)
+        return;
+    // The CG event carries no window location: rebuild the location through the window.
+    CGEventRef loc = [base CGEvent] ? CGEventCreateCopy([base CGEvent]) : nullptr;
+    if (loc) {
+        const NSPoint sp = [g_window convertPointToScreen:p];
+        CGEventSetLocation(loc,
+                           CGPointMake(sp.x, NSMaxY(NSScreen.screens.firstObject.frame) - sp.y));
+        base = [NSEvent eventWithCGEvent:loc];
+        CFRelease(loc);
+    }
+    const double t0 = now_ms();
+    g_in_handler = true;
+    [t scrollWheel:base];
+    g_in_handler = false;
+    if (g_cur) {
+        g_cur->event_ms.push_back(now_ms() - t0);
+        g_cur->event_start_ms.push_back(t0);
+    }
+}
+// Memory a leak would grow: the process's physical footprint, as Activity Monitor reports it.
+double footprint_mb() {
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &n) != KERN_SUCCESS)
+        return -1;
+    return vm.phys_footprint / 1048576.0;
+}
+struct ReopenRec {
+    double attached_ms = -1, first_content_ms = -1, footprint_after_close_mb = -1;
+    int attach_frames = -1, layers_alive_after_close = -1;
+};
+std::vector<ReopenRec> g_reopens;
+
 void cpu_times(double* user_ms, double* sys_ms) {
     rusage ru{};
     getrusage(RUSAGE_SELF, &ru);
@@ -1110,6 +1256,8 @@ int main(int argc, char** argv) {
                 shots_dir = next();
             else if (a == "--scale")
                 g_scale = std::stod(next());
+            else if (a == "--check-frames")
+                g_check_frames = true;
         }
         if (bundle.empty() || (format != "clap" && format != "au" && format != "vst3")) {
             fprintf(stderr,
@@ -1354,6 +1502,121 @@ int main(int argc, char** argv) {
                     walk(g_window.contentView, @selector(viewDidEndLiveResize));
                     pump(ms);
                     g_cur->note += scratch.substr(0, 120);
+                } else if (op == "rclick") {
+                    double x, y;
+                    in >> x >> y;
+                    mouse(NSEventTypeRightMouseDown, NSMakePoint(x, y));
+                    pump(30);
+                    mouse(NSEventTypeRightMouseUp, NSMakePoint(x, y));
+                    pump(50);
+                } else if (op == "key") {
+                    // key <name|keycode> [modifier...]: named keys or a raw virtual key code.
+                    static const std::map<std::string, std::pair<unsigned short, unichar>> names = {
+                        {"tab", {48, '\t'}},       {"enter", {36, '\r'}},
+                        {"return", {36, '\r'}},    {"escape", {53, 0x1b}},
+                        {"space", {49, ' '}},      {"backspace", {51, 0x7f}},
+                        {"delete", {117, 0xf728}}, {"left", {123, 0xf702}},
+                        {"right", {124, 0xf703}},  {"down", {125, 0xf701}},
+                        {"up", {126, 0xf700}},     {"home", {115, 0xf729}},
+                        {"end", {119, 0xf72b}}};
+                    std::string k, m;
+                    in >> k;
+                    NSEventModifierFlags mods = 0;
+                    while (in >> m)
+                        mods |= m == "shift"  ? NSEventModifierFlagShift
+                                : m == "cmd"  ? NSEventModifierFlagCommand
+                                : m == "alt"  ? NSEventModifierFlagOption
+                                : m == "ctrl" ? NSEventModifierFlagControl
+                                              : 0;
+                    unsigned short code = 0;
+                    unichar ch = 0;
+                    if (auto it = names.find(k); it != names.end()) {
+                        code = it->second.first;
+                        ch = it->second.second;
+                    } else if (k.size() == 1) {
+                        ch = (unichar)k[0];
+                    } else {
+                        code = (unsigned short)std::stoi(k);
+                    }
+                    key(code, ch ? [NSString stringWithCharacters:&ch length:1] : @"", mods);
+                    pump(50);
+                } else if (op == "text") {
+                    // text <rest of line>: typed one character at a time.
+                    std::string rest;
+                    std::getline(in, rest);
+                    if (!rest.empty() && rest[0] == ' ')
+                        rest.erase(0, 1);
+                    for (char c : rest) {
+                        unichar ch = (unichar)(unsigned char)c;
+                        key(0, [NSString stringWithCharacters:&ch length:1], 0);
+                        pump(16);
+                    }
+                    pump(50);
+                } else if (op == "scroll") {
+                    double x, y, dx, dy;
+                    in >> x >> y >> dx >> dy;
+                    scroll(NSMakePoint(x, y), dx, dy);
+                    pump(50);
+                } else if (op == "reopen") {
+                    // reopen <n> <settle_ms>: close the editor and open it again n times. Each
+                    // reopen records create-to-attached and create-to-first-content, drawables
+                    // taken while attaching, and, measured after the close, the physical
+                    // footprint and the CAMetalLayers still alive (a leak keeps them).
+                    int n = 1;
+                    double settle = 500;
+                    in >> n >> settle;
+                    for (int k = 0; k < n; ++k) {
+                        begin("reopen_close_" + std::to_string(k));
+                        // The probe's main() runs inside one autorelease pool; drain what the
+                        // close autoreleases, or every closed editor looks leaked.
+                        g_target = nil; // the last hit view; holding it would keep the old editor
+                        @autoreleasepool {
+                            pl->close_editor();
+                            for (NSView* sub in [g_window.contentView.subviews copy])
+                                [sub removeFromSuperview];
+                        }
+                        for (int d = 0; d < 4; ++d)
+                            @autoreleasepool {
+                                pump(100);
+                            }
+                        ReopenRec rec;
+                        rec.footprint_after_close_mb = footprint_mb();
+                        rec.layers_alive_after_close = (int)[g_layers allObjects].count;
+                        begin("reopen_" + std::to_string(k));
+                        const double t0 = now_ms();
+                        g_first_content_at = -1;
+                        g_seek_content = true;
+                        g_attach_frames = 0;
+                        NSSize sz2 = NSZeroSize;
+                        NSView* v2 = pl->open_editor(&sz2);
+                        if (!v2) {
+                            g_cur->note += "reopen: no editor ";
+                            g_attach_frames = -1;
+                            g_seek_content = false;
+                            break;
+                        }
+                        [g_window setContentSize:sz2];
+                        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+                        pl->attach_into(g_window.contentView);
+                        hook_draw_rect(g_window.contentView);
+                        rec.attach_frames = g_attach_frames;
+                        g_attach_frames = -1;
+                        rec.attached_ms = now_ms() - t0;
+                        const double until2 = t0 + 3000;
+                        while (g_first_content_at < 0 && now_ms() < until2) {
+                            pump(1);
+                            if (g_first_content_at < 0 && now_ms() > t0 + 500 &&
+                                g_cur->drawables.empty() && g_cur->cpu_draws == 0) {
+                                [g_root display];
+                                break;
+                            }
+                        }
+                        g_seek_content = false;
+                        rec.first_content_ms =
+                            g_first_content_at >= 0 ? g_first_content_at - t0 : -1;
+                        g_reopens.push_back(rec);
+                        pump(settle);
+                    }
                 } else if (op == "watch") {
                     // Passive: count presented frames and how many changed content. A CPU-drawn
                     // editor (no Metal frames) is sampled every 50 ms from its view tree instead.
@@ -1604,6 +1867,29 @@ int main(int argc, char** argv) {
             for (size_t k = 0; k < s.event_ms.size() && k < s.event_start_ms.size(); ++k)
                 fprintf(f, "%s[%.3f,%.3f]", k ? "," : "", s.event_start_ms[k], s.event_ms[k]);
             fprintf(f, "],\"note\":\"%s\"}\n", s.note.c_str());
+        }
+        fprintf(f, "],\"reopens\":[");
+        for (size_t k = 0; k < g_reopens.size(); ++k) {
+            const auto& r = g_reopens[k];
+            fprintf(f,
+                    "%s{\"attached_ms\":%.2f,\"first_content_ms\":%.2f,\"attach_frames\":%d,"
+                    "\"footprint_after_close_mb\":%.2f,\"layers_alive_after_close\":%d}",
+                    k ? "," : "", r.attached_ms, r.first_content_ms, r.attach_frames,
+                    r.footprint_after_close_mb, r.layers_alive_after_close);
+        }
+        fprintf(f, "],\"checked_frames\":[");
+        {
+            std::lock_guard<std::mutex> lk(g_checked_mu);
+            std::sort(g_checked.begin(), g_checked.end(),
+                      [](const CheckedFrame& a, const CheckedFrame& b) { return a.t < b.t; });
+            for (size_t k = 0; k < g_checked.size(); ++k) {
+                const auto& c = g_checked[k];
+                fprintf(f,
+                        "%s{\"t\":%.3f,\"step\":\"%s\",\"w\":%zu,\"h\":%zu,\"uniform\":%s,"
+                        "\"thumb\":\"%s\"}",
+                        k ? ",\n" : "", c.t, c.step.c_str(), c.w, c.h, c.uniform ? "true" : "false",
+                        c.thumb.c_str());
+            }
         }
         fprintf(f, "]}\n");
         fclose(f);

@@ -18,6 +18,22 @@ behaviour gates are absolute; each names the failure it is built to catch:
                         least half as many frames (an editor that stops animating is not faster)
   audio-unchanged       editor-closed output RMS within 0.05 dB of A, no block over budget
   state                 every run restores every parameter
+  no-empty-frame        no presented frame is a uniform fill (black, empty, background only)
+                        once the editor has shown content
+  no-flash              no more one-to-three-frame flashes (frames that differ from both
+                        neighbours while the neighbours agree, e.g. a canvas cleared and redrawn,
+                        or a popup shown for one frame) than A
+  size-stable           the first presented frame is already at the editor's settled size and
+                        nothing in between presents at another size
+  close-clean           no more blank frames presented while the editor closes than A
+  reopen                with a `reopen <n> <ms>` step: every reopen reaches first content no
+                        slower than A's (median, within A's floor), and the physical footprint
+                        and the editor layers still alive after each close grow no faster than A's
+
+no-empty-frame and size-stable judge every open: the first one and each reopen.
+
+The last three read every presented frame back (--check-frames), which costs time, so they come
+from one extra run per build per scale that is kept out of the timing statistics.
 
 The first run of each build is the cold load and is reported on its own row; the warm load row
 uses the remaining runs, so one cold outlier cannot widen the floor until nothing can fail.
@@ -217,8 +233,122 @@ def gates(a_runs, b_runs):
         g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and over == 0 else "FAIL",
           f"editor-closed RMS A {ra:.2f} dB, B {rb:.2f} dB; B blocks over budget (worst run) {over}")
 
+    ra_ = [r.get("reopens", []) for r in a_runs]
+    rb_ = [r.get("reopens", []) for r in b_runs]
+    if not any(rb_) or not any(ra_):
+        g("reopen", "n/a", "no reopen step in the script")
+    else:
+        def content(rs):
+            return [x["first_content_ms"] for r in rs for x in r if x["first_content_ms"] >= 0]
+
+        def growth(rs, key):
+            per = [(r[-1][key] - r[0][key]) / max(1, len(r) - 1) for r in rs if len(r) > 1]
+            return median(per) if per else 0.0
+        ca, cb = content(ra_), content(rb_)
+        a_floor = spread([median([x["first_content_ms"] for x in r]) for r in ra_ if r])
+        slow = median(cb) is None or median(ca) is None or median(cb) > median(ca) + a_floor + 2.0
+        fa_, fb_ = growth(ra_, "footprint_after_close_mb"), growth(rb_, "footprint_after_close_mb")
+        la_, lb_ = growth(ra_, "layers_alive_after_close"), growth(rb_, "layers_alive_after_close")
+        leak = fb_ > fa_ + 2.0 or lb_ > la_
+        g("reopen", "FAIL" if slow or leak else "pass",
+          f"reopen to content B {median(cb)} ms vs A {median(ca)} ms (A floor {a_floor:.1f}); per reopen, "
+          f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB, layers alive growth B {lb_:.1f} vs A {la_:.1f}")
+
     bad_state = sum(1 for r in b_runs if not r.get("state_ok"))
     g("state", "pass" if bad_state == 0 else "FAIL", f"B runs whose state did not round-trip: {bad_state}")
+    return out
+
+
+def _lum(thumb):
+    return [int(thumb[i:i + 2], 16) for i in range(0, len(thumb), 2)]
+
+
+def _diff(a, b):
+    return sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
+
+
+def flashes(frames, threshold=1.5, max_len=3):
+    """Runs of 1-3 frames that differ from the frame before and the frame after while those two
+    agree: something showed briefly and went away (a cleared canvas, a popup shown for one frame)."""
+    lum = [_lum(f["thumb"]) for f in frames]
+    size = [(f["w"], f["h"]) for f in frames]
+    out, i = [], 1
+    while i < len(frames) - 1:
+        hit = None
+        for k in range(1, max_len + 1):
+            j = i + k - 1
+            if j + 1 >= len(frames) or len(set(size[i - 1:j + 2])) != 1:
+                break
+            a, b, e = _diff(lum[i - 1], lum[i]), _diff(lum[j], lum[j + 1]), _diff(lum[i - 1], lum[j + 1])
+            if a > threshold and b > threshold and e < min(a, b) / 3:
+                hit = {"index": i, "frames": k, "step": frames[i]["step"]}
+                break
+        if hit:
+            out.append(hit)
+            i += hit["frames"] + 1
+        else:
+            i += 1
+    return out
+
+
+def frame_gates(a_check, b_check):
+    """Gates over every presented frame of one --check-frames run per build."""
+    out = []
+
+    def g(name, verdict, evidence):
+        out.append({"gate": name, "verdict": verdict, "evidence": evidence})
+
+    fa, fb = a_check.get("checked_frames", []), b_check.get("checked_frames", [])
+    if not fb:
+        why = "B presented no Metal frames (a CPU-drawn editor)" if b_check else "no --check-frames run"
+        for n in ("no-empty-frame", "close-clean", "no-flash", "size-stable"):
+            g(n, "INCONCLUSIVE" if not b_check else "n/a", why)
+        return out
+    # Each open (the first one, then every reopen_<k>) may present blank frames before its first
+    # content; after that, a uniform frame is an empty frame the user saw.
+    def is_open(step):
+        return step == "editor_open" or (step.startswith("reopen_") and not step.startswith("reopen_close_"))
+    empty, seen_content, never = [], False, False
+    for i, f in enumerate(fb):
+        if is_open(f["step"]) and (i == 0 or fb[i - 1]["step"] != f["step"]):
+            if i > 0 and not seen_content:
+                never = True
+            seen_content = False
+        if not f["uniform"]:
+            seen_content = True
+        elif seen_content and f["step"] not in ("end",) and not f["step"].startswith("reopen_close_"):
+            empty.append(f)
+    if not seen_content:
+        never = True
+    g("no-empty-frame", "pass" if not empty and not never else "FAIL",
+      f"B uniform frames after first content: {len(empty)}"
+      + (f" (steps: {sorted(set(f['step'] for f in empty))})" if empty else "")
+      + ("; an open of B never presented content" if never else ""))
+    def closing_blanks(frames):
+        return sum(1 for f in frames if f["uniform"] and (f["step"] == "end" or f["step"].startswith("reopen_close_")))
+    cb_, ca_ = closing_blanks(fb), closing_blanks(fa)
+    g("close-clean", "pass" if cb_ <= ca_ else "FAIL",
+      f"blank frames presented while the editor closes: B {cb_}, A {ca_}")
+    fla, flb = flashes(fa) if fa else [], flashes(fb)
+    g("no-flash", "pass" if len(flb) <= len(fla) else "FAIL",
+      f"B flashes {len(flb)} (A {len(fla)})"
+      + (f"; B steps: {sorted(set(x['step'] for x in flb))}" if flb else ""))
+    opens = {}
+    for f in fb:
+        if is_open(f["step"]):
+            opens.setdefault(f["step"], []).append(f)
+    if not opens:
+        g("size-stable", "INCONCLUSIVE", "no frame presented while the editor opened")
+    else:
+        bad = []
+        for step, fs in opens.items():
+            settled = (fs[-1]["w"], fs[-1]["h"])
+            other = [f for f in fs if (f["w"], f["h"]) != settled]
+            if other:
+                bad.append(f"{step}: first {fs[0]['w']}x{fs[0]['h']}, settled {settled[0]}x{settled[1]}, "
+                           f"{len(other)} frame(s) at another size")
+        g("size-stable", "pass" if not bad else "FAIL",
+          "; ".join(bad) or f"{len(opens)} open(s), each presented only at its settled size")
     return out
 
 
@@ -238,9 +368,9 @@ def read_wav(path):
     return struct.unpack(f"<{n}f", data[i:i + n * 4])
 
 
-def run_probe(probe, args, bundle, scale, out_json, out_wav):
+def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     cmd = [str(probe), "--format", args.format, "--plugin", bundle, "--scale", str(scale),
-           "--out", str(out_json), "--wav", str(out_wav)]
+           "--out", str(out_json), "--wav", str(out_wav), *extra]
     if args.script:
         cmd += ["--script", args.script]
     if args.instrument:
@@ -282,6 +412,8 @@ def evaluate(saved):
     per_scale, code = {}, 0
     for scale, runs in saved["runs"].items():
         rows, gate_rows = summarize(runs["a"], runs["b"]), gates(runs["a"], runs["b"])
+        checks = saved.get("checks", {}).get(scale)
+        gate_rows += frame_gates(checks["a"], checks["b"]) if checks else frame_gates({}, {})
         per_scale[scale] = (rows, gate_rows)
         code = max(code, verdict_of(rows, gate_rows), key=lambda c: {0: 0, 3: 1, 1: 2}[c])
     return per_scale, code
@@ -300,6 +432,8 @@ def main(argv=None):
     ap.add_argument("--label", default="editor-ab")
     ap.add_argument("--probe", default=None, help="pulp-editor-ab-probe (default: build/tools/editor-open/)")
     ap.add_argument("--evaluate", help="re-judge a saved LABEL-runs.json without running the probe")
+    ap.add_argument("--no-frame-check", action="store_true",
+                    help="skip the extra --check-frames run per build (the frame gates then report INCONCLUSIVE)")
     args = ap.parse_args(argv)
 
     if args.evaluate:
@@ -329,6 +463,13 @@ def main(argv=None):
                     runs[side].append(run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav"))
                     print(f"editor_ab: {args.label} {scale}x {side} {i + 1}/{args.runs}", file=sys.stderr)
             saved["runs"][scale] = runs
+            if not args.no_frame_check:
+                checks = {}
+                for side, bundle in (("a", args.a), ("b", args.b)):
+                    base = out / f"{args.label}-{scale}x-{side}-check"
+                    checks[side] = run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav",
+                                             extra=("--check-frames",))
+                saved.setdefault("checks", {})[scale] = checks
     except SystemExit as e:
         print(e, file=sys.stderr)
         return 2
