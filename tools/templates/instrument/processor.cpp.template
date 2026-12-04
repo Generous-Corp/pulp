@@ -43,6 +43,39 @@ void {{CLASS_NAME}}::process(
     render_until(n);
     for (std::size_t ch = 1; ch < output.num_channels(); ++ch)
         std::copy_n(first, n, output.channel_ptr(ch));
+    publish_output_meter(output);
+}
+
+// Publishes each channel's peak and RMS for the editor. The meter is
+// published only while the output is above about -100 dBFS, plus one frame on
+// the way down so the editor sees the level fall; after that a silent plug-in
+// publishes nothing and its editor stays idle. Publishing is a fixed-size copy:
+// no allocation and no lock on the audio thread.
+void {{CLASS_NAME}}::publish_output_meter(const pulp::audio::BufferView<float>& output)
+{
+    if (output_meter_ == nullptr) return;
+    constexpr float kSilence = 1.0e-5f; // -100 dBFS
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = static_cast<int>(std::min<std::size_t>(
+        output.num_channels(), pulp::dataplane::MeterFrame::kMaxChannels));
+    const std::size_t n = output.num_samples();
+    float loudest = 0.0f;
+    for (int ch = 0; ch < frame.channels; ++ch) {
+        const float* samples = output.channel_ptr(static_cast<std::size_t>(ch));
+        float peak = 0.0f;
+        float sum = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) {
+            peak = std::max(peak, std::abs(samples[i]));
+            sum += samples[i] * samples[i];
+        }
+        frame.peak[ch] = peak;
+        frame.rms[ch] = n > 0 ? std::sqrt(sum / static_cast<float>(n)) : 0.0f;
+        loudest = std::max(loudest, peak);
+    }
+    const bool silent = loudest < kSilence;
+    if (silent && output_silent_) return;
+    output_meter_->publish(frame);
+    output_silent_ = silent;
 }
 
 } // namespace {{NAMESPACE}}
