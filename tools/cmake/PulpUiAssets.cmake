@@ -355,8 +355,13 @@ function(_pulp_apply_ui_script_definition target ui_script_path)
         set_property(TARGET "${target}" PROPERTY PULP_UI_SCRIPT_PATH "${ui_script_path}")
     endif()
     # A Vellum scripted editor also carries the script's build-time bytecode.
+    # The script is recorded so a plug-in whose scripted Vellum editor package
+    # is attached afterwards (UI_ENGINE vellum on a Pulp-view SDK) embeds it too.
+    set_property(TARGET "${target}" PROPERTY PULP_UI_SCRIPT_ABS_PATH "${ui_script_path}")
     _pulp_ui_provider(_pulp_script_ui_provider)
-    if(_pulp_script_ui_provider STREQUAL "vellum" AND COMMAND _pulp_vellum_embed_script_bytecode)
+    get_property(_pulp_scripted_vellum TARGET "${target}" PROPERTY PULP_VELLUM_SCRIPTED_EDITOR)
+    if((_pulp_script_ui_provider STREQUAL "vellum" OR _pulp_scripted_vellum)
+       AND COMMAND _pulp_vellum_embed_script_bytecode)
         _pulp_vellum_embed_script_bytecode("${target}" "${ui_script_path}")
     endif()
     _pulp_attach_editor_assets_source("${target}")

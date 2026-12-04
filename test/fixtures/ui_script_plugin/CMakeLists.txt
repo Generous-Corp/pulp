@@ -88,6 +88,22 @@ if(TARGET PulpUiScriptVellumFixture_Standalone AND PULP_DEV_BUILD)
         PATHS test/fixtures/ui_script_plugin/ui/main.js
         NO_DEFINE)
 endif()
+# A UI_ENGINE vellum plug-in built on a Pulp-view SDK, like one on a Vellum-UI
+# SDK, carries its script's build-time bytecode unless that is turned off.
+if(TARGET PulpUiScriptVellumFixture_CLAP AND CMAKE_NM)
+    if(PULP_VELLUM_EMBED_SCRIPT_BYTECODE)
+        set(_bytecode_expect ON)
+    else()
+        set(_bytecode_expect OFF)
+    endif()
+    add_test(NAME ui-script-plugin-clap-embeds-bytecode
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
+            "-DIMAGE=$<TARGET_FILE:PulpUiScriptVellumFixture_CLAP>" -DEXPECT=${_bytecode_expect}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_image_embeds_bytecode.cmake")
+    set_tests_properties(ui-script-plugin-clap-embeds-bytecode PROPERTIES
+        LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 60
+        FIXTURES_REQUIRED ui-script-vellum-route)
+endif()
 set(_vellum_route_targets "")
 foreach(_fmt IN LISTS _ui_script_formats)
     if(NOT TARGET PulpUiScriptVellumFixture_${_fmt})
