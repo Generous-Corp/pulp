@@ -18,7 +18,9 @@ behaviour gates are absolute; each names the failure it is built to catch:
                         when A keeps presenting unchanged frames
   animation-parity      where A animates in a watch step (>= 10 changed frames), B changes at
                         least half as many frames (an editor that stops animating is not faster)
-  audio-unchanged       editor-closed output RMS within 0.05 dB of A, no block over budget
+  audio-unchanged       editor-closed output RMS within 0.05 dB of A, and no more computing
+                        overruns than A (blocks over budget that were on the CPU; waiting ones,
+                        preemption or a block, are reported); --rt-audio gives the DAW policy
   audio-with-editor     (coarse) with the editor in use, B nulls against A within 3 dB of A against A,
                         after lining the outputs up on the first input event (an editor that
                         opens later shifts the whole script; that is open time, not audio)
@@ -32,6 +34,11 @@ behaviour gates are absolute; each names the failure it is built to catch:
   size-stable           the first presented frame is already at the editor's settled size and
                         nothing in between presents at another size
   close-clean           no more blank frames presented while the editor closes than A
+  no-window-after-close no more drawables taken by a layer in no window after the editor closed
+                        than A (a frame driver still running for a closed editor)
+
+The frame gates judge only frames presented while the layer was in the host window; frames from
+a layer in no window reach no screen.
   reopen                with a `reopen <n> <ms>` step: every reopen reaches first content no
                         slower than A's (median, within A's floor), and the physical footprint
                         and the editor layers still alive after each close grow no faster than A's
@@ -262,12 +269,20 @@ def gates(a_runs, b_runs):
 
     ra = median([r.get("output_rms_db_editor_closed") for r in a_runs])
     rb = median([r.get("output_rms_db_editor_closed") for r in b_runs])
+    # An overrun whose block spent under half its wall time on the CPU waited (preempted or
+    # blocked); on a busy host a default-priority probe thread produces those in either build.
+    # The gate counts computing overruns against A's; waiting ones are reported. Run with
+    # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
+    def computing(r):
+        return ssum(r, lambda n: True, "blocks_over_budget") - ssum(r, lambda n: True, "blocks_over_budget_waiting")
     over = max(ssum(r, lambda n: True, "blocks_over_budget") for r in b_runs)
+    comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
     if ra is None or rb is None:
         g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
     else:
-        g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and over == 0 else "FAIL",
-          f"editor-closed RMS A {ra:.2f} dB, B {rb:.2f} dB; B blocks over budget (worst run) {over}")
+        g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and comp_b <= comp_a else "FAIL",
+          f"editor-closed RMS A {ra:.2f} dB, B {rb:.2f} dB; computing overruns (worst run) B {comp_b}, "
+          f"A {comp_a}; all overruns B {over} (the rest waited: preemption or a block)")
 
     ra_ = [r.get("reopens", []) for r in a_runs]
     rb_ = [r.get("reopens", []) for r in b_runs]
@@ -305,6 +320,14 @@ def gates(a_runs, b_runs):
               f"lags applied to B (ms): {lags}. Coarse: real-time jitter limits A's own null, so this "
               f"catches gross changes only; audio identity needs an offline replay of the same "
               f"parameter changes")
+
+    def after_close(r):
+        return sum(s.get("drawables_no_window", 0) for s in r["steps"]
+                   if s["name"] == "end" or s["name"].startswith("reopen_close_"))
+    if any("drawables_no_window" in s for r in b_runs for s in r["steps"]):
+        wa_, wb_ = max(after_close(r) for r in a_runs), max(after_close(r) for r in b_runs)
+        g("no-window-after-close", "pass" if wb_ <= wa_ else "FAIL",
+          f"drawables taken by a layer in no window once the editor closed (worst run): B {wb_}, A {wa_}")
 
     bad_state = sum(1 for r in b_runs if not r.get("state_ok"))
     g("state", "pass" if bad_state == 0 else "FAIL", f"B runs whose state did not round-trip: {bad_state}")
@@ -350,7 +373,11 @@ def frame_gates(a_check, b_check):
     def g(name, verdict, evidence):
         out.append({"gate": name, "verdict": verdict, "evidence": evidence})
 
-    fa, fb = a_check.get("checked_frames", []), b_check.get("checked_frames", [])
+    # Judge only frames a user could see: presented while the layer was in the host window. A
+    # layer with no window (an AU view drawing before it is attached, or a driver still running
+    # after close) reaches no screen; runs recorded before the flag existed count every frame.
+    fa = [f for f in a_check.get("checked_frames", []) if f.get("in_window", True)]
+    fb = [f for f in b_check.get("checked_frames", []) if f.get("in_window", True)]
     if not fb:
         why = "B presented no Metal frames (a CPU-drawn editor)" if b_check else "no --check-frames run"
         for n in ("no-empty-frame", "close-clean", "no-flash", "size-stable"):

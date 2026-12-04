@@ -122,6 +122,14 @@ class Gates(unittest.TestCase):
     def test_audio_change_with_editor_closed_fails(self):
         self.assertEqual(gate(runs(), runs(output_rms_db_editor_closed=-14.0), "audio-unchanged"), "FAIL")
 
+    def test_waiting_overruns_alone_do_not_fail(self):
+        b = [with_step(r, "knob", blocks_over_budget=11, blocks_over_budget_waiting=11) for r in runs()]
+        self.assertEqual(gate(runs(), b, "audio-unchanged"), "pass")
+
+    def test_computing_overruns_fail(self):
+        b = [with_step(r, "knob", blocks_over_budget=5, blocks_over_budget_waiting=0) for r in runs()]
+        self.assertEqual(gate(runs(), b, "audio-unchanged"), "FAIL")
+
     def test_state_failure_fails(self):
         b = runs()
         b[2]["state_ok"] = False
@@ -244,6 +252,22 @@ class FrameGates(unittest.TestCase):
         b["checked_frames"] += [frame("end", thumb="00", uniform=True)] * 3
         self.assertEqual(fgate(frames_ok(), b, "close-clean"), "FAIL")
         self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "pass")
+
+    def test_frames_from_a_layer_in_no_window_are_not_judged(self):
+        b = frames_ok()
+        f = frame("editor_open", w=300, h=200)
+        f["in_window"] = False  # an AU view drawing before it is attached
+        b["checked_frames"].insert(0, f)
+        self.assertEqual(fgate(frames_ok(), b, "size-stable"), "pass")
+
+    def test_a_driver_still_presenting_after_close_fails(self):
+        a = runs()
+        b = [with_step(r, "state", drawables_no_window=0) for r in runs()]
+        for r in b:
+            r["steps"].append(step("end", drawables_no_window=40))
+        for r in a:
+            r["steps"].append(step("end", drawables_no_window=0))
+        self.assertEqual(gate(a, b, "no-window-after-close"), "FAIL")
 
     def test_no_check_run_is_inconclusive(self):
         self.assertEqual(fgate({}, {}, "no-flash"), "INCONCLUSIVE")

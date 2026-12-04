@@ -100,6 +100,8 @@ struct Step {
     int cpu_draws = 0;
     double cpu_draw_ms = 0;       // drawRect: calls in the editor (CPU-drawn editors)
     int drawables_in_handler = 0; // nextDrawable while an injected input event is being handled
+    int drawables_no_window =
+        0; // nextDrawable from a layer that is in no window (never composited)
     int presents_in_handler = 0;  // -present while an injected input event is being handled
     std::vector<double> presents; // -present call times
     int watch_frames = 0,
@@ -191,7 +193,21 @@ bool g_watching = false;
 // editor closed are layers the plug-in leaked.
 NSHashTable* g_layers = nil;
 bool g_check_frames = false;
-void check_frame(id<MTLDrawable> d, double t, std::string step);
+bool under_root(NSView* v);
+void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window);
+// Whether a layer is composited: its hosting view (the first layer up the tree whose delegate is
+// a view) sits under the probe window's content view. A frame presented by a layer in no window
+// reaches no screen; it is counted, but not judged as something a user saw.
+bool layer_in_window(CALayer* layer) {
+    for (CALayer* l = layer; l; l = l.superlayer) {
+        id del = l.delegate;
+        if ([del isKindOfClass:[NSView class]]) {
+            NSView* v = (NSView*)del;
+            return v.window != nil && v.window == g_window && under_root(v);
+        }
+    }
+    return false;
+}
 id probe_next_drawable(id self, SEL sel) {
     if (g_cur && [NSThread isMainThread])
         g_cur->drawables.push_back(now_ms());
@@ -221,11 +237,14 @@ id probe_next_drawable(id self, SEL sel) {
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
           content_frame(dd);
         }];
+    const bool in_window = layer_in_window((CALayer*)self);
+    if (!in_window && g_cur && [NSThread isMainThread])
+        g_cur->drawables_no_window++;
     if (g_check_frames && d) {
         const double t = now_ms();
         std::string step = g_cur ? g_cur->name : std::string("open");
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
-          check_frame(dd, t, step);
+          check_frame(dd, t, step, in_window);
         }];
     }
     if (g_filming && d) {
@@ -486,6 +505,7 @@ struct CheckedFrame {
     std::string step;
     size_t w, h;
     bool uniform;
+    bool in_window;
     double nondominant_pct; // pixels whose 5-bit colour differs from the most common one
     std::string thumb;      // 32x24 luminance, hex
 };
@@ -508,7 +528,7 @@ double nondominant_pct(const std::vector<uint8_t>& px, size_t w, size_t h) {
 }
 std::mutex g_checked_mu;
 std::vector<CheckedFrame> g_checked;
-void check_frame(id<MTLDrawable> d, double t, std::string step) {
+void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window) {
     std::vector<uint8_t> px;
     size_t w = 0, h = 0;
     if (!tex_rgba(((id<CAMetalDrawable>)d).texture, px, w, h))
@@ -535,7 +555,7 @@ void check_frame(id<MTLDrawable> d, double t, std::string step) {
     std::lock_guard<std::mutex> lk(g_checked_mu);
     const double nd = nondominant_pct(px, w, h);
     g_checked.push_back(
-        {t, std::move(step), w, h, !has_content(px, w, h, w), nd, std::move(thumb)});
+        {t, std::move(step), w, h, !has_content(px, w, h, w), in_window, nd, std::move(thumb)});
 }
 std::string g_film_dir;
 std::mutex g_film_mu;
@@ -1483,7 +1503,8 @@ int main(int argc, char** argv) {
                 "\"audio_blocks\":%zu,\"block_ms_p50\":%.4f,\"block_ms_p99\":%.4f,\"block_ms_max\":"
                 "%.4f,\"blocks_over_budget\":%d,\"blocks_over_budget_waiting\":%d,"
                 "\"cpu_ms\":%.1f,\"transaction_presents\":%d,\"cpu_draws\":%d,\"cpu_draw_ms\":%.2f,"
-                "\"drawables_in_handler\":%d,\"presents_in_handler\":%d,\"presents\":%zu,"
+                "\"drawables_in_handler\":%d,\"drawables_no_window\":%d,\"presents_in_handler\":%d,"
+                "\"presents\":%zu,"
                 "\"presents_within_half_refresh\":%d,\"watch_frames\":%d,\"watch_changed\":%d,"
                 "\"resize_step_frames\":[%s],\"resize_step_main_ms\":[%s],\"params_changed\":{",
                 i ? "," : "", s.name.c_str(), s.end_ms - s.start_ms, s.drawables.size(),
@@ -1495,7 +1516,7 @@ int main(int argc, char** argv) {
                 bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()), over, over_waiting,
                 (nx.cpu_user_ms + nx.cpu_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                 s.transaction_presents, s.cpu_draws, s.cpu_draw_ms, s.drawables_in_handler,
-                s.presents_in_handler, s.presents.size(),
+                s.drawables_no_window, s.presents_in_handler, s.presents.size(),
                 [&] {
                     int c = 0;
                     for (size_t k = 1; k < s.presents.size(); ++k)
@@ -1549,9 +1570,9 @@ int main(int argc, char** argv) {
                 const auto& c = g_checked[k];
                 fprintf(f,
                         "%s{\"t\":%.3f,\"step\":\"%s\",\"w\":%zu,\"h\":%zu,\"uniform\":%s,"
-                        "\"nondominant_pct\":%.2f,\"thumb\":\"%s\"}",
+                        "\"in_window\":%s,\"nondominant_pct\":%.2f,\"thumb\":\"%s\"}",
                         k ? ",\n" : "", c.t, c.step.c_str(), c.w, c.h, c.uniform ? "true" : "false",
-                        c.nondominant_pct, c.thumb.c_str());
+                        c.in_window ? "true" : "false", c.nondominant_pct, c.thumb.c_str());
             }
         }
         fprintf(f, "]}\n");
