@@ -24,7 +24,7 @@ if(APPLE AND NOT IOS AND TARGET pulp::host)
     target_link_options(pulp-host-lane-probe PRIVATE "-Wl,-dead_strip_dylibs")
 endif()
 
-# pulp-editor-ab-probe — one plug-in bundle (CLAP, VST3 or AU v2) hosted through its own format
+# pulp-editor-ab-probe: one plug-in bundle (CLAP, VST3 or AU v2) hosted through its own format
 # API, editor off-screen, a script of input events; writes the observations editor_ab.py
 # compares between two builds. Links no Pulp runtime so it observes the plug-in as a DAW would.
 if(APPLE AND NOT IOS AND TARGET clap)
