@@ -14,9 +14,14 @@ behaviour gates are absolute; each names the failure it is built to catch:
   attach-frames         drawables taken while the editor is created and attached <= max(1, A's)
   resize-one-frame      live resize presents at most one frame per step (median), max <= A's
   idle-static           where A's content is static in a watch step, B presents nothing there
+                        when A presents nothing, and no more than A (plus its spread and 5%)
+                        when A keeps presenting unchanged frames
   animation-parity      where A animates in a watch step (>= 10 changed frames), B changes at
                         least half as many frames (an editor that stops animating is not faster)
   audio-unchanged       editor-closed output RMS within 0.05 dB of A, no block over budget
+  audio-with-editor     (coarse) with the editor in use, B nulls against A within 3 dB of A against A,
+                        after lining the outputs up on the first input event (an editor that
+                        opens later shifts the whole script; that is open time, not audio)
   state                 every run restores every parameter
   no-empty-frame        no presented frame is a uniform fill (black, empty, background only)
                         once the editor has shown content
@@ -207,11 +212,16 @@ def gates(a_runs, b_runs):
             a_changed = median([w[n]["watch_changed"] for w in wa if n in w])
             b_changed = median([w[n]["watch_changed"] for w in wb if n in w])
             b_presents = median([w[n].get("presents", w[n].get("frames", 0)) for w in wb if n in w])
+            a_pres = [w[n].get("presents", w[n].get("frames", 0)) for w in wa if n in w]
             if a_changed is None or b_changed is None:
                 continue
             if a_changed == 0:
-                static_ev.append(f"{n}: A static, B presents {b_presents}")
-                if b_presents and b_presents > 0:
+                # A's content is static. If A also presents nothing, B must present nothing; if A
+                # keeps presenting unchanged frames anyway (a meter loop), B may match it but not
+                # exceed it beyond A's own spread.
+                limit = 0 if not any(a_pres) else median(a_pres) + spread(a_pres) + 0.05 * median(a_pres)
+                static_ev.append(f"{n}: A static, presents {median(a_pres)}; B presents {b_presents} (limit {limit:.0f})")
+                if b_presents and b_presents > limit:
                     static_bad.append(n)
             elif a_changed >= 10:
                 anim_ev.append(f"{n}: A changed {a_changed}, B changed {b_changed}")
@@ -253,6 +263,22 @@ def gates(a_runs, b_runs):
         g("reopen", "FAIL" if slow or leak else "pass",
           f"reopen to content B {median(cb)} ms vs A {median(ca)} ms (A floor {a_floor:.1f}); per reopen, "
           f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB, layers alive growth B {lb_:.1f} vs A {la_:.1f}")
+
+    # Audio with the editor in use, aligned on the first input event: B against A must null as
+    # deeply as A's own runs null against each other (within 3 dB).
+    if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+        aa = [aligned_null_db(a_runs[0], r)[0] for r in a_runs[1:]]
+        ab = [aligned_null_db(a_runs[0], r) for r in b_runs]
+        lags = [round(x[1], 1) for x in ab if x[1] is not None]
+        aa_m, ab_m = median(aa), median([x[0] for x in ab])
+        if aa_m is None or ab_m is None:
+            g("audio-with-editor", "INCONCLUSIVE", "runs lack the event or audio-start timing to align")
+        else:
+            g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
+              f"null after aligning on the first input event: B vs A {ab_m:.1f} dB, A vs A {aa_m:.1f} dB; "
+              f"lags applied to B (ms): {lags}. Coarse: real-time jitter limits A's own null, so this "
+              f"catches gross changes only; audio identity needs an offline replay of the same "
+              f"parameter changes")
 
     bad_state = sum(1 for r in b_runs if not r.get("state_ok"))
     g("state", "pass" if bad_state == 0 else "FAIL", f"B runs whose state did not round-trip: {bad_state}")
@@ -368,6 +394,54 @@ def read_wav(path):
     return struct.unpack(f"<{n}f", data[i:i + n * 4])
 
 
+def first_event_ms(run):
+    """Probe-clock time of the first injected input event, or None."""
+    t = [sp[0] for s in run["steps"] for sp in s.get("event_spans", [])]
+    return min(t) if t else None
+
+
+def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0):
+    """Null residual of B against A (dB) after lining both outputs up on their first input event.
+
+    Each run's output WAV starts at its own first audio block; an editor that opens later shifts
+    every scripted parameter change later on that timeline, which reads as an audio difference
+    when it is only an open-time difference. The event times give the shift; a search of
+    +-refine_ms around it then finds the sample lag that nulls best (the input signal is locked to
+    the audio start, so the carrier and the events cannot both line up to the sample).
+    Returns (residual_db, lag_ms applied to B), or (None, None) without the timing to align."""
+    ea, eb = first_event_ms(a_run), first_event_ms(b_run)
+    if ea is None or eb is None or a_run.get("audio_start_ms", -1) < 0 or b_run.get("audio_start_ms", -1) < 0:
+        return None, None
+    oa, ob = ea - a_run["audio_start_ms"], eb - b_run["audio_start_ms"]
+    a, b = read_wav(a_run["_wav"]), read_wav(b_run["_wav"])
+    la, lb = a[0::channels], b[0::channels]
+    start = max(0, int(oa * rate / 1000))
+    center = int(round((ob - oa) * rate / 1000))
+    span = int(refine_ms * rate / 1000)
+
+    def residual(lag, first, last, step):
+        sig = res = 0.0
+        for k in range(first, last, step):
+            j = k + lag
+            if 0 <= j < len(lb):
+                x = la[k]
+                d = x - lb[j]
+                sig += x * x
+                res += d * d
+        return res, sig
+
+    # Coarse search on a 0.25 s window just after the event, every 4th sample.
+    win_end = min(len(la), start + rate // 4)
+    best = min(range(center - span, center + span + 1),
+               key=lambda lag: residual(lag, start, win_end, 4)[0])
+    res, sig = residual(best, start, len(la), 1)
+    if sig <= 0:
+        return None, None
+    # Below -100 dB both sides are identical for any purpose here; clamp so float noise between
+    # two bit-identical renders cannot decide the comparison.
+    return max(-100.0, 10 * math.log10(res / sig + 1e-30)), best * 1000.0 / rate
+
+
 def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     cmd = [str(probe), "--format", args.format, "--plugin", bundle, "--scale", str(scale),
            "--out", str(out_json), "--wav", str(out_wav), *extra]
@@ -375,10 +449,10 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--script", args.script]
     if args.instrument:
         cmd += ["--instrument"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
-    data = json.loads(Path(out_json).read_text())
+    data = json.loads(Path(out_json).read_text(encoding="utf-8"))
     # The measured binary must be the bundle asked for: an AU loaded by path can otherwise resolve
     # to a registered copy with the same component ID and version.
     root = str(Path(bundle).resolve())
@@ -386,6 +460,7 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     foreign = [p for p in imgs if not str(Path(p).resolve()).startswith(root)]
     if not imgs or foreign:
         raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; plug-in images: {imgs or 'none'}")
+    data["_wav"] = str(Path(out_wav).resolve())
     return data
 
 
@@ -437,7 +512,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     if args.evaluate:
-        saved = json.loads(Path(args.evaluate).read_text())
+        saved = json.loads(Path(args.evaluate).read_text(encoding="utf-8"))
         per_scale, code = evaluate(saved)
         print(report(saved["meta"]["label"], saved["meta"], per_scale))
         return code
@@ -445,7 +520,7 @@ def main(argv=None):
         ap.error("--a, --b and --format are required unless --evaluate is given")
     if args.runs < 3:
         ap.error("--runs must be at least 3 (one cold run plus a warm floor)")
-    probe = Path(args.probe) if args.probe else HERE.parent.parent / "build" / "tools" / "editor-open" / "pulp-editor-ab-probe"
+    probe = (Path(args.probe) if args.probe else HERE.parent.parent / "build" / "tools" / "editor-open" / "pulp-editor-ab-probe").resolve()
     if not probe.exists():
         print(f"editor_ab: probe not found at {probe}; build target pulp-editor-ab-probe", file=sys.stderr)
         return 2
@@ -473,10 +548,10 @@ def main(argv=None):
     except SystemExit as e:
         print(e, file=sys.stderr)
         return 2
-    (out / f"{args.label}-runs.json").write_text(json.dumps(saved))
+    (out / f"{args.label}-runs.json").write_text(json.dumps(saved), encoding="utf-8")
     per_scale, code = evaluate(saved)
     text = report(args.label, saved["meta"], per_scale)
-    (out / f"{args.label}.md").write_text(text)
+    (out / f"{args.label}.md").write_text(text, encoding="utf-8")
     print(text)
     return code
 

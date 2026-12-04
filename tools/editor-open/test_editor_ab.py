@@ -103,6 +103,13 @@ class Gates(unittest.TestCase):
         self.assertEqual(gate(a, b, "idle-static"), "FAIL")
         self.assertEqual(gate(a, runs(animating=False), "idle-static"), "pass")
 
+    def test_matching_a_reference_that_repaints_static_content_passes(self):
+        a = [with_step(r, "watch_static", presents=96, watch_frames=96, watch_changed=0) for r in runs(animating=False)]
+        b = [with_step(r, "watch_static", presents=100, watch_frames=100, watch_changed=1) for r in runs(animating=False)]
+        self.assertEqual(gate(a, b, "idle-static"), "pass")
+        b2 = [with_step(r, "watch_static", presents=190, watch_frames=190, watch_changed=0) for r in runs(animating=False)]
+        self.assertEqual(gate(a, b2, "idle-static"), "FAIL")
+
     def test_missing_watch_step_is_inconclusive(self):
         def strip(r):
             r = copy.deepcopy(r)
@@ -187,7 +194,7 @@ class FrameGates(unittest.TestCase):
         self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "pass")
 
     def test_a_cleared_canvas_for_two_frames_is_a_flash(self):
-        # bars, cleared, cleared, bars: the clear presented between Spectr's clear and redraw.
+        # bars, cleared, cleared, bars: a canvas clear presented between the clear and its redraw.
         fs = [frame("editor_open"), frame("band_draw", "60"), frame("band_draw", "60"),
               frame("band_draw", "20"), frame("band_draw", "20"), frame("band_draw", "60"), frame("band_draw", "60")]
         self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-flash"), "FAIL")
@@ -243,6 +250,47 @@ class Reopen(unittest.TestCase):
     def test_a_size_pop_on_reopen_fails(self):
         fs = [frame("editor_open"), frame("reopen_0", w=300, h=200), frame("reopen_0")]
         self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "size-stable"), "FAIL")
+
+
+def write_wav(path, frames, rate=48000):
+    import struct as st
+    data = st.pack(f"<{len(frames) * 2}f", *[v for f in frames for v in (f, f)])
+    hdr = (b"RIFF" + st.pack("<I", 36 + len(data)) + b"WAVEfmt " + st.pack("<IHHIIHH", 16, 3, 2, rate, rate * 8, 8, 32)
+           + b"data" + st.pack("<I", len(data)))
+    Path(path).write_bytes(hdr + data)
+
+
+def audio_run(tmp, name, event_ms, gain_after=1.0, rate=48000):
+    """A 1 s render whose level steps up at the first input event (a scripted parameter change)."""
+    import math as m
+    n = rate
+    ev = int(event_ms * rate / 1000)
+    frames = [0.25 * m.sin(2 * m.pi * 440 * i / rate) * (1.0 if i < ev else 2.0 * gain_after) for i in range(n)]
+    path = Path(tmp) / f"{name}.wav"
+    write_wav(path, frames, rate)
+    r = run()
+    r["audio_start_ms"] = 1000.0
+    r["steps"][3]["event_spans"] = [[1000.0 + event_ms, 1.0]]
+    r["_wav"] = str(path)
+    return r
+
+
+class AudioWithEditor(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+
+    def test_a_later_open_is_not_an_audio_difference(self):
+        a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
+        b = [audio_run(self.tmp, f"b{i}", 400.0) for i in range(3)]  # the whole script 100 ms later
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+        ev = next(g for g in editor_ab.gates(a, b) if g["gate"] == "audio-with-editor")["evidence"]
+        self.assertIn("100.0", ev)
+
+    def test_an_altered_audio_path_fails_after_alignment(self):
+        a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
+        b = [audio_run(self.tmp, f"c{i}", 400.0, gain_after=0.8) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "FAIL")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+{
+ "name": "editor-ab-gates",
+ "record": {
+  "entry": "tools/editor-open/test_editor_ab.py",
+  "inputs": [
+   "tools/editor-open/editor_ab.py",
+   "tools/editor-open/test_editor_ab.py"
+  ],
+  "kind": "python"
+ }
+}
