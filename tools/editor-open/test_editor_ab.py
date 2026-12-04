@@ -362,6 +362,40 @@ class AudioWithEditor(unittest.TestCase):
         self.assertEqual(gate(a, b, "audio-with-editor"), "INCONCLUSIVE")
 
 
+class ZeroObservations(unittest.TestCase):
+    def test_an_empty_scale_list_is_refused(self):
+        for text in ("", " , ", "0", "-1", "two", "2,2"):
+            with self.assertRaises(ValueError):
+                editor_ab.parse_scales(text)
+        self.assertEqual(editor_ab.parse_scales("1, 2"), ["1", "2"])
+
+    def test_cli_refuses_empty_scales_before_running_anything(self):
+        with self.assertRaises(SystemExit) as cm:
+            editor_ab.main(["--a", "x", "--b", "y", "--format", "clap", "--scales", ",", "--probe", "/nonexistent"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_replay_of_an_empty_runs_map_is_a_setup_error(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for saved in ({"meta": {"label": "x"}, "runs": {}},
+                          {"meta": {"label": "x", "scales": ["1", "2"]}, "runs": {"1": {"a": runs(3), "b": runs(3)}}},
+                          {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": []}}},
+                          {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": [{"steps": []}] * 3}}}):
+                p = Path(d) / "r.json"
+                p.write_text(json.dumps(saved), encoding="utf-8")
+                self.assertEqual(editor_ab.main(["--evaluate", str(p)]), 2, saved)
+
+    def test_replay_of_a_complete_file_still_judges(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.json"
+            p.write_text(json.dumps({"meta": {"label": "x", "a": "A", "b": "B", "format": "clap", "runs": 5, "scales": ["1"]},
+                                     "runs": {"1": {"a": runs(5), "b": runs(5)}}}), encoding="utf-8")
+            self.assertIn(editor_ab.main(["--evaluate", str(p)]), (0, 1, 3))
+
+
 class QuietWindow(unittest.TestCase):
     def setUp(self):
         import tempfile

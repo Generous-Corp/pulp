@@ -563,7 +563,45 @@ def report(label, meta, per_scale):
     return "\n".join(lines) + "\n"
 
 
+def parse_scales(text):
+    """Backing scales from "1,2": each a positive number, at least one, no repeats."""
+    scales = [t.strip() for t in (text or "").split(",") if t.strip()]
+    if not scales:
+        raise ValueError("no backing scale requested")
+    for t in scales:
+        try:
+            ok = float(t) > 0
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ValueError(f"backing scale {t!r} is not a positive number")
+    if len(set(scales)) != len(scales):
+        raise ValueError(f"backing scale repeated in {text!r}")
+    return scales
+
+
+def validate_saved(saved):
+    """Why a saved runs file cannot be judged, or None. Zero observations must never read as a pass."""
+    runs = saved.get("runs")
+    if not isinstance(runs, dict) or not runs:
+        return "no runs recorded"
+    declared = saved.get("meta", {}).get("scales")
+    if declared is not None and sorted(map(str, declared)) != sorted(runs):
+        return f"declared scales {declared} but runs hold {sorted(runs)}"
+    for scale, sides in runs.items():
+        for side in ("a", "b"):
+            rs = sides.get(side) if isinstance(sides, dict) else None
+            if not rs or len(rs) < 2:
+                return f"{scale}x {side.upper()} has {len(rs or [])} runs; need a cold run plus at least one warm run"
+            if any(not isinstance(r, dict) or not r.get("steps") for r in rs):
+                return f"{scale}x {side.upper()} has a run with no recorded steps"
+    return None
+
+
 def evaluate(saved):
+    problem = validate_saved(saved)
+    if problem:
+        raise ValueError(problem)
     per_scale, code = {}, 0
     for scale, runs in saved["runs"].items():
         rows, gate_rows = summarize(runs["a"], runs["b"]), gates(runs["a"], runs["b"])
@@ -596,20 +634,27 @@ def main(argv=None):
 
     if args.evaluate:
         saved = json.loads(Path(args.evaluate).read_text(encoding="utf-8"))
-        per_scale, code = evaluate(saved)
+        try:
+            per_scale, code = evaluate(saved)
+        except ValueError as e:
+            print(f"editor_ab: cannot evaluate {args.evaluate}: {e}", file=sys.stderr)
+            return 2
         print(report(saved["meta"]["label"], saved["meta"], per_scale))
         return code
     if not (args.a and args.b and args.format):
         ap.error("--a, --b and --format are required unless --evaluate is given")
     if args.runs < 3:
         ap.error("--runs must be at least 3 (one cold run plus a warm floor)")
+    try:
+        scales = parse_scales(args.scales)
+    except ValueError as e:
+        ap.error(str(e))
     probe = (Path(args.probe) if args.probe else HERE.parent.parent / "build" / "tools" / "editor-open" / "pulp-editor-ab-probe").resolve()
     if not probe.exists():
         print(f"editor_ab: probe not found at {probe}; build target pulp-editor-ab-probe", file=sys.stderr)
         return 2
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    scales = [s.strip() for s in args.scales.split(",") if s.strip()]
     saved = {"meta": {"label": args.label, "a": args.a, "b": args.b, "format": args.format, "runs": args.runs,
                       "script": args.script, "scales": scales}, "runs": {}}
     try:
@@ -632,7 +677,11 @@ def main(argv=None):
         print(e, file=sys.stderr)
         return 2
     (out / f"{args.label}-runs.json").write_text(json.dumps(saved), encoding="utf-8")
-    per_scale, code = evaluate(saved)
+    try:
+        per_scale, code = evaluate(saved)
+    except ValueError as e:
+        print(f"editor_ab: the probe runs cannot be judged: {e}", file=sys.stderr)
+        return 2
     text = report(args.label, saved["meta"], per_scale)
     (out / f"{args.label}.md").write_text(text, encoding="utf-8")
     print(text)
