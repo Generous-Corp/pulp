@@ -23,6 +23,13 @@ VERSION = "9.8.7"
 
 
 class SdkProvenanceTests(unittest.TestCase):
+    def test_sha_lengths_reject_short_sha256_prefixes(self):
+        self.assertTrue(provenance.SHA_RE.fullmatch("a" * 40))
+        self.assertTrue(provenance.SHA_RE.fullmatch("a" * 64))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertIsNone(provenance.SHA_RE.fullmatch("a" * length))
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)

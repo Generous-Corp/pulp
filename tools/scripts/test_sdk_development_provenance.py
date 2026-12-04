@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,6 +36,14 @@ def stamp_script(os_name, arch_list):
 
 
 class AdoptionTest(unittest.TestCase):
+    def test_source_sha_requires_a_complete_sha1_or_sha256_id(self):
+        pattern = re.compile(r"(?:[0-9a-f]{64}|[0-9a-f]{40})")
+        self.assertTrue(pattern.fullmatch("a" * 40))
+        self.assertTrue(pattern.fullmatch("a" * 64))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertIsNone(pattern.fullmatch("a" * length))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

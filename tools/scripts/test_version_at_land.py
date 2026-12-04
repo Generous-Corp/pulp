@@ -2029,6 +2029,17 @@ class BumpPrLivenessTest(unittest.TestCase):
         self.assertFalse(self._hold_for(
             [f"findings\n\nverdict: HOLD head:{self.OLD}"]))
 
+    def test_sha256_head_rejects_a_forty_char_prefix(self) -> None:
+        full_head = "a" * 64
+        self.assertTrue(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{full_head}"], head=full_head))
+        self.assertFalse(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{full_head[:40]}"], head=full_head))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertFalse(self._hold_for(
+                    [f"findings\n\nverdict: HOLD head:{full_head[:length]}"], head=full_head))
+
     def test_later_approval_at_current_head_clears_a_hold(self) -> None:
         self.assertFalse(self._hold_for(
             [f"verdict: HOLD head:{self.HEAD}",

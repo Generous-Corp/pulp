@@ -121,8 +121,14 @@ class VellumTrustedMergeTests(unittest.TestCase):
         self.assertRegex(output.read_text(), r"^([0-9a-f]{64}|[0-9a-f]{40})\n$")
 
     def test_a_short_prefix_of_a_sha256_id_is_rejected(self) -> None:
-        self.assertEqual(MERGE.SHA_RE.search("a" * 64).group(), "a" * 64)
-        self.assertEqual(MERGE.SHA_RE.fullmatch("a" * 40).group(), "a" * 40)
+        full_head = "a" * 64
+        self.assertEqual(MERGE.SHA_RE.fullmatch(full_head).group(), full_head)
+        with self.assertRaises(MERGE.TrustedMergeError):
+            MERGE._exact_commit(self.repo, full_head[:40], "head")
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                with self.assertRaisesRegex(MERGE.TrustedMergeError, "full lowercase"):
+                    MERGE._exact_commit(self.repo, full_head[:length], "head")
 
 
 if __name__ == "__main__":

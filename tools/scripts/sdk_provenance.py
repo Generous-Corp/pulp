@@ -439,7 +439,7 @@ def build_release_marker(
             f"installed SDK build type is {build_type!r}, expected 'Release'"
         )
     if not SHA_RE.fullmatch(source_sha):
-        raise ProvenanceError(f"source SHA must be 40 lowercase hex characters: {source_sha!r}")
+        raise ProvenanceError(f"source SHA must be 40 or 64 lowercase hex characters: {source_sha!r}")
 
     head = _git(source_dir, "rev-parse", "HEAD")
     tagged = _git(source_dir, "rev-parse", f"{release_tag}^{{commit}}")

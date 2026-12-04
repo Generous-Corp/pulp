@@ -629,7 +629,7 @@ def official_codex_identity(agent_bin: pathlib.Path) -> dict[str, Any]:
     if (
         identifier != "codex" or team_id != OPENAI_TEAM_ID
         or OPENAI_AUTHORITY not in authorities
-        or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", cdhash) is None
+        or re.fullmatch(r"[0-9a-f]{40}", cdhash) is None
         or not runtime
     ):
         raise TrustError("Codex is not the hardened OpenAI Developer ID executable")

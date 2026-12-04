@@ -618,7 +618,7 @@ def validate_event(
             raise FreezeError(f"event {path} has an invalid authority transition shape")
         commit = event.get("vellum_authority_commit")
         if not isinstance(commit, str) or not SHA_RE.fullmatch(commit):
-                raise FreezeError(f"event {path} needs a 40- or 64-character authority commit")
+            raise FreezeError(f"event {path} needs a 40- or 64-character authority commit")
         if event.get("approved_by") != EXPECTED_FREEZE_OWNER:
             raise FreezeError(f"event {path} requires the freeze owner's approval")
         counterpart = event.get("counterpart")
