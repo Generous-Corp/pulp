@@ -30,7 +30,9 @@
 //   watch <ms> | snapshot <name> | film_start <dir> | film_stop | sample <dir> <ms> <every_ms> |
 //   rclick <x> <y> | key <name|code> [shift|cmd|alt|ctrl...] | text <characters> |
 //   scroll <x> <y> <dx> <dy> | reopen <n> <settle_ms>
-// A step named idle* is not interaction. Exit: 0 written, 2 usage, 3 load or prepare failed.
+// A step named idle* is not interaction.
+// Output: one JSON object, "schema_version": 2, every string escaped.
+// Exit: 0 written, 2 usage, 3 load or prepare failed, 5 an output file could not be written.
 
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -51,6 +53,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -823,17 +826,131 @@ double pct(std::vector<double> v, double q) {
     std::sort(v.begin(), v.end());
     return v[std::min(v.size() - 1, (size_t)(q * (v.size() - 1) + 0.5))];
 }
-void write_wav(const std::string& path, const std::vector<float>& l, const std::vector<float>& r,
-               int rate) {
+// The observations are JSON: every string goes through quote(), so a bundle path, plug-in name
+// or step label holding a quote, backslash or control character stays one intact JSON string.
+// Non-finite numbers are written as null.
+class Json {
+  public:
+    std::string out;
+    Json& obj(const char* k = nullptr) {
+        item(k);
+        out += '{';
+        first_.push_back(true);
+        return *this;
+    }
+    Json& arr(const char* k = nullptr) {
+        item(k);
+        out += '[';
+        first_.push_back(true);
+        return *this;
+    }
+    Json& end_obj() {
+        out += '}';
+        first_.pop_back();
+        return *this;
+    }
+    Json& end_arr() {
+        out += ']';
+        first_.pop_back();
+        return *this;
+    }
+    Json& str(const char* k, const std::string& v) {
+        item(k);
+        quote(v);
+        return *this;
+    }
+    Json& num(const char* k, double v, int prec = 4) {
+        item(k);
+        if (!std::isfinite(v)) {
+            out += "null";
+            return *this;
+        }
+        char b[64];
+        snprintf(b, sizeof b, "%.*f", prec, v);
+        out += b;
+        return *this;
+    }
+    Json& integer(const char* k, long long v) {
+        item(k);
+        out += std::to_string(v);
+        return *this;
+    }
+    Json& boolean(const char* k, bool v) {
+        item(k);
+        out += v ? "true" : "false";
+        return *this;
+    }
+
+  private:
+    std::vector<bool> first_{true};
+    void item(const char* k) {
+        if (!first_.back())
+            out += ',';
+        first_.back() = false;
+        if (k) {
+            quote(k);
+            out += ':';
+        }
+    }
+    void quote(const std::string& v) {
+        out += '"';
+        for (unsigned char c : v) {
+            switch (c) {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (c < 0x20) {
+                    char b[8];
+                    snprintf(b, sizeof b, "\\u%04x", c);
+                    out += b;
+                } else {
+                    out += (char)c;
+                }
+            }
+        }
+        out += '"';
+    }
+};
+// Write a whole file; false (with the reason on stderr) when it cannot be created or completed.
+bool write_file(const std::string& path, const void* data, size_t n) {
     FILE* f = fopen(path.c_str(), "wb");
-    if (!f)
-        return;
+    if (!f) {
+        fprintf(stderr, "editor-ab-probe: cannot create %s: %s\n", path.c_str(), strerror(errno));
+        return false;
+    }
+    const bool wrote = fwrite(data, 1, n, f) == n && fflush(f) == 0 && !ferror(f);
+    const bool closed = fclose(f) == 0;
+    if (!wrote || !closed) {
+        fprintf(stderr, "editor-ab-probe: cannot write %s\n", path.c_str());
+        return false;
+    }
+    return true;
+}
+bool write_wav(const std::string& path, const std::vector<float>& l, const std::vector<float>& r,
+               int rate) {
+    std::vector<uint8_t> buf;
+    auto put = [&](const void* p, size_t n) {
+        buf.insert(buf.end(), (const uint8_t*)p, (const uint8_t*)p + n);
+    };
     const uint32_t n = (uint32_t)l.size(), data = n * 2 * 4;
-    auto w32 = [&](uint32_t v) { fwrite(&v, 4, 1, f); };
-    auto w16 = [&](uint16_t v) { fwrite(&v, 2, 1, f); };
-    fwrite("RIFF", 1, 4, f);
+    auto w32 = [&](uint32_t v) { put(&v, 4); };
+    auto w16 = [&](uint16_t v) { put(&v, 2); };
+    put("RIFF", 4);
     w32(36 + data);
-    fwrite("WAVEfmt ", 1, 8, f);
+    put("WAVEfmt ", 8);
     w32(16);
     w16(3);
     w16(2);
@@ -841,15 +958,14 @@ void write_wav(const std::string& path, const std::vector<float>& l, const std::
     w32(rate * 8);
     w16(8);
     w16(32);
-    fwrite("data", 1, 4, f);
+    put("data", 4);
     w32(data);
     for (uint32_t i = 0; i < n; ++i) {
-        fwrite(&l[i], 4, 1, f);
-        fwrite(&r[i], 4, 1, f);
+        put(&l[i], 4);
+        put(&r[i], 4);
     }
-    fclose(f);
+    return write_file(path, buf.data(), buf.size());
 }
-
 } // namespace
 
 @interface EditorAbWindow : NSWindow
@@ -1394,8 +1510,8 @@ int main(int argc, char** argv) {
             pl->close_editor();
             [g_window orderOut:nil];
         }
-        if (!wav.empty())
-            write_wav(wav, out_l, out_r, (int)rate);
+        if (!wav.empty() && !write_wav(wav, out_l, out_r, (int)rate))
+            return 5;
 
         // RMS over everything after the first 0.5 s.
         double acc = 0;
@@ -1426,49 +1542,45 @@ int main(int argc, char** argv) {
         const double refresh_hz = [NSScreen mainScreen].maximumFramesPerSecond > 0
                                       ? (double)[NSScreen mainScreen].maximumFramesPerSecond
                                       : 60.0;
-        // Every image added from the start of the plug-in load: path, ms after load start, ms since
-        // the previous add, and whether it was added during load() (before the editor opened).
-        std::string image_loads_json;
+        // One instant on every clock, so probe times can be placed on a trace's timeline.
+        const double clk_probe_ms = now_ms();
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        const unsigned long long clk_mach = mach_absolute_time() * tb.numer / tb.denom;
+        const unsigned long long clk_mono = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+        const unsigned long long clk_raw = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        const unsigned long long clk_up = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+        Json j;
+        j.obj();
+        j.integer("schema_version", 2);
+        j.str("plugin", pl->name()).str("format", format).str("bundle", bundle);
+        j.num("rate", rate, 1).integer("block", block).num("load_ms", load_ms, 2);
+        j.num("latency_samples", latency, 1).num("editor_open_ms", editor_open_ms, 2);
+        j.num("editor_first_frame_ms", first_frame_ms, 2).str("editor", editor_note);
+        j.num("output_rms_db", rms_db, 2).num("output_rms_db_editor_closed", rms_closed_db, 2);
+        j.boolean("state_ok", state_ok).str("state", state_note);
+        j.integer("max_rss_bytes", (long long)ru.ru_maxrss).str("loaded_images", loaded_images);
+        // Every image added from the start of the plug-in load: path, ms after load start, ms
+        // since the previous add, and whether it was added during load() (before the editor).
+        j.arr("image_loads");
         {
             double prev = t_load0;
             for (auto& [path, t] : g_image_adds) {
-                char b[1400];
-                snprintf(b, sizeof b, "%s[\"%s\",%.3f,%.3f,%s]",
-                         image_loads_json.empty() ? "" : ",", path.c_str(), t - t_load0, t - prev,
-                         t <= t_load_end ? "true" : "false");
-                image_loads_json += b;
+                j.arr().str(nullptr, path).num(nullptr, t - t_load0, 3).num(nullptr, t - prev, 3);
+                j.boolean(nullptr, t <= t_load_end).end_arr();
                 prev = t;
             }
         }
-        // One instant on every clock, so probe times can be placed on a trace's timeline.
-        double g_clk_probe_ms = now_ms();
-        mach_timebase_info_data_t tb;
-        mach_timebase_info(&tb);
-        unsigned long long g_clk_mach = mach_absolute_time() * tb.numer / tb.denom;
-        unsigned long long g_clk_mono = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-        unsigned long long g_clk_raw = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        unsigned long long g_clk_up = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-
-        FILE* f = fopen(out.c_str(), "w");
-        fprintf(
-            f,
-            "{\"plugin\":\"%s\",\"format\":\"%s\",\"bundle\":\"%s\",\"rate\":%g,\"block\":%u,"
-            "\"load_ms\":%.2f,"
-            "\"latency_samples\":%g,\"editor_open_ms\":%.2f,\"editor_first_frame_ms\":%.2f,"
-            "\"editor\":\"%s\","
-            "\"output_rms_db\":%.2f,\"output_rms_db_editor_closed\":%.2f,\"state_ok\":%s,\"state\":"
-            "\"%s\",\"max_rss_bytes\":%ld,\"loaded_images\":\"%s\",\"image_loads\":[%s],\"attach_"
-            "frames\":%d,\"editor_first_content_ms\":%.2f,\"first_content_via\":\"%s\",\"refresh_"
-            "hz\":%.1f,\"backing_scale\":%.1f,\"audio_start_ms\":%.3f,\"clock\":{\"probe_ms\":%.6f,"
-            "\"mach_ns\":%llu,"
-            "\"monotonic_ns\":%llu,\"monotonic_raw_ns\":%llu,\"uptime_raw_ns\":%llu},\"steps\":[\n",
-            pl->name().c_str(), format.c_str(), bundle.c_str(), rate, block, load_ms, latency,
-            editor_open_ms, first_frame_ms, editor_note.c_str(), rms_db, rms_closed_db,
-            state_ok ? "true" : "false", state_note.c_str(), (long)ru.ru_maxrss,
-            loaded_images.c_str(), image_loads_json.c_str(), attach_frames, first_content_ms,
-            g_first_content_via.c_str(), refresh_hz,
-            g_window ? (double)g_window.backingScaleFactor : 0.0, audio_start_ms, g_clk_probe_ms,
-            g_clk_mach, g_clk_mono, g_clk_raw, g_clk_up);
+        j.end_arr();
+        j.integer("attach_frames", attach_frames).num("editor_first_content_ms", first_content_ms, 2);
+        j.str("first_content_via", g_first_content_via).num("refresh_hz", refresh_hz, 1);
+        j.num("backing_scale", g_window ? (double)g_window.backingScaleFactor : 0.0, 1);
+        j.num("audio_start_ms", audio_start_ms, 3);
+        j.obj("clock").num("probe_ms", clk_probe_ms, 6).integer("mach_ns", (long long)clk_mach);
+        j.integer("monotonic_ns", (long long)clk_mono).integer("monotonic_raw_ns", (long long)clk_raw);
+        j.integer("uptime_raw_ns", (long long)clk_up).end_obj();
+        j.arr("steps");
         for (size_t i = 0; i + 1 < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
             const Step& nx = g_steps[i + 1];
@@ -1493,90 +1605,71 @@ int main(int argc, char** argv) {
             double evt = 0;
             for (double e : ev)
                 evt += e;
-            fprintf(
-                f,
-                "%s{\"name\":\"%s\",\"duration_ms\":%.1f,\"frames\":%zu,\"frame_gap_p50\":%.2f,"
-                "\"frame_gap_p95\":%.2f,\"frame_gap_max\":%.2f,"
-                "\"events\":%zu,\"event_ms_total\":%.2f,\"event_ms_p50\":%.2f,\"event_ms_max\":%."
-                "2f,"
-                "\"inval_full\":%d,\"inval_partial\":%d,\"frames_per_event\":%.2f,"
-                "\"audio_blocks\":%zu,\"block_ms_p50\":%.4f,\"block_ms_p99\":%.4f,\"block_ms_max\":"
-                "%.4f,\"blocks_over_budget\":%d,\"blocks_over_budget_waiting\":%d,"
-                "\"cpu_ms\":%.1f,\"transaction_presents\":%d,\"cpu_draws\":%d,\"cpu_draw_ms\":%.2f,"
-                "\"drawables_in_handler\":%d,\"drawables_no_window\":%d,\"presents_in_handler\":%d,"
-                "\"presents\":%zu,"
-                "\"presents_within_half_refresh\":%d,\"watch_frames\":%d,\"watch_changed\":%d,"
-                "\"resize_step_frames\":[%s],\"resize_step_main_ms\":[%s],\"params_changed\":{",
-                i ? "," : "", s.name.c_str(), s.end_ms - s.start_ms, s.drawables.size(),
-                pct(gaps, .5), pct(gaps, .95),
-                gaps.empty() ? 0 : *std::max_element(gaps.begin(), gaps.end()), ev.size(), evt,
-                pct(ev, .5), ev.empty() ? 0 : *std::max_element(ev.begin(), ev.end()), s.inval_full,
-                s.inval_partial, ev.empty() ? 0.0 : (double)s.drawables.size() / ev.size(),
-                bl.size(), pct(bl, .5), pct(bl, .99),
-                bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()), over, over_waiting,
-                (nx.cpu_user_ms + nx.cpu_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
-                s.transaction_presents, s.cpu_draws, s.cpu_draw_ms, s.drawables_in_handler,
-                s.drawables_no_window, s.presents_in_handler, s.presents.size(),
-                [&] {
-                    int c = 0;
-                    for (size_t k = 1; k < s.presents.size(); ++k)
-                        if (s.presents[k] - s.presents[k - 1] < 500.0 / refresh_hz)
-                            ++c;
-                    return c;
-                }(),
-                s.watch_frames, s.watch_changed,
-                [&] {
-                    std::string r;
-                    for (size_t k = 0; k < s.resize_step_frames.size(); ++k)
-                        r += (k ? "," : "") + std::to_string(s.resize_step_frames[k]);
-                    return r;
-                }()
-                    .c_str(),
-                [&] {
-                    std::string r;
-                    if (!s.resize_step_frames.empty())
-                        for (size_t k = 0; k < s.event_ms.size(); ++k) {
-                            char b[32];
-                            snprintf(b, sizeof b, "%s%.2f", k ? "," : "", s.event_ms[k]);
-                            r += b;
-                        }
-                    return r;
-                }()
-                    .c_str());
-            size_t k = 0;
+            int close_presents = 0;
+            for (size_t k = 1; k < s.presents.size(); ++k)
+                if (s.presents[k] - s.presents[k - 1] < 500.0 / refresh_hz)
+                    ++close_presents;
+            j.obj().str("name", s.name).num("duration_ms", s.end_ms - s.start_ms, 1);
+            j.integer("frames", (long long)s.drawables.size());
+            j.num("frame_gap_p50", pct(gaps, .5), 2).num("frame_gap_p95", pct(gaps, .95), 2);
+            j.num("frame_gap_max", gaps.empty() ? 0 : *std::max_element(gaps.begin(), gaps.end()), 2);
+            j.integer("events", (long long)ev.size()).num("event_ms_total", evt, 2);
+            j.num("event_ms_p50", pct(ev, .5), 2);
+            j.num("event_ms_max", ev.empty() ? 0 : *std::max_element(ev.begin(), ev.end()), 2);
+            j.integer("inval_full", s.inval_full).integer("inval_partial", s.inval_partial);
+            j.num("frames_per_event", ev.empty() ? 0.0 : (double)s.drawables.size() / ev.size(), 2);
+            j.integer("audio_blocks", (long long)bl.size()).num("block_ms_p50", pct(bl, .5));
+            j.num("block_ms_p99", pct(bl, .99));
+            j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
+            j.integer("blocks_over_budget", over).integer("blocks_over_budget_waiting", over_waiting);
+            j.num("cpu_ms", (nx.cpu_user_ms + nx.cpu_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms), 1);
+            j.integer("transaction_presents", s.transaction_presents);
+            j.integer("cpu_draws", s.cpu_draws).num("cpu_draw_ms", s.cpu_draw_ms, 2);
+            j.integer("drawables_in_handler", s.drawables_in_handler);
+            j.integer("drawables_no_window", s.drawables_no_window);
+            j.integer("presents_in_handler", s.presents_in_handler);
+            j.integer("presents", (long long)s.presents.size());
+            j.integer("presents_within_half_refresh", close_presents);
+            j.integer("watch_frames", s.watch_frames).integer("watch_changed", s.watch_changed);
+            j.arr("resize_step_frames");
+            for (int fr : s.resize_step_frames)
+                j.integer(nullptr, fr);
+            j.end_arr().arr("resize_step_main_ms");
+            if (!s.resize_step_frames.empty())
+                for (double e : s.event_ms)
+                    j.num(nullptr, e, 2);
+            j.end_arr().obj("params_changed");
             for (auto& [id, bv] : s.changed)
-                fprintf(f, "%s\"%u\":[%g,%g]", k++ ? "," : "", id, bv.first, bv.second);
-            fprintf(f, "},\"start_ms\":%.3f,\"end_ms\":%.3f,\"event_spans\":[", s.start_ms,
-                    s.end_ms);
+                j.arr(std::to_string(id).c_str()).num(nullptr, bv.first, 6).num(nullptr, bv.second, 6).end_arr();
+            j.end_obj().num("start_ms", s.start_ms, 3).num("end_ms", s.end_ms, 3);
+            j.arr("event_spans");
             for (size_t k = 0; k < s.event_ms.size() && k < s.event_start_ms.size(); ++k)
-                fprintf(f, "%s[%.3f,%.3f]", k ? "," : "", s.event_start_ms[k], s.event_ms[k]);
-            fprintf(f, "],\"note\":\"%s\"}\n", s.note.c_str());
+                j.arr().num(nullptr, s.event_start_ms[k], 3).num(nullptr, s.event_ms[k], 3).end_arr();
+            j.end_arr().str("note", s.note).end_obj();
         }
-        fprintf(f, "],\"reopens\":[");
-        for (size_t k = 0; k < g_reopens.size(); ++k) {
-            const auto& r = g_reopens[k];
-            fprintf(f,
-                    "%s{\"attached_ms\":%.2f,\"first_content_ms\":%.2f,\"attach_frames\":%d,"
-                    "\"footprint_after_close_mb\":%.2f,\"layers_alive_after_close\":%d}",
-                    k ? "," : "", r.attached_ms, r.first_content_ms, r.attach_frames,
-                    r.footprint_after_close_mb, r.layers_alive_after_close);
+        j.end_arr().arr("reopens");
+        for (const auto& r : g_reopens) {
+            j.obj().num("attached_ms", r.attached_ms, 2).num("first_content_ms", r.first_content_ms, 2);
+            j.integer("attach_frames", r.attach_frames);
+            j.num("footprint_after_close_mb", r.footprint_after_close_mb, 2);
+            j.integer("layers_alive_after_close", r.layers_alive_after_close).end_obj();
         }
-        fprintf(f, "],\"checked_frames\":[");
+        j.end_arr().arr("checked_frames");
         {
             std::lock_guard<std::mutex> lk(g_checked_mu);
             std::sort(g_checked.begin(), g_checked.end(),
                       [](const CheckedFrame& a, const CheckedFrame& b) { return a.t < b.t; });
-            for (size_t k = 0; k < g_checked.size(); ++k) {
-                const auto& c = g_checked[k];
-                fprintf(f,
-                        "%s{\"t\":%.3f,\"step\":\"%s\",\"w\":%zu,\"h\":%zu,\"uniform\":%s,"
-                        "\"in_window\":%s,\"nondominant_pct\":%.2f,\"thumb\":\"%s\"}",
-                        k ? ",\n" : "", c.t, c.step.c_str(), c.w, c.h, c.uniform ? "true" : "false",
-                        c.in_window ? "true" : "false", c.nondominant_pct, c.thumb.c_str());
+            for (const auto& c : g_checked) {
+                j.obj().num("t", c.t, 3).str("step", c.step).integer("w", (long long)c.w);
+                j.integer("h", (long long)c.h).boolean("uniform", c.uniform);
+                j.boolean("in_window", c.in_window).num("nondominant_pct", c.nondominant_pct, 2);
+                j.str("thumb", c.thumb).end_obj();
             }
         }
-        fprintf(f, "]}\n");
-        fclose(f);
+        j.end_arr().end_obj();
+        j.out += '\n';
+        if (!write_file(out, j.out.data(), j.out.size()))
+            return 5;
         pl->shutdown();
         return 0;
     }
