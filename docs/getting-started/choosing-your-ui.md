@@ -33,6 +33,13 @@ cmake --build build
 
 Every format bundle carries the Vellum runtime libraries it needs.
 
+The generated editor has a knob bound to the template's parameter and an
+output level bar. The processor publishes an `output` meter channel while
+there is sound, plus one frame as it falls silent; the view reads it on the
+host's idle tick and repaints only when the bar moves, so an idle editor draws
+no frames. The generated test checks that publishing pattern. See the
+`vellum-editor-performance` skill for the rules the example follows.
+
 ## Vellum in a Pulp source build
 
 Configuring the Pulp checkout itself (`pulp build` or plain CMake) resolves
