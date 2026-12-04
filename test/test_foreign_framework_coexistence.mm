@@ -342,8 +342,7 @@ TEST_CASE("an ordered-in test window is invisible to the user", "[offscreen][mac
 TEST_CASE("a CPU window host's event loop stays out of the Dock under the test default",
           "[offscreen][mac]") {
     if (!is_main_thread()) {
-        WARN("skipped: not on the main thread");
-        return;
+        SKIP("not on the main thread");
     }
     OffscreenEnvGuard off("PULP_TEST_OFFSCREEN", "1");
     OffscreenEnvGuard show("PULP_TEST_SHOW_WINDOWS", nullptr);
