@@ -3025,12 +3025,28 @@ public:
     // AUHostingService, which inserts the AU v2 view right after the factory
     // returns, on about one open in twelve. So the frame is presented WITH the
     // transaction: the GPU work is finished first, and one flush commits the
-    // layer's geometry and its first contents together, window or not.
-    // Skipped once the display link has painted.
+    // layer's geometry and its first contents together. Skipped once the
+    // display link has painted.
+    //
+    // A view with no window yet does not know the scale it will be shown at,
+    // so its frame waits: joining a window takes the window's scale and
+    // presents it then, in the same turn as the insertion (see
+    // handle_window_change), so the first frame is drawn once, at the scale
+    // it is shown at. Nothing composites a view that has no window, so the
+    // wait shows nothing in its place.
     bool present_first_frame() override {
         needs_repaint_.store(true, std::memory_order_relaxed);
         if (frame_ok_count_ > 0)
             return false;
+        if (!metal_view_.window) {
+            first_frame_pending_ = true;
+            return false;
+        }
+        return present_pending_first_frame();
+    }
+
+    bool present_pending_first_frame() {
+        first_frame_pending_ = false;
         only_first_frame_presented_ = present_with_transaction();
         return only_first_frame_presented_;
     }
@@ -3282,6 +3298,9 @@ private:
     // True from the content-first frame until the display link paints: the
     // only frames on screen are ones this host presented with a transaction.
     bool only_first_frame_presented_ = false;
+    // A content-first frame was asked for before the view had a window; the
+    // window join presents it.
+    bool first_frame_pending_ = false;
 
     // FIRST-PAINT SIZE matters: the (width,height) this surface is created at
     // becomes the first painted frame's size. In an out-of-process plugin host
@@ -3752,6 +3771,8 @@ private:
             // backing scale is the one to draw at. Joining a window does not
             // always send viewDidChangeBackingProperties.
             sync_backing_scale();
+            if (first_frame_pending_ && frame_ok_count_ == 0)
+                present_pending_first_frame();
             start_display_link();
             needs_repaint_.store(true, std::memory_order_relaxed);
         } else {

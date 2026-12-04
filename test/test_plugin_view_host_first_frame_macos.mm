@@ -167,9 +167,12 @@ TEST_CASE("GPU plug-in host: backing layer and first frame are the declared back
 //
 // A content-first open mounts the document inside the host's view-creation
 // call and presents that frame before the host shows the view. The GPU host
-// paints into its CAMetalLayer with no window at all, so the layer already
-// holds the document when the host (or AUHostingService, out of process)
-// composites it; the display link's later frames take over from there.
+// paints into its CAMetalLayer as soon as the view is in a window, in the same
+// turn as the insertion, so the layer already holds the document when the
+// host (or AUHostingService, out of process) composites it; the display
+// link's later frames take over from there. A view asked for its first frame
+// before it has a window presents it when it joins one, at that window's
+// scale.
 
 namespace {
 
@@ -187,7 +190,7 @@ class CountingRoot : public View {
 } // namespace
 
 #ifdef PULP_HAS_SKIA
-TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view has a window",
+TEST_CASE("GPU plug-in host: present_first_frame paints the tree in a window",
           "[plugin-view-host][first-frame][content-first][macos][gpu]") {
     [NSApplication sharedApplication];
     CountingRoot root;
@@ -195,14 +198,20 @@ TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view
     REQUIRE(host);
     if (host->gpu_surface() == nullptr)
         SKIP("no Dawn/Metal adapter in this process");
+    // Never ordered in: nothing reaches the screen.
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
     NSView* view = (__bridge NSView*)host->native_handle();
-    REQUIRE(view.window == nil);
+    host->set_idle_callback(nullptr);
+    [window.contentView addSubview:view];
 
     CHECK(root.paints == 0);
     CHECK(host->present_first_frame());
     // The mounted tree was painted into the layer, not just marked dirty.
     CHECK(root.paints == 1);
-    // A presented drawable is the layer's content from here on, window or not.
     [CATransaction flush];
     CHECK(view.layer.contents != nil);
 
@@ -210,6 +219,10 @@ TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view
     // only asks for one and never presents out of turn.
     CHECK_FALSE(host->present_first_frame());
     CHECK(root.paints == 1);
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
 }
 
 namespace {
@@ -262,6 +275,14 @@ TEST_CASE("GPU plug-in host: the first presented frame marks editor_first_presen
     CountingRoot root;
     auto host = PluginViewHost::create(root, options(true, kDeclared));
     REQUIRE(host);
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [window.contentView addSubview:view];
     const auto first = trace_bytes_around("pulp-editor-first-present.pftrace",
                                           [&] { CHECK(host->present_first_frame()); });
     REQUIRE(first);
@@ -273,6 +294,10 @@ TEST_CASE("GPU plug-in host: the first presented frame marks editor_first_presen
     REQUIRE(later);
     CHECK(root.paints == 3); // control: the resize presented and the capture rendered
     CHECK(later->find("editor_first_present") == std::string::npos);
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
 }
 
 TEST_CASE("GPU plug-in host: a resize before the display link paints re-presents at the new size",
@@ -297,15 +322,20 @@ TEST_CASE("GPU plug-in host: a resize before the display link paints re-presents
     REQUIRE(root.paints == 1);
     CHECK(root.last_w == 64.0f);
 
-    // Before the view has a window too: a host that sizes its container
-    // before showing it must not composite an emptied layer.
+    // Sized before it has a window: nothing is drawn at the stale size, and
+    // the frame joining the window presents is at the final one.
     {
         CountingRoot bare;
         auto windowless = PluginViewHost::create(bare, options(true, kDeclared));
-        REQUIRE(windowless->present_first_frame());
+        windowless->set_idle_callback(nullptr);
+        CHECK_FALSE(windowless->present_first_frame());
         windowless->set_size(40, 25);
-        CHECK(bare.paints == 2);
+        CHECK(bare.paints == 0);
+        NSView* bare_view = (__bridge NSView*)windowless->native_handle();
+        [window.contentView addSubview:bare_view];
+        CHECK(bare.paints == 1);
         CHECK(bare.last_w == 40.0f);
+        [bare_view removeFromSuperview];
     }
 
     // A host that resizes the editor right after open (a restored or minimum
@@ -694,6 +724,47 @@ TEST_CASE("GPU plug-in host: a layer already at the window's scale still gets su
     host->attach_to_parent((__bridge void*)window.contentView);
     CHECK(png_width(host->capture_back_buffer_png()) == static_cast<std::size_t>(64 * scale));
     host->detach();
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: a content-first frame asked for before a window presents once, at its scale",
+          "[plugin-view-host][first-frame][backing-scale][content-first][macos][gpu]") {
+    // An AU v2 editor runs its content-first open inside the factory, before
+    // the host puts the view in a window. That frame waits for the window and
+    // is drawn once, at the window's scale; nothing is drawn at the scale the
+    // view was created with.
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [view setValue:nil forKey:@"onBackingChange"];
+    auto* layer = (CAMetalLayer*)view.layer;
+    REQUIRE(view.window == nil);
+
+    CHECK_FALSE(host->present_first_frame());
+    CHECK(root.paints == 0);
+    [CATransaction flush];
+    CHECK(layer.contents == nil);
+
+    [window.contentView addSubview:view];
+    CHECK(root.paints == 1);
+    CHECK(layer.contentsScale == scale);
+    CHECK(layer.drawableSize.width == 64 * scale);
+    [CATransaction flush];
+    CHECK(layer.contents != nil);
+    // The display link owns painting from here; the frame is not repeated.
+    CHECK_FALSE(host->present_first_frame());
+    CHECK(root.paints == 1);
+
+    [view removeFromSuperview];
     host.reset();
     [window close];
     [window release];
