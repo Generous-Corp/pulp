@@ -2,7 +2,9 @@
  "name": "editor-ab-probe-fixture",
  "record": {
   "entry": "tools/editor-open/fixture/test_probe_fixture.py",
-  "inputs": [],
+  "inputs": [
+   "tools/editor-open/fixture/test_probe_fixture.py"
+  ],
   "kind": "python"
  }
 }
