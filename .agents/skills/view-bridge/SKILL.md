@@ -3924,8 +3924,9 @@ frame-in-flight gate, capture a trace and read the standalone GPU window's
 trace-analysis skill. `PULP_GPU_TIMING=1` turns on GPU render timing for a
 standalone window (it relaxes Dawn validation, so it is never on by default),
 and `PULP_AUDIO_DEVICE=null` lets that session run without an audio device.
-A standalone started with `PULP_TEST_OFFSCREEN=1` (every ctest run) and no
-`PULP_AUDIO_DEVICE` uses the null device too: any CoreAudio HAL query, even
+A standalone started with `PULP_TEST_OFFSCREEN=1` (every ctest run), no
+`PULP_AUDIO_DEVICE` and no `StandaloneConfig::audio_device_id` uses the null
+device too: any CoreAudio HAL query, even
 device enumeration, makes macOS run a Microphone permission check on the
 process, so test runs must not reach the platform audio system. Name a device
 (`PULP_AUDIO_DEVICE=default`) only in a test that is about the real device.

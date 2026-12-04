@@ -471,18 +471,22 @@ TEST_CASE("PULP_AUDIO_DEVICE selects the null device only for 'null'",
     CHECK_FALSE(detail::null_audio_device_requested("default"));
 }
 
-TEST_CASE("a test run selects the null device unless a device is named",
+TEST_CASE("a test run selects the null device unless a device is named or configured",
           "[format][standalone][audio-device][null-device]") {
-    // No PULP_AUDIO_DEVICE: the test switch decides.
-    CHECK(detail::null_audio_device_selected(nullptr, "1"));
-    CHECK(detail::null_audio_device_selected("", "1"));
-    CHECK_FALSE(detail::null_audio_device_selected(nullptr, nullptr));
-    CHECK_FALSE(detail::null_audio_device_selected(nullptr, ""));
-    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "0"));
-    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "off"));
-    // An explicit device wins in both directions.
-    CHECK(detail::null_audio_device_selected("null", nullptr));
-    CHECK_FALSE(detail::null_audio_device_selected("default", "1"));
+    // No device named anywhere: the test switch decides.
+    CHECK(detail::null_audio_device_selected(nullptr, "", "1"));
+    CHECK(detail::null_audio_device_selected("", "", "1"));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", nullptr));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", ""));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", "0"));
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "", "off"));
+    // PULP_AUDIO_DEVICE wins in both directions.
+    CHECK(detail::null_audio_device_selected("null", "", nullptr));
+    CHECK(detail::null_audio_device_selected("null", "BuiltInSpeakerDevice", "1"));
+    CHECK_FALSE(detail::null_audio_device_selected("default", "", "1"));
+    // A device pinned in StandaloneConfig opens even in a test run.
+    CHECK_FALSE(detail::null_audio_device_selected(nullptr, "BuiltInSpeakerDevice", "1"));
+    CHECK_FALSE(detail::null_audio_device_selected("", "BuiltInSpeakerDevice", "1"));
 }
 
 TEST_CASE("a standalone under PULP_TEST_OFFSCREEN opens the null device",

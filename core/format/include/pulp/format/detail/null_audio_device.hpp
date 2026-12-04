@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -96,10 +97,12 @@ std::unique_ptr<AudioSystem> create_null_audio_system();
 bool null_audio_device_requested(const char* env_value) noexcept;
 
 /// Whether a standalone renders through the null device. An explicit
-/// `PULP_AUDIO_DEVICE` decides ("null" or a platform device); without one, a
-/// test run (`PULP_TEST_OFFSCREEN` set and not 0/false/off/no) gets the null
-/// device, so it makes no CoreAudio HAL query. Any HAL query, even device
-/// enumeration, makes macOS run a Microphone permission check on the process.
-bool null_audio_device_selected(const char* device_env, const char* test_offscreen_env) noexcept;
+/// `PULP_AUDIO_DEVICE` decides ("null" or a platform device), then a device
+/// pinned in `StandaloneConfig::audio_device_id`; with neither, a test run
+/// (`PULP_TEST_OFFSCREEN` set and not 0/false/off/no) gets the null device, so
+/// it makes no CoreAudio HAL query. Any HAL query, even device enumeration,
+/// makes macOS run a Microphone permission check on the process.
+bool null_audio_device_selected(const char* device_env, std::string_view configured_device_id,
+                                const char* test_offscreen_env) noexcept;
 
 } // namespace pulp::format::detail
