@@ -455,6 +455,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-plugin-view-host-design-viewport|design-import"
     "pulp-test-plugin-view-hover-macos|pulp-ui"
     "pulp-test-plugin-view-resize-macos|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-plugin-view-teardown-macos|pulp-ui"
     "pulp-test-plugin-view-wheel-macos|pulp-ui"
     "pulp-test-pointer-coalescer|pulp-ui"
     "pulp-test-pointer-coordinate-mapping|pulp-ui"
