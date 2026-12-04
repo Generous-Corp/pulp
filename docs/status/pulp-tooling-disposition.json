@@ -5141,6 +5141,10 @@
         "disposition": "pulp-owned"
       },
       {
+        "name": "vellum-editor-performance",
+        "disposition": "candidate-shared-later"
+      },
+      {
         "name": "video-proof",
         "disposition": "pulp-owned"
       },
