@@ -1084,31 +1084,37 @@ OpenResult open_editor_now(Plugin* pl) {
         r.attach_frames = g_attach_frames;
         g_attach_frames = -1;
     };
-    NSView* v = pl->open_editor(&r.size);
-    if (!v) {
-        stop();
-        return r;
-    }
-    const bool first = g_window == nil;
-    if (first) {
-        g_window = [[EditorAbWindow alloc]
-            initWithContentRect:NSMakeRect(-30000, -30000, r.size.width, r.size.height)
-                      styleMask:NSWindowStyleMaskBorderless
-                        backing:NSBackingStoreBuffered
-                          defer:NO];
-        [g_window setReleasedWhenClosed:NO];
-        g_root = g_window.contentView;
-    } else {
-        [g_window setContentSize:r.size];
-        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-    }
-    if (!pl->attach_into(g_window.contentView)) {
-        stop();
-        @autoreleasepool {
-            pl->close_editor();
-            for (NSView* sub in [g_window.contentView.subviews copy])
-                [sub removeFromSuperview];
+    // Creating and attaching the editor drain their own pool, as a host's event loop does: a
+    // plug-in's autoreleased references to its view must not outlive the call into main()'s
+    // pool, or every closed editor reads as leaked. The view is not held past attach.
+    bool have_view = false, attached = false, first = false;
+    @autoreleasepool {
+        NSView* v = pl->open_editor(&r.size);
+        have_view = v != nil;
+        if (have_view) {
+            first = g_window == nil;
+            if (first) {
+                g_window = [[EditorAbWindow alloc]
+                    initWithContentRect:NSMakeRect(-30000, -30000, r.size.width, r.size.height)
+                              styleMask:NSWindowStyleMaskBorderless
+                                backing:NSBackingStoreBuffered
+                                  defer:NO];
+                [g_window setReleasedWhenClosed:NO];
+                g_root = g_window.contentView;
+            } else {
+                [g_window setContentSize:r.size];
+                [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+            }
+            attached = pl->attach_into(g_window.contentView);
+            if (!attached) {
+                pl->close_editor();
+                for (NSView* sub in [g_window.contentView.subviews copy])
+                    [sub removeFromSuperview];
+            }
         }
+    }
+    if (!have_view || !attached) {
+        stop();
         return r;
     }
     hook_draw_rect(g_window.contentView);

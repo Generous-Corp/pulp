@@ -1012,8 +1012,9 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
                     ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
                     --windowed --probe $<TARGET_FILE:pulp-editor-ab-probe>
                     --fixture $<TARGET_BUNDLE_DIR:pulp-editor-ab-fixture>)
+            # Without a logged-in GUI session the windowed cases report a skip (77), never a pass.
             set_tests_properties(editor-ab-probe-fixture-windowed PROPERTIES
-                LABELS "view;editor-open;tools;windowed" TIMEOUT 300)
+                LABELS "view;editor-open;tools;windowed" TIMEOUT 300 SKIP_RETURN_CODE 77)
         endif()
     endif()
 endif()

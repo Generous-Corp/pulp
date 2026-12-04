@@ -224,6 +224,18 @@ GOOD_SCRIPT = ("label turn\nclick 100 100\nlabel grow\nlive_resize 400 300 480 3
                "label look\nwatch 300\nreopen 1 200\n")
 
 
+@case()
+def windowed_cases_skip_without_a_gui_session(ctx):
+    """With no GUI session the windowed cases report the ctest skip code, never a pass."""
+    f = []
+    env = dict(os.environ, EDITOR_AB_FIXTURE_ASSUME_NO_GUI="1")
+    p = subprocess.run([sys.executable, __file__, "--windowed", "--probe", ctx.probe, "--fixture", str(ctx.fixture)],
+                       env=env, capture_output=True, text=True, timeout=60)
+    check(f, p.returncode == SKIP_NO_GUI and "skipped: no GUI session" in p.stdout,
+          f"exit {p.returncode}, output {p.stdout.strip()!r}")
+    return f
+
+
 @case(windowed=True)
 def good_editor_reads_clean(ctx):
     """The well-behaved editor: attached, content early from Metal, every resize performed,
@@ -258,6 +270,24 @@ def good_editor_reads_clean(ctx):
     check(f, fin is not None and fin.get("drawables_no_window") == 0,
           f"final_close {fin and {k: fin[k] for k in ('frames', 'presents', 'drawables_no_window')}!r}")
     check(f, d.get("render_errors") == 0, f"render_errors {d.get('render_errors')!r}")
+    return f
+
+
+@case(windowed=True)
+def reopen_releases_closed_editors(ctx):
+    """A closed editor is gone once the host's pool drains, so layers alive after each close stay
+    flat for the well-behaved editor, and still grow for one that really keeps its views."""
+    f = []
+    script = "label a\nreopen 4 150\n"
+    alive = {}
+    for mode in ("good", "leak_view"):
+        rc, d, err, _ = ctx.run(mode, editor=True, script=script)
+        ro = (d or {}).get("reopens", [])
+        check(f, rc == 0 and len(ro) == 4 and all(r.get("ok") for r in ro), f"{mode}: exit {rc}, reopens {ro!r}")
+        alive[mode] = [r.get("layers_alive_after_close") for r in ro]
+    good, leak = alive["good"], alive["leak_view"]
+    check(f, len(good) == 4 and len(set(good)) == 1, f"good: layers alive after each close {good!r} must not grow")
+    check(f, len(leak) == 4 and leak[-1] >= leak[0] + 3, f"leak_view: layers alive {leak!r} must grow per reopen")
     return f
 
 
@@ -366,6 +396,30 @@ def attach_failure_is_reported(ctx):
     return f
 
 
+SKIP_NO_GUI = 77  # ctest SKIP_RETURN_CODE for the windowed test
+
+
+def gui_session_problem():
+    """Why this process cannot open a window, or None. A windowed case without a logged-in GUI
+    session would measure nothing, so it reports a skip, never a pass."""
+    if os.environ.get("EDITOR_AB_FIXTURE_ASSUME_NO_GUI"):  # lets the skip path itself be tested
+        return "EDITOR_AB_FIXTURE_ASSUME_NO_GUI is set"
+    import ctypes
+    import ctypes.util
+    path = ctypes.util.find_library("CoreGraphics") or \
+        "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+    try:
+        cg = ctypes.CDLL(path)
+    except OSError as e:
+        return f"CoreGraphics unavailable: {e}"
+    cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
+    session = cg.CGSessionCopyCurrentDictionary()
+    if not session:
+        return "no window server session for this user"
+    ctypes.CDLL(ctypes.util.find_library("CoreFoundation")).CFRelease(ctypes.c_void_p(session))
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", required=True)
@@ -374,6 +428,11 @@ def main():
     ap.add_argument("--case", action="append", default=[])
     args = ap.parse_args()
     names = args.case or [n for n, (_, w) in CASES.items() if w == args.windowed]
+    if any(CASES[n][1] for n in names if n in CASES):
+        why = gui_session_problem()
+        if why:
+            print(f"skipped: no GUI session ({why})")
+            return SKIP_NO_GUI
     failed = 0
     with tempfile.TemporaryDirectory(prefix="editor-ab-fixture-") as tmp:
         ctx = Ctx(args.probe, Path(args.fixture).resolve(), tmp)

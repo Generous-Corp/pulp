@@ -12,6 +12,9 @@
 //   reject_resize         says it can resize, then refuses every set_size.
 //   fixed_size            says it cannot resize.
 //   draw_after_close      keeps presenting from its detached layer after the editor is destroyed.
+//   leak_view             keeps every destroyed editor view (and its layer) alive, stopped.
+// Every mode hands out autoreleased references to its view while the editor is created and
+// attached, as framework editors do; a host that drains its pool per event releases them.
 //   noop_restore          state load reports success and restores nothing.
 //   render_fail           process() fails on some blocks after setup succeeded.
 //   blank_first_frame     presents background-only frames (one bright line) for 400 ms.
@@ -378,6 +381,14 @@ bool gui_pref(const clap_plugin_t*, const char** api, bool* floating) {
     *floating = false;
     return true;
 }
+// An autoreleased collection holding the view: it keeps the view alive until the caller's
+// autorelease pool drains.
+__attribute__((noinline)) void hand_out_autoreleased(NSView* v) {
+    NSArray* held = [NSArray arrayWithObject:v];
+    (void)held.count;
+    CFRetain((__bridge CFTypeRef)held);
+    CFAutorelease((__bridge CFTypeRef)held);
+}
 bool gui_create(const clap_plugin_t* p, const char* api, bool floating) {
     if (!gui_api(p, api, floating))
         return false;
@@ -398,6 +409,7 @@ bool gui_create(const clap_plugin_t* p, const char* api, bool floating) {
         f->editor = f->metal;
     }
     f->editor.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    hand_out_autoreleased(f->editor);
     return true;
 }
 void gui_destroy(const clap_plugin_t* p) {
@@ -410,6 +422,8 @@ void gui_destroy(const clap_plugin_t* p) {
         [leaked addObject:f->metal];
     else if (f->metal)
         [f->metal stop];
+    if (f->metal && mode("leak_view"))
+        [leaked addObject:f->metal];
     f->metal = nil;
     f->editor = nil;
 }
@@ -448,6 +462,7 @@ bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win) {
     NSView* parent = (__bridge NSView*)win->cocoa;
     f->editor.frame = NSMakeRect(0, 0, f->w, f->h);
     [parent addSubview:f->editor];
+    hand_out_autoreleased(f->editor);
     if (f->metal)
         [f->metal start];
     return true;
