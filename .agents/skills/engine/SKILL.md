@@ -214,8 +214,14 @@ Pulp libraries, embeds the blobs, and the product hands each to
   and adds a generated registrar to the target. `PULP_VELLUM_EMBED_SCRIPT_BYTECODE=OFF`
   opts out; a script under the engine's 2 KiB cache floor is skipped. Scripts a
   processor loads after mount (a design or help script) still need the product's
-  own `register_embedded_script_bytecode()` calls. Covered by
-  `pulp-vellum-embedded-bytecode`.
+  own `register_embedded_script_bytecode()` calls. The size floor is read at
+  configure time, so a script edited across 2 KiB needs a reconfigure to gain
+  or lose its blob; a kit's `pulp_use_kit_ui` script replacement embeds the
+  final script as well (the first blob stays, unused). A cross-compile embeds
+  placeholders, so scripts compile from source there. Covered by the Catch
+  cases `[embedded-bytecode]` (CTest label `pulp-vellum-editor`) and by the
+  fixture plug-in tests `ui-script-plugin-editor-*` and
+  `ui-script-plugin-clap-embeds-bytecode`.
 - The blob is trusted code because it sits in the signed binary. That is the
   only reason this does not contradict "never load bytecode from anywhere
   else" above. Never register bytes read from a writable location.

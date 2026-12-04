@@ -16,9 +16,13 @@
 
 namespace {
 
-std::string fixture_script() {
-    std::ifstream in(PULP_TEST_EMBEDDED_BYTECODE_SCRIPT, std::ios::binary);
+std::string read_script(const char* path) {
+    std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+std::string fixture_script() {
+    return read_script(PULP_TEST_EMBEDDED_BYTECODE_SCRIPT);
 }
 
 // What a scripted editor's load_script() evaluates for `script`, evaluated on a
@@ -40,8 +44,14 @@ TEST_CASE("A scripted editor target registers its UI script's bytecode at image 
     const auto before = ::vellum::view::script_bytecode_cache_stats();
     evaluate_as_the_editor_does(script);
     const auto after = ::vellum::view::script_bytecode_cache_stats();
+#if PULP_TEST_EMBEDDED_BYTECODE_EXPECTED
     CHECK(after.embedded == before.embedded + 1);
     CHECK(after.compiles == before.compiles);
+#else
+    // Embedding is off (or this is a cross-compile): the script compiles from source.
+    CHECK(after.embedded == before.embedded);
+    CHECK(after.compiles == before.compiles + 1);
+#endif
 }
 
 TEST_CASE("A UI script that changed since the build compiles from source",
@@ -52,4 +62,20 @@ TEST_CASE("A UI script that changed since the build compiles from source",
     const auto after = ::vellum::view::script_bytecode_cache_stats();
     CHECK(after.embedded == before.embedded);
     CHECK(after.compiles == before.compiles + 1);
+}
+
+TEST_CASE("A script a kit selects after the target was declared also takes its embedded bytecode",
+          "[pulp-vellum][embedded-bytecode]") {
+    const std::string script = read_script(PULP_TEST_EMBEDDED_BYTECODE_KIT_SCRIPT);
+    REQUIRE(script.size() > 2048);
+    const auto before = ::vellum::view::script_bytecode_cache_stats();
+    evaluate_as_the_editor_does(script);
+    const auto after = ::vellum::view::script_bytecode_cache_stats();
+#if PULP_TEST_EMBEDDED_BYTECODE_EXPECTED
+    CHECK(after.embedded == before.embedded + 1);
+    CHECK(after.compiles == before.compiles);
+#else
+    CHECK(after.embedded == before.embedded);
+    CHECK(after.compiles == before.compiles + 1);
+#endif
 }

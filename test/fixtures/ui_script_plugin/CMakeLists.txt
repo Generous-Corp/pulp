@@ -178,6 +178,16 @@ set(_ui_script_editor_env
     "PULP_TEST_MODE=unset:"
     "PULP_DISABLE_PLUGIN_EDITOR=unset:")
 
+# The editor serves the plug-in's own script from its build-time bytecode when
+# one was embedded (a cross-compile embeds placeholders, so none is expected
+# there): the probe reports the engine's counters and the check matches them.
+set(_bytecode_probe_expect "")
+if(PULP_VELLUM_EMBED_SCRIPT_BYTECODE AND NOT CMAKE_CROSSCOMPILING)
+    set(_bytecode_probe_expect "-DEXPECT_LOG=PROBE: bytecode embedded=1 ")
+else()
+    set(_bytecode_probe_expect "-DEXPECT_LOG=PROBE: bytecode embedded=0 ")
+endif()
+
 foreach(_fmt IN LISTS _ui_script_formats)
     if(NOT TARGET PulpUiScriptVellumFixture_${_fmt} OR _fmt STREQUAL "Standalone")
         continue()
@@ -200,6 +210,7 @@ foreach(_fmt IN LISTS _ui_script_formats)
             "-DFORMAT=${_probe_format}"
             "-DBUNDLE=$<TARGET_BUNDLE_DIR:PulpUiScriptVellumFixture_${_fmt}>"
             "-DEXPECT_GPU=${PULP_HAS_SKIA}"
+            ${_bytecode_probe_expect}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_editor_mode.cmake")
     set_tests_properties(ui-script-plugin-editor-${_probe_format} PROPERTIES
         LABELS "pr;format;view;scripted-ui;pulp-vellum" TIMEOUT 120
