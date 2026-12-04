@@ -351,6 +351,12 @@ class ProbeContract(unittest.TestCase):
         b = [dict(r, steps=r["steps"] + [step("final_close", drawables_no_window=4)]) for r in runs()]
         self.assertEqual(gate(a, b, "no-window-after-close"), "FAIL")
 
+    def test_the_final_close_is_not_an_interaction(self):
+        b = [dict(r, steps=r["steps"] + [step("final_close", frames=40, presents=40, event_ms_total=50.0)]) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["interaction_presents"], "pass")
+        self.assertEqual(rows["interaction_main_ms"], "pass")
+
     def test_a_run_from_another_probe_schema_is_refused(self):
         saved = {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": [dict(r, schema_version=1) for r in runs(3)]}}}
         self.assertIn("schema", editor_ab.validate_saved(saved))

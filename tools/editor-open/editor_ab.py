@@ -82,7 +82,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-NOT_INTERACTION = ("audio_editor_closed", "editor_open", "state", "end")
+NOT_INTERACTION = ("audio_editor_closed", "editor_open", "state", "end", "final_close")
 
 
 def interaction(name: str) -> bool:
