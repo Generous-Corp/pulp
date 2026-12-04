@@ -1331,6 +1331,24 @@ TEST_CASE("Vellum asks a host that has the option for an offscreen surface",
     CHECK_FALSE(pulp::vellum::detail::request_offscreen_host(without));
 }
 
+namespace {
+struct OptionsWithCallerPresents {
+    bool caller_presents_first_frame = false;
+};
+} // namespace
+
+TEST_CASE("Vellum asks a host that has the option to leave the open frame to attach",
+          "[pulp-vellum][editor][host][first-frame]") {
+    OptionsWithCallerPresents with;
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, true));
+    CHECK(with.caller_presents_first_frame);
+    // A deferred root keeps the host's own deferral and paints nothing early.
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, false));
+    CHECK_FALSE(with.caller_presents_first_frame);
+    OptionsWithoutOffscreen without;
+    CHECK_FALSE(pulp::vellum::detail::request_caller_presents_first_frame(without, true));
+}
+
 TEST_CASE("Vellum editor host renders offscreen when its window is never shown",
           "[pulp-vellum][editor][host][offscreen]") {
     using ::vellum::view::PluginViewHost;
