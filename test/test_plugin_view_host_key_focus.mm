@@ -1435,8 +1435,11 @@ TEST_CASE("PluginViewHost (mac CPU) — modal Tab keeps a same-address replaceme
         controls.push_back(std::move(editor_owned));
         controls.push_back(std::make_unique<DialogButton>());
         DialogFixture f;
-        if (!f.open(std::move(controls)))
-            SKIP("No Cocoa window — modal same-address test skipped.");
+        if (!f.open(std::move(controls))) {
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — modal same-address test skipped.");
+            FAIL("PluginViewHost setup failed in modal same-address test");
+        }
 
         ReusedAddressTextEditor* replacement = nullptr;
         bool same_address = false;
@@ -1480,7 +1483,9 @@ TEST_CASE("PluginViewHost (mac CPU) — a field or menu focused behind a dialog 
             controls.push_back(std::make_unique<DialogButton>());
             DialogFixture f;
             if (!f.open(std::move(controls))) {
-                SKIP("No Cocoa window — background focus test skipped.");
+                if (f.window == nil || f.window.contentView == nil)
+                    SKIP("No Cocoa window — background focus test skipped.");
+                FAIL("PluginViewHost setup failed in background focus test");
             }
             // Behind the dialog in paint order: insert under the dialog.
             auto field_owned = std::make_unique<TextEditor>();
@@ -1543,7 +1548,9 @@ TEST_CASE("PluginViewHost (mac CPU) — a dialog-role popover keeps Tab and Spac
         FocusGuard guard;
         DialogFixture f;
         if (!f.open({})) {
-            SKIP("No Cocoa window — dialog-role popover test skipped.");
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — dialog-role popover test skipped.");
+            FAIL("PluginViewHost setup failed in dialog-role popover test");
         }
         auto removed = f.root.remove_child(f.dialog);
         f.dialog = nullptr;
@@ -1590,7 +1597,9 @@ TEST_CASE("PluginViewHost (mac CPU) — handing the keyboard back after a popove
         FocusGuard guard;
         DialogFixture f;
         if (!f.open({})) {
-            SKIP("No Cocoa window — popover reopen test skipped.");
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — popover reopen test skipped.");
+            FAIL("PluginViewHost setup failed in popover reopen test");
         }
         PulpTestHostField* host_field =
             [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
@@ -1642,7 +1651,9 @@ TEST_CASE("PluginViewHost (mac CPU) — a dialog keeps its keys from a DAW that 
         auto* button = static_cast<DialogButton*>(controls.back().get());
         DialogFixture f;
         if (!f.open(std::move(controls))) {
-            SKIP("No Cocoa window — dialog transport test skipped.");
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — dialog transport test skipped.");
+            FAIL("PluginViewHost setup failed in dialog transport test");
         }
         pulp::view::transfer_input_focus(f.root, declining);
         [f.view syncKeyFocus];
@@ -1680,7 +1691,9 @@ TEST_CASE("PluginViewHost (mac CPU) — Tab moves between a dialog's text field 
         View* button = controls.back().get();
         DialogFixture f;
         if (!f.open(std::move(controls))) {
-            SKIP("No Cocoa window — dialog text field test skipped.");
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — dialog text field test skipped.");
+            FAIL("PluginViewHost setup failed in dialog text field test");
         }
         pulp::view::transfer_input_focus(f.root, field);
         [f.view syncKeyFocus];
@@ -1711,7 +1724,9 @@ TEST_CASE("PluginViewHost (mac CPU) — a dialog takes Tab from behind it and "
         View* staying = controls.back().get();
         DialogFixture f;
         if (!f.open(std::move(controls))) {
-            SKIP("No Cocoa window — dialog focus test skipped.");
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — dialog focus test skipped.");
+            FAIL("PluginViewHost setup failed in dialog focus test");
         }
         auto behind_owned = std::make_unique<EagerControl>();
         auto* behind = behind_owned.get();

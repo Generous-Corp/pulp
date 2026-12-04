@@ -955,6 +955,11 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
         // overlay Escape, then the focused view. Anything neither claimed is
         // the DAW's.
         const auto disposition = pulp::view::route_plugin_key(*root, offer);
+        // Overlay callbacks can synchronously tear down the editor (Escape is
+        // the common case). Never inspect focus or repaint through the old
+        // root after dispatch returns.
+        if (pulp_live_root(host) != root)
+            return true;
 
         // A dialog keeps the keys that operate it even when the focused control
         // declined them.
