@@ -151,4 +151,13 @@ bool null_audio_device_requested(const char* env_value) noexcept {
     return true;
 }
 
+bool null_audio_device_selected(const char* device_env, const char* test_offscreen_env) noexcept {
+    if (device_env && *device_env)
+        return null_audio_device_requested(device_env);
+    if (!test_offscreen_env || !*test_offscreen_env)
+        return false;
+    const std::string_view v(test_offscreen_env);
+    return v != "0" && v != "false" && v != "off" && v != "no";
+}
+
 } // namespace pulp::format::detail

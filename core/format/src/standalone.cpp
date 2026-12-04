@@ -769,19 +769,21 @@ bool StandaloneApp::start() {
         return true;
     }
 
-    // Set up audio. PULP_AUDIO_DEVICE=null renders through a real-time paced
-    // device that opens no platform audio API, so a measurement session can
-    // run the whole audio graph without touching the user's output.
+    // Set up audio. PULP_AUDIO_DEVICE=null, or a test run without an explicit
+    // device, renders through a real-time paced device that opens no platform
+    // audio API and makes no HAL query (each one draws a Microphone check).
     const auto device_env = runtime::get_env("PULP_AUDIO_DEVICE");
-    const bool null_device = !audio_system_factory_ && device_env &&
-        detail::null_audio_device_requested(device_env->c_str());
+    const auto test_env = runtime::get_env("PULP_TEST_OFFSCREEN");
+    const bool null_device =
+        !audio_system_factory_ &&
+        detail::null_audio_device_selected(device_env ? device_env->c_str() : nullptr,
+                                           test_env ? test_env->c_str() : nullptr);
     audio_system_ = audio_system_factory_ ? audio_system_factory_()
                     : null_device         ? detail::create_null_audio_system()
                                           : audio::create_audio_system();
     if (null_device) {
-        runtime::log_info(
-            "Standalone: PULP_AUDIO_DEVICE=null — rendering in real time with no "
-            "audio output device");
+        runtime::log_info("Standalone: null audio device (PULP_AUDIO_DEVICE=null or a test run) — "
+                          "rendering in real time with no audio output device");
     }
     if (!audio_system_) {
         runtime::log_error("Standalone: failed to create audio system");
