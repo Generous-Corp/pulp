@@ -18,10 +18,12 @@ measured regression against the Pulp-UI build.
   itself. Painting inside the request turns a knob drag into dozens of full
   frames on the main thread, and a repaint requested from `paint()` can
   recurse until the host crashes.
-- **Send meter and analyser data through a visual port.** Publish it from the
-  processor on a `VisualPort` channel and read it from `env.visuals` in the
-  view's `paint()`. The editor asks for a frame only when a channel has been
-  published, so the view needs no timer or clock of its own.
+- **Read meter and analyser data on the idle tick.** Sample it in the
+  editor's idle tick and repaint only when the value moved, as
+  `pulp::vellum_audio::LevelMeter::sample()` does. No timer or clock is
+  needed. Stop publishing from the processor while its output is silent, so
+  an idle editor costs nothing. Don't rely on `env.visuals`: the format
+  adapters don't supply a visual port to the editor, so it is null in a host.
 - **Don't assume a frame clock.** Motion that isn't new data (decay, easing,
   menu animation, `requestAnimationFrame`) needs a clock, and in a plug-in
   host `frame_clock()` can be null. Then clock subscribers never run, and

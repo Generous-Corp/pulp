@@ -37,14 +37,21 @@ its own `paint()` recurses until the stack runs out.
   input handler, a parameter listener, a timer, or `paint()` itself.
 - Don't: acquire a drawable or present inside a mouse, key or resize handler.
 
-**Processor data rides a `VisualPort`, not a clock.** Meters, analyser bins
-and scopes are new data from the processor. Publish them on a
-`format::VisualPort` channel and read them in the view from `env.visuals`
-(a `vellum::value::ValueFeed`) inside `paint()`. On the `editor_factory`
-route, the editor's idle tick compares each channel's publish count and calls
-`request_frame()` when one changed, so the view repaints exactly when there
-is something new and needs no timer, clock subscription or idle hook of its
-own. Nothing published means no frames.
+**Sample processor data on the idle tick; repaint only when it moved.**
+Meters, analyser bins and scopes are new data from the processor, not
+motion. Read them on the editor's idle tick and call `request_repaint()` only
+when the value changed or a decay is still visibly moving, the way
+`pulp::vellum_audio::LevelMeter::sample()` does. They need no timer and no
+clock subscription. Have the processor stop publishing while its output is
+silent, so an idle editor on a stopped transport costs nothing.
+
+`env.visuals` can be null. The editor-host contract offers a `VisualPort`
+(`EditorContext::visuals()`), and an `editor_factory` editor requests a frame
+when one of its channels publishes, but the format adapters' shared editor
+session returns no port. In a real host, reach processor data through a
+`pulp::vellum::ViewProcessor` editor, which builds the view with the
+processor in hand; its views get the idle tick through
+`pulp::vellum::EditorIdleTarget`.
 
 **`frame_clock()` can be null.** Time-driven motion that is not new data
 (decay, easing, a playhead interpolated between transport reads, CSS or
