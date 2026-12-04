@@ -617,6 +617,18 @@ release build and fails only here, with
 `kCatIndex_ADD_TO_PERFETTO_DEFINE_CATEGORIES_IF_FAILS_<line>`; lint category
 literals against that header in the plug-in's own tests.
 
+With a Vellum UI, the Perfetto check above reads differently. Built against a
+Vellum SDK that has tracing (`Vellum_TRACING` in its package config), Pulp
+traces through the Vellum foundation library: there is no
+`libpulp-perfetto.a`, the plug-in references the runtime (`nm -u` shows
+`kCategoryRegistry`), and the foundation dylib defines it. Measure an editor
+open as `editor_attach_begin` → `editor_first_present` only in such a build.
+Against a released SDK (no tracing), Pulp keeps its own Perfetto and the
+Vellum host's `editor_first_present` is never recorded.
+`tools/scripts/check_perfetto_consumer.py <image>` checks that an image carries
+no Perfetto runtime of its own; `docs/guides/tracing.md` ("With a Vellum UI")
+has the configure rules.
+
 ### Editor open out of process (AUHostingService), with spans
 
 Logic runs AU v2 plug-ins in AUHostingService, which inherits no environment.

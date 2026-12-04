@@ -68,7 +68,9 @@ FetchContent_Declare(perfetto
 # only populates — it does not add_subdirectory.
 FetchContent_MakeAvailable(perfetto)
 
-add_library(pulp-perfetto STATIC "${perfetto_SOURCE_DIR}/perfetto.cc")
+# EXCLUDE_FROM_ALL: built when something links it. A build whose runtime comes
+# from another library (pulp_tracing_set_runtime_provider below) links none.
+add_library(pulp-perfetto STATIC EXCLUDE_FROM_ALL "${perfetto_SOURCE_DIR}/perfetto.cc")
 # BUILD_INTERFACE/INSTALL_INTERFACE rather than a bare path: with PULP_TRACING=ON
 # these targets are part of the installed PulpTargets export (see
 # PulpInstallRules.cmake), so a consumer building against the SDK resolves
@@ -87,9 +89,49 @@ target_compile_options(pulp-perfetto PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/bigobj;/Zc:__cplusplus;/Zc:preprocessor;/permissive->)
 
 target_link_libraries(pulp-tracing INTERFACE pulp-perfetto)
+# The header on the interface too, not only through pulp-perfetto: a build whose
+# runtime another library provides links no pulp-perfetto but still compiles
+# the trace macros (pulp_tracing_set_runtime_provider below).
+target_include_directories(pulp-tracing INTERFACE
+    "$<BUILD_INTERFACE:${perfetto_SOURCE_DIR}>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 # Consumers include the Perfetto amalgamation through trace.hpp. Keep MSVC's
 # conforming preprocessor enabled for those consumers as well as the library
 # itself; otherwise leaked compatibility macros can rewrite generated enums.
 target_compile_options(pulp-tracing INTERFACE
     $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
 target_compile_definitions(pulp-tracing INTERFACE PULP_TRACING_ENABLED=1)
+
+# pulp_tracing_set_runtime_provider(<target>)
+#
+# Hands the Perfetto runtime to another library. A plug-in image holds one
+# Perfetto runtime; when an integration links a library that already carries
+# and exports one, Pulp must trace into it rather than add its own. <target>
+# provides the track-event storage for the categories in
+# <pulp/runtime/trace.hpp> (the same names in the same order, from the same
+# Perfetto release as PULP_PERFETTO_VERSION; the caller checks both) and
+# defines pulp::runtime::Tracing. After this call pulp::tracing links <target>
+# instead of pulp-perfetto, and core/runtime/src/trace.cpp compiles with
+# PULP_TRACING_EXTERNAL_RUNTIME=1, defining no runtime and no session of its
+# own. Development builds only, like every PULP_TRACING=ON build.
+function(pulp_tracing_set_runtime_provider provider)
+    if(NOT PULP_TRACING)
+        message(FATAL_ERROR "pulp_tracing_set_runtime_provider: PULP_TRACING is OFF")
+    endif()
+    if(NOT TARGET "${provider}")
+        message(FATAL_ERROR "pulp_tracing_set_runtime_provider: no target ${provider}")
+    endif()
+    get_target_property(_current pulp-tracing PULP_TRACING_RUNTIME_PROVIDER)
+    if(_current AND NOT _current STREQUAL provider)
+        message(FATAL_ERROR
+            "pulp_tracing_set_runtime_provider: the tracing runtime is already "
+            "provided by ${_current}; a process image holds one")
+    endif()
+    get_target_property(_links pulp-tracing INTERFACE_LINK_LIBRARIES)
+    list(REMOVE_ITEM _links pulp-perfetto)
+    list(APPEND _links "${provider}")
+    set_target_properties(pulp-tracing PROPERTIES
+        INTERFACE_LINK_LIBRARIES "${_links}"
+        PULP_TRACING_RUNTIME_PROVIDER "${provider}")
+    target_compile_definitions(pulp-tracing INTERFACE PULP_TRACING_EXTERNAL_RUNTIME=1)
+endfunction()
