@@ -113,6 +113,12 @@ set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
 # exactly as it does for the probe's compiler invocation. The checker drops a
 # -I directory that is also a system one.
 function(_pulp_ui_free_system_include_args out target)
+    # CMake's generated compiler command is authoritative for imported SYSTEM
+    # includes. Keep the property files as input provenance and diagnostic
+    # fixtures; the checker replaces their reconstructed search path with the
+    # actual target's ordered -I/-isystem arguments at test time.
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON PARENT_SCOPE)
+    set_property(TARGET "${target}" PROPERTY EXPORT_COMPILE_COMMANDS ON)
     string(MAKE_C_IDENTIFIER "${target}" _id)
     set(_context "pulp-ui-free-system-context-${_id}")
     if(NOT TARGET "${_context}")
@@ -130,7 +136,9 @@ function(_pulp_ui_free_system_include_args out target)
         "$<JOIN:$<GENEX_EVAL:$<TARGET_PROPERTY:${_context},INTERFACE_INCLUDE_DIRECTORIES>>,\n>")
     set_property(TARGET "${_context}" PROPERTY PULP_UI_FREE_SYSTEM_FILE "${_system_file}")
     set_property(TARGET "${_context}" PROPERTY PULP_UI_FREE_INCLUDE_FILE "${_include_file}")
-    set(_args "--system-include-dir-file=${_system_file}")
+    set(_args "--system-include-dir-file=${_system_file}"
+        "--compile-commands=${CMAKE_BINARY_DIR}/compile_commands.json"
+        "--compile-target=${target}" "--compile-config=$<CONFIG>")
     set(${out} "${_args}" PARENT_SCOPE)
 endfunction()
 

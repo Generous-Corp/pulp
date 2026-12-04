@@ -7,6 +7,8 @@ gives no verdict."""
 from __future__ import annotations
 
 import os
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +46,32 @@ def sysroot_flags() -> list[str]:
 
 
 class ParseTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cmake"), "CMake unavailable")
+    def test_system_context_fixture_requires_exact_entries(self) -> None:
+        script = HERE.parent.parent / "test/format_legacy_view/check_system_context.cmake"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "literal[context]"
+            root.mkdir()
+            system = root / "system.args"
+            includes = root / "include.args"
+            includes.write_text("\n".join(str(root / name) for name in
+                                          ("plain", "lookup-first", "lookup-second")))
+            for names, expected in ((("system", "conditional"), 0),
+                                    (("system-longer", "conditional"), 1),
+                                    (("system", "conditional", "inactive-longer"), 0)):
+                with self.subTest(names=names):
+                    system.write_text("\n".join(str(root / name) for name in names))
+                    result = subprocess.run(["cmake", f"-DSYSTEM_FILE={system}",
+                                             f"-DINCLUDE_FILE={includes}", f"-DROOT={root}",
+                                             "-P", str(script)], capture_output=True, text=True)
+                    self.assertEqual(bool(result.returncode), bool(expected),
+                                     result.stdout + result.stderr)
+
+    def test_filesystem_root_preserves_vellum_namespace(self) -> None:
+        self.assertEqual(closure.classify("/vellum/view.hpp", [("/", False)]),
+                         "vellum/view.hpp")
+        self.assertIsNone(closure.classify("/safe/view.hpp", [("/", False)]))
+
     def test_dependencies_reads_continued_and_escaped_rules(self) -> None:
         rule = "x: /a/shell.hpp \\\n  /a/with\\ space.hpp pulp/view/missing.hpp\n"
         self.assertEqual(closure.dependencies(rule),
@@ -409,6 +437,22 @@ class ClosureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("search list", result.stderr)
 
+    def test_whitespace_search_directory_gives_no_verdict(self) -> None:
+        root = self.ui_tree("#pragma once\n")
+        header = root / "include" / "pulp" / "format" / "shell.hpp"
+        fake = root / "fake-cxx"
+        fake.write_text(
+            "#!/bin/sh\n"
+            'for a; do src=$a; done\n'
+            f'echo "x: {header} $src"\n'
+            "printf '#include <...> search starts here:\\n   \\nEnd of search list.\\n' >&2\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        result = self.run_check(root, "pulp/format/shell.hpp", str(fake))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("search list", result.stderr)
+
     def test_report_without_the_generated_tu_gives_no_verdict(self) -> None:
         root = self.ui_tree("#pragma once\n")
         header = root / "include" / "pulp" / "format" / "shell.hpp"
@@ -463,6 +507,86 @@ class ClosureTests(unittest.TestCase):
         argv = argv_log.read_text(encoding="utf-8").split("\n")
         self.assertIn(f"-isystem{include}", argv)
         self.assertNotIn(f"-I{include}", argv)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "CMake/Ninja unavailable")
+    def test_imported_system_context_matches_real_lookup_order(self) -> None:
+        root = self.tree({"pulp/format/shell.hpp": "#include <choice.hpp>\n"})
+        for directory, contents in {
+            "imported": "#pragma once\n",
+            "plain": "#include <pulp/view/view.hpp>\n",
+            "explicit": "#pragma once\n",
+        }.items():
+            path = root / directory
+            path.mkdir()
+            (path / "choice.hpp").write_text(contents)
+        forbidden = root / "plain/pulp/view/view.hpp"
+        forbidden.parent.mkdir(parents=True)
+        forbidden.write_text("#pragma once\n")
+        (root / "probe.cpp").write_text("#include <pulp/format/shell.hpp>\n")
+        registration = (HERE.parent.parent / "test/cmake/format_legacy_view_tests.cmake").read_text()
+        helper = re.search(r"function\(_pulp_ui_free_system_include_args .*?endfunction\(\)",
+                           registration, re.S).group(0)
+        (root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.25)\nproject(context LANGUAGES CXX)\n" + helper + "\n" +
+            """add_library(imported INTERFACE IMPORTED)
+set_target_properties(imported PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/imported;${CMAKE_SOURCE_DIR}/explicit"
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/explicit")
+add_library(ordinary INTERFACE IMPORTED)
+set_target_properties(ordinary PROPERTIES SYSTEM FALSE
+    INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/imported")
+add_library(plain INTERFACE)
+target_include_directories(plain INTERFACE "${CMAKE_SOURCE_DIR}/plain")
+foreach(probe IN ITEMS system no_system ordinary)
+    add_library(probe_${probe} OBJECT probe.cpp)
+    target_include_directories(probe_${probe} PRIVATE "${CMAKE_SOURCE_DIR}/include")
+    if(probe STREQUAL ordinary)
+        target_link_libraries(probe_${probe} PRIVATE ordinary plain)
+    else()
+        target_link_libraries(probe_${probe} PRIVATE imported plain)
+    endif()
+    if(probe STREQUAL no_system)
+        set_property(TARGET probe_${probe} PROPERTY NO_SYSTEM_FROM_IMPORTED TRUE)
+    endif()
+    _pulp_ui_free_system_include_args(args probe_${probe})
+endforeach()
+""")
+        build = root / "build"
+        configured = subprocess.run(["cmake", "-S", str(root), "-B", str(build),
+                                     "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"],
+                                    capture_output=True, text=True)
+        self.assertEqual(configured.returncode, 0, configured.stdout + configured.stderr)
+        database = str(build / "compile_commands.json")
+        for probe, expected in (("system", 1), ("no_system", 0), ("ordinary", 0)):
+            with self.subTest(probe=probe):
+                includes, systems = closure.compile_include_context(database, f"probe_{probe}", "Release")
+                if probe != "ordinary":
+                    self.assertIn(str(root / "explicit"), systems)
+                self.assertEqual(str(root / "imported") in systems, probe == "system")
+                self.assertEqual(str(root / "imported") in includes, probe != "system")
+                result = self.run_check(root, "pulp/format/shell.hpp", extra=[
+                    "--compile-commands", database, "--compile-target", f"probe_{probe}",
+                    "--compile-config", "Release"])
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        # Mutation control: the former property-only reconstruction chooses
+        # the harmless imported header first, unlike the real system target.
+        old = self.run_check(root, "pulp/format/shell.hpp", extra=[
+            "--include-dir-file", str(build / "ui-free-probe_system-include-Release.args"),
+            "--system-include-dir-file", str(build / "ui-free-probe_system-system-Release.args")])
+        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+
+    def test_compile_context_refuses_missing_target_and_mixed_sources(self) -> None:
+        root = self.tree({"pulp/format/shell.hpp": "#pragma once\n"})
+        database = root / "compile_commands.json"
+        entries = [{"directory": str(root), "arguments": ["c++", "-Ione", "-o",
+                    "CMakeFiles/probe.dir/a.cpp.o", "-c", "a.cpp"]}]
+        database.write_text(json.dumps(entries))
+        with self.assertRaisesRegex(ValueError, "no compile context"):
+            closure.compile_include_context(str(database), "missing", "Release")
+        entries.append({"directory": str(root), "arguments": ["c++", "-Itwo", "-o",
+                        "CMakeFiles/probe.dir/b.cpp.o", "-c", "b.cpp"]})
+        database.write_text(json.dumps(entries))
+        with self.assertRaisesRegex(ValueError, "source-dependent"):
+            closure.compile_include_context(str(database), "probe", "Release")
 
     def test_missing_header_gives_no_verdict(self) -> None:
         root = self.tree({"pulp/format/other.hpp": "#pragma once\n"})

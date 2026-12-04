@@ -325,6 +325,21 @@ class StaleFactsGuard(unittest.TestCase):
 class GeneratorExpressionResolution(unittest.TestCase):
     """Nested conditionals from CMake's LINK_ONLY edges stay measurable."""
 
+    def test_concatenated_expressions_are_rejected(self) -> None:
+        with self.assertRaises(cc.CensusError):
+            cc.resolve_genex("$<$<BOOL:FALSE>:hidden>$<BUILD_INTERFACE:active>")
+
+    def test_empty_selected_branch_adds_no_edge(self) -> None:
+        graph = ForwardedLinkInterface.graph({"root": ["$<IF:1,,missing>", "$<IF:0,missing,>"]})
+        self.assertEqual(graph.edges["root"], [])
+
+    def test_boolean_operators_require_binary_operands(self) -> None:
+        for expression in ("$<IF:TRUE,a,b>", "$<$<NOT:OFF>:a>",
+                           "$<$<AND:1,ON>:a>", "$<$<OR:0,FALSE>:a>"):
+            with self.subTest(expression=expression), self.assertRaises(cc.CensusError):
+                cc.resolve_genex(expression)
+        self.assertEqual(cc.resolve_genex("$<IF:$<BOOL:TRUE>,a,b>"), ("name", "a"))
+
     def test_nested_bool_conditional_inside_link_only_is_reached(self) -> None:
         self.assertEqual(
             cc.resolve_genex("$<LINK_ONLY:$<$<BOOL:TRUE>:pulp-test-context>>"),

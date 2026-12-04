@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import os
 import re
 import shlex
@@ -92,7 +93,10 @@ def _search_roots(verbose: str) -> tuple[list[tuple[str, bool]], bool]:
             framework = entry.endswith(FRAMEWORK_SUFFIX)
             if framework:
                 entry = entry[: -len(FRAMEWORK_SUFFIX)]
-            roots.append((entry, framework))
+            if not entry:
+                malformed = True
+            else:
+                roots.append((entry, framework))
         elif reading:
             # Once a marker opens, every line through the closing marker must
             # be an indented search directory. Silently skipping diagnostics
@@ -174,7 +178,7 @@ def dependency_rule(make_rule: str) -> tuple[str, list[str]] | None:
 def _relative(path: str, root: str) -> str | None:
     """Return a lexical relative path, without following symlinks."""
     path = os.path.abspath(os.path.normpath(path))
-    root = os.path.abspath(os.path.normpath(root)).rstrip(os.sep)
+    root = os.path.abspath(os.path.normpath(root))
     try:
         if os.path.commonpath((path, root)) != root:
             return None
@@ -281,6 +285,54 @@ def classify(dep: str, roots: list[tuple[str, bool]] | list[str]) -> str | None:
     return None
 
 
+def compile_include_context(database: str, target: str, config: str) -> tuple[list[str], list[str]]:
+    """Read include order and classification emitted for the actual target.
+
+    Imported SYSTEM and consumer NO_SYSTEM_FROM_IMPORTED are generator
+    semantics, not INTERFACE_SYSTEM_INCLUDE_DIRECTORIES entries. The compile
+    database preserves both, including conditional and transitive imports.
+    Refuse heterogeneous source contexts instead of choosing a safe subset.
+    """
+    with open(database, encoding="utf-8") as stream:
+        entries = json.load(stream)
+    contexts = []
+    marker = f"/CMakeFiles/{target}.dir/"
+    for entry in entries:
+        argv = entry.get("arguments") or shlex.split(entry["command"])
+        output = entry.get("output", "")
+        if not output and "-o" in argv:
+            output = argv[argv.index("-o") + 1]
+        if marker not in "/" + output.replace(os.sep, "/"):
+            continue
+        configurations = [arg.split("=", 1)[1].strip('"') for arg in argv
+                          if arg.startswith("-DCMAKE_INTDIR=")]
+        if configurations and configurations != [config]:
+            continue
+        includes, systems = [], []
+        index = 0
+        while index < len(argv):
+            arg = argv[index]
+            if arg.startswith("@") or arg.startswith(("-iquote", "-idirafter")):
+                raise ValueError(f"unsupported include context argument: {arg}")
+            for prefix, dest in (("-isystem", systems), ("-I", includes)):
+                if arg.startswith(prefix):
+                    value = arg[len(prefix):]
+                    if not value:
+                        index += 1
+                        value = argv[index]
+                    if not os.path.isabs(value):
+                        value = os.path.join(entry["directory"], value)
+                    dest.append(os.path.normpath(value))
+                    break
+            index += 1
+        contexts.append((includes, systems))
+    if not contexts:
+        raise ValueError(f"no compile context for {target} ({config}) in {database}")
+    if any(context != contexts[0] for context in contexts[1:]):
+        raise ValueError(f"source-dependent include contexts for {target}; no single closure context")
+    return contexts[0]
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True)
@@ -291,6 +343,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--flag", action="append", default=[])
     parser.add_argument("--system-include-dir", action="append", default=[])
     parser.add_argument("--system-include-dir-file", action="append", default=[])
+    parser.add_argument("--compile-commands")
+    parser.add_argument("--compile-target")
+    parser.add_argument("--compile-config", default="")
     parser.add_argument("--arch", action="append", default=[])
     args = parser.parse_args(argv[1:])
 
@@ -322,6 +377,15 @@ def main(argv: list[str]) -> int:
         return 2
     include_dirs = [*args.include_dir, *include_file_entries]
     system_dirs = [*args.system_include_dir, *system_file_entries]
+    if args.compile_commands or args.compile_target:
+        try:
+            if not args.compile_commands or not args.compile_target:
+                raise ValueError("compile database and target must be supplied together")
+            include_dirs, system_dirs = compile_include_context(
+                args.compile_commands, args.compile_target, args.compile_config)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            print(f"FAIL: could not read effective include context: {exc}; no verdict", file=sys.stderr)
+            return 2
     args.include_dir = include_dirs
     args.system_include_dir = system_dirs
     results = []

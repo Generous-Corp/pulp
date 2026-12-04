@@ -117,6 +117,8 @@ def _genex_parts(text: str) -> tuple[str, str | None]:
     if not text.startswith("$<") or not text.endswith(">") or not _balanced(text):
         raise CensusError(f"unparsable generator expression in link property: {text!r}")
     inner = text[2:-1]
+    if not _balanced(inner):
+        raise CensusError(f"expected one complete generator expression: {text!r}")
     depth = 0
     index = 0
     while index < len(inner):
@@ -171,7 +173,9 @@ def _condition_value(expression: str) -> bool:
     """Evaluate the boolean generator expressions used in link properties."""
     text = expression.strip()
     if not text.startswith("$<"):
-        return _cmake_bool(text)
+        if text not in {"0", "1"}:
+            raise CensusError(f"boolean operand must be 0 or 1: {expression!r}")
+        return text == "1"
     head, body = _genex_parts(text)
     if body is None:
         raise CensusError(f"unsupported generator-expression condition {expression!r}")
@@ -235,7 +239,7 @@ def resolve_genex(entry: str) -> tuple[str, str] | None:
 
     if text.startswith("$<"):
         raise CensusError(f"generator expression left unresolved: {entry!r}")
-    return ("name", text)
+    return ("name", text) if text else None
 
 
 # ── graph ───────────────────────────────────────────────────────────────────
