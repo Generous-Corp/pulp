@@ -617,6 +617,14 @@ class MainTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-boolean"):
                 pc.cli_ui_mode_record(build)
 
+            (build / "CMakeCache.txt").write_text(
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF\n"
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                pc.cli_ui_mode_record(build)
+
     def test_main_preserves_broker_only_historical_darwin_payload(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)

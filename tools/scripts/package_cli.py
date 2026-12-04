@@ -306,8 +306,12 @@ def cli_ui_mode_record(build_dir: Path) -> str:
     the option, so its UI is Pulp's own. Any other value is refused.
     """
     cache = (build_dir / "CMakeCache.txt").read_text(encoding="utf-8")
-    match = re.search(r"(?m)^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=(.*)$", cache)
-    value = match.group(1).strip().upper() if match else "OFF"
+    matches = re.findall(r"(?m)^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=(.*)$", cache)
+    if len(matches) > 1:
+        raise ValueError(
+            "PULP_UI_FROM_VELLUM_IN_TREE must have exactly one cache entry"
+        )
+    value = matches[0].strip().upper() if matches else "OFF"
     if value not in {"ON", "OFF", "TRUE", "FALSE", "1", "0", "YES", "NO"}:
         raise ValueError(f"PULP_UI_FROM_VELLUM_IN_TREE has non-boolean value {value!r}")
     record = {
