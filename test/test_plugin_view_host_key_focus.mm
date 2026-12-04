@@ -181,7 +181,7 @@ public:
 
     bool on_key_event(const KeyEvent& e) override {
         auto& hook = key_event_hook();
-        if (hook && e.is_down && e.key == KeyCode::enter) {
+        if (hook && e.is_down && (e.key == KeyCode::enter || e.key == KeyCode::tab)) {
             hook();
             return true;
         }
@@ -1159,6 +1159,18 @@ TEST_CASE("PluginViewHost (mac CPU) — a host that moves the keyboard while "
         [pulp_view syncKeyFocus];
         CHECK(window.firstResponder == host_field);
 
+        // A real host grab suppresses only the overlay that was displaced. A
+        // later dialog opened by a shortcut must be allowed to claim Escape.
+        popover->release_overlay();
+        auto replacement_overlay_owned = std::make_unique<FocusRecordingView>();
+        auto* replacement_overlay = replacement_overlay_owned.get();
+        replacement_overlay->text_input = false;
+        replacement_overlay->set_overlay_consumes_outside_click(true);
+        root.add_child(std::move(replacement_overlay_owned));
+        replacement_overlay->claim_overlay();
+        [pulp_view syncKeyFocus];
+        CHECK(window.firstResponder == pulp_view);
+
         host->detach();
         host.reset();
         [window close];
@@ -1413,6 +1425,46 @@ struct DialogFixture {
     }
 };
 
+TEST_CASE("PluginViewHost (mac CPU) — modal Tab keeps a same-address replacement focused",
+          "[plugin-view-host][key-focus][mac][cpu][modal][lifetime]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        auto editor_owned = std::make_unique<ReusedAddressTextEditor>();
+        auto* editor = editor_owned.get();
+        std::vector<std::unique_ptr<View>> controls;
+        controls.push_back(std::move(editor_owned));
+        controls.push_back(std::make_unique<DialogButton>());
+        DialogFixture f;
+        if (!f.open(std::move(controls)))
+            SKIP("No Cocoa window — modal same-address test skipped.");
+
+        ReusedAddressTextEditor* replacement = nullptr;
+        bool same_address = false;
+        ReusedAddressTextEditor::key_event_hook() = [&] {
+            auto removed = f.dialog->remove_child(editor);
+            removed.reset();
+            auto replacement_owned = std::make_unique<ReusedAddressTextEditor>();
+            replacement = replacement_owned.get();
+            same_address = replacement == editor;
+            replacement->set_focusable(true);
+            replacement->set_bounds({40, 120, 90, 30});
+            f.dialog->add_child(std::move(replacement_owned));
+            replacement->on_focus_changed(true);
+            replacement->claim_input_focus();
+        };
+        editor->claim_input_focus();
+        [f.view syncKeyFocus];
+        REQUIRE(f.window != nil);
+        f.press(48, @"\t");
+        ReusedAddressTextEditor::key_event_hook() = {};
+        REQUIRE(same_address);
+        REQUIRE(replacement != nullptr);
+        CHECK(View::focused_input_ == replacement);
+        CHECK(replacement->has_focus());
+        CHECK(replacement->lost_count == 0);
+    }
+}
+
 // A text field or an open menu left focused behind a dialog is as inert as the
 // rest of the content behind it: no key reaches it, Tab moves the focus into
 // the dialog, and Musical Typing keys reach the DAW instead of being typed.
@@ -1462,8 +1514,17 @@ TEST_CASE("PluginViewHost (mac CPU) — a field or menu focused behind a dialog 
             CHECK(field->text().empty());
             CHECK(combo->selected() == selected_before);
 
+            if (!menu) {
+                field->set_marked_text("composing", 0, 0);
+                f.press(0, @"a");
+                CHECK(field->has_marked_text());
+                CHECK(field->text().empty());
+                f.press(0, @"a", NSEventModifierFlagCommand);
+                CHECK(field->has_marked_text());
+                CHECK(field->text().empty());
+            }
             f.press(0, @"a");
-            CHECK(f.daw.forwardedKeyDowns == 1);
+            CHECK(f.daw.forwardedKeyDowns == (menu ? 1 : 3));
             CHECK(field->text().empty());
 
             f.press(48, @"\t");
