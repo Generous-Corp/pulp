@@ -132,9 +132,8 @@ std::unique_ptr<SessionVisualPort> make_visual_port(Processor& processor) {
         return std::make_unique<SessionVisualPort>(std::move(inner));
     }
     bool leased = false;
-    processor.visit_value_channels([&](view::ValueChannelSet* channels) {
-        leased = channels != nullptr;
-    });
+    processor.visit_value_channels(
+        [&](view::ValueChannelSet* channels) { leased = channels != nullptr; });
     if (leased) {
         static std::atomic<bool> reported{false};
         if (!reported.exchange(true))
