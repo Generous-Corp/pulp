@@ -130,6 +130,20 @@ def frames_of(run, pred):
     return ssum(run, pred, "cpu_draws" if cpu_drawn(run) else "presents")
 
 
+def incomplete_reopens(per_run):
+    """Reopen attempts that failed, or attached but never reached content. Every requested attempt
+    is recorded, so a failure counts instead of shrinking the sample the latency is taken from."""
+    return sum(1 for r in per_run for x in r if not x.get("ok", True) or x.get("first_content_ms", -1) < 0)
+
+
+def rejected_resizes(run):
+    return sum(1 for s in run["steps"] for x in s.get("resize_results", []) if x != "ok")
+
+
+def render_errors(runs):
+    return sum(r.get("render_errors", 0) for r in runs)
+
+
 def resize_frames(run):
     return [f for s in run["steps"] for f in s.get("resize_step_frames", [])]
 
@@ -246,7 +260,11 @@ def gates(a_runs, b_runs):
 
     b_rf = [f for r in b_runs for f in resize_frames(r)]
     a_rf = [f for r in a_runs for f in resize_frames(r)]
-    if not b_rf:
+    rej_b, rej_a = sum(rejected_resizes(r) for r in b_runs), sum(rejected_resizes(r) for r in a_runs)
+    if rej_b > rej_a:
+        g("resize-one-frame", "FAIL", f"resize requests B did not perform: {rej_b} (A {rej_a}); a refused "
+                                      "resize presents nothing and must not count as one frame per step")
+    elif not b_rf:
         g("resize-one-frame", "INCONCLUSIVE", "no live_resize step in the script")
     elif sum(b_rf) == 0 and all(r and ssum(r, lambda n: n == "live_resize", "cpu_draws") for r in b_runs):
         g("resize-one-frame", "INCONCLUSIVE", "B draws on the CPU (no Metal frames to count)")
@@ -307,6 +325,9 @@ def gates(a_runs, b_runs):
     rt_bad = rt_policy_problem(a_runs + b_runs)
     if ra is None or rb is None:
         g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
+    elif render_errors(a_runs + b_runs):
+        g("audio-unchanged", "INCONCLUSIVE", f"render calls failed (A {render_errors(a_runs)}, B "
+                                             f"{render_errors(b_runs)} blocks); their output was not recorded")
     elif rt_bad:
         g("audio-unchanged", "INCONCLUSIVE", f"{rt_bad}, so overrun counts may be scheduling, not the plug-in")
     else:
@@ -318,9 +339,12 @@ def gates(a_runs, b_runs):
     rb_ = [r.get("reopens", []) for r in b_runs]
     if not any(rb_) or not any(ra_):
         g("reopen", "n/a", "no reopen step in the script")
+    elif incomplete_reopens(rb_) > incomplete_reopens(ra_):
+        g("reopen", "FAIL", f"reopen attempts that failed or never showed content: B {incomplete_reopens(rb_)} "
+                            f"of {sum(map(len, rb_))}, A {incomplete_reopens(ra_)} of {sum(map(len, ra_))}")
     else:
         def content(rs):
-            return [x["first_content_ms"] for r in rs for x in r if x["first_content_ms"] >= 0]
+            return [x["first_content_ms"] for r in rs for x in r if x.get("ok", True) and x["first_content_ms"] >= 0]
 
         def growth(rs, key):
             per = [(r[-1][key] - r[0][key]) / max(1, len(r) - 1) for r in rs if len(r) > 1]
@@ -342,7 +366,9 @@ def gates(a_runs, b_runs):
         ab = [aligned_null_db(a_runs[0], r) for r in b_runs]
         lags = [round(x[1], 1) for x in ab if x[1] is not None]
         aa_m, ab_m = median(aa), median([x[0] for x in ab])
-        if aa_m is None or ab_m is None:
+        if render_errors(a_runs + b_runs):
+            g("audio-with-editor", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
+        elif aa_m is None or ab_m is None:
             g("audio-with-editor", "INCONCLUSIVE", "runs lack the event or audio-start timing to align")
         else:
             g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
@@ -353,7 +379,7 @@ def gates(a_runs, b_runs):
 
     def after_close(r):
         return sum(s.get("drawables_no_window", 0) for s in r["steps"]
-                   if s["name"] == "end" or s["name"].startswith("reopen_close_"))
+                   if s["name"] in ("end", "final_close") or s["name"].startswith("reopen_close_"))
     if any("drawables_no_window" in s for r in b_runs for s in r["steps"]):
         wa_, wb_ = max(after_close(r) for r in a_runs), max(after_close(r) for r in b_runs)
         g("no-window-after-close", "pass" if wb_ <= wa_ else "FAIL",
@@ -396,6 +422,20 @@ def flashes(frames, threshold=1.5, max_len=3):
     return out
 
 
+def frame_evidence_problem(check, side):
+    """Why one --check-frames run cannot support the frame gates, or None. Every open reports the
+    frames it presented in the window (expected), read back (observed) and failed to read back."""
+    opens = [("open", check.get("opens_frames"))] + [(f"reopen {x.get('index')}", x) for x in check.get("reopens", [])]
+    for name, o in opens:
+        if not isinstance(o, dict):
+            return f"{side} {name}: no frame accounting recorded"
+        if o.get("frames_unreadable", 0) > 0:
+            return f"{side} {name}: {o['frames_unreadable']} of {o.get('frames_expected')} presented frames could not be read back"
+        if o.get("frames_expected", 0) > 0 and o.get("frames_observed", 0) == 0:
+            return f"{side} {name}: presented {o['frames_expected']} frames, none read back"
+    return None
+
+
 def frame_gates(a_check, b_check):
     """Gates over every presented frame of one --check-frames run per build."""
     out = []
@@ -408,10 +448,23 @@ def frame_gates(a_check, b_check):
     # after close) reaches no screen; runs recorded before the flag existed count every frame.
     fa = [f for f in a_check.get("checked_frames", []) if f.get("in_window", True)]
     fb = [f for f in b_check.get("checked_frames", []) if f.get("in_window", True)]
+    names = ("no-empty-frame", "close-clean", "no-flash", "size-stable")
+    if not b_check:
+        for n in names:
+            g(n, "INCONCLUSIVE", "no --check-frames run")
+        return out
+    blind = frame_evidence_problem(a_check, "A") or frame_evidence_problem(b_check, "B")
+    if blind:
+        for n in names:
+            g(n, "INCONCLUSIVE", blind)
+        return out
     if not fb:
-        why = "B presented no Metal frames (a CPU-drawn editor)" if b_check else "no --check-frames run"
-        for n in ("no-empty-frame", "close-clean", "no-flash", "size-stable"):
-            g(n, "INCONCLUSIVE" if not b_check else "n/a", why)
+        if cpu_drawn(b_check):
+            for n in names:
+                g(n, "n/a", "B drew on the CPU and presented no Metal frame")
+        else:
+            for n in names:
+                g(n, "INCONCLUSIVE", "B presented no readable in-window frame and did not draw on the CPU")
         return out
     # Each open (the first one, then every reopen_<k>) may present blank frames before its first
     # content; after that, a uniform frame is an empty frame the user saw.
@@ -430,7 +483,7 @@ def frame_gates(a_check, b_check):
             seen_content = False
         if not blank(f):
             seen_content = True
-        elif seen_content and f["step"] not in ("end",) and not f["step"].startswith("reopen_close_"):
+        elif seen_content and f["step"] not in ("end", "final_close") and not f["step"].startswith("reopen_close_"):
             empty.append(f)
     if not seen_content:
         never = True
@@ -440,7 +493,7 @@ def frame_gates(a_check, b_check):
       + ("; an open of B never presented content" if never else ""))
     def closing_blanks(frames):
         return sum(1 for f in frames if (f["uniform"] or f.get("nondominant_pct", 100.0) < 2.0)
-                   and (f["step"] == "end" or f["step"].startswith("reopen_close_")))
+                   and (f["step"] in ("end", "final_close") or f["step"].startswith("reopen_close_")))
     cb_, ca_ = closing_blanks(fb), closing_blanks(fa)
     g("close-clean", "pass" if cb_ <= ca_ else "FAIL",
       f"blank frames presented while the editor closes: B {cb_}, A {ca_}")
@@ -579,6 +632,9 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
     data = json.loads(Path(out_json).read_text(encoding="utf-8"))
+    if data.get("schema_version") != SCHEMA_VERSION:
+        raise SystemExit(f"editor_ab: {probe} wrote probe schema {data.get('schema_version')!r}; "
+                         f"this editor_ab reads schema {SCHEMA_VERSION}")
     problem = foreign_images(bundle, data.get("loaded_images", ""))
     if problem:
         raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
@@ -603,6 +659,9 @@ def report(label, meta, per_scale):
         lines += [f"| {g['gate']} | {g['verdict']} | {g['evidence']} |" for g in gate_rows]
         lines.append("")
     return "\n".join(lines) + "\n"
+
+
+SCHEMA_VERSION = 2
 
 
 def parse_scales(text):
@@ -637,6 +696,10 @@ def validate_saved(saved):
                 return f"{scale}x {side.upper()} has {len(rs or [])} runs; need a cold run plus at least one warm run"
             if any(not isinstance(r, dict) or not r.get("steps") for r in rs):
                 return f"{scale}x {side.upper()} has a run with no recorded steps"
+            versions = sorted({r.get("schema_version") for r in rs}, key=str)
+            if versions != [SCHEMA_VERSION]:
+                return (f"{scale}x {side.upper()} runs carry probe schema {versions}; this editor_ab reads "
+                        f"schema {SCHEMA_VERSION}, so rerun with a matching probe")
     return None
 
 

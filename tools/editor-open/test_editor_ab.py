@@ -23,7 +23,7 @@ def step(name, **kw):
 
 def run(animating=True, **over):
     """A well-behaved run: one knob drag, a live resize at one frame per step, two watch steps."""
-    r = {"editor_open_ms": 50.0, "editor_first_frame_ms": 20.0, "editor_first_content_ms": 40.0, "load_ms": 4.0, "max_rss_bytes": 100 << 20,
+    r = {"schema_version": 2, "editor_open_ms": 50.0, "editor_first_frame_ms": 20.0, "editor_first_content_ms": 40.0, "load_ms": 4.0, "max_rss_bytes": 100 << 20,
          "latency_samples": 0, "output_rms_db_editor_closed": -15.05, "state_ok": True, "attach_frames": 1,
          "steps": [
              step("audio_editor_closed"),
@@ -229,8 +229,17 @@ def frames_ok():
     return {"checked_frames": fs}
 
 
+def accounted(check):
+    """A --check-frames run whose every presented frame was read back."""
+    c = dict(check)
+    n = len(c.get("checked_frames", []))
+    c.setdefault("opens_frames", {"frames_expected": n, "frames_observed": n, "frames_unreadable": 0})
+    c.setdefault("steps", [])
+    return c
+
+
 def fgate(a, b, name):
-    return next(g for g in editor_ab.frame_gates(a, b) if g["gate"] == name)["verdict"]
+    return next(g for g in editor_ab.frame_gates(accounted(a), accounted(b)) if g["gate"] == name)["verdict"]
 
 
 class FrameGates(unittest.TestCase):
@@ -303,6 +312,50 @@ def reopens(content=150.0, foot_step=5.0, layer_step=1):
             for k in range(5)]
 
 
+class FrameEvidence(unittest.TestCase):
+    def gate_of(self, a, b, name="no-empty-frame"):
+        return next(g for g in editor_ab.frame_gates(a, b) if g["gate"] == name)["verdict"]
+
+    def test_unreadable_frames_make_the_frame_gates_inconclusive(self):
+        b = accounted(frames_ok())
+        b["opens_frames"] = {"frames_expected": 14, "frames_observed": 12, "frames_unreadable": 2}
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "INCONCLUSIVE")
+
+    def test_no_frames_and_no_cpu_drawing_is_inconclusive_not_cpu_drawn(self):
+        b = {"checked_frames": [], "opens_frames": {"frames_expected": 0, "frames_observed": 0, "frames_unreadable": 0},
+             "steps": [step("editor_open")]}
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "INCONCLUSIVE")
+
+    def test_a_cpu_drawn_editor_is_not_applicable(self):
+        b = {"checked_frames": [], "opens_frames": {"frames_expected": 0, "frames_observed": 0, "frames_unreadable": 0},
+             "steps": [step("editor_open", cpu_draws=3)]}
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "n/a")
+
+    def test_a_reopen_with_frames_presented_and_none_read_is_inconclusive(self):
+        b = accounted(frames_ok())
+        b["reopens"] = [{"index": 0, "ok": True, "frames_expected": 5, "frames_observed": 0, "frames_unreadable": 0}]
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "INCONCLUSIVE")
+
+
+class ProbeContract(unittest.TestCase):
+    def test_a_rejected_resize_is_not_one_frame_per_step(self):
+        b = [with_step(r, "live_resize", resize_results=["ok"] * 5 + ["rejected"] * 5) for r in runs()]
+        self.assertEqual(gate(runs(), b, "resize-one-frame"), "FAIL")
+
+    def test_render_errors_make_the_audio_gates_inconclusive(self):
+        b = [dict(r, render_errors=3) for r in runs()]
+        self.assertEqual(gate(runs(), b, "audio-unchanged"), "INCONCLUSIVE")
+
+    def test_drawing_after_the_final_close_fails(self):
+        a = [dict(r, steps=r["steps"] + [step("final_close", drawables_no_window=0)]) for r in runs()]
+        b = [dict(r, steps=r["steps"] + [step("final_close", drawables_no_window=4)]) for r in runs()]
+        self.assertEqual(gate(a, b, "no-window-after-close"), "FAIL")
+
+    def test_a_run_from_another_probe_schema_is_refused(self):
+        saved = {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": [dict(r, schema_version=1) for r in runs(3)]}}}
+        self.assertIn("schema", editor_ab.validate_saved(saved))
+
+
 class Reopen(unittest.TestCase):
     def test_same_as_reference_passes(self):
         self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens()), "reopen"), "pass")
@@ -312,6 +365,20 @@ class Reopen(unittest.TestCase):
 
     def test_faster_memory_growth_fails(self):
         self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens(foot_step=20.0)), "reopen"), "FAIL")
+
+    def test_a_failed_first_reopen_attempt_fails(self):
+        def failing():
+            rs = reopens()
+            rs[0] = dict(rs[0], ok=False, first_content_ms=-1.0)
+            return rs
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=failing()), "reopen"), "FAIL")
+
+    def test_a_reopen_that_attaches_but_never_shows_content_fails(self):
+        def blank():
+            rs = reopens()
+            rs[-1] = dict(rs[-1], first_content_ms=-1.0)
+            return rs
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=blank()), "reopen"), "FAIL")
 
     def test_leaking_a_layer_per_reopen_fails(self):
         self.assertEqual(gate(runs(reopens=reopens(layer_step=0)), runs(reopens=reopens(layer_step=1)), "reopen"), "FAIL")
