@@ -3443,3 +3443,64 @@ TEST_CASE("Vellum editor automation reports a scaled or scrolled control where a
         CHECK(gain->value() > before);
     }
 }
+
+#if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+// An editor package built on editor_factory<> has its processor's editor prewarm
+// serviced by Vellum's worker with no scripted-editor package linked in: the
+// scheduler is installed by editor.hpp, in this image, and the worker and its
+// counters live in the Vellum view library.
+#include <vellum/view/scripted_ui_prewarm.hpp>
+#include "support/portable_env.hpp"
+namespace {
+
+// Larger than the bytecode cache's size floor, and unique to this test.
+std::string prewarmed_script() {
+    std::string source = "var prewarmedByEditorFactory = 1;\n";
+    for (int i = 0; i < 400; ++i)
+        source += "function editorFactoryPrewarm" + std::to_string(i) + "(a, b) { return a + b + " +
+                  std::to_string(i) + "; }\n";
+    return source;
+}
+
+class PrewarmProcessor final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor descriptor;
+        descriptor.bundle_id = "test.vellum.editor-factory-prewarm";
+        descriptor.name = "Editor factory prewarm";
+        return descriptor;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+    EditorPrewarm editor_prewarm() const override {
+        return {{script}, {}};
+    }
+    std::string script = prewarmed_script();
+};
+
+} // namespace
+
+TEST_CASE("An editor-factory package has its editor prewarm serviced off the main thread",
+          "[pulp-vellum][editor-prewarm]") {
+    // Format-core declines a prewarm in CI, headless and test environments.
+    for (const char* name : {"CI", "PULP_HEADLESS", "PULP_TEST_MODE", "PULP_DISABLE_PLUGIN_EDITOR"})
+        pulp::test::set_env_var(name, "0");
+    pulp::test::set_env_var("PULP_EDITOR_PREWARM", "1");
+    pulp::test::set_env_var("DISPLAY", ":0");
+    pulp::format::detail::reset_editor_prewarm_requests_for_tests();
+    PrewarmProcessor processor;
+    const auto before = ::vellum::view::scripted_ui_prewarm_stats();
+
+    // The request a CLAP/VST3/AU adapter makes at instantiation. Nothing in
+    // this executable links the scripted editor package or creates a factory.
+    REQUIRE(pulp::format::request_editor_prewarm(processor));
+
+    REQUIRE(::vellum::view::wait_for_scripted_ui_prewarm(std::chrono::seconds(20)));
+    const auto after = ::vellum::view::scripted_ui_prewarm_stats();
+    CHECK(after.requests == before.requests + 1);
+    CHECK(after.scripts_compiled == before.scripts_compiled + 1);
+}
+#endif

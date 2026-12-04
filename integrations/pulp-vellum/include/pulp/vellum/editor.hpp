@@ -61,8 +61,8 @@ namespace detail {
 /// editor opens. Format adapters ask for this right after a host instantiates
 /// the plug-in, long before any editor factory runs, so the scheduler is
 /// installed when the image loads, not when the first editor is created.
-PULP_FORMAT_IMAGE_LOCAL inline void schedule_editor_prewarm(
-    const format::Processor::EditorPrewarm& request) {
+PULP_FORMAT_IMAGE_LOCAL inline void
+schedule_editor_prewarm(const format::Processor::EditorPrewarm& request) {
     ::vellum::view::prewarm_scripted_ui({
         {request.scripts.begin(), request.scripts.end()},
         {request.materialized_documents.begin(), request.materialized_documents.end()},

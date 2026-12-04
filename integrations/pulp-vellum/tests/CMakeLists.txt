@@ -144,20 +144,6 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             # The live-swap UI stage over a real Vellum scripted session.
             target_sources(pulp-test-pulp-vellum-editor PRIVATE test_scripted_ui_swap_unit.cpp)
         endif()
-        if(TARGET Vellum::MirrorView_script)
-            # An editor package that never links the scripted editor still has
-            # its editor prewarm serviced: the scheduler comes from editor.hpp.
-            add_executable(pulp-test-vellum-editor-factory-prewarm
-                test_editor_factory_prewarm.cpp)
-            target_link_libraries(pulp-test-vellum-editor-factory-prewarm PRIVATE
-                pulp::vellum Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)
-            add_test(NAME pulp-vellum-editor-factory-prewarm
-                COMMAND ${CMAKE_COMMAND} -E env CI=0 PULP_HEADLESS=0 PULP_TEST_MODE=0
-                    PULP_DISABLE_PLUGIN_EDITOR=0 PULP_EDITOR_PREWARM=1 DISPLAY=:0
-                    $<TARGET_FILE:pulp-test-vellum-editor-factory-prewarm>)
-            set_tests_properties(pulp-vellum-editor-factory-prewarm PROPERTIES
-                LABELS pulp-vellum-editor TIMEOUT 60)
-        endif()
         if(TARGET pulp-vellum-scripted)
             add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)
             target_include_directories(pulp-test-vellum-scripted-wiring PRIVATE ${PULP_ROOT_DIR}/test)
