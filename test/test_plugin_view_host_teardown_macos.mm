@@ -100,7 +100,7 @@ Closed open_and_close(Use use, bool detach_first) {
     return out;
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("CPU plug-in host: closing the editor releases its view and layer on every reopen",
           "[plugin-view-host][teardown][macos]") {
@@ -128,7 +128,8 @@ TEST_CASE("GPU plug-in host: closing an editor releases its view and CAMetalLaye
     [NSApplication sharedApplication];
     for (int i = 0; i < kOpens; ++i) {
         const auto closed = open_and_close(Use::gpu_unattached, /*detach_first=*/true);
-        if (!closed.ran) SKIP("no Dawn/Metal adapter in this process");
+        if (!closed.ran)
+            SKIP("no Dawn/Metal adapter in this process");
         CHECK(closed.view == nil);
         CHECK(closed.layer == nil);
     }
@@ -145,7 +146,8 @@ TEST_CASE("GPU plug-in host: a closed editor gives up its layer's drawables",
         View root;
         auto host = make_host(root, /*use_gpu=*/true);
         REQUIRE(host);
-        if (host->gpu_surface() == nullptr) SKIP("no Dawn/Metal adapter in this process");
+        if (host->gpu_surface() == nullptr)
+            SKIP("no Dawn/Metal adapter in this process");
         NSWindow* window = hidden_window();
         held = (CAMetalLayer*)((__bridge NSView*)host->native_handle()).layer;
         REQUIRE([held isKindOfClass:[CAMetalLayer class]]);
@@ -168,11 +170,12 @@ TEST_CASE("GPU plug-in host: a presenting editor reopens and releases its view",
     for (int detach_first : {1, 0}) {
         for (int i = 0; i < kOpens; ++i) {
             const auto closed = open_and_close(Use::gpu_presenting, detach_first != 0);
-            if (!closed.ran) SKIP("no Dawn/Metal adapter in this process");
+            if (!closed.ran)
+                SKIP("no Dawn/Metal adapter in this process");
             CHECK(closed.view == nil);
         }
     }
 }
 #endif
 
-#endif  // TARGET_OS_OSX
+#endif // TARGET_OS_OSX
