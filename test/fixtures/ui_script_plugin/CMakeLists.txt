@@ -76,6 +76,13 @@ pulp_add_plugin(PulpUiScriptVellumFixture
     UI_SCRIPT         ui/main.js
     UI_ENGINE         vellum
 )
+# A kit replaces the script the plug-in was declared with after the plug-in
+# exists. The editor must then run, and be served build-time bytecode for, the
+# kit's script (ui/kit/main.js), not the declared one.
+add_library(PulpUiScriptFixtureKit INTERFACE)
+set_target_properties(PulpUiScriptFixtureKit PROPERTIES
+    PULP_UI_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/ui/kit/main.js")
+pulp_use_kit_ui(PulpUiScriptVellumFixture PulpUiScriptFixtureKit)
 if(TARGET PulpUiScriptVellumFixture_AU)
     target_compile_definitions(PulpUiScriptVellumFixture_AU PRIVATE
         PULP_UI_SCRIPT_FIXTURE_AU_CLASS=PulpUiScriptVellumFixtureAU)
@@ -85,7 +92,7 @@ endif()
 # runtime read of the checkout; declare it so selectors account for it.
 if(TARGET PulpUiScriptVellumFixture_Standalone AND PULP_DEV_BUILD)
     pulp_test_data(PulpUiScriptVellumFixture_Standalone
-        PATHS test/fixtures/ui_script_plugin/ui/main.js
+        PATHS test/fixtures/ui_script_plugin/ui/kit/main.js
         NO_DEFINE)
 endif()
 # A UI_ENGINE vellum plug-in built on a Pulp-view SDK, like one on a Vellum-UI
@@ -227,7 +234,7 @@ if(TARGET PulpUiScriptVellumFixture_Standalone AND PULP_DEV_BUILD)
     add_test(NAME ui-script-plugin-standalone-registers-script
         COMMAND ${CMAKE_COMMAND}
             "-DIMAGE=$<TARGET_FILE:PulpUiScriptVellumFixture_Standalone>"
-            "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/ui/main.js"
+            "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/ui/kit/main.js"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_image_registers_script.cmake")
     set_tests_properties(ui-script-plugin-standalone-registers-script PROPERTIES
         LABELS "pr;format;scripted-ui;pulp-vellum" TIMEOUT 60

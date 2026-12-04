@@ -128,7 +128,9 @@ void print_bytecode_stats() {
                      static_cast<unsigned long long>(stats.compiles));
         return;
     }
-    std::fprintf(stderr, "PROBE: bytecode stats unavailable\n");
+    std::fprintf(stderr, "PROBE: stats unavailable: SDK hides "
+                         "vellum::view::script_bytecode_cache_stats "
+                         "(symbol _ZN6vellum4view27script_bytecode_cache_statsEv)\n");
 }
 
 int main(int argc, char** argv) {
