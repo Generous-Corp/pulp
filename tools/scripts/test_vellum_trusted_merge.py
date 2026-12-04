@@ -32,7 +32,7 @@ class VellumTrustedMergeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp.name)
-        git(self.repo, "init", "-q")
+        git(self.repo, "init", "-q", "--object-format=sha256")
         git(self.repo, "config", "user.name", "Test")
         git(self.repo, "config", "user.email", "test@example.invalid")
         (self.repo / "shared.txt").write_text("base\n", encoding="utf-8")
@@ -121,9 +121,9 @@ class VellumTrustedMergeTests(unittest.TestCase):
         self.assertRegex(output.read_text(), r"^([0-9a-f]{64}|[0-9a-f]{40})\n$")
 
     def test_a_short_prefix_of_a_sha256_id_is_rejected(self) -> None:
-        full_head = "a" * 64
+        full_head = self.base
         self.assertEqual(MERGE.SHA_RE.fullmatch(full_head).group(), full_head)
-        with self.assertRaises(MERGE.TrustedMergeError):
+        with self.assertRaisesRegex(MERGE.TrustedMergeError, "expected exact commit"):
             MERGE._exact_commit(self.repo, full_head[:40], "head")
         for length in range(41, 64):
             with self.subTest(length=length):

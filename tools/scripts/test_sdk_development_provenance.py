@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,14 +35,6 @@ def stamp_script(os_name, arch_list):
 
 
 class AdoptionTest(unittest.TestCase):
-    def test_source_sha_requires_a_complete_sha1_or_sha256_id(self):
-        pattern = re.compile(r"(?:[0-9a-f]{64}|[0-9a-f]{40})")
-        self.assertTrue(pattern.fullmatch("a" * 40))
-        self.assertTrue(pattern.fullmatch("a" * 64))
-        for length in range(41, 64):
-            with self.subTest(length=length):
-                self.assertIsNone(pattern.fullmatch("a" * length))
-
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -73,11 +64,35 @@ class AdoptionTest(unittest.TestCase):
         self.mock.start()
         self.addCleanup(self.mock.stop)
 
-    def inspect(self):
-        return tool.inspect(self.source, self.build, self.prefix, SHA)
+    def inspect(self, sha=SHA):
+        return tool.inspect(self.source, self.build, self.prefix, sha)
 
     def write_stamp(self, os_name, arch_list):
         (self.build / 'PulpStampSourceInstall.cmake').write_bytes(stamp_script(os_name, arch_list))
+
+    def test_inspect_validates_complete_source_sha_and_header_prefixes(self):
+        for sha in ('a' * 40, 'a' * 64):
+            with self.subTest(length=len(sha)):
+                header = HEADER.replace('"aaaaaaaaaa"', f'"{sha[:7]}"')
+                self.built_header.write_text(header)
+                self.header.write_text(header)
+                with patch.object(tool, 'git', side_effect=lambda source, *args: sha if args[0] == 'rev-parse' else ''):
+                    self.assertEqual(self.inspect(sha)['source_git_sha'], sha)
+
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                sha = 'a' * length
+                with patch.object(tool, 'git', side_effect=lambda source, *args: sha if args[0] == 'rev-parse' else ''):
+                    with self.assertRaisesRegex(tool.ProvenanceError, 'expected exact source SHA'):
+                        tool.inspect(self.source, self.build, self.prefix, sha)
+
+        full_sha = 'a' * 64
+        prefix_header = HEADER.replace('"aaaaaaaaaa"', f'"{full_sha[:40]}"')
+        self.built_header.write_text(prefix_header)
+        self.header.write_text(prefix_header)
+        with patch.object(tool, 'git', side_effect=lambda source, *args: full_sha if args[0] == 'rev-parse' else ''):
+            with self.assertRaisesRegex(tool.ProvenanceError, 'source SHA'):
+                self.inspect(full_sha)
 
     def test_platform_is_the_source_install_stamps_platform(self):
         # Consumers compare it with their own platform, and Spectr selects its

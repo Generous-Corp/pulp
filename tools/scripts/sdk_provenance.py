@@ -282,7 +282,8 @@ def verify_build_info_text(
     short_sha = build_info["kGitSha"]
     if (
         not isinstance(short_sha, str)
-        or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{7,40})", short_sha) is None
+        or (re.fullmatch(r"[0-9a-f]{7,39}", short_sha) is None
+            and short_sha != expected_source_sha)
         or not expected_source_sha.startswith(short_sha)
     ):
         raise ProvenanceError(

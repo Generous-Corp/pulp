@@ -30,6 +30,16 @@ class SdkProvenanceTests(unittest.TestCase):
             with self.subTest(length=length):
                 self.assertIsNone(provenance.SHA_RE.fullmatch("a" * length))
 
+    def test_build_info_rejects_a_40_char_prefix_of_a_sha256_source(self):
+        source_sha = self.sha256_source_sha
+        self.write_build_info(git_sha=source_sha[:40])
+        with self.assertRaisesRegex(provenance.ProvenanceError, "source SHA"):
+            provenance.verify_build_info_text(
+                (self.prefix / provenance.BUILD_INFO_PATH).read_text(),
+                expected_version=VERSION,
+                expected_source_sha=source_sha,
+            )
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
@@ -60,6 +70,7 @@ class SdkProvenanceTests(unittest.TestCase):
         self.sha = subprocess.check_output(
             ["git", "-C", self.source, "rev-parse", "HEAD"], text=True
         ).strip()
+        self.sha256_source_sha = self.sha + "b" * 24
         self.write_build_info()
         (self.prefix / "include/pulp/view").mkdir(parents=True)
         (self.prefix / "include/pulp/view/widget_bridge.hpp").write_bytes(
@@ -96,6 +107,7 @@ class SdkProvenanceTests(unittest.TestCase):
         dirty: bool = False,
         version: str = VERSION,
         source_sha: str | None = None,
+        git_sha: str | None = None,
     ) -> None:
         path = self.prefix / provenance.BUILD_INFO_PATH
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,7 +117,7 @@ class SdkProvenanceTests(unittest.TestCase):
             "namespace pulp::runtime {\n"
             f'inline constexpr std::string_view kBuildType = "{build_type}";\n'
             'inline constexpr std::string_view kBuildIso8601 = "2026-08-10T00:00:00Z";\n'
-            f'inline constexpr std::string_view kGitSha = "{(source_sha or self.sha)[:7]}";\n'
+            f'inline constexpr std::string_view kGitSha = "{git_sha or (source_sha or self.sha)[:7]}";\n'
             f"inline constexpr bool kGitDirty = {'true' if dirty else 'false'};\n"
             f'inline constexpr std::string_view kSdkVersion = "{version}";\n'
             f'inline constexpr std::string_view kStampLabel = "{version} fixture";\n'
