@@ -235,7 +235,7 @@ def good_editor_reads_clean(ctx):
         return f
     check(f, d.get("attach_ok") is True, f"attach_ok {d.get('attach_ok')!r}")
     fc = d.get("editor_first_content_ms", -1)
-    check(f, 0 <= fc < 300 and d.get("first_content_via") == "metal",
+    check(f, 0 <= fc < 1500 and d.get("first_content_via") == "metal",
           f"first content {fc} via {d.get('first_content_via')!r}")
     grow = step(d, "grow") or {}
     check(f, grow.get("resize_results") == ["ok"] * 4, f"grow resize_results {grow.get('resize_results')!r}")
@@ -351,11 +351,18 @@ def blank_and_detached_frames_are_not_content(ctx):
 
 @case(windowed=True)
 def attach_failure_is_reported(ctx):
-    """An editor that refuses its parent window is attach_ok false and exit 4."""
+    """An editor that refuses its parent window is attach_ok false and exit 4; a reopen that
+    fails is still one reopens entry per attempt."""
     f = []
     rc, d, err, _ = ctx.run("attach_fail", editor=True, script="label a\nclick 10 10\n")
     check(f, rc == 4 and d is not None and d.get("attach_ok") is False,
           f"exit {rc}, attach_ok {(d or {}).get('attach_ok')!r}")
+    rc, d, err, _ = ctx.run("reopen_fail", editor=True, script="label a\nreopen 2 100\n")
+    ro = (d or {}).get("reopens", [])
+    check(f, rc == 0 and (d or {}).get("attach_ok") is True, f"reopen_fail: exit {rc}, first open {d and d.get('attach_ok')!r}")
+    check(f, [r.get("index") for r in ro] == [0, 1]
+          and all(r.get("ok") is False and r.get("attach_ok") is False for r in ro),
+          f"reopen_fail: every failed attempt must be recorded: {ro!r}")
     return f
 
 

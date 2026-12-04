@@ -18,6 +18,7 @@
 //   detached_first_frame  presents content from a layer in no window for 400 ms; the in-window
 //                         layer shows a uniform fill meanwhile.
 //   attach_fail           set_parent fails.
+//   reopen_fail           set_parent succeeds the first time and fails on every reopen.
 //   no_factory            the entry returns no plug-in factory.
 //   empty_factory         the factory lists no plug-ins.
 // The descriptor name holds a quote and a backslash so the probe's JSON escaping is exercised;
@@ -436,7 +437,9 @@ bool gui_set_size(const clap_plugin_t* p, uint32_t w, uint32_t h) {
 }
 bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win) {
     Fixture* f = fx(p);
-    if (mode("attach_fail") || !f->editor || !win || !win->cocoa)
+    static int attaches = 0;
+    if (mode("attach_fail") || (mode("reopen_fail") && ++attaches > 1) || !f->editor || !win ||
+        !win->cocoa)
         return false;
     NSView* parent = (__bridge NSView*)win->cocoa;
     f->editor.frame = NSMakeRect(0, 0, f->w, f->h);

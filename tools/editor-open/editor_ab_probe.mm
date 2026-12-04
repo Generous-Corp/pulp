@@ -240,7 +240,10 @@ void hook_present(id<MTLDevice> dev) {
                 found = ms[i];
         free(ms);
         if (found) {
-            g_orig_present = method_setImplementation(found, (IMP)probe_present);
+            // Publish the original before swapping, so a present racing the swap on another
+            // thread never calls through an unset pointer.
+            g_orig_present = method_getImplementation(found);
+            method_setImplementation(found, (IMP)probe_present);
             break;
         }
     }
