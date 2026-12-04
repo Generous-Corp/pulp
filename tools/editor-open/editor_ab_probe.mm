@@ -223,7 +223,7 @@ void probe_present(id self, SEL sel, id drawable) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_cur) {
             g_cur->presents.push_back(t);
-            if (g_in_handler && [NSThread isMainThread])
+            if ([NSThread isMainThread] && g_in_handler)
                 g_cur->presents_in_handler++;
         }
     }
