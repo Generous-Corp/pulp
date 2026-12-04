@@ -85,7 +85,8 @@ string(APPEND _export
 set(_allowed_links
     "Pulp::gpu-device;$<LINK_ONLY:pulp::runtime>;Vellum::SkiaDawnProvider;"
     "/sdk/lib/libvellum-skia-dawn-provider-58490c5d53ce.dylib;Threads::Threads;"
-    "$<$<PLATFORM_ID:Darwin>:-framework Metal>;-framework QuartzCore;-lm;C:/sdk/lib/pulp-runtime.lib")
+    "$<$<PLATFORM_ID:Darwin>:-framework Metal>;-framework QuartzCore;-lm;C:/sdk/lib/pulp-runtime.lib;"
+    "$<IF:$<CONFIG:SkiaDebug>,Threads::Threads,Pulp::gpu-device-api>")
 string(APPEND _export
     "add_library(Pulp::allowed INTERFACE IMPORTED)\n"
     "set_target_properties(Pulp::allowed PROPERTIES\n"
@@ -130,6 +131,52 @@ string(FIND "${_text}" "Pulp::deep-dawn links" _deep_dawn_at)
 if(_deep_dawn_at EQUAL -1)
     list(APPEND _failures "dawn inside a conditional nested in a list value was not refused: ${_text}")
 endif()
+
+# An IF can link either branch: skia in the then branch, and dawn in the else
+# branch, are each refused, while its condition never counts as a link.
+foreach(_if_case IN ITEMS
+        "if-then|skia|$<IF:$<CONFIG:Release>,skia,Threads::Threads>"
+        "if-else|dawn_native|$<IF:$<CONFIG:Release>,Threads::Threads,dawn_native>")
+    string(REPLACE "|" ";" _if_parts "${_if_case}")
+    list(GET _if_parts 0 _if_name)
+    list(GET _if_parts 1 _if_bad)
+    list(GET _if_parts 2 _if_link)
+    _run_case(${_if_name} "${_if_link}" _rc _text)
+    # The refusal names the branch that links, not the condition.
+    string(FIND "${_text}" "Pulp::gpu-compute links ${_if_bad}" _if_at)
+    if(_rc EQUAL 0 OR _if_at EQUAL -1)
+        list(APPEND _failures "${_if_name}: a forbidden link in one IF branch was not refused (rc ${_rc}): ${_text}")
+    endif()
+endforeach()
+
+# The device control needs a real provider link. A mention in a disabled or
+# conditional branch links nothing (or not always), so it must not pass; the
+# bare and LINK_ONLY spellings an export writes must.
+foreach(_control_case IN ITEMS
+        "disabled|fail|Pulp::gpu-device-api;$<0:Vellum::SkiaDawnProvider>"
+        "conditional|fail|Pulp::gpu-device-api;$<$<CONFIG:Release>:Vellum::SkiaDawnProvider>"
+        "if-branch|fail|$<IF:$<CONFIG:Release>,Vellum::SkiaDawnProvider,Pulp::gpu-device-api>"
+        "link-only|pass|Pulp::gpu-device-api;$<LINK_ONLY:Vellum::SkiaDawnProvider>")
+    string(REPLACE "|" ";" _parts "${_control_case}")
+    list(GET _parts 0 _control_name)
+    list(GET _parts 1 _control_expect)
+    list(SUBLIST _parts 2 -1 _control_links)
+    set(_control_file "${WORK_DIR}/control-${_control_name}.cmake")
+    file(WRITE "${_control_file}"
+        "add_library(Pulp::gpu-device STATIC IMPORTED)\n"
+        "set_target_properties(Pulp::gpu-device PROPERTIES\n"
+        "  INTERFACE_LINK_LIBRARIES \"${_control_links}\"\n)\n")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" "-DBUILD_DIR=${WORK_DIR}" "-DEXPORT_FILE=${_control_file}"
+                -P "${CHECKER}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_control_expect STREQUAL "pass" AND NOT _rc EQUAL 0)
+        list(APPEND _failures "control-${_control_name}: a real provider link was refused: ${_out}${_err}")
+    elseif(_control_expect STREQUAL "fail" AND
+           (_rc EQUAL 0 OR NOT "${_out}${_err}" MATCHES "does not link"))
+        list(APPEND _failures "control-${_control_name}: a provider that is not always linked satisfied the device control (rc ${_rc}): ${_out}${_err}")
+    endif()
+endforeach()
 
 # A provider lookalike must not satisfy the device control. This is a separate
 # export because the cross-product export intentionally has the exact provider.
