@@ -352,7 +352,9 @@ class QuietWindow(unittest.TestCase):
         import tempfile
         import quiet_window
         self.qw = quiet_window
-        self.path = Path(tempfile.mkdtemp()) / "QUIET-WINDOW"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "QUIET-WINDOW"
 
     def write(self, owner, end_offset_min):
         import datetime as dt
@@ -391,10 +393,68 @@ class QuietWindow(unittest.TestCase):
         self.write("me", 60)
         link = shared.parent / "link-QUIET-WINDOW"
         link.symlink_to(shared)
-        self.assertEqual(self.qw.close_flag(link), 0)
+        self.assertEqual(self.qw.close_window(link, "me"), 0)
         self.assertFalse(shared.exists())
         self.assertTrue(link.is_symlink())
         self.assertIsNone(self.qw.read(link))
+
+    def test_open_through_a_symlink_writes_the_shared_flag_and_keeps_the_link(self):
+        shared = self.path.parent / "shared-QUIET-WINDOW"
+        link = self.path.parent / "link-QUIET-WINDOW"
+        link.symlink_to(shared)  # dangling until the first window
+        self.assertEqual(self.qw.open_window(link, "me", 30, "test"), 0)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.qw.read(shared)["owner"], "me")
+
+    def test_concurrent_opens_have_one_winner(self):
+        import threading
+        results = []
+        barrier = threading.Barrier(8)
+
+        def go(i):
+            barrier.wait()
+            results.append(self.qw.open_window(self.path, f"agent{i}", 30, "test"))
+        threads = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(results), [0] + [1] * 7)
+
+    def test_close_leaves_a_window_someone_else_opened(self):
+        self.write("other", 60)
+        self.assertEqual(self.qw.close_window(self.path, "me"), 1)
+        self.assertEqual(self.qw.read(self.path)["owner"], "other")
+
+    def test_interrupted_publication_leaves_no_partial_record(self):
+        from unittest import mock
+        self.write("me", 60)
+        before = self.path.read_text(encoding="utf-8")
+        with mock.patch.object(self.qw.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.qw.open_window(self.path, "me", 90, "extend")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        self.assertEqual([p.name for p in self.path.parent.iterdir() if p.name.startswith(".quiet-window-")], [])
+
+    def test_an_old_malformed_record_does_not_stall_the_host(self):
+        import os
+        self.path.write_text("", encoding="utf-8")
+        old = self.path.stat().st_mtime - 600
+        os.utime(self.path, (old, old))
+
+        def sleep(_):
+            raise AssertionError("waited on an abandoned malformed record")
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None, sleep=sleep), "stale")
+
+    def test_a_fresh_malformed_record_still_waits(self):
+        self.path.write_text("garbage\n", encoding="utf-8")
+        sleeps = []
+
+        def sleep(_):
+            sleeps.append(1)
+            self.path.unlink()
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None, sleep=sleep), "clear")
+        self.assertEqual(len(sleeps), 1)
 
 
 if __name__ == "__main__":
