@@ -12,6 +12,9 @@
 #include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/dataplane/value_channel_set.hpp>
+#include <pulp/dataplane/value_source.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log_sink.hpp>
@@ -1141,6 +1144,66 @@ TEST_CASE("Vellum editor idle repaints for visual publishes and preserves view d
     fixture.editor->idle();
     CHECK(fixture.host->repaint_calls == 1);
     CHECK(fixture.host->pending_dirty_bounds().width == 3.0f);
+}
+
+TEST_CASE("Vellum editor in a host session asks for a frame when the processor publishes",
+          "[pulp-vellum][editor][idle-damage]") {
+    // The whole host path: the format adapters' shared session gives the
+    // editor a visual port over the processor's channels, and the editor's
+    // idle tick turns a publish into exactly one frame request.
+    class MeteredProcessor final : public pulp::format::Processor {
+      public:
+        MeteredProcessor() {
+            meter = channels.declare_meter("level");
+        }
+        pulp::format::PluginDescriptor descriptor() const override {
+            return {};
+        }
+        void define_parameters(pulp::state::StateStore&) override {}
+        void prepare(const pulp::format::PrepareContext&) override {}
+        void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                     pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                     const pulp::format::ProcessContext&) override {}
+        pulp::dataplane::ValueChannelSet* value_channels() override {
+            return &channels;
+        }
+        pulp::dataplane::ValueChannelSet channels;
+        pulp::dataplane::MeterSource* meter = nullptr;
+    };
+
+    using ::vellum::view::PluginViewHost;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    PluginViewHost::set_factory([&](::vellum::view::View&, const PluginViewHost::Options& options) {
+        auto stub = std::make_unique<StubHost>(options.size);
+        host = stub.get();
+        return stub;
+    });
+    Fixture fixture;
+    MeteredProcessor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto session = pulp::format::ContractEditorSession::create(
+        processor, fixture.store, factory, {},
+        pulp::format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(host != nullptr);
+    REQUIRE(session->attach({.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host}));
+    host->clear_pending_dirty();
+    host->repaint_calls = 0;
+
+    for (int i = 0; i < 30; ++i)
+        session->tick();
+    CHECK(host->repaint_calls == 0);
+
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = 1;
+    frame.peak[0] = 0.5f;
+    processor.meter->publish(frame);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->close_for_owner();
 }
 
 #if defined(PULP_TEST_VELLUM_SCRIPTED_AUDIO)

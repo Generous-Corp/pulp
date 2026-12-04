@@ -9,6 +9,35 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12840"></a>
+## [1.284.0] - 2026-12-04
+
+- release/version bump ([#13404](https://github.com/Generous-Corp/pulp/pull/13404))
+- fix/editor session visual port ([#13397](https://github.com/Generous-Corp/pulp/pull/13397))
+- test/mac view isolation ([#13401](https://github.com/Generous-Corp/pulp/pull/13401))
+- feature/c4a single dawn normalizer ([#13347](https://github.com/Generous-Corp/pulp/pull/13347))
+- release/version bump ([#13393](https://github.com/Generous-Corp/pulp/pull/13393))
+
+<a id="v12830"></a>
+## [1.283.0] - 2026-12-04
+
+- release/version bump ([#13390](https://github.com/Generous-Corp/pulp/pull/13390))
+- docs/vellum editor performance ([#13372](https://github.com/Generous-Corp/pulp/pull/13372))
+- feature/vellum scripted embedded bytecode ([#13384](https://github.com/Generous-Corp/pulp/pull/13384))
+
+<a id="v12820"></a>
+## [1.282.0] - 2026-12-04
+
+- release/version bump ([#13387](https://github.com/Generous-Corp/pulp/pull/13387))
+
+<a id="v12810"></a>
+## [1.281.0] - 2026-12-04
+
+- release/version bump ([#13383](https://github.com/Generous-Corp/pulp/pull/13383))
+- fix/vellum editor factory prewarm ([#13380](https://github.com/Generous-Corp/pulp/pull/13380))
+- fix/vellum editor resize layout ([#13378](https://github.com/Generous-Corp/pulp/pull/13378))
+- fix/standalone hidden inspector capture ([#13374](https://github.com/Generous-Corp/pulp/pull/13374))
+
 <a id="v12800"></a>
 ## [1.280.0] - 2026-12-04
 
@@ -14398,6 +14427,10 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.284.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.0
+[1.283.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.283.0
+[1.282.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.282.0
+[1.281.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.281.0
 [1.280.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.280.0
 [1.279.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.279.0
 [1.278.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.278.1
