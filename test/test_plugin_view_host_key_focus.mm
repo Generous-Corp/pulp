@@ -71,6 +71,24 @@ using namespace pulp::view;
 }
 @end
 
+// A DAW view that, while handling a forwarded key, moves the keyboard to one of
+// its own controls (a host shortcut that focuses a host field).
+@interface PulpTestRedirectingHost : NSView
+@property(nonatomic, assign) int forwardedKeyDowns;
+@property(nonatomic, strong) NSView* redirectTo;
+@end
+@implementation PulpTestRedirectingHost
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)keyDown:(NSEvent*)event {
+    (void)event;
+    _forwardedKeyDowns++;
+    if (_redirectTo)
+        [self.window makeFirstResponder:_redirectTo];
+}
+@end
+
 // The focus-sync entry point is an internal method on the embedded NSView;
 // declare it so the test can drive the exact code path mouseDown/mouseUp/
 // keyDown use, without synthesizing NSEvents.
@@ -1044,6 +1062,71 @@ TEST_CASE("PluginViewHost (mac CPU) — Escape dismisses a claimed overlay and "
         // -keyDown: re-syncs, so the keyboard goes straight back to the host.
         REQUIRE_FALSE([pulp_view acceptsFirstResponder]);
         REQUIRE(window.firstResponder == host_field);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
+// The DAW takes the keyboard while handling a key the editor handed it: it
+// moves first responder to one of its own controls. That is a host grab like a
+// click on a host control, so the editor must not take the keyboard back after
+// the forward, and its field's input ends.
+TEST_CASE("PluginViewHost (mac CPU) — a host that moves the keyboard while "
+          "handling a forwarded key keeps it",
+          "[plugin-view-host][key-focus][mac][cpu][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — host redirect test skipped.");
+        }
+        PulpTestRedirectingHost* daw =
+            [[PulpTestRedirectingHost alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [daw addSubview:host_field];
+
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        auto field_owned = std::make_unique<ScriptedTextInputView>();
+        auto* field = field_owned.get();
+        field->set_bounds({10, 10, 200, 40});
+        root.add_child(std::move(field_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+
+        field->claim_input_focus();
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        // A passive host: the field keeps focus and the editor the keyboard.
+        [pulp_view keyDown:make_key_event(1, NSEventModifierFlagCommand, @"s")];
+        REQUIRE(daw.forwardedKeyDowns == 1);
+        CHECK(View::focused_input_ == field);
+        CHECK(window.firstResponder == pulp_view);
+
+        // The host moves the keyboard to its own control while handling ⌘F.
+        daw.redirectTo = host_field;
+        [pulp_view keyDown:make_key_event(3, NSEventModifierFlagCommand, @"f")];
+        REQUIRE(daw.forwardedKeyDowns == 2);
+        CHECK(window.firstResponder == host_field);
+        CHECK(View::focused_input_ == nullptr);
+        CHECK_FALSE([pulp_view acceptsFirstResponder]);
+        [pulp_view syncKeyFocus];
+        CHECK(window.firstResponder == host_field);
 
         host->detach();
         host.reset();

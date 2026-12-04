@@ -1081,19 +1081,21 @@ void pulp_plugin_apply_held_button_cursor(NSView* view, NSEvent* event,
   }
 }
 
-// True only while pulp_plugin_forward_key_to_host briefly hands first
-// responder to the host's view. That handoff is not the host taking the
-// keyboard, so it must not end the focused widget's input or forget the
-// responder to restore.
-static bool g_pulp_forwarding_key_to_host = false;
+// The editor view that is briefly handing first responder to the host's view in
+// pulp_plugin_forward_key_to_host, or nil. That handoff is not the host taking
+// the keyboard, so that view's resignFirstResponder must not end its focused
+// widget's input or forget the responder to restore. Scoped to the one view and
+// restored on exit, so a nested handoff never clears an outer one's marker.
+static NSView* g_pulp_key_handoff_view = nil;
 
 struct PulpForwardingHandoff {
-    PulpForwardingHandoff() {
-        g_pulp_forwarding_key_to_host = true;
+    explicit PulpForwardingHandoff(NSView* view) : prior(g_pulp_key_handoff_view) {
+        g_pulp_key_handoff_view = view;
     }
     ~PulpForwardingHandoff() {
-        g_pulp_forwarding_key_to_host = false;
+        g_pulp_key_handoff_view = prior;
     }
+    NSView* prior;
 };
 
 // Forward a key the plugin did NOT consume to the DAW host, so transport keys
@@ -1105,36 +1107,48 @@ struct PulpForwardingHandoff {
 // NSApp.mainWindow instead — a DIFFERENT window — does NOT work: Logic ignores
 // it; the in-window superview is the correct target.) Returns true when the
 // event was handed off.
-static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
-  // Re-entrancy guard scoped to the IN-FLIGHT event (by timestamp), not a
-  // blanket flag: delivering to the host can bounce the same event back through
-  // our keyDown:, which we must not re-forward. But if [host_view keyDown:]
-  // spins a nested event loop (host opens a modal in response to the key),
-  // UNRELATED later keys must still flow — a blanket bool would drop them until
-  // the loop unwinds. Comparing the event timestamp blocks only the same event.
-  static NSTimeInterval s_forwarding_ts = -1.0;
-  const NSTimeInterval ts = event.timestamp;
-  if (ts == s_forwarding_ts) return false;
-  const NSTimeInterval prev_ts = s_forwarding_ts;
-  @try {
-    NSView* host_view = self.superview;
-    NSWindow* win = self.window;
-    if (host_view == nil || win == nil) return false;
-    s_forwarding_ts = ts;
-    {
-        PulpForwardingHandoff handoff;
-        [win makeFirstResponder:host_view];
+static bool pulp_plugin_forward_key_to_host(NSView* self, pulp::view::View* root, NSEvent* event) {
+    // Re-entrancy guard scoped to the IN-FLIGHT event (by timestamp), not a
+    // blanket flag: delivering to the host can bounce the same event back through
+    // our keyDown:, which we must not re-forward. But if [host_view keyDown:]
+    // spins a nested event loop (host opens a modal in response to the key),
+    // UNRELATED later keys must still flow; a blanket bool would drop them until
+    // the loop unwinds. Comparing the event timestamp blocks only the same event.
+    static NSTimeInterval s_forwarding_ts = -1.0;
+    const NSTimeInterval ts = event.timestamp;
+    if (ts == s_forwarding_ts)
+        return false;
+    const NSTimeInterval prev_ts = s_forwarding_ts;
+    @try {
+        NSView* host_view = self.superview;
+        NSWindow* win = self.window;
+        if (host_view == nil || win == nil)
+            return false;
+        s_forwarding_ts = ts;
+        {
+            PulpForwardingHandoff handoff(self);
+            [win makeFirstResponder:host_view];
+        }
+        [host_view keyDown:event];
+        // Take the keyboard back only if the host left it where the handoff put
+        // it. A host that moved it to one of its own controls while handling the
+        // key has taken the keyboard: end the editor's input as any host grab
+        // does, so the next focus sync does not take it back.
+        if (self.superview != nil && self.window != nil) {
+            if (self.window.firstResponder == host_view) {
+                [self.window makeFirstResponder:self];
+            } else if (self.window.firstResponder != self &&
+                       pulp_plugin_end_key_input(self, root)) {
+                [self setNeedsDisplay:YES];
+            }
+        }
+        s_forwarding_ts = prev_ts;
+        return true;
+    } @catch (...) {
+        s_forwarding_ts = prev_ts;
+        // Never let a forwarding attempt crash the host.
     }
-    [host_view keyDown:event];
-    if (self.superview != nil && self.window != nil)
-      [self.window makeFirstResponder:self];
-    s_forwarding_ts = prev_ts;
-    return true;
-  } @catch (...) {
-    s_forwarding_ts = prev_ts;
-    // Never let a forwarding attempt crash the host.
-  }
-  return false;
+    return false;
 }
 
 } // namespace
@@ -1201,7 +1215,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // true and steals the keyboard back, which reads as "the plugin killed
 // Musical Typing again".
 - (BOOL)resignFirstResponder {
-    if (g_pulp_forwarding_key_to_host)
+    if (g_pulp_key_handoff_view == self)
         return [super resignFirstResponder];
     _priorResponder = nil;  // the host chose a new responder; nothing to restore
     if (pulp_plugin_end_key_input(self, self.rootView)) [self setNeedsDisplay:YES];
@@ -1221,7 +1235,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
         !_scriptKeys.dispatch(self.rootView, event)) {
         // No focused field consumed it — try to hand it to the DAW host
         // (transport keys), then fall back to the normal responder chain.
-        if (!pulp_plugin_forward_key_to_host(self, event)) {
+        if (!pulp_plugin_forward_key_to_host(self, self.rootView, event)) {
             [super keyDown:event];
             // The forward couldn't run (no host superview to hand off to — e.g.
             // an out-of-process view-service host). Don't hold the keyboard
@@ -2184,7 +2198,7 @@ private:
 // Host took the keyboard while a type-in was open: close it, don't re-claim.
 // See PulpPluginView::resignFirstResponder.
 - (BOOL)resignFirstResponder {
-    if (g_pulp_forwarding_key_to_host)
+    if (g_pulp_key_handoff_view == self)
         return [super resignFirstResponder];
     _priorResponder = nil;
     if (pulp_plugin_end_key_input(self, self.rootView) && self.rootView)
@@ -2205,7 +2219,7 @@ private:
         !_scriptKeys.dispatch(self.rootView, event)) {
         // No focused field consumed it — try to hand it to the DAW host
         // (transport keys), then fall back to the normal responder chain.
-        if (!pulp_plugin_forward_key_to_host(self, event)) {
+        if (!pulp_plugin_forward_key_to_host(self, self.rootView, event)) {
             [super keyDown:event];
             // The forward couldn't run (no host superview to hand off to — e.g.
             // an out-of-process view-service host). Don't hold the keyboard
