@@ -1,6 +1,6 @@
 // VST3 path for pulp-editor-ab-probe: loads a .vst3 bundle in-process (no install, no scan), runs its
 // IAudioProcessor on the probe's audio thread and attaches its IPlugView into the probe window.
-// Included by pulp-editor-ab-probe.mm after the Plugin interface; uses only pluginterfaces plus the SDK's
+// Included by editor_ab_record.h after the Plugin interface; uses only pluginterfaces plus the SDK's
 // IID definitions, with minimal host-side objects (event list, parameter changes, memory stream).
 #pragma once
 #include "pluginterfaces/base/ibstream.h"

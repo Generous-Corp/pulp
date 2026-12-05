@@ -1,5 +1,5 @@
 // CLAP and AU v2 hosting for pulp-editor-ab-probe: each format through its own API (no
-// pulp::host), so the probe sees what a DAW sees. Included by editor_ab_probe.mm inside its
+// pulp::host), so the probe sees what a DAW sees. Included by editor_ab_record.h inside the probe's
 // anonymous namespace, after the Plugin interface and the globals these use (g_window,
 // under_root and the CLAP host struct); the VST3 counterpart is editor_ab_vst3.h.
 #pragma once
