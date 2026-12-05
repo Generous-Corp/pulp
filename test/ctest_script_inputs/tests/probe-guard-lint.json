@@ -6,7 +6,9 @@
    "tools/audio/host-probe",
    "tools/editor-open",
    "tools/probe-guard",
+   "tools/probe-guard/test_probe_guard.c",
    "tools/scripts/probe_guard_lint.py",
+   "tools/scripts/test_probe_guard_lint.py",
    "tools/validation/sdk-smoke"
   ],
   "kind": "python"
