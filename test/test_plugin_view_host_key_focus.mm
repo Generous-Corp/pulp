@@ -178,12 +178,16 @@ public:
         static std::function<void()> hook;
         return hook;
     }
+    static bool& decline_tab_after_hook() {
+        static bool decline = false;
+        return decline;
+    }
 
     bool on_key_event(const KeyEvent& e) override {
         auto& hook = key_event_hook();
         if (hook && e.is_down && (e.key == KeyCode::enter || e.key == KeyCode::tab)) {
             hook();
-            return true;
+            return !(e.key == KeyCode::tab && decline_tab_after_hook());
         }
         return FocusRecordingTextEditor::on_key_event(e);
     }
@@ -218,6 +222,17 @@ class ScriptedTextInputView : public View {
     }
     KeyCode claims = KeyCode::unknown;
     std::uint16_t claims_modifiers = 0;
+};
+
+class TeardownOnBlurInputView : public ScriptedTextInputView {
+  public:
+    std::function<void()> on_blur;
+
+    void on_focus_changed(bool gained) override {
+        View::on_focus_changed(gained);
+        if (!gained && on_blur)
+            on_blur();
+    }
 };
 
 struct FocusGuard {
@@ -1165,6 +1180,66 @@ TEST_CASE("PluginViewHost (mac CPU) — a host that moves the keyboard while "
     }
 }
 
+TEST_CASE("PluginViewHost (mac CPU) — host-grab cleanup skips repaint after "
+          "host teardown",
+          "[plugin-view-host][key-focus][mac][cpu][host-forward][lifetime]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — host teardown test skipped.");
+        }
+        PulpTestRedirectingHost* daw =
+            [[PulpTestRedirectingHost alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [daw addSubview:host_field];
+
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        auto field_owned = std::make_unique<TeardownOnBlurInputView>();
+        auto* field = field_owned.get();
+        field->set_bounds({10, 10, 200, 40});
+        root.add_child(std::move(field_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+
+        field->claim_input_focus();
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        // Destroying the host in the blur callback clears the native root
+        // while AppKit retains the embedded view. The forwarding cleanup must
+        // not repaint through the stale C++ root after that point.
+        bool tore_down = false;
+        field->on_blur = [&] {
+            tore_down = true;
+            host.reset();
+        };
+        daw.redirectTo = host_field;
+        const auto repaint_count = View::damage_request_count();
+        [pulp_view keyDown:make_key_event(3, NSEventModifierFlagCommand, @"f")];
+        REQUIRE(tore_down);
+        CHECK(window.firstResponder == host_field);
+        CHECK(View::focused_input_ == nullptr);
+        CHECK(View::damage_request_count() == repaint_count);
+        CHECK([pulp_view superview] == nil);
+
+        [window close];
+    }
+}
+
 // A button in a dialog: Space and Enter press it, and it takes no other key.
 class DialogButton : public View {
   public:
@@ -1401,11 +1476,11 @@ struct DialogFixture {
         opts.size = {400u, 300u};
         opts.use_gpu = false;
         host = PluginViewHost::create(root, opts);
-        if (!host)
-            return false;
+        REQUIRE(host != nullptr);
         host->attach_to_parent((__bridge void*)daw);
         view = find_pulp_plugin_view(daw);
-        return view != nil;
+        REQUIRE(view != nil);
+        return true;
     }
 
     // One press as AppKit delivers it: key equivalents down the hierarchy,
@@ -1455,11 +1530,13 @@ TEST_CASE("PluginViewHost (mac CPU) — modal Tab keeps a same-address replaceme
             replacement->on_focus_changed(true);
             replacement->claim_input_focus();
         };
+        ReusedAddressTextEditor::decline_tab_after_hook() = true;
         editor->claim_input_focus();
         [f.view syncKeyFocus];
         REQUIRE(f.window != nil);
         f.press(48, @"\t");
         ReusedAddressTextEditor::key_event_hook() = {};
+        ReusedAddressTextEditor::decline_tab_after_hook() = false;
         REQUIRE(same_address);
         REQUIRE(replacement != nullptr);
         CHECK(View::focused_input_ == replacement);
