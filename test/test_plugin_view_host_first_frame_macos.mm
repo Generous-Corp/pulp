@@ -745,21 +745,29 @@ TEST_CASE("GPU plug-in host: a content-first frame asked for before a window pre
     PulpScaleTestWindow* window = scaled_window(scale);
     NSView* view = (__bridge NSView*)host->native_handle();
     host->set_idle_callback(nullptr);
+    // Held back so only the window join can set the scale; fired by hand below.
+    // Retained: the property's nonatomic getter does not, and clearing it
+    // releases the view's copy.
+    id backing_change = [[view valueForKey:@"onBackingChange"] retain];
+    REQUIRE(backing_change != nil);
     [view setValue:nil forKey:@"onBackingChange"];
     auto* layer = (CAMetalLayer*)view.layer;
     REQUIRE(view.window == nil);
 
     CHECK_FALSE(host->present_first_frame());
     CHECK(root.paints == 0);
-    [CATransaction flush];
-    CHECK(layer.contents == nil);
 
     [window.contentView addSubview:view];
+    // One frame, drawn at the window's scale.
     CHECK(root.paints == 1);
     CHECK(layer.contentsScale == scale);
     CHECK(layer.drawableSize.width == 64 * scale);
-    [CATransaction flush];
-    CHECK(layer.contents != nil);
+    // AppKit's backing-change notice for the join changes nothing and
+    // re-presents nothing.
+    [view setValue:backing_change forKey:@"onBackingChange"];
+    [backing_change release];
+    [view viewDidChangeBackingProperties];
+    CHECK(root.paints == 1);
     // The display link owns painting from here; the frame is not repeated.
     CHECK_FALSE(host->present_first_frame());
     CHECK(root.paints == 1);

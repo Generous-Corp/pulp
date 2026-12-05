@@ -3084,6 +3084,12 @@ public:
             return;
         if (size_.width == 0 || size_.height == 0)
             return;
+        // Nothing to re-present when the frame on screen already has this size
+        // and scale: AppKit's backing-change notice after a window join lands
+        // here with both unchanged, and presenting again only repeats a frame.
+        if (size_.width == committed_size_.width && size_.height == committed_size_.height &&
+            metal_view_.metalLayer.contentsScale == committed_scale_)
+            return;
         present_with_transaction();
     }
 
