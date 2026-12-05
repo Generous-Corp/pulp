@@ -161,19 +161,22 @@ That happened on m5s on 2026-12-04 and twice on 2026-12-05, the last time from
 a new probe that had no guard.
 
 The guard asks the OS for the probe's actual responsible process
-(`responsibility_get_pid_responsible_for_pid`), not the parent chain, and
-exits 77 unless:
+(`responsibility_get_pid_responsible_for_pid`), not the parent chain. It exits
+77 when the probe is its own responsible process or when the OS gives no
+answer, and otherwise runs only when:
 
 - the responsible process is cmux, which holds the fleet's grants; or
 - `PULP_PROBE_UNATTENDED=1` came from a ctest `ENVIRONMENT` property (CI's VM
   runners and the build gates start ctest over ssh, where nobody watches).
-  `PULP_TEST_OFFSCREEN` does not waive it.
+  `PULP_TEST_OFFSCREEN` does not waive it, and neither marker waives a
+  self-responsible probe.
 
 There is no override for a probe that is its own responsible process, and the
 lint (`tools/scripts/probe_guard_lint.py`, ctest `probe-guard-lint`) fails any
 file that names one. It also fails a source under `tools/` that defines
-`main()` and is named `*probe*` or sits in a host-probe directory without the
-guard.
+`main()` and is named `*probe*` or sits in a host-probe directory unless
+`PULP_PROBE_GUARD();` is the first statement of `main()`. A guard named in a
+comment or a string, or placed after other code, does not count.
 
 **If your probe exits 77, do not look for a way around it.** Use one of these:
 

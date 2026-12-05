@@ -3,7 +3,9 @@
  "record": {
   "entry": "tools/scripts/test_probe_guard_lint.py",
   "inputs": [
+   "tools",
    "tools/audio/host-probe",
+   "tools/clap_param_probe.c",
    "tools/editor-open",
    "tools/probe-guard",
    "tools/probe-guard/test_probe_guard.c",

@@ -23,6 +23,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The lint reads every tracked source under tools/. Spelled "tools/." so the
+# script-input recorder lists the whole tree as this lint's input, and a change
+# anywhere under tools/ reruns it.
+_SCAN_INPUT_ROOT = "tools/."
+SCAN_ROOT = _SCAN_INPUT_ROOT.rstrip("/.")
 SUFFIXES = {".c", ".cc", ".cpp", ".m", ".mm"}
 PROBE_DIRS = ("tools/editor-open/", "tools/audio/host-probe/")
 MAIN = re.compile(r"^\s*int\s+main\s*\(", re.MULTILINE)
@@ -43,8 +48,69 @@ EXEMPT = {
 }
 
 
+def strip_comments(text: str) -> str:
+    """`text` with C/C++/ObjC comments blanked (newlines kept), strings intact."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def blank_strings(text: str) -> str:
+    """`text` with string and character literals replaced by spaces."""
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+                  lambda m: " " * len(m.group(0)), text)
+
+
+GUARD_FIRST = re.compile(r"\{\s*PULP_PROBE_GUARD\s*\(\s*\)\s*;")
+
+
+def guard_is_first_statement(text: str) -> bool:
+    """PULP_PROBE_GUARD(); is the first statement of main()'s body.
+
+    Comments and string literals are blanked first, so a guard named only in a
+    comment or a string does not count, and any statement before it (a side
+    effect that would run unguarded) fails the check.
+    """
+    code = blank_strings(strip_comments(text))
+    main = MAIN.search(code)
+    if not main:
+        return False
+    i = code.index("(", main.start())
+    depth = 0
+    while i < len(code):
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    return GUARD_FIRST.match(code, code.index("{", i)) is not None if "{" in code[i:] else False
+
+
 def is_probe(path: str, text: str) -> bool:
-    if Path(path).suffix not in SUFFIXES or not path.startswith("tools/"):
+    if Path(path).suffix not in SUFFIXES or not path.startswith(SCAN_ROOT + "/"):
         return False
     named = "probe" in Path(path).name or path.startswith(PROBE_DIRS)
     return named and MAIN.search(text) is not None
@@ -61,11 +127,10 @@ def problems_for(path: str, text: str) -> list[str]:
     if not is_probe(path, text) or exempt_reason(path):
         return []
     found = []
-    if not GUARD_INCLUDE.search(text):
+    if not GUARD_INCLUDE.search(strip_comments(text)):
         found.append(f'{path}: does not include "pulp_probe_guard.h"')
-    main = MAIN.search(text)
-    if not GUARD_CALL.search(text, main.end() if main else 0):
-        found.append(f"{path}: main() does not call PULP_PROBE_GUARD()")
+    if not guard_is_first_statement(text):
+        found.append(f"{path}: PULP_PROBE_GUARD(); is not the first statement of main()")
     return found
 
 
@@ -90,7 +155,7 @@ def override_uses(repo: Path) -> list[str]:
 
 def tracked_sources(repo: Path) -> list[str]:
     out = subprocess.run(
-        ["git", "-C", str(repo), "ls-files", "tools"],
+        ["git", "-C", str(repo), "ls-files", "--", SCAN_ROOT],
         capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout.split()
     return [p for p in out if Path(p).suffix in SUFFIXES]

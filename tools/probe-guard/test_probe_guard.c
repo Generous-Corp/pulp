@@ -52,9 +52,20 @@ int main(void) {
     check(pulp_probe_guard_decide(100, 100, "probe", NULL) == PULP_PROBE_GUARD_REFUSE_SELF,
           "a self-responsible probe is refused whatever the environment says");
 
-    /* No answer from the OS is not evidence of a bad launch. */
-    check(pulp_probe_guard_decide(100, 0, "", NULL) == PULP_PROBE_GUARD_RUN,
-          "unknown responsible process runs");
+    /* The ctest marker cannot waive a self-responsible probe either: ctest's
+     * own children never are, and lldb or xctrace --launch makes them so. */
+    check(pulp_probe_guard_decide(100, 100, "probe", "1") == PULP_PROBE_GUARD_REFUSE_SELF,
+          "PULP_PROBE_UNATTENDED=1 does not waive a self-responsible probe");
+
+    /* No answer from the OS fails closed: a missing API (0) or an invalid pid
+     * (negative) is a launch the guard cannot judge, so it is refused, and the
+     * ctest marker does not change that. */
+    check(pulp_probe_guard_decide(100, 0, "", NULL) == PULP_PROBE_GUARD_REFUSE_UNKNOWN,
+          "a missing responsibility API is refused");
+    check(pulp_probe_guard_decide(100, -1, "", NULL) == PULP_PROBE_GUARD_REFUSE_UNKNOWN,
+          "an invalid responsible pid is refused");
+    check(pulp_probe_guard_decide(100, 0, "", "1") == PULP_PROBE_GUARD_REFUSE_UNKNOWN,
+          "the ctest marker does not waive an unknown responsible process");
 
     if (failures == 0)
         puts("probe guard: all checks passed");

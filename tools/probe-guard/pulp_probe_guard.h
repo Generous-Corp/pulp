@@ -10,14 +10,19 @@
  *
  * Every probe calls PULP_PROBE_GUARD() first thing in main(). It returns
  * normally when the probe may run and exits PULP_PROBE_GUARD_EXIT otherwise:
+ *   - the probe is its own responsible process: refuse, always;
+ *   - the OS gives no answer (the API is missing or returns no pid): refuse,
+ *     since a launch the guard cannot judge is not a known-safe one;
  *   - the responsible process is cmux: run;
- *   - PULP_PROBE_UNATTENDED=1: run. Set it only through a ctest ENVIRONMENT
+ *   - the responsible process is something else (sshd, a CI runner) and
+ *     PULP_PROBE_UNATTENDED=1: run. Set it only through a ctest ENVIRONMENT
  *     property: CI's VM runners and the build gates start ctest over ssh, and
  *     nobody watches those screens. PULP_TEST_OFFSCREEN does not waive the guard;
  *   - anything else: refuse.
  * There is deliberately no override for a probe that is its own responsible
- * process: an environment switch would become the casual bypass the guard
- * exists to stop. A probe that must run detached gets a stable signing identity
+ * process, the ctest marker included: an environment switch would become the
+ * casual bypass the guard exists to stop, and ctest's own children are never
+ * self-responsible (lldb, debugserver and xctrace --launch make them so). A probe that must run detached gets a stable signing identity
  * and a reviewed change here first (fleet-handbook docs/owner-steps-2026-12.md).
  * Off macOS the guard does nothing. Header-only C, so a probe built by hand
  * (`cc probe.c -I tools/probe-guard`) needs no link step.
@@ -31,7 +36,8 @@
 enum pulp_probe_guard_verdict {
     PULP_PROBE_GUARD_RUN = 0,
     PULP_PROBE_GUARD_REFUSE_SELF = 1,
-    PULP_PROBE_GUARD_REFUSE_OTHER = 2
+    PULP_PROBE_GUARD_REFUSE_OTHER = 2,
+    PULP_PROBE_GUARD_REFUSE_UNKNOWN = 3
 };
 
 #include <string.h>
@@ -41,13 +47,13 @@ enum pulp_probe_guard_verdict {
 static inline enum pulp_probe_guard_verdict pulp_probe_guard_decide(long self, long responsible,
                                                                     const char* responsible_name,
                                                                     const char* unattended_env) {
-    if (unattended_env && strcmp(unattended_env, "1") == 0)
-        return PULP_PROBE_GUARD_RUN;
     if (responsible <= 0)
-        return PULP_PROBE_GUARD_RUN; /* no answer from the OS: nothing to judge */
+        return PULP_PROBE_GUARD_REFUSE_UNKNOWN;
     if (responsible == self)
         return PULP_PROBE_GUARD_REFUSE_SELF;
     if (responsible_name && strcmp(responsible_name, "cmux") == 0)
+        return PULP_PROBE_GUARD_RUN;
+    if (unattended_env && strcmp(unattended_env, "1") == 0)
         return PULP_PROBE_GUARD_RUN;
     return PULP_PROBE_GUARD_REFUSE_OTHER;
 }
@@ -92,7 +98,9 @@ static inline void pulp_probe_guard_or_exit(void) {
             verdict == PULP_PROBE_GUARD_REFUSE_SELF
                 ? "the probe is its own responsible process (launched under lldb or "
                   "xctrace --launch, or detached over ssh)"
-                : (name[0] ? name : "an unknown process"));
+            : verdict == PULP_PROBE_GUARD_REFUSE_UNKNOWN
+                ? "macOS did not report the probe's responsible process"
+                : (name[0] ? name : "an unnamed responsible process"));
     if (verdict == PULP_PROBE_GUARD_REFUSE_OTHER && name[0])
         fprintf(stderr, "probe: responsible process: %s\n", path);
     exit(PULP_PROBE_GUARD_EXIT);
