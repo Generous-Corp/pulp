@@ -55,15 +55,15 @@ class ParseTests(unittest.TestCase):
             system = root / "system.args"
             includes = root / "include.args"
             includes.write_text("\n".join(str(root / name) for name in
-                                          ("plain", "lookup-first", "lookup-second")))
+                                          ("plain", "lookup-first", "lookup-second")), encoding="utf-8")
             for names, expected in ((("system", "conditional"), 0),
                                     (("system-longer", "conditional"), 1),
                                     (("system", "conditional", "inactive-longer"), 0)):
                 with self.subTest(names=names):
-                    system.write_text("\n".join(str(root / name) for name in names))
+                    system.write_text("\n".join(str(root / name) for name in names), encoding="utf-8")
                     result = subprocess.run(["cmake", f"-DSYSTEM_FILE={system}",
                                              f"-DINCLUDE_FILE={includes}", f"-DROOT={root}",
-                                             "-P", str(script)], capture_output=True, text=True)
+                                             "-P", str(script)], capture_output=True, text=True, encoding="utf-8")
                     self.assertEqual(bool(result.returncode), bool(expected),
                                      result.stdout + result.stderr)
 
@@ -518,12 +518,12 @@ class ClosureTests(unittest.TestCase):
         }.items():
             path = root / directory
             path.mkdir()
-            (path / "choice.hpp").write_text(contents)
+            (path / "choice.hpp").write_text(contents, encoding="utf-8")
         forbidden = root / "plain/pulp/view/view.hpp"
         forbidden.parent.mkdir(parents=True)
-        forbidden.write_text("#pragma once\n")
-        (root / "probe.cpp").write_text("#include <pulp/format/shell.hpp>\n")
-        registration = (HERE.parent.parent / "test/cmake/format_legacy_view_tests.cmake").read_text()
+        forbidden.write_text("#pragma once\n", encoding="utf-8")
+        (root / "probe.cpp").write_text("#include <pulp/format/shell.hpp>\n", encoding="utf-8")
+        registration = (HERE.parent.parent / "test/cmake/format_legacy_view_tests.cmake").read_text(encoding="utf-8")
         helper = re.search(r"function\(_pulp_ui_free_system_include_args .*?endfunction\(\)",
                            registration, re.S).group(0)
         (root / "CMakeLists.txt").write_text(
@@ -549,11 +549,11 @@ foreach(probe IN ITEMS system no_system ordinary)
     endif()
     _pulp_ui_free_system_include_args(args probe_${probe})
 endforeach()
-""")
+""", encoding="utf-8")
         build = root / "build"
         configured = subprocess.run(["cmake", "-S", str(root), "-B", str(build),
                                      "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(configured.returncode, 0, configured.stdout + configured.stderr)
         database = str(build / "compile_commands.json")
         for probe, expected in (("system", 1), ("no_system", 0), ("ordinary", 0)):
@@ -579,11 +579,11 @@ endforeach()
         plain, system = root / "plain", root / "system"
         plain.mkdir()
         system.mkdir()
-        (plain / "choice.hpp").write_text("#include <pulp/view/view.hpp>\n")
-        (system / "choice.hpp").write_text("#pragma once\n")
+        (plain / "choice.hpp").write_text("#include <pulp/view/view.hpp>\n", encoding="utf-8")
+        (system / "choice.hpp").write_text("#pragma once\n", encoding="utf-8")
         forbidden = plain / "pulp/view/view.hpp"
         forbidden.parent.mkdir(parents=True)
-        forbidden.write_text("#pragma once\n")
+        forbidden.write_text("#pragma once\n", encoding="utf-8")
         # These flags reach the actual compiler in the given order. Both
         # permutations select plain/choice.hpp, not system/choice.hpp.
         for flags in ((f"-isystem{system}", f"-I{plain}"),
@@ -598,12 +598,12 @@ endforeach()
         database = root / "compile_commands.json"
         entries = [{"directory": str(root), "arguments": ["c++", "-Ione", "-o",
                     "CMakeFiles/probe.dir/a.cpp.o", "-c", "a.cpp"]}]
-        database.write_text(json.dumps(entries))
+        database.write_text(json.dumps(entries), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "no compile context"):
             closure.compile_include_context(str(database), "missing", "Release")
         entries.append({"directory": str(root), "arguments": ["c++", "-Itwo", "-o",
                         "CMakeFiles/probe.dir/b.cpp.o", "-c", "b.cpp"]})
-        database.write_text(json.dumps(entries))
+        database.write_text(json.dumps(entries), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "source-dependent"):
             closure.compile_include_context(str(database), "probe", "Release")
 
