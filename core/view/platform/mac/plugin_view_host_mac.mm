@@ -805,30 +805,11 @@ struct PulpSuppressedOverlay {
     std::uint64_t instance_id;
 };
 
-static bool pulp_shown_in(pulp::view::View* view, pulp::view::View* root) {
-    pulp::view::View* top = view;
-    for (auto* v = view; v != nullptr; v = v->parent()) {
-        if (!v->visible())
-            return false;
-        top = v;
-    }
-    return view != nullptr && top == root;
-}
-
-// The view that holds the editor's keyboard on its own, with nothing focused:
-// a declared popover that is on screen, an open dropdown, or a visible modal,
-// in the order pulp::view::root_overlay_owns_keyboard checks them. A popover
-// that stays mounted while hidden owns nothing.
+// The view that holds the editor's keyboard on its own, with nothing focused
+// (a shown popover, an open dropdown or a visible modal), as the shared
+// overlay policy decides it.
 static pulp::view::View* pulp_keyboard_owner(pulp::view::View* root) {
-    if (root == nullptr)
-        return nullptr;
-    if (auto* claimed = pulp::view::keyboard_claimed_overlay(*root);
-        claimed != nullptr && claimed->overlay_consumes_outside_click() &&
-        pulp_shown_in(claimed, root))
-        return claimed;
-    if (auto* popup = pulp::view::ComboBox::active_popup_in(*root))
-        return popup;
-    return pulp_topmost_modal_overlay(root);
+    return root != nullptr ? pulp::view::keyboard_owning_overlay(*root) : nullptr;
 }
 
 static void pulp_set_host_took_keyboard(NSView* view, pulp::view::View* root, bool took) {
