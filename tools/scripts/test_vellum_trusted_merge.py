@@ -24,7 +24,7 @@ def git(repo: Path, *args: str) -> str:
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        check=True,
+        check=True, encoding="utf-8"
     ).stdout.strip()
 
 
@@ -115,12 +115,12 @@ class VellumTrustedMergeTestsMixin:
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            check=False,
+            check=False, encoding="utf-8"
         )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(completed.stdout, "")
-        self.assertRegex(output.read_text(), r"^([0-9a-f]{64}|[0-9a-f]{40})\n$")
+        self.assertRegex(output.read_text(encoding="utf-8"), r"^([0-9a-f]{64}|[0-9a-f]{40})\n$")
 
     def test_a_short_prefix_of_an_object_id_is_rejected(self) -> None:
         full_head = self.base
