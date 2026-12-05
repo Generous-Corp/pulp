@@ -888,6 +888,47 @@ def assert_no_host_survives(pid_log: Path, root: Path, label: str) -> None:
     assert not alive, f"{label}: fake hosts outlived their run: {alive}"
 
 
+def stop_fake_host(host: subprocess.Popen[bytes]) -> None:
+    """Kill and reap a fake host this test started, however far it already got.
+
+    A host that was just SIGKILLed is a zombie until reaped, and killpg on a
+    group whose only member is a zombie fails with EPERM on macOS, so both
+    "already gone" errors end the kill and the wait reaps it.
+    """
+    if host.poll() is None:
+        try:
+            os.killpg(host.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    host.wait(timeout=5)
+
+
+def assert_stop_fake_host_tolerates_a_zombie(root: Path) -> None:
+    """stop_fake_host succeeds on a host already killed but not yet reaped."""
+    host = subprocess.Popen(
+        [str(root / "host-template")], start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    os.killpg(host.pid, signal.SIGKILL)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(host.pid)],
+            capture_output=True, text=True, encoding="utf-8", check=False,
+        ).stdout.strip()
+        if state.startswith("Z"):
+            break
+        time.sleep(0.02)
+    # poll() would reap the zombie first; call the kill on the unreaped state.
+    original_poll = host.poll
+    host.poll = lambda: None  # type: ignore[method-assign]
+    try:
+        stop_fake_host(host)
+    finally:
+        host.poll = original_poll  # type: ignore[method-assign]
+    assert host.returncode is not None
+
+
 def assert_host_leak_detector(root: Path) -> None:
     """The cleanup assertion must identify a deliberately live fake host."""
     pid_log = root / "planted-leak-host.pids"
@@ -908,9 +949,7 @@ def assert_host_leak_detector(root: Path) -> None:
         else:
             raise AssertionError("planted leak control did not detect a live host")
     finally:
-        if host.poll() is None:
-            os.killpg(host.pid, signal.SIGKILL)
-            host.wait()
+        stop_fake_host(host)
 
 
 def assert_host_exits_with_owner(root: Path) -> None:
@@ -927,8 +966,7 @@ def assert_host_exits_with_owner(root: Path) -> None:
         host.wait(timeout=5)
     finally:
         if host.poll() is None:
-            os.killpg(host.pid, signal.SIGKILL)
-            host.wait()
+            stop_fake_host(host)
             raise AssertionError("the fake host outlived its owner")
 
 
@@ -1199,6 +1237,7 @@ def main() -> int:
         assert_signal_cleanup(root)
         assert_success_cleanup(root)
         assert_host_exits_with_owner(root)
+        assert_stop_fake_host_tolerates_a_zombie(root)
         assert_host_leak_detector(root)
 
         for role in PRODUCERS:
