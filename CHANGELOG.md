@@ -9,6 +9,13 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12860"></a>
+## [1.286.0] - 2026-12-05
+
+- release/version bump ([#13430](https://github.com/Generous-Corp/pulp/pull/13430))
+- fix/a3 role producers host leak ([#13414](https://github.com/Generous-Corp/pulp/pull/13414))
+- feature/c4a ui free header closure ([#13346](https://github.com/Generous-Corp/pulp/pull/13346))
+
 <a id="v12850"></a>
 ## [1.285.0] - 2026-12-05
 
@@ -14456,6 +14463,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.286.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.286.0
 [1.285.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.285.0
 [1.284.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.3
 [1.284.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.2
