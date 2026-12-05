@@ -405,8 +405,7 @@ View* keyboard_claimed_overlay(View& root) {
 
 View* keyboard_dialog_overlay(View& root) {
     auto* overlay = keyboard_claimed_overlay(root);
-    if (overlay == nullptr ||
-        overlay->access_role() != View::AccessRole::dialog ||
+    if (overlay == nullptr || overlay->access_role() != View::AccessRole::dialog ||
         !overlay_shown_in(overlay, root))
         return nullptr;
     return overlay;

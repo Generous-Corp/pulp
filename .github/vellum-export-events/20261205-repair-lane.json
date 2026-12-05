@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261205-repair-lane",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-05T02:55:34Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/include/pulp/view/overlay_dismissal.hpp",
+    "core/view/src/overlay_dismissal.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The overlay-dismissal policy now exposes the root-owned keyboard claim and visible dialog lookup through its shared implementation, so Pulp's macOS plug-in host does not inspect the interaction slot directly. Vellum's matching plug-in host repair is tracked separately.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1004",
+  "covers_commits": [
+    "40f5f7728cec1dd6a643dc6be044cd5cba7296fb"
+  ]
+}
