@@ -105,8 +105,11 @@ double now_ms() {
     return std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count();
 }
 
+// The parts depend on each other in this order; each is its own include block so it stays put.
 #include "editor_ab_record.h"
+
 #include "editor_ab_capture.h"
+
 #include "editor_ab_session.h"
 
 } // namespace
