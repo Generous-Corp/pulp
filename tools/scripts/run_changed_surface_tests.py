@@ -33,6 +33,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import build_dir_lock
 import changed_surface_inventory as inventory
 import lane_reuse_record
+try:
+    from clean_lane_builds import is_object_id
+except ImportError:
+    _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+    def is_object_id(value: str) -> bool:
+        """Accept one full lowercase SHA-1 or SHA-256 Git object ID."""
+        return _OBJECT_ID.fullmatch(value) is not None
+
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -150,9 +159,7 @@ def decode_selection_receipt(
         if not isinstance(receipt[key], str) or not receipt[key]:
             raise SelectionExecutionError(f"selection receipt {key} is invalid")
     for key in ("base_sha", "head_sha", "tree_sha"):
-        if not isinstance(receipt[key], str) or not re.fullmatch(
-            r"[0-9a-fA-F]{40}", receipt[key]
-        ):
+        if not isinstance(receipt[key], str) or not is_object_id(receipt[key]):
             raise SelectionExecutionError(f"selection receipt {key} is invalid")
     for key in (
         "policy_digest",

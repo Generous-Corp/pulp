@@ -19,6 +19,15 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import json_schema_lite
+try:
+    from clean_lane_builds import is_object_id
+except ImportError:
+    _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+    def is_object_id(value: str) -> bool:
+        """Accept one full lowercase SHA-1 or SHA-256 Git object ID."""
+        return _OBJECT_ID.fullmatch(value) is not None
+
 from gpu_health_contract import parse_utc_timestamp, semantic_errors
 
 SCHEMA = "pulp.gpu-health-run-attestation.v1"
@@ -253,8 +262,7 @@ def validate_shape(attestation: dict[str, Any]) -> None:
             "run attestation does not bind the canonical GPU-health schema path")
     for field in ("implementation_revision", "evidence_publication_revision"):
         value = attestation[field]
-        require(isinstance(value, str) and len(value) == 40
-                and all(c in "0123456789abcdef" for c in value),
+        require(isinstance(value, str) and is_object_id(value),
                 f"{field} is not an exact lowercase Git revision")
     for parent, fields in ((attestation["host"], ("host_id",)),
                            (attestation["selection"], ("configuration", "probe_id",
@@ -306,10 +314,9 @@ def verify(argv: Sequence[str], *, clock: Callable[[], dt.datetime]) -> int:
         repo = args.repository.resolve()
         expected_implementation = args.expected_implementation_revision
         require(isinstance(expected_implementation, str)
-                and len(expected_implementation) == 40
-                and all(c in "0123456789abcdef" for c in expected_implementation),
+                and is_object_id(expected_implementation),
                 "expected implementation revision must be an exact lowercase "
-                "40-character Git SHA")
+                "40-character Git SHA (or 64-character SHA-256 Git object ID)")
         expected_machine_id = args.expected_stable_machine_id_sha256
         require(isinstance(expected_machine_id, str)
                 and len(expected_machine_id) == 64

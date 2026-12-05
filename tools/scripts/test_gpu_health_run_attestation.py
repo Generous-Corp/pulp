@@ -290,6 +290,14 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
                    cwd=self.fixture.repo).stdout.strip()
         self.assertEqual(kind, "commit", "fixture tag was promoted to a signed tag")
 
+    def test_sha256_attestation_revisions_are_valid_shape(self) -> None:
+        attestation = json.loads(
+            (self.fixture.repo / self.fixture.attestation_path).read_text()
+        )
+        attestation["implementation_revision"] = "a" * 64
+        attestation["evidence_publication_revision"] = "b" * 64
+        verifier.validate_shape(attestation)
+
     def test_protected_authenticated_run_verifies(self) -> None:
         result = self.fixture.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

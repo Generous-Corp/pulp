@@ -1024,6 +1024,15 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             errors,
         )
 
+    def test_sha256_a2t_trace_source_binding_accepts_full_object_ids(self):
+        receipt = self.bound_receipt()
+        receipt["source_revision"] = receipt["integration_head"] = "a" * 64
+        blobs = {path: "b" * 64 for path in receipt["source_blobs"]}
+        receipt["source_blobs"] = blobs
+        with mock.patch.object(MODULE, "git_blobs", return_value=blobs), \
+             mock.patch.object(MODULE, "checkout_blobs", return_value=blobs):
+            self.assertEqual(MODULE.source_binding_errors(receipt, ROOT), [])
+
     def test_exact_current_source_binding_passes(self):
         self.assertEqual(MODULE.source_binding_errors(self.bound_receipt(), ROOT), [])
 

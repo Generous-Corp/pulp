@@ -41,6 +41,16 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
+try:
+    from clean_lane_builds import is_object_id
+except ImportError:
+    _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+    def is_object_id(value: str) -> bool:
+        """Accept one full lowercase SHA-1 or SHA-256 Git object ID."""
+        return _OBJECT_ID.fullmatch(value) is not None
+
+
 
 def _load_local_source(module_name: str, filename: str) -> types.ModuleType:
     """Load a trusted sibling from source bytes without consulting ``.pyc``."""
@@ -763,7 +773,7 @@ def plan_identity(
         origin,
     ):
         raise ValueError("planning repository does not use the canonical pulp-planning origin")
-    if not valid_lower_hex(revision, 40) or not valid_lower_hex(expected_sha256, 64):
+    if not is_object_id(revision) or not valid_lower_hex(expected_sha256, 64):
         raise ValueError("plan revision and SHA-256 must be exact lowercase digests")
     completed = subprocess.run(
         ["git", "-C", str(planning_repository), "show", f"{revision}:{PLAN_PATH}"],
@@ -776,7 +786,7 @@ def plan_identity(
     if digest != expected_sha256:
         raise ValueError("accepted plan bytes do not match the declared SHA-256")
     blob = _git_text(planning_repository, "rev-parse", f"{revision}:{PLAN_PATH}")
-    if not valid_lower_hex(blob, 40):
+    if not is_object_id(blob):
         raise ValueError("accepted plan does not resolve to an exact Git blob")
     return {
         "repository": "danielraffel/pulp-planning",
@@ -3043,7 +3053,7 @@ def _producer_introduction(
             ["git", "rev-parse", f"{revision}^"],
             cwd=repository, check=False, capture_output=True, text=True,
         )
-        if parent.returncode != 0 or not valid_lower_hex(parent.stdout.strip(), 40):
+        if parent.returncode != 0 or not is_object_id(parent.stdout.strip()):
             continue
         before = subprocess.run(
             ["git", "show", f"{parent.stdout.strip()}:{path}"],
@@ -3062,7 +3072,7 @@ def _producer_introduction(
             after.stdout.decode(errors="replace")
         ) if after.returncode == 0 else ()
         if has_added_product_producer(before_signatures, after_signatures):
-            if not valid_lower_hex(revision, 40):
+            if not is_object_id(revision):
                 break
             return revision, subject
     raise ValueError(f"cannot identify product producer introduction for {path}")
@@ -3116,8 +3126,8 @@ def _non_a2t_producer_authorities(
         changed = row["changed_paths"]
         signatures = row["added_producer_signatures"]
         if (
-            not valid_lower_hex(revision, 40)
-            or not valid_lower_hex(parent, 40)
+            not is_object_id(revision)
+            or not is_object_id(parent)
             or not isinstance(subject, str)
             or not subject
             or not isinstance(owner, str)
@@ -3391,6 +3401,7 @@ def _stable_patch_id(repository: Path, revision: str) -> str:
         else patch_id_run.stdout
     )
     patch_id = output.split()[0]
+    # patch-id is Git’s fixed 40-character diff identity, not an object ID.
     if not valid_lower_hex(patch_id, 40):
         raise ValueError("accepted A2T implementation has an invalid stable patch id")
     return patch_id
@@ -3465,15 +3476,15 @@ def _a2t_scope_touching_revision_ids(
             f"revisions behind source, over the {A2T_SCOPE_HISTORY_LIMIT} limit; "
             "re-pin A2T_SCOPE_HISTORY_BASE on protected main"
         )
-    if any(not valid_lower_hex(revision, 40) for revision in revisions):
+    if any(not is_object_id(revision) for revision in revisions):
         raise ValueError("rolling A2T scope history contains an invalid revision")
     return revisions
 
 
 def a2t_scope_inventory(repository: Path, source_revision: str) -> dict[str, Any]:
     """Recompute the immutable-base-to-source, path-scoped A2T tree delta."""
-    if not valid_lower_hex(source_revision, 40):
-        raise ValueError("A2T scope source revision must be exact lowercase 40-hex")
+    if not is_object_id(source_revision):
+        raise ValueError("A2T scope source revision must be exact lowercase 40- or 64-hex")
     manifest = _load_a2t_scope_manifest(repository, source_revision)
     authoritative_paths, _accepted_paths, external_producers = (
         authoritative_a2t_scope_paths(repository, source_revision)
@@ -3623,7 +3634,7 @@ def git_blobs(repository: Path, revision: str, paths: set[str]) -> dict[str, str
             _mode, kind, value = metadata.split()
         except ValueError:
             continue
-        if kind == "blob" and valid_lower_hex(value, 40):
+        if kind == "blob" and is_object_id(value):
             blobs[path] = value
     return blobs
 
@@ -3645,7 +3656,7 @@ def checkout_blobs(repository: Path, paths: set[str]) -> dict[str, str]:
         return {}
     return {
         path: value for path, value in zip(sorted(paths), values)
-        if valid_lower_hex(value, 40)
+        if is_object_id(value)
     }
 
 
@@ -3720,7 +3731,7 @@ def source_binding_errors(receipt: Any, repository: Path) -> list[str]:
     errors: list[str] = []
     revision = receipt.get("source_revision")
     integration_head = receipt.get("integration_head")
-    if not isinstance(integration_head, str) or not valid_lower_hex(integration_head, 40):
+    if not isinstance(integration_head, str) or not is_object_id(integration_head):
         errors.append("integration_head must be an exact Git SHA")
     elif integration_head != revision:
         errors.append("integration_head does not match source_revision")
@@ -3746,14 +3757,14 @@ def source_binding_errors(receipt: Any, repository: Path) -> list[str]:
         return errors
     historical = (
         git_blobs(repository, integration_head, expected)
-        if isinstance(integration_head, str) and valid_lower_hex(integration_head, 40)
+        if isinstance(integration_head, str) and is_object_id(integration_head)
         else {}
     )
     head = git_blobs(repository, "HEAD", expected)
     checkout = checkout_blobs(repository, expected)
     for path in sorted(expected):
         value = declared.get(path)
-        if not isinstance(value, str) or not valid_lower_hex(value, 40):
+        if not isinstance(value, str) or not is_object_id(value):
             errors.append(f"source blob {path} must be an exact Git blob SHA")
             continue
         if historical.get(path) != value:
@@ -4144,14 +4155,14 @@ def main() -> int:
     processor = args.trace_processor.resolve()
     if args.warmups < 0 or args.trials < 2 or args.fresh_start_trials < 1:
         parser.error("warmups >= 0, trials >= 2, and fresh-start-trials >= 1 are required")
-    if not valid_lower_hex(args.plan_revision, 40):
-        parser.error("plan-revision must be a lowercase 40-character Git revision")
+    if not is_object_id(args.plan_revision):
+        parser.error("plan-revision must be a lowercase 40- or 64-character Git revision")
     if not valid_lower_hex(args.plan_sha256, 64):
         parser.error("plan-sha256 must be a lowercase 64-character SHA-256 digest")
-    if not valid_lower_hex(args.source_revision, 40):
-        parser.error("source-revision must be a lowercase 40-character Git revision")
-    if not valid_lower_hex(args.mcp_source_revision, 40):
-        parser.error("mcp-source-revision must be a lowercase 40-character Git revision")
+    if not is_object_id(args.source_revision):
+        parser.error("source-revision must be a lowercase 40- or 64-character Git revision")
+    if not is_object_id(args.mcp_source_revision):
+        parser.error("mcp-source-revision must be a lowercase 40- or 64-character Git revision")
     if not source_revisions_match(args.source_revision, args.mcp_source_revision):
         parser.error(
             "mcp-source-revision must equal source-revision; the measured CLI and "
