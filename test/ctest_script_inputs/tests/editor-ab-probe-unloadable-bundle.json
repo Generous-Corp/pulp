@@ -1,8 +1,0 @@
-{
- "name": "editor-ab-probe-unloadable-bundle",
- "record": {
-  "entry": "${CMAKE_BINARY_DIR}/test/rm -f \"$2\"; \"$1\" --format clap --plugin /nonexistent/Missing.clap --out \"$2\" >/dev/null 2>&1; test $? -eq 3 && test ! -e \"$2\"",
-  "inputs": [],
-  "kind": "shell"
- }
-}

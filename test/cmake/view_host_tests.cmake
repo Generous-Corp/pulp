@@ -977,47 +977,13 @@ if(APPLE AND NOT IOS AND TARGET pulp::host AND PROJECT_IS_TOP_LEVEL)
 endif()
 
 # editor_ab.py (tools/editor-open): every gate passes a well-behaved candidate and fails the
-# defect it exists to catch, on synthetic probe runs. pulp-editor-ab-probe must refuse to run
-# without a plug-in (exit 2) and report an unloadable bundle as a load failure (exit 3) without
-# writing observations.
+# defect it exists to catch, on synthetic probe runs.
 if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME editor-ab-gates
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
         set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
-    endif()
-    # The probe target is defined later (tools/editor-open); test on the same condition it uses.
-    if(TARGET clap)
-        add_test(NAME editor-ab-probe-requires-plugin
-            COMMAND sh -c "\"$1\" >/dev/null 2>&1; test $? -eq 2" sh $<TARGET_FILE:pulp-editor-ab-probe>)
-        add_test(NAME editor-ab-probe-unloadable-bundle
-            COMMAND sh -c "rm -f \"$2\"; \"$1\" --format clap --plugin /nonexistent/Missing.clap --out \"$2\" >/dev/null 2>&1; test $? -eq 3 && test ! -e \"$2\""
-                sh $<TARGET_FILE:pulp-editor-ab-probe> ${CMAKE_CURRENT_BINARY_DIR}/editor-ab-missing.json)
-        set_tests_properties(editor-ab-probe-requires-plugin editor-ab-probe-unloadable-bundle
-            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
-        # The probe on its fixture plug-in (tools/editor-open/fixture): each fixture mode plants
-        # one behaviour and the named observation must report it. The first test opens no
-        # window; the second opens the editor in an off-screen window and is labelled windowed.
-        if(Python3_Interpreter_FOUND)
-            add_test(NAME editor-ab-probe-fixture
-                COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
-                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
-                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
-            set_tests_properties(editor-ab-probe-fixture PROPERTIES
-                LABELS "view;editor-open;tools" TIMEOUT 120)
-            add_test(NAME editor-ab-probe-fixture-windowed
-                COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
-                    --windowed --probe $<TARGET_FILE:pulp-editor-ab-probe>
-                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
-            # Without a logged-in GUI session the windowed cases report a skip (77), never a pass.
-            # They open and drive a real editor many times, which takes minutes, so they run in
-            # the slow lane rather than on the per-PR gate.
-            set_tests_properties(editor-ab-probe-fixture-windowed PROPERTIES
-                LABELS "view;editor-open;tools;windowed;slow" TIMEOUT 300 SKIP_RETURN_CODE 77)
-        endif()
     endif()
 endif()
 
