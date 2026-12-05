@@ -11,7 +11,7 @@
   "vellum_inherits": false,
   "rationale": "The overlay-dismissal policy now exposes the root-owned keyboard claim and visible dialog lookup through its shared implementation, so Pulp's macOS plug-in host does not inspect the interaction slot directly. Vellum's matching plug-in host repair is tracked separately.",
   "vellum_needs_basis": "vellum_ref",
-  "vellum_ref": "Generous-Corp/vellum#1004",
+  "vellum_ref": "Generous-Corp/vellum@c1858e3775f408a8e91a28a517f448831ad59a9c",
   "covers_commits": [
     "40f5f7728cec1dd6a643dc6be044cd5cba7296fb"
   ]
