@@ -6116,7 +6116,8 @@ bisectable.
       before the latest 06:00 UTC; an intent landing after that moment waits
       for the next one. `release_now` bypasses the hold, and an open bump PR
       is always driven. The pending-intent alarm allows a plugin-only patch
-      24h+15m (1455 min); once any other intent lands, the plugin intent gets
+      24h + 210 min (1650 min), aged from the landed unit's time like the drain
+      decision; once any other intent lands, the plugin intent gets
       the normal 210 min counted from that landing.
   - **Intent is read `--no-merges`-scoped.** `version_at_land.intent_trailers`
     reads `Version-Bump:` trailers only from the range's NON-merge commits

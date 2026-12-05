@@ -42,14 +42,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_common import git_range_trailers  # noqa: E402
 from version_bump_heuristics import surface_trailer_override  # noqa: E402
 from version_bump_surfaces import load_config  # noqa: E402
-from version_at_land import last_applied_marker  # noqa: E402
+from version_at_land import (  # noqa: E402
+    PLUGIN_PATCH_MAX_HOLD_MINUTES,
+    last_applied_marker,
+    oldest_intent_epoch,
+)
 
 POSITIVE_LEVELS = ("patch", "minor", "major")
 # Above version-at-land's coalescing window (COALESCE_WINDOW_MINUTES) plus
 # its 15-minute scheduled drain and a bump PR's merge-queue validation, so
 # a bump held to coalesce merges never reads as a stuck bot.
 DEFAULT_GRACE_MINUTES = 210
-PLUGIN_PATCH_GRACE_MINUTES = 24 * 60 + 15
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -147,8 +150,13 @@ def assess(
         if surface.name == "plugin":
             if unheld_epoch is None:
                 # Only plugin patches are pending: version-at-land holds them
-                # for up to a day plus its drain cadence.
-                row_grace = PLUGIN_PATCH_GRACE_MINUTES
+                # for up to a day, aged from the landed unit's time (the clock
+                # its drain decision uses), and then the bump PR needs the
+                # normal grace to open and validate.
+                row_grace = PLUGIN_PATCH_MAX_HOLD_MINUTES + grace_minutes
+                landed = oldest_intent_epoch(repo, cfg, base, head)
+                if landed is not None:
+                    started = landed
             else:
                 # Another intent now forces a bump, so the plugin intent rides
                 # it and gets the normal grace from that moment.

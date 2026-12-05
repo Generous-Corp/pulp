@@ -475,7 +475,9 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     `release_now: true` bypasses the hold, and an open bump PR is always
     driven. Every merged intent is still applied and released; only
     plugin-only patches are batched. The pending-intent alarm allows such an
-    intent 24 hours plus the 15-minute drain cadence (1455 minutes). Once any
+    intent 24 hours plus the normal 210-minute grace (1650 minutes), aged from
+    the time the change landed on main, the same clock the drain decision
+    uses. Once any
     other intent lands, the plugin intent gets the normal 210-minute grace
     counted from that landing.
   - **No regression / no double-bump.** `_strictly_increasing` drops any

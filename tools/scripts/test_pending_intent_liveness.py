@@ -156,6 +156,46 @@ class LivenessAlarmTests(unittest.TestCase):
         result = self._assess(now_off_min=60)
         self.assertTrue(result["overdue"])
 
+    def test_held_plugin_patch_has_margin_for_the_bump_pr_to_validate(self) -> None:
+        """Landed just after a drain and held a full day, the bump PR still
+        needs the normal grace to open and validate."""
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        self.assertFalse(self._assess(now_off_min=24 * 60 + 45, grace=210)["overdue"])
+        self.assertFalse(self._assess(now_off_min=24 * 60 + 209, grace=210)["overdue"])
+        self.assertTrue(self._assess(now_off_min=24 * 60 + 211, grace=210)["overdue"])
+
+    def test_held_plugin_patch_ages_from_the_landed_unit_not_the_commit(self) -> None:
+        """A PR commit made 7 hours before its merge lands is held from the
+        merge, the clock the drain decision uses."""
+        import os
+        self._marker("0.1.0")
+        base = _rev(self.repo)
+        _git(self.repo, "checkout", "-q", "-b", "feature")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        commit_epoch = _ct(self.repo)
+        _git(self.repo, "checkout", "-q", "main")
+        land_epoch = commit_epoch + 7 * 3600
+        when = f"{land_epoch} +0000"
+        env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        subprocess.run(["git", "-C", str(self.repo), "merge", "-q", "--no-ff",
+                        "-m", "Merge feature", "feature"],
+                       check=True, env=env, capture_output=True)
+        self.assertNotEqual(_rev(self.repo), base)
+        self._intent_epoch = commit_epoch
+        # land + 17.5 h is commit + 24.5 h: held, not overdue.
+        r = self._assess(now_off_min=int(24.5 * 60), grace=210)
+        self.assertFalse(r["overdue"], r)
+        # land + 24 h + 209 min is commit + 31 h + 209 min: still inside the
+        # bound measured from the landing, past it if measured from the commit.
+        r = self._assess(now_off_min=7 * 60 + 24 * 60 + 209, grace=210)
+        self.assertFalse(r["overdue"], r)
+        # Land + 24 h + 211 min is overdue.
+        self.assertTrue(self._assess(now_off_min=7 * 60 + 24 * 60 + 211, grace=210)["overdue"])
+
     def test_sdk_arrival_restarts_the_held_plugin_patch_clock(self) -> None:
         """A plugin patch held 300 minutes is not overdue the minute an SDK
         intent lands: the patch now rides that bump and gets the normal grace

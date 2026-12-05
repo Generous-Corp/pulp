@@ -22,7 +22,7 @@ on:
 
 # The default 210-minute grace remains above version-at-land's coalescing
 # window plus its drain cadence and queue validation. Held plugin-only patches
-# use a separate 24-hour-plus-15-minute bound in the script.
+# use a 24-hour hold plus this grace in the script.
 concurrency:
   group: pending-intent-liveness
   cancel-in-progress: false

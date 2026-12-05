@@ -106,7 +106,7 @@ PLUGIN_PATCH_MAX_HOLD_MINUTES = 24 * 60
 PLUGIN_PATCH_DRAIN_HOUR_UTC = 6
 
 
-def _oldest_intent_epoch(repo: Path, config: Config, base: str, head: str) -> int | None:
+def oldest_intent_epoch(repo: Path, config: Config, base: str, head: str) -> int | None:
     """Committer epoch of the oldest landed unit in `base..head` that carries
     a version level. None when none does or a time cannot be read."""
     with _in_repo(repo):
@@ -1597,7 +1597,7 @@ def apply_via_pr(
     # drain decision. An open bump PR is always driven.
     if (existing is None and is_plugin_only_patch(plan) and not release_now
             and not plugin_patch_drain_due(
-                _oldest_intent_epoch(repo, config, base, head),
+                oldest_intent_epoch(repo, config, base, head),
                 now if now is not None else int(time.time()))):
         if report is not None:
             report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
