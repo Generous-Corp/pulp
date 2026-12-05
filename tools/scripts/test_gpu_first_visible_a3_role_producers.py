@@ -851,14 +851,18 @@ def assert_success_cleanup(root: Path) -> None:
 
 def live_hosts(pids: list[int], root: Path) -> list[int]:
     """The pids from `pids` still running a fake host under this test's `root`."""
+    root_paths = tuple({str(root), str(root.resolve())})
     alive = []
     for pid in pids:
-        command = subprocess.run(
-            ["ps", "-o", "comm=", "-p", str(pid)],
+        executable = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)],
             capture_output=True, text=True, encoding="utf-8", check=False,
         ).stdout.strip()
         # A recycled pid runs some other program; only our own hosts count.
-        if command.startswith(str(root)) or command.startswith(str(root.resolve())):
+        if any(
+            executable == path or executable.startswith(path + os.sep)
+            for path in root_paths
+        ):
             alive.append(pid)
     return alive
 
@@ -882,6 +886,31 @@ def assert_no_host_survives(pid_log: Path, root: Path, label: str) -> None:
         except (ProcessLookupError, PermissionError):
             pass
     assert not alive, f"{label}: fake hosts outlived their run: {alive}"
+
+
+def assert_host_leak_detector(root: Path) -> None:
+    """The cleanup assertion must identify a deliberately live fake host."""
+    pid_log = root / "planted-leak-host.pids"
+    host = subprocess.Popen(
+        [str(root / "host-template")],
+        env={**os.environ, "PULP_A3_TEST_OWNER_PID": str(os.getpid())},
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pid_log.write_text(f"{host.pid}\n", encoding="utf-8")
+    try:
+        try:
+            assert_no_host_survives(pid_log, root, "planted leak control")
+        except AssertionError as error:
+            assert "fake hosts outlived their run" in str(error), error
+        else:
+            raise AssertionError("planted leak control did not detect a live host")
+    finally:
+        if host.poll() is None:
+            os.killpg(host.pid, signal.SIGKILL)
+            host.wait()
 
 
 def assert_host_exits_with_owner(root: Path) -> None:
@@ -1170,6 +1199,7 @@ def main() -> int:
         assert_signal_cleanup(root)
         assert_success_cleanup(root)
         assert_host_exits_with_owner(root)
+        assert_host_leak_detector(root)
 
         for role in PRODUCERS:
             completed, receipt = run_role(root, evidence, role)
