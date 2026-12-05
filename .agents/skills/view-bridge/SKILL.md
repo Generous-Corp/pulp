@@ -4494,3 +4494,7 @@ GPU device layer's hook (`core/render/src/gpu_provider_dawn_bootstrap.cpp`) then
 Dawn's native bootstrap with that bundle. The
 Vellum editor host's own later registration of the same revision is accepted,
 so an editor opened afterwards finds Dawn already bootstrapped.
+
+## Commit IDs are 40 or 64 hex
+
+The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

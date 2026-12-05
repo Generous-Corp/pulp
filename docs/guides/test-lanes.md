@@ -1087,3 +1087,7 @@ Windows leg broken.
 The files under `docs/evidence/hosted-macos-advisory/` are labeled pre-change
 baselines. A post-merge follow-up must capture hosted-macOS running plus queued
 jobs and the Vellum required-check queue wait at the same hour of day.
+
+## Commit IDs are 40 or 64 hex
+
+The Vellum SDK consumer lane (`tools/ci/vellum_sdk_consumer.py`) reads a tree ID in a full lowercase object ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
