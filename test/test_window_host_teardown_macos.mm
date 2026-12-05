@@ -206,8 +206,8 @@ TEST_CASE("CPU window host: a close callback that destroys its host keeps the cl
         bool delegate_alive = false;
         bool window_alive = false;
     } observed;
+    View root; // outlives the host, which detaches from it on destruction
     std::unique_ptr<WindowHost> host;
-    View root;
     __unsafe_unretained id delegate = nil;
     __unsafe_unretained NSWindow* window = nil;
     @autoreleasepool {
@@ -378,7 +378,10 @@ TEST_CASE("GPU window host: the view's initial background color is not leaked",
         // Hold it while a distinct color replaces it and the view goes away, so
         // a reference the initializer never gave back is still counted after.
         CFRetain(seeded);
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES]; // no animation holds the old color
         [view setValue:@(0x123456u) forKey:@"backgroundRGB"];
+        [CATransaction commit];
         REQUIRE(view.layer.backgroundColor != seeded);
         view = nil;
     }
