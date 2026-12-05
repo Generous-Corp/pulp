@@ -79,6 +79,7 @@ using namespace pulp::view;
 @interface PulpTestTransportHost : NSView
 @property(nonatomic, assign) int forwardedKeyDowns;
 @property(nonatomic, assign) int claimed;
+@property(nonatomic, strong) NSView* redirectTo; // takes the keyboard here on a key
 @end
 @implementation PulpTestTransportHost
 - (BOOL)acceptsFirstResponder {
@@ -87,6 +88,8 @@ using namespace pulp::view;
 - (void)keyDown:(NSEvent*)event {
     (void)event;
     _forwardedKeyDowns++;
+    if (_redirectTo)
+        [self.window makeFirstResponder:_redirectTo];
 }
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     if ([super performKeyEquivalent:event])
@@ -1240,6 +1243,67 @@ TEST_CASE("PluginViewHost (mac CPU) — host-grab cleanup skips repaint after "
     }
 }
 
+// The focus-loss callback clears the editor's root (as the GPU host's teardown
+// does) while the native view stays attached and the old root stays alive. The
+// cleanup after the DAW's grab must not repaint through that root: only the
+// root check can stop it here, because the view is still in the window.
+TEST_CASE("PluginViewHost (mac CPU) — host-grab cleanup skips repaint through a "
+          "root the view no longer shows",
+          "[plugin-view-host][key-focus][mac][cpu][host-forward][lifetime]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — cleared-root test skipped.");
+        }
+        PulpTestRedirectingHost* daw =
+            [[PulpTestRedirectingHost alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [daw addSubview:host_field];
+
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        auto field_owned = std::make_unique<TeardownOnBlurInputView>();
+        auto* field = field_owned.get();
+        field->set_bounds({10, 10, 200, 40});
+        root.add_child(std::move(field_owned));
+
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+        field->claim_input_focus();
+        [pulp_view syncKeyFocus];
+        REQUIRE(window.firstResponder == pulp_view);
+
+        field->on_blur = [pulp_view] {
+            reinterpret_cast<void (*)(id, SEL, View*)>(objc_msgSend)(
+                pulp_view, @selector(setRootView:), nullptr);
+        };
+        daw.redirectTo = host_field;
+        const auto repaint_count = View::damage_request_count();
+        [pulp_view keyDown:make_key_event(3, NSEventModifierFlagCommand, @"f")];
+        CHECK(window.firstResponder == host_field);
+        CHECK([pulp_view superview] == daw);
+        CHECK(View::damage_request_count() == repaint_count);
+
+        reinterpret_cast<void (*)(id, SEL, View*)>(objc_msgSend)(pulp_view, @selector(setRootView:),
+                                                                 &root);
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
 // A button in a dialog: Space and Enter press it, and it takes no other key.
 class DialogButton : public View {
   public:
@@ -1615,6 +1679,152 @@ TEST_CASE("PluginViewHost (mac CPU) — a field or menu focused behind a dialog 
             f.press(48, @"\t");
             CHECK(View::focused_input_ == first);
         }
+    }
+}
+
+// A text field that takes every key it is offered, counting them.
+class CountingTextInput : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool accepts_text_input() const override {
+        return true;
+    }
+    bool on_key_event(const KeyEvent& e) override {
+        if (e.is_down)
+            ++taken;
+        return true;
+    }
+    int taken = 0;
+};
+
+// A menu open inside the dialog owns the navigation keys, but a text field
+// focused behind the dialog stays inert all the same: no plain key, no Command
+// chord and no composition reaches it, the menu still moves with the arrows,
+// and Musical Typing reaches the DAW.
+TEST_CASE("PluginViewHost (mac CPU) — a field behind a dialog stays inert while "
+          "a menu inside the dialog is open",
+          "[plugin-view-host][key-focus][mac][cpu][modal]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        std::vector<std::unique_ptr<View>> controls;
+        controls.push_back(std::make_unique<ComboBox>());
+        auto* combo = static_cast<ComboBox*>(controls.back().get());
+        combo->set_items({"A", "B", "C"});
+        DialogFixture f;
+        if (!f.open(std::move(controls))) {
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — menu-in-dialog test skipped.");
+            FAIL("PluginViewHost setup failed in menu-in-dialog test");
+        }
+        auto field_owned = std::make_unique<CountingTextInput>();
+        auto* field = field_owned.get();
+        field->set_bounds({10, 10, 150, 30});
+        auto dialog_owned = f.root.remove_child(f.dialog);
+        f.root.add_child(std::move(field_owned));
+        f.root.add_child(std::move(dialog_owned));
+
+        // The menu opens, then the field behind the dialog claims the focus
+        // slot directly (as a script's focus() does), which leaves the menu
+        // open. A user-driven focus move would close it.
+        KeyEvent open{.key = KeyCode::enter, .is_down = true};
+        REQUIRE(combo->on_key_event(open));
+        field->claim_input_focus();
+        REQUIRE(combo->is_open());
+        REQUIRE(View::focused_input_ == field);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        f.press(0, @"a");
+        f.press(0, @"a", NSEventModifierFlagCommand);
+        f.press(49, @" ");
+        CHECK(field->taken == 0);
+        CHECK(f.daw.forwardedKeyDowns >= 1);
+        const int hovered = combo->hovered_index();
+        f.press(125, [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey]);
+        CHECK(combo->hovered_index() != hovered);
+        CHECK(field->taken == 0);
+    }
+}
+
+// The DAW takes the keyboard while a ModalOverlay that never claimed the root's
+// overlay slot is open. The modal is what kept the keyboard, so the grab must
+// outlast it: the editor does not take the keyboard back on the next sync.
+TEST_CASE("PluginViewHost (mac CPU) — a host grab outlasts an unclaimed modal",
+          "[plugin-view-host][key-focus][mac][cpu][modal][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        std::vector<std::unique_ptr<View>> controls;
+        controls.push_back(std::make_unique<DialogButton>());
+        View* button = controls.back().get();
+        DialogFixture f;
+        if (!f.open(std::move(controls))) {
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — unclaimed modal grab test skipped.");
+            FAIL("PluginViewHost setup failed in unclaimed modal grab test");
+        }
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [f.daw addSubview:host_field];
+        REQUIRE(f.root.interaction().active_overlay == nullptr);
+        pulp::view::transfer_input_focus(f.root, button);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        // The DAW moves the keyboard to its own field while handling a key the
+        // dialog does not keep.
+        f.daw.redirectTo = host_field;
+        [f.window.firstResponder keyDown:make_key_event(0, 0, @"a")];
+        CHECK(f.daw.forwardedKeyDowns == 1);
+        CHECK(f.window.firstResponder == host_field);
+        [f.view syncKeyFocus];
+        CHECK(f.window.firstResponder == host_field);
+    }
+}
+
+// A popover that stays mounted while hidden loses the DAW's grab when it closes:
+// after the DAW took the keyboard, hiding the popover and showing it again lets
+// it borrow the keyboard for Escape.
+TEST_CASE("PluginViewHost (mac CPU) — a popover reopened after a host grab can "
+          "take the keyboard again",
+          "[plugin-view-host][key-focus][mac][cpu][overlay][host-forward]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        DialogFixture f;
+        if (!f.open({})) {
+            if (f.window == nil || f.window.contentView == nil)
+                SKIP("No Cocoa window — popover reopen test skipped.");
+            FAIL("PluginViewHost setup failed in popover reopen test");
+        }
+        auto removed = f.root.remove_child(f.dialog);
+        f.dialog = nullptr;
+        PulpTestHostField* host_field =
+            [[PulpTestHostField alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+        [f.daw addSubview:host_field];
+
+        auto popover_owned = std::make_unique<FocusRecordingView>();
+        auto* popover = popover_owned.get();
+        popover->text_input = false;
+        popover->set_bounds({50, 50, 200, 100});
+        f.root.add_child(std::move(popover_owned));
+        popover->claim_overlay();
+        popover->set_overlay_consumes_outside_click(true);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == f.view);
+
+        // The DAW takes the keyboard (a click on one of its own controls).
+        REQUIRE([f.window makeFirstResponder:host_field]);
+        [f.view syncKeyFocus];
+        REQUIRE(f.window.firstResponder == host_field);
+
+        // Closed but still mounted, then a frame runs.
+        popover->set_visible(false);
+        [f.view syncKeyFocus];
+        CHECK(f.window.firstResponder == host_field);
+
+        // Opened again: it may borrow the keyboard for Escape.
+        popover->set_visible(true);
+        [f.view syncKeyFocus];
+        CHECK(f.window.firstResponder == f.view);
     }
 }
 

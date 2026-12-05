@@ -805,8 +805,30 @@ struct PulpSuppressedOverlay {
     std::uint64_t instance_id;
 };
 
-static pulp::view::View* pulp_active_overlay(pulp::view::View* root) {
-    return root != nullptr ? pulp::view::keyboard_claimed_overlay(*root) : nullptr;
+static bool pulp_shown_in(pulp::view::View* view, pulp::view::View* root) {
+    pulp::view::View* top = view;
+    for (auto* v = view; v != nullptr; v = v->parent()) {
+        if (!v->visible())
+            return false;
+        top = v;
+    }
+    return view != nullptr && top == root;
+}
+
+// The view that holds the editor's keyboard on its own, with nothing focused:
+// a declared popover that is on screen, an open dropdown, or a visible modal,
+// in the order pulp::view::root_overlay_owns_keyboard checks them. A popover
+// that stays mounted while hidden owns nothing.
+static pulp::view::View* pulp_keyboard_owner(pulp::view::View* root) {
+    if (root == nullptr)
+        return nullptr;
+    if (auto* claimed = pulp::view::keyboard_claimed_overlay(*root);
+        claimed != nullptr && claimed->overlay_consumes_outside_click() &&
+        pulp_shown_in(claimed, root))
+        return claimed;
+    if (auto* popup = pulp::view::ComboBox::active_popup_in(*root))
+        return popup;
+    return pulp_topmost_modal_overlay(root);
 }
 
 static void pulp_set_host_took_keyboard(NSView* view, pulp::view::View* root, bool took) {
@@ -815,7 +837,7 @@ static void pulp_set_host_took_keyboard(NSView* view, pulp::view::View* root, bo
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    auto* overlay = pulp_active_overlay(root);
+    auto* overlay = pulp_keyboard_owner(root);
     if (overlay == nullptr) {
         objc_setAssociatedObject(view, &kPulpHostTookKeyboardKey, nil,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -833,7 +855,10 @@ static bool pulp_host_took_keyboard(NSView* view, pulp::view::View* root) {
         return false;
     PulpSuppressedOverlay suppressed{};
     [data getBytes:&suppressed length:sizeof(suppressed)];
-    auto* active = pulp_active_overlay(root);
+    // The DAW's grab outlasts only the view that owned the keyboard when the
+    // DAW took it. Once that view stops owning it (closed, hidden, replaced),
+    // the next owner may borrow the keyboard again.
+    auto* active = pulp_keyboard_owner(root);
     if (active == nullptr || active != suppressed.view ||
         active->import_binding_instance_id() != suppressed.instance_id) {
         objc_setAssociatedObject(view, &kPulpHostTookKeyboardKey, nil,
@@ -892,8 +917,8 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
         offer.is_function_key = pulp_plugin_event_has_private_use_function_character(event);
         // The root's global hook belongs to -performKeyEquivalent: on this
         // platform: AppKit offers every key-down there BEFORE -keyDown:, so
-        // consulting it from both would fire an editor-wide shortcut — and the
-        // script keydown listener behind it — twice for one press. So
+        // consulting it from both would fire an editor-wide shortcut (and the
+        // script keydown listener behind it) twice for one press. So
         // `offer_global_hook` stays off here.
         //
         // Remember who held focus BEFORE the policy runs: on_key_event can commit
@@ -906,8 +931,11 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
         // here; every other key goes to the DAW. Escape still goes through the
         // policy, which dismisses the dialog.
         auto* dialog = pulp_dialog_holding_keys(root, fv);
+        // Containment does not depend on who owns the navigation keys: a menu
+        // open inside the dialog leaves a field behind the dialog just as inert.
+        auto* open_dialog = pulp_open_dialog(root);
         const bool behind_dialog =
-            dialog != nullptr && fv != nullptr && !pulp_is_inside(fv, dialog);
+            open_dialog != nullptr && fv != nullptr && !pulp_is_inside(fv, open_dialog);
 
         // An open IME composition owns the key outright, unless its field is
         // behind a dialog. Dialog containment wins before either native text
@@ -935,8 +963,23 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
                 return true;
             }
         }
-        if (behind_dialog && offer.key.key != pulp::view::KeyCode::escape)
+        if (behind_dialog && offer.key.key != pulp::view::KeyCode::escape) {
+            // A menu open inside the dialog still answers its navigation keys.
+            auto* popup = pulp::view::ComboBox::active_popup_in(*root);
+            if (popup != nullptr && pulp_is_inside(popup, open_dialog) &&
+                pulp::view::is_plugin_navigation_key(offer.key.key, offer.key.modifiers)) {
+                pulp::view::deliver_key_event(*popup, offer.key);
+                if (pulp_live_root(host) == root)
+                    root->request_repaint();
+                return true;
+            }
+            if (pulp_modal_dialog_key(offer.key)) {
+                if (pulp_live_root(host) == root)
+                    root->request_repaint();
+                return true;
+            }
             return false;
+        }
         const bool text_focused = fv != nullptr && fv->accepts_text_input();
         const bool nav_focused = fv != nullptr && !text_focused && fv->accepts_navigation_input();
         const auto handled_focus = pulp_focus_identity(fv);
@@ -1044,7 +1087,7 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
 
 // The host window's previous first responder, restored when a pulp widget
 // releases text-input focus. Built without ARC and holding NO ownership: the
-// saved pointer is NEVER dereferenced — it is re-found BY IDENTITY in the
+// saved pointer is NEVER dereferenced: it is re-found BY IDENTITY in the
 // window's current view tree before use, so a responder freed while we held
 // the keyboard degrades to nil (the window) instead of a dangling send. The
 // restore matters: handing focus to nil instead of back to the host's own
@@ -1052,7 +1095,7 @@ bool pulp_plugin_key_down(NSView* host, pulp::view::View* root, NSEvent* event,
 // stays silent after a type-in commit until the user resets the track).
 static NSResponder* pulp_plugin_live_prior_responder(NSResponder* saved, NSWindow* win) {
     if (win.contentView == nil) return nil;
-    // Nothing worth restoring — but NOT nothing to restore TO. Handing the
+    // Nothing worth restoring, but NOT nothing to restore TO. Handing the
     // keyboard to nil makes the window itself first responder, and a window is
     // the end of the line: Logic's Musical Typing never sees the key. That is
     // invisible while the editor is backgrounded (the host's own window is key
@@ -1156,7 +1199,7 @@ bool pulp_plugin_key_equivalent(pulp::view::View* root, NSEvent* event) {
     // so host menu shortcuts (⌘W, ⌘Q, ⌘S) keep working.
     if ((event.modifierFlags & NSEventModifierFlagCommand) == 0) return false;
     auto* focus = pulp_focus_under_root(root);
-    if (auto* dialog = pulp_dialog_holding_keys(root, focus);
+    if (auto* dialog = pulp_open_dialog(root);
         dialog != nullptr && focus != nullptr && !pulp_is_inside(focus, dialog))
         return false;
     pulp::view::KeyEvent ke;
