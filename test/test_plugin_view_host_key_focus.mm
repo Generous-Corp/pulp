@@ -1596,18 +1596,21 @@ TEST_CASE("PluginViewHost (mac CPU) — a field or menu focused behind a dialog 
             CHECK(field->text().empty());
             CHECK(combo->selected() == selected_before);
 
+            // Marked (IME composition) text lives in the field's text(), so the
+            // inert field must keep exactly the composition it already had.
+            const std::string expected_text = menu ? "" : "composing";
             if (!menu) {
                 field->set_marked_text("composing", 0, 0);
                 f.press(0, @"a");
                 CHECK(field->has_marked_text());
-                CHECK(field->text().empty());
+                CHECK(field->text() == expected_text);
                 f.press(0, @"a", NSEventModifierFlagCommand);
                 CHECK(field->has_marked_text());
-                CHECK(field->text().empty());
+                CHECK(field->text() == expected_text);
             }
             f.press(0, @"a");
             CHECK(f.daw.forwardedKeyDowns == (menu ? 1 : 3));
-            CHECK(field->text().empty());
+            CHECK(field->text() == expected_text);
 
             f.press(48, @"\t");
             CHECK(View::focused_input_ == first);
