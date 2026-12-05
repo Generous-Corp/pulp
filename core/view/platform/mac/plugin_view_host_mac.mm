@@ -1418,7 +1418,13 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     if (handler)
         handler();
 #if !__has_feature(objc_arc)
+    // Compiled without ARC: the view's own references go with it.
     [handler release];
+    [_trackingArea release];
+    self.onResize = nil;
+    self.onWindowChange = nil;
+    self.onNeedsDisplay = nil;
+    self.pointTransform = nil;
     [super dealloc];
 #endif
 }
@@ -1536,7 +1542,13 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // tracking rect auto-follows the view bounds (NSTrackingInVisibleRect).
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_trackingArea) { [self removeTrackingArea:_trackingArea]; _trackingArea = nil; }
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+#if !__has_feature(objc_arc)
+        [_trackingArea release];
+#endif
+        _trackingArea = nil;
+    }
     _trackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
              options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
@@ -1894,6 +1906,12 @@ public:
             view_.onNeedsDisplay = nil;
         }
         detach();
+#if !__has_feature(objc_arc)
+        // The constructor's alloc is this host's reference; without the
+        // release the view outlives the editor.
+        [view_ release];
+#endif
+        view_ = nil;
     }
 
     NativeViewHandle native_handle() override {
@@ -2423,7 +2441,14 @@ private:
     if (handler)
         handler();
 #if !__has_feature(objc_arc)
+    // Compiled without ARC: the view's own references go with it.
     [handler release];
+    [_trackingArea release];
+    self.onResize = nil;
+    self.onWindowChange = nil;
+    self.onBackingChange = nil;
+    self.onHide = nil;
+    self.pointTransform = nil;
     [super dealloc];
 #endif
 }
@@ -2523,7 +2548,13 @@ private:
 // tracking rect auto-follows the view bounds (NSTrackingInVisibleRect).
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_trackingArea) { [self removeTrackingArea:_trackingArea]; _trackingArea = nil; }
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+#if !__has_feature(objc_arc)
+        [_trackingArea release];
+#endif
+        _trackingArea = nil;
+    }
     _trackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
              options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
@@ -2690,7 +2721,12 @@ private:
 // is the view's real backing layer in every embedding, not a demoted sublayer.
 - (CALayer*)makeBackingLayer {
     CAMetalLayer* layer = [CAMetalLayer layer];
-    layer.device = MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    layer.device = device;
+#if !__has_feature(objc_arc)
+    // MTLCreateSystemDefaultDevice returns a +1 reference; the layer holds its own.
+    [device release];
+#endif
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     // framebufferOnly = NO so the embedded back buffer can be read back for
     // headless capture (`capture_back_buffer_png`) — matches MacGpuWindowHost.
@@ -2868,6 +2904,26 @@ public:
         gpu_surface_.reset();
         metal_view_.rootView = nullptr;
         root_.set_frame_clock(nullptr);
+        @autoreleasepool {
+            // Core Animation can keep a layer that has presented alive from a
+            // worker thread's transaction after the view lets go of it; give
+            // up its drawables now so a held layer pins no editor-sized
+            // surfaces.
+            if (CAMetalLayer* layer = metal_view_.metalLayer) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                layer.contents = nil;
+                layer.drawableSize = CGSizeMake(1, 1);
+                [CATransaction commit];
+            }
+            [metal_view_ removeFromSuperview];
+        }
+#if !__has_feature(objc_arc)
+        // The constructor's alloc is this host's reference; without the
+        // release the view and its CAMetalLayer outlive the editor.
+        [metal_view_ release];
+#endif
+        metal_view_ = nil;
     }
 
     NativeViewHandle native_handle() override {
@@ -2967,6 +3023,7 @@ public:
             // pixels (logical * scale, matches the CAMetalLayer drawableSize),
             // SkiaSurface in LOGICAL size + scale factor.
             CGFloat scale = metal_view_.metalLayer.contentsScale;
+            surface_scale_ = scale;
             if (gpu_surface_) {
                 gpu_surface_->resize(static_cast<uint32_t>(width * scale),
                                      static_cast<uint32_t>(height * scale));
@@ -3163,6 +3220,8 @@ private:
     // the first present commits the view's insertion too.
     Size committed_size_{0, 0};
     CGFloat committed_scale_ = 0.0;
+    // The scale the GPU and Skia surfaces were last configured at.
+    CGFloat surface_scale_ = 0.0;
     bool sync_before_present_ = false;
     // True from the content-first frame until the display link paints: the
     // only frames on screen are ones this host presented with a transaction.
@@ -3190,6 +3249,7 @@ private:
         // Configure GpuSurface at PHYSICAL pixel dimensions to match the
         // CAMetalLayer drawableSize (logical * scale).
         CGFloat scale = metal_view_.metalLayer.contentsScale;
+        surface_scale_ = scale;
         uint32_t phys_w = static_cast<uint32_t>(width * scale);
         uint32_t phys_h = static_cast<uint32_t>(height * scale);
 
@@ -3631,11 +3691,33 @@ private:
 
     void handle_window_change() {
         if (metal_view_.window) {
+            // The surfaces were configured in the constructor, before the view
+            // had a window, from the main screen's scale; the window's own
+            // backing scale is the one to draw at. Joining a window does not
+            // always send viewDidChangeBackingProperties.
+            sync_backing_scale();
             start_display_link();
             needs_repaint_.store(true, std::memory_order_relaxed);
         } else {
             stop_display_link();
         }
+    }
+
+    // Take the window's backing scale when the surfaces were configured at
+    // another one, and resize them now, so no frame is drawn, and no drawable
+    // allocated, at the old scale. Compared with the surfaces' own scale, not
+    // the layer's: AppKit can update the layer's contentsScale itself as the
+    // view joins the window, without the host hearing about it.
+    void sync_backing_scale() {
+        CAMetalLayer* layer = metal_view_.metalLayer;
+        NSWindow* window = metal_view_.window;
+        if (!layer || !window)
+            return;
+        const CGFloat scale = window.backingScaleFactor;
+        if (!(scale > 0.0) || scale == surface_scale_)
+            return;
+        layer.contentsScale = scale;
+        set_size(size_.width, size_.height);
     }
 
     void handle_backing_change() {

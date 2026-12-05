@@ -868,6 +868,9 @@
   "pulp-test-plugin-view-resize-macos": {
    "disposition": "triage-pending"
   },
+  "pulp-test-plugin-view-teardown-macos": {
+   "disposition": "triage-pending"
+  },
   "pulp-test-plugin-view-wheel-macos": {
    "disposition": "triage-pending"
   },
