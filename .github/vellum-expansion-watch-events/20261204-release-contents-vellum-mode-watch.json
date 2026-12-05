@@ -8,9 +8,8 @@
   "capability_families": [
     "design-output-and-packaging"
   ],
-  "rationale": "The release-content verifier and CLI packager learn the Vellum UI mode. For an SDK whose UI comes from Vellum, release_artifact_contents.py requires Pulp's UI archives and the design importer to be absent (as that SDK already ships them), requires the v2 capability handoff with a null importer, and checks the provenance marker's ui_from_vellum. package_cli.py records the CLI build's own UI mode in pulp-cli-ui-mode.json so the verifier judges the CLI's Standalone host by its own build. These are release checks over what is already packaged; no design-import, Chromium, rendering or packaging authority moves.",
+  "rationale": "The release-content verifier learns the Vellum UI mode. For an SDK whose UI comes from Vellum, release_artifact_contents.py requires the matrix's Pulp UI archives and the design importer to be absent, requires the v2 capability handoff with a null importer, and checks the provenance marker's ui_from_vellum. From the matrix's cli_ui_mode_floor it judges the CLI's Standalone host by the CLI archive's own recorded UI mode. A matrix without that data leaves these rules inert. These are release checks over what is already packaged; no design-import, Chromium, rendering or packaging authority moves.",
   "tests": [
-    "python3 tools/scripts/test_package_cli.py",
     "python3 tools/scripts/test_release_artifact_contents.py",
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
     "vellum-expansion-watch"

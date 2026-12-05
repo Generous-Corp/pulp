@@ -1779,11 +1779,12 @@ mode does not build belongs in that list too.
 
 The CLI and the SDK are separate builds (`build/` and `build-sdk/` in
 release-cli), so they can differ in UI mode; on darwin-arm64 today the SDK is
-in the Vellum mode and the CLI is not. From `cli_ui_mode_floor` on,
-`package_cli.py` writes `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) from
-the CLI build's `PULP_UI_FROM_VELLUM_IN_TREE`, and the verifier judges the CLI's
-Standalone host by that record, never by the SDK's `PulpConfig.cmake`. A CLI
-archive without the record is refused.
+in the Vellum mode and the CLI is not. From the matrix's `cli_ui_mode_floor`
+on, the verifier requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in
+the CLI archive and judges the CLI's Standalone host by that record, never by
+the SDK's `PulpConfig.cmake`; a CLI archive without it is refused. A matrix
+without `cli_ui_mode_floor` or `ui_from_vellum_absent_library_stems` leaves
+both rules inert.
 
 ### Shipyard pin: one source of truth
 

@@ -66,7 +66,6 @@ extends it again to exercise pulp-mcp.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -296,31 +295,6 @@ def write_zip(out: Path, files: list[Path], inner_names: list[str]) -> None:
             z.write(src, arcname=name)
 
 
-CLI_UI_MODE_NAME = "pulp-cli-ui-mode.json"
-
-
-def cli_ui_mode_record(build_dir: Path) -> str:
-    """The CLI build's UI mode, read from its CMake cache.
-
-    A cache without PULP_UI_FROM_VELLUM_IN_TREE comes from a tree that predates
-    the option, so its UI is Pulp's own. Any other value is refused.
-    """
-    cache = (build_dir / "CMakeCache.txt").read_text(encoding="utf-8")
-    matches = re.findall(r"(?m)^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=(.*)$", cache)
-    if len(matches) > 1:
-        raise ValueError(
-            "PULP_UI_FROM_VELLUM_IN_TREE must have exactly one cache entry"
-        )
-    value = matches[0].strip().upper() if matches else "OFF"
-    if value not in {"ON", "OFF", "TRUE", "FALSE", "1", "0", "YES", "NO"}:
-        raise ValueError(f"PULP_UI_FROM_VELLUM_IN_TREE has non-boolean value {value!r}")
-    record = {
-        "schema": "pulp.cli-ui-mode.v1",
-        "ui_from_vellum": value in {"ON", "TRUE", "1", "YES"},
-    }
-    return json.dumps(record, sort_keys=True) + "\n"
-
-
 def stage_binary(src: Path, stage: Path, out_name: str, is_windows: bool) -> Path:
     """Copy `src` into `stage/<out_name>`, restore exec bit on Unix."""
     staged = stage / out_name
@@ -536,19 +510,6 @@ def main() -> int:
             staged_manifest.chmod(0o600)
             files.append(staged_manifest)
             names.append(staged_manifest.name)
-            # The release verifier judges this host by the UI mode of the
-            # build that made it, which can differ from the SDK's.
-            staged_mode = stage / CLI_UI_MODE_NAME
-            try:
-                record = cli_ui_mode_record(args.build_dir)
-            except (OSError, ValueError) as exc:
-                print(f"FAIL: cannot record the CLI build's UI mode: {exc}", file=sys.stderr)
-                return 2
-            staged_mode.write_text(record, encoding="utf-8")
-            staged_mode.chmod(0o644)
-            files.append(staged_mode)
-            names.append(CLI_UI_MODE_NAME)
-            print(f"recorded: {CLI_UI_MODE_NAME}", flush=True)
 
         staged_import: Path | None = None
         if args.import_design_binary is not None:
