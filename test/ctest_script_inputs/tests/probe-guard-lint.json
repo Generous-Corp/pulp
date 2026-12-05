@@ -3,7 +3,11 @@
  "record": {
   "entry": "tools/scripts/probe_guard_lint.py",
   "inputs": [
-   "tools/scripts/probe_guard_lint.py"
+   "tools/audio/host-probe",
+   "tools/editor-open",
+   "tools/probe-guard",
+   "tools/scripts/probe_guard_lint.py",
+   "tools/validation/sdk-smoke"
   ],
   "kind": "python"
  }
