@@ -19,6 +19,7 @@
 // drag", which is a different and much more specific finding than "no cursor
 // code at all".
 
+#include "pulp_probe_guard.h"
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <CommonCrypto/CommonDigest.h>
@@ -136,7 +137,7 @@ static NSString* sampleAt(CGPoint p, double dwell, BOOL* contended) {
     return k;
 }
 
-int main(int argc, char** argv) { @autoreleasepool {
+int main(int argc, char** argv) { PULP_PROBE_GUARD(); @autoreleasepool {
     pid_t pid = 0; int cols = 6, rows = 4; double dwell = 0.20; int withDrag = 0;
     NSString* label = @"target";
     static struct option opts[] = {

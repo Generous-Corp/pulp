@@ -1,0 +1,11 @@
+{
+ "name": "probe-guard-lint-selftest",
+ "record": {
+  "entry": "tools/scripts/test_probe_guard_lint.py",
+  "inputs": [
+   "tools/scripts/probe_guard_lint.py",
+   "tools/scripts/test_probe_guard_lint.py"
+  ],
+  "kind": "python"
+ }
+}

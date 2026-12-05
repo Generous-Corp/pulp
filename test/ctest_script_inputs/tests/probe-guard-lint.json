@@ -1,0 +1,10 @@
+{
+ "name": "probe-guard-lint",
+ "record": {
+  "entry": "tools/scripts/probe_guard_lint.py",
+  "inputs": [
+   "tools/scripts/probe_guard_lint.py"
+  ],
+  "kind": "python"
+ }
+}

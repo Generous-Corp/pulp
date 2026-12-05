@@ -148,6 +148,31 @@ rm -rf ~/Library/Caches/AudioUnitCache; killall -9 AudioComponentRegistrar
 This is the tool to reach for whenever someone says "can we automate this
 instead of me testing in Logic." It works on any Pulp AU plugin.
 
+## Every host probe calls the shared launch guard
+
+A probe binary that hosts a plug-in (an AU/CLAP/VST3 loader, an editor-open
+or dlopen timer) must call `PULP_PROBE_GUARD();` first in `main()` and
+`#include "pulp_probe_guard.h"` (`tools/probe-guard/`; link the
+`pulp-probe-guard` target, or pass `-I tools/probe-guard` to a hand build).
+macOS charges a process's privacy requests to its responsible process. A probe
+started from a cmux shell answers to cmux, which holds the grants. One launched
+under lldb, over ssh, or detached from an ssh session answers for itself, so an
+ad-hoc probe touching `/Volumes/*` shows Daniel "would like to access files on a
+removable volume" again after every rebuild. That happened twice on m5s on
+2026-12-04 and 2026-12-05, the second time from a new probe that had no guard.
+
+- The guard exits 77 unless the responsible process is cmux.
+- A ctest that runs a probe sets `PULP_PROBE_UNATTENDED=1` through its
+  `ENVIRONMENT` property (CI's VM runners and the build gates start ctest over
+  ssh). `PULP_TEST_OFFSCREEN` does not waive it.
+- `PULP_PROBE_ALLOW_SELF_RESPONSIBLE=1` is only for a probe signed with the stable
+  local-development identity.
+- To debug a probe, start it from the cmux shell and attach with `lldb -p <pid>`;
+  never `lldb -- probe`.
+- `tools/scripts/probe_guard_lint.py` (ctest `probe-guard-lint`) fails a source
+  under `tools/` that defines `main()` and is named `*probe*` or lives in a
+  host-probe directory without the guard.
+
 ## Step 0 — check the crash logs BEFORE any bisect
 
 In Logic, multiple AUs share one `AUHostingServiceXPC` process. If touching

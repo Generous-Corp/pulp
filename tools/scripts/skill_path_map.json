@@ -121,6 +121,8 @@
     },
     "audio-headless-debug": {
       "paths": [
+        "tools/probe-guard/**",
+        "tools/scripts/probe_guard_lint.py",
         "tools/audio/analysis/**",
         "core/format/include/pulp/format/headless.hpp",
         ".agents/skills/audio-headless-debug/**"

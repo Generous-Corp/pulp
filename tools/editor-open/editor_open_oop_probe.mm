@@ -22,6 +22,7 @@
 //          [--max-non-ui-frames N] [--out DIR]
 // Exit: 0 ok, 1 a gate failed, 2 setup error, 3 the read-back saw only the
 // host backdrop (a blind instrument, not a result).
+#include "pulp_probe_guard.h"
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
@@ -114,6 +115,7 @@ AUAudioUnit* instantiate(const AudioComponentDescription& desc, std::string* err
 }  // namespace
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     std::string type = "aufx", sub, mfr = "Pulp", out;
     int opens = 3, max_non_ui = -1;
     double watch_ms = 2500, vw = 0, vh = 0;
