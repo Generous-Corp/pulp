@@ -15,6 +15,11 @@
 @property(nonatomic, copy) dispatch_block_t backingChangedBlock;
 @property(nonatomic) BOOL pulpLiveResizeActive;
 @property(nonatomic) NSUInteger resizeCoverGeneration;
+// Clear the layer's contents and shrink its drawables to one pixel. Core
+// Animation can keep a layer that has presented alive from a worker thread's
+// transaction after the view lets go of it; a held layer then pins no
+// window-sized surfaces. The host calls it at teardown.
+- (void)releaseDrawables;
 - (void)releaseResizeCoverAfterPresent;
 @end
 
