@@ -1021,8 +1021,10 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
         add_test(NAME editor-ab-probe-unloadable-bundle
             COMMAND sh -c "rm -f \"$2\"; \"$1\" --format clap --plugin /nonexistent/Missing.clap --out \"$2\" >/dev/null 2>&1; test $? -eq 3 && test ! -e \"$2\""
                 sh $<TARGET_FILE:pulp-editor-ab-probe> ${CMAKE_CURRENT_BINARY_DIR}/editor-ab-missing.json)
+        # The probe's launch guard refuses an ssh-started ctest; the marker waives it.
         set_tests_properties(editor-ab-probe-requires-plugin editor-ab-probe-unloadable-bundle
-            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60
+            ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
     endif()
 endif()
 

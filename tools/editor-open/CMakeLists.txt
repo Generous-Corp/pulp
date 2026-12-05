@@ -36,7 +36,7 @@ if(APPLE AND NOT IOS AND TARGET clap)
         target_link_libraries(pulp-editor-ab-probe PRIVATE vst3-sdk)
         target_compile_definitions(pulp-editor-ab-probe PRIVATE EDITOR_AB_WITH_VST3=1)
     endif()
-    target_link_libraries(pulp-editor-ab-probe PRIVATE clap
+    target_link_libraries(pulp-editor-ab-probe PRIVATE pulp-probe-guard clap
         "-framework AppKit" "-framework AudioToolbox" "-framework AudioUnit" "-framework CoreAudioKit"
         "-framework Metal" "-framework QuartzCore")
     # Same reason as the host-lane probe: hold no GPU runtime a plug-in could bind to.

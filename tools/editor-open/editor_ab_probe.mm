@@ -47,6 +47,7 @@
 // script error; 3 load or setup failed (no stereo I/O, a refused format, a failed activate or
 // start); 5 an output file could not be written.
 
+#include "pulp_probe_guard.h"
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioUnit/AUCocoaUIView.h>
@@ -132,6 +133,7 @@ double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's 
 @end
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     @autoreleasepool {
         std::string format = "clap", bundle, script, out = "editor-ab.json", wav, shots_dir;
         bool rt_audio = false;
