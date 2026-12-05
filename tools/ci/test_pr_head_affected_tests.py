@@ -757,6 +757,54 @@ class ChangedLinesTests(unittest.TestCase):
 
 
 class DirectEdgeTests(unittest.TestCase):
+    VELLUM_INPUTS = {
+        "vellum-suite-lane-selftest": (
+            "test/vellum-suite-lane/manifest.json",
+            "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
+        ),
+        "vellum-version-gate": (
+            "pulp.lock",
+            "tools/cli/cmake/PulpCliVellumPin.cmake",
+            "setup.sh",
+            "README.md",
+            "tools/templates/effect/CMakeLists.txt.template",
+            "docs/guides/local-ci.md",
+            ".agents/skills/ci/SKILL.md",
+        ),
+    }
+
+    def assert_vellum_input_selected(self, path: str, expected: str, build: Path,
+                                     root: Path) -> None:
+        plan = step.select(build, [path], {expected: {"tools", "selftest"}}, root=root)
+        self.assertIn(expected, plan["tests"])
+        self.assertIn(expected, plan["merge_only"])
+
+    def test_vellum_inputs_run_their_checks_on_the_pr_head(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, paths in self.VELLUM_INPUTS.items():
+                for path in paths:
+                    with self.subTest(path=path, test=name):
+                        self.assert_vellum_input_selected(path, name, Path(tmp), REPO)
+
+    def test_vellum_input_rule_removal_breaks_the_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, paths in self.VELLUM_INPUTS.items():
+                path = paths[0]
+                with self.subTest(path=path, test=name):
+                    self.assert_vellum_input_selected(path, name, root, root)
+                    with mock.patch.dict(step.SCRIPT_INPUT_RULES, clear=True):
+                        with self.assertRaises(AssertionError):
+                            self.assert_vellum_input_selected(path, name, root, root)
+
+    def test_vellum_version_scan_exclusions_do_not_select_the_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in ("docs/reports/vellum.md", "external/vendor/Vellum.cmake",
+                         "test/vellum-suite-lane/manifest.json"):
+                with self.subTest(path=path):
+                    plan = step.select(Path(tmp), [path], {"vellum-version-gate": set()}, root=REPO)
+                    self.assertEqual(plan["tests"], [])
+
     def test_declared_script_inputs_match_files_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -81,6 +81,8 @@ import affected_targets  # noqa: E402
 import build_time_report  # noqa: E402
 import changed_surface_inventory as inventory  # noqa: E402
 import cmake_registration_impact as registration_impact  # noqa: E402
+import vellum_suite_lane  # noqa: E402
+import vellum_version_gate  # noqa: E402
 
 SCHEMA = "pulp-pr-head-affected-tests/v1"
 DEFAULT_BUDGET_SECS = 600
@@ -300,6 +302,17 @@ _UNOWNED = re.compile(r"^(?:source not owned by any configured target|"
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 SCRIPT_INPUTS_LIST = Path("test/ctest_script_inputs")
 
+# Reuse the repository reads that the generated literal-input inventory
+# cannot infer from the version scan and the retired-suite list.
+VELLUM_SUITE_INPUTS = frozenset(
+    path.relative_to(vellum_suite_lane.REPO).as_posix()
+    for path in (vellum_suite_lane.MANIFEST, vellum_suite_lane.RETIRED_LIST)
+)
+SCRIPT_INPUT_RULES = {
+    "vellum-suite-lane-selftest": VELLUM_SUITE_INPUTS.__contains__,
+    "vellum-version-gate": vellum_version_gate.reads_path,
+}
+
 
 def script_input_tests(paths: list[str], root: Path = REPO_ROOT) -> list[str]:
     """Script-driven ctests whose declared inputs the diff touches.
@@ -311,13 +324,14 @@ def script_input_tests(paths: list[str], root: Path = REPO_ROOT) -> list[str]:
     try:
         document = script_inputs_store.load(root) or {}
     except (OSError, ValueError):
-        return []
-    picked = []
-    for name, entry in sorted((document.get("tests") or {}).items()):
+        document = {}
+    picked = {name for name, reads_path in SCRIPT_INPUT_RULES.items()
+              if any(reads_path(path) for path in paths)}
+    for name, entry in (document.get("tests") or {}).items():
         inputs = [i.rstrip("/") for i in entry.get("inputs") or []]
         if any(p == i or p.startswith(i + "/") for p in paths for i in inputs):
-            picked.append(name)
-    return picked
+            picked.add(name)
+    return sorted(picked)
 
 
 # A Catch2 case header and its name. Discovery registers each case as a ctest

@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+LOCK_PATH = "pulp.lock"
 
 # Surfaces that must derive the version from pulp.lock.
 SCANNED = (
@@ -53,7 +54,7 @@ EXCLUDED = (
 
 
 def pinned(root: Path) -> str:
-    tag = json.loads((root / "pulp.lock").read_text(encoding="utf-8"))["vellum"]["tag"]
+    tag = json.loads((root / LOCK_PATH).read_text(encoding="utf-8"))["vellum"]["tag"]
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError(f"pulp.lock vellum.tag {tag!r} is not a release tag")
     return tag
@@ -85,6 +86,10 @@ def in_scope(path: str) -> bool:
     if any(fnmatch.fnmatch(path, pattern) for pattern in EXCLUDED):
         return False
     return any(fnmatch.fnmatch(path, pattern) for pattern in SCANNED)
+
+
+def reads_path(path: str) -> bool:
+    return path == LOCK_PATH or in_scope(path)
 
 
 def scan(root: Path, files: list[str] | None = None) -> list[str]:

@@ -287,6 +287,13 @@ reproduces the case through a fake `adb` (marker first, then 200k lines).
 
 ## Build emitters always use the governor
 
+The PR-head affected-test step schedules merge-only script tests from their
+declared reads even when the build projection falls back to the full suite.
+For runtime scans, share the reader's path predicate with the selector in
+`tools/ci/pr_head_affected_tests.py`. A literal-input inventory cannot infer
+which files a Git-backed scan opens. Replay the original changed-file list
+and check that the test is in the merge-only priority set.
+
 The PR-head affected-test step reads a marker written immediately before the
 governed build. Keep that marker inside the build directory and before the
 build command: the warm Ninja log contains outputs from earlier branches, so
