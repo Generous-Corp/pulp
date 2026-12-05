@@ -843,7 +843,7 @@ def remote_state(co: Path, ctx: Context) -> "Remote | str":
         if line.startswith("ref: ") and len(parts) == 2 and parts[1] == "HEAD":
             if parts[0].startswith("ref: refs/heads/"):
                 default = parts[0][len("ref: refs/heads/"):]
-        elif len(parts) == 2 and re.fullmatch(r"[0-9a-f]{40,64}", parts[0]):
+        elif len(parts) == 2 and is_object_id(parts[0]):
             tips.add(parts[0])
             if parts[1] == "HEAD":
                 default_sha = parts[0]
@@ -855,6 +855,14 @@ def remote_state(co: Path, ctx: Context) -> "Remote | str":
         result = Remote(parsed[0], parsed[1], default, default_sha, tips)
     ctx.remotes[canon] = result
     return result
+
+
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def is_object_id(value: str) -> bool:
+    """A full SHA-1 (40) or SHA-256 (64) object ID, lowercase; never 41 to 63."""
+    return _OBJECT_ID.fullmatch(value) is not None
 
 
 def present_commit(co: Path, sha: str) -> bool:
