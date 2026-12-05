@@ -150,14 +150,23 @@ TEST_CASE("PluginViewHost (mac CPU) — dtor clears pointTransform (UAF guard)",
         // (Use KVC so we can introspect without exposing the ObjC interface.)
         REQUIRE([view valueForKey:@"pointTransform"] != nil);
 
-        // Strong-ref the view past the host so we can probe after teardown.
+        // Hold the view past the host, as a DAW that keeps the editor's view
+        // does. The host releases its own reference when it is destroyed, so
+        // without this one the view is freed there. This file compiles
+        // without ARC, so the reference is taken explicitly.
         NSView* live_view = view;
+#if !__has_feature(objc_arc)
+        [live_view retain];
+#endif
         host.reset();
 
         // After dtor: pointTransform must be nil so any subsequent mouseDown:
         // is a no-op (identity transform) rather than a UAF call into freed
         // memory. live_view is still alive because the test holds a ref.
         REQUIRE([live_view valueForKey:@"pointTransform"] == nil);
+#if !__has_feature(objc_arc)
+        [live_view release];
+#endif
         live_view = nil;
     }
 }

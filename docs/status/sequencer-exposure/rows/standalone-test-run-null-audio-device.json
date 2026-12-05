@@ -1,0 +1,50 @@
+{
+  "id": "standalone-test-run-null-audio-device",
+  "title": "A standalone started under PULP_TEST_OFFSCREEN renders through the null audio device",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "standalone-test-run-null-audio-device-20261204",
+  "owned_paths": [
+    "core/format/include/pulp/format/detail/null_audio_device.hpp",
+    "core/format/src/null_audio_device.cpp",
+    "core/format/src/standalone.cpp",
+    "test/test_standalone_capture_audio.cpp",
+    "docs/status/sequencer-exposure/rows/standalone-test-run-null-audio-device.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/format/include/pulp/format/detail/null_audio_device.hpp",
+      "needles": [
+        "bool null_audio_device_selected(const char* device_env,"
+      ]
+    },
+    {
+      "path": "test/test_standalone_capture_audio.cpp",
+      "needles": [
+        "a standalone under PULP_TEST_OFFSCREEN opens the null device"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "A detail helper and the standalone's device choice for test runs only. With no PULP_TEST_OFFSCREEN, or with PULP_AUDIO_DEVICE named, the standalone opens the same device as before. No public type, sequencer, transport or timing contract changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI command, flag, or output contract changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation, schema, or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No runtime operation, executor binding, grant, or profile policy changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No design-time capability or authoring contract changes."
+    }
+  }
+}
