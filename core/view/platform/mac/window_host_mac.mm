@@ -1544,7 +1544,7 @@ public:
         // cancelling now reliably catches every still-queued block.
         [view_ prepareForTeardown];
         // Detach the window before anything else; see detach_and_close_window().
-        delegate_.onClose = nil;
+        delegate_.onClose = nil, delegate_.onResize = nil;
         detach_and_close_window(window_);
         root_.set_window_host(nullptr);
         root_.set_frame_clock(nullptr);

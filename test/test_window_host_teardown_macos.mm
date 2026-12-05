@@ -168,6 +168,90 @@ TEST_CASE("CPU window host: a replaced tracking area is released",
     CHECK(replaced == nil);
 }
 
+TEST_CASE("CPU window host: a delegate that outlives its host has no host callbacks left",
+          "[window-host][teardown][macos]") {
+    // The close and resize blocks capture the host; a delegate someone else
+    // still holds must not call into a destroyed one.
+    [NSApplication sharedApplication];
+    id kept = nil;
+    @autoreleasepool {
+        View root;
+        auto host = WindowHost::create(root, hidden_options(false));
+        REQUIRE(host);
+        host->set_close_callback([] {});
+        kept = ((__bridge NSWindow*)host->native_window_handle()).delegate;
+        REQUIRE(kept != nil);
+        REQUIRE([kept valueForKey:@"onResize"] != nil);
+        REQUIRE([kept valueForKey:@"onClose"] != nil);
+        host.reset();
+    }
+    drain_main_queue();
+    CHECK([kept valueForKey:@"onResize"] == nil);
+    CHECK([kept valueForKey:@"onClose"] == nil);
+}
+
+TEST_CASE("CPU window host: a close callback that destroys its host keeps the closing window "
+          "and delegate alive until the delegate returns",
+          "[window-host][teardown][macos]") {
+    // The delegate keeps using itself and the closing window after the close
+    // callback returns. The test holds neither, so a callback that destroys
+    // the host would free them mid-call unless the delegate retains both. The
+    // weak references, read inside the callback once the host is gone, show
+    // whether they are still alive.
+    [NSApplication sharedApplication];
+    struct Observed {
+        __weak id delegate = nil;
+        __weak NSWindow* window = nil;
+        bool called = false;
+        bool delegate_alive = false;
+        bool window_alive = false;
+    } observed;
+    std::unique_ptr<WindowHost> host;
+    View root;
+    __unsafe_unretained id delegate = nil;
+    __unsafe_unretained NSWindow* window = nil;
+    @autoreleasepool {
+        auto options = hidden_options(false);
+        options.secondary_window = true; // closing it does not stop the app
+        host = WindowHost::create(root, options);
+        REQUIRE(host);
+        window = (__bridge NSWindow*)host->native_window_handle();
+        REQUIRE(window != nil);
+        delegate = window.delegate;
+        REQUIRE(delegate != nil);
+        observed.delegate = delegate;
+        observed.window = window;
+        auto* owner = &host;
+        auto* seen = &observed;
+        host->set_close_callback([owner, seen] {
+            // This callable is destroyed with the host; use only locals after.
+            auto* h = owner;
+            auto* o = seen;
+            @autoreleasepool {
+                h->reset();
+            }
+            o->called = true;
+            o->delegate_alive = o->delegate != nil;
+            o->window_alive = o->window != nil;
+        });
+    }
+    drain_main_queue();
+    REQUIRE(observed.delegate != nil);
+    // Called through the runtime with unretained arguments, as AppKit would.
+    @autoreleasepool {
+        const BOOL should_close = reinterpret_cast<BOOL (*)(id, SEL, NSWindow*)>(objc_msgSend)(
+            delegate, @selector(windowShouldClose:), window);
+        CHECK(should_close);
+    }
+    REQUIRE(observed.called);
+    CHECK(host == nullptr);
+    CHECK(observed.delegate_alive);
+    CHECK(observed.window_alive);
+    drain_main_queue();
+    CHECK(observed.delegate == nil);
+    CHECK(observed.window == nil);
+}
+
 #ifdef PULP_HAS_SKIA
 TEST_CASE("GPU window host: destroying the host releases its window, view and CAMetalLayer",
           "[window-host][teardown][macos][gpu]") {
@@ -268,29 +352,39 @@ TEST_CASE("GPU window host: a destroyed host gives up its layer's drawables",
     CHECK(held.drawableSize.height == 1);
 }
 
-TEST_CASE("GPU window host: replacing the seeded background balances its color ownership",
+TEST_CASE("GPU window host: the view's initial background color is not leaked",
           "[window-host][teardown][macos][gpu]") {
+    // The view seeds its layer with a created color in its initializer, before
+    // any host sets a background. The view is made directly so that color is
+    // what the layer holds when it is read.
     [NSApplication sharedApplication];
-    CGColorRef seeded = nullptr;
+    Class metal_view_class = Nil;
     @autoreleasepool {
         View root;
         auto host = WindowHost::create(root, hidden_options(true));
         REQUIRE(host);
         if (!host->is_gpu_backed())
             SKIP("no Dawn/Metal adapter in this process");
-        NSView* view = (__bridge NSView*)host->native_content_view_handle();
+        metal_view_class = [(__bridge NSView*)host->native_content_view_handle() class];
+        host.reset();
+    }
+    REQUIRE(metal_view_class != Nil);
+    CGColorRef seeded = nullptr;
+    @autoreleasepool {
+        NSView* view = [[metal_view_class alloc] initWithFrame:NSMakeRect(0, 0, 64, 40)];
         REQUIRE(view != nil);
         seeded = view.layer.backgroundColor;
         REQUIRE(seeded != nullptr);
-        // Hold the old color while the view replaces it, so a leaked create-
-        // owned reference remains observable after the layer releases it.
+        // Hold it while a distinct color replaces it and the view goes away, so
+        // a reference the initializer never gave back is still counted after.
         CFRetain(seeded);
         [view setValue:@(0x123456u) forKey:@"backgroundRGB"];
-        host.reset();
+        REQUIRE(view.layer.backgroundColor != seeded);
+        view = nil;
     }
     drain_main_queue();
     const auto remaining = CFGetRetainCount(seeded);
-    INFO("seeded background color retain count after replacement: " << remaining);
+    INFO("initial background color retain count after the view is gone: " << remaining);
     CHECK(remaining == 1); // this test's explicit retain is the only owner
     CFRelease(seeded);
 }
@@ -305,7 +399,8 @@ thread_local bool g_in_presented_handler = false;
 // Counts every drawable a CAMetalLayer hands out and every presented handler a
 // drawable registers, by wrapping the two methods for this object's lifetime.
 // The wrappers only count and call through; the destructor puts the original
-// implementations back so no other test runs with them.
+// implementations back so no other test runs with them, and leaves the
+// wrappers themselves allocated for any call still running on another thread.
 class DrawableCounters {
   public:
     DrawableCounters() {
@@ -357,12 +452,9 @@ class DrawableCounters {
             method_setImplementation(next_, original_next_);
         if (original_flush_)
             method_setImplementation(flush_, original_flush_);
-        if (add_block_)
-            imp_removeBlock(add_block_);
-        if (next_block_)
-            imp_removeBlock(next_block_);
-        if (flush_block_)
-            imp_removeBlock(flush_block_);
+        // The wrapper IMPs are deliberately never freed: a Metal worker can
+        // still be inside one after the originals are back, and freeing it
+        // would pull the code out from under that call.
     }
     DrawableCounters(const DrawableCounters&) = delete;
     DrawableCounters& operator=(const DrawableCounters&) = delete;
