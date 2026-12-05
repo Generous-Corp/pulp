@@ -781,17 +781,62 @@ class PrRouteTest(unittest.TestCase):
         self.assertEqual(report["hold"], val.PLUGIN_PATCH_HOLD_MESSAGE)
         self.assertFalse(fake.did("pr", "create"))
 
-    def test_daily_drain_applies_held_plugin_patch(self) -> None:
+    def _fixture_with_held_plugin_patch(self) -> tuple[_FakeGh, int]:
         val._gh = _FakeGh(open_prs=0)
         self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
         subprocess.run(["git", "-C", str(self.origin), "update-ref",
                         "refs/heads/main", val.BUMP_BRANCH], check=True)
         self._land_plugin_patch()
+        landed = int(_git(self.origin, "log", "-1", "--format=%ct", "main"))
         fake = _FakeGh(open_prs=0)
         val._gh = fake
-        status, _ = val.apply_via_pr(self.clone, self._cfg(), daily_drain=True)
+        return fake, landed
+
+    def test_held_plugin_patch_is_released_at_24_hours_not_before(self) -> None:
+        day = 20_000 * 86400
+        landed = day + 6 * 3600 + 1800  # just after a drain: next 06:00 is 23.5 h on
+        self.assertFalse(val.plugin_patch_drain_due(landed, landed + 23 * 3600))
+        self.assertTrue(val.plugin_patch_drain_due(landed, landed + 24 * 3600))
+        fake, real_landed = self._fixture_with_held_plugin_patch()
+        status, _ = val.apply_via_pr(self.clone, self._cfg(),
+                                     now=real_landed + 24 * 3600)
         self.assertEqual(status, "pr-opened")
         self.assertTrue(fake.did("pr", "create"))
+
+    def test_drain_decision_follows_the_06_utc_boundary(self) -> None:
+        day = 20_000 * 86400
+        drain = day + 6 * 3600
+        # Landed 05:00, now 07:00 the same day: held across 06:00, so due.
+        self.assertTrue(val.plugin_patch_drain_due(day + 5 * 3600, day + 7 * 3600))
+        # Landed 07:00, still 08:00 the same day: nothing to release yet.
+        self.assertFalse(val.plugin_patch_drain_due(day + 7 * 3600, day + 8 * 3600))
+        # Landed 07:00 stays held all day and into 05:59 next day...
+        self.assertFalse(val.plugin_patch_drain_due(day + 7 * 3600, day + 29 * 3600 - 61))
+        # ...and is released by the next day's 06:00 drain (23 h old here).
+        self.assertTrue(val.plugin_patch_drain_due(day + 7 * 3600, drain + 86400))
+        # Not twice in one day: an intent landed after today's drain waits.
+        self.assertFalse(val.plugin_patch_drain_due(drain + 600, drain + 3 * 3600))
+        self.assertFalse(val.plugin_patch_drain_due(drain + 600, drain + 23 * 3600))
+
+    def test_held_plugin_patch_released_by_the_route_after_06_utc(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        # Any clock reading past the next 06:00 UTC releases it, on any event.
+        later = landed - landed % 86400 + 86400 + 6 * 3600 + 60
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), now=later)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_open_bump_pr_is_driven_even_for_a_plugin_only_patch(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        val._gh = _FakeGh(open_prs=1)
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), now=landed)
+        self.assertNotEqual(status, "held")
+
+    def test_release_now_bypasses_the_plugin_patch_hold(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), release_now=True,
+                                     now=landed)
+        self.assertEqual(status, "pr-opened")
 
     def test_plugin_minor_is_applied_immediately(self) -> None:
         val._gh = _FakeGh(open_prs=0)

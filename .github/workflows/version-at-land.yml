@@ -198,11 +198,6 @@ jobs:
                  "(GITHUB_TOKEN-created PRs do not trigger checks). Aborting."
             exit 1
           fi
-          daily_drain=()
-          if [ "${{ github.event_name }}" = "schedule" ] \
-             && [ "$(date -u +%H)" -ge 06 ]; then
-            daily_drain=(--daily-drain)
-          fi
           # --push recomputes from a fresh origin/main, prefers the
           # `Version-Bump-Applied` marker, and lands `chore: bump versions`.
           # --route selects HOW it lands (repo variable PULP_BUMP_ROUTE; unset ⇒
@@ -218,5 +213,5 @@ jobs:
             heal=(--heal-stale-pr)
           fi
           python3 tools/scripts/version_at_land.py --push \
-              --route "$BUMP_ROUTE" "${heal[@]}" "${daily_drain[@]}" \
+              --route "$BUMP_ROUTE" "${heal[@]}" \
               --base "${{ github.event.before }}"

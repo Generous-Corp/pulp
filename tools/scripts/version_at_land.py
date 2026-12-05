@@ -90,7 +90,7 @@ BUMP_BRANCH = "release/version-bump"
 # the drain cadence; the liveness alarm's own tests check that margin.
 COALESCE_WINDOW_MINUTES = 120
 PLUGIN_PATCH_HOLD_MESSAGE = (
-    "held: plugin-only patch (next SDK bump or daily drain)"
+    "held: plugin-only patch (next other bump, 24 hours, or the 06:00 UTC drain)"
 )
 
 
@@ -100,6 +100,46 @@ def is_plugin_only_patch(plan: list[Assignment]) -> bool:
         assignment.surface == "plugin" and assignment.level == "patch"
         for assignment in plan
     )
+
+
+PLUGIN_PATCH_MAX_HOLD_MINUTES = 24 * 60
+PLUGIN_PATCH_DRAIN_HOUR_UTC = 6
+
+
+def _oldest_intent_epoch(repo: Path, config: Config, base: str, head: str) -> int | None:
+    """Committer epoch of the oldest landed unit in `base..head` that carries
+    a version level. None when none does or a time cannot be read."""
+    with _in_repo(repo):
+        for unit_head in _undrained_units(repo, base, head):
+            unit_base = _rev_parse(repo, f"{unit_head}^1")
+            changed = filter_generated(
+                git_diff_names(unit_base, unit_head), config.generated_globs,
+            )
+            for verdict in assess_surfaces(
+                    config, changed, unit_base, unit_head, repo):
+                if verdict.final_level == "none":
+                    continue
+                stamp = _git(repo, "log", "-1", "--format=%ct", unit_head,
+                             check=False).stdout.strip()
+                return int(stamp) if stamp.isdigit() else None
+    return None
+
+
+def plugin_patch_drain_due(oldest_epoch: int | None, now: int) -> bool:
+    """Whether a held plugin-only patch is released now. It is when its oldest
+    intent landed at least 24 hours ago, or when it landed before the most
+    recent 06:00 UTC and that moment has passed. A bump that already applied
+    the intent after that moment would have cleared it, so the same day never
+    releases twice. A time that cannot be read releases (never hold blind)."""
+    if oldest_epoch is None:
+        return True
+    if now - oldest_epoch >= PLUGIN_PATCH_MAX_HOLD_MINUTES * 60:
+        return True
+    day = now - now % 86400
+    cutoff = day + PLUGIN_PATCH_DRAIN_HOUR_UTC * 3600
+    if cutoff > now:
+        cutoff -= 86400
+    return oldest_epoch < cutoff
 
 
 def coalesce_decision(*, other_queue_entries: int | None,
@@ -1468,7 +1508,6 @@ def apply_via_pr(
     release_now: bool = False,
     queue_reader: Callable[[Path, str], int | None] | None = None,
     now: int | None = None,
-    daily_drain: bool = False,
 ) -> tuple[str, list[Assignment]]:
     """PR-route bumper: keep ONE standing `chore: bump versions` PR on
     `BUMP_BRANCH`. With none open, build the bump and open it; with one open,
@@ -1478,8 +1517,11 @@ def apply_via_pr(
 
       "noop"       — nothing to assign (no intent, or every surface already at/
                      above target at the fresh head).
-      "held"       — only plugin patch intent is pending; it stays pending until
-                     a non-plugin bump, a higher plugin bump, or the daily drain.
+      "held"       — only plugin patch intent is pending and no bump PR is open;
+                     it stays pending until another surface or a higher plugin
+                     level needs a bump, it is 24 hours old, or it predates the
+                     latest 06:00 UTC (see `plugin_patch_drain_due`).
+                     `release_now` bypasses the hold.
       "pending"    — an open bump PR already exists; this run RE-ARMS its
                      auto-merge (healing a prior failed arm) and defers instead
                      of opening a rival PR.
@@ -1545,19 +1587,21 @@ def apply_via_pr(
     if not plan:
         return "noop", []
 
-    # Plugin patch numbers only signal a marketplace update. Keep those intents
-    # pending so they ride the next SDK or higher plugin bump. The first daily
-    # scheduled drain after 06:00 UTC is the bounded escape hatch.
-    if is_plugin_only_patch(plan) and not daily_drain:
-        if report is not None:
-            report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
-        return "held", plan
-
     # One open bump PR at a time (the debounce lock). If one exists, RE-ARM its
     # auto-merge (heals a prior failed arm) and defer rather than opening a rival.
     # A failed re-arm surfaces as "arm-failed" (red run) — never a green defer,
     # or a persistently-unarmable PR would wedge the drain silently.
     ok, existing = _list_open_bump_pr(repo)
+    # Plugin patch numbers only signal a marketplace update, so with no bump PR
+    # open they wait for another surface's bump, a higher plugin level, or the
+    # drain decision. An open bump PR is always driven.
+    if (existing is None and is_plugin_only_patch(plan) and not release_now
+            and not plugin_patch_drain_due(
+                _oldest_intent_epoch(repo, config, base, head),
+                now if now is not None else int(time.time()))):
+        if report is not None:
+            report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
+        return "held", plan
     if ok and existing is None and coalesce_window > 0:
         # Only a CONFIRMED absence of a bump PR is held; an open PR keeps its
         # re-arm / wait / heal handling below, and an unknown lookup opens as
@@ -1777,9 +1821,6 @@ def main(argv: list[str]) -> int:
                     help="With --route pr: open the bump PR now, ignoring "
                          "coalescing, because a release needs the number. "
                          "Also PULP_BUMP_RELEASE_NOW=true.")
-    ap.add_argument("--daily-drain", action="store_true",
-                    help="With --route pr, apply held plugin-only patch intents "
-                         "on the daily drain.")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--branch", default="main")
     ap.add_argument("--max-retries", type=int, default=3)
@@ -1800,7 +1841,6 @@ def main(argv: list[str]) -> int:
                 fallback_base=args.base, heal_stale=args.heal_stale_pr,
                 report=report, coalesce_window=args.coalesce_minutes,
                 release_now=args.release_now,
-                daily_drain=args.daily_drain,
             )
         else:
             status, plan = apply_and_push(

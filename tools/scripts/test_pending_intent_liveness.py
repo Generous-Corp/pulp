@@ -91,6 +91,19 @@ class LivenessAlarmTests(unittest.TestCase):
         _git(self.repo, "commit", "-q", "-m", msg)
         return _rev(self.repo)
 
+    def _commit_after_first_intent(self, msg: str, f: str, minutes: int) -> None:
+        """Commit with a committer date `minutes` after the first intent."""
+        import os
+        when = f"{self._intent_epoch + minutes * 60} +0000"
+        env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        p = self.repo / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"// {msg}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"],
+                       check=True, env=env)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", msg],
+                       check=True, env=env, capture_output=True)
+
     def _marker(self, ver: str) -> str:
         self._n += 1
         (self.repo / f"marker{self._n}.txt").write_text(ver)
@@ -142,6 +155,35 @@ class LivenessAlarmTests(unittest.TestCase):
         self._intent_epoch = _ct(self.repo)
         result = self._assess(now_off_min=60)
         self.assertTrue(result["overdue"])
+
+    def test_sdk_arrival_restarts_the_held_plugin_patch_clock(self) -> None:
+        """A plugin patch held 300 minutes is not overdue the minute an SDK
+        intent lands: the patch now rides that bump and gets the normal grace
+        from the SDK intent's land time."""
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        self.assertFalse(self._assess(now_off_min=300, grace=210)["overdue"])
+        self._commit_after_first_intent(
+            "fix(core): y\n\nVersion-Bump: sdk=patch\n", "core/y.txt", 300)
+        r = self._assess(now_off_min=301, grace=210)
+        self.assertFalse(r["overdue"], r)
+        self.assertEqual({row["surface"] for row in r["pending"]},
+                         {"plugin", "sdk"})
+        self.assertTrue(self._assess(now_off_min=300 + 211, grace=210)["overdue"])
+
+    def test_plugin_minor_after_a_held_patch_restarts_the_clock(self) -> None:
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        self._commit_after_first_intent(
+            "feat(plugin): new hook\n\nVersion-Bump: plugin=minor\n",
+            ".agents/skills/demo/b.md", 300)
+        r = self._assess(now_off_min=301, grace=210)
+        self.assertFalse(r["overdue"], r)
+        self.assertTrue(self._assess(now_off_min=300 + 211, grace=210)["overdue"])
 
     def test_applied_intent_is_quiet(self) -> None:
         self._marker("0.1.0")

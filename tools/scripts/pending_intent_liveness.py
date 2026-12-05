@@ -81,24 +81,30 @@ def oldest_pending_intent_epoch(
     return None
 
 
-def held_plugin_only_patch(
+def first_unheld_intent_epoch(
     repo: Path, base: str, head: str, cfg
-) -> bool:
-    """Whether every positive intent after ``base`` is plugin=patch."""
-    commits = _git(repo, "log", "--no-merges", "--format=%H", f"{base}..{head}")
-    found = False
-    for sha in commits.splitlines():
+) -> int | None:
+    """Committer epoch of the oldest non-merge commit in ``base..head`` that
+    declares a positive intent other than ``plugin=patch`` (the only intent
+    version-at-land holds), or None when every positive intent is a held one."""
+    out = _git(
+        repo, "log", "--no-merges", "--reverse", "--format=%H %ct",
+        f"{base}..{head}",
+    )
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        sha, ct = line.split()
         trailers = git_range_trailers(f"{sha}~1", sha, no_merges=True, cwd=repo)
         for surface in cfg.surfaces:
             level = surface_trailer_override(
                 trailers, cfg.trailer_version_bump, surface.name
             )
-            if level not in POSITIVE_LEVELS:
-                continue
-            found = True
-            if surface.name != "plugin" or level != "patch":
-                return False
-    return found
+            if level in POSITIVE_LEVELS and not (
+                surface.name == "plugin" and level == "patch"
+            ):
+                return int(ct)
+    return None
 
 
 def assess(
@@ -125,7 +131,7 @@ def assess(
     trailers = git_range_trailers(base, head, no_merges=True, cwd=repo)
     overdue: list[dict] = []
     pending: list[dict] = []
-    plugin_only_patch = held_plugin_only_patch(repo, base, head, cfg)
+    unheld_epoch = first_unheld_intent_epoch(repo, base, head, cfg)
     for surface in cfg.surfaces:
         level = surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface.name
@@ -137,11 +143,17 @@ def assess(
         )
         if started is None:
             continue
+        row_grace = grace_minutes
+        if surface.name == "plugin":
+            if unheld_epoch is None:
+                # Only plugin patches are pending: version-at-land holds them
+                # for up to a day plus its drain cadence.
+                row_grace = PLUGIN_PATCH_GRACE_MINUTES
+            else:
+                # Another intent now forces a bump, so the plugin intent rides
+                # it and gets the normal grace from that moment.
+                started = max(started, unheld_epoch)
         age_min = max(0, (now_epoch - started) // 60)
-        # A plugin-only patch is deliberately held by version-at-land. Its
-        # liveness bound is one day plus the scheduled drain cadence. Any
-        # mixed or SDK intent retains the existing grace bound.
-        row_grace = PLUGIN_PATCH_GRACE_MINUTES if plugin_only_patch else grace_minutes
         row = {"surface": surface.name, "level": level, "age_minutes": age_min}
         (overdue if age_min >= row_grace else pending).append(row)
     return {"overdue": overdue, "pending": pending, "base": base}

@@ -464,15 +464,20 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     the grace drops under that sum or the workflow default and the script
     default disagree. Raising `PULP_BUMP_COALESCE_MINUTES` means raising the
     grace with it.
-  - **Plugin-only patch intents are held.** When the only pending intent is
-    `plugin=patch`, the PR-route drain reports `held` and opens no bump PR: a
-    plugin patch number only signals a marketplace update. The intent is
-    applied with the next bump that touches any other surface or raises the
-    plugin level, or by the first scheduled drain after 06:00 UTC, which the
-    workflow marks with `--daily-drain`. Every merged intent is still applied
-    and released; only plugin-only patches are batched. The pending-intent
-    alarm allows such an intent 24 hours plus the 15-minute drain cadence
-    (1455 minutes); every other intent keeps the 210-minute grace.
+  - **Plugin-only patch intents are held.** With no bump PR open and only
+    `plugin=patch` pending, the PR-route drain reports `held` and opens no bump
+    PR: a plugin patch number only signals a marketplace update. The intent is
+    applied with the next bump another surface needs or a higher plugin level.
+    Otherwise `plugin_patch_drain_due` releases it, on any event (schedule,
+    push or dispatch), once the oldest held intent is 24 hours old or landed
+    before the most recent 06:00 UTC; an intent that lands after that moment
+    waits for the next one, so a day releases at most one held batch.
+    `release_now: true` bypasses the hold, and an open bump PR is always
+    driven. Every merged intent is still applied and released; only
+    plugin-only patches are batched. The pending-intent alarm allows such an
+    intent 24 hours plus the 15-minute drain cadence (1455 minutes). Once any
+    other intent lands, the plugin intent gets the normal 210-minute grace
+    counted from that landing.
   - **No regression / no double-bump.** `_strictly_increasing` drops any
     assignment that does not exceed the surface's version at the fresh head, so a
     stale drain can never walk a version backward (independent of whether the
