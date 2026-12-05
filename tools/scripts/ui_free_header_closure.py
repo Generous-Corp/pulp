@@ -285,7 +285,7 @@ def classify(dep: str, roots: list[tuple[str, bool]] | list[str]) -> str | None:
     return None
 
 
-def compile_include_context(database: str, target: str, config: str) -> tuple[list[str], list[str]]:
+def compile_include_context(database: str, target: str, config: str) -> tuple[list[str], list[str], list[str]]:
     """Read include order and classification emitted for the actual target.
 
     Imported SYSTEM and consumer NO_SYSTEM_FROM_IMPORTED are generator
@@ -310,12 +310,25 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
                           if arg.startswith("-DCMAKE_INTDIR=")]
         if configurations and configurations != [config]:
             continue
-        includes, systems = [], []
+        includes, systems, frameworks = [], [], []
         index = 0
         while index < len(argv):
             arg = argv[index]
             if arg.startswith("@") or arg.startswith(("-iquote", "-idirafter")):
                 raise ValueError(f"unsupported include context argument: {arg}")
+            for prefix in ("-iframeworkwithsysroot", "-iframework", "-F"):
+                if arg.startswith(prefix):
+                    value = arg[len(prefix):]
+                    if not value:
+                        index += 1
+                        value = argv[index]
+                    # withsysroot paths deliberately remain relative to the
+                    # compiler's SDK; ordinary relative paths use the recorded
+                    # compile working directory, not the checker's cwd.
+                    if prefix != "-iframeworkwithsysroot" and not os.path.isabs(value):
+                        value = os.path.join(entry["directory"], value)
+                    frameworks.extend((prefix, value))
+                    break
             for prefix, dest in (("-isystem", systems), ("-I", includes)):
                 if arg.startswith(prefix):
                     value = arg[len(prefix):]
@@ -327,7 +340,7 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
                     dest.append(os.path.normpath(value))
                     break
             index += 1
-        contexts.append((includes, systems))
+        contexts.append((includes, systems, frameworks))
     if not contexts:
         raise ValueError(f"no compile context for {target} ({config}) in {database}")
     if any(context != contexts[0] for context in contexts[1:]):
@@ -383,8 +396,9 @@ def main(argv: list[str]) -> int:
         try:
             if not args.compile_commands or not args.compile_target:
                 raise ValueError("compile database and target must be supplied together")
-            include_dirs, system_dirs = compile_include_context(
+            include_dirs, system_dirs, framework_flags = compile_include_context(
                 args.compile_commands, args.compile_target, args.compile_config)
+            args.flag = [*framework_flags, *args.flag]
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             print(f"FAIL: could not read effective include context: {exc}; no verdict", file=sys.stderr)
             return 2

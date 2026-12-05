@@ -558,7 +558,7 @@ endforeach()
         database = str(build / "compile_commands.json")
         for probe, expected in (("system", 1), ("no_system", 0), ("ordinary", 0)):
             with self.subTest(probe=probe):
-                includes, systems = closure.compile_include_context(database, f"probe_{probe}", "Release")
+                includes, systems, _frameworks = closure.compile_include_context(database, f"probe_{probe}", "Release")
                 if probe != "ordinary":
                     self.assertIn(str(root / "explicit"), systems)
                 self.assertEqual(str(root / "imported") in systems, probe == "system")
@@ -592,6 +592,35 @@ endforeach()
                                     extra=[f"--flag={flag}" for flag in flags])
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("pulp/view/view.hpp", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Apple framework search semantics")
+    def test_compile_context_preserves_framework_search_paths(self) -> None:
+        root = self.tree({"pulp/format/shell.hpp": "#include <Neutral/Choice.hpp>\n",
+                          "pulp/view/view.hpp": "#pragma once\n"})
+        framework = root / "framework search" / "Neutral.framework" / "Headers" / "Choice.hpp"
+        framework.parent.mkdir(parents=True)
+        database = root / "compile_commands.json"
+        for flag in ("-F", "-iframework", "-iframeworkwithsysroot"):
+            for joined in ((False,) if flag == "-iframeworkwithsysroot" else (False, True)):
+                with self.subTest(flag=flag, joined=joined):
+                    search = ("/framework search" if flag == "-iframeworkwithsysroot"
+                              else "framework search")
+                    flags = [flag + search] if joined else [flag, search]
+                    database.write_text(json.dumps([{
+                        "directory": str(root),
+                        "arguments": [COMPILER, f"-I{root / 'include'}", *flags,
+                                      "-o", "CMakeFiles/probe.dir/input.cpp.o", "-c", "input.cpp"],
+                    }]), encoding="utf-8")
+                    extra = ["--compile-commands", str(database), "--compile-target", "probe"]
+                    if flag == "-iframeworkwithsysroot":
+                        extra += ["--flag=-isysroot", f"--flag={root}"]
+                    framework.write_text("#pragma once\n", encoding="utf-8")
+                    clean = self.run_check(root, "pulp/format/shell.hpp", extra=extra)
+                    self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+                    framework.write_text("#include <pulp/view/view.hpp>\n", encoding="utf-8")
+                    forbidden = self.run_check(root, "pulp/format/shell.hpp", extra=extra)
+                    self.assertEqual(forbidden.returncode, 1, forbidden.stdout + forbidden.stderr)
+                    self.assertIn("pulp/view/view.hpp", forbidden.stderr)
 
     def test_compile_context_refuses_missing_target_and_mixed_sources(self) -> None:
         root = self.tree({"pulp/format/shell.hpp": "#pragma once\n"})
