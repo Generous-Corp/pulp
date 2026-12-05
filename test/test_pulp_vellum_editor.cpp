@@ -12,6 +12,9 @@
 #include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/dataplane/value_channel_set.hpp>
+#include <pulp/dataplane/value_source.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log_sink.hpp>
@@ -1143,6 +1146,66 @@ TEST_CASE("Vellum editor idle repaints for visual publishes and preserves view d
     CHECK(fixture.host->pending_dirty_bounds().width == 3.0f);
 }
 
+TEST_CASE("Vellum editor in a host session asks for a frame when the processor publishes",
+          "[pulp-vellum][editor][idle-damage]") {
+    // The whole host path: the format adapters' shared session gives the
+    // editor a visual port over the processor's channels, and the editor's
+    // idle tick turns a publish into exactly one frame request.
+    class MeteredProcessor final : public pulp::format::Processor {
+      public:
+        MeteredProcessor() {
+            meter = channels.declare_meter("level");
+        }
+        pulp::format::PluginDescriptor descriptor() const override {
+            return {};
+        }
+        void define_parameters(pulp::state::StateStore&) override {}
+        void prepare(const pulp::format::PrepareContext&) override {}
+        void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                     pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                     const pulp::format::ProcessContext&) override {}
+        pulp::dataplane::ValueChannelSet* value_channels() override {
+            return &channels;
+        }
+        pulp::dataplane::ValueChannelSet channels;
+        pulp::dataplane::MeterSource* meter = nullptr;
+    };
+
+    using ::vellum::view::PluginViewHost;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    PluginViewHost::set_factory([&](::vellum::view::View&, const PluginViewHost::Options& options) {
+        auto stub = std::make_unique<StubHost>(options.size);
+        host = stub.get();
+        return stub;
+    });
+    Fixture fixture;
+    MeteredProcessor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto session = pulp::format::ContractEditorSession::create(
+        processor, fixture.store, factory, {},
+        pulp::format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(host != nullptr);
+    REQUIRE(session->attach({.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host}));
+    host->clear_pending_dirty();
+    host->repaint_calls = 0;
+
+    for (int i = 0; i < 30; ++i)
+        session->tick();
+    CHECK(host->repaint_calls == 0);
+
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = 1;
+    frame.peak[0] = 0.5f;
+    processor.meter->publish(frame);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->close_for_owner();
+}
+
 #if defined(PULP_TEST_VELLUM_SCRIPTED_AUDIO)
 TEST_CASE("Vellum scripted editor samples its own visual feed on idle",
           "[pulp-vellum][editor][scripted-editor]") {
@@ -1266,6 +1329,24 @@ TEST_CASE("Vellum asks a host that has the option for an offscreen surface",
     CHECK(with.offscreen);
     OptionsWithoutOffscreen without;
     CHECK_FALSE(pulp::vellum::detail::request_offscreen_host(without));
+}
+
+namespace {
+struct OptionsWithCallerPresents {
+    bool caller_presents_first_frame = false;
+};
+} // namespace
+
+TEST_CASE("Vellum asks a host that has the option to leave the open frame to attach",
+          "[pulp-vellum][editor][host][first-frame]") {
+    OptionsWithCallerPresents with;
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, true));
+    CHECK(with.caller_presents_first_frame);
+    // A deferred root keeps the host's own deferral and paints nothing early.
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, false));
+    CHECK_FALSE(with.caller_presents_first_frame);
+    OptionsWithoutOffscreen without;
+    CHECK_FALSE(pulp::vellum::detail::request_caller_presents_first_frame(without, true));
 }
 
 TEST_CASE("Vellum editor host renders offscreen when its window is never shown",
@@ -2032,6 +2113,21 @@ class DeferredNativeView final : public ::vellum::view::View {
     }
 };
 
+class EditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit EditorOpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+
+class DeferredEditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit DeferredEditorOpenedView(pulp::vellum::EditorEnv&) {}
+    static bool editor_defers_presentation() {
+        return true;
+    }
+    void editor_opened() {}
+};
+
 template <typename Root> struct PresentationFixture {
     using PluginViewHost = ::vellum::view::PluginViewHost;
 
@@ -2041,7 +2137,16 @@ template <typename Root> struct PresentationFixture {
     Processor processor;
     StubHost* host = nullptr;
     std::optional<bool> deferred;
+    std::optional<bool> caller_presents_first_frame;
     std::unique_ptr<pulp::format::Editor> editor;
+
+    template <typename Options>
+    static std::optional<bool> requested_caller_presents_first_frame(const Options& options) {
+        if constexpr (requires(const Options& o) { o.caller_presents_first_frame; })
+            return options.caller_presents_first_frame;
+        else
+            return std::nullopt;
+    }
 
     PresentationFixture() {
         PluginViewHost::set_factory(
@@ -2050,6 +2155,7 @@ template <typename Root> struct PresentationFixture {
                     deferred = options.defer_presentation;
                 else
                     deferred = false;
+                caller_presents_first_frame = requested_caller_presents_first_frame(options);
                 auto stub = std::make_unique<StubHost>(options.size);
                 host = stub.get();
                 return stub;
@@ -2164,6 +2270,27 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     f.editor->idle();
     CHECK(f.host->resume_presentation_calls == 0);
     CHECK(f.host->presentation_allowed());
+}
+
+TEST_CASE("A Vellum editor sets caller-first presentation for editor_opened roots",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    PresentationFixture<EditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    CHECK(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
+}
+
+TEST_CASE("A deferred editor_opened root leaves first presentation to the host",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    if constexpr (!has_presentation_api())
+        SKIP("installed Vellum SDK has no deferred-presentation host API");
+    PresentationFixture<DeferredEditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    REQUIRE(f.deferred == std::optional<bool>{true});
+    CHECK_FALSE(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
 }
 
 namespace {

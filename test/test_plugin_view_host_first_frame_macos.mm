@@ -608,4 +608,122 @@ TEST_CASE(
 }
 #endif
 
+#ifdef PULP_HAS_SKIA
+@interface PulpScaleTestWindow : NSWindow
+@property(nonatomic) CGFloat forcedBackingScale;
+@end
+@implementation PulpScaleTestWindow
+- (CGFloat)backingScaleFactor {
+    return self.forcedBackingScale;
+}
+@end
+
+namespace {
+
+// A scale no screen in this process reports: 2 on a 1x main screen, 1 on a
+// 2x one. A host that sizes from the main screen draws at the wrong scale.
+//
+// Joining such a window does not reliably send viewDidChangeBackingProperties
+// (an embedding that forces its window's scale, as the editor A/B probe does,
+// sends none), so the view's own backing-change hook is cleared first: the
+// host must take the window's scale when the view joins it, on its own.
+CGFloat other_scale() {
+    return [NSScreen mainScreen].backingScaleFactor >= 2.0 ? 1.0 : 2.0;
+}
+
+PulpScaleTestWindow* scaled_window(CGFloat scale) {
+    // Never ordered in: nothing reaches the screen.
+    auto* window = [[PulpScaleTestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                          styleMask:NSWindowStyleMaskBorderless
+                                                            backing:NSBackingStoreBuffered
+                                                              defer:NO];
+    window.forcedBackingScale = scale;
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+// Pixel width of a PNG, or 0.
+std::size_t png_width(const std::vector<std::uint8_t>& png) {
+    if (png.empty())
+        return 0;
+    NSData* data = [NSData dataWithBytes:png.data() length:png.size()];
+    NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
+    return rep ? static_cast<std::size_t>(rep.pixelsWide) : 0;
+}
+
+} // namespace
+
+TEST_CASE("GPU plug-in host: an editor attached to a window draws at the window's backing scale",
+          "[plugin-view-host][first-frame][backing-scale][macos][gpu]") {
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    [(__bridge NSView*)host->native_handle() setValue:nil forKey:@"onBackingChange"];
+    host->attach_to_parent((__bridge void*)window.contentView);
+    auto* layer = (CAMetalLayer*)((__bridge NSView*)host->native_handle()).layer;
+    REQUIRE([layer isKindOfClass:[CAMetalLayer class]]);
+    CHECK(layer.contentsScale == scale);
+    // The frame is drawn at the window's scale: 64 logical points wide.
+    CHECK(png_width(host->capture_back_buffer_png()) == static_cast<std::size_t>(64 * scale));
+    host->detach();
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: a layer already at the window's scale still gets surfaces at it",
+          "[plugin-view-host][first-frame][backing-scale][macos][gpu]") {
+    // AppKit can set the layer's contentsScale itself as the view joins the
+    // window; the surfaces, configured before, are still at the old scale.
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    [view setValue:nil forKey:@"onBackingChange"];
+    ((CAMetalLayer*)view.layer).contentsScale = scale;
+    host->attach_to_parent((__bridge void*)window.contentView);
+    CHECK(png_width(host->capture_back_buffer_png()) == static_cast<std::size_t>(64 * scale));
+    host->detach();
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: a content-first frame in a window presents at the window's scale",
+          "[plugin-view-host][first-frame][backing-scale][macos][gpu]") {
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [view setValue:nil forKey:@"onBackingChange"];
+    // Into the window without the host's attach: the host must still notice
+    // the window's scale before it presents the first frame.
+    [window.contentView addSubview:view];
+    REQUIRE(host->present_first_frame());
+    auto* layer = (CAMetalLayer*)view.layer;
+    CHECK(layer.contentsScale == scale);
+    CHECK(layer.drawableSize.width == 64 * scale);
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
+}
+#endif
+
 #endif  // TARGET_OS_OSX

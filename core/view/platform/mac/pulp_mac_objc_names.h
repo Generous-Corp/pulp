@@ -31,6 +31,7 @@
 // Standalone window host (window_host_mac*.mm).
 #define PulpView                       PULP_VIEW_OBJC_NAME(PulpView)
 #define PulpMetalView                  PULP_VIEW_OBJC_NAME(PulpMetalView)
+#define PulpMetalLayer PULP_VIEW_OBJC_NAME(PulpMetalLayer)
 #define PulpWindowDelegate             PULP_VIEW_OBJC_NAME(PulpWindowDelegate)
 #define PulpMenuCommandTarget          PULP_VIEW_OBJC_NAME(PulpMenuCommandTarget)
 #define PulpAppDelegate                PULP_VIEW_OBJC_NAME(PulpAppDelegate)
