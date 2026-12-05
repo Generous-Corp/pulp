@@ -15,6 +15,7 @@
 #include <system_error>
 #include <vector>
 #include <fstream>
+#include <initializer_list>
 
 namespace fs = std::filesystem;
 
@@ -86,6 +87,15 @@ std::string read_file(const fs::path& path) {
     std::ostringstream out;
     out << f.rdbuf();
     return out.str();
+}
+
+std::string git_query(const fs::path& directory, std::initializer_list<std::string> args) {
+    std::vector<std::string> command{"-C", native_path_string(directory)};
+    command.insert(command.end(), args.begin(), args.end());
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = 30000;
+    const auto result = pulp::platform::ChildProcess::run("git", command, options);
+    return result.exit_code == 0 ? result.stdout_output : std::string{};
 }
 
 void write_file(const fs::path& path, const std::string& text) {
@@ -319,6 +329,87 @@ TEST_CASE("pulp create rejects standalone output paths inside the checkout",
             != std::string::npos);
     REQUIRE(r.stderr_output.find("Use --in-tree to scaffold under examples/")
             != std::string::npos);
+}
+
+TEST_CASE("pulp create initializes the requested Git object format",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-git-format");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+
+    for (const auto& format : {std::string("sha256"), std::string("sha1")}) {
+        const auto out_dir = tmp.path / format;
+        std::vector<std::string> args{"create",     "Git " + format,
+                                      "--output",   native_path_string(out_dir),
+                                      "--no-build", "--ci"};
+        if (format == "sha1")
+            args.insert(args.end(), {"--object-format", format});
+        const auto r = run_create(args, source_root());
+        INFO(format << "\n" << r.stdout_output << r.stderr_output);
+        REQUIRE_FALSE(r.timed_out);
+        REQUIRE(r.exit_code == 0);
+        CHECK(git_query(out_dir, {"rev-parse", "--show-object-format"}) == format + "\n");
+        const auto head = git_query(out_dir, {"rev-parse", "HEAD"});
+        REQUIRE(head.size() == (format == "sha256" ? 65u : 41u));
+        CHECK(std::all_of(head.begin(), head.end() - 1,
+                          [](unsigned char c) { return std::isxdigit(c) != 0; }));
+    }
+}
+
+TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repositories",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-no-git");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+    const auto standalone = tmp.path / "no-git";
+    auto r = run_create({"create", "No Git", "--output", native_path_string(standalone),
+                         "--no-build", "--ci", "--no-git"},
+                        source_root());
+    REQUIRE(r.exit_code == 0);
+    CHECK_FALSE(fs::exists(standalone / ".git"));
+
+    const auto examples_cmake = source_root() / "examples" / "CMakeLists.txt";
+    const auto original = read_file(examples_cmake);
+    const auto in_tree = source_root() / "examples" / "GitFlagProbe";
+    std::error_code ec;
+    fs::remove_all(in_tree, ec);
+    r = run_create({"create", "Git Flag Probe", "--in-tree", "--output",
+                    native_path_string(in_tree), "--no-build", "--ci", "--git"},
+                   source_root());
+    std::ofstream restore(examples_cmake);
+    restore << original;
+    restore.close();
+    fs::remove_all(in_tree, ec);
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE(r.exit_code == 0);
+    CHECK_FALSE(fs::exists(in_tree / ".git"));
+}
+
+TEST_CASE("pulp create skips Git setup inside an existing work tree",
+          "[cli][create][shellout][git-object-format]") {
+    if (!pulp_binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    TempDir tmp("pulp-create-existing-worktree");
+    ScopedEnvVar pulp_home("PULP_HOME", native_path_string(tmp.path / "pulp-home").c_str());
+    const auto parent = tmp.path / "parent-repo";
+    fs::create_directories(parent);
+    REQUIRE(pulp::platform::ChildProcess::run("git",
+                                              {"-C", native_path_string(parent), "init", "-q"}, {})
+                .exit_code == 0);
+    const auto out_dir = parent / "child";
+    const auto r = run_create({"create", "Existing Worktree", "--output",
+                               native_path_string(out_dir), "--no-build", "--ci"},
+                              source_root());
+    INFO(r.stdout_output << r.stderr_output);
+    REQUIRE(r.exit_code == 0);
+    CHECK_FALSE(fs::exists(out_dir / ".git"));
+    CHECK((r.stdout_output + r.stderr_output).find("already inside an existing Git work tree") !=
+          std::string::npos);
 }
 
 TEST_CASE("pulp create puts the processor body in its own source listed under SOURCES",

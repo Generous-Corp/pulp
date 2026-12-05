@@ -4814,3 +4814,7 @@ Both verbs read their input through `read_text_file_checked` (`tools/cli/design_
 ## Commit IDs are 40 or 64 hex
 
 `gpu_health_run_attestation.py`, `verify_gpu_health_run_attestation.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## `pulp create` initializes standalone projects as SHA-256 Git repositories
+
+`pulp create` runs `git init --object-format=sha256` and makes one initial commit for a standalone project, unless `--no-git` is given or the project lands inside an existing work tree (`--object-format sha1` opts back to SHA-1). In-tree examples never get a repository. Keep the shell-out coverage in `test_cli_create_shellout.cpp` in step with any change here, and note that a GitHub remote for such a project must itself be created with `hash_algorithm=sha256`.
