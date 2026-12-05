@@ -178,13 +178,16 @@ file that names one. It also fails a source under `tools/` that defines
 `PULP_PROBE_GUARD();` is the first statement of `main()`. A guard named in a
 comment or a string, or placed after other code, does not count.
 
-**The guard cannot protect a probe binary that itself sits on `/Volumes/*`.**
-When such a binary is launched self-responsibly (under `lldb --`, by
-`xctrace --launch`, detached from ssh), dyld asks for Removable Volumes while
-opening the executable, before `main()` runs, so the dialog appears anyway
-(m5s, 2026-12-05). Never launch a probe that way at all, and prove the guard's
-refusal with a test binary on the internal disk (`$TMPDIR`), never one in a
-`/Volumes` build directory.
+**The guard cannot protect a probe binary stored on `/Volumes` that is launched
+under lldb or by `xctrace record --launch`.** dyld asks for Removable Volumes
+while it opens the executable, before `main()` and the guard run, so the dialog
+appears anyway (m5s, 2026-12-05, from a guard "control" run under `lldb --`).
+Never launch a probe that way: `probe_guard_lint.py` rejects a script under
+`tools/` or `test/` that does, and attaching (`lldb -p`, `xctrace record
+--attach`) is the way to debug or profile. To prove the guard refuses, use the
+`probe-guard-launch-control` ctest: it copies its fixture to `$TMPDIR` and spawns
+it self-responsible with the responsibility-disclaim spawn attribute, no
+debugger involved.
 
 **If your probe exits 77, do not look for a way around it.** Use one of these:
 

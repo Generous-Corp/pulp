@@ -24,9 +24,12 @@
  * casual bypass the guard exists to stop, and ctest's own children are never
  * self-responsible (lldb, debugserver and xctrace --launch make them so). A probe that must run detached gets a stable signing identity
  * and a reviewed change here first (fleet-handbook docs/owner-steps-2026-12.md).
- * The guard runs in main(), so it cannot cover the executable's own file: a
- * self-responsible launch of a binary stored on /Volumes asks for Removable
- * Volumes while dyld opens it, before main(). Never launch a probe that way.
+ * The guard runs in main(), so it cannot protect a probe binary stored on
+ * /Volumes that is launched under lldb or by xctrace --launch: dyld asks for
+ * Removable Volumes while it opens the executable, before main(). Never launch
+ * a probe that way (probe_guard_lint rejects scripts that do); attach to a
+ * running foreground child. The guard's own live control copies its fixture to
+ * $TMPDIR and spawns it self-responsible without a debugger.
  * Off macOS the guard does nothing. Header-only C, so a probe built by hand
  * (`cc probe.c -I tools/probe-guard`) needs no link step.
  */

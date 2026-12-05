@@ -10,6 +10,12 @@ keeps a new probe from shipping without it.
 A source is a probe when it defines main() and either its file name contains
 "probe" or it lives under a host-probe directory. Exempt sources carry a reason.
 
+It also fails a script under tools/ or test/ that launches a program under
+lldb (`lldb ... -- prog`) or with `xctrace record --launch`. Both make the
+target its own responsible process, and when the target's executable sits on
+/Volumes, dyld asks for Removable Volumes before main() runs, so the guard
+cannot help. Attach to a running foreground child instead.
+
 It also fails any tracked file that names an override for a self-responsible
 probe (PULP_PROBE_ALLOW_SELF_RESPONSIBLE): the guard deliberately has none, and
 an environment switch would become the casual bypass the guard exists to stop.
@@ -153,6 +159,48 @@ def override_uses(repo: Path) -> list[str]:
             for p in out if p not in SELF_OVERRIDE_ALLOWED]
 
 
+LAUNCH_SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh", ".py", ".cmake"}
+LAUNCH_SCRIPT_ROOTS = ("tools/", "test/")
+# Shell-style and Python-list-style launch forms. Attaching (`lldb -p`,
+# `xctrace record --attach`) is fine and does not match.
+DEBUGGER_LAUNCH = re.compile(
+    r"\blldb\b[^\n#]*\s--(?:\s|$)"
+    r"|\bxctrace\b[^\n#]*--launch\b"
+    r"|[\"']lldb[\"'][^\n\]]*[\"']--[\"']"
+    r"|[\"']xctrace[\"'][^\n\]]*[\"']--launch[\"']"
+)
+# This lint and its test name the forms they reject.
+LAUNCH_ALLOWED = {
+    "tools/scripts/probe_guard_lint.py",
+    "tools/scripts/test_probe_guard_lint.py",
+}
+
+
+def is_launch_script(path: str) -> bool:
+    name = Path(path).name
+    return path.startswith(LAUNCH_SCRIPT_ROOTS) and (
+        Path(path).suffix in LAUNCH_SCRIPT_SUFFIXES or name == "CMakeLists.txt")
+
+
+def launch_problems(path: str, text: str) -> list[str]:
+    if path in LAUNCH_ALLOWED or not is_launch_script(path):
+        return []
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if DEBUGGER_LAUNCH.search(line):
+            found.append(f"{path}:{number}: launches a program under lldb or xctrace --launch; "
+                         "attach to a running foreground child instead")
+    return found
+
+
+def tracked_scripts(repo: Path) -> list[str]:
+    out = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "--", *LAUNCH_SCRIPT_ROOTS],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    ).stdout.split()
+    return [p for p in out if is_launch_script(p)]
+
+
 def tracked_sources(repo: Path) -> list[str]:
     out = subprocess.run(
         ["git", "-C", str(repo), "ls-files", "--", SCAN_ROOT],
@@ -174,6 +222,9 @@ def main(argv: list[str] | None = None) -> int:
             probes += 1
         problems += problems_for(path, text)
     problems += override_uses(args.repo)
+    for path in tracked_scripts(args.repo):
+        text = (args.repo / path).read_text(encoding="utf-8", errors="replace")
+        problems += launch_problems(path, text)
     if probes == 0:
         # Control: the repository has guarded probes, so finding none means the
         # scan looked in the wrong place, not that everything is fine.

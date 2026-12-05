@@ -86,6 +86,41 @@ class FirstStatement(unittest.TestCase):
         self.assertTrue(lint.is_probe("tools/testing/cursor-proof/hover_probe.m", "int main(void) { return 0; }\n"))
 
 
+class DebuggerLaunch(unittest.TestCase):
+    """Scripts must not launch a program under lldb or xctrace --launch."""
+
+    def test_launch_forms_are_flagged(self):
+        for line in (
+            "timeout 180 lldb -b -o run -- ./probe --plugin x",
+            "lldb -- \"$PROBE\"",
+            "xcrun xctrace record --template 'Time Profiler' --launch -- ./probe",
+            'subprocess.run(["lldb", "-b", "--", probe])',
+            'cmd = ["xcrun", "xctrace", "record", "--launch", "--", probe]',
+        ):
+            self.assertTrue(lint.launch_problems("tools/x/run.sh", line + "\n"), line)
+
+    def test_attach_forms_pass(self):
+        for line in (
+            "lldb -p \"$PID\"",
+            "xcrun xctrace record --template 'Time Profiler' --attach \"$PID\"",
+            'debugger = debugger_command or "lldb"',
+        ):
+            self.assertEqual(lint.launch_problems("tools/x/run.sh", line + "\n"), [], line)
+
+    def test_only_scripts_under_tools_and_test_are_scanned(self):
+        line = "lldb -- ./probe\n"
+        self.assertEqual(lint.launch_problems("docs/guide.md", line), [])
+        self.assertEqual(lint.launch_problems(".agents/skills/x/SKILL.md", line), [])
+        self.assertTrue(lint.launch_problems("test/cmake/run_probe.cmake", line))
+
+    def test_repository_with_a_launching_script_fails(self):
+        root = Repository._repo(self, {
+            "tools/a/ok_probe.mm": GUARDED,
+            "tools/b/profile.sh": "xcrun xctrace record --launch -- ./probe\n",
+        })
+        self.assertEqual(lint.main(["--repo", str(root)]), 1)
+
+
 class Repository(unittest.TestCase):
     def _repo(self, files: dict[str, str]) -> Path:
         root = Path(tempfile.mkdtemp(prefix="probe-guard-lint-"))

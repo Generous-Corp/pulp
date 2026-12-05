@@ -985,6 +985,20 @@ if(PROJECT_IS_TOP_LEVEL AND NOT WIN32)
     add_test(NAME probe-guard-decisions COMMAND pulp-test-probe-guard)
     set_tests_properties(probe-guard-decisions PROPERTIES LABELS "tools" TIMEOUT 30)
 endif()
+# Live control: a self-responsible launch of a guarded probe exits 77. The test
+# copies the fixture to the internal disk and spawns it with the
+# responsibility-disclaim attribute, never under lldb, so the control itself
+# cannot raise a Removable Volumes prompt for a binary stored on /Volumes.
+if(PROJECT_IS_TOP_LEVEL AND APPLE AND NOT IOS)
+    add_executable(pulp-probe-guard-fixture ${CMAKE_SOURCE_DIR}/tools/probe-guard/probe_guard_fixture.c)
+    target_link_libraries(pulp-probe-guard-fixture PRIVATE pulp-probe-guard)
+    add_executable(pulp-test-probe-guard-launch
+        ${CMAKE_SOURCE_DIR}/tools/probe-guard/test_probe_guard_launch.c)
+    add_dependencies(pulp-test-probe-guard-launch pulp-probe-guard-fixture)
+    add_test(NAME probe-guard-launch-control
+        COMMAND pulp-test-probe-guard-launch $<TARGET_FILE:pulp-probe-guard-fixture>)
+    set_tests_properties(probe-guard-launch-control PROPERTIES LABELS "tools" TIMEOUT 30)
+endif()
 
 # pulp-host-lane-probe (tools/editor-open/host_lane_probe.mm) must refuse to
 # run without plug-ins and must report an unloadable bundle as a setup error
