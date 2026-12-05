@@ -34,6 +34,8 @@
 // plugin host also drives a CVDisplayLink for continuous frames + the idle
 // pump, not just the GPU host. Must be outside the PULP_HAS_SKIA guard.
 #import <CoreVideo/CVDisplayLink.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -2406,6 +2408,47 @@ private:
 #if PULP_VIEW_MAC_GPU_HOST
 
 // Interface in plugin_view_host_mac_view.h, beside PulpPluginView.
+// Metal drops its last reference to a presented drawable from the command
+// buffer's scheduled handler, on a dispatch worker thread, and the drawable's
+// release touches its layer there. That opens an implicit Core Animation
+// transaction on a thread with no run loop: it is never committed, and it
+// keeps the layer, and the surfaces of its drawables, alive until the worker
+// exits, which a busy process may never let happen. Every closed editor left
+// one such layer behind. The drawable's presented handler runs on that same
+// worker after the release, so it commits the transaction there.
+namespace {
+
+id<CAMetalDrawable> next_drawable_committing_on_present(id self, SEL cmd) {
+    objc_super super_layer{self, [CAMetalLayer class]};
+    id<CAMetalDrawable> drawable =
+        reinterpret_cast<id (*)(objc_super*, SEL)>(objc_msgSendSuper)(&super_layer, cmd);
+    // The handler captures nothing, so it cannot keep the drawable alive.
+    [drawable addPresentedHandler:^(id<MTLDrawable>) {
+      [CATransaction flush];
+    }];
+    return drawable;
+}
+
+// One class per image: the name carries this image's address of the method,
+// so two plug-ins' copies of this file never register the same class.
+Class gpu_plugin_layer_class() {
+    static Class cls = [] {
+        char name[96];
+        std::snprintf(name, sizeof name, "PulpGpuPluginLayer_%p",
+                      reinterpret_cast<void*>(&next_drawable_committing_on_present));
+        if (Class existing = objc_getClass(name))
+            return existing;
+        Class c = objc_allocateClassPair([CAMetalLayer class], name, 0);
+        class_addMethod(c, @selector(nextDrawable),
+                        reinterpret_cast<IMP>(next_drawable_committing_on_present), "@@:");
+        objc_registerClassPair(c);
+        return c;
+    }();
+    return cls;
+}
+
+} // namespace
+
 @implementation PulpGpuPluginView {
     pulp::view::PluginScriptKeys _scriptKeys;
     pulp::view::ViewCapture _dragTarget;
@@ -2709,7 +2752,7 @@ private:
 // layer-backed ancestor). Returning our configured CAMetalLayer guarantees it
 // is the view's real backing layer in every embedding, not a demoted sublayer.
 - (CALayer*)makeBackingLayer {
-    CAMetalLayer* layer = [CAMetalLayer layer];
+    CAMetalLayer* layer = [gpu_plugin_layer_class() layer];
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     layer.device = device;
 #if !__has_feature(objc_arc)
