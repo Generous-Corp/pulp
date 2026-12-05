@@ -18,6 +18,7 @@ never needed to.
 
 from __future__ import annotations
 
+import datetime as dt
 import pathlib
 import re
 import shlex
@@ -118,6 +119,34 @@ class StopOnFailureTests(unittest.TestCase):
         for event in ("pull_request", "workflow_dispatch", "schedule", ""):
             with self.subTest(event=event):
                 self.assertEqual(ctest_gate_args.stop_on_failure(event), "")
+
+
+class LinuxTestQuarantineTests(unittest.TestCase):
+    def test_linux_excludes_exactly_the_two_parked_tests(self) -> None:
+        exclude = ctest_gate_args.linux_test_exclude("Linux", dt.date(2026, 12, 18))
+        self.assertEqual(
+            exclude,
+            "^mapping\\ and\\ unmapping\\ updates\\ the\\ on\\-screen\\ state$|"
+            "^LV2\\ slot\\ saves\\ state\\ while\\ blocks\\ keep\\ running$",
+        )
+
+    def test_macos_and_other_platforms_keep_both_tests(self) -> None:
+        for runner_os in ("macOS", "Windows", "", "linux-host"):
+            with self.subTest(runner_os=runner_os):
+                self.assertEqual(ctest_gate_args.linux_test_exclude(runner_os), "")
+
+    def test_expired_entry_fails_closed(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "expired Linux test quarantine"):
+            ctest_gate_args.linux_test_exclude("Linux", dt.date(2026, 12, 19))
+
+    def test_records_and_expiry_are_explicit(self) -> None:
+        self.assertEqual(len(ctest_gate_args.LINUX_TEST_QUARANTINES), 2)
+        self.assertEqual(
+            [entry["record"] for entry in ctest_gate_args.LINUX_TEST_QUARANTINES],
+            ["pulp#13080", "https://github.com/Generous-Corp/pulp/issues/13337#issuecomment-7445551077"],
+        )
+        self.assertTrue(all(entry["expires"] == dt.date(2026, 12, 19)
+                            for entry in ctest_gate_args.LINUX_TEST_QUARANTINES))
 
 
 class ShellOutputTests(unittest.TestCase):
@@ -413,6 +442,11 @@ class WorkflowWiringTests(unittest.TestCase):
             re.search(r'ctest --test-dir "\$PULP_BUILD_DIR".*-LE "\$label_exclude"', self.text),
             "the non-Windows ctest command no longer passes the computed label set.",
         )
+
+    def test_linux_quarantine_output_reaches_full_suite_exclude(self) -> None:
+        self.assertIn('if [ -n "${test_exclude:-}" ]; then', self.text)
+        self.assertIn('exclude="${exclude}|${test_exclude}"', self.text)
+        self.assertIn('--exclude-regex "$exclude"', self.text)
 
     def test_workflow_no_longer_hardcodes_the_gate_label_set(self) -> None:
         """A leftover inline copy would be a second source of truth, free to drift."""
