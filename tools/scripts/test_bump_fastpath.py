@@ -2,7 +2,7 @@
 """The bump fast-path report, its classify notice, and the advisory skips.
 
 - `build.yml`'s classify step reports `bump-fast-path: taken|refused: <why>`
-  for the release bot's bump only (run here in Bash with a fake verifier).
+  on every classify run (run here in Bash with a fake verifier).
 - `bump_fastpath_report.py` counts those notices.
 - The four advisory workflows skip every job on `release/version-bump`, still
   run for any other pull request, and none of their contexts is required.
@@ -84,6 +84,25 @@ def classify_snippet() -> str:
                      for line in text[start:end].split("\n"))
 
 
+STACKED_RUN = {'run_url': 'https://github.com/Generous-Corp/pulp/actions/runs/46468801888',
+ 'source': 'bump-cost/q2.json and log_unrep1.txt; git commit objects',
+ 'main': 'd21c565bdbf7ea0c3dbec4f3f2ba300a236cbce5',
+ 'head': '71ff719bf112d9dd7e8e377048761ff99cd0b454',
+ 'base': '76bbc5a67d8a99d06aebfd57b0452cd407fac6b5',
+ 'commits': {'71ff719bf112d9dd7e8e377048761ff99cd0b454': {'parents': ['76bbc5a67d8a99d06aebfd57b0452cd407fac6b5',
+                                                                      'ad7b547d8c46bb7ff42b57a5a3f875ac5d17e993'],
+                                                          'subject': 'Merge pull request #13149 '
+                                                                     'from '
+                                                                     'Generous-Corp/release/version-bump'},
+             '76bbc5a67d8a99d06aebfd57b0452cd407fac6b5': {'parents': ['d21c565bdbf7ea0c3dbec4f3f2ba300a236cbce5',
+                                                                      'a08d8cc72061cbfb6f09c9608e0c3257f5f98173'],
+                                                          'subject': 'Merge pull request #13152 '
+                                                                     'from '
+                                                                     'Generous-Corp/docs/midi-clock-workflow-20261130'},
+             'ad7b547d8c46bb7ff42b57a5a3f875ac5d17e993': {'parents': ['d21c565bdbf7ea0c3dbec4f3f2ba300a236cbce5'],
+                                                          'subject': 'chore: bump versions'}}}
+
+
 class ClassifyNotice(unittest.TestCase):
     """Run the reporting block with a fake verifier and a fake `git`."""
 
@@ -113,7 +132,8 @@ class ClassifyNotice(unittest.TestCase):
                 f"EVENT_NAME={event}\nEVENT_PATH=/dev/null\nbase={SHA}\n"
                 f"EVENT_HEAD_SHA={SHA}\naccept_pr_merge_ref=\n"
                 f"candidate={candidate}\n"
-                "native_build_required=true\n"
+                "native_build_required=true\nbump_verifier_base=$base\nstacked=false\nstacked_refusal=\n"
+                "trap 'printf \"::notice title=bump-fast-path::%s\\n\" \"${bump_outcome//%/%25}\"' EXIT\n"
                 + classify_snippet().replace("${{ github.token }}", "token")
                 + '\necho "native_build_required=$native_build_required"\n')
             result = subprocess.run(
@@ -153,15 +173,14 @@ class ClassifyNotice(unittest.TestCase):
                       "verifier base", out)
         self.assertIn("native_build_required=true", out)
 
-    def test_other_pull_requests_and_groups_report_nothing(self) -> None:
+    def test_other_pull_requests_and_groups_also_report(self) -> None:
         for kwargs in ({"event": "pull_request", "head_ref": "feature/x"},
                        {"event": "merge_group", "candidate": CANDIDATE,
                         "subject": "feat: something"},
                        {"event": "merge_group", "trusted": ""}):
             with self.subTest(**kwargs):
                 out, _, summary = self.run_block(**kwargs)
-                self.assertNotIn("bump-fast-path", out)
-                self.assertEqual(summary, "")
+                self.assertEqual(out.count("::notice title=bump-fast-path::"), 1)
 
     def test_a_reason_with_newlines_and_percent_is_one_safe_notice(self) -> None:
         out, _, _ = self.run_block(
@@ -172,7 +191,90 @@ class ClassifyNotice(unittest.TestCase):
         self.assertNotIn("100% ", notices[0])
 
 
+class StackedClassify(unittest.TestCase):
+    def run_shape(self, strategy="ALLGREEN", *, extra_file=False, two_ahead=False,
+                  prior_run=True, candidate_on_queue=False):
+        fixture = json.loads(json.dumps(STACKED_RUN))
+        if candidate_on_queue:
+            candidate = fixture["commits"][fixture["head"]]["parents"][1]
+            fixture["commits"][candidate]["parents"] = [fixture["base"]]
+        text = BUILD.read_text()
+        start = text.index("              trusted_bump_check=$(mktemp)")
+        end = text.index("            fi\n          else\n", start)
+        block = "\n".join(line[14:] for line in text[start:end].splitlines())
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            fake_git = work / "git"
+            fake_git.write_text("#!" + sys.executable + "\nimport sys\n" +
+                "commits=" + repr(fixture["commits"]) + "\n" +
+                "args=sys.argv[1:]\n" +
+                "if args[:2]==['cat-file','-p']:\n" +
+                " for p in commits.get(args[2],{}).get('parents',[]): print('parent '+p)\n" +
+                "elif args[:2]==['show','-s']:\n" +
+                (" print('f'*40+' '+'e'*40)\n" if two_ahead else
+                 " print(' '.join(commits[args[-1]]['parents']))\n") +
+                "elif args[0]=='show': print('protected verifier')\n")
+            fake_git.chmod(0o755)
+            fake_python = work / "verifier"
+            fake_python.write_text("#!/bin/bash\n" +
+                '[[ "$*" == *"--base '+fixture['base']+'"* ]] || exit 2\n' +
+                ('[[ "$*" == *"--allowlist-diff"* ]] && exit 0\n' + "echo 'generated-version-bump: full validation (cumulative projection differs)' >&2\nexit 1\n"
+                 if extra_file else "exit 0\n"))
+            fake_python.chmod(0o755)
+            script = "set -euo pipefail\n" + "\n".join([
+                "base="+fixture['main'], "MERGE_GROUP_BASE_SHA="+fixture['base'],
+                "EVENT_HEAD_SHA="+fixture['head'], "EVENT_NAME=merge_group",
+                "EVENT_PATH=/dev/null", "native_build_required=true",
+                "ci_python="+str(fake_python), "BUMP_QUEUE_STRATEGY="+strategy,
+                "GITHUB_REPOSITORY=Generous-Corp/pulp",
+                "gh() { echo " + (fixture['base'] if prior_run else '') + "; }",
+                "trap 'echo \"::notice title=bump-fast-path::$bump_outcome\"' EXIT",
+            ]) + "\n" + block.replace("${{ github.token }}", "token")
+            result = subprocess.run(["/bin/bash", "-c", script], text=True,
+                                    capture_output=True, timeout=30,
+                                    env={"PATH": str(work)+":/usr/bin:/bin"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("::notice title=bump-fast-path::"), 1)
+            return result.stdout
+
+    def test_candidate_cannot_supply_queue_entry_verifier_code(self):
+        self.assertIn("::refused: stacked:", self.run_shape(candidate_on_queue=True))
+
+    def test_notice_survives_early_exit(self):
+        text = BUILD.read_text()
+        start = text.index('          bump_outcome=')
+        end = text.index('          # LaunchAgents inherit', start)
+        prefix = "\n".join(line[10:] for line in text[start:end].splitlines())
+        for suffix in ("exit 0", "exit 1"):
+            result = subprocess.run(["/bin/bash", "-c", prefix + "\n" + suffix],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout.count("::notice title=bump-fast-path::refused:"), 1)
+
+    def test_real_one_entry_group_exact_projection_is_taken(self):
+        self.assertIn("::taken", self.run_shape())
+
+    def test_extra_non_version_file_is_refused_without_allowlist_fallback(self):
+        self.assertIn("::refused: stacked:", self.run_shape(extra_file=True))
+
+    def test_two_entries_past_main_is_refused(self):
+        self.assertIn("::refused: stacked:", self.run_shape(two_ahead=True))
+
+    def test_headgreen_or_unreadable_strategy_is_refused(self):
+        for strategy in ("HEADGREEN", "unreadable", ""):
+            self.assertIn("::refused: stacked:", self.run_shape(strategy))
+
+    def test_prior_group_must_have_its_own_validation(self):
+        self.assertIn("::refused: stacked:", self.run_shape(prior_run=False))
+
+
 class Report(unittest.TestCase):
+    def test_outcome_buckets(self):
+        records = [{"event": "merge_group", "macos_minutes": 1, "outcome": outcome}
+                   for outcome in ("taken", "refused: shape", "refused: stacked: HEADGREEN", "unreported")]
+        summary = report.summarize(records)
+        self.assertEqual([summary[k] for k in ("taken", "refused", "stacked-refused", "unreported")],
+                         [1, 2, 1, 1])
+
     def fetcher(self, responses: dict[str, object]):
         def fetch(endpoint: str) -> object:
             for prefix, body in responses.items():

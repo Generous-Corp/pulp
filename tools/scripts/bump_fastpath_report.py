@@ -8,7 +8,8 @@ request and merge group, and leaves one `bump-fast-path` notice on the job:
 `Build and Test` runs of the last N days and prints how many bump runs were
 taken and refused, the refusal reasons, and the gate minutes the refused runs
 spent. A run whose classify job carries no notice is counted as `unreported`
-(a run from before the notice existed, or one the classifier never reached),
+(the classify step did not run; historical workflows also silently omitted
+notices for stacked groups),
 never as taken.
 
     bump_fastpath_report.py [--repo Generous-Corp/pulp] [--days 7] [--json]
@@ -132,6 +133,8 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "taken": outcomes["taken"],
         "refused": outcomes["refused"],
         "unreported": outcomes["unreported"],
+        "stacked-refused": sum(r["outcome"].startswith("refused: ")
+                               and "stacked" in r["outcome"] for r in records),
         "refusal_reasons": dict(reasons.most_common()),
         "by_event": {f"{event}:{kind}": n for (event, kind), n in sorted(by_event.items())},
         "macos_minutes_on_refused": round(sum(r["macos_minutes"] for r in records
@@ -142,7 +145,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
 def render(summary: dict[str, Any], days: int) -> str:
     lines = [f"bump fast path, last {days} day(s): {summary['runs']} bump run(s), "
              f"{summary['taken']} taken, {summary['refused']} refused, "
-             f"{summary['unreported']} unreported; "
+             f"{summary['unreported']} unreported, {summary['stacked-refused']} stacked-refused; "
              f"{summary['macos_minutes_on_refused']} macos gate-minutes on runs not taken"]
     for key, n in summary["by_event"].items():
         lines.append(f"  {key}: {n}")
