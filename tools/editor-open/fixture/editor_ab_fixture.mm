@@ -13,6 +13,8 @@
 //   fixed_size            says it cannot resize.
 //   draw_after_close      keeps presenting from its detached layer after the editor is destroyed.
 //   leak_view             keeps every destroyed editor view (and its layer) alive, stopped.
+//   hosting_layer         Metal editor in a layer-hosting view: the view sets its own layer, so
+//                         the layer has no view delegate.
 // Every mode hands out autoreleased references to its view while the editor is created and
 // attached, as framework editors do; a host that drains its pool per event releases them.
 //   noop_restore          state load reports success and restores nothing.
@@ -129,6 +131,10 @@ CAMetalLayer* make_metal_layer(id<MTLDevice> dev) {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         _queue = [dev newCommandQueue];
         _metalLayer = make_metal_layer(dev);
+        if (mode("hosting_layer")) {
+            self.layer = _metalLayer; // layer-hosting: AppKit does not make the view its delegate
+            _metalLayer.delegate = nil;
+        }
         self.wantsLayer = YES;
         _attachedAt = -1;
     }

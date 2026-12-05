@@ -266,15 +266,28 @@ void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window, 
 // Whether a layer is composited: its hosting view (the first layer up the tree whose delegate is
 // a view) sits under the probe window's content view. A frame presented by a layer in no window
 // reaches no screen; it is counted, but not judged as something a user saw. Main thread only.
+// A layer-hosting view (one that sets its own layer) is not that layer's delegate, so when the
+// delegate walk finds no view, the window's view tree is searched for a view whose layer is the
+// layer or one of its superlayers.
+bool view_tree_hosts(NSView* v, NSSet* chain) {
+    if (v.layer && [chain containsObject:v.layer])
+        return true;
+    for (NSView* c in v.subviews)
+        if (view_tree_hosts(c, chain))
+            return true;
+    return false;
+}
 bool layer_in_window(CALayer* layer) {
+    NSMutableSet* chain = [NSMutableSet set];
     for (CALayer* l = layer; l; l = l.superlayer) {
         id del = l.delegate;
         if ([del isKindOfClass:[NSView class]]) {
             NSView* v = (NSView*)del;
             return v.window != nil && v.window == g_window && under_root(v);
         }
+        [chain addObject:l];
     }
-    return false;
+    return g_root != nil && g_root.window == g_window && view_tree_hosts(g_root, chain);
 }
 // What the main thread last saw of each layer, for drawables taken on other threads: whether it
 // was in the window, and under which open (g_mu). Refreshed on every pump.
