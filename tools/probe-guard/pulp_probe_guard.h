@@ -4,9 +4,9 @@
  * under /Volumes, Screen Recording, Microphone) to its responsible process,
  * fixed at spawn. A probe started from a cmux shell answers to cmux, which holds
  * the grants the fleet needs, so it never prompts. Launched under lldb
- * (debugserver spawns it), over ssh, or detached from an ssh session, it answers
- * for itself or for sshd, and an ad-hoc signed probe asks again after every
- * rebuild.
+ * (debugserver spawns it), by `xctrace record --launch`, over ssh, or detached
+ * from an ssh session, it answers for itself or for sshd, and an ad-hoc signed
+ * probe asks again after every rebuild. Attach to a foreground child instead.
  *
  * Every probe calls PULP_PROBE_GUARD() first thing in main(). It returns
  * normally when the probe may run and exits PULP_PROBE_GUARD_EXIT otherwise:
@@ -86,11 +86,12 @@ static inline void pulp_probe_guard_or_exit(void) {
             "probe: refusing to run: %s, so macOS would show a privacy prompt "
             "(for example Removable Volumes for /Volumes/*). Run the probe as a "
             "foreground child of a cmux shell; `timeout N ./probe ...` there is fine. "
-            "To debug, start it that way and attach with `lldb -p <pid>`. ctest "
+            "To debug or profile, start it that way and attach (`lldb -p <pid>`, "
+            "`xctrace record --attach <pid>`). ctest "
             "registrations set PULP_PROBE_UNATTENDED=1 through ENVIRONMENT.\n",
             verdict == PULP_PROBE_GUARD_REFUSE_SELF
-                ? "the probe is its own responsible process (launched under lldb, "
-                  "or detached over ssh)"
+                ? "the probe is its own responsible process (launched under lldb or "
+                  "xctrace --launch, or detached over ssh)"
                 : (name[0] ? name : "an unknown process"));
     if (verdict == PULP_PROBE_GUARD_REFUSE_OTHER && name[0])
         fprintf(stderr, "probe: responsible process: %s\n", path);

@@ -185,8 +185,11 @@ guard.
 - **Stage the probe's inputs off the removable volume**: copy the bundle or data
   to the internal disk (`$TMPDIR` or `~/Code/...`), so no file under `/Volumes/*`
   is touched.
-- **Debug a probe** by starting it from the cmux shell and attaching with
-  `lldb -p <pid>`. `lldb -- probe` makes the probe its own responsible process.
+- **Debug or profile a probe** by starting it as a foreground child of the cmux
+  shell and attaching: `lldb -p <pid>`, or `xcrun xctrace record --attach <pid>`.
+  `lldb -- probe` and `xctrace record --launch -- probe` both make the probe its
+  own responsible process (the 2026-12-05 dialogs came from `xctrace --launch`),
+  as does running it over ssh or detached from an ssh session.
 
 ## Step 0 — check the crash logs BEFORE any bisect
 
