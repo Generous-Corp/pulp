@@ -398,4 +398,17 @@ bool root_overlay_owns_keyboard(View& root) {
     return topmost_modal(&root) != nullptr;
 }
 
+View* keyboard_claimed_overlay(View& root) {
+    auto* state = root.existing_interaction();
+    return state != nullptr ? state->active_overlay : nullptr;
+}
+
+View* keyboard_dialog_overlay(View& root) {
+    auto* overlay = keyboard_claimed_overlay(root);
+    if (overlay == nullptr || overlay->access_role() != View::AccessRole::dialog ||
+        !overlay_shown_in(overlay, root))
+        return nullptr;
+    return overlay;
+}
+
 }  // namespace pulp::view
