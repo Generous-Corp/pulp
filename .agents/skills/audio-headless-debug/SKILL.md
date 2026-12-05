@@ -178,6 +178,14 @@ file that names one. It also fails a source under `tools/` that defines
 `PULP_PROBE_GUARD();` is the first statement of `main()`. A guard named in a
 comment or a string, or placed after other code, does not count.
 
+**The guard cannot protect a probe binary that itself sits on `/Volumes/*`.**
+When such a binary is launched self-responsibly (under `lldb --`, by
+`xctrace --launch`, detached from ssh), dyld asks for Removable Volumes while
+opening the executable, before `main()` runs, so the dialog appears anyway
+(m5s, 2026-12-05). Never launch a probe that way at all, and prove the guard's
+refusal with a test binary on the internal disk (`$TMPDIR`), never one in a
+`/Volumes` build directory.
+
 **If your probe exits 77, do not look for a way around it.** Use one of these:
 
 - **Register it as a ctest** with `ENVIRONMENT "PULP_PROBE_UNATTENDED=1"` and run
