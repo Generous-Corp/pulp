@@ -120,6 +120,29 @@ class LivenessAlarmTests(unittest.TestCase):
         self.assertFalse(r["overdue"], "within-grace intent must not alarm")
         self.assertTrue(r["pending"], "within-grace intent should be reported pending")
 
+    def test_held_plugin_patch_has_a_24_hour_bound(self) -> None:
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     f".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        self.assertFalse(self._assess(now_off_min=23 * 60)["overdue"])
+        self.assertTrue(self._assess(now_off_min=25 * 60)["overdue"])
+
+    def test_sdk_intent_keeps_the_old_bound(self) -> None:
+        self._marker("0.1.0")
+        self._commit("feat(core): new API\n\nVersion-Bump: sdk=minor\n")
+        self._intent_epoch = _ct(self.repo)
+        self.assertTrue(self._assess(now_off_min=60)["overdue"])
+
+    def test_plugin_patch_with_sdk_intent_keeps_the_old_bound(self) -> None:
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._commit("fix(core): tweak SDK\n\nVersion-Bump: sdk=patch\n")
+        self._intent_epoch = _ct(self.repo)
+        result = self._assess(now_off_min=60)
+        self.assertTrue(result["overdue"])
+
     def test_applied_intent_is_quiet(self) -> None:
         self._marker("0.1.0")
         self._commit("feat(core): new API\n\nVersion-Bump: sdk=minor\n")

@@ -42,13 +42,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_common import git_range_trailers  # noqa: E402
 from version_bump_heuristics import surface_trailer_override  # noqa: E402
 from version_bump_surfaces import load_config  # noqa: E402
-from version_at_land import APPLIED_MARKER, last_applied_marker  # noqa: E402
+from version_at_land import last_applied_marker  # noqa: E402
 
 POSITIVE_LEVELS = ("patch", "minor", "major")
 # Above version-at-land's coalescing window (COALESCE_WINDOW_MINUTES) plus
 # its 15-minute scheduled drain and a bump PR's merge-queue validation, so
 # a bump held to coalesce merges never reads as a stuck bot.
 DEFAULT_GRACE_MINUTES = 210
+PLUGIN_PATCH_GRACE_MINUTES = 24 * 60 + 15
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -80,6 +81,26 @@ def oldest_pending_intent_epoch(
     return None
 
 
+def held_plugin_only_patch(
+    repo: Path, base: str, head: str, cfg
+) -> bool:
+    """Whether every positive intent after ``base`` is plugin=patch."""
+    commits = _git(repo, "log", "--no-merges", "--format=%H", f"{base}..{head}")
+    found = False
+    for sha in commits.splitlines():
+        trailers = git_range_trailers(f"{sha}~1", sha, no_merges=True, cwd=repo)
+        for surface in cfg.surfaces:
+            level = surface_trailer_override(
+                trailers, cfg.trailer_version_bump, surface.name
+            )
+            if level not in POSITIVE_LEVELS:
+                continue
+            found = True
+            if surface.name != "plugin" or level != "patch":
+                return False
+    return found
+
+
 def assess(
     repo: Path, config_path: Path, head: str = "HEAD",
     grace_minutes: int = DEFAULT_GRACE_MINUTES, now_epoch: int | None = None,
@@ -104,6 +125,7 @@ def assess(
     trailers = git_range_trailers(base, head, no_merges=True, cwd=repo)
     overdue: list[dict] = []
     pending: list[dict] = []
+    plugin_only_patch = held_plugin_only_patch(repo, base, head, cfg)
     for surface in cfg.surfaces:
         level = surface_trailer_override(
             trailers, cfg.trailer_version_bump, surface.name
@@ -116,8 +138,12 @@ def assess(
         if started is None:
             continue
         age_min = max(0, (now_epoch - started) // 60)
+        # A plugin-only patch is deliberately held by version-at-land. Its
+        # liveness bound is one day plus the scheduled drain cadence. Any
+        # mixed or SDK intent retains the existing grace bound.
+        row_grace = PLUGIN_PATCH_GRACE_MINUTES if plugin_only_patch else grace_minutes
         row = {"surface": surface.name, "level": level, "age_minutes": age_min}
-        (overdue if age_min >= grace_minutes else pending).append(row)
+        (overdue if age_min >= row_grace else pending).append(row)
     return {"overdue": overdue, "pending": pending, "base": base}
 
 

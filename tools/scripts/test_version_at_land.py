@@ -752,6 +752,59 @@ class PrRouteTest(unittest.TestCase):
         # ...and it never arms the existing PR: the steward admits it.
         self.assertFalse(fake.did("pr", "merge"))
 
+    def _land_plugin_patch(self, *, level: str = "patch") -> None:
+        work = self.root / "land-plugin-patch"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(work)],
+                       check=True)
+        self._config(work)
+        target = work / ".claude-plugin/hooks.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# patch\n", encoding="utf-8")
+        _git(work, "add", "--", str(target.relative_to(work)))
+        subject = "feat(plugin): new hook" if level == "minor" else "fix(plugin): patch skill"
+        _git(work, "commit", "-q", "-m",
+             f"{subject}\n\nVersion-Bump: plugin={level}\n")
+        _git(work, "push", "-q", "origin", "HEAD:main")
+
+    def test_plugin_only_patch_is_held_without_opening_a_pr(self) -> None:
+        # First drain the fixture's SDK intent so only the plugin patch remains.
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch()
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        report: dict[str, str] = {}
+        status, plan = val.apply_via_pr(self.clone, self._cfg(), report=report)
+        self.assertEqual(status, "held", plan)
+        self.assertEqual(report["hold"], val.PLUGIN_PATCH_HOLD_MESSAGE)
+        self.assertFalse(fake.did("pr", "create"))
+
+    def test_daily_drain_applies_held_plugin_patch(self) -> None:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch()
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), daily_drain=True)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_plugin_minor_is_applied_immediately(self) -> None:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(level="minor")
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, plan = val.apply_via_pr(self.clone, self._cfg())
+        self.assertEqual(status, "pr-opened", plan)
+        self.assertTrue(fake.did("pr", "create"))
+
     def test_pr_route_never_reports_a_stale_bump_pr_as_covering(self) -> None:
         """A bump PR cut before this merge does not carry its intent.
 

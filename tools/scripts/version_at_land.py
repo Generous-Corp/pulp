@@ -89,6 +89,17 @@ BUMP_BRANCH = "release/version-bump"
 # bump landed. The pending-intent liveness grace sits above this window plus
 # the drain cadence; the liveness alarm's own tests check that margin.
 COALESCE_WINDOW_MINUTES = 120
+PLUGIN_PATCH_HOLD_MESSAGE = (
+    "held: plugin-only patch (next SDK bump or daily drain)"
+)
+
+
+def is_plugin_only_patch(plan: list[Assignment]) -> bool:
+    """Whether every pending assignment is the plugin's patch level."""
+    return bool(plan) and all(
+        assignment.surface == "plugin" and assignment.level == "patch"
+        for assignment in plan
+    )
 
 
 def coalesce_decision(*, other_queue_entries: int | None,
@@ -1457,6 +1468,7 @@ def apply_via_pr(
     release_now: bool = False,
     queue_reader: Callable[[Path, str], int | None] | None = None,
     now: int | None = None,
+    daily_drain: bool = False,
 ) -> tuple[str, list[Assignment]]:
     """PR-route bumper: keep ONE standing `chore: bump versions` PR on
     `BUMP_BRANCH`. With none open, build the bump and open it; with one open,
@@ -1466,6 +1478,8 @@ def apply_via_pr(
 
       "noop"       — nothing to assign (no intent, or every surface already at/
                      above target at the fresh head).
+      "held"       — only plugin patch intent is pending; it stays pending until
+                     a non-plugin bump, a higher plugin bump, or the daily drain.
       "pending"    — an open bump PR already exists; this run RE-ARMS its
                      auto-merge (healing a prior failed arm) and defers instead
                      of opening a rival PR.
@@ -1530,6 +1544,14 @@ def apply_via_pr(
     plan = _strictly_increasing(repo, config, plan, head)
     if not plan:
         return "noop", []
+
+    # Plugin patch numbers only signal a marketplace update. Keep those intents
+    # pending so they ride the next SDK or higher plugin bump. The first daily
+    # scheduled drain after 06:00 UTC is the bounded escape hatch.
+    if is_plugin_only_patch(plan) and not daily_drain:
+        if report is not None:
+            report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
+        return "held", plan
 
     # One open bump PR at a time (the debounce lock). If one exists, RE-ARM its
     # auto-merge (heals a prior failed arm) and defer rather than opening a rival.
@@ -1755,6 +1777,9 @@ def main(argv: list[str]) -> int:
                     help="With --route pr: open the bump PR now, ignoring "
                          "coalescing, because a release needs the number. "
                          "Also PULP_BUMP_RELEASE_NOW=true.")
+    ap.add_argument("--daily-drain", action="store_true",
+                    help="With --route pr, apply held plugin-only patch intents "
+                         "on the daily drain.")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--branch", default="main")
     ap.add_argument("--max-retries", type=int, default=3)
@@ -1775,6 +1800,7 @@ def main(argv: list[str]) -> int:
                 fallback_base=args.base, heal_stale=args.heal_stale_pr,
                 report=report, coalesce_window=args.coalesce_minutes,
                 release_now=args.release_now,
+                daily_drain=args.daily_drain,
             )
         else:
             status, plan = apply_and_push(
@@ -1788,6 +1814,10 @@ def main(argv: list[str]) -> int:
             print("version-at-land: no version intent in range — nothing to push.")
         elif status == "pending":
             print("version-at-land: a bump PR is already open — deferring to it.")
+        elif status == "held":
+            line = f"version-at-land: {report.get('hold', PLUGIN_PATCH_HOLD_MESSAGE)}"
+            print(line)
+            _write_step_summary(line)
         elif status in ("applied", "pr-opened"):
             verb = "pushed" if status == "applied" else "opened bump PR for"
             for a in plan:
