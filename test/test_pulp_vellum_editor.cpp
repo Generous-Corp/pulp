@@ -2113,6 +2113,21 @@ class DeferredNativeView final : public ::vellum::view::View {
     }
 };
 
+class EditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit EditorOpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+
+class DeferredEditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit DeferredEditorOpenedView(pulp::vellum::EditorEnv&) {}
+    static bool editor_defers_presentation() {
+        return true;
+    }
+    void editor_opened() {}
+};
+
 template <typename Root> struct PresentationFixture {
     using PluginViewHost = ::vellum::view::PluginViewHost;
 
@@ -2122,7 +2137,16 @@ template <typename Root> struct PresentationFixture {
     Processor processor;
     StubHost* host = nullptr;
     std::optional<bool> deferred;
+    std::optional<bool> caller_presents_first_frame;
     std::unique_ptr<pulp::format::Editor> editor;
+
+    template <typename Options>
+    static std::optional<bool> requested_caller_presents_first_frame(const Options& options) {
+        if constexpr (requires(const Options& o) { o.caller_presents_first_frame; })
+            return options.caller_presents_first_frame;
+        else
+            return std::nullopt;
+    }
 
     PresentationFixture() {
         PluginViewHost::set_factory(
@@ -2131,6 +2155,7 @@ template <typename Root> struct PresentationFixture {
                     deferred = options.defer_presentation;
                 else
                     deferred = false;
+                caller_presents_first_frame = requested_caller_presents_first_frame(options);
                 auto stub = std::make_unique<StubHost>(options.size);
                 host = stub.get();
                 return stub;
@@ -2245,6 +2270,27 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     f.editor->idle();
     CHECK(f.host->resume_presentation_calls == 0);
     CHECK(f.host->presentation_allowed());
+}
+
+TEST_CASE("A Vellum editor sets caller-first presentation for editor_opened roots",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    PresentationFixture<EditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    CHECK(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
+}
+
+TEST_CASE("A deferred editor_opened root leaves first presentation to the host",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    if constexpr (!has_presentation_api())
+        SKIP("installed Vellum SDK has no deferred-presentation host API");
+    PresentationFixture<DeferredEditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    REQUIRE(f.deferred == std::optional<bool>{true});
+    CHECK_FALSE(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
 }
 
 namespace {
