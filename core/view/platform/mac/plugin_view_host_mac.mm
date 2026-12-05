@@ -2716,6 +2716,7 @@ public:
             // pixels (logical * scale, matches the CAMetalLayer drawableSize),
             // SkiaSurface in LOGICAL size + scale factor.
             CGFloat scale = metal_view_.metalLayer.contentsScale;
+            surface_scale_ = scale;
             if (gpu_surface_) {
                 gpu_surface_->resize(static_cast<uint32_t>(width * scale),
                                      static_cast<uint32_t>(height * scale));
@@ -2912,6 +2913,8 @@ private:
     // the first present commits the view's insertion too.
     Size committed_size_{0, 0};
     CGFloat committed_scale_ = 0.0;
+    // The scale the GPU and Skia surfaces were last configured at.
+    CGFloat surface_scale_ = 0.0;
     bool sync_before_present_ = false;
     // True from the content-first frame until the display link paints: the
     // only frames on screen are ones this host presented with a transaction.
@@ -2939,6 +2942,7 @@ private:
         // Configure GpuSurface at PHYSICAL pixel dimensions to match the
         // CAMetalLayer drawableSize (logical * scale).
         CGFloat scale = metal_view_.metalLayer.contentsScale;
+        surface_scale_ = scale;
         uint32_t phys_w = static_cast<uint32_t>(width * scale);
         uint32_t phys_h = static_cast<uint32_t>(height * scale);
 
@@ -3380,11 +3384,33 @@ private:
 
     void handle_window_change() {
         if (metal_view_.window) {
+            // The surfaces were configured in the constructor, before the view
+            // had a window, from the main screen's scale; the window's own
+            // backing scale is the one to draw at. Joining a window does not
+            // always send viewDidChangeBackingProperties.
+            sync_backing_scale();
             start_display_link();
             needs_repaint_.store(true, std::memory_order_relaxed);
         } else {
             stop_display_link();
         }
+    }
+
+    // Take the window's backing scale when the surfaces were configured at
+    // another one, and resize them now, so no frame is drawn, and no drawable
+    // allocated, at the old scale. Compared with the surfaces' own scale, not
+    // the layer's: AppKit can update the layer's contentsScale itself as the
+    // view joins the window, without the host hearing about it.
+    void sync_backing_scale() {
+        CAMetalLayer* layer = metal_view_.metalLayer;
+        NSWindow* window = metal_view_.window;
+        if (!layer || !window)
+            return;
+        const CGFloat scale = window.backingScaleFactor;
+        if (!(scale > 0.0) || scale == surface_scale_)
+            return;
+        layer.contentsScale = scale;
+        set_size(size_.width, size_.height);
     }
 
     void handle_backing_change() {

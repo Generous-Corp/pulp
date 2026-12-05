@@ -88,6 +88,45 @@ if(TARGET PulpUiScriptVellumFixture_Standalone AND PULP_DEV_BUILD)
         PATHS test/fixtures/ui_script_plugin/ui/main.js
         NO_DEFINE)
 endif()
+# A UI_ENGINE vellum plug-in built on a Pulp-view SDK, like one on a Vellum-UI
+# SDK, carries its script's build-time bytecode unless that is turned off.
+if(TARGET PulpUiScriptVellumFixture_CLAP AND CMAKE_NM)
+    if(PULP_VELLUM_EMBED_SCRIPT_BYTECODE)
+        set(_bytecode_expect ON)
+    else()
+        set(_bytecode_expect OFF)
+    endif()
+    add_test(NAME ui-script-plugin-clap-embeds-bytecode
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
+            "-DIMAGE=$<TARGET_FILE:PulpUiScriptVellumFixture_CLAP>" -DEXPECT=${_bytecode_expect}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_image_embeds_bytecode.cmake")
+    set_tests_properties(ui-script-plugin-clap-embeds-bytecode PROPERTIES
+        LABELS "pulp-vellum;format;scripted-ui" TIMEOUT 60
+        FIXTURES_REQUIRED ui-script-vellum-route)
+endif()
+# The same plug-in with its script replaced by a kit's after pulp_add_plugin
+# (pulp_use_kit_ui): the editor must run, and be served build-time bytecode for,
+# the kit's script (ui/kit/main.js). CLAP only; the sources are shared.
+if(PULP_HAS_CLAP)
+    pulp_add_plugin(PulpUiScriptVellumKitFixture
+        FORMATS           CLAP
+        PLUGIN_NAME       "Pulp UI Script Vellum Kit Fixture"
+        BUNDLE_ID         "dev.pulp.test.ui-script-vellum-kit-fixture"
+        MANUFACTURER      "Pulp"
+        VERSION           "1.0.0"
+        CATEGORY          Effect
+        PLUGIN_CODE       "PUkV"
+        MANUFACTURER_CODE "PlUs"
+        SOURCES           ui_script_gain.hpp
+        PROCESSOR_FACTORY pulp::test_fixtures::create_ui_script_gain
+        UI_SCRIPT         ui/main.js
+        UI_ENGINE         vellum
+    )
+    add_library(PulpUiScriptFixtureKit INTERFACE)
+    set_target_properties(PulpUiScriptFixtureKit PROPERTIES
+        PULP_UI_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/ui/kit/main.js")
+    pulp_use_kit_ui(PulpUiScriptVellumKitFixture PulpUiScriptFixtureKit)
+endif()
 set(_vellum_route_targets "")
 foreach(_fmt IN LISTS _ui_script_formats)
     if(NOT TARGET PulpUiScriptVellumFixture_${_fmt})
@@ -114,6 +153,9 @@ foreach(_fmt IN LISTS _ui_script_formats)
     endif()
 endforeach()
 add_custom_target(pulp-ui-script-vellum-fixture DEPENDS ${_vellum_route_targets})
+if(TARGET PulpUiScriptVellumKitFixture_CLAP)
+    add_dependencies(pulp-ui-script-vellum-fixture PulpUiScriptVellumKitFixture_CLAP)
+endif()
 # The census reads built plug-in images, which no labelled test executable
 # links, so a lane that builds only its test executables would hand the
 # census a missing file. Build them first, on a governed share of the host.
@@ -162,6 +204,16 @@ set(_ui_script_editor_env
     "PULP_TEST_MODE=unset:"
     "PULP_DISABLE_PLUGIN_EDITOR=unset:")
 
+# The editor serves the plug-in's own script from its build-time bytecode when
+# one was embedded (a cross-compile embeds placeholders, so none is expected
+# there): the probe reports the engine's counters and the check matches them.
+set(_bytecode_probe_expect "")
+if(PULP_VELLUM_EMBED_SCRIPT_BYTECODE AND NOT CMAKE_CROSSCOMPILING)
+    set(_bytecode_probe_expect "-DEXPECT_LOG=PROBE: bytecode embedded=1 ")
+else()
+    set(_bytecode_probe_expect "-DEXPECT_LOG=PROBE: bytecode embedded=0 ")
+endif()
+
 foreach(_fmt IN LISTS _ui_script_formats)
     if(NOT TARGET PulpUiScriptVellumFixture_${_fmt} OR _fmt STREQUAL "Standalone")
         continue()
@@ -184,12 +236,32 @@ foreach(_fmt IN LISTS _ui_script_formats)
             "-DFORMAT=${_probe_format}"
             "-DBUNDLE=$<TARGET_BUNDLE_DIR:PulpUiScriptVellumFixture_${_fmt}>"
             "-DEXPECT_GPU=${PULP_HAS_SKIA}"
+            ${_bytecode_probe_expect}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_editor_mode.cmake")
     set_tests_properties(ui-script-plugin-editor-${_probe_format} PROPERTIES
         LABELS "pr;format;view;scripted-ui;pulp-vellum" TIMEOUT 120
         ENVIRONMENT_MODIFICATION "${_probe_env}"
         FIXTURES_REQUIRED ui-script-vellum-route)
 endforeach()
+
+# The kit fixture's editor: the kit's script runs and is served from bytecode
+# embedded for that script, not for the one the plug-in was declared with.
+if(TARGET PulpUiScriptVellumKitFixture_CLAP)
+    set(_kit_probe_env ${_ui_script_editor_env} ${_ui_script_scan_worker_env})
+    add_test(NAME ui-script-plugin-kit-editor-clap
+        COMMAND ${CMAKE_COMMAND}
+            "-DPROBE=$<TARGET_FILE:pulp-ui-script-editor-probe>"
+            "-DFORMAT=clap"
+            "-DBUNDLE=$<TARGET_BUNDLE_DIR:PulpUiScriptVellumKitFixture_CLAP>"
+            "-DEXPECT_GPU=${PULP_HAS_SKIA}"
+            ${_bytecode_probe_expect}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_editor_mode.cmake")
+    set_tests_properties(ui-script-plugin-kit-editor-clap PROPERTIES
+        LABELS "pr;format;view;scripted-ui;pulp-vellum" TIMEOUT 120
+        ENVIRONMENT_MODIFICATION "${_kit_probe_env}"
+        FIXTURES_REQUIRED ui-script-vellum-route)
+    add_dependencies(pulp-ui-script-editor-probe PulpUiScriptVellumKitFixture_CLAP)
+endif()
 
 # The Standalone opens an audio device, so it is not launched here; in a dev
 # build (PULP_DEV_BUILD) its image must still carry the registered script path,

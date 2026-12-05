@@ -235,3 +235,7 @@ The second one exists because the regression was **artifact drift**. The hover
 path was correct in both generator sources the whole time; only the checked-in
 artifact disagreed, and nothing compared them. A rule that lives in a generator
 protects nothing if a build can ship an artifact that ignores it.
+
+For the rest of a Vellum editor's performance contract (frame pacing, focus,
+open time and caches), see
+[Keeping a Vellum editor fast](vellum-editor-performance.md).

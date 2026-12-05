@@ -13,6 +13,12 @@
 // - one StateStoreParamPort over the adapter's store, so edits reach the host
 //   through the adapter's existing gesture path, and closing this editor never
 //   ends a gesture another editor holds;
+// - the context's VisualPort: a ValueChannelVisualPort over the processor's
+//   `value_channels()`, or null when it declares none. A processor that hands
+//   its channels out only through `visit_value_channels()` (the reloadable
+//   shell) can replace them on a reload, so its editor gets no port. The port
+//   is cut with the parameter port when the owner goes away, and reads after
+//   that see no channels;
 // - attachment: `detach()` releases every gesture this session holds before
 //   the editor detaches. When the adapter or its processor goes away,
 //   `close_for_owner()` (the host's window still exists) releases them,
