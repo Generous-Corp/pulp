@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261204-plugin-view-host-release-watch",
+  "created_at": "2026-12-04T07:24:07Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Lifetime fix in the macOS plug-in view hosts: both hosts now release the NSView they allocate, the GPU host removes it from its superview and drops the CAMetalLayer's drawables at teardown, and the views release their tracking area and copied blocks in dealloc. A new macOS teardown test covers it. No rendering path, render backend, design-import, Chromium or packaging authority moves; frames are drawn exactly as before.",
+  "tests": [
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
