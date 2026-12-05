@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261204-a3-role-producers-host-leak-watch",
+  "created_at": "2026-12-04T21:47:36Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Test-only: the A3 role-producer selftest's fake hosts exit with the test that owns them and are reaped and asserted gone after each run, its ctest TIMEOUT rises from 300s to 600s, and its skill mapping narrows to skia-gpu-build. No design-import, Chromium, rendering, asset or packaging authority moves.",
+  "tests": [
+    "python3 tools/scripts/test_gpu_first_visible_a3_role_producers.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
