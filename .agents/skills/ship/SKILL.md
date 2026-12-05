@@ -1769,6 +1769,21 @@ pulp.lock's verified pinned release, or when the SDK still ships Pulp's view.
 before `PulpConfig.cmake` sets `PULP_SDK_UI_FROM_VELLUM`, so it reads the mode
 from the installed `PulpConfig.cmake` file. Do not move that `set` line: the
 Vellum UI compat package tests copy the block that starts with it.
+The release-content verifier reads the same flag from the archive's
+`PulpConfig.cmake`. For such an SDK it drops the
+`ui_from_vellum_absent_library_stems` archives in `release_product_matrix.json`
+and the importer from the required members, requires them ABSENT, still requires
+the v2 handoff (with `importer: null`), and requires the marker to record
+`ui_from_vellum: true`. A new UI archive in `PulpInstallRules.cmake` that the
+mode does not build belongs in that list too.
+
+The CLI and the SDK are separate builds (`build/` and `build-sdk/` in
+release-cli), so they can differ in UI mode; on darwin-arm64 today the SDK is
+in the Vellum mode and the CLI is not. From `cli_ui_mode_floor` on,
+`package_cli.py` writes `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) from
+the CLI build's `PULP_UI_FROM_VELLUM_IN_TREE`, and the verifier judges the CLI's
+Standalone host by that record, never by the SDK's `PulpConfig.cmake`. A CLI
+archive without the record is refused.
 
 ### Shipyard pin: one source of truth
 

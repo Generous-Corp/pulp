@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import json
 import pathlib
 import shutil
 import subprocess
@@ -538,6 +539,9 @@ class MainTests(unittest.TestCase):
             wgpu = root / "libwgpu_native.dylib"
             for path in (pulp, broker, host, manifest, wgpu):
                 path.write_text(path.name, encoding="utf-8")
+            (root / "build").mkdir()
+            (root / "build/CMakeCache.txt").write_text(
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF\n", encoding="utf-8")
             out = root / "pulp-darwin-arm64.tar.gz"
 
             with mock.patch.object(pc, "find_wgpu_lib", return_value=wgpu):
@@ -580,6 +584,46 @@ class MainTests(unittest.TestCase):
                     ).mode & 0o777,
                     0o600,
                 )
+                # The host ships with the UI mode of the build that made it.
+                self.assertEqual(
+                    json.loads(tar.extractfile(pc.CLI_UI_MODE_NAME).read()),
+                    {"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": False},
+                )
+                self.assertEqual(tar.getmember(pc.CLI_UI_MODE_NAME).mode & 0o777, 0o644)
+
+    def test_cli_ui_mode_record_reads_the_build_cache(self) -> None:
+        cases = {
+            "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n": True,
+            "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF\n": False,
+            # A tree from before the option builds Pulp's own UI.
+            "CMAKE_BUILD_TYPE:STRING=Release\n": False,
+        }
+        for cache, expected in cases.items():
+            with self.subTest(cache=cache), tempfile.TemporaryDirectory() as td:
+                build = pathlib.Path(td)
+                (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+                self.assertEqual(
+                    json.loads(pc.cli_ui_mode_record(build)),
+                    {"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": expected},
+                )
+
+    def test_cli_ui_mode_record_refuses_what_it_cannot_read(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            build = pathlib.Path(td)
+            with self.assertRaises(OSError):
+                pc.cli_ui_mode_record(build)
+            (build / "CMakeCache.txt").write_text(
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=MAYBE\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "non-boolean"):
+                pc.cli_ui_mode_record(build)
+
+            (build / "CMakeCache.txt").write_text(
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF\n"
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                pc.cli_ui_mode_record(build)
 
     def test_main_preserves_broker_only_historical_darwin_payload(self) -> None:
         with tempfile.TemporaryDirectory() as td:
