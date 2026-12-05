@@ -1349,7 +1349,10 @@ risk_class = "low"
 
 [[families]]
 name = "script-readers-c5249f559574"
-paths = ["tools/scripts/probe_guard_lint.py"]
+paths = [
+  "tools/scripts/probe_guard_lint.py",
+  "tools/scripts/test_probe_guard_lint.py",
+]
 tests = [
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7114,46 +7117,6 @@ tests = [
   "prepush-queue-rebase-hint",
   "prepush-receipt",
   "prepush-refresh-push",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
-name = "script-readers-dd004dbdd2e1"
-paths = ["tools/scripts/test_probe_guard_lint.py"]
-tests = [
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
