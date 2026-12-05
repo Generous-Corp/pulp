@@ -154,24 +154,39 @@ A probe binary that hosts a plug-in (an AU/CLAP/VST3 loader, an editor-open
 or dlopen timer) must call `PULP_PROBE_GUARD();` first in `main()` and
 `#include "pulp_probe_guard.h"` (`tools/probe-guard/`; link the
 `pulp-probe-guard` target, or pass `-I tools/probe-guard` to a hand build).
-macOS charges a process's privacy requests to its responsible process. A probe
-started from a cmux shell answers to cmux, which holds the grants. One launched
-under lldb, over ssh, or detached from an ssh session answers for itself, so an
-ad-hoc probe touching `/Volumes/*` shows Daniel "would like to access files on a
-removable volume" again after every rebuild. That happened twice on m5s on
-2026-12-04 and 2026-12-05, the second time from a new probe that had no guard.
+macOS charges a process's privacy requests to its responsible process. When
+that is the probe itself, an ad-hoc probe touching `/Volumes/*` shows Daniel
+"would like to access files on a removable volume" again after every rebuild.
+That happened on m5s on 2026-12-04 and twice on 2026-12-05, the last time from
+a new probe that had no guard.
 
-- The guard exits 77 unless the responsible process is cmux.
-- A ctest that runs a probe sets `PULP_PROBE_UNATTENDED=1` through its
-  `ENVIRONMENT` property (CI's VM runners and the build gates start ctest over
-  ssh). `PULP_TEST_OFFSCREEN` does not waive it.
-- `PULP_PROBE_ALLOW_SELF_RESPONSIBLE=1` is only for a probe signed with the stable
-  local-development identity.
-- To debug a probe, start it from the cmux shell and attach with `lldb -p <pid>`;
-  never `lldb -- probe`.
-- `tools/scripts/probe_guard_lint.py` (ctest `probe-guard-lint`) fails a source
-  under `tools/` that defines `main()` and is named `*probe*` or lives in a
-  host-probe directory without the guard.
+The guard asks the OS for the probe's actual responsible process
+(`responsibility_get_pid_responsible_for_pid`), not the parent chain, and
+exits 77 unless:
+
+- the responsible process is cmux, which holds the fleet's grants; or
+- `PULP_PROBE_UNATTENDED=1` came from a ctest `ENVIRONMENT` property (CI's VM
+  runners and the build gates start ctest over ssh, where nobody watches).
+  `PULP_TEST_OFFSCREEN` does not waive it.
+
+There is no override for a probe that is its own responsible process, and the
+lint (`tools/scripts/probe_guard_lint.py`, ctest `probe-guard-lint`) fails any
+file that names one. It also fails a source under `tools/` that defines
+`main()` and is named `*probe*` or sits in a host-probe directory without the
+guard.
+
+**If your probe exits 77, do not look for a way around it.** Use one of these:
+
+- **Register it as a ctest** with `ENVIRONMENT "PULP_PROBE_UNATTENDED=1"` and run
+  it through `ctest`.
+- **Time a `dlopen` from Python**: `python3` with `ctypes.CDLL(path)` and
+  `time.perf_counter()` around it. A signed interpreter run from the shell
+  answers to cmux, and nothing new needs a grant.
+- **Stage the probe's inputs off the removable volume**: copy the bundle or data
+  to the internal disk (`$TMPDIR` or `~/Code/...`), so no file under `/Volumes/*`
+  is touched.
+- **Debug a probe** by starting it from the cmux shell and attaching with
+  `lldb -p <pid>`. `lldb -- probe` makes the probe its own responsible process.
 
 ## Step 0 — check the crash logs BEFORE any bisect
 

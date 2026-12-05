@@ -72,6 +72,13 @@ class Repository(unittest.TestCase):
         root = self._repo({"tools/cli/main.cpp": UNGUARDED})
         self.assertEqual(lint.main(["--repo", str(root)]), 2)
 
+    def test_self_responsible_override_is_flagged(self):
+        root = self._repo({
+            "tools/a/ok_probe.mm": GUARDED,
+            "tools/b/run.sh": "PULP_PROBE_ALLOW_SELF_RESPONSIBLE=1 ./probe\n",
+        })
+        self.assertEqual(lint.main(["--repo", str(root)]), 1)
+
     def test_this_repository_passes(self):
         self.assertEqual(lint.main([]), 0)
 

@@ -14,10 +14,11 @@
  *   - PULP_PROBE_UNATTENDED=1: run. Set it only through a ctest ENVIRONMENT
  *     property: CI's VM runners and the build gates start ctest over ssh, and
  *     nobody watches those screens. PULP_TEST_OFFSCREEN does not waive the guard;
- *   - the probe is its own responsible process and
- *     PULP_PROBE_ALLOW_SELF_RESPONSIBLE=1: run. Only for a probe signed with the
- *     stable local-development identity, whose grants persist across rebuilds;
  *   - anything else: refuse.
+ * There is deliberately no override for a probe that is its own responsible
+ * process: an environment switch would become the casual bypass the guard
+ * exists to stop. A probe that must run detached gets a stable signing identity
+ * and a reviewed change here first (fleet-handbook docs/owner-steps-2026-12.md).
  * Off macOS the guard does nothing. Header-only C, so a probe built by hand
  * (`cc probe.c -I tools/probe-guard`) needs no link step.
  */
@@ -39,15 +40,13 @@ enum pulp_probe_guard_verdict {
  * when unknown); `responsible_name` is the responsible executable's basename. */
 static inline enum pulp_probe_guard_verdict pulp_probe_guard_decide(long self, long responsible,
                                                                     const char* responsible_name,
-                                                                    const char* unattended_env,
-                                                                    const char* allow_self_env) {
+                                                                    const char* unattended_env) {
     if (unattended_env && strcmp(unattended_env, "1") == 0)
         return PULP_PROBE_GUARD_RUN;
     if (responsible <= 0)
         return PULP_PROBE_GUARD_RUN; /* no answer from the OS: nothing to judge */
     if (responsible == self)
-        return (allow_self_env && strcmp(allow_self_env, "1") == 0) ? PULP_PROBE_GUARD_RUN
-                                                                    : PULP_PROBE_GUARD_REFUSE_SELF;
+        return PULP_PROBE_GUARD_REFUSE_SELF;
     if (responsible_name && strcmp(responsible_name, "cmux") == 0)
         return PULP_PROBE_GUARD_RUN;
     return PULP_PROBE_GUARD_REFUSE_OTHER;
@@ -80,8 +79,7 @@ static inline void pulp_probe_guard_or_exit(void) {
     const char* slash = strrchr(path, '/');
     const char* name = slash ? slash + 1 : path;
     const enum pulp_probe_guard_verdict verdict = pulp_probe_guard_decide(
-        (long)self, (long)responsible, name, getenv("PULP_PROBE_UNATTENDED"),
-        getenv("PULP_PROBE_ALLOW_SELF_RESPONSIBLE"));
+        (long)self, (long)responsible, name, getenv("PULP_PROBE_UNATTENDED"));
     if (verdict == PULP_PROBE_GUARD_RUN)
         return;
     fprintf(stderr,

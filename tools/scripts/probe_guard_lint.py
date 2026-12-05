@@ -9,6 +9,10 @@ keeps a new probe from shipping without it.
 
 A source is a probe when it defines main() and either its file name contains
 "probe" or it lives under a host-probe directory. Exempt sources carry a reason.
+
+It also fails any tracked file that names an override for a self-responsible
+probe (PULP_PROBE_ALLOW_SELF_RESPONSIBLE): the guard deliberately has none, and
+an environment switch would become the casual bypass the guard exists to stop.
 """
 
 from __future__ import annotations
@@ -65,6 +69,25 @@ def problems_for(path: str, text: str) -> list[str]:
     return found
 
 
+SELF_OVERRIDE = "PULP_PROBE_ALLOW_SELF_RESPONSIBLE"
+# Files that may name the retired override: the guard's test proves it is not
+# read, and this lint and its test define the rule.
+SELF_OVERRIDE_ALLOWED = {
+    "tools/probe-guard/test_probe_guard.c",
+    "tools/scripts/probe_guard_lint.py",
+    "tools/scripts/test_probe_guard_lint.py",
+}
+
+
+def override_uses(repo: Path) -> list[str]:
+    out = subprocess.run(
+        ["git", "-C", str(repo), "grep", "-l", "-I", SELF_OVERRIDE],
+        capture_output=True, text=True, encoding="utf-8", check=False,
+    ).stdout.split()
+    return [f"{p}: names {SELF_OVERRIDE}, which the probe guard deliberately does not honour"
+            for p in out if p not in SELF_OVERRIDE_ALLOWED]
+
+
 def tracked_sources(repo: Path) -> list[str]:
     out = subprocess.run(
         ["git", "-C", str(repo), "ls-files", "tools"],
@@ -85,13 +108,14 @@ def main(argv: list[str] | None = None) -> int:
         if is_probe(path, text) and not exempt_reason(path):
             probes += 1
         problems += problems_for(path, text)
+    problems += override_uses(args.repo)
     if probes == 0:
         # Control: the repository has guarded probes, so finding none means the
         # scan looked in the wrong place, not that everything is fine.
         print("probe_guard_lint: found no probe sources; refusing to report ok", file=sys.stderr)
         return 2
     if problems:
-        print("probe_guard_lint: probes without the shared launch guard:", file=sys.stderr)
+        print("probe_guard_lint: launch-guard problems:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         print('Add #include "pulp_probe_guard.h" and call PULP_PROBE_GUARD(); first in main(); '
