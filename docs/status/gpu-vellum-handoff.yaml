@@ -459,8 +459,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "core/view/platform/mac/window_host_mac.mm",
           "state": "pulp-owned-retained",
-          "revision": "1f7c488e1e7b36074d6b910c4e99d56d3e0f84c6",
-          "object_id": "436b95d6ebe09750d256f2c06c47e2950c139dab",
+          "revision": "e2a488def3fb1ebe5057306f2be2204bd4ba445f",
+          "object_id": "900095cda87f03e962e8002e816dfb2e4f05e76e",
           "object_type": "blob"
         },
         {

@@ -9,6 +9,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12850"></a>
+## [1.285.0] - 2026-12-05
+
+- release/version bump ([#13423](https://github.com/Generous-Corp/pulp/pull/13423))
+- fix/metal layer worker transaction ([#13394](https://github.com/Generous-Corp/pulp/pull/13394))
+- fix/window host view release ([#13392](https://github.com/Generous-Corp/pulp/pull/13392))
+- fix/vellum editor one open frame ([#13420](https://github.com/Generous-Corp/pulp/pull/13420))
+- fix/standalone test null device ([#13412](https://github.com/Generous-Corp/pulp/pull/13412))
+
 <a id="v12843"></a>
 ## [1.284.3] - 2026-12-04
 
@@ -14447,6 +14456,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.285.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.285.0
 [1.284.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.3
 [1.284.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.2
 [1.284.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.1
