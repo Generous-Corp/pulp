@@ -126,11 +126,24 @@ NSWindow* create_configured_window(const pulp::view::WindowOptions& options);
 void position_window_beside(NSWindow* window, NSWindow* other_window);
 
 // Detach + close a host window during teardown: clear its delegate, keep
-// released-when-closed OFF (the host's strong ref owns dealloc), then close.
+// released-when-closed OFF (the host's reference owns dealloc), then close.
 // The caller must nil the delegate's callback blocks (onClose / onResize)
 // FIRST so close cannot re-enter windowShouldClose:/onClose against a
 // half-freed host. No-op when `window` is nil.
+//
+// Both hosts call it from their destructors even for a visible window (the
+// Cmd+I inspector toggle's reset(), app teardown, a host swap). Without it the
+// window lingered on screen with its C++ root torn out, the next toggle stacked
+// another window, and the lingering window's delegate still pointed at the
+// freed host's close callback, so closing it was a use-after-free.
 void detach_and_close_window(NSWindow* window);
+
+// Give up a host's references once detach_and_close_window() has closed its
+// window. The hosts compile without ARC and own the window, its content view
+// and the delegate from their constructors' allocs. The window holds its
+// content view, so the view is taken out of it before the three releases.
+// The GPU host calls -[PulpMetalView releaseDrawables] before it.
+void release_closed_host_window(NSWindow* window, NSView* content_view, id delegate);
 
 // ── Child-view (embedded native subview) geometry ────────────────────
 

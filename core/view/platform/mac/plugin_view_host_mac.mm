@@ -31,6 +31,8 @@
 // plugin host also drives a CVDisplayLink for continuous frames + the idle
 // pump, not just the GPU host. Must be outside the PULP_HAS_SKIA guard.
 #import <CoreVideo/CVDisplayLink.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1088,7 +1090,13 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     if (handler)
         handler();
 #if !__has_feature(objc_arc)
+    // Compiled without ARC: the view's own references go with it.
     [handler release];
+    [_trackingArea release];
+    self.onResize = nil;
+    self.onWindowChange = nil;
+    self.onNeedsDisplay = nil;
+    self.pointTransform = nil;
     [super dealloc];
 #endif
 }
@@ -1198,7 +1206,13 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // tracking rect auto-follows the view bounds (NSTrackingInVisibleRect).
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_trackingArea) { [self removeTrackingArea:_trackingArea]; _trackingArea = nil; }
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+#if !__has_feature(objc_arc)
+        [_trackingArea release];
+#endif
+        _trackingArea = nil;
+    }
     _trackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
              options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
@@ -1554,6 +1568,12 @@ public:
             view_.onNeedsDisplay = nil;
         }
         detach();
+#if !__has_feature(objc_arc)
+        // The constructor's alloc is this host's reference; without the
+        // release the view outlives the editor.
+        [view_ release];
+#endif
+        view_ = nil;
     }
 
     NativeViewHandle native_handle() override {
@@ -2059,6 +2079,47 @@ private:
 #if PULP_VIEW_MAC_GPU_HOST
 
 // Interface in plugin_view_host_mac_view.h, beside PulpPluginView.
+// Metal drops its last reference to a presented drawable from the command
+// buffer's scheduled handler, on a dispatch worker thread, and the drawable's
+// release touches its layer there. That opens an implicit Core Animation
+// transaction on a thread with no run loop: it is never committed, and it
+// keeps the layer, and the surfaces of its drawables, alive until the worker
+// exits, which a busy process may never let happen. Every closed editor left
+// one such layer behind. The drawable's presented handler runs on that same
+// worker after the release, so it commits the transaction there.
+namespace {
+
+id<CAMetalDrawable> next_drawable_committing_on_present(id self, SEL cmd) {
+    objc_super super_layer{self, [CAMetalLayer class]};
+    id<CAMetalDrawable> drawable =
+        reinterpret_cast<id (*)(objc_super*, SEL)>(objc_msgSendSuper)(&super_layer, cmd);
+    // The handler captures nothing, so it cannot keep the drawable alive.
+    [drawable addPresentedHandler:^(id<MTLDrawable>) {
+      [CATransaction flush];
+    }];
+    return drawable;
+}
+
+// One class per image: the name carries this image's address of the method,
+// so two plug-ins' copies of this file never register the same class.
+Class gpu_plugin_layer_class() {
+    static Class cls = [] {
+        char name[96];
+        std::snprintf(name, sizeof name, "PulpGpuPluginLayer_%p",
+                      reinterpret_cast<void*>(&next_drawable_committing_on_present));
+        if (Class existing = objc_getClass(name))
+            return existing;
+        Class c = objc_allocateClassPair([CAMetalLayer class], name, 0);
+        class_addMethod(c, @selector(nextDrawable),
+                        reinterpret_cast<IMP>(next_drawable_committing_on_present), "@@:");
+        objc_registerClassPair(c);
+        return c;
+    }();
+    return cls;
+}
+
+} // namespace
+
 @implementation PulpGpuPluginView {
     pulp::view::PluginScriptKeys _scriptKeys;
     pulp::view::ViewCapture _dragTarget;
@@ -2083,7 +2144,14 @@ private:
     if (handler)
         handler();
 #if !__has_feature(objc_arc)
+    // Compiled without ARC: the view's own references go with it.
     [handler release];
+    [_trackingArea release];
+    self.onResize = nil;
+    self.onWindowChange = nil;
+    self.onBackingChange = nil;
+    self.onHide = nil;
+    self.pointTransform = nil;
     [super dealloc];
 #endif
 }
@@ -2175,7 +2243,13 @@ private:
 // tracking rect auto-follows the view bounds (NSTrackingInVisibleRect).
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if (_trackingArea) { [self removeTrackingArea:_trackingArea]; _trackingArea = nil; }
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+#if !__has_feature(objc_arc)
+        [_trackingArea release];
+#endif
+        _trackingArea = nil;
+    }
     _trackingArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
              options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
@@ -2339,8 +2413,13 @@ private:
 // layer-backed ancestor). Returning our configured CAMetalLayer guarantees it
 // is the view's real backing layer in every embedding, not a demoted sublayer.
 - (CALayer*)makeBackingLayer {
-    CAMetalLayer* layer = [CAMetalLayer layer];
-    layer.device = MTLCreateSystemDefaultDevice();
+    CAMetalLayer* layer = [gpu_plugin_layer_class() layer];
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    layer.device = device;
+#if !__has_feature(objc_arc)
+    // MTLCreateSystemDefaultDevice returns a +1 reference; the layer holds its own.
+    [device release];
+#endif
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     // framebufferOnly = NO so the embedded back buffer can be read back for
     // headless capture (`capture_back_buffer_png`) — matches MacGpuWindowHost.
@@ -2518,6 +2597,26 @@ public:
         gpu_surface_.reset();
         metal_view_.rootView = nullptr;
         root_.set_frame_clock(nullptr);
+        @autoreleasepool {
+            // Core Animation can keep a layer that has presented alive from a
+            // worker thread's transaction after the view lets go of it; give
+            // up its drawables now so a held layer pins no editor-sized
+            // surfaces.
+            if (CAMetalLayer* layer = metal_view_.metalLayer) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                layer.contents = nil;
+                layer.drawableSize = CGSizeMake(1, 1);
+                [CATransaction commit];
+            }
+            [metal_view_ removeFromSuperview];
+        }
+#if !__has_feature(objc_arc)
+        // The constructor's alloc is this host's reference; without the
+        // release the view and its CAMetalLayer outlive the editor.
+        [metal_view_ release];
+#endif
+        metal_view_ = nil;
     }
 
     NativeViewHandle native_handle() override {

@@ -192,14 +192,18 @@ extern "C" void pulp_mac_text_input_client_category_anchor();
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (self.trackingArea) [self removeTrackingArea:self.trackingArea];
-    self.trackingArea = [[NSTrackingArea alloc]
-        initWithRect:self.bounds
-             options:(NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-                      NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect |
-                      NSTrackingCursorUpdate)
-               owner:self
-            userInfo:nil];
-    [self addTrackingArea:self.trackingArea];
+    NSTrackingArea* area =
+        [[NSTrackingArea alloc] initWithRect:self.bounds
+                                     options:(NSTrackingMouseEnteredAndExited |
+                                              NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
+                                              NSTrackingInVisibleRect | NSTrackingCursorUpdate)
+                                       owner:self
+                                    userInfo:nil];
+    self.trackingArea = area; // the property retains it
+#if !__has_feature(objc_arc)
+    [area release];
+#endif
+    [self addTrackingArea:area];
 }
 
 - (pulp::view::Point)localPoint:(NSEvent*)event {
@@ -1327,6 +1331,13 @@ extern "C" void pulp_mac_text_input_client_category_anchor();
     // to call -prepareForTeardown, cancel any still-queued deferred-click
     // blocks here so a dangling block can never outlive this view.
     [self prepareForTeardown];
+#if !__has_feature(objc_arc)
+    // Compiled without ARC: only [super dealloc] frees the view and its layer.
+    self.animationTimer = nil;
+    self.trackingArea = nil;
+    self.pointTransform = nil;
+    [super dealloc];
+#endif
 }
 
 @end
@@ -1532,19 +1543,13 @@ public:
         // between here and the caller's earlier-destroyed bridge/engine, so
         // cancelling now reliably catches every still-queued block.
         [view_ prepareForTeardown];
-        // Fully detach the NSWindow when the host is destroyed (e.g. the Cmd+I
-        // toggle's reset()). Without this the window LINGERED on screen with
-        // its C++ root torn out (so it looked "cleared"), the unique_ptr went
-        // null so the next Cmd+I stacked ANOTHER inspector, and the lingering
-        // window's delegate still pointed at the freed close_callback_ — so
-        // closing it invoked a dangling callback (UAF / pointer-auth crash).
-        // Clear the callback + delegate FIRST so close can't re-enter
-        // windowShouldClose:/onClose during teardown; releasedWhenClosed=NO so
-        // our ARC strong ref controls the final dealloc.
-        delegate_.onClose = nil;
+        // Detach the window before anything else; see detach_and_close_window().
+        delegate_.onClose = nil, delegate_.onResize = nil;
         detach_and_close_window(window_);
         root_.set_window_host(nullptr);
         root_.set_frame_clock(nullptr);
+        release_closed_host_window(window_, view_, delegate_);
+        view_ = nil, window_ = nil, delegate_ = nil;
     }
 
     void show() override { [window_ makeKeyAndOrderFront:nil]; }
@@ -1820,17 +1825,7 @@ public:
         stop_display_link();
         render_dispatch_queued_.store(false, std::memory_order_release);
 
-        // Detach the NSWindow + delegate FIRST, mirroring
-        // ~MacWindowHost. The GPU host is the MAIN canvas window; if it is
-        // destroyed while still visible (e.g. app teardown, host swap) AppKit
-        // can otherwise keep the window alive holding a delegate whose onClose
-        // block closes over this now-freed host (`close_callback_`), so a later
-        // close: invokes a dangling callback (UAF / pointer-auth crash). Clear
-        // the callback + delegate before close so windowShouldClose:/onClose
-        // can't re-enter during teardown; releasedWhenClosed=NO so our ARC
-        // strong ref controls the final dealloc.
-        delegate_.onClose = nil;
-        delegate_.onResize = nil;
+        delegate_.onClose = nil, delegate_.onResize = nil;
         detach_and_close_window(window_);
 
         skia_surface_.reset();
@@ -1840,10 +1835,15 @@ public:
         // PulpMetalView inherits -prepareForTeardown from PulpView.
         [metal_view_ prepareForTeardown];
         metal_view_.repaintBlock = nil;
+        metal_view_.backingChangedBlock = nil;
         metal_view_.pointTransform = nil;
         metal_view_.rootView = nullptr;
         root_.set_window_host(nullptr);
         root_.set_frame_clock(nullptr);
+        [window_ setContentView:nil]; // first, so no resize writes a drawable after
+        [metal_view_ releaseDrawables];
+        release_closed_host_window(window_, metal_view_, delegate_);
+        metal_view_ = nil, window_ = nil, delegate_ = nil;
     }
 
     // Promote the process to a regular foreground app exactly once. Ordering a
