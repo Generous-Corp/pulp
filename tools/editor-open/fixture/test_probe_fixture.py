@@ -52,14 +52,15 @@ class Ctx:
             cmd.append("--no-editor")
         if script is not None:
             sp = d / "editor.script"
-            sp.write_text(script)
+            sp.write_text(script, encoding="utf-8")
             cmd += ["--script", str(sp)]
         env = dict(os.environ, EDITOR_AB_FIXTURE_MODE=mode)
-        p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
         data = None
         if out.exists():
             try:
-                data = json.loads(out.read_text())
+                data = json.loads(out.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
                 data = {"_unparsable": str(e)}
         return p.returncode, data, p.stderr, d
@@ -124,7 +125,7 @@ def script_errors_name_their_line(ctx):
     missing = run_dir / "missing.script"
     rc2 = subprocess.run([ctx.probe, "--format", "clap", "--plugin", str(ctx.fixture), "--no-editor",
                           "--script", str(missing), "--out", str(run_dir / "m.json")],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     check(f, rc2.returncode == 2 and "cannot read" in rc2.stderr,
           f"unreadable script: exit {rc2.returncode}, stderr {rc2.stderr.strip()!r}")
     # The control: a well-formed script with labelled input and one watch per step is accepted.
@@ -230,7 +231,7 @@ def windowed_cases_skip_without_a_gui_session(ctx):
     f = []
     env = dict(os.environ, EDITOR_AB_FIXTURE_ASSUME_NO_GUI="1")
     p = subprocess.run([sys.executable, __file__, "--windowed", "--probe", ctx.probe, "--fixture", str(ctx.fixture)],
-                       env=env, capture_output=True, text=True, timeout=60)
+                       env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     check(f, p.returncode == SKIP_NO_GUI and "skipped: no GUI session" in p.stdout,
           f"exit {p.returncode}, output {p.stdout.strip()!r}")
     return f
@@ -288,6 +289,23 @@ def reopen_releases_closed_editors(ctx):
     good, leak = alive["good"], alive["leak_view"]
     check(f, len(good) == 4 and len(set(good)) == 1, f"good: layers alive after each close {good!r} must not grow")
     check(f, len(leak) == 4 and leak[-1] >= leak[0] + 3, f"leak_view: layers alive {leak!r} must grow per reopen")
+    return f
+
+
+@case(windowed=True)
+def a_layer_hosting_editor_is_in_the_window(ctx):
+    """A view that hosts its own Metal layer is not the layer's delegate; its frames are still
+    in the window, so its first open reaches content and none of its drawables count as windowless."""
+    f = []
+    rc, d, err, _ = ctx.run("hosting_layer", "--check-frames", editor=True, script="label a\n")
+    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    if not d:
+        return f
+    check(f, d.get("first_content_via") == "metal" and d.get("editor_first_content_ms", -1) >= 0,
+          f"first content {d.get('editor_first_content_ms')} via {d.get('first_content_via')!r}")
+    no_win = sum(s.get("drawables_no_window", 0) for s in d.get("steps", []) if s.get("name") != "final_close")
+    check(f, no_win == 0, f"drawables counted as windowless before close: {no_win}")
+    check(f, d.get("opens_frames", {}).get("frames_observed", 0) > 0, f"opens_frames {d.get('opens_frames')!r}")
     return f
 
 

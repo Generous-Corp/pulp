@@ -649,13 +649,9 @@ class OwnGroupRunner(unittest.TestCase):
     """run_in_own_group leaves nothing of the probe's process group behind."""
 
     def helper_alive(self, pid_file):
-        import os
-        pid = int(Path(pid_file).read_text())
-        try:
-            os.kill(pid, 0)
-            return True
-        except ProcessLookupError:
-            return False
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import process_liveness
+        return process_liveness.pid_alive(int(Path(pid_file).read_text(encoding="utf-8"))) is True
 
     def test_a_helper_is_reaped_on_normal_exit(self):
         import tempfile

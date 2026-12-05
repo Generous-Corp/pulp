@@ -5,7 +5,8 @@
   "inputs": [
    "tools/editor-open/editor_ab.py",
    "tools/editor-open/quiet_window.py",
-   "tools/editor-open/test_editor_ab.py"
+   "tools/editor-open/test_editor_ab.py",
+   "tools/scripts/process_liveness.py"
   ],
   "kind": "python"
  }
