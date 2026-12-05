@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261204-plugin-overlay-key-forward",
+  "created_at": "2026-12-04T15:27:55Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "The macOS Pulp-UI plug-in editor host (core/view/platform/mac/plugin_view_host_mac.mm) now forwards a key that a focused non-text control declined to the DAW while an overlay holds the keyboard, and the brief host-forward handoff no longer ends the focused widget's input. Keyboard routing in the plug-in view only; no rendering, asset, backend, design-import, Chromium or packaging behaviour changes, and no authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-group-view-host",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}
