@@ -1,0 +1,849 @@
+#!/usr/bin/env python3
+"""editor_ab: is plug-in build B's editor at least as good as build A's? N interleaved runs of
+pulp-editor-ab-probe per build at each backing scale, then a table and a set of gates.
+
+A is the reference: the Pulp-UI build for a UI-stack change or a pin bump, or the build from the
+pinned main for an ordinary change. B is the candidate. Each lower-is-better metric passes when
+median(B) <= median(A) + A/A floor + epsilon, where the floor is the spread of A's own runs. The
+behaviour gates are absolute; each names the failure it is built to catch:
+
+  input-handler-frames  no drawable taken and no present made inside an input handler or a
+                        resize step (a synchronous paint per event blocks the main thread)
+  present-per-refresh   presents closer than half a display refresh (outside editor open) no more
+                        often than in A's worst run
+  attach-frames         drawables taken while the editor is created and attached <= max(1, A's)
+  resize-one-frame      live resize presents at most one frame per step (median), max <= A's
+  idle-static           where A's content is static in a watch step, B presents nothing there
+                        when A presents nothing, and no more than A (plus its spread and 5%)
+                        when A keeps presenting unchanged frames
+  animation-parity      where A animates in a watch step (>= 10 changed frames), B changes at
+                        least half as many frames (an editor that stops animating is not faster)
+  audio-unchanged       editor-closed output RMS within 0.05 dB of A, and no more computing
+                        overruns than A (blocks over budget that were on the CPU; waiting ones,
+                        preemption or a block, are reported); --rt-audio gives the DAW policy,
+                        and a run that asked for it without getting it makes the gate inconclusive
+  audio-with-editor     (coarse) with the editor in use, B nulls against A within 3 dB of A against A,
+                        after lining the outputs up on the first input event (an editor that
+                        opens later shifts the whole script; that is open time, not audio)
+  state                 every run restores every parameter
+  no-empty-frame        no presented frame is a uniform fill or background only (under 2% of
+                        pixels away from the dominant colour)
+                        once the editor has shown content
+  no-flash              no more one-to-three-frame flashes (frames that differ from both
+                        neighbours while the neighbours agree, e.g. a canvas cleared and redrawn,
+                        or a popup shown for one frame) than A
+  size-stable           the first presented frame is already at the editor's settled size and
+                        nothing in between presents at another size
+  close-clean           no more blank frames presented while the editor closes than A
+  no-window-after-close no more drawables taken by a layer in no window after the editor closed
+                        than A (a frame driver still running for a closed editor)
+
+The frame gates judge only frames presented while the layer was in the host window; frames from
+a layer in no window reach no screen.
+  reopen                with a `reopen <n> <ms>` step: every reopen reaches first content no
+                        slower than A's (median, within A's floor), and the physical footprint
+                        and the editor layers still alive after each close grow no faster than A's
+
+no-empty-frame and size-stable judge every open: the first one and each reopen.
+
+The last three read every presented frame back (--check-frames), which costs time, so they come
+from one extra run per build per scale that is kept out of the timing statistics.
+
+The first run of each build is the cold load and is reported on its own row; the warm load row
+uses the remaining runs, so one cold outlier cannot widen the floor until nothing can fail.
+
+Before every probe run it waits while someone else's quiet window is open (quiet_window.py: a
+host-wide flag file asking batches to hold off while a timing verdict runs).
+
+Usage:
+  editor_ab.py --a A.clap --b B.clap --format clap|au|vst3 --script editor.script
+               [--runs 10] [--scales 1,2] [--instrument] [--out-dir DIR] [--label NAME]
+               [--probe PATH]
+  editor_ab.py --evaluate DIR/LABEL-runs.json      (re-judge saved runs, no probe)
+
+Open time is create to the first presented frame with content (the first drawRect of a
+CPU-drawn editor): attach time alone flatters a stack that attaches before it can draw.
+
+The script must hold at least one `watch` step for the idle and animation gates; without one
+they report INCONCLUSIVE. Exit: 0 every gate passed, 1 a gate failed, 3 inconclusive only,
+2 setup error (probe missing, a run failed, the wrong binary was measured).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import math
+import statistics
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+NOT_INTERACTION = ("audio_editor_closed", "editor_open", "state", "end", "final_close")
+
+
+def interaction(name: str) -> bool:
+    return name not in NOT_INTERACTION and not name.startswith("idle") and not name.startswith("watch")
+
+
+def steps(run, pred):
+    return [s for s in run["steps"] if pred(s["name"])]
+
+
+def ssum(run, pred, key):
+    return sum(s.get(key, 0) for s in steps(run, pred))
+
+
+def smax(run, pred, key):
+    v = [s.get(key, 0) for s in steps(run, pred)]
+    return max(v) if v else 0.0
+
+
+def cpu_drawn(run):
+    """An editor that drew on the CPU (drawRect:) and presented no Metal frame at all."""
+    return (sum(s.get("frames", 0) for s in run["steps"]) == 0
+            and sum(s.get("cpu_draws", 0) for s in run["steps"]) > 0)
+
+
+def smax_present(run, pred, key):
+    """Largest value of key over matching steps, or None when no step recorded it."""
+    v = [s[key] for s in steps(run, pred) if key in s]
+    return max(v) if v else None
+
+
+def rt_policy_problem(runs):
+    """Why --rt-audio timings from these runs do not reflect a real-time audio thread, or None."""
+    bad = [r.get("rt_audio", {}) for r in runs if r.get("rt_audio", {}).get("requested")]
+    failed = [x for x in bad if not x.get("applied")]
+    if failed:
+        return (f"{len(failed)} of {len(bad)} runs asked for the real-time thread policy and did not get it "
+                f"(kern_return {sorted({x.get('kr') for x in failed})})")
+    return None
+
+
+def frames_of(run, pred):
+    """Frames an editor produced in the matching steps: Metal presents, or drawRect: calls for a
+    CPU-drawn editor, so a CPU reference is not read as one that never draws."""
+    return ssum(run, pred, "cpu_draws" if cpu_drawn(run) else "presents")
+
+
+def incomplete_reopens(per_run):
+    """Reopen attempts that failed, or attached but never reached content. Every requested attempt
+    is recorded, so a failure counts instead of shrinking the sample the latency is taken from."""
+    return sum(1 for r in per_run for x in r if not x.get("ok", True) or x.get("first_content_ms", -1) < 0)
+
+
+def rejected_resizes(run):
+    return sum(1 for s in run["steps"] for x in s.get("resize_results", []) if x != "ok")
+
+
+def render_errors(runs):
+    return sum(r.get("render_errors", 0) for r in runs)
+
+
+def resize_frames(run):
+    return [f for s in run["steps"] for f in s.get("resize_step_frames", [])]
+
+
+# (metric, reader, epsilon, gated). Gated metrics are lower-is-better and judged against A.
+METRICS = [
+    # Open = create to the first presented frame with content (or the first drawRect of a CPU
+    # editor): the moment a user sees the editor, whichever UI stack drew it.
+    ("editor_open_to_content_ms", lambda r: r.get("editor_first_content_ms", -1) if r.get("editor_first_content_ms", -1) >= 0 else None, 2.0, True),
+    ("load_ms_warm", None, 1.0, True),            # computed from runs 1..N, see summarize()
+    ("max_rss_mb", lambda r: r["max_rss_bytes"] / 1048576, 4.0, True),
+    ("interaction_main_ms", lambda r: ssum(r, interaction, "event_ms_total"), 2.0, True),
+    ("interaction_main_ms_max_event", lambda r: smax(r, interaction, "event_ms_max"), 1.0, True),
+    ("interaction_presents", lambda r: frames_of(r, interaction), 2.0, True),
+    ("interaction_cpu_ms", lambda r: ssum(r, interaction, "cpu_ms"), 10.0, True),
+    ("idle_cpu_ms", lambda r: ssum(r, lambda n: n.startswith("idle"), "cpu_ms"), 10.0, True),
+    ("resize_step_main_ms_p95", lambda r: (lambda v: sorted(v)[int(0.95 * (len(v) - 1))] if v else 0.0)(
+        [m for s in r["steps"] for m in s.get("resize_step_main_ms", [])]), 1.0, True),
+    # 0.5 ms is a fifth of a 128-sample block at 48 kHz: below that, p99 moves with host load.
+    # Audio timing follows the waiting-overrun policy: what is gated is time the audio thread spent
+    # on the CPU, which preemption or a blocked thread cannot inflate. Wall-clock p99 and the
+    # overruns that waited are reported beside it.
+    ("block_cpu_ms_p99_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p99"), 0.5, True),
+    ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, False),
+    ("blocks_over_budget_computing", lambda r: ssum(r, lambda n: True, "blocks_over_budget")
+     - ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, True),
+    ("blocks_over_budget", lambda r: ssum(r, lambda n: True, "blocks_over_budget"), 0.0, False),
+    ("blocks_over_budget_waiting", lambda r: ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, False),
+    # Informational: not comparable across UI stacks or not lower-is-better.
+    ("interaction_inval_full", lambda r: ssum(r, interaction, "inval_full"), 0.0, False),
+    ("editor_create_to_attached_ms", lambda r: r["editor_open_ms"], 0.0, False),
+    ("editor_first_drawable_ms", lambda r: r["editor_first_frame_ms"], 0.0, False),
+    ("interaction_cpu_draws", lambda r: ssum(r, interaction, "cpu_draws"), 0.0, False),
+    ("latency_samples", lambda r: r["latency_samples"], 0.0, False),
+    ("output_rms_db_editor_closed", lambda r: r.get("output_rms_db_editor_closed", float("nan")), 0.0, False),
+]
+
+
+def median(v):
+    v = [x for x in v if x is not None and not (isinstance(x, float) and math.isnan(x))]
+    return statistics.median(v) if v else None
+
+
+def spread(v):
+    v = [x for x in v if x is not None]
+    return (max(v) - min(v)) if len(v) > 1 else 0.0
+
+
+def summarize(a_runs, b_runs):
+    """Metric rows: medians, A/A floor, verdict for gated metrics."""
+    rows = []
+    for name, get, eps, gated in METRICS:
+        if name == "load_ms_warm":
+            va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
+            vb = [r["load_ms"] for r in b_runs[1:]] or [r["load_ms"] for r in b_runs]
+        else:
+            va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
+        ma, mb, floor = median(va), median(vb), spread(va)
+        verdict = "info"
+        if gated:
+            if ma is None or mb is None:
+                verdict = "INCONCLUSIVE"
+            else:
+                verdict = "pass" if mb <= ma + floor + eps else "FAIL"
+        rows.append({"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict})
+    cold = {"metric": "load_ms_cold (run 0)", "a": a_runs[0]["load_ms"], "b": b_runs[0]["load_ms"],
+            "floor": 0.0, "eps": 0.0, "verdict": "info"}
+    rows.append(cold)
+    return rows
+
+
+def watch_steps(run):
+    return {s["name"]: s for s in run["steps"] if s.get("watch_frames", 0) or "watch" in s.get("note", "")}
+
+
+def gates(a_runs, b_runs):
+    """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/n/a), evidence."""
+    out = []
+
+    def g(name, verdict, evidence):
+        out.append({"gate": name, "verdict": verdict, "evidence": evidence})
+
+    def handler_frames(r):
+        return sum(s.get("drawables_in_handler", 0) + s.get("presents_in_handler", 0)
+                   for s in r["steps"] if interaction(s["name"]))
+    worst = max(handler_frames(r) for r in b_runs)
+    g("input-handler-frames", "pass" if worst == 0 else "FAIL",
+      f"B worst run: {worst} drawables/presents inside input handlers or resize steps "
+      f"(A worst: {max(handler_frames(r) for r in a_runs)})")
+
+    def close_presents(r):
+        return sum(s.get("presents_within_half_refresh", 0) for s in r["steps"] if s["name"] != "editor_open")
+    # The reference itself presents twice in a refresh now and then (a resize, a late frame), so
+    # the limit is the worst A run, not zero.
+    b_close = median([close_presents(r) for r in b_runs])
+    if all(cpu_drawn(r) for r in a_runs):
+        # A CPU reference has no present timestamps to compare; hold B to the absolute rule.
+        g("present-per-refresh", "pass" if b_close == 0 else "FAIL",
+          f"B median presents closer than half a refresh: {b_close} (A draws on the CPU; limit 0)")
+    else:
+        a_worst = max(close_presents(r) for r in a_runs)
+        g("present-per-refresh", "pass" if b_close <= a_worst else "FAIL",
+          f"B median presents closer than half a refresh: {b_close} (limit: A worst run {a_worst})")
+
+    a_att = max(r.get("attach_frames", -1) for r in a_runs)
+    if all(cpu_drawn(r) for r in a_runs):
+        a_att = 1  # a CPU reference draws once when it attaches; it takes no drawable
+    b_att = median([r.get("attach_frames", -1) for r in b_runs])
+    if b_att is None or b_att < 0:
+        g("attach-frames", "INCONCLUSIVE", "probe did not report attach_frames")
+    else:
+        g("attach-frames", "pass" if b_att <= max(1, a_att) else "FAIL",
+          f"B median drawables during create+attach: {b_att} (limit max(1, A max {a_att}))")
+
+    b_rf = [f for r in b_runs for f in resize_frames(r)]
+    a_rf = [f for r in a_runs for f in resize_frames(r)]
+    rej_b, rej_a = sum(rejected_resizes(r) for r in b_runs), sum(rejected_resizes(r) for r in a_runs)
+    if rej_b > rej_a:
+        g("resize-one-frame", "FAIL", f"resize requests B did not perform: {rej_b} (A {rej_a}); a refused "
+                                      "resize presents nothing and must not count as one frame per step")
+    elif not b_rf:
+        g("resize-one-frame", "INCONCLUSIVE", "no live_resize step in the script")
+    elif sum(b_rf) == 0 and all(r and ssum(r, lambda n: n == "live_resize", "cpu_draws") for r in b_runs):
+        g("resize-one-frame", "INCONCLUSIVE", "B draws on the CPU (no Metal frames to count)")
+    else:
+        a_cpu = all(cpu_drawn(r) for r in a_runs)
+        # A CPU reference records no Metal frames per resize step; then the limit is the rule
+        # itself, one frame per step, with the same one-step slack a Metal reference shows.
+        a_max = 2 if a_cpu else (max(a_rf) if a_rf else 1)
+        ok = statistics.median(b_rf) <= 1 and max(b_rf) <= max(1, a_max)
+        g("resize-one-frame", "pass" if ok else "FAIL",
+          f"B frames per resize step median {statistics.median(b_rf)} max {max(b_rf)} "
+          f"(A median {statistics.median(a_rf) if a_rf else 'n/a'} max {max(a_rf) if a_rf else 'n/a'})")
+
+    wa = [watch_steps(r) for r in a_runs]
+    wb = [watch_steps(r) for r in b_runs]
+    names = sorted(set().union(*[w.keys() for w in wa])) if wa else []
+    if not names:
+        g("idle-static", "INCONCLUSIVE", "no watch step in the script")
+        g("animation-parity", "INCONCLUSIVE", "no watch step in the script")
+    else:
+        static_bad, anim_bad, static_ev, anim_ev = [], [], [], []
+        for n in names:
+            a_changed = median([w[n]["watch_changed"] for w in wa if n in w])
+            b_changed = median([w[n]["watch_changed"] for w in wb if n in w])
+            b_presents = median([w[n].get("presents", w[n].get("frames", 0)) for w in wb if n in w])
+            a_pres = [w[n].get("presents", w[n].get("frames", 0)) for w in wa if n in w]
+            if a_changed is None or b_changed is None:
+                continue
+            if a_changed == 0:
+                # A's content is static. If A also presents nothing, B must present nothing; if A
+                # keeps presenting unchanged frames anyway (a meter loop), B may match it but not
+                # exceed it beyond A's own spread.
+                limit = 0 if not any(a_pres) else median(a_pres) + spread(a_pres) + 0.05 * median(a_pres)
+                static_ev.append(f"{n}: A static, presents {median(a_pres)}; B presents {b_presents} (limit {limit:.0f})")
+                if b_presents and b_presents > limit:
+                    static_bad.append(n)
+            elif a_changed >= 10:
+                anim_ev.append(f"{n}: A changed {a_changed}, B changed {b_changed}")
+                if b_changed < a_changed / 2:
+                    anim_bad.append(n)
+        # n/a: the script's watch steps never show the reference in that state, which is a fact
+        # about the editor, not missing evidence.
+        g("idle-static", ("FAIL" if static_bad else "pass") if static_ev else "n/a",
+          "; ".join(static_ev) or "A animates in every watch step")
+        g("animation-parity", ("FAIL" if anim_bad else "pass") if anim_ev else "n/a",
+          "; ".join(anim_ev) or "A is static in every watch step")
+
+    ra = median([r.get("output_rms_db_editor_closed") for r in a_runs])
+    rb = median([r.get("output_rms_db_editor_closed") for r in b_runs])
+    # An overrun whose block spent under half its wall time on the CPU waited (preempted or
+    # blocked); on a busy host a default-priority probe thread produces those in either build.
+    # The gate counts computing overruns against A's; waiting ones are reported. Run with
+    # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
+    def computing(r):
+        return ssum(r, lambda n: True, "blocks_over_budget") - ssum(r, lambda n: True, "blocks_over_budget_waiting")
+    over = max(ssum(r, lambda n: True, "blocks_over_budget") for r in b_runs)
+    comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
+    rt_bad = rt_policy_problem(a_runs + b_runs)
+    if ra is None or rb is None:
+        g("audio-unchanged", "INCONCLUSIVE", "no editor-closed RMS")
+    elif render_errors(a_runs + b_runs):
+        g("audio-unchanged", "INCONCLUSIVE", f"render calls failed (A {render_errors(a_runs)}, B "
+                                             f"{render_errors(b_runs)} blocks); their output was not recorded")
+    elif rt_bad:
+        g("audio-unchanged", "INCONCLUSIVE", f"{rt_bad}, so overrun counts may be scheduling, not the plug-in")
+    else:
+        g("audio-unchanged", "pass" if abs(ra - rb) <= 0.05 and comp_b <= comp_a else "FAIL",
+          f"editor-closed RMS A {ra:.2f} dB, B {rb:.2f} dB; computing overruns (worst run) B {comp_b}, "
+          f"A {comp_a}; all overruns B {over} (the rest waited: preemption or a block)")
+
+    ra_ = [r.get("reopens", []) for r in a_runs]
+    rb_ = [r.get("reopens", []) for r in b_runs]
+    if not any(rb_) or not any(ra_):
+        g("reopen", "n/a", "no reopen step in the script")
+    elif incomplete_reopens(rb_) > incomplete_reopens(ra_):
+        g("reopen", "FAIL", f"reopen attempts that failed or never showed content: B {incomplete_reopens(rb_)} "
+                            f"of {sum(map(len, rb_))}, A {incomplete_reopens(ra_)} of {sum(map(len, ra_))}")
+    else:
+        def content(rs):
+            return [x["first_content_ms"] for r in rs for x in r if x.get("ok", True) and x["first_content_ms"] >= 0]
+
+        def growth(rs, key):
+            per = [(r[-1][key] - r[0][key]) / max(1, len(r) - 1) for r in rs if len(r) > 1]
+            return median(per) if per else 0.0
+        ca, cb = content(ra_), content(rb_)
+        a_floor = spread([median([x["first_content_ms"] for x in r]) for r in ra_ if r])
+        slow = median(cb) is None or median(ca) is None or median(cb) > median(ca) + a_floor + 2.0
+        fa_, fb_ = growth(ra_, "footprint_after_close_mb"), growth(rb_, "footprint_after_close_mb")
+        la_, lb_ = growth(ra_, "layers_alive_after_close"), growth(rb_, "layers_alive_after_close")
+        leak = fb_ > fa_ + 2.0 or lb_ > la_
+        g("reopen", "FAIL" if slow or leak else "pass",
+          f"reopen to content B {median(cb)} ms vs A {median(ca)} ms (A floor {a_floor:.1f}); per reopen, "
+          f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB, layers alive growth B {lb_:.1f} vs A {la_:.1f}")
+
+    # Audio with the editor in use, aligned on the first input event: B against A must null as
+    # deeply as A's own runs null against each other (within 3 dB).
+    if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+        aa = [aligned_null_db(a_runs[0], r)[0] for r in a_runs[1:]]
+        ab = [aligned_null_db(a_runs[0], r) for r in b_runs]
+        lags = [round(x[1], 1) for x in ab if x[1] is not None]
+        aa_m, ab_m = median(aa), median([x[0] for x in ab])
+        if render_errors(a_runs + b_runs):
+            g("audio-with-editor", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
+        elif aa_m is None or ab_m is None:
+            g("audio-with-editor", "INCONCLUSIVE", "runs lack the event or audio-start timing to align")
+        else:
+            g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
+              f"null after aligning on the first input event: B vs A {ab_m:.1f} dB, A vs A {aa_m:.1f} dB; "
+              f"lags applied to B (ms): {lags}. Coarse: real-time jitter limits A's own null, so this "
+              f"catches gross changes only; audio identity needs an offline replay of the same "
+              f"parameter changes")
+
+    def after_close(r):
+        return sum(s.get("drawables_no_window", 0) for s in r["steps"]
+                   if s["name"] in ("end", "final_close") or s["name"].startswith("reopen_close_"))
+    if any("drawables_no_window" in s for r in b_runs for s in r["steps"]):
+        wa_, wb_ = max(after_close(r) for r in a_runs), max(after_close(r) for r in b_runs)
+        g("no-window-after-close", "pass" if wb_ <= wa_ else "FAIL",
+          f"drawables taken by a layer in no window once the editor closed (worst run): B {wb_}, A {wa_}")
+
+    bad_state = sum(1 for r in b_runs if not r.get("state_ok"))
+    g("state", "pass" if bad_state == 0 else "FAIL", f"B runs whose state did not round-trip: {bad_state}")
+    return out
+
+
+def _lum(thumb):
+    return [int(thumb[i:i + 2], 16) for i in range(0, len(thumb), 2)]
+
+
+def _diff(a, b):
+    return sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
+
+
+def is_open_step(step):
+    return step == "editor_open" or (step.startswith("reopen_") and not step.startswith("reopen_close_"))
+
+
+def flashes(frames, threshold=1.5, max_len=3):
+    """Runs of 1-3 frames that differ from the frame before and the frame after while those two
+    agree: something showed briefly and went away (a cleared canvas, a popup shown for one frame).
+
+    Each open (the first and every reopen) starts a new editor instance, so its first frames are
+    never compared with the previous instance's last frame: an editor that warms up into the same
+    picture it closed on is not flashing."""
+    lum = [_lum(f["thumb"]) for f in frames]
+    seg, k = [], 0
+    for j, f in enumerate(frames):
+        if j > 0 and is_open_step(f["step"]) and frames[j - 1]["step"] != f["step"]:
+            k += 1
+        seg.append(k)
+    size = [(f["w"], f["h"], seg[j]) for j, f in enumerate(frames)]
+    out, i = [], 1
+    while i < len(frames) - 1:
+        hit = None
+        for k in range(1, max_len + 1):
+            j = i + k - 1
+            if j + 1 >= len(frames) or len(set(size[i - 1:j + 2])) != 1:
+                break
+            a, b, e = _diff(lum[i - 1], lum[i]), _diff(lum[j], lum[j + 1]), _diff(lum[i - 1], lum[j + 1])
+            if a > threshold and b > threshold and e < min(a, b) / 3:
+                hit = {"index": i, "frames": k, "step": frames[i]["step"]}
+                break
+        if hit:
+            out.append(hit)
+            i += hit["frames"] + 1
+        else:
+            i += 1
+    return out
+
+
+def frame_evidence_problem(check, side):
+    """Why one --check-frames run cannot support the frame gates, or None. Every open reports the
+    frames it presented in the window (expected), read back (observed) and failed to read back."""
+    opens = [("open", check.get("opens_frames"))] + [(f"reopen {x.get('index')}", x) for x in check.get("reopens", [])]
+    for name, o in opens:
+        if not isinstance(o, dict):
+            return f"{side} {name}: no frame accounting recorded"
+        if o.get("frames_unreadable", 0) > 0:
+            return f"{side} {name}: {o['frames_unreadable']} of {o.get('frames_expected')} presented frames could not be read back"
+        if o.get("frames_expected", 0) > 0 and o.get("frames_observed", 0) == 0:
+            return f"{side} {name}: presented {o['frames_expected']} frames, none read back"
+    return None
+
+
+def frame_gates(a_check, b_check):
+    """Gates over every presented frame of one --check-frames run per build."""
+    out = []
+
+    def g(name, verdict, evidence):
+        out.append({"gate": name, "verdict": verdict, "evidence": evidence})
+
+    # Judge only frames a user could see: presented while the layer was in the host window. A
+    # layer with no window (an AU view drawing before it is attached, or a driver still running
+    # after close) reaches no screen; runs recorded before the flag existed count every frame.
+    fa = [f for f in a_check.get("checked_frames", []) if f.get("in_window", True)]
+    fb = [f for f in b_check.get("checked_frames", []) if f.get("in_window", True)]
+    names = ("no-empty-frame", "close-clean", "no-flash", "size-stable")
+    if not b_check:
+        for n in names:
+            g(n, "INCONCLUSIVE", "no --check-frames run")
+        return out
+    blind = frame_evidence_problem(a_check, "A") or frame_evidence_problem(b_check, "B")
+    if blind:
+        for n in names:
+            g(n, "INCONCLUSIVE", blind)
+        return out
+    if not fb:
+        if cpu_drawn(b_check):
+            for n in names:
+                g(n, "n/a", "B drew on the CPU and presented no Metal frame")
+        else:
+            for n in names:
+                g(n, "INCONCLUSIVE", "B presented no readable in-window frame and did not draw on the CPU")
+        return out
+    # Each open (the first one, then every reopen_<k>) may present blank frames before its first
+    # content; after that, a uniform frame is an empty frame the user saw.
+    # Blank: a uniform fill, or background only (under 2% of pixels away from the dominant colour,
+    # which a few lines of chrome on a cleared canvas do not lift).
+    def blank(f):
+        return f["uniform"] or f.get("nondominant_pct", 100.0) < 2.0
+
+    def is_open(step):
+        return step == "editor_open" or (step.startswith("reopen_") and not step.startswith("reopen_close_"))
+    empty, seen_content, never = [], False, False
+    for i, f in enumerate(fb):
+        if is_open(f["step"]) and (i == 0 or fb[i - 1]["step"] != f["step"]):
+            if i > 0 and not seen_content:
+                never = True
+            seen_content = False
+        if not blank(f):
+            seen_content = True
+        elif seen_content and f["step"] not in ("end", "final_close") and not f["step"].startswith("reopen_close_"):
+            empty.append(f)
+    if not seen_content:
+        never = True
+    g("no-empty-frame", "pass" if not empty and not never else "FAIL",
+      f"B uniform frames after first content: {len(empty)}"
+      + (f" (steps: {sorted(set(f['step'] for f in empty))})" if empty else "")
+      + ("; an open of B never presented content" if never else ""))
+    def closing_blanks(frames):
+        return sum(1 for f in frames if (f["uniform"] or f.get("nondominant_pct", 100.0) < 2.0)
+                   and (f["step"] in ("end", "final_close") or f["step"].startswith("reopen_close_")))
+    cb_, ca_ = closing_blanks(fb), closing_blanks(fa)
+    g("close-clean", "pass" if cb_ <= ca_ else "FAIL",
+      f"blank frames presented while the editor closes: B {cb_}, A {ca_}")
+    fla, flb = flashes(fa) if fa else [], flashes(fb)
+    g("no-flash", "pass" if len(flb) <= len(fla) else "FAIL",
+      f"B flashes {len(flb)} (A {len(fla)})"
+      + (f"; B steps: {sorted(set(x['step'] for x in flb))}" if flb else ""))
+    opens = {}
+    for f in fb:
+        if is_open(f["step"]):
+            opens.setdefault(f["step"], []).append(f)
+    if not opens:
+        g("size-stable", "INCONCLUSIVE", "no frame presented while the editor opened")
+    else:
+        bad, quarter = [], 0
+        for step, fs in opens.items():
+            settled = (fs[-1]["w"], fs[-1]["h"])
+            other = [f for f in fs if (f["w"], f["h"]) != settled]
+            # A frame at half the settled width and height drew at 1x into a 2x window.
+            quarter += sum(1 for f in other if 2 * f["w"] == settled[0] and 2 * f["h"] == settled[1])
+            if other:
+                bad.append(f"{step}: first {fs[0]['w']}x{fs[0]['h']}, settled {settled[0]}x{settled[1]}, "
+                           f"{len(other)} frame(s) at another size")
+        g("size-stable", "pass" if not bad else "FAIL",
+          ("; ".join(bad) or f"{len(opens)} open(s), each presented only at its settled size")
+          + f"; quarter-size in-window frames: {quarter}")
+    return out
+
+
+def verdict_of(rows, gate_rows):
+    vs = [r["verdict"] for r in rows if r["verdict"] in ("pass", "FAIL", "INCONCLUSIVE")] + [g["verdict"] for g in gate_rows]
+    if "FAIL" in vs:
+        return 1
+    if "INCONCLUSIVE" in vs:
+        return 3
+    return 0
+
+
+def read_wav(path):
+    data = Path(path).read_bytes()
+    i = data.index(b"data") + 8
+    n = (len(data) - i) // 4
+    return struct.unpack(f"<{n}f", data[i:i + n * 4])
+
+
+def first_event_ms(run):
+    """Probe-clock time of the first injected input event, or None."""
+    t = [sp[0] for s in run["steps"] for sp in s.get("event_spans", [])]
+    return min(t) if t else None
+
+
+def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_overlap_s=0.5):
+    """Null residual of B against A (dB) after lining both outputs up on their first input event.
+
+    Each run's output WAV starts at its own first audio block; an editor that opens later shifts
+    every scripted parameter change later on that timeline, which reads as an audio difference
+    when it is only an open-time difference. The event times give the shift; a search of
+    +-refine_ms around it then finds the sample lag that nulls best (the input signal is locked to
+    the audio start, so the carrier and the events cannot both line up to the sample).
+
+    Every channel counts, and every lag is scored over the same frames of A: the span after the
+    event that B covers at every lag in the search. The score is residual energy over A's energy
+    on that span, so a lag cannot win by overlapping less. Returns (residual_db, lag_ms applied to
+    B), or (None, None) without the timing to align or without min_overlap_s of common audio."""
+    ea, eb = first_event_ms(a_run), first_event_ms(b_run)
+    if ea is None or eb is None or a_run.get("audio_start_ms", -1) < 0 or b_run.get("audio_start_ms", -1) < 0:
+        return None, None
+    oa, ob = ea - a_run["audio_start_ms"], eb - b_run["audio_start_ms"]
+    a, b = read_wav(a_run["_wav"]), read_wav(b_run["_wav"])
+    fa, fb = len(a) // channels, len(b) // channels
+    start = max(0, int(oa * rate / 1000))
+    center = int(round((ob - oa) * rate / 1000))
+    span = int(refine_ms * rate / 1000)
+    lags = range(center - span, center + span + 1)
+    # Frames k of A that B covers (0 <= k + lag < fb) at every searched lag.
+    first = max(start, -lags[0])
+    last = min(fa, fb - lags[-1])
+    if last - first < int(min_overlap_s * rate):
+        return None, None
+
+    def ratio(lag, lo, hi, step):
+        sig = res = 0.0
+        for k in range(lo, hi, step):
+            ia, ib = k * channels, (k + lag) * channels
+            for c in range(channels):
+                x = a[ia + c]
+                d = x - b[ib + c]
+                sig += x * x
+                res += d * d
+        return res / sig if sig > 0 else math.inf
+
+    # Coarse search on the first 0.25 s of the common span, every 4th frame.
+    coarse_end = min(last, first + rate // 4)
+    best = min(lags, key=lambda lag: ratio(lag, first, coarse_end, 4))
+    r = ratio(best, first, last, 1)
+    if math.isinf(r):
+        return None, None
+    # Below -100 dB both sides are identical for any purpose here; clamp so float noise between
+    # two bit-identical renders cannot decide the comparison.
+    return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate
+
+
+def run_in_own_group(cmd, timeout, env=None):
+    """Run `cmd` as a foreground child in its own process group and reap the whole group.
+
+    The probe and anything it spawns are TERMed, then KILLed, when the probe exits, on timeout
+    and on an exception, so no helper outlives the run. Output goes through files, so a helper
+    holding the probe's stdout cannot keep the run waiting. The group is a new process group, not
+    a new session: the probe's responsible process (what macOS privacy prompts are charged to)
+    stays this shell's.
+    """
+    import signal
+    import tempfile
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, process_group=0, env=env)
+        code = None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = 124
+        finally:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    break
+                if sig == signal.SIGTERM:
+                    time.sleep(0.5)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        out.seek(0)
+        err.seek(0)
+        stderr = err.read().decode("utf-8", "replace")
+        if code == 124:
+            stderr += f"\neditor_ab: probe exceeded {timeout}s and was stopped"
+        return subprocess.CompletedProcess(cmd, code, out.read().decode("utf-8", "replace"), stderr)
+
+
+def foreign_images(bundle, loaded_images):
+    """Why the loaded plug-in images are not the bundle asked for, or None.
+
+    An AU loaded by path can resolve to a registered copy with the same component ID and version,
+    so every plug-in image must sit inside the requested bundle (by resolved path ancestry, not a
+    string prefix: Foo.clap-old is not inside Foo.clap), and the bundle's own executable must be
+    among them."""
+    root = Path(bundle).resolve()
+    imgs = [p for p in loaded_images.split("|") if any(x in p for x in (".clap/", ".component/", ".vst3/"))]
+    if not imgs:
+        return "no plug-in image was loaded"
+    foreign = [p for p in imgs if not Path(p).resolve().is_relative_to(root)]
+    if foreign:
+        return f"plug-in images outside the bundle: {foreign}"
+    macos = root / "Contents" / "MacOS"
+    if not any(Path(p).resolve().parent == macos for p in imgs):
+        return f"the bundle's executable in {macos} is not among the loaded images: {imgs}"
+    return None
+
+
+def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
+    # Another agent's quiet window (quiet_window.py) means its timings need this host to itself.
+    import quiet_window
+    quiet_window.wait_for_quiet(args.owner, log=lambda m: print(f"editor_ab: {m}", file=sys.stderr))
+    cmd = [str(probe), "--format", args.format, "--plugin", bundle, "--scale", str(scale),
+           "--out", str(out_json), "--wav", str(out_wav), *extra]
+    if args.script:
+        cmd += ["--script", args.script]
+    if args.instrument:
+        cmd += ["--instrument"]
+    if args.rt_audio:
+        cmd += ["--rt-audio"]
+    r = run_in_own_group(cmd, timeout=600)
+    if r.returncode != 0 or not Path(out_json).exists():
+        raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
+    data = json.loads(Path(out_json).read_text(encoding="utf-8"))
+    if data.get("schema_version") != SCHEMA_VERSION:
+        raise SystemExit(f"editor_ab: {probe} wrote probe schema {data.get('schema_version')!r}; "
+                         f"this editor_ab reads schema {SCHEMA_VERSION}")
+    problem = foreign_images(bundle, data.get("loaded_images", ""))
+    if problem:
+        raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
+    data["_wav"] = str(Path(out_wav).resolve())
+    return data
+
+
+def report(label, meta, per_scale):
+    lines = [f"# editor-ab: {label}", "",
+             f"A (reference): `{meta['a']}`", f"B (candidate): `{meta['b']}`",
+             f"Format {meta['format']}, {meta['runs']} runs per build per scale, interleaved. Editors run "
+             "off-screen; fps-like counts are relative between A and B only (an off-screen window is "
+             "not paced by a display). The first run of each build is the cold load.", ""]
+    for scale, (rows, gate_rows) in per_scale.items():
+        lines += [f"## {scale}x backing scale", "", "| metric | A median | B median | A/A floor | eps | verdict |",
+                  "|---|---:|---:|---:|---:|---|"]
+        for r in rows:
+            fa = "n/a" if r["a"] is None else f"{r['a']:.3f}"
+            fb = "n/a" if r["b"] is None else f"{r['b']:.3f}"
+            lines.append(f"| {r['metric']} | {fa} | {fb} | {r['floor']:.3f} | {r['eps']:.2f} | {r['verdict']} |")
+        lines += ["", "| gate | verdict | evidence |", "|---|---|---|"]
+        lines += [f"| {g['gate']} | {g['verdict']} | {g['evidence']} |" for g in gate_rows]
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+SCHEMA_VERSION = 2
+
+
+def parse_scales(text):
+    """Backing scales from "1,2": each a positive number, at least one, no repeats."""
+    scales = [t.strip() for t in (text or "").split(",") if t.strip()]
+    if not scales:
+        raise ValueError("no backing scale requested")
+    for t in scales:
+        try:
+            ok = float(t) > 0
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ValueError(f"backing scale {t!r} is not a positive number")
+    if len(set(scales)) != len(scales):
+        raise ValueError(f"backing scale repeated in {text!r}")
+    return scales
+
+
+def validate_saved(saved):
+    """Why a saved runs file cannot be judged, or None. Zero observations must never read as a pass."""
+    runs = saved.get("runs")
+    if not isinstance(runs, dict) or not runs:
+        return "no runs recorded"
+    declared = saved.get("meta", {}).get("scales")
+    if declared is not None and sorted(map(str, declared)) != sorted(runs):
+        return f"declared scales {declared} but runs hold {sorted(runs)}"
+    for scale, sides in runs.items():
+        for side in ("a", "b"):
+            rs = sides.get(side) if isinstance(sides, dict) else None
+            if not rs or len(rs) < 2:
+                return f"{scale}x {side.upper()} has {len(rs or [])} runs; need a cold run plus at least one warm run"
+            if any(not isinstance(r, dict) or not r.get("steps") for r in rs):
+                return f"{scale}x {side.upper()} has a run with no recorded steps"
+            versions = sorted({r.get("schema_version") for r in rs}, key=str)
+            if versions != [SCHEMA_VERSION]:
+                return (f"{scale}x {side.upper()} runs carry probe schema {versions}; this editor_ab reads "
+                        f"schema {SCHEMA_VERSION}, so rerun with a matching probe")
+    return None
+
+
+def evaluate(saved):
+    problem = validate_saved(saved)
+    if problem:
+        raise ValueError(problem)
+    per_scale, code = {}, 0
+    for scale, runs in saved["runs"].items():
+        rows, gate_rows = summarize(runs["a"], runs["b"]), gates(runs["a"], runs["b"])
+        checks = saved.get("checks", {}).get(scale)
+        gate_rows += frame_gates(checks["a"], checks["b"]) if checks else frame_gates({}, {})
+        per_scale[scale] = (rows, gate_rows)
+        code = max(code, verdict_of(rows, gate_rows), key=lambda c: {0: 0, 3: 1, 1: 2}[c])
+    return per_scale, code
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--a")
+    ap.add_argument("--b")
+    ap.add_argument("--format", choices=["clap", "au", "vst3"])
+    ap.add_argument("--script")
+    ap.add_argument("--runs", type=int, default=10)
+    ap.add_argument("--scales", default="1,2")
+    ap.add_argument("--instrument", action="store_true")
+    ap.add_argument("--rt-audio", action="store_true", help="run the probe's audio thread with real-time scheduling")
+    ap.add_argument("--owner", default=os.environ.get("EDITOR_AB_OWNER"),
+                    help="who is running this; a quiet window opened by the same owner does not block it")
+    ap.add_argument("--out-dir", default="editor-ab-out")
+    ap.add_argument("--label", default="editor-ab")
+    ap.add_argument("--probe", default=None, help="pulp-editor-ab-probe (default: build/tools/editor-open/)")
+    ap.add_argument("--evaluate", help="re-judge a saved LABEL-runs.json without running the probe")
+    ap.add_argument("--no-frame-check", action="store_true",
+                    help="skip the extra --check-frames run per build (the frame gates then report INCONCLUSIVE)")
+    args = ap.parse_args(argv)
+
+    if args.evaluate:
+        saved = json.loads(Path(args.evaluate).read_text(encoding="utf-8"))
+        try:
+            per_scale, code = evaluate(saved)
+        except ValueError as e:
+            print(f"editor_ab: cannot evaluate {args.evaluate}: {e}", file=sys.stderr)
+            return 2
+        print(report(saved["meta"]["label"], saved["meta"], per_scale))
+        return code
+    if not (args.a and args.b and args.format):
+        ap.error("--a, --b and --format are required unless --evaluate is given")
+    if args.runs < 3:
+        ap.error("--runs must be at least 3 (one cold run plus a warm floor)")
+    try:
+        scales = parse_scales(args.scales)
+    except ValueError as e:
+        ap.error(str(e))
+    probe = (Path(args.probe) if args.probe else HERE.parent.parent / "build" / "tools" / "editor-open" / "pulp-editor-ab-probe").resolve()
+    if not probe.exists():
+        print(f"editor_ab: probe not found at {probe}; build target pulp-editor-ab-probe", file=sys.stderr)
+        return 2
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    saved = {"meta": {"label": args.label, "a": args.a, "b": args.b, "format": args.format, "runs": args.runs,
+                      "script": args.script, "scales": scales}, "runs": {}}
+    try:
+        for scale in scales:
+            runs = {"a": [], "b": []}
+            for i in range(args.runs):
+                for side, bundle in (("a", args.a), ("b", args.b)):
+                    base = out / f"{args.label}-{scale}x-{side}-{i}"
+                    runs[side].append(run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav"))
+                    print(f"editor_ab: {args.label} {scale}x {side} {i + 1}/{args.runs}", file=sys.stderr)
+            saved["runs"][scale] = runs
+            if not args.no_frame_check:
+                checks = {}
+                for side, bundle in (("a", args.a), ("b", args.b)):
+                    base = out / f"{args.label}-{scale}x-{side}-check"
+                    checks[side] = run_probe(probe, args, bundle, scale, f"{base}.json", f"{base}.wav",
+                                             extra=("--check-frames",))
+                saved.setdefault("checks", {})[scale] = checks
+    except SystemExit as e:
+        print(e, file=sys.stderr)
+        return 2
+    (out / f"{args.label}-runs.json").write_text(json.dumps(saved), encoding="utf-8")
+    try:
+        per_scale, code = evaluate(saved)
+    except ValueError as e:
+        print(f"editor_ab: the probe runs cannot be judged: {e}", file=sys.stderr)
+        return 2
+    text = report(args.label, saved["meta"], per_scale)
+    (out / f"{args.label}.md").write_text(text, encoding="utf-8")
+    print(text)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
