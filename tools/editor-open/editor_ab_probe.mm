@@ -268,7 +268,20 @@ void check_frame(id<MTLDrawable> d, double t, std::string step, bool in_window, 
 // reaches no screen; it is counted, but not judged as something a user saw. Main thread only.
 // A layer-hosting view (one that sets its own layer) is not that layer's delegate, so when the
 // delegate walk finds no view, the window's view tree is searched for a view whose layer is the
-// layer or one of its superlayers.
+// layer or one of its superlayers. A per-frame tree walk would tax only editors whose layers have
+// no view delegate, and the probe must cost both sides the same, so answers are cached per layer:
+// a hit holds for the rest of the open (g_gen changes on every open and close, so a layer that
+// went away is never answered from a stale entry); a miss is re-checked when the probe has
+// attached or resized the editor since (g_tree_rev), and otherwise at most every 250 ms, so a
+// layer drawing before its view is parented is still found once it is. Main thread only.
+struct HostedEntry {
+    int gen = -1, rev = -1;
+    bool hosted = false;
+    double at = 0;
+};
+std::map<void*, HostedEntry> g_hosted_by_tree;
+int g_tree_rev = 0; // bumped after the probe attaches or resizes an editor (main thread)
+int g_view_tree_walks = 0; // how often the fallback searched the view tree (main thread)
 bool view_tree_hosts(NSView* v, NSSet* chain) {
     if (v.layer && [chain containsObject:v.layer])
         return true;
@@ -287,7 +300,16 @@ bool layer_in_window(CALayer* layer) {
         }
         [chain addObject:l];
     }
-    return g_root != nil && g_root.window == g_window && view_tree_hosts(g_root, chain);
+    if (g_root == nil || g_root.window != g_window)
+        return false;
+    const int gen = g_gen;
+    const double t = now_ms();
+    HostedEntry& e = g_hosted_by_tree[(__bridge void*)layer];
+    if (e.gen == gen && (e.hosted || (e.rev == g_tree_rev && t - e.at < 250)))
+        return e.hosted;
+    ++g_view_tree_walks;
+    e = {gen, g_tree_rev, view_tree_hosts(g_root, chain), t};
+    return e.hosted;
 }
 // What the main thread last saw of each layer, for drawables taken on other threads: whether it
 // was in the window, and under which open (g_mu). Refreshed on every pump.
@@ -1119,6 +1141,7 @@ OpenResult open_editor_now(Plugin* pl) {
                 [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
             }
             attached = pl->attach_into(g_window.contentView);
+            ++g_tree_rev;
             if (!attached) {
                 pl->close_editor();
                 for (NSView* sub in [g_window.contentView.subviews copy])
@@ -1785,6 +1808,7 @@ int main(int argc, char** argv) {
             const size_t f0 = cur_drawables();
             g_in_handler = as_event;
             const Resize rr = pl->resize_editor(w, h, note);
+            ++g_tree_rev;
             g_in_handler = false;
             const double main_ms = now_ms() - t0;
             if (as_event) {
@@ -2157,6 +2181,7 @@ int main(int argc, char** argv) {
             for (auto& b : g_blocks)
                 errors += !b.ok;
             j.integer("render_errors", errors);
+            j.integer("view_tree_walks", g_view_tree_walks);
         }
         j.obj("clock").num("probe_ms", clk_probe_ms, 6).integer("mach_ns", (long long)clk_mach);
         j.integer("monotonic_ns", (long long)clk_mono)

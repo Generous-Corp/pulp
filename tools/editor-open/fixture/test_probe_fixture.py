@@ -306,6 +306,10 @@ def a_layer_hosting_editor_is_in_the_window(ctx):
     no_win = sum(s.get("drawables_no_window", 0) for s in d.get("steps", []) if s.get("name") != "final_close")
     check(f, no_win == 0, f"drawables counted as windowless before close: {no_win}")
     check(f, d.get("opens_frames", {}).get("frames_observed", 0) > 0, f"opens_frames {d.get('opens_frames')!r}")
+    # The fallback search is cached per layer, so it must not run once per frame.
+    frames = sum(s.get("frames", 0) for s in d.get("steps", []))
+    walks = d.get("view_tree_walks", -1)
+    check(f, 0 < walks <= 20 and frames > 4 * walks, f"view tree searched {walks} times for {frames} frames")
     return f
 
 
