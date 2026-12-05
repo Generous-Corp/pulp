@@ -1003,6 +1003,17 @@ if(APPLE AND NOT IOS AND TARGET pulp::host AND PROJECT_IS_TOP_LEVEL)
         ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
 endif()
 
+# editor_ab.py (tools/editor-open): every gate passes a well-behaved candidate and fails the
+# defect it exists to catch, on synthetic probe runs.
+if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-ab-gates
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
+        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+    endif()
+endif()
+
 # Exact CLAP descriptor selection uses a hermetic multi-descriptor factory.
 if(PULP_HAS_CLAP AND NOT IOS AND NOT ANDROID)
     add_library(pulp-test-fixture-clap-identity MODULE fixtures/clap_identity/plugin.cpp)
