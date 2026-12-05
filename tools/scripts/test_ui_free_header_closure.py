@@ -622,6 +622,30 @@ endforeach()
                     self.assertEqual(forbidden.returncode, 1, forbidden.stdout + forbidden.stderr)
                     self.assertIn("pulp/view/view.hpp", forbidden.stderr)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Apple framework search semantics")
+    def test_framework_and_plain_search_order_matches_clang(self) -> None:
+        root = self.tree({"pulp/format/shell.hpp": "#include <Neutral/Choice.hpp>\n",
+                          "Neutral/Choice.hpp": "#pragma once\n",
+                          "pulp/view/view.hpp": "#pragma once\n"})
+        framework = root / "frameworks/Neutral.framework/Headers/Choice.hpp"
+        framework.parent.mkdir(parents=True)
+        framework.write_text("#include <pulp/view/view.hpp>\n", encoding="utf-8")
+        source = root / "probe.cpp"
+        source.write_text("#include <pulp/format/shell.hpp>\n", encoding="utf-8")
+        database = root / "compile_commands.json"
+        plain, framework_flag = f"-I{root / 'include'}", f"-F{root / 'frameworks'}"
+        for search, expected in (((framework_flag, plain), 1), ((plain, framework_flag), 0)):
+            direct = subprocess.run([COMPILER, *search, "-E", "-M", "-x", "c++", str(source)],
+                                    capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(direct.returncode, 0, direct.stderr)
+            self.assertEqual("pulp/view/view.hpp" in direct.stdout, bool(expected))
+            database.write_text(json.dumps([{"directory": str(root), "arguments": [
+                COMPILER, *search, "-o", "CMakeFiles/probe.dir/probe.cpp.o", "-c", str(source)]}]),
+                encoding="utf-8")
+            result = self.run_check(root, "pulp/format/shell.hpp", extra=[
+                "--compile-commands", str(database), "--compile-target", "probe"])
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
     def test_compile_context_refuses_missing_target_and_mixed_sources(self) -> None:
         root = self.tree({"pulp/format/shell.hpp": "#pragma once\n"})
         database = root / "compile_commands.json"

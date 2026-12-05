@@ -40,6 +40,7 @@ import copy
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -325,6 +326,25 @@ class StaleFactsGuard(unittest.TestCase):
 class GeneratorExpressionResolution(unittest.TestCase):
     """Nested conditionals from CMake's LINK_ONLY edges stay measurable."""
 
+    @unittest.skipUnless(shutil.which("cmake"), "CMake unavailable")
+    def test_bool_literal_whitespace_matches_cmake(self) -> None:
+        operands = (" 0", "0 ", " OFF", "OFF ", "0", "OFF")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            expression = ";".join(f"$<BOOL:{operand}>" for operand in operands)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.24)\nproject(bool_probe LANGUAGES NONE)\n"
+                f'file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/values.txt" CONTENT "{expression}")\n',
+                encoding="utf-8")
+            result = subprocess.run(["cmake", "-S", str(root), "-B", str(root / "build")],
+                                    capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            values = (root / "build/values.txt").read_text(encoding="utf-8").split(";")
+            for operand, value in zip(operands, values, strict=True):
+                with self.subTest(operand=operand):
+                    self.assertEqual(cc.resolve_genex(f"$<$<BOOL:{operand}>:dependency>"),
+                                     ("name", "dependency") if value == "1" else None)
+
     def test_concatenated_expressions_are_rejected(self) -> None:
         with self.assertRaises(cc.CensusError):
             cc.resolve_genex("$<$<BOOL:FALSE>:hidden>$<BUILD_INTERFACE:active>")
@@ -335,7 +355,9 @@ class GeneratorExpressionResolution(unittest.TestCase):
 
     def test_boolean_operators_require_binary_operands(self) -> None:
         for expression in ("$<IF:TRUE,a,b>", "$<$<NOT:OFF>:a>",
-                           "$<$<AND:1,ON>:a>", "$<$<OR:0,FALSE>:a>"):
+                           "$<$<AND:1,ON>:a>", "$<$<OR:0,FALSE>:a>",
+                           "$<IF: 0,a,b>", "$<$<NOT: 0>:a>",
+                           "$<$<AND:1, 0>:a>", "$<$<OR:0, 1>:a>"):
             with self.subTest(expression=expression), self.assertRaises(cc.CensusError):
                 cc.resolve_genex(expression)
         self.assertEqual(cc.resolve_genex("$<IF:$<BOOL:TRUE>,a,b>"), ("name", "a"))

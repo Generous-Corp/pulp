@@ -293,7 +293,8 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
     database preserves both, including conditional and transitive imports.
     Refuse heterogeneous source contexts instead of choosing a safe subset.
     Clang/GCC search all -I directories before all -isystem directories,
-    regardless of option interleaving; preserve order within each category.
+    regardless of option interleaving. Replay all search options in their
+    original order because -F and -I share an order-sensitive search group.
     """
     with open(database, encoding="utf-8") as stream:
         entries = json.load(stream)
@@ -310,7 +311,7 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
                           if arg.startswith("-DCMAKE_INTDIR=")]
         if configurations and configurations != [config]:
             continue
-        includes, systems, frameworks = [], [], []
+        includes, systems, search_args = [], [], []
         index = 0
         while index < len(argv):
             arg = argv[index]
@@ -327,7 +328,7 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
                     # compile working directory, not the checker's cwd.
                     if prefix != "-iframeworkwithsysroot" and not os.path.isabs(value):
                         value = os.path.join(entry["directory"], value)
-                    frameworks.extend((prefix, value))
+                    search_args.extend((prefix, value))
                     break
             for prefix, dest in (("-isystem", systems), ("-I", includes)):
                 if arg.startswith(prefix):
@@ -338,9 +339,10 @@ def compile_include_context(database: str, target: str, config: str) -> tuple[li
                     if not os.path.isabs(value):
                         value = os.path.join(entry["directory"], value)
                     dest.append(os.path.normpath(value))
+                    search_args.extend((prefix, os.path.normpath(value)))
                     break
             index += 1
-        contexts.append((includes, systems, frameworks))
+        contexts.append((includes, systems, search_args))
     if not contexts:
         raise ValueError(f"no compile context for {target} ({config}) in {database}")
     if any(context != contexts[0] for context in contexts[1:]):
@@ -396,9 +398,25 @@ def main(argv: list[str]) -> int:
         try:
             if not args.compile_commands or not args.compile_target:
                 raise ValueError("compile database and target must be supplied together")
-            include_dirs, system_dirs, framework_flags = compile_include_context(
+            include_dirs, system_dirs, args.search_args = compile_include_context(
                 args.compile_commands, args.compile_target, args.compile_config)
-            args.flag = [*framework_flags, *args.flag]
+            # The compile database is authoritative for search paths. Keep
+            # non-search options, but avoid replaying a second, reordered copy.
+            remaining_flags = []
+            index = 0
+            while index < len(args.flag):
+                flag = args.flag[index]
+                prefix = next((p for p in ("-iframeworkwithsysroot", "-iframework",
+                                           "-isystem", "-I", "-F")
+                               if flag.startswith(p)), None)
+                if prefix is None:
+                    remaining_flags.append(flag)
+                elif flag == prefix:
+                    index += 1
+                    if index >= len(args.flag):
+                        raise ValueError(f"missing search path after {flag}")
+                index += 1
+            args.flag = remaining_flags
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             print(f"FAIL: could not read effective include context: {exc}; no verdict", file=sys.stderr)
             return 2
@@ -438,8 +456,11 @@ def check(compiler: str, header: str, requested: list[str], args: argparse.Names
         command = [compiler, "-x", "c++"]
         if not any(f.startswith(("-std=", "/std:")) for f in flags):
             command.append("-std=c++20")
-        command += [f"-I{d}" for d in include_dirs]
-        command += [f"-isystem{d}" for d in dict.fromkeys(system_dirs)]
+        if getattr(args, "search_args", None) is not None:
+            command += args.search_args
+        else:
+            command += [f"-I{d}" for d in include_dirs]
+            command += [f"-isystem{d}" for d in dict.fromkeys(system_dirs)]
         command += [f"-D{d}" for d in args.define if d]
         command += flags
         if arch:

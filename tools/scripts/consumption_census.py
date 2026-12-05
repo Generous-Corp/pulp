@@ -152,18 +152,18 @@ def _genex_arguments(body: str) -> list[str]:
             if depth < 0:
                 raise CensusError(f"unparsable generator expression arguments: {body!r}")
         elif body[index] == "," and depth == 0:
-            arguments.append(body[start:index].strip())
+            arguments.append(body[start:index])
             start = index + 1
         index += 1
     if depth:
         raise CensusError(f"unparsable generator expression arguments: {body!r}")
-    arguments.append(body[start:].strip())
+    arguments.append(body[start:])
     return arguments
 
 
 def _cmake_bool(value: str) -> bool:
     """Apply CMake's documented false-value set to a literal condition."""
-    normalized = value.strip().upper()
+    normalized = value.upper()
     return bool(normalized) and normalized not in {
         "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"
     } and not normalized.endswith("-NOTFOUND")
@@ -171,7 +171,7 @@ def _cmake_bool(value: str) -> bool:
 
 def _condition_value(expression: str) -> bool:
     """Evaluate the boolean generator expressions used in link properties."""
-    text = expression.strip()
+    text = expression
     if not text.startswith("$<"):
         if text not in {"0", "1"}:
             raise CensusError(f"boolean operand must be 0 or 1: {expression!r}")
@@ -180,7 +180,7 @@ def _condition_value(expression: str) -> bool:
     if body is None:
         raise CensusError(f"unsupported generator-expression condition {expression!r}")
     if head == "BOOL":
-        return _condition_value(body) if body.strip().startswith("$<") else _cmake_bool(body)
+        return _condition_value(body) if body.startswith("$<") else _cmake_bool(body)
     if head == "NOT":
         return not _condition_value(body)
     if head in {"AND", "OR"}:
