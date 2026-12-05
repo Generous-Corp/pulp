@@ -280,7 +280,7 @@ struct HostedEntry {
     double at = 0;
 };
 std::map<void*, HostedEntry> g_hosted_by_tree;
-int g_tree_rev = 0; // bumped after the probe attaches or resizes an editor (main thread)
+int g_tree_rev = 0;        // bumped after the probe attaches or resizes an editor (main thread)
 int g_view_tree_walks = 0; // how often the fallback searched the view tree (main thread)
 bool view_tree_hosts(NSView* v, NSSet* chain) {
     if (v.layer && [chain containsObject:v.layer])
