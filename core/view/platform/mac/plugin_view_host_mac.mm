@@ -711,17 +711,7 @@ static pulp::view::View* pulp_open_dialog(pulp::view::View* root) {
         return nullptr;
     if (auto* modal = pulp_topmost_modal_overlay(root))
         return modal;
-    auto* state = root->existing_interaction();
-    auto* overlay = state != nullptr ? state->active_overlay : nullptr;
-    if (overlay == nullptr || overlay->access_role() != pulp::view::View::AccessRole::dialog)
-        return nullptr;
-    pulp::view::View* top = overlay;
-    for (auto* v = overlay; v != nullptr; v = v->parent()) {
-        if (!v->visible())
-            return nullptr;
-        top = v;
-    }
-    return top == root ? overlay : nullptr;
+    return pulp::view::keyboard_dialog_overlay(*root);
 }
 
 // The dialog that governs the keyboard, or nullptr when an open menu or a
@@ -814,8 +804,7 @@ struct PulpSuppressedOverlay {
 };
 
 static pulp::view::View* pulp_active_overlay(pulp::view::View* root) {
-    auto* state = root != nullptr ? root->existing_interaction() : nullptr;
-    return state != nullptr ? state->active_overlay : nullptr;
+    return root != nullptr ? pulp::view::keyboard_claimed_overlay(*root) : nullptr;
 }
 
 static void pulp_set_host_took_keyboard(NSView* view, pulp::view::View* root, bool took) {
