@@ -729,8 +729,9 @@ TEST_CASE("GPU plug-in host: a layer already at the window's scale still gets su
     [window release];
 }
 
-TEST_CASE("GPU plug-in host: a content-first frame asked for before a window presents once, at its scale",
-          "[plugin-view-host][first-frame][backing-scale][content-first][macos][gpu]") {
+TEST_CASE(
+    "GPU plug-in host: a content-first frame asked for before a window presents once, at its scale",
+    "[plugin-view-host][first-frame][backing-scale][content-first][macos][gpu]") {
     // An AU v2 editor runs its content-first open inside the factory, before
     // the host puts the view in a window. That frame waits for the window and
     // is drawn once, at the window's scale; nothing is drawn at the scale the
