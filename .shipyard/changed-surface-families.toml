@@ -1348,6 +1348,47 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-c5249f559574"
+paths = ["tools/scripts/probe_guard_lint.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-82f0f537909a"
 paths = [
   "tools/scripts/queue_admission_guard.py",
@@ -7086,6 +7127,46 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-dd004dbdd2e1"
+paths = ["tools/scripts/test_probe_guard_lint.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-babd230e751c"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
@@ -10584,6 +10665,7 @@ paths = [
   "tools/scripts/plugin_footprint_check.py",
   "tools/scripts/pr_fast_tier_check.py",
   "tools/scripts/prepare_logic_hostbench_au.py",
+  "tools/scripts/probe_guard_lint.py",
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/queue_age_watchdog.py",
   "tools/scripts/raw_this_async_check.py",
@@ -10862,6 +10944,7 @@ paths = [
   "tools/scripts/test_prepush_gate_output.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
+  "tools/scripts/test_probe_guard_lint.py",
   "tools/scripts/test_process_liveness.py",
   "tools/scripts/test_promote_quirk_tiers.py",
   "tools/scripts/test_protected_merge_receipt.py",
@@ -11112,6 +11195,8 @@ tests = [
   "msvc-string-literal-guard",
   "patched-os-name-path-lint-selftest",
   "planning-gitlink-guard-selftest",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
   "pulp-ui-clean-output-lint",
   "pulp-ui-clean-output-lint-negative-contract",
   "raw-this-async-check",
@@ -11243,6 +11328,7 @@ paths = [
   "tools/scripts/plugin_footprint_check.py",
   "tools/scripts/pr_fast_tier_check.py",
   "tools/scripts/prepare_logic_hostbench_au.py",
+  "tools/scripts/probe_guard_lint.py",
   "tools/scripts/queue_admission_guard.py",
   "tools/scripts/queue_age_watchdog.py",
   "tools/scripts/raw_this_async_check.py",
@@ -11521,6 +11607,7 @@ paths = [
   "tools/scripts/test_prepush_gate_output.py",
   "tools/scripts/test_prepush_queue_rebase_hint.py",
   "tools/scripts/test_prepush_receipt.py",
+  "tools/scripts/test_probe_guard_lint.py",
   "tools/scripts/test_process_liveness.py",
   "tools/scripts/test_promote_quirk_tiers.py",
   "tools/scripts/test_protected_merge_receipt.py",
