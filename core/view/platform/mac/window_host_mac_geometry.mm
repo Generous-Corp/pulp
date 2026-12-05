@@ -437,6 +437,17 @@ void detach_and_close_window(NSWindow* window) {
     [window close];
 }
 
+void release_closed_host_window(NSWindow* window, NSView* content_view, id delegate) {
+    @autoreleasepool {
+        [window setContentView:nil];
+    }
+#if !__has_feature(objc_arc)
+    [content_view release];
+    [window release];
+    [delegate release];
+#endif
+}
+
 NSRect child_view_frame_in_host(NSView* container,
                                 float x,
                                 float y,

@@ -177,6 +177,14 @@ if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-window-host-first-frame-macos GROUP pulp-test-group-view-host-mac
         SOURCES test_window_host_first_frame_macos.mm
         LIBRARIES pulp::view "-framework AppKit")
+    # A destroyed standalone window host releases its window, view and layer
+    # on every reopen, and a layer still held after it has given up its
+    # drawables. ARC for the weak references the test watches them through.
+    pulp_add_test_suite(pulp-test-window-host-teardown-macos GROUP pulp-test-group-view-host-mac
+        SOURCES test_window_host_teardown_macos.mm
+        LIBRARIES pulp::view "-framework AppKit")
+    set_source_files_properties(test_window_host_teardown_macos.mm
+        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     # A plug-in editor's wheel event says whether its deltas are wheel lines
     # or points (MouseEvent::scroll_precise from hasPreciseScrollingDeltas).
     pulp_add_test_suite(pulp-test-plugin-view-wheel-macos GROUP pulp-test-group-view-host-mac
