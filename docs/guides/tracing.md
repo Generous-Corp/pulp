@@ -701,5 +701,7 @@ build-time guarantee that a default configure never defines `PULP_TRACING`.
 ## See also
 
 - The `trace-analysis` and `trace-sql` skills under `.agents/skills/`.
+- [Keeping a Vellum editor fast](vellum-editor-performance.md) — what to
+  measure when comparing a Vellum editor with its Pulp-UI build.
 - The `motion` skill and `docs/guides/motion-observability.md` — the
   what-changed complement to this where-time-went view.

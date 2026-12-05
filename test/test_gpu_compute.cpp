@@ -174,6 +174,44 @@ TEST_CASE("GpuCompute complex multiply correctness", "[render][gpu][compute]") {
     }
 }
 
+// Sizes that are not a multiple of the 256-wide workgroup, so the last
+// workgroup is partial. Per-element values differ and the output is prefilled
+// with a sentinel, so a dropped or short dispatch cannot match the reference.
+TEST_CASE("GpuCompute magnitude and complex multiply at ragged sizes", "[render][gpu][compute]") {
+    auto compute = GpuCompute::create();
+    if (!compute || !compute->initialize_standalone())
+        pulp::test::gpu_unavailable(kNoGpu);
+
+    for (uint32_t N : {257u, 1025u}) {
+        CAPTURE(N);
+        std::vector<float> a(N * 2), b(N * 2);
+        for (uint32_t i = 0; i < N; ++i) {
+            a[i * 2] = 1.0f + static_cast<float>(i) * 0.01f;
+            a[i * 2 + 1] = 2.0f - static_cast<float>(i) * 0.005f;
+            b[i * 2] = 0.5f + static_cast<float>(i % 7);
+            b[i * 2 + 1] = -1.0f + static_cast<float>(i % 5);
+        }
+
+        std::vector<float> mag(N, -777.0f);
+        REQUIRE(compute->compute_magnitude(a.data(), mag.data(), N));
+        for (uint32_t i = 0; i < N; ++i) {
+            const float expected = std::sqrt(a[i * 2] * a[i * 2] + a[i * 2 + 1] * a[i * 2 + 1]);
+            INFO("bin " << i);
+            REQUIRE(std::abs(mag[i] - expected) < 1e-3f);
+        }
+
+        std::vector<float> prod(N * 2, -777.0f);
+        REQUIRE(compute->complex_multiply(a.data(), b.data(), prod.data(), N));
+        for (uint32_t i = 0; i < N; ++i) {
+            const float re = a[i * 2] * b[i * 2] - a[i * 2 + 1] * b[i * 2 + 1];
+            const float im = a[i * 2] * b[i * 2 + 1] + a[i * 2 + 1] * b[i * 2];
+            INFO("bin " << i);
+            REQUIRE(std::abs(prod[i * 2] - re) < 1e-3f);
+            REQUIRE(std::abs(prod[i * 2 + 1] - im) < 1e-3f);
+        }
+    }
+}
+
 TEST_CASE("GpuCompute batch magnitude", "[render][gpu][compute]") {
     auto compute = GpuCompute::create();
     if (!compute || !compute->initialize_standalone())
@@ -2161,10 +2199,24 @@ TEST_CASE("GpuCompute magnitude hot loop reuses pool buffers",
             / kItersPerBatch);
     }
 
-    // Sanity on the final output — catches pool aliasing bugs where a reused
-    // buffer retained stale data.
-    for (uint32_t i = 0; i < N; ++i) {
-        REQUIRE(std::abs(magnitudes[i] - 5.0f) < 1e-4f);
+    // Pooled buffers still hold the previous call's results. Feed each call a
+    // different per-element input and a sentinel-filled output, so a buffer that
+    // kept stale data cannot equal the reference.
+    for (int round = 0; round < 4; ++round) {
+        CAPTURE(round);
+        for (uint32_t i = 0; i < N; ++i) {
+            complex_pairs[i * 2] = 1.0f + static_cast<float>(round) + static_cast<float>(i % 13);
+            complex_pairs[i * 2 + 1] =
+                2.0f * static_cast<float>(round + 1) + static_cast<float>(i % 11);
+        }
+        std::fill(magnitudes.begin(), magnitudes.end(), -777.0f);
+        REQUIRE(compute->compute_magnitude(complex_pairs.data(), magnitudes.data(), N));
+        for (uint32_t i = 0; i < N; ++i) {
+            const float re = complex_pairs[i * 2];
+            const float im = complex_pairs[i * 2 + 1];
+            INFO("bin " << i);
+            REQUIRE(std::abs(magnitudes[i] - std::sqrt(re * re + im * im)) < 1e-3f);
+        }
     }
 
     std::sort(per_call_us_samples.begin(), per_call_us_samples.end());

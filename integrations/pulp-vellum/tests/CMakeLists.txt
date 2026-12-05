@@ -170,6 +170,39 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             # The live-swap UI stage over a real Vellum scripted session.
             target_sources(pulp-test-pulp-vellum-editor PRIVATE test_scripted_ui_swap_unit.cpp)
         endif()
+        if(TARGET Vellum::MirrorView_script AND COMMAND _pulp_vellum_embed_script_bytecode)
+            # The build-time bytecode a scripted editor target embeds for its UI
+            # script (the helper _pulp_apply_ui_script_definition calls).
+            add_executable(pulp-test-vellum-embedded-bytecode test_embedded_script_bytecode.cpp)
+            target_link_libraries(pulp-test-vellum-embedded-bytecode PRIVATE
+                Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_SCRIPT="${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode.js")
+            _pulp_vellum_embed_script_bytecode(pulp-test-vellum-embedded-bytecode
+                "${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode.js")
+            # A kit can replace the script the target was declared with
+            # (pulp_use_kit_ui), so the helper is called again with the final
+            # selection; both scripts must end up with a blob.
+            _pulp_vellum_embed_script_bytecode(pulp-test-vellum-embedded-bytecode
+                "${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode-kit.js")
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_KIT_SCRIPT="${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode-kit.js")
+            # The positive case holds only where a blob was generated: not with
+            # the option off, and not when cross-compiling (placeholders). The
+            # production route into the helper is exercised by the fixture
+            # plug-in tests (ui-script-plugin-editor-*, ui-script-plugin-clap-embeds-bytecode).
+            get_property(_bytecode_embedded TARGET pulp-test-vellum-embedded-bytecode
+                PROPERTY PULP_VELLUM_BYTECODE_EMBEDDED)
+            if(_bytecode_embedded AND NOT CMAKE_CROSSCOMPILING)
+                set(_bytecode_expected 1)
+            else()
+                set(_bytecode_expected 0)
+            endif()
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_EXPECTED=${_bytecode_expected})
+            catch_discover_tests(pulp-test-vellum-embedded-bytecode PROPERTIES
+                LABELS pulp-vellum-editor TIMEOUT 60)
+        endif()
         if(TARGET pulp-vellum-scripted)
             add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)
             target_include_directories(pulp-test-vellum-scripted-wiring PRIVATE ${PULP_ROOT_DIR}/test)

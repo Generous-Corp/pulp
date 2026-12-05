@@ -982,6 +982,12 @@
         ".claude/commands/upgrade.md"
       ]
     },
+    "vellum-editor-performance": {
+      "paths": [
+        ".agents/skills/vellum-editor-performance/**",
+        "docs/guides/vellum-editor-performance.md"
+      ]
+    },
     "video-proof": {
       "paths": [
         ".agents/skills/video-proof/**",
