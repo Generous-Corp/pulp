@@ -40,6 +40,7 @@ import copy
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -320,6 +321,122 @@ class StaleFactsGuard(unittest.TestCase):
         # The stub facts are not a real dump, so the run fails later, but never
         # on the staleness guard.
         self.assertNotIn("refusing to write", proc.stderr)
+
+
+class GeneratorExpressionResolution(unittest.TestCase):
+    """Nested conditionals from CMake's LINK_ONLY edges stay measurable."""
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake unavailable")
+    def test_bool_literal_whitespace_matches_cmake(self) -> None:
+        operands = (" 0", "0 ", " OFF", "OFF ", "0", "OFF")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            expression = ";".join(f"$<BOOL:{operand}>" for operand in operands)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.24)\nproject(bool_probe LANGUAGES NONE)\n"
+                f'file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/values.txt" CONTENT "{expression}")\n',
+                encoding="utf-8")
+            result = subprocess.run(["cmake", "-S", str(root), "-B", str(root / "build")],
+                                    capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            values = (root / "build/values.txt").read_text(encoding="utf-8").split(";")
+            for operand, value in zip(operands, values, strict=True):
+                with self.subTest(operand=operand):
+                    self.assertEqual(cc.resolve_genex(f"$<$<BOOL:{operand}>:dependency>"),
+                                     ("name", "dependency") if value == "1" else None)
+
+    def test_concatenated_expressions_are_rejected(self) -> None:
+        with self.assertRaises(cc.CensusError):
+            cc.resolve_genex("$<$<BOOL:FALSE>:hidden>$<BUILD_INTERFACE:active>")
+
+    def test_empty_selected_branch_adds_no_edge(self) -> None:
+        graph = ForwardedLinkInterface.graph({"root": ["$<IF:1,,missing>", "$<IF:0,missing,>"]})
+        self.assertEqual(graph.edges["root"], [])
+
+    def test_boolean_operators_require_binary_operands(self) -> None:
+        for expression in ("$<IF:TRUE,a,b>", "$<$<NOT:OFF>:a>",
+                           "$<$<AND:1,ON>:a>", "$<$<OR:0,FALSE>:a>",
+                           "$<IF: 0,a,b>", "$<$<NOT: 0>:a>",
+                           "$<$<AND:1, 0>:a>", "$<$<OR:0, 1>:a>"):
+            with self.subTest(expression=expression), self.assertRaises(cc.CensusError):
+                cc.resolve_genex(expression)
+        self.assertEqual(cc.resolve_genex("$<IF:$<BOOL:TRUE>,a,b>"), ("name", "a"))
+
+    def test_nested_bool_conditional_inside_link_only_is_reached(self) -> None:
+        self.assertEqual(
+            cc.resolve_genex("$<LINK_ONLY:$<$<BOOL:TRUE>:pulp-test-context>>"),
+            ("name", "pulp-test-context"),
+        )
+
+    def test_false_nested_bool_conditional_is_dropped(self) -> None:
+        self.assertIsNone(
+            cc.resolve_genex("$<LINK_ONLY:$<$<BOOL:FALSE>:pulp-test-context>>")
+        )
+
+    def test_unknown_nested_condition_remains_fail_closed(self) -> None:
+        with self.assertRaises(cc.CensusError):
+            cc.resolve_genex("$<LINK_ONLY:$<$<HOST_LINK:TRUE>:pulp-test-context>>")
+
+
+class ForwardedLinkInterface(unittest.TestCase):
+    """$<GENEX_EVAL:$<TARGET_PROPERTY:t,(INTERFACE_)LINK_LIBRARIES>> reads t's own edges."""
+
+    @staticmethod
+    def graph(targets: dict[str, list[str]],
+              link: dict[str, list[str]] | None = None) -> "cc.Graph":
+        return cc.Graph({
+            "targets": {
+                name: {"interface_link_libraries": entries, "source_dir": "test/",
+                       **({"link_libraries": link[name]} if link and name in link else {})}
+                for name, entries in targets.items()
+            },
+            "name_resolution": {name: {"target": name} for name in targets},
+        })
+
+    def test_forwarded_interface_expands_to_the_targets_edges(self) -> None:
+        graph = self.graph({
+            "lib": [],
+            "root": ["lib", "$<LINK_ONLY:$<$<BOOL:TRUE>:lib>>", "m"],
+            "context": ["$<GENEX_EVAL:$<TARGET_PROPERTY:root,INTERFACE_LINK_LIBRARIES>>"],
+        })
+        self.assertEqual(graph.edges["context"], graph.edges["root"])
+        self.assertEqual(graph.closure("context"), {"context", "lib", "system:m"})
+
+    def test_forwarded_link_libraries_expand_to_what_the_target_links(self) -> None:
+        # A static library's PRIVATE links reach its interface only as
+        # LINK_ONLY; LINK_LIBRARIES is what its own compile sees.
+        graph = self.graph(
+            {"lib": [], "probe": ["$<LINK_ONLY:lib>"],
+             "context": ["$<GENEX_EVAL:$<TARGET_PROPERTY:probe,LINK_LIBRARIES>>"]},
+            link={"lib": [], "probe": ["lib", "$<$<BOOL:TRUE>:m>"]},
+        )
+        self.assertEqual(graph.edges["context"], ["lib", "system:m"])
+
+    def test_forwarding_an_unrecorded_link_list_is_refused(self) -> None:
+        with self.assertRaisesRegex(cc.CensusError, "does not record"):
+            self.graph({"lib": [], "context": [
+                "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,LINK_LIBRARIES>>"]})
+
+    def test_forwarding_an_unknown_target_is_refused(self) -> None:
+        with self.assertRaisesRegex(cc.CensusError, "not a target"):
+            self.graph({"context": [
+                "$<GENEX_EVAL:$<TARGET_PROPERTY:missing,INTERFACE_LINK_LIBRARIES>>"]})
+
+    def test_a_forwarding_cycle_is_refused(self) -> None:
+        with self.assertRaisesRegex(cc.CensusError, "forwards itself"):
+            self.graph({
+                "a": ["$<GENEX_EVAL:$<TARGET_PROPERTY:b,INTERFACE_LINK_LIBRARIES>>"],
+                "b": ["$<GENEX_EVAL:$<TARGET_PROPERTY:a,INTERFACE_LINK_LIBRARIES>>"],
+            })
+
+    def test_any_other_genex_eval_stays_fail_closed(self) -> None:
+        for entry in (
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,INTERFACE_INCLUDE_DIRECTORIES>>",
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:lib,INTERFACE_LINK_LIBRARIES>>-extra",
+            "$<GENEX_EVAL:${some_list}>",
+        ):
+            with self.subTest(entry=entry), self.assertRaises(cc.CensusError):
+                self.graph({"lib": [], "context": [entry]})
 
 
 class OtherDriftKindsStayAccurate(unittest.TestCase):

@@ -139,6 +139,17 @@ template <typename Options> bool request_owned_keyboard(Options& options) {
         return false;
     }
 }
+
+/// Have the caller present the open frame (see attach()). True when the
+/// installed Vellum host takes the request; an older host paints at attach.
+template <typename Options> bool request_caller_presents_first_frame(Options& options, bool on) {
+    if constexpr (requires(Options& o) { o.caller_presents_first_frame = true; }) {
+        options.caller_presents_first_frame = on;
+        return true;
+    } else {
+        return false;
+    }
+}
 } // namespace detail
 
 template <typename ViewType>
@@ -218,6 +229,11 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 static_cast<const ViewType&>(*root_).editor_defers_presentation();
             options.defer_presentation = defers_presentation_;
         }
+        // A root that opens in editor_opened() is presented by attach() once
+        // it has opened; the host paints nothing when it parents the view, so
+        // the open takes one drawable.
+        if constexpr (requires(ViewType& view) { view.editor_opened(); })
+            detail::request_caller_presents_first_frame(options, !defers_presentation_);
         // The plug-in's declared editor colour is what the host shows before
         // the first frame and wherever the root does not paint.
         if (background)
@@ -286,10 +302,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         // host's editor_first_present.
         if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
-            // The host presented the tree it had when it parented the view;
-            // present the opened tree too, before attach returns. A Vellum
-            // macOS host that presents its open frames with the Core
-            // Animation transaction then shows the opened editor first.
+            // Present the opened tree before attach returns. A host that
+            // takes caller_presents_first_frame painted nothing when it
+            // parented the view, so this is the open's only frame; an older
+            // host presented the tree it had then, and this replaces it. A
+            // Vellum macOS host that presents its open frames with the Core
+            // Animation transaction shows the opened editor first.
             if (!defers_presentation_)
                 host_->present_first_frame();
         }

@@ -1,0 +1,13 @@
+{
+ "name": "ui-free-header-closure-selftest",
+ "record": {
+  "entry": "tools/scripts/test_ui_free_header_closure.py",
+  "inputs": [
+   "test/cmake/format_legacy_view_tests.cmake",
+   "test/format_legacy_view/check_system_context.cmake",
+   "tools/scripts/test_ui_free_header_closure.py",
+   "tools/scripts/ui_free_header_closure.py"
+  ],
+  "kind": "python"
+ }
+}
