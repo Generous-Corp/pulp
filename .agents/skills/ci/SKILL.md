@@ -969,15 +969,13 @@ first `##[error]`. Before pushing a no-op commit after an ejection, read
 `shipyard ship --pr <n>` on the same head. A second ejection of that head is
 refused. See "One same-head retry after a network ejection" in the same guide.
 
-Gotcha: since 2026-11-17 `[auto_merge] flake_requeue = "apply"` (a bounded
-trial) re-enqueues a same-head ejection once when the same failing test ejected
-another pull request's merge group within 24 hours (at most one per signature
-per window). Before pushing a no-op commit after an ejection, read the steward
-tick's `flake_requeue` decision for the head and the PR's own queue state
-(`shipyard wait pr <n> --state actionable --timeout 60 --json`): it is back only
-when the PR is in the merge queue again. A `signature_capped` or
-`signature_tripped` decision, or none, means it still needs a new head. See "One flake
-re-enqueue when the same test ejected two pull requests" in the same guide.
+Gotcha: `[auto_merge] flake_requeue = "shadow"` only records the same-head
+re-enqueue the steward would make after a flake ejection; it never re-enqueues.
+An ejected head still needs a new head (or an environment re-enqueue, above).
+Do not switch it to `"apply"`: its corroboration is another merge group's
+failure, which decisions-contract row 34 refuses, and the re-enqueue is a
+row-14 retry. See "One flake re-enqueue when the same test ejected two pull
+requests" in the same guide.
 
 ## Is `main` itself broken? Ask the base health detector
 
@@ -14165,6 +14163,16 @@ configure that is never built; that tree only supplies the registered commands,
 because the mode cannot configure with tests on until the UI test suites are
 ported. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
+
+The lane is also the one CI place that compares Pulp's trace categories with
+the SDK's (`pulp-vellum-trace-categories`, label `pulp-vellum`): a tracing
+build against a tracing Vellum SDK compiles Pulp's trace macros against the
+Vellum foundation's registry, so the lists must match in name and order. The
+required gate configures no Vellum, so the lane's `paths:` carry
+`core/runtime/include/pulp/runtime/trace.hpp`, `core/runtime/src/trace.cpp`,
+`tools/cmake/PulpTracing.cmake` and the two tracing check scripts; widen them
+if the category list moves. The lane is advisory, so a mismatch shows as a red
+advisory check on the pull request and on the nightly run, not a merge block.
 
 The lane also runs the Yoga layout fixtures on Vellum's layout (`runner.py
 --verify --engine vellum`, `VELLUM_APP_HOST` set to the SDK's `bin/vellum-app-host`).

@@ -9,6 +9,25 @@
 
 #include <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+
+// The view's backing layer. Metal releases a presented drawable from a worker
+// on its notification queue, which opens an implicit Core Animation transaction
+// there that nothing commits, and that transaction keeps the layer alive until
+// the worker thread exits. The drawable's presented handler runs afterwards on
+// the same worker, so flushing there commits it.
+@interface PulpMetalLayer : CAMetalLayer
+@end
+
+@implementation PulpMetalLayer
+- (id<CAMetalDrawable>)nextDrawable {
+    id<CAMetalDrawable> drawable = [super nextDrawable];
+    [drawable addPresentedHandler:^(id<MTLDrawable>) {
+      [CATransaction flush];
+    }];
+    return drawable;
+}
+@end
 
 @implementation PulpMetalView
 
@@ -18,8 +37,13 @@
         self.hostOwnsRootLayout = YES;
         self.wantsLayer = YES;
 
-        CAMetalLayer* layer = [CAMetalLayer layer];
-        layer.device = MTLCreateSystemDefaultDevice();
+        CAMetalLayer* layer = [PulpMetalLayer layer];
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        layer.device = device;
+#if !__has_feature(objc_arc)
+        // MTLCreateSystemDefaultDevice returns a +1 reference; the layer holds its own.
+        [device release];
+#endif
         layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         layer.framebufferOnly = NO;
         CGFloat scale =
@@ -29,7 +53,9 @@
         layer.drawableSize = backing;
 
         layer.opaque = YES;
-        layer.backgroundColor = pulp::view::mac_host::cg_host_clear_color();
+        CGColorRef clear = pulp::view::mac_host::cg_host_clear_color(); // created: +1
+        layer.backgroundColor = clear;
+        CGColorRelease(clear);
         layer.contentsGravity = kCAGravityTopLeft;
 
         self.layer = layer;
@@ -119,6 +145,24 @@
     if (self.backingChangedBlock)
         self.backingChangedBlock();
 }
+
+- (void)releaseDrawables {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _metalLayer.contents = nil;
+    _metalLayer.drawableSize = CGSizeMake(1, 1);
+    [CATransaction commit];
+}
+
+#if !__has_feature(objc_arc)
+// Compiled without ARC: release the copied blocks; PulpView's dealloc releases
+// the rest and frees the view.
+- (void)dealloc {
+    self.repaintBlock = nil;
+    self.backingChangedBlock = nil;
+    [super dealloc];
+}
+#endif
 
 @end
 

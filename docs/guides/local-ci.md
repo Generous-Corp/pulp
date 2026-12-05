@@ -3981,18 +3981,18 @@ Two candidate signals were evaluated against live runs and are deliberately
 
 ### One flake re-enqueue when the same test ejected two pull requests
 
-`[auto_merge] flake_requeue = "apply"` (a bounded trial from 2026-11-17) lets
-the steward re-enqueue an approved, green head once, with no new push, when the
-test that ejected its merge group also ejected a different pull request's group
-within 24 hours. The guards are once per head; a breaker, so a re-admitted head
-ejected again on the same signature stops that signature; and, for the trial,
-`flake_max_requeues = 1` re-enqueue per signature per window (Shipyard's
-default is 3). The steward also files one root-cause
-issue per signature. The rollback is manual: the steward tick's `flake_requeue` records are
-read daily, and the trial goes back to `"shadow"` if a re-admitted group fails
-again on the same signature, or after 2 re-admissions in 7 days. In
-5 days of shadow it made one decision: #12448, with #12374, at 2026-11-17
-10:04Z, about 54 minutes before that head was actually re-enqueued.
+`[auto_merge] flake_requeue = "shadow"` has the steward record, without
+acting, when it would re-enqueue an approved, green head once with no new push
+because the test that ejected its merge group also ejected a different pull
+request's group within 24 hours. Each decision and the per-signature root-cause
+record appear in the steward tick's `flake_requeue` block.
+
+It does not run in `"apply"`. The only evidence it uses is another merge
+group's failure, which the decisions contract (row 34) does not accept as flake
+corroboration: merge-group heads are not independent, because a deterministic
+breakage carried by one queue entry fails every group behind it. A same-head
+re-enqueue after a test failure is also a retry of the kind row 14 rules out.
+Running it in `"apply"` again needs its own contract row first.
 
 ### One same-head retry after a network ejection
 
@@ -9179,6 +9179,160 @@ workflows (`web-plugins.yml`, `wclap-cloudflare.yml`, `format-baseline-diff.yml`
 call it as `python3 tools/scripts/download_retry.py URL DEST`. The macOS
 `brew install ccache` step in `build.yml` uses the same schedule inline. A new
 workflow download should use the helper rather than a bare `curl -fsSL`.
+
+## Reclaiming agent lane clones
+
+Agent lanes live in plain clones under `<worktrees>/lanes/<lane>/<clone>`, which
+`clean_worktree_builds.sh` and `clean_build_cov.sh` never see because they only
+walk `git worktree list`. `tools/scripts/clean_lane_builds.py` covers those
+clones. It is a dry run by default and prints a plan id; acting needs
+`--yes --plan-id <id>` with the id a person reviewed.
+
+```bash
+python3 tools/scripts/clean_lane_builds.py --root /Volumes/Atelier/Code/agent-worktrees/lanes             # report + plan id
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --verbose                                     # explain every held entry
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes --plan-id <id>             # act on that plan
+```
+
+What it considers, per git checkout found up to three levels below each lane
+directory:
+
+- top-level build output directories (`build`, `build-*`, `build_*`, `_build`,
+  `.build`, `DerivedData`) that prove they are CMake build trees: a regular
+  `CMakeCache.txt` whose `CMAKE_CACHEFILE_DIR` is the directory itself. A
+  build-named directory without that proof is data;
+- directories a person enrolled by putting a regular `.reaper-disposable` file
+  (not a link) in them (an extracted SDK copy, a package staging tree). A
+  directory is never guessed
+  to be disposable from its name or size: anything else is data;
+- the whole lane directory.
+
+A build or enrolled entry is reclaimable only when all of these hold:
+
+1. HEAD is an ancestor of the remote's live default branch (from `git ls-remote`,
+   never a local tracking ref), or a pull request that contains HEAD is merged
+   into that branch or closed, and none is open. `ghread` answers for
+   Generous-Corp repositories and `ghapp` for danielraffel repositories; a
+   commit with no PR, an unknown owner or a failed call blocks. A dry run
+   caches merged and closed answers for six hours in
+   `~/.cache/pulp/lane-reaper/pr-states.json`; the acting pass never uses it.
+2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`). The
+   acting pass's own earlier removals in the same checkout do not count; any
+   other change does.
+3. No live process has a cwd or open file under the checkout. The dry run takes
+   one `lsof` snapshot; an acting pass takes a fresh one per target and another
+   after each rename. Each must list the reaper itself as a control; a listing
+   without it, an `lsof` that exits nonzero, or no `lsof` stops the run with
+   exit 3 or puts the entry back.
+4. The tracked tree is clean, and no tracked path is marked `assume-unchanged`
+   or `skip-worktree` (status cannot see edits to those, so a sparse checkout
+   is held too). The clone has no legacy grafts, shallow boundary or replace
+   ref, which would change the ancestry the merge proof reads.
+5. The entry holds no tracked file, no `.reaper-keep` marker, no `.reaping-*`
+   entry at any depth, and no git repository, worktree file or bare repository
+   anywhere inside it (an unreadable directory counts as a hit).
+6. No `.reaper-keep` marker sits on the entry, its checkout, a wrapper
+   directory above it, its lane or the root; a marker holds everything beneath it.
+
+A whole lane is reclaimable only when every checkout in it:
+
+- has a head in the default branch or in a PR merged into the default branch (a
+  closed, unmerged PR frees builds, never the lane);
+- has a clean tracked tree and no untracked or git-ignored files outside build
+  and enrolled entries;
+- has no stash and no unfinished merge, rebase, cherry-pick, revert or bisect,
+  owns no linked worktree under `.git/worktrees`, records no active worktree
+  lineage, marks no tracked path `assume-unchanged` or `skip-worktree`, and has
+  no legacy grafts, shallow boundary or replace ref;
+- has a durable copy of every ref it holds, remote-tracking refs included (a
+  stale one can be the last copy of history the server deleted). Each commit
+  must be reachable from a tip `git ls-remote` reports at that moment, or be
+  exactly the head of a PR merged into the known default branch. An annotated
+  tag counts only when the remote reports that exact tag object. Git's own
+  stash ref is exempt (a stash holds the lane anyway); any other ref under
+  `refs/stash` needs a durable copy. Commits that only a reflog still reaches
+  are not retained.
+
+The lane itself must also hold no file or directory outside its checkouts, no
+`.reaping-*` entry at any depth, and no git repository other than its checkouts
+anywhere inside it (including inside their build entries). It must have been idle for 7 days (`--lane-idle-days`)
+with nothing open under it. A lane with no checkout is never reclaimed. Put an
+empty `.reaper-keep` file in a root, lane, wrapper directory, checkout or entry
+to opt it out.
+
+Git runs only under trusted configuration. Inherited `GIT_*` variables are
+dropped, no system config is read, and the global config is the operator's
+`PULP_REAPER_GIT_CONFIG` file (for example an SSH rewrite for github.com) or
+nothing. Every core setting that can run a program is overridden. No git
+process the reaper starts in a clone reads the clone's own config file: it is
+read once as text, and a clone that sets a key outside a fixed allowlist (a
+filter or diff driver, a URL rewrite, an include, an ssh or credential helper,
+a worktree config extension) is held. Every later git command runs with
+`GIT_DIR` pointing at a private directory whose config is that snapshot and
+whose objects, refs, logs, index and info are links into the clone, so a config
+changed after the snapshot never takes effect and nothing it names can run. A
+clone with initialized submodules (anything under `.git/modules`) is held,
+because their config never passed the check, and status never recurses into
+submodules. The remote is listed at
+the canonical `git@github.com:<owner>/<repo>.git` built from origin, from outside
+the clone and only for an owner with a PR provider.
+
+`--root` must be a directory named `lanes` or hold a regular `.lane-reaper-root`
+file (not a directory or a link); any other root is refused with exit 2, so a directory of primary checkouts is never
+treated as a lane root.
+
+Acting. The plan id covers the root and, per reclaimable target, its path,
+device, inode, modification time and a digest of every descendant: name, type,
+size, inode, modification time and change time, plus the contents of every
+regular file up to 64 KiB. A write, or putting a modification time back,
+always sets the change time, which no user can set, so a same-length rewrite
+with its old modification time restored still changes the digest; a larger
+file is bound by those times, not by its contents. Any such change since the
+dry run refuses the whole pass (exit 2). The plain-text plan lists every path
+the id covers; in it and in its header, control characters print as `\xNN`
+and a backslash as `\\`, so every printed path reads back unambiguously. Before
+each removal the target is assessed again from scratch with a fresh process
+listing and no cached PR answers, and must still be the same object. The parent
+directory is then opened without following links and checked against the one
+that was assessed, and the entry is renamed to a `.reaping-*` name and deleted
+through that open directory. After the rename, keep markers on the entry and
+every directory up to the root, the descendant digest, activity across the whole
+checkout, a fresh process listing across the checkout, and finally the parent's
+identity and exact entries are checked, and any doubt renames it back. The
+process listings keep which process and descriptor hold each open file, and
+leave out only the reaper's own descriptor on the parent it is removing from;
+any other open file under the checkout, the reaper's own included, holds it. The pass
+records the entries each parent must hold after its own removals, so an outside
+change in between is never mistaken for its own. `--yes` needs Python 3.11 or
+newer, for `shutil.rmtree(dir_fd=)`, and refuses otherwise.
+
+A `.reaping-*` entry, whether left by an interrupted removal, one that could not
+be renamed back, or anyone else, is never deleted by the tool and never a
+candidate, even with a disposable marker inside. It is reported as a `leftover`
+for a person to check and remove, in scoped passes too, and it holds its lane. The root lock file is opened without following links or truncating and
+must be a single-link regular file the user owns; it stops two acting passes at
+once.
+
+Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
+The fixtures use their own git config, so a user's commit signing never runs.
+Dry-run tests run on any Python 3.9 or newer; acting tests skip, by name, on an
+interpreter that cannot act.
+
+### Scheduling it
+
+`tools/ci/install-lane-reaper-launchagent.sh` builds a daily 04:30 LaunchAgent
+(nice 19, low-priority IO, log at `~/Library/Logs/pulp-lane-reaper.log`) with
+python3's `plistlib`, lints the staged file and only then replaces the installed
+one. If the new job fails to load, the previous plist is put back and loaded
+again (with no previous installation, the new plist is removed). Installing is an operator decision. The job is always a dry run that logs
+what it would reclaim with the plan id; there is no unattended acting mode,
+because acting needs a reviewed plan id. Install from a checkout that tracks
+main, because the job runs the script from that checkout.
+
+```bash
+tools/ci/install-lane-reaper-launchagent.sh --root /Volumes/Atelier/Code/agent-worktrees/lanes
+tools/ci/install-lane-reaper-launchagent.sh --uninstall
+```
 
 ### Pre-push merge-tree time budget
 

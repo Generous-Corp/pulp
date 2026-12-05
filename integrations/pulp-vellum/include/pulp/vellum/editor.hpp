@@ -20,6 +20,7 @@
 #include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
+#include <pulp/format/editor_prewarm.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
@@ -30,6 +31,10 @@
 #include <pulp/vellum/visual_port_feed.hpp>
 
 #include <vellum/view/plugin_view_host.hpp>
+#if __has_include(<vellum/view/scripted_ui_prewarm.hpp>)
+#include <vellum/view/scripted_ui_prewarm.hpp>
+#define PULP_VELLUM_EDITOR_HAS_PREWARM 1
+#endif
 #include <vellum/graphics/dawn_native_bootstrap.hpp>
 #include <vellum/view/view.hpp>
 
@@ -47,6 +52,33 @@
 #include <vector>
 
 namespace pulp::vellum {
+
+#ifdef PULP_VELLUM_EDITOR_HAS_PREWARM
+namespace detail {
+
+/// Hand a processor's `editor_prewarm()` to Vellum's background worker, which
+/// compiles its scripts and verifies its materialized documents before the
+/// editor opens. Format adapters ask for this right after a host instantiates
+/// the plug-in, long before any editor factory runs, so the scheduler is
+/// installed when the image loads, not when the first editor is created.
+PULP_FORMAT_IMAGE_LOCAL inline void
+schedule_editor_prewarm(const format::Processor::EditorPrewarm& request) {
+    ::vellum::view::prewarm_scripted_ui({
+        {request.scripts.begin(), request.scripts.end()},
+        {request.materialized_documents.begin(), request.materialized_documents.end()},
+    });
+}
+
+/// Every image that includes this header gets the scheduler. The scripted
+/// editor package installs the same function, so linking both leaves one
+/// scheduler, not two.
+[[maybe_unused]] PULP_FORMAT_IMAGE_LOCAL inline const bool editor_prewarm_scheduler_installed = [] {
+    format::set_editor_prewarm_scheduler(&schedule_editor_prewarm);
+    return true;
+}();
+
+} // namespace detail
+#endif
 
 /// Install Dawn's proc table before Vellum creates the first GPU editor host.
 /// The process owns that table; the installed Vellum SDK registers it through
@@ -102,6 +134,17 @@ template <typename Options> bool request_offscreen_host(Options& options) {
 template <typename Options> bool request_owned_keyboard(Options& options) {
     if constexpr (requires(Options& o) { o.keyboard = Options::Keyboard::owned; }) {
         options.keyboard = Options::Keyboard::owned;
+        return true;
+    } else {
+        return false;
+    }
+}
+
+/// Have the caller present the open frame (see attach()). True when the
+/// installed Vellum host takes the request; an older host paints at attach.
+template <typename Options> bool request_caller_presents_first_frame(Options& options, bool on) {
+    if constexpr (requires(Options& o) { o.caller_presents_first_frame = true; }) {
+        options.caller_presents_first_frame = on;
         return true;
     } else {
         return false;
@@ -186,6 +229,11 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 static_cast<const ViewType&>(*root_).editor_defers_presentation();
             options.defer_presentation = defers_presentation_;
         }
+        // A root that opens in editor_opened() is presented by attach() once
+        // it has opened; the host paints nothing when it parents the view, so
+        // the open takes one drawable.
+        if constexpr (requires(ViewType& view) { view.editor_opened(); })
+            detail::request_caller_presents_first_frame(options, !defers_presentation_);
         // The plug-in's declared editor colour is what the host shows before
         // the first frame and wherever the root does not paint.
         if (background)
@@ -248,18 +296,18 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
-        // Opening the editor is its first frame. The slices match the ones
-        // ViewBridge::prepare_first_frame() opens, so an editor open reads the
-        // same in a trace whichever UI layer drew it. The settle slice covers
-        // the root's open callback and the presentation decision.
-        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
-        PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
+        // No editor_first_frame slices here: they time Pulp-UI's synchronous
+        // content-first open, which this editor does not do. An editor open is
+        // compared across UI layers from editor_attach_begin above to the
+        // host's editor_first_present.
         if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
-            // The host presented the tree it had when it parented the view;
-            // present the opened tree too, before attach returns. A Vellum
-            // macOS host that presents its open frames with the Core
-            // Animation transaction then shows the opened editor first.
+            // Present the opened tree before attach returns. A host that
+            // takes caller_presents_first_frame painted nothing when it
+            // parented the view, so this is the open's only frame; an older
+            // host presented the tree it had then, and this replaces it. A
+            // Vellum macOS host that presents its open frames with the Core
+            // Animation transaction shows the opened editor first.
             if (!defers_presentation_)
                 host_->present_first_frame();
         }
@@ -463,7 +511,11 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         const auto width = design ? view_size_->design_width : size_.width;
         const auto height = design ? view_size_->design_height : size_.height;
         root_->set_bounds({0, 0, static_cast<float>(width), static_cast<float>(height)});
-        root_->layout_children();
+        // Under a design viewport the root keeps its authored size at every
+        // host size, so a live resize leaves the tree's geometry unchanged and
+        // needs no pass; a new root size or any layout change since the last
+        // pass still gets one.
+        root_->layout_children_if_needed();
     }
 
     ParamPortModel model_;

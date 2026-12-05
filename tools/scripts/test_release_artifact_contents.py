@@ -377,9 +377,10 @@ def member_payload(name: str, platform: str = "linux-x64") -> bytes:
     if name == "pulp-sdk/share/pulp/agent-capability-handoff.json":
         document = {
             "$schema": "agent-capability-handoff.schema.json",
-            "schema": "pulp.agent-capability-handoff.v1",
+            "schema": "pulp.agent-capability-handoff.v2",
             "sdk_source_sha": SOURCE_SHA,
             "platform": platform,
+            "ui_from_vellum": False,
             "schemas": {
                 "handoff": {
                     "path": "share/pulp/agent-capability-handoff.schema.json",

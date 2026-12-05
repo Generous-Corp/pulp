@@ -104,6 +104,211 @@ set_tests_properties(format-app-updates-bridge-ui-free-compile PROPERTIES
     LABELS "format"
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 
+# The --system-include-dir arguments for `target`: ask CMake to evaluate the
+# configured probe's actual compile closure. A small interface context links
+# what the probe itself links (its LINK_LIBRARIES, PRIVATE edges included,
+# since those are what its compiler sees), so conditional expressions use the
+# active configuration and LINK_ONLY edges stay out of transitive compile
+# properties. CMake then applies INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
+# exactly as it does for the probe's compiler invocation. The checker drops a
+# -I directory that is also a system one.
+function(_pulp_ui_free_system_include_args out target)
+    # CMake's generated compiler command is authoritative for imported SYSTEM
+    # includes. Keep the property files as input provenance and diagnostic
+    # fixtures; the checker replaces their reconstructed search path with the
+    # actual target's ordered -I/-isystem arguments at test time.
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON PARENT_SCOPE)
+    set_property(TARGET "${target}" PROPERTY EXPORT_COMPILE_COMMANDS ON)
+    string(MAKE_C_IDENTIFIER "${target}" _id)
+    set(_context "pulp-ui-free-system-context-${_id}")
+    if(NOT TARGET "${_context}")
+        add_library("${_context}" INTERFACE)
+        target_link_libraries("${_context}" INTERFACE
+            "$<GENEX_EVAL:$<TARGET_PROPERTY:${target},LINK_LIBRARIES>>")
+    endif()
+    # These are configure-generated text inputs, not build products. The
+    # changed-surface selector recognizes .txt as such.
+    set(_system_file
+        "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-system-$<CONFIG>.txt")
+    set(_include_file
+        "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_id}-include-$<CONFIG>.txt")
+    file(GENERATE OUTPUT "${_system_file}" CONTENT
+        "$<JOIN:$<GENEX_EVAL:$<TARGET_PROPERTY:${_context},INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>>,\n>")
+    file(GENERATE OUTPUT "${_include_file}" CONTENT
+        "$<JOIN:$<GENEX_EVAL:$<TARGET_PROPERTY:${_context},INTERFACE_INCLUDE_DIRECTORIES>>,\n>")
+    set_property(TARGET "${_context}" PROPERTY PULP_UI_FREE_SYSTEM_FILE "${_system_file}")
+    set_property(TARGET "${_context}" PROPERTY PULP_UI_FREE_INCLUDE_FILE "${_include_file}")
+    set(_args "--system-include-dir-file=${_system_file}"
+        "--compile-commands=${CMAKE_BINARY_DIR}/compile_commands.json"
+        "--compile-target=${target}" "--compile-config=$<CONFIG>")
+    set(${out} "${_args}" PARENT_SCOPE)
+endfunction()
+
+function(_pulp_ui_free_include_args out target)
+    string(MAKE_C_IDENTIFIER "${target}" _id)
+    set(_context "pulp-ui-free-system-context-${_id}")
+    get_property(_file TARGET "${_context}" PROPERTY PULP_UI_FREE_INCLUDE_FILE)
+    set(_args "--include-dir-file=${_file}")
+    set(${out} "${_args}" PARENT_SCOPE)
+endfunction()
+
+# Regression for the context above: the active conditional edges contribute
+# their system and plain include directories, while an edge wrapped in
+# LINK_ONLY is excluded from the compile closure. The test reads the generated
+# arguments, so it exercises CMake's configured target graph rather than a
+# hand-written traversal.
+set(_ui_free_context_regression_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-system-context-regression")
+file(MAKE_DIRECTORY "${_ui_free_context_regression_dir}/system"
+    "${_ui_free_context_regression_dir}/conditional"
+    "${_ui_free_context_regression_dir}/inactive"
+    "${_ui_free_context_regression_dir}/link-only"
+    "${_ui_free_context_regression_dir}/plain"
+    "${_ui_free_context_regression_dir}/lookup-first"
+    "${_ui_free_context_regression_dir}/lookup-second")
+add_library(pulp-test-ui-free-context-system INTERFACE)
+target_include_directories(pulp-test-ui-free-context-system SYSTEM INTERFACE
+    "${_ui_free_context_regression_dir}/system")
+add_library(pulp-test-ui-free-context-conditional INTERFACE)
+target_include_directories(pulp-test-ui-free-context-conditional SYSTEM INTERFACE
+    "${_ui_free_context_regression_dir}/conditional")
+add_library(pulp-test-ui-free-context-inactive INTERFACE)
+target_include_directories(pulp-test-ui-free-context-inactive SYSTEM INTERFACE
+    "${_ui_free_context_regression_dir}/inactive")
+add_library(pulp-test-ui-free-context-link-only INTERFACE)
+target_include_directories(pulp-test-ui-free-context-link-only SYSTEM INTERFACE
+    "${_ui_free_context_regression_dir}/link-only")
+add_library(pulp-test-ui-free-context-plain INTERFACE)
+target_include_directories(pulp-test-ui-free-context-plain INTERFACE
+    "${_ui_free_context_regression_dir}/plain")
+add_library(pulp-test-ui-free-context-lookup INTERFACE)
+target_include_directories(pulp-test-ui-free-context-lookup INTERFACE
+    "${_ui_free_context_regression_dir}/lookup-first"
+    "${_ui_free_context_regression_dir}/lookup-second")
+file(WRITE "${_ui_free_context_regression_dir}/empty.cpp" "int pulp_ui_free_context_regression() { return 0; }\n")
+add_library(pulp-test-ui-free-context-root STATIC EXCLUDE_FROM_ALL
+    "${_ui_free_context_regression_dir}/empty.cpp")
+target_link_libraries(pulp-test-ui-free-context-root PRIVATE
+    pulp-test-ui-free-context-system
+    "$<$<BOOL:TRUE>:pulp-test-ui-free-context-conditional>"
+    "$<$<BOOL:FALSE>:pulp-test-ui-free-context-inactive>"
+    "$<LINK_ONLY:pulp-test-ui-free-context-link-only>"
+    pulp-test-ui-free-context-plain
+    pulp-test-ui-free-context-lookup)
+_pulp_ui_free_system_include_args(_ui_free_context_regression_system_args
+    pulp-test-ui-free-context-root)
+_pulp_ui_free_include_args(_ui_free_context_regression_include_args
+    pulp-test-ui-free-context-root)
+string(MAKE_C_IDENTIFIER "pulp-test-ui-free-context-root" _ui_free_context_regression_id)
+set(_ui_free_context_regression_system_file
+    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_ui_free_context_regression_id}-system-$<CONFIG>.txt")
+set(_ui_free_context_regression_include_file
+    "${CMAKE_CURRENT_BINARY_DIR}/ui-free-${_ui_free_context_regression_id}-include-$<CONFIG>.txt")
+add_test(NAME format-core-ui-free-system-context-selftest
+    COMMAND ${CMAKE_COMMAND}
+        "-DSYSTEM_FILE=${_ui_free_context_regression_system_file}"
+        "-DINCLUDE_FILE=${_ui_free_context_regression_include_file}"
+        "-DROOT=${_ui_free_context_regression_dir}"
+        -P "${CMAKE_SOURCE_DIR}/test/format_legacy_view/check_system_context.cmake")
+set_tests_properties(format-core-ui-free-system-context-selftest PROPERTIES
+    LABELS "format" TIMEOUT 60)
+
+# The hot-reload shell's header is view-coupled with the macro 1, so the
+# per-header compile above leaves it out; it is checked here with the macro 0
+# (and is also in the macro-0 public header list). With the macro 0 it is the view-free
+# ReloadableShellCore a hot-reload plug-in builds on in an SDK whose UI comes
+# from Vellum. Its include closure, as the compiler's own preprocessor reads it
+# with the macro 0 (`-E -M`, which compiles nothing), must reach no pulp/view,
+# pulp/canvas, pulp/render or vellum header. It preprocesses with what
+# format-core builds with in this configuration: its include directories and
+# definitions, the toolchain and configuration flags (CMAKE_CXX_FLAGS and the
+# build type's), its compile options, its language standard and the macOS
+# sysroot, deployment target and architecture; the checker applies the
+# legacy-view override after all of them. The include directories on the
+# command line are also the test's recorded inputs, so a change to any header
+# in the closure selects it.
+set(_ui_free_closure_flags "")
+set(_ui_free_closure_cxx_flags "${CMAKE_CXX_FLAGS}")
+if(CMAKE_BUILD_TYPE)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _ui_free_closure_config)
+    string(APPEND _ui_free_closure_cxx_flags " ${CMAKE_CXX_FLAGS_${_ui_free_closure_config}}")
+endif()
+separate_arguments(_ui_free_closure_cxx_flags NATIVE_COMMAND "${_ui_free_closure_cxx_flags}")
+foreach(_flag IN LISTS _ui_free_closure_cxx_flags)
+    list(APPEND _ui_free_closure_flags "--flag=${_flag}")
+endforeach()
+get_property(_ui_free_closure_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_ui_free_closure_multi)
+    foreach(_config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        string(TOUPPER "${_config}" _config_upper)
+        separate_arguments(_config_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS_${_config_upper}}")
+        foreach(_flag IN LISTS _config_flags)
+            list(APPEND _ui_free_closure_flags "$<$<CONFIG:${_config}>:--flag=${_flag}>")
+        endforeach()
+    endforeach()
+endif()
+# The language standard: the target's CXX_STANDARD raised by any cxx_std_NN
+# compile feature it requires, spelled the way CMake spells it for this compiler.
+get_target_property(_ui_free_closure_std pulp-format-core CXX_STANDARD)
+if(NOT _ui_free_closure_std)
+    set(_ui_free_closure_std "${CMAKE_CXX_STANDARD}")
+endif()
+get_target_property(_ui_free_closure_features pulp-format-core COMPILE_FEATURES)
+foreach(_feature IN LISTS _ui_free_closure_features)
+    if(_feature MATCHES "^cxx_std_([0-9]+)$" AND CMAKE_MATCH_1 GREATER _ui_free_closure_std)
+        set(_ui_free_closure_std "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+get_target_property(_ui_free_closure_ext pulp-format-core CXX_EXTENSIONS)
+if(_ui_free_closure_ext MATCHES "-NOTFOUND$" OR NOT DEFINED _ui_free_closure_ext)
+    set(_ui_free_closure_ext "${CMAKE_CXX_EXTENSIONS}")
+endif()
+if(_ui_free_closure_ext AND CMAKE_CXX${_ui_free_closure_std}_EXTENSION_COMPILE_OPTION)
+    set(_ui_free_closure_std_flag "${CMAKE_CXX${_ui_free_closure_std}_EXTENSION_COMPILE_OPTION}")
+else()
+    set(_ui_free_closure_std_flag "${CMAKE_CXX${_ui_free_closure_std}_STANDARD_COMPILE_OPTION}")
+endif()
+if(_ui_free_closure_std_flag)
+    list(APPEND _ui_free_closure_flags "--flag=${_ui_free_closure_std_flag}")
+endif()
+if(APPLE AND CMAKE_OSX_SYSROOT)
+    list(APPEND _ui_free_closure_flags "--flag=-isysroot" "--flag=${CMAKE_OSX_SYSROOT}")
+endif()
+if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND _ui_free_closure_flags "--flag=-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
+set(_ui_free_closure_arch_args "")
+if(APPLE)
+    # Run the preprocessor once for every configured architecture; a universal
+    # target must not silently validate only its first slice.
+    foreach(_ui_free_closure_arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+        list(APPEND _ui_free_closure_arch_args "--arch=${_ui_free_closure_arch}")
+    endforeach()
+endif()
+if(CMAKE_CXX_COMPILER_TARGET)
+    list(APPEND _ui_free_closure_flags "--flag=--target=${CMAKE_CXX_COMPILER_TARGET}")
+endif()
+_pulp_ui_free_system_include_args(_ui_free_shell_system_include_args pulp-format-core)
+_pulp_ui_free_include_args(_ui_free_shell_transitive_include_args pulp-format-core)
+add_test(NAME format-reloadable-shell-ui-free-closure
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        --header "${CMAKE_SOURCE_DIR}/core/format/include/pulp/format/reload/reloadable_shell.hpp"
+        "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-format-core,INCLUDE_DIRECTORIES>,;--include-dir;>"
+        "--define=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_DEFINITIONS>,;--define=>"
+        ${_ui_free_shell_transitive_include_args}
+        ${_ui_free_closure_flags}
+        ${_ui_free_closure_arch_args}
+        "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-format-core,COMPILE_OPTIONS>,;--flag=>"
+        ${_ui_free_shell_system_include_args}
+    COMMAND_EXPAND_LISTS)
+set_tests_properties(format-reloadable-shell-ui-free-closure PROPERTIES
+    LABELS "format;reload" TIMEOUT 60)
+add_test(NAME ui-free-header-closure-selftest
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_ui_free_header_closure.py")
+set_tests_properties(ui-free-header-closure-selftest PROPERTIES
+    LABELS "format" TIMEOUT 60
+    ENVIRONMENT "PULP_TEST_CXX=${CMAKE_CXX_COMPILER}")
 add_test(NAME format-header-view-boundary-selftest
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/test_format_header_view_boundary.py")
 set_tests_properties(format-header-view-boundary-selftest PROPERTIES
@@ -344,6 +549,7 @@ foreach(_header IN LISTS _format_macro_zero_view_free_headers)
 endforeach()
 set(_header_tu_dir "${CMAKE_CURRENT_BINARY_DIR}/format_core_ui_free_headers")
 set(_header_tus "")
+set(_ui_free_public_headers "")
 foreach(_header IN LISTS _format_public_headers)
     if(_header IN_LIST _format_view_headers)
         continue()
@@ -358,6 +564,7 @@ foreach(_header IN LISTS _format_public_headers)
     set(_tu "${_header_tu_dir}/${_id}.cpp")
     file(CONFIGURE OUTPUT "${_tu}" CONTENT "#include <${_header}>\n")
     list(APPEND _header_tus "${_tu}")
+    list(APPEND _ui_free_public_headers "${_header}")
 endforeach()
 list(LENGTH _header_tus _header_tu_count)
 list(LENGTH _format_view_headers _format_view_header_count)
@@ -385,6 +592,8 @@ foreach(_header_dep IN ITEMS clap pulp::playback pulp-aax-sdk-interface)
     endif()
 endforeach()
 target_compile_features(pulp-test-format-core-ui-free-headers PRIVATE cxx_std_20)
+set_target_properties(pulp-test-format-core-ui-free-headers PROPERTIES
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_definitions(pulp-test-format-core-ui-free-headers PRIVATE
     PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1)
 target_compile_options(pulp-test-format-core-ui-free-headers PRIVATE
@@ -393,6 +602,85 @@ if(APPLE)
     # Some format headers declare Objective-C classes for the AU adapters.
     set_source_files_properties(${_header_tus} PROPERTIES COMPILE_OPTIONS "-xobjective-c++")
 endif()
+
+# Every header above, and the shell header in the macro-0 header list: each
+# one's include closure as the preprocessor reads it at macro 0 must reach no pulp/view,
+# pulp/canvas, pulp/render or vellum header. The compile above catches a
+# header that names pulp::view; this catches one that includes the UI layer
+# or Vellum without naming it. Each header is preprocessed in an isolated
+# translation unit that includes it with the same angle-bracket spelling as
+# the per-header compile. It uses the effective language mode, include path,
+# definitions and options of the header target (including linked dependencies).
+# The headers are named by their source paths, so a change to any of them
+# selects the test.
+set(_ui_free_header_args "")
+foreach(_header IN LISTS _ui_free_public_headers)
+    list(APPEND _ui_free_header_args --header "${CMAKE_SOURCE_DIR}/core/format/include/${_header}")
+endforeach()
+set(_ui_free_header_flags ${_ui_free_closure_flags})
+list(REMOVE_ITEM _ui_free_header_flags "--flag=${_ui_free_closure_std_flag}")
+get_target_property(_ui_free_header_std pulp-test-format-core-ui-free-headers CXX_STANDARD)
+if(NOT _ui_free_header_std)
+    set(_ui_free_header_std "${CMAKE_CXX_STANDARD}")
+endif()
+get_target_property(_ui_free_header_features pulp-test-format-core-ui-free-headers COMPILE_FEATURES)
+foreach(_feature IN LISTS _ui_free_header_features)
+    if(_feature MATCHES "^cxx_std_([0-9]+)$" AND CMAKE_MATCH_1 GREATER _ui_free_header_std)
+        set(_ui_free_header_std "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+get_target_property(_ui_free_header_ext pulp-test-format-core-ui-free-headers CXX_EXTENSIONS)
+if(_ui_free_header_ext MATCHES "-NOTFOUND$" OR NOT DEFINED _ui_free_header_ext)
+    set(_ui_free_header_ext "${CMAKE_CXX_EXTENSIONS}")
+endif()
+if(_ui_free_header_ext AND CMAKE_CXX${_ui_free_header_std}_EXTENSION_COMPILE_OPTION)
+    set(_ui_free_header_std_flag "${CMAKE_CXX${_ui_free_header_std}_EXTENSION_COMPILE_OPTION}")
+else()
+    set(_ui_free_header_std_flag "${CMAKE_CXX${_ui_free_header_std}_STANDARD_COMPILE_OPTION}")
+endif()
+if(_ui_free_header_std_flag)
+    list(APPEND _ui_free_header_flags "--flag=${_ui_free_header_std_flag}")
+endif()
+if(APPLE)
+    list(APPEND _ui_free_header_flags "--flag=-xobjective-c++")
+endif()
+_pulp_ui_free_system_include_args(_ui_free_header_system_include_args
+    pulp-test-format-core-ui-free-headers)
+_pulp_ui_free_include_args(_ui_free_header_transitive_include_args
+    pulp-test-format-core-ui-free-headers)
+add_test(NAME format-core-public-headers-ui-free-closure
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/scripts/ui_free_header_closure.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        ${_ui_free_header_args}
+        "--include-dir;$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,INCLUDE_DIRECTORIES>,;--include-dir;>"
+        "--define=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_DEFINITIONS>,;--define=>"
+        ${_ui_free_header_transitive_include_args}
+        ${_ui_free_header_system_include_args}
+        ${_ui_free_header_flags}
+        ${_ui_free_closure_arch_args}
+        "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
+    COMMAND_EXPAND_LISTS)
+set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
+    LABELS "format" TIMEOUT 120
+    PULP_SELECT_WITH_TARGETS "pulp-format-core")
+unset(_ui_free_header_args)
+unset(_ui_free_header_flags)
+unset(_ui_free_public_headers)
+unset(_ui_free_closure_flags)
+unset(_ui_free_closure_cxx_flags)
+unset(_ui_free_closure_std)
+unset(_ui_free_closure_std_flag)
+unset(_ui_free_closure_arch_args)
+unset(_ui_free_shell_system_include_args)
+unset(_ui_free_shell_transitive_include_args)
+unset(_ui_free_header_system_include_args)
+unset(_ui_free_header_transitive_include_args)
+unset(_ui_free_header_std)
+unset(_ui_free_header_std_flag)
+unset(_ui_free_context_regression_system_args)
+unset(_ui_free_context_regression_include_args)
+unset(_ui_free_context_regression_system_file)
+unset(_ui_free_context_regression_include_file)
 
 # ReloadableEditorShell at mode 0 against logic fixtures built in each mode:
 # two generations at mode 0 (a swap rebuilds the editor and never calls the

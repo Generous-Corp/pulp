@@ -50,6 +50,13 @@ on:
       - 'test/cmake/editor_host_slice_tests.cmake'
       - 'tools/scripts/editor_host_acceptance.py'
       - 'tools/ci/vellum_sdk_consumer.py'
+      # Pulp's trace categories must equal the SDK's (pulp-vellum-trace-categories),
+      # and the tracing runtime hook the bridge calls lives in core's tracing module.
+      - 'core/runtime/include/pulp/runtime/trace.hpp'
+      - 'core/runtime/src/trace.cpp'
+      - 'tools/cmake/PulpTracing.cmake'
+      - 'tools/scripts/trace_categories_check.py'
+      - 'tools/scripts/check_perfetto_consumer.py'
       # Yoga layout fixtures run on Vellum's layout through the SDK's app host.
       - 'tools/harness/visual/vellum_layout.py'
       - 'tools/harness/visual/runner.py'

@@ -189,6 +189,11 @@ bool identity_complete(const local_sdk::Identity& identity, std::string& error) 
             return false;
         }
     }
+    if (identity.profile == local_sdk::Profile::forge_dev_vellum &&
+        (identity.vellum_tag.empty() || identity.vellum_sdk_digest.empty())) {
+        error = "could not resolve pulp.lock's pinned Vellum release";
+        return false;
+    }
     if (identity.platform != "darwin-arm64") {
         error = "local dev SDK profiles are supported only by the Apple Silicon CLI";
         return false;
@@ -204,6 +209,81 @@ std::string command_from_args(const std::vector<std::string>& args) {
         command += shell_quote(arg);
     }
     return command;
+}
+
+// pulp.lock's pinned Vellum release, read from the immutable snapshot. Empty
+// fields when the lock names none; identity_complete refuses that for the
+// Vellum-mode profile.
+void read_locked_vellum(const fs::path& snapshot, local_sdk::Identity& identity) {
+    const auto lock = snapshot / "pulp.lock";
+    const auto text = capture_command_text(
+        "python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))[\"vellum\"]; "
+        "print(v[\"tag\"], v[\"sdk_digest\"])' " +
+        shell_quote(lock) + " 2>/dev/null");
+    const auto space = text.find(' ');
+    if (space == std::string::npos)
+        return;
+    identity.vellum_tag = text.substr(0, space);
+    identity.vellum_sdk_digest = trim(text.substr(space + 1));
+}
+
+fs::path vellum_archive_cache() {
+    if (const char* cache = std::getenv("PULP_VELLUM_SDK_CACHE"); cache != nullptr && *cache)
+        return cache;
+    const char* home = std::getenv("HOME");
+    return home ? fs::path(home) / ".cache" / "pulp" / "vellum-sdk" : fs::path{};
+}
+
+// Stage the Vellum integrations beside the Vellum the install already placed in
+// the prefix, then prove that Vellum is pulp.lock's pinned release file by file
+// against the lock-verified archive: the release SDK's own two steps. The
+// comparison is what makes a Vellum taken from the caller's environment
+// impossible to publish under this profile.
+bool stage_and_verify_pinned_vellum(const fs::path& snapshot, const fs::path& prefix,
+                                    const local_sdk::Identity& identity) {
+    const auto cache = vellum_archive_cache();
+    if (cache.empty()) {
+        std::cerr << "Error: no Vellum archive cache (set HOME or PULP_VELLUM_SDK_CACHE).\n";
+        return false;
+    }
+    auto version = identity.vellum_tag;
+    if (!version.empty() && version.front() == 'v')
+        version.erase(version.begin());
+    const auto archive = cache / ("vellum-sdk-" + version + "-" + identity.platform + ".tar.gz");
+    const auto lock = snapshot / "pulp.lock";
+    const std::vector<std::string> bundle{
+        "python3",
+        (snapshot / "tools" / "scripts" / "bundle_vellum_sdk.py").string(),
+        "--lock",
+        lock.string(),
+        "--prefix",
+        prefix.string(),
+        "--platform",
+        identity.platform,
+        "--archive-dir",
+        cache.string(),
+        "--fetch",
+        "--integrations",
+        (snapshot / "integrations").string()};
+    if (run_with_spinner(command_from_args(bundle), "Staging pinned Vellum integrations") != 0) {
+        std::cerr << "Error: could not stage the pinned Vellum integrations.\n";
+        return false;
+    }
+    const std::vector<std::string> check{
+        "python3",
+        (snapshot / "tools" / "scripts" / "check_vellum_sdk_staging.py").string(),
+        prefix.string(),
+        "--lock",
+        lock.string(),
+        "--expect-ui-from-vellum",
+        "ON",
+        "--archive",
+        archive.string()};
+    if (run_with_spinner(command_from_args(check), "Verifying the bundled Vellum is pinned") != 0) {
+        std::cerr << "Error: the SDK's bundled Vellum is not pulp.lock's pinned release.\n";
+        return false;
+    }
+    return true;
 }
 
 void print_validation_errors(const local_sdk::Validation& validation, const std::string& heading) {
@@ -268,19 +348,19 @@ void remove_staging(const fs::path& prefix, const fs::path& build) {
 
 } // namespace
 
-fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
-    // `profile` names the lane in every diagnostic below. The two profiles share
-    // this entire flow deliberately: the traced SDK gets the same clean-snapshot
+fs::path ensure_dev_profile_sdk(const fs::path& repo_root, local_sdk::Profile selected) {
+    // `profile` names the lane in every diagnostic below. The profiles share
+    // this entire flow deliberately: each gets the same clean-snapshot
     // requirement, the same identity capture, and the same
     // stage -> validate -> publish-by-rename discipline as forge-dev. The only
-    // differences are one CMake flag, a separate prefix root, and the extra
-    // tracing evidence checked during staged validation.
-    const std::string profile = tracing ? local_sdk::kTraceProfileName
-                                        : local_sdk::kForgeProfileName;
-    const std::string profile_root = tracing ? "trace-v1" : "forge-v1";
+    // differences are their CMake flags, a separate prefix root, and the extra
+    // evidence (Perfetto, or the pinned Vellum) checked before publishing.
+    const std::string profile = local_sdk::profile_name(selected);
+    const std::string profile_root = local_sdk::profile_root(selected);
+    const bool vellum = selected == local_sdk::Profile::forge_dev_vellum;
 #if !defined(__APPLE__) || !(defined(__aarch64__) || defined(__arm64__))
     (void)repo_root;
-    (void)tracing;
+    (void)selected;
     std::cerr << "Error: the " << profile << " SDK profile requires Apple Silicon macOS.\n";
     return {};
 #else
@@ -357,7 +437,9 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
         return {};
     }
     auto identity = collect_identity(snapshot.path(), version);
-    identity.tracing = tracing;
+    identity.profile = selected;
+    if (vellum)
+        read_locked_vellum(snapshot.path(), identity);
     std::string identity_error;
     if (!identity_complete(identity, identity_error)) {
         std::cerr << "Error: " << identity_error << ".\n";
@@ -365,6 +447,11 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
     }
     const auto paths = local_sdk::profile_paths(home, identity);
     const auto capability_handoff = [&](const fs::path& prefix, bool stamp) {
+        // A profile without a handoff (see requires_capability_handoff) is
+        // bound by its validated provenance alone, at every call site: the
+        // stamp, the reuse of an existing prefix, and the publish race.
+        if (!local_sdk::requires_capability_handoff(identity.profile))
+            return true;
         const auto script = snapshot.path() / "tools/scripts/sdk_capability_handoff.py";
         if (!fs::is_regular_file(script)) {
             std::cerr << "Error: development SDK capability handoff tool is missing.\n";
@@ -455,6 +542,13 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
     auto configure_args = local_sdk::configure_arguments(snapshot.path(), active_build_dir,
                                                          staging_prefix, identity, node_runtime);
     configure_args.insert(configure_args.begin() + 1, {"-G", identity.generator});
+    // A Vellum named by the caller's environment (CMAKE_PREFIX_PATH, Vellum_DIR)
+    // outranks the pinned release in PulpVellumResolve.cmake, and PULP_UI=none
+    // turns the integrations off. Neither may decide what this profile builds.
+    if (vellum)
+        configure_args.insert(configure_args.begin(),
+                              {"env", "-u", "CMAKE_PREFIX_PATH", "-u", "Vellum_DIR", "-u",
+                               "PULP_UI", "-u", "PULP_VELLUM"});
     if (run_with_spinner(command_from_args(configure_args), "Configuring " + profile + " SDK") !=
         0) {
         remove_staging(staging_prefix, active_build_dir);
@@ -470,7 +564,9 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
     }
 
     auto post_build_identity = collect_identity(snapshot.path(), version);
-    post_build_identity.tracing = tracing;
+    post_build_identity.profile = selected;
+    if (vellum)
+        read_locked_vellum(snapshot.path(), post_build_identity);
     if (!git_checkout_clean(snapshot.path(), status_ok) || !status_ok ||
         !(post_build_identity == identity)) {
         std::cerr << "Error: immutable source/dependency identity changed during the SDK build.\n";
@@ -498,6 +594,11 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
         return {};
     }
 
+    if (vellum && !stage_and_verify_pinned_vellum(snapshot.path(), staging_prefix, identity)) {
+        remove_staging(staging_prefix, active_build_dir);
+        return {};
+    }
+
     std::string provenance_error;
     if (!local_sdk::write_file_atomically(
             staging_prefix / "sdk-provenance.json",
@@ -508,6 +609,7 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
     }
     // The capability handoff binds the installed importer and catalog while the
     // separate provenance marker continues to identify a development-only SDK.
+    // The lambda returns true without one for a profile that ships no importer.
     if (!capability_handoff(staging_prefix, true)) {
         remove_staging(staging_prefix, active_build_dir);
         return {};
@@ -538,9 +640,13 @@ fs::path ensure_dev_profile_sdk(const fs::path& repo_root, bool tracing) {
 }
 
 fs::path ensure_forge_dev_sdk(const fs::path& repo_root) {
-    return ensure_dev_profile_sdk(repo_root, false);
+    return ensure_dev_profile_sdk(repo_root, local_sdk::Profile::forge_dev);
 }
 
 fs::path ensure_trace_sdk(const fs::path& repo_root) {
-    return ensure_dev_profile_sdk(repo_root, true);
+    return ensure_dev_profile_sdk(repo_root, local_sdk::Profile::trace);
+}
+
+fs::path ensure_forge_vellum_sdk(const fs::path& repo_root) {
+    return ensure_dev_profile_sdk(repo_root, local_sdk::Profile::forge_dev_vellum);
 }

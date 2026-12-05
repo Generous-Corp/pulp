@@ -4,6 +4,20 @@
 
 find_package(Threads REQUIRED)
 
+# Pulp's trace categories must equal the Vellum SDK's, by name and order: a
+# tracing build compiles Pulp's trace macros against the Vellum foundation's
+# category registry (tools/cmake/PulpTracing.cmake). Source level, so it runs in
+# every build that resolves a Vellum SDK, tracing or not.
+if(PULP_BUILD_TESTS AND Python3_EXECUTABLE)
+    get_filename_component(_pulp_vellum_sdk_prefix "${Vellum_DIR}/../../.." ABSOLUTE)
+    add_test(NAME pulp-vellum-trace-categories
+        COMMAND "${Python3_EXECUTABLE}" -I
+            "${PULP_ROOT_DIR}/tools/scripts/trace_categories_check.py"
+            "${PULP_ROOT_DIR}/core/runtime/include/pulp/runtime/trace.hpp"
+            "${_pulp_vellum_sdk_prefix}/mirror/include/vellum/runtime/trace.hpp")
+    set_tests_properties(pulp-vellum-trace-categories PROPERTIES LABELS pulp-vellum)
+endif()
+
 if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     # test_reload_capabilities_vellum.cpp checks Pulp's reload capability names
     # against Vellum's and runs the remote UX update gate with no Pulp view.
@@ -72,6 +86,18 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         target_link_libraries(pulp-test-pulp-vellum-editor PRIVATE
             pulp::vellum Vellum::MirrorView_core Catch2::Catch2WithMain
             Threads::Threads)
+        # A tracing build that traces through the Vellum foundation's Perfetto
+        # (PulpVellumTracing.cmake): the editor test image carries no
+        # Perfetto runtime of its own. Its trace case proves the attach mark
+        # and the host's first-present mark land in one session.
+        if(TARGET pulp-vellum-tracing AND APPLE)
+            add_test(NAME pulp-vellum-trace-single-perfetto
+                COMMAND "${Python3_EXECUTABLE}" -I
+                    "${PULP_ROOT_DIR}/tools/scripts/check_perfetto_consumer.py"
+                    $<TARGET_FILE:pulp-test-pulp-vellum-editor>)
+            set_tests_properties(pulp-vellum-trace-single-perfetto PROPERTIES
+                LABELS pulp-vellum-editor)
+        endif()
         # Header weight: each public header preprocesses on its own within
         # budget and pulls in none of the implementation headers it keeps out.
         # The budgets are measured on the macos-15 runner (Xcode 16.4, whose
@@ -143,6 +169,39 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 PULP_TEST_VELLUM_SCRIPTED_UI=1)
             # The live-swap UI stage over a real Vellum scripted session.
             target_sources(pulp-test-pulp-vellum-editor PRIVATE test_scripted_ui_swap_unit.cpp)
+        endif()
+        if(TARGET Vellum::MirrorView_script AND COMMAND _pulp_vellum_embed_script_bytecode)
+            # The build-time bytecode a scripted editor target embeds for its UI
+            # script (the helper _pulp_apply_ui_script_definition calls).
+            add_executable(pulp-test-vellum-embedded-bytecode test_embedded_script_bytecode.cpp)
+            target_link_libraries(pulp-test-vellum-embedded-bytecode PRIVATE
+                Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_SCRIPT="${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode.js")
+            _pulp_vellum_embed_script_bytecode(pulp-test-vellum-embedded-bytecode
+                "${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode.js")
+            # A kit can replace the script the target was declared with
+            # (pulp_use_kit_ui), so the helper is called again with the final
+            # selection; both scripts must end up with a blob.
+            _pulp_vellum_embed_script_bytecode(pulp-test-vellum-embedded-bytecode
+                "${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode-kit.js")
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_KIT_SCRIPT="${PULP_ROOT_DIR}/test/fixtures/scripted-editor/embedded-bytecode-kit.js")
+            # The positive case holds only where a blob was generated: not with
+            # the option off, and not when cross-compiling (placeholders). The
+            # production route into the helper is exercised by the fixture
+            # plug-in tests (ui-script-plugin-editor-*, ui-script-plugin-clap-embeds-bytecode).
+            get_property(_bytecode_embedded TARGET pulp-test-vellum-embedded-bytecode
+                PROPERTY PULP_VELLUM_BYTECODE_EMBEDDED)
+            if(_bytecode_embedded AND NOT CMAKE_CROSSCOMPILING)
+                set(_bytecode_expected 1)
+            else()
+                set(_bytecode_expected 0)
+            endif()
+            target_compile_definitions(pulp-test-vellum-embedded-bytecode PRIVATE
+                PULP_TEST_EMBEDDED_BYTECODE_EXPECTED=${_bytecode_expected})
+            catch_discover_tests(pulp-test-vellum-embedded-bytecode PROPERTIES
+                LABELS pulp-vellum-editor TIMEOUT 60)
         endif()
         if(TARGET pulp-vellum-scripted)
             add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)

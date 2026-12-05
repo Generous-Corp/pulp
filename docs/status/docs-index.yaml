@@ -129,6 +129,11 @@ docs:
     kind: guide
     summary: Partial repaint (experimental, PULP_PARTIAL_REPAINT) — damaged-rect-only repaint on the macOS GPU host via compute_effective_damage hazard escalation + SkiaSurface persistent-scene mode; interaction with subtree caching
 
+  - slug: vellum-editor-performance
+    path: guides/vellum-editor-performance.md
+    kind: guide
+    summary: Keeping a Vellum plug-in editor at least as fast as its Pulp-UI build — frame-driven painting, a frame clock that may be absent, idle timers, one relayout per action, first click and keyboard focus, script prewarm, cache growth, and A/B measurement against an A/A floor
+
   - slug: shipping
     path: guides/shipping.md
     kind: guide

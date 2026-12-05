@@ -917,5 +917,157 @@ class SdkProvenanceTests(unittest.TestCase):
             )
 
 
+
+VELLUM_TAG = "v4.5.6"
+VELLUM_DIGEST = "1" * 64
+VELLUM_MANIFEST = "2" * 64
+
+
+class VellumModeProvenanceTests(unittest.TestCase):
+    """An SDK whose UI comes from Vellum binds the bundled Vellum, not Pulp's view."""
+
+    setUp_base = SdkProvenanceTests.setUp
+    tearDown = SdkProvenanceTests.tearDown
+    marker = SdkProvenanceTests.marker
+    write_build_info = SdkProvenanceTests.write_build_info
+
+    def setUp(self) -> None:
+        self.setUp_base()
+        (self.prefix / "include/pulp/view/widget_bridge.hpp").unlink()
+        (self.prefix / "lib/libpulp-view-script.a").unlink()
+        self.write_config("ON")
+        self.record = {
+            "schema": "pulp.vellum-sdk-provenance.v1",
+            "source": "pinned-release",
+            "verified": True,
+            "tag": VELLUM_TAG,
+            "version": VELLUM_TAG[1:],
+            "archive_sha256": VELLUM_DIGEST,
+            "manifest_sha256": VELLUM_MANIFEST,
+        }
+        self.write_record(self.record)
+        with (self.build / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+            cache.write("PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON\n")
+        (self.source / "pulp.lock").write_text(
+            json.dumps({"vellum": {"tag": VELLUM_TAG, "sdk_digest": VELLUM_DIGEST,
+                                   "sdk_manifest_digest": VELLUM_MANIFEST}}),
+            encoding="utf-8",
+        )
+
+    def write_config(self, mode: str) -> None:
+        config = self.prefix / provenance.PULP_CONFIG_PATH
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(f'set(PULP_SDK_UI_FROM_VELLUM "{mode}")\n', encoding="utf-8")
+
+    def record_path(self) -> Path:
+        return (self.prefix / provenance.VELLUM_BUNDLE_ROOT / VELLUM_TAG[1:]
+                / provenance.VELLUM_RECORD_NAME)
+
+    def write_record(self, record: dict[str, object]) -> None:
+        self.record_path().parent.mkdir(parents=True, exist_ok=True)
+        self.record_path().write_text(json.dumps(record), encoding="utf-8")
+
+    def verify(self) -> dict[str, object]:
+        return provenance.verify_release_marker(
+            self.prefix, expected_platform="darwin-arm64", expected_source_sha=self.sha)
+
+    def stamp(self) -> dict[str, object]:
+        marker = self.marker()
+        provenance.write_atomically(self.prefix / "sdk-provenance.json", marker)
+        return marker
+
+    def test_mode_sdk_binds_the_verified_vellum_record_and_its_mode(self) -> None:
+        marker = self.stamp()
+        self.assertIs(marker["ui_from_vellum"], True)
+        self.assertEqual(
+            sorted(marker["integrity"]["files"]),
+            [provenance.PULP_CONFIG_PATH.as_posix(),
+             self.record_path().relative_to(self.prefix).as_posix()],
+        )
+        self.assertEqual(self.verify(), marker)
+
+    def test_default_sdk_marker_records_pulps_own_ui(self) -> None:
+        self.write_config("OFF")
+        (self.build / "CMakeCache.txt").write_text(
+            (self.build / "CMakeCache.txt").read_text(encoding="utf-8").replace(
+                "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON", "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF"),
+            encoding="utf-8",
+        )
+        (self.prefix / "include/pulp/view/widget_bridge.hpp").write_bytes(b"header\n")
+        (self.prefix / "lib/libpulp-view-script.a").write_bytes(b"archive\n")
+        marker = self.stamp()
+        self.assertIs(marker["ui_from_vellum"], False)
+        self.assertEqual(
+            sorted(marker["integrity"]["files"]),
+            ["include/pulp/view/widget_bridge.hpp", "lib/libpulp-view-script.a"],
+        )
+        self.assertEqual(self.verify(), marker)
+
+    def test_mode_sdk_shipping_pulps_view_cannot_be_stamped(self) -> None:
+        (self.prefix / "include/pulp/view/widget_bridge.hpp").write_bytes(b"header\n")
+        with self.assertRaisesRegex(provenance.ProvenanceError, "must not ship Pulp's own view"):
+            self.marker()
+
+    def test_build_and_installed_mode_must_agree(self) -> None:
+        self.write_config("OFF")
+        with self.assertRaisesRegex(provenance.ProvenanceError, "records PULP_SDK_UI_FROM_VELLUM OFF"):
+            self.marker()
+
+    def test_unverified_bundled_vellum_cannot_be_stamped(self) -> None:
+        self.write_record({**self.record, "source": "local", "verified": False,
+                           "reason": "not staged by bundle_vellum_sdk.py"})
+        with self.assertRaisesRegex(provenance.ProvenanceError, "not staged by bundle_vellum_sdk"):
+            self.marker()
+
+    def test_bundled_vellum_must_be_pulp_lock_pin(self) -> None:
+        self.write_record({**self.record, "archive_sha256": "3" * 64})
+        with self.assertRaisesRegex(provenance.ProvenanceError, "not pulp.lock's pinned"):
+            self.marker()
+
+    def test_marker_claiming_pulps_view_is_rejected_on_a_mode_sdk(self) -> None:
+        marker = self.stamp()
+        marker["ui_from_vellum"] = False
+        provenance.write_atomically(self.prefix / "sdk-provenance.json", marker)
+        with self.assertRaisesRegex(provenance.ProvenanceError, "UI is Pulp's own, but"):
+            self.verify()
+
+    def test_marker_claiming_vellum_is_rejected_on_a_default_sdk(self) -> None:
+        self.stamp()
+        self.write_config("OFF")
+        with self.assertRaisesRegex(provenance.ProvenanceError, "UI comes from Vellum, but"):
+            self.verify()
+
+    def test_marker_before_the_mode_key_reads_as_pulps_own_ui(self) -> None:
+        marker = self.stamp()
+        del marker["ui_from_vellum"]
+        provenance.write_atomically(self.prefix / "sdk-provenance.json", marker)
+        with self.assertRaisesRegex(provenance.ProvenanceError, "UI is Pulp's own, but"):
+            self.verify()
+
+    def test_swapped_vellum_record_breaks_coherence(self) -> None:
+        self.stamp()
+        self.write_record({**self.record, "manifest_sha256": "4" * 64})
+        with self.assertRaisesRegex(provenance.ProvenanceError, "coherence integrity"):
+            self.verify()
+
+    def test_mode_stamp_emits_a_handoff_without_an_importer(self) -> None:
+        shared = self.prefix / "share/pulp"
+        (shared / "agent-capabilities.json").write_text(
+            json.dumps({"schema": "fixture.capabilities.v1"}) + "\n", encoding="utf-8")
+        (shared / "agent-capabilities.schema.json").write_text(
+            json.dumps({"type": "object", "required": ["schema"],
+                        "properties": {"schema": {"const": "fixture.capabilities.v1"}}}),
+            encoding="utf-8")
+        schema = SCRIPT.parents[2] / "docs/status/agent-capability-handoff.schema.json"
+        (shared / schema.name).write_bytes(schema.read_bytes())
+        self.assertIsNone(provenance.importer_runtime_contract(self.prefix, "darwin-arm64"))
+        self.assertEqual(provenance.main([
+            "stamp", "--prefix", str(self.prefix), "--build-dir", str(self.build),
+            "--source-dir", str(self.source), "--release-tag", f"v{VERSION}",
+            "--source-sha", self.sha, "--platform", "darwin-arm64"]), 0)
+        emitted = json.loads((shared / "agent-capability-handoff.json").read_text(encoding="utf-8"))
+        self.assertIsNone(emitted["importer"])
+        self.assertIs(emitted["ui_from_vellum"], True)
+
 if __name__ == "__main__":
     unittest.main()

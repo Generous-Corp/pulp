@@ -165,10 +165,26 @@ if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-plugin-view-first-frame-macos GROUP pulp-test-group-view-host-mac
         SOURCES test_plugin_view_host_first_frame_macos.mm
         LIBRARIES pulp::view "-framework AppKit")
+    # A closed plug-in editor releases its view and layer on every reopen, and
+    # a layer still held after close has given up its drawables. ARC for the
+    # weak references the test watches the view and layer through.
+    pulp_add_test_suite(pulp-test-plugin-view-teardown-macos GROUP pulp-test-group-view-host-mac
+        SOURCES test_plugin_view_host_teardown_macos.mm
+        LIBRARIES pulp::view "-framework AppKit")
+    set_source_files_properties(test_plugin_view_host_teardown_macos.mm
+        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     # The same contract for standalone app windows (WindowOptions::background_rgb).
     pulp_add_test_suite(pulp-test-window-host-first-frame-macos GROUP pulp-test-group-view-host-mac
         SOURCES test_window_host_first_frame_macos.mm
         LIBRARIES pulp::view "-framework AppKit")
+    # A destroyed standalone window host releases its window, view and layer
+    # on every reopen, and a layer still held after it has given up its
+    # drawables. ARC for the weak references the test watches them through.
+    pulp_add_test_suite(pulp-test-window-host-teardown-macos GROUP pulp-test-group-view-host-mac
+        SOURCES test_window_host_teardown_macos.mm
+        LIBRARIES pulp::view "-framework AppKit")
+    set_source_files_properties(test_window_host_teardown_macos.mm
+        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     # A plug-in editor's wheel event says whether its deltas are wheel lines
     # or points (MouseEvent::scroll_precise from hasPreciseScrollingDeltas).
     pulp_add_test_suite(pulp-test-plugin-view-wheel-macos GROUP pulp-test-group-view-host-mac
@@ -974,6 +990,17 @@ if(APPLE AND NOT IOS AND TARGET pulp::host AND PROJECT_IS_TOP_LEVEL)
             sh $<TARGET_FILE:pulp-host-lane-probe> ${CMAKE_CURRENT_BINARY_DIR}/host-lane-probe-missing)
     set_tests_properties(host-lane-probe-requires-plugins host-lane-probe-unloadable-bundle-is-setup-error
         PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+endif()
+
+# editor_ab.py (tools/editor-open): every gate passes a well-behaved candidate and fails the
+# defect it exists to catch, on synthetic probe runs.
+if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-ab-gates
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
+        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+    endif()
 endif()
 
 # Exact CLAP descriptor selection uses a hermetic multi-descriptor factory.

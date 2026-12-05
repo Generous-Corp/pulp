@@ -8,6 +8,8 @@ simultaneous views (editor + inspector).
 
 For an editor that does not depend on Pulp's view layer, see the UI-agnostic
 [editor-host contract](editor-host-contract.md) (`Processor::editor_factory()`).
+For a Vellum editor's frame, focus and load rules, see
+[Keeping a Vellum editor fast](vellum-editor-performance.md).
 
 ## Why it exists
 
