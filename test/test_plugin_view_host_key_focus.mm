@@ -35,10 +35,12 @@
 
 #if defined(__APPLE__)
 #include <atomic>
+#include <functional>
 #include <new>
 #include <stdexcept>
 
 #import <Cocoa/Cocoa.h>
+#include <objc/message.h>
 
 using namespace pulp::view;
 
@@ -156,6 +158,25 @@ void ReusedAddressTextEditor::operator delete(void* ptr) noexcept {
 
 // A focused text field whose consumption answers the test dictates, so a case
 // can pin what happens to a key the field DECLINED — the half that breaks.
+// A text field that takes ⌘W and runs `on_close` while handling it.
+class ClosingTextInputView : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool accepts_text_input() const override {
+        return true;
+    }
+    bool on_key_event(const KeyEvent& e) override {
+        if (!e.is_down || e.key != KeyCode::w || (e.modifiers & pulp::view::kModCmd) == 0)
+            return false;
+        ++closes;
+        if (on_close)
+            on_close();
+        return true;
+    }
+    std::function<void()> on_close;
+    int closes = 0;
+};
+
 class ScriptedTextInputView : public View {
   public:
     void paint(pulp::canvas::Canvas&) override {}
@@ -1046,6 +1067,86 @@ TEST_CASE("PluginViewHost (mac CPU) — Escape dismisses a claimed overlay and "
         host->detach();
         host.reset();
         [window close];
+    }
+}
+
+// A Command shortcut that closes the editor (the focused field's handler, or
+// the editor-wide hook a command registry installs) clears the view's root
+// before it returns, as the GPU host's teardown does. The shortcut path must not
+// repaint through the root it no longer shows: that root may already be freed.
+TEST_CASE("PluginViewHost (mac CPU) — a Command shortcut that closes the editor "
+          "leaves its old root alone",
+          "[plugin-view-host][key-focus][mac][cpu][lifetime]") {
+    @autoreleasepool {
+        for (const bool from_field : {true, false}) {
+            FocusGuard guard;
+            NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                           styleMask:NSWindowStyleMaskBorderless
+                                                             backing:NSBackingStoreBuffered
+                                                               defer:NO];
+            if (!window || !window.contentView) {
+                SKIP("No Cocoa window — closing-shortcut test skipped.");
+            }
+            PulpTestForwardRecorder* daw =
+                [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+            window.contentView = daw;
+
+            View root;
+            root.set_bounds({0, 0, 400, 200});
+            auto field_owned = std::make_unique<ScriptedTextInputView>();
+            auto* field = field_owned.get();
+            field->set_bounds({10, 10, 200, 40});
+            root.add_child(std::move(field_owned));
+
+            PluginViewHost::Options opts;
+            opts.size = {400u, 200u};
+            opts.use_gpu = false;
+            auto host = PluginViewHost::create(root, opts);
+            REQUIRE(host != nullptr);
+            host->attach_to_parent((__bridge void*)daw);
+            NSView* pulp_view = find_pulp_plugin_view(daw);
+            REQUIRE(pulp_view != nil);
+            field->claim_input_focus();
+            [pulp_view syncKeyFocus];
+            REQUIRE(window.firstResponder == pulp_view);
+
+            auto close_editor = [pulp_view] {
+                reinterpret_cast<void (*)(id, SEL, View*)>(objc_msgSend)(
+                    pulp_view, @selector(setRootView:), nullptr);
+            };
+            ClosingTextInputView* closer = nullptr;
+            if (from_field) {
+                // The field takes ⌘W and closes the editor while handling it.
+                auto replacement = std::make_unique<ClosingTextInputView>();
+                closer = replacement.get();
+                closer->set_bounds({10, 60, 200, 40});
+                closer->on_close = close_editor;
+                root.add_child(std::move(replacement));
+                closer->claim_input_focus();
+            } else {
+                // The field declines; the editor-wide hook takes ⌘W and closes.
+                root.on_global_key = [close_editor](const KeyEvent& e) {
+                    if (e.key != KeyCode::w)
+                        return false;
+                    close_editor();
+                    return true;
+                };
+            }
+
+            const auto repaints = View::damage_request_count();
+            NSEvent* chord = make_key_event(13, NSEventModifierFlagCommand, @"w");
+            CHECK([pulp_view performKeyEquivalent:chord]);
+            CHECK(View::damage_request_count() == repaints);
+            if (closer != nullptr)
+                CHECK(closer->closes == 1);
+
+            reinterpret_cast<void (*)(id, SEL, View*)>(objc_msgSend)(
+                pulp_view, @selector(setRootView:), &root);
+            root.on_global_key = {};
+            host->detach();
+            host.reset();
+            [window close];
+        }
     }
 }
 
