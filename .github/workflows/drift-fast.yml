@@ -35,12 +35,13 @@ name: Drift fast
 on:
   pull_request:
     branches: [main, 'develop/**']
+    types: [opened, synchronize, reopened, edited]
   merge_group:
 
 # A new push supersedes the pull-request run. A merge group's ref is unique per
 # group, so its runs never share a concurrency domain and none is cancelled.
 concurrency:
-  group: drift-fast-${{ github.ref }}
+  group: drift-fast-${{ (github.event.action == 'edited' && !github.event.changes.base) && format('edited-noop-{0}', github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -49,6 +50,9 @@ permissions:
 jobs:
   drift-fast:
     name: drift-fast
+    # Title/body edits get an isolated skipped run. Base retarget edits run the
+    # normal required gate and supersede any stale pull-request run.
+    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base
     # Hosted by default. PULP_DRIFT_FAST_RUNS_ON_JSON can route this required
     # check elsewhere when GitHub cannot assign hosted runners; it is JSON and
     # parsed, because an unparsed array becomes one literal label that no

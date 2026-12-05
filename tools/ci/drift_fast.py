@@ -438,14 +438,22 @@ def check(args: argparse.Namespace) -> int:
                 problems.append(f"{workflow.name}: does not trigger on {event}")
         # drift-fast is a required status check. A required check whose run is
         # filtered out or whose job is skipped never reports, and the pull
-        # request waits on "Expected" forever, so the trigger must not filter
-        # by path and the job must not be conditional.
+        # request waits on "Expected" forever. The one allowed job guard is the
+        # title/body-edit no-op, which has its own run and leaves the check
+        # successful without spending a runner. Base-retarget edits run normally.
         for key in ("paths", "paths-ignore"):
             if re.search(rf"^\s+{key}:", on_block, re.MULTILINE):
                 problems.append(f"{workflow.name}: filters its trigger with {key}:")
         jobs_block = text.split("\njobs:", 1)[1] if "\njobs:" in text else ""
-        if re.search(r"^    if:", jobs_block, re.MULTILINE):
+        job_ifs = re.findall(r"^    if:\s*(.+)$", jobs_block, re.MULTILINE)
+        allowed_if = (
+            "github.event_name != 'pull_request' || github.event.action != 'edited' "
+            "|| github.event.changes.base"
+        )
+        if job_ifs != [allowed_if]:
             problems.append(f"{workflow.name}: a job-level if: can skip the required check")
+        if not any("github.event.changes.base" in condition for condition in job_ifs):
+            problems.append(f"{workflow.name}: edited guard must require github.event.changes.base")
         if "tools/ci/drift_fast.py run" not in text:
             problems.append(f"{workflow.name}: never calls tools/ci/drift_fast.py run")
         if not re.search(r"^\s+name:\s*drift-fast\s*$", text, re.MULTILINE):

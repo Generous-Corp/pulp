@@ -842,10 +842,29 @@ class MacosApprovalGateTest(unittest.TestCase):
         # A label event's run is a newer check suite with no `macos` check run,
         # and it shadows the head's required `macos` context for the merge queue.
         self.assertEqual(self.triggers["pull_request"]["types"],
-                         ["opened", "synchronize", "reopened"])
+                         ["opened", "synchronize", "reopened", "edited"])
         # merge_group and push keep every event; nothing about them is labelled.
         self.assertIsNone(self.triggers["merge_group"])
         self.assertEqual(self.triggers["push"], {"branches": ["main"]})
+
+    def test_edited_event_uses_noop_or_real_concurrency_domain(self) -> None:
+        group = self.workflow["concurrency"]["group"]
+        value = (group.replace("format('edited-noop-{0}', github.run_id)", "'edited-noop-42'")
+                 .replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
+                 .replace("format('local-proof-{0}', github.run_id)", "'local-proof-42'"))
+        title_edit = {"github.event_name": "pull_request", "github.event.action": "edited",
+                      "github.ref": "refs/pull/1/merge", "github.run_id": "42"}
+        base_edit = {**title_edit, "github.event.changes.base": {"from": {"ref": "feature"}}}
+        self.assertEqual("build-" + str(_evaluate(value, title_edit)), "build-edited-noop-42")
+        self.assertEqual("build-" + str(_evaluate(value, base_edit)), "build-refs/pull/1/merge")
+
+    def test_title_edit_skips_roots_but_base_edit_runs_them(self) -> None:
+        title_edit = {"github.event_name": "pull_request", "github.event.action": "edited"}
+        base_edit = {**title_edit, "github.event.changes.base": {"from": {"ref": "feature"}}}
+        for name in ("resolve-provider", "classify", "cheap-first"):
+            with self.subTest(job=name):
+                self.assertFalse(_evaluate_if(self.jobs[name]["if"], title_edit))
+                self.assertTrue(_evaluate_if(self.jobs[name]["if"], base_edit))
 
     def test_only_the_apps_approval_shares_the_pull_requests_concurrency_group(self) -> None:
         group = self.workflow["concurrency"]["group"]
@@ -858,7 +877,8 @@ class MacosApprovalGateTest(unittest.TestCase):
                 ({"github.event_name": "pull_request", "github.event.action": "synchronize"},
                  "build-refs/pull/1/merge")):
             with self.subTest(context=context):
-                value = (group.replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
+                value = (group.replace("format('edited-noop-{0}', github.run_id)", "'edited-noop-42'")
+                         .replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
                          .replace("format('local-proof-{0}', github.run_id)", "'local-proof-42'"))
                 value = "build-" + str(_evaluate(value.split("build-", 1)[1],
                                                  {**context, "github.ref": "refs/pull/1/merge"}))
