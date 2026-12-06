@@ -936,5 +936,19 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
                 self.assertIn(expected, verified.stderr)
 
 
+class ObjectIdFallbackTest(unittest.TestCase):
+    def test_verifier_imports_without_clean_lane_builds(self) -> None:
+        code = (
+            "import sys; sys.modules['clean_lane_builds'] = None; "
+            "sys.path.insert(0, %r); "
+            "import verify_gpu_health_run_attestation as v; "
+            "assert v.is_object_id('a' * 40); "
+            "assert v.is_object_id('b' * 64); "
+            "assert not v.is_object_id('c' * 41)" % str(HERE))
+        done = subprocess.run([sys.executable, "-I", "-c", code],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
