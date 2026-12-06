@@ -1592,6 +1592,9 @@ class DeclaredInputInventoryTests(unittest.TestCase):
             "entry a string": '{"tests": {"t": "x"}}',
             "inputs a string": '{"tests": {"t": {"inputs": "x"}}}',
             "inputs not paths": '{"tests": {"t": {"inputs": [1]}}}',
+            "inputs false": '{"tests": {"t": {"inputs": false}}}',
+            "inputs empty string": '{"tests": {"t": {"inputs": ""}}}',
+            "inputs empty mapping": '{"tests": {"t": {"inputs": {}}}}',
         }
         for label, text in cases.items():
             with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
@@ -1696,7 +1699,16 @@ class RequiredInputCheckTests(unittest.TestCase):
         self.assertNotIn("did not execute", self.output)
 
     def test_check_another_lane_runs_is_satisfied(self) -> None:
-        self.assertEqual(self._main({self.GATE: {step.PR_FAST_LABEL}}, {}), 0)
+        self.assertEqual(self._main({self.GATE: {step.PR_FAST_LABEL}}, {}), 1)
+
+    def test_fast_lane_result_on_this_head_is_satisfied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "fast.junit.xml"
+            report.write_text(
+                '<testsuite tests="1"><testcase name="vellum-version-gate"/></testsuite>\n',
+                encoding="utf-8")
+            self.assertEqual(self._main({self.GATE: {step.PR_FAST_LABEL}}, {},
+                                        ["--fast-junit", str(report)]), 0)
 
     def test_select_keeps_the_requirement_when_inventory_lacks_the_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1730,6 +1742,27 @@ class GitPathSpellingTests(unittest.TestCase):
         self.assertEqual(paths, [path])
         self.assertTrue(step.vellum_version_gate.reads_path(paths[0]))
         self.assertIn("vellum-version-gate", step.script_input_rule_tests(paths))
+
+    def test_carriage_return_in_git_path_reaches_both_readers(self) -> None:
+        path = "test/fixture\rname.txt"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True,
+                                            capture_output=True).stdout  # noqa: E731
+            git("init", "-q")
+            (repo / "base.txt").write_text("x\n", encoding="utf-8")
+            git("add", "base.txt")
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c",
+                            "user.email=t@t", "commit", "-qm", "base"], check=True)
+            (repo / "test").mkdir()
+            (repo / path).write_text("x\n", encoding="utf-8")
+            git("add", "--", path)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c",
+                            "user.email=t@t", "commit", "-qm", "head"], check=True)
+            paths = step.diff_paths("HEAD^", "HEAD", repo)
+            changes = step.changed_lines("HEAD^", "HEAD", paths, repo)
+        self.assertEqual(paths, [path])
+        self.assertIn(path, changes)
 
 
 if __name__ == "__main__":

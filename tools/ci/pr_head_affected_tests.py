@@ -185,9 +185,9 @@ def diff_paths(base: str, head: str, repo: Path = REPO_ROOT) -> list[str]:
     # NUL-delimited: line mode quotes a path with a quote, control or
     # non-ASCII character, and the quoted spelling matches no path rule.
     out = subprocess.run(["git", "diff", "--name-only", "-z", "--no-renames", base, head],
-                         cwd=repo, capture_output=True, text=True, encoding="utf-8",
-                         errors="surrogateescape", check=True).stdout
-    return [os.path.normpath(p) for p in out.split("\0") if p]
+                         cwd=repo, capture_output=True, check=True).stdout
+    return [os.path.normpath(p.decode("utf-8", "surrogateescape"))
+            for p in out.split(b"\0") if p]
 
 
 def changed_lines(base: str, head: str, paths: list[str],
@@ -199,14 +199,17 @@ def changed_lines(base: str, head: str, paths: list[str],
     if not paths:
         return {}
     out = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", *paths],
-                         cwd=repo, capture_output=True, text=True, check=True).stdout
+                         cwd=repo, capture_output=True, check=True).stdout.decode(
+                             "utf-8", "surrogateescape")
     changes: dict[str, tuple[set[int], list[str]]] = {}
     current: tuple[set[int], list[str]] | None = None
-    for row in out.splitlines():
+    requested = set(paths)
+    exact_paths = (p for p in diff_paths(base, head, repo) if p in requested)
+    for row in out.split("\n"):
         if row.startswith("+++ "):
             name = row[4:]
             current = None if name == "/dev/null" else changes.setdefault(
-                os.path.normpath(name[2:] if name.startswith("b/") else name), (set(), []))
+                os.path.normpath(next(exact_paths)), (set(), []))
             continue
         if row.startswith("--- ") or current is None:
             continue
@@ -349,7 +352,7 @@ def declared_script_inputs(root: Path = REPO_ROOT) -> dict[str, list[str]]:
     for name, entry in tests.items():
         if not isinstance(entry, dict):
             raise ScriptInputsError(f"{where}: {name}: the entry is not a mapping")
-        inputs = entry.get("inputs") or []
+        inputs = entry["inputs"] if "inputs" in entry else []
         if not isinstance(inputs, list) or not all(isinstance(i, str) for i in inputs):
             raise ScriptInputsError(f"{where}: {name}: `inputs` is not a list of paths")
         declared[name] = [i.rstrip("/") for i in inputs]
@@ -780,6 +783,13 @@ def junit_outcomes(path: Path) -> dict[str, str]:
     return outcomes
 
 
+def fast_lane_executed(build: Path, required: set[str], report: Path | None = None) -> set[str]:
+    """Required checks proved executed by this head's fast-tier JUnit report."""
+    report = report or build / "ctest-pr-fast.junit.xml"
+    outcomes = junit_outcomes(report)
+    return {name for name in required if outcomes.get(name) in {"run", "fail"}}
+
+
 def junit_timeout_tests(path: Path, batch_started: float, batch_ended: float) -> set[str]:
     """Return timeout tests that were running when the batch hit stop-time."""
     if not path.is_file():
@@ -1066,6 +1076,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="tests per batch (default: 8 per job)")
     parser.add_argument("--label-exclude", default="")
     parser.add_argument("--junit-dir", type=Path)
+    parser.add_argument("--fast-junit", type=Path,
+                        help="the same-head pr-fast JUnit report used as execution evidence")
     parser.add_argument("--admission", action="store_true",
                         help="the head is approved: use --admission-budget-secs and run "
                              "what an earlier attempt deferred")
@@ -1195,13 +1207,12 @@ def main(argv: list[str] | None = None) -> int:
     required = set(plan.get("required_family_tests", []))
     excluded_required = [t for t in results["excluded_or_absent"] if t in required]
     deferred = [t for t in results["skipped"] if t not in merge_only]
-    # A required check another lane runs (pr-fast), or an earlier attempt
-    # passed on this commit, is satisfied; any other outcome but a pass or a
-    # failure (excluded by label, absent from the results, self-skipped) is not.
+    # A required check is satisfied only by a result from this run, a same-head
+    # fast-tier JUnit report, or an earlier attempt passed on this commit.
     executed = (set(results["passed"]) | set(results["failed"]) | set(pre_existing)
                 | set(dropped) | set(blocking))
-    unexecuted_required = [t for t in required_inputs if t in names
-                           and PR_FAST_LABEL not in names[t] and t not in executed]
+    executed |= fast_lane_executed(build, set(required_inputs), args.fast_junit)
+    unexecuted_required = [t for t in required_inputs if t in names and t not in executed]
     summary = {
         "schema": SCHEMA, "mode": plan["mode"], "reason": plan["reason"],
         "changed_files": plan["changed"], "families": plan["families"],
