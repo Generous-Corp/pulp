@@ -86,6 +86,43 @@ class FirstStatement(unittest.TestCase):
         self.assertTrue(lint.is_probe("tools/testing/cursor-proof/hover_probe.m", "int main(void) { return 0; }\n"))
 
 
+class Bypasses(unittest.TestCase):
+    """Ways to ship a probe whose guard does nothing."""
+
+    def test_redefining_the_guard_fails(self):
+        text = ('#include "pulp_probe_guard.h"\n#undef PULP_PROBE_GUARD\n'
+                "#define PULP_PROBE_GUARD() ((void)0)\n"
+                "int main(void) {\n    PULP_PROBE_GUARD();\n    return 0;\n}\n")
+        self.assertIn("tools/x/a_probe.mm: redefines or undefines the probe guard",
+                      lint.problems_for("tools/x/a_probe.mm", text))
+
+    def test_redefining_the_implementation_fails(self):
+        text = ('#define pulp_probe_guard_or_exit() ((void)0)\n#include "pulp_probe_guard.h"\n'
+                "int main(void) {\n    PULP_PROBE_GUARD();\n}\n")
+        self.assertTrue(lint.problems_for("tools/x/a_probe.mm", text))
+
+    def test_a_redefinition_in_a_comment_passes(self):
+        self.assertEqual(lint.problems_for("tools/x/a_probe.mm", "// #undef PULP_PROBE_GUARD\n" + GUARDED), [])
+
+    def test_shadow_header_is_reported(self):
+        self.assertEqual(lint.shadow_headers(["tools/probe-guard/pulp_probe_guard.h"]), [])
+        found = lint.shadow_headers(["tools/probe-guard/pulp_probe_guard.h",
+                                     "tools/x/pulp_probe_guard.h"])
+        self.assertEqual(len(found), 1)
+        self.assertIn("tools/x/pulp_probe_guard.h", found[0])
+
+    def test_any_probe_directory_counts(self):
+        main_only = "int main(void) { return 0; }\n"
+        self.assertTrue(lint.is_probe("tools/foo/host-probe/host.cpp", main_only))
+        self.assertTrue(lint.is_probe("tools/foo/probes/runner.cxx", main_only))
+        self.assertTrue(lint.problems_for("tools/foo/host-probe/host.cpp", main_only))
+
+    def test_exempt_cli_tools_are_not_probes_to_guard(self):
+        path = "tools/cli/gpu_probe/src/native_acceptance.cpp"
+        self.assertTrue(lint.is_probe(path, "int main(void) { return 0; }\n"))
+        self.assertTrue(lint.exempt_reason(path))
+
+
 class Repository(unittest.TestCase):
     def _repo(self, files: dict[str, str]) -> Path:
         root = Path(tempfile.mkdtemp(prefix="probe-guard-lint-"))
@@ -115,6 +152,34 @@ class Repository(unittest.TestCase):
             "tools/b/run.sh": "PULP_PROBE_ALLOW_SELF_RESPONSIBLE=1 ./probe\n",
         })
         self.assertEqual(lint.main(["--repo", str(root)]), 1)
+
+    def test_shadow_header_in_a_repository_fails(self):
+        root = self._repo({
+            "tools/probe-guard/pulp_probe_guard.h": "/* canonical */\n",
+            "tools/a/ok_probe.mm": GUARDED,
+            "tools/a/pulp_probe_guard.h": "#define PULP_PROBE_GUARD() ((void)0)\n",
+        })
+        self.assertEqual(lint.main(["--repo", str(root)]), 1)
+
+    def test_git_failure_is_not_ok(self):
+        # A directory that is not a repository makes every git call fail.
+        root = Path(tempfile.mkdtemp(prefix="probe-guard-lint-nogit-"))
+        self.assertEqual(lint.main(["--repo", str(root)]), 2)
+
+    def test_git_grep_error_is_not_treated_as_no_match(self):
+        root = self._repo({"tools/a/ok_probe.mm": GUARDED})
+        real = lint.subprocess.run
+
+        def failing_grep(cmd, *args, **kwargs):
+            if "grep" in cmd:
+                return subprocess.CompletedProcess(cmd, 128, "", "fatal: index file corrupt")
+            return real(cmd, *args, **kwargs)
+
+        lint.subprocess.run = failing_grep
+        try:
+            self.assertEqual(lint.main(["--repo", str(root)]), 2)
+        finally:
+            lint.subprocess.run = real
 
     def test_this_repository_passes(self):
         self.assertEqual(lint.main([]), 0)

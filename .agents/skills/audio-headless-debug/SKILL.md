@@ -173,10 +173,14 @@ answer, and otherwise runs only when:
 
 There is no override for a probe that is its own responsible process, and the
 lint (`tools/scripts/probe_guard_lint.py`, ctest `probe-guard-lint`) fails any
-file that names one. It also fails a source under `tools/` that defines
-`main()` and is named `*probe*` or sits in a host-probe directory unless
+file that names one. It also fails a C, C++ or Objective-C source under
+`tools/` that defines `main()` and has `probe` in its file name or in any
+directory of its path (or lives in `tools/editor-open/`) unless
 `PULP_PROBE_GUARD();` is the first statement of `main()`. A guard named in a
-comment or a string, or placed after other code, does not count.
+comment or a string, placed after other code, or redefined with `#define` or
+`#undef` does not count, and `tools/probe-guard/pulp_probe_guard.h` must be the
+only file of that name in the repository. The `pulp` CLI's own tools
+(`tools/cli/`) and the SDK smoke programs are exempt, with reasons in the lint.
 
 **The guard cannot protect a probe binary that itself sits on `/Volumes/*`.**
 When such a binary is launched self-responsibly (under `lldb --`, by
