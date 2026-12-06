@@ -292,7 +292,7 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
 
     def test_sha256_attestation_revisions_are_valid_shape(self) -> None:
         attestation = json.loads(
-            (self.fixture.repo / self.fixture.attestation_path).read_text()
+            (self.fixture.repo / self.fixture.attestation_path).read_text(encoding="utf-8")
         )
         attestation["implementation_revision"] = "a" * 64
         attestation["evidence_publication_revision"] = "b" * 64

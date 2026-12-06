@@ -66,6 +66,7 @@
    "tools/mcp/pulp_mcp.cpp",
    "tools/packages/tool-registry.json",
    "tools/scripts",
+   "tools/scripts/clean_lane_builds.py",
    "tools/scripts/cli_mcp_parity_baseline.json",
    "tools/scripts/fetch_skia_for_release.py",
    "tools/scripts/fetch_v8_for_release.py",
