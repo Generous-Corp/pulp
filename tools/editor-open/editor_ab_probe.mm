@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
         };
         // System libraries to load before the plug-in's load is timed: a host has them loaded
         // already, so their first-load cost is not the plug-in's (editor_ab.py lists them).
-        std::vector<std::string> preload, preloaded;
+        std::vector<std::string> preload, preloaded, preload_failed;
         for (int i = 1; i < argc; ++i) {
             std::string a = argv[i];
             auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -237,8 +237,8 @@ int main(int argc, char** argv) {
         _dyld_register_func_for_add_image(
             on_add_image); // fires for existing images first (ignored)
         for (const std::string& lib : preload)
-            if (dlopen(lib.c_str(), RTLD_NOW | RTLD_GLOBAL))
-                preloaded.push_back(lib);
+            (dlopen(lib.c_str(), RTLD_NOW | RTLD_GLOBAL) ? preloaded : preload_failed)
+                .push_back(lib);
         g_track_images = true;
         const double t_load0 = now_ms();
         if (!pl->load(bundle)) {
@@ -329,18 +329,25 @@ int main(int argc, char** argv) {
         std::map<uint32_t, double> before = pl->params();
         // Close the current step (its end time, CPU and the parameters that changed in it) and
         // start the next. The step list is shared with hooks on other threads; see Step.
+        // The step is closed to the hooks at its end time, before the end-of-step measurements
+        // run: a frame presented while footprint(1) runs belongs to no step.
         auto finish = [&]() {
-            if (!g_cur)
-                return;
-            g_cur->end_ms = now_ms();
-            cpu_times(&g_cur->cpu_end_user_ms, &g_cur->cpu_end_sys_ms);
-            g_cur->footprint_end_mb = footprint_mb();
-            if (g_footprint_detail)
-                graphics_footprint(&g_cur->gfx_dirty_mb, &g_cur->gfx_reclaimable_mb);
+            Step* s = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                if (!g_cur)
+                    return;
+                s = g_cur;
+                s->end_ms = now_ms();
+                g_cur = nullptr;
+            }
+            cpu_times(&s->cpu_end_user_ms, &s->cpu_end_sys_ms);
+            s->footprint_end_mb = footprint_mb();
+            s->gfx_status = graphics_footprint(&s->gfx_dirty_mb, &s->gfx_reclaimable_mb);
             auto after = pl->params();
             for (auto& [id, v] : after)
                 if (before.count(id) && std::fabs(before[id] - v) > 1e-9)
-                    g_cur->changed[id] = {before[id], v};
+                    s->changed[id] = {before[id], v};
             before = after;
         };
         auto begin = [&](const std::string& name) {
@@ -540,11 +547,7 @@ int main(int argc, char** argv) {
                         ReopenRec rec;
                         rec.index = k;
                         rec.footprint_after_close_mb = footprint_mb();
-                        {
-                            std::lock_guard<std::mutex> lk(g_mu);
-                            rec.layers_alive_after_close =
-                                g_layers ? (int)[g_layers allObjects].count : 0;
-                        }
+                        rec.layers_alive_after_close = layers_alive_now();
                         begin("reopen_" + std::to_string(k));
                         g_cur->ops.push_back("reopen");
                         const OpenResult o = open_editor_now(pl.get());
@@ -676,22 +679,16 @@ int main(int argc, char** argv) {
                 pump(100);
             }
         // Retention after the final close: the editor's CAMetalLayers still alive once teardown has
-        // settled. A layer can take a few hundred ms to die after a close, so the count is polled
-        // every 100 ms until it is 0 or has not changed for 500 ms, at most 2 s after the close.
-        auto layers_alive = [] {
-            std::lock_guard<std::mutex> lk(g_mu);
-            return g_layers ? (int)[g_layers allObjects].count : 0;
-        };
-        int final_layers = layers_alive(), same_for = 0;
+        // settled. A layer can take a while to die after a close, so the count is polled every
+        // 100 ms until it is 0, for up to 2 s after the close: only a layer alive at 2 s counts.
+        int final_layers = layers_alive_now();
         double final_settle_ms = 500;
-        while (final_layers > 0 && final_settle_ms < 2000 && same_for < 5) {
+        while (final_layers > 0 && final_settle_ms < 2000) {
             @autoreleasepool {
                 pump(100);
             }
             final_settle_ms += 100;
-            const int n = layers_alive();
-            same_for = n == final_layers ? same_for + 1 : 0;
-            final_layers = n;
+            final_layers = layers_alive_now();
         }
         finish();
         {
@@ -757,7 +754,11 @@ int main(int argc, char** argv) {
         j.arr("preloaded");
         for (const std::string& lib : preloaded)
             j.str(nullptr, lib);
+        j.end_arr().arr("preload_failed");
+        for (const std::string& lib : preload_failed)
+            j.str(nullptr, lib);
         j.end_arr();
+        j.boolean("footprint_detail_requested", g_footprint_detail);
         // Every image added from the start of the plug-in load: path, ms after load start, ms
         // since the previous add, and whether it was added during load() (before the editor).
         j.arr("image_loads");
@@ -794,13 +795,19 @@ int main(int argc, char** argv) {
         j.arr("steps");
         for (size_t i = 0; i < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
-            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu, intervals;
+            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu, intervals, ft;
             {
-                std::vector<double> ft = s.frame_times;
-                std::sort(ft.begin(), ft.end());
-                for (size_t k = 1; k < ft.size(); ++k)
-                    intervals.push_back(ft[k] - ft[k - 1]);
+                std::lock_guard<std::mutex> lk(g_mu);
+                for (auto& u : g_screen_updates)
+                    if (u.first >= s.start_ms && u.first < s.end_ms)
+                        ft.push_back(u.first);
             }
+            std::sort(ft.begin(), ft.end());
+            for (size_t k = 1; k < ft.size(); ++k)
+                intervals.push_back(ft[k] - ft[k - 1]);
+            int presents_after_end = 0;
+            for (double t : s.presents)
+                presents_after_end += t > s.end_ms;
             int render_errors = 0;
             for (size_t k = 1; k < s.drawables.size(); ++k)
                 gaps.push_back(s.drawables[k] - s.drawables[k - 1]);
@@ -843,15 +850,21 @@ int main(int argc, char** argv) {
             j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
             j.integer("blocks_over_budget", over)
                 .integer("blocks_over_budget_waiting", over_waiting);
-            j.num("block_cpu_ms_p99", pct(bl_cpu, .99)).integer("render_errors", render_errors);
-            j.num("block_cpu_ms_p50", pct(bl_cpu, .5));
-            j.integer("frame_count", (long long)s.frame_times.size());
-            j.num("frame_interval_ms_p50", pct(intervals, .5), 2)
-                .num("frame_interval_ms_p95", pct(intervals, .95), 2);
-            {
+            j.integer("render_errors", render_errors).integer("block_count", (long long)bl.size());
+            // Percentiles of an empty sample are left out, never written as 0: a step with no
+            // audio blocks, fewer than two screen updates or no CPU frame has no such value.
+            if (!bl_cpu.empty())
+                j.num("block_cpu_ms_p99", pct(bl_cpu, .99))
+                    .num("block_cpu_ms_p50", pct(bl_cpu, .5));
+            j.integer("frame_count", (long long)ft.size());
+            if (!intervals.empty())
+                j.num("frame_interval_ms_p50", pct(intervals, .5), 2)
+                    .num("frame_interval_ms_p95", pct(intervals, .95), 2);
+            if (!s.cpu_frame_ms.empty()) {
                 std::vector<double> cf = s.cpu_frame_ms;
                 j.num("cpu_frame_ms_p95", pct(cf, .95), 3);
             }
+            j.integer("presents_after_end", presents_after_end);
             j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                   1);
             j.integer("transaction_presents", s.transaction_presents);
@@ -893,7 +906,8 @@ int main(int argc, char** argv) {
                 .num("close_ms", s.close_ms, 3)
                 .num("footprint_end_mb", s.footprint_end_mb, 2);
             j.num("gfx_dirty_mb", s.gfx_dirty_mb, 2)
-                .num("gfx_reclaimable_mb", s.gfx_reclaimable_mb, 2);
+                .num("gfx_reclaimable_mb", s.gfx_reclaimable_mb, 2)
+                .str("gfx_status", s.gfx_status);
             j.str("note", s.note).end_obj();
         }
         auto frames = [&](int gen) {

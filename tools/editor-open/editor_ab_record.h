@@ -28,9 +28,6 @@ struct Step {
     int drawables_no_window = 0;  // nextDrawable from a layer in no window (never composited)
     int presents_in_handler = 0;  // -present while an injected input event is being handled
     std::vector<double> presents; // -present call times (g_mu)
-    // Every frame the editor put up, however it drew it: Metal presents, drawRect: passes and
-    // CGImage contents sets (g_mu). Their spacing is the frame time a user sees.
-    std::vector<double> frame_times;
     std::vector<double> cpu_frame_ms; // wall time of each drawRect: pass (CPU-painted editors)
     int watch_frames = 0,
         watch_changed = 0; // watch op: frames seen and frames whose content changed
@@ -43,10 +40,40 @@ struct Step {
     // Graphics-tagged footprint at the step's end, from footprint(1), split as it reports it: the
     // GPU pool flips between dirty and reclaimable from run to run, so their sum is the allocation.
     double gfx_dirty_mb = -1, gfx_reclaimable_mb = -1;
+    std::string gfx_status = "disabled"; // ok, failed or disabled; see graphics_footprint
 };
 std::mutex g_mu;
 std::deque<Step> g_steps;
 Step* g_cur = nullptr; // g_mu for readers off the main thread; null once the run has ended
+// Screen updates the editor made, one per update however it drew it (g_mu): an in-window Metal
+// drawable that the compositor reports presented (its presentedTime, deduplicated, so several
+// submissions shown at one refresh are one update), or one main run-loop turn in which the editor
+// drew on the CPU (drawRect: passes and CGImage contents sets in that turn are one update). Each
+// is {probe ms, presentedTime or -1}. A step's frame times are the updates inside its window, so
+// an update after a step ended never counts for it.
+std::vector<std::pair<double, double>> g_screen_updates;
+void note_presented(double presented_time) {
+    if (presented_time <= 0) // never shown: dropped, or from a layer the compositor did not show
+        return;
+    const double t = now_ms() - (CACurrentMediaTime() - presented_time) * 1000.0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto it = g_screen_updates.rbegin();
+         it != g_screen_updates.rend() && it - g_screen_updates.rbegin() < 8; ++it)
+        if (it->second == presented_time)
+            return;
+    g_screen_updates.push_back({t, presented_time});
+}
+bool g_cpu_update_pending = false; // main thread
+void note_cpu_update() {
+    if (g_cpu_update_pending)
+        return;
+    g_cpu_update_pending = true;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      g_cpu_update_pending = false;
+      std::lock_guard<std::mutex> lk(g_mu);
+      g_screen_updates.push_back({now_ms(), -1});
+    });
+}
 NSView* g_root = nil;
 NSWindow* g_window = nil;
 size_t cur_drawables() {
@@ -133,7 +160,6 @@ void probe_present(id self, SEL sel, id drawable) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_cur) {
             g_cur->presents.push_back(t);
-            g_cur->frame_times.push_back(t);
             if ([NSThread isMainThread] && g_in_handler)
                 g_cur->presents_in_handler++;
         }
@@ -226,18 +252,32 @@ bool layer_in_window(CALayer* layer) {
 // was in the window, and under which open (g_mu). Refreshed on every pump.
 std::map<void*, std::pair<int, bool>> g_layer_in_window;
 enum class InWin { no, yes, unknown };
-void refresh_layer_cache() {
-    NSArray* layers = nil;
-    {
+// How many of the editor's CAMetalLayers are still alive. The snapshot array retains what it lists,
+// so it lives and dies in its own pool: the count never keeps alive a layer it is counting.
+int layers_alive_now() {
+    int n = 0;
+    @autoreleasepool {
         std::lock_guard<std::mutex> lk(g_mu);
-        layers = g_layers ? [g_layers allObjects] : nil;
+        n = g_layers ? (int)[g_layers allObjects].count : 0;
     }
-    if (!layers.count)
-        return;
+    return n;
+}
+void refresh_layer_cache() {
     const int gen = g_gen;
     std::vector<std::pair<void*, bool>> seen;
-    for (CALayer* l in layers)
-        seen.push_back({(__bridge void*)l, layer_in_window(l)});
+    // The snapshot array retains every layer it lists; its own pool releases it here, so the
+    // probe never keeps alive a layer it is watching for.
+    @autoreleasepool {
+        NSArray* layers = nil;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            layers = g_layers ? [g_layers allObjects] : nil;
+        }
+        for (CALayer* l in layers)
+            seen.push_back({(__bridge void*)l, layer_in_window(l)});
+    }
+    if (seen.empty())
+        return;
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto& [ptr, in] : seen)
         g_layer_in_window[ptr] = {gen, in};
@@ -301,6 +341,10 @@ id probe_next_drawable(id self, SEL sel) {
           watch_frame(dd, wg);
         }];
     }
+    if (iw != InWin::no)
+        [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
+          note_presented(dd.presentedTime);
+        }];
     if (g_seek_content && iw == InWin::yes)
         [(id<MTLDrawable>)d addPresentedHandler:^(id<MTLDrawable> dd) {
           content_frame(dd, gen);
@@ -474,41 +518,58 @@ void on_cpu_draw(double ms) {
             g_cur->cpu_draws++;
             g_cur->cpu_draw_ms += ms;
             g_cur->cpu_frame_ms.push_back(ms);
-            g_cur->frame_times.push_back(now_ms());
         }
     }
+    note_cpu_update();
     ++g_open_cpu_draws;
     g_last_cpu_draw_end = now_ms();
     g_last_cpu_draw_forced = g_forcing;
 }
 // CPU paint paths that present by setting a CGImage as a layer's contents (no drawRect:, no
-// drawable): each such set on an in-window editor layer counts as a cpu_contents frame, and the
-// image is what first-content judges. AppKit's own layer-backed drawing sets backing-store objects,
-// not CGImages, so a drawRect: editor is not counted twice. Main thread only.
+// drawable): each such set on an in-window editor layer counts as a cpu_contents frame. While the
+// open seeks first content, every image is judged as it is set, so a content image followed by a
+// blank one on another layer is not lost; during a watch each image is fingerprinted, as a Metal
+// frame is. No image is kept. AppKit's own layer-backed drawing sets backing-store objects, not
+// CGImages, so a drawRect: editor is not counted twice. Main thread only.
 IMP g_orig_set_contents = nullptr;
 int g_open_cpu_contents = 0;
-double g_last_contents_at = -1;
-CGImageRef g_last_contents = nullptr; // retained
 bool layer_in_window(CALayer* layer);
 extern bool g_sampling;
+bool image_blank(CGImageRef img);
+uint64_t image_fingerprint(CGImageRef img);
+void watch_note(uint64_t f);
+extern std::atomic<bool> g_watching;
 void probe_set_contents(CALayer* self, SEL sel, id contents) {
     reinterpret_cast<void (*)(id, SEL, id)>(g_orig_set_contents)(self, sel, contents);
-    if (!contents || g_sampling || ![NSThread isMainThread] ||
+    if (![NSThread isMainThread] || g_sampling || !contents ||
         CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID() || !g_root ||
         !layer_in_window(self))
         return;
+    const double t = now_ms();
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_cur) {
+        if (g_cur)
             g_cur->cpu_contents++;
-            g_cur->frame_times.push_back(now_ms());
-        }
     }
-    if (g_last_contents)
-        CGImageRelease(g_last_contents);
-    g_last_contents = CGImageRetain((__bridge CGImageRef)contents);
-    g_last_contents_at = now_ms();
     ++g_open_cpu_contents;
+    note_cpu_update();
+    CGImageRef img = (__bridge CGImageRef)contents;
+    if (g_seek_content && !image_blank(img))
+        note_content(t, "cpu_contents", g_gen);
+    if (g_watching)
+        watch_note(image_fingerprint(img));
+}
+// Content an editor put in its layers before they entered the window (a one-shot image set at
+// creation) is on screen as soon as the window shows it: judged once, at attach.
+void judge_existing_contents(CALayer* layer, int gen, double t) {
+    if (!layer)
+        return;
+    id c = layer.contents;
+    if (c && CFGetTypeID((__bridge CFTypeRef)c) == CGImageGetTypeID() &&
+        !image_blank((__bridge CGImageRef)c))
+        note_content(t, "cpu_contents", gen);
+    for (CALayer* sub in layer.sublayers)
+        judge_existing_contents(sub, gen, t);
 }
 // True if the image is blank by the frame gates' test (or unreadable).
 bool frame_blank(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px);
@@ -526,6 +587,20 @@ bool image_blank(CGImageRef img) {
     CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
     CGContextRelease(ctx);
     return frame_blank(px, w, h, w);
+}
+uint64_t fingerprint(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px);
+uint64_t image_fingerprint(CGImageRef img) {
+    const size_t w = 64, h = 48;
+    std::vector<uint8_t> px(w * h * 4);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx =
+        CGBitmapContextCreate(px.data(), w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx)
+        return 0;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+    CGContextRelease(ctx);
+    return fingerprint(px, w, h, w);
 }
 // Image loads: dyld reports each image as it is added; the gap from the previous add is that
 // image's share of the plug-in's load time (mapping, binding and the previous image's work).

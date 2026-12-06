@@ -22,20 +22,34 @@ load cannot read as a plug-in overrun.
 
 What the comparison controls for, so a difference is the plug-in's and not the harness's:
 
-- Load time is measured after the probe loads every system library any Mach-O in the bundle links
-  (`preloaded` in each run), as a host has them loaded already; both builds are treated the same.
-- Each bundle's code-directory hash is pinned when the comparison starts, and a run refuses a
-  bundle rebuilt or replaced at the same path.
+- Load time is measured after the probe loads every system library any Mach-O in the bundle links,
+  as a host has them loaded already; both builds are treated the same. Each run records what was
+  meant to be preloaded, what the probe loaded (`preloaded`) and what failed (`preload_failed`).
+  A run with a failed or missing preload makes the load-time row inconclusive, and a Mach-O whose
+  links cannot be read stops the run.
+- Every file in each bundle (executable, bundled libraries, resources) is hashed when the
+  comparison starts. Each run checks the bundle again after any quiet-window wait and after the
+  probe exits, and refuses a bundle rebuilt or replaced in between.
 - Editor creation, attach, window ordering and close each drain their own autorelease pool, as a
   host's event loop does, so a closed editor is not kept alive by the probe.
 - Layers alive 400 ms after a reopen's close measure teardown latency and are reported; retention
-  is the gated count after the final close, polled until it settles (at most 2 s).
+  is the gated count after the final close, polled until it settles (at most 2 s). Both count
+  CAMetalLayers only, so an editor that draws on the CPU shows 0 in either. Runs saved before the
+  final-close count existed keep the per-close growth gated when they are re-judged.
 - An editor that paints by setting CGImage layer contents counts those as CPU frames
   (`cpu_contents`) beside `drawRect:` draws, and its first non-blank image is first content.
-- Presents are also judged per second over the interaction steps, since an editor that animates
-  at vsync presents in proportion to how long a step lasts.
+- Presents are judged per second over the interaction steps, since an editor that animates at
+  vsync presents in proportion to how long a step lasts; the raw count is reported only.
+- Interaction steps are the steps that ran an input op (click, drag, key, resize and the rest) or
+  injected events, whatever their labels. Watch, idle, open, reopen and close steps are not
+  interaction, so watch time and teardown cannot dilute or dominate those rows.
+- A statistic over too small a sample is absent, not zero: a step with fewer than two frames has
+  no frame interval and a step with no audio block has no audio CPU. A row observed on some runs
+  and not others, or on one side only, is inconclusive.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
   each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
+  Each run records whether the detail was requested and each step whether its reading succeeded.
+  A requested reading that failed on any step makes the row inconclusive; a measured 0 is a value.
 
 Copy `editor_ab.py` together with `quiet_window.py` if you run them from another directory.
 

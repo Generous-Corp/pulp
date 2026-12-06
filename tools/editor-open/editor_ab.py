@@ -42,7 +42,11 @@ The frame gates judge only frames presented while the layer was in the host wind
 a layer in no window reach no screen.
   reopen                with a `reopen <n> <ms>` step: every reopen reaches first content no
                         slower than A's (median, within A's floor), and the physical footprint
-                        and the editor layers still alive after each close grow no faster than A's
+                        after each close grows no faster than A's. The CAMetalLayers alive 400 ms
+                        after each close are reported (teardown latency); retention is the
+                        layers_alive_after_final_close row, counted once teardown settles after the
+                        final close. Runs saved without that row keep the per-close layer growth
+                        gated.
 
 no-empty-frame and size-stable judge every open: the first one and each reopen.
 
@@ -84,14 +88,46 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 NOT_INTERACTION = ("audio_editor_closed", "editor_open", "state", "end", "final_close")
+# Script ops that drive the editor. A step that ran one of them is an interaction step.
+INPUT_OPS = frozenset({"click", "rclick", "drag", "move", "key", "text", "scroll", "resize", "live_resize",
+                       "set_param"})
 
 
-def interaction(name: str) -> bool:
-    return name not in NOT_INTERACTION and not name.startswith("idle") and not name.startswith("watch")
+def lifecycle(step) -> bool:
+    """Open, reopen and close steps, and the audio-only and state steps: the editor's lifecycle,
+    not a user driving it."""
+    name = step["name"]
+    return (name in NOT_INTERACTION or name.startswith("reopen_")
+            or "reopen" in (step.get("ops") or ()))
+
+
+def interaction(step) -> bool:
+    """A step that drove the editor, judged by what it recorded, not by its label: it ran an input
+    op or injected events, and it is not a lifecycle step. A watch or idle step under any label is
+    not interaction. Runs recorded without "ops" fall back to the label (idle*, watch*)."""
+    if lifecycle(step):
+        return False
+    ops = step.get("ops")
+    if ops is None:
+        return not step["name"].startswith(("idle", "watch"))
+    return any(o in INPUT_OPS for o in ops) or step.get("events", 0) > 0
+
+
+def named(*names):
+    return lambda s: s["name"] in names
+
+
+def idle_step(step) -> bool:
+    return step["name"].startswith("idle") and not interaction(step)
+
+
+def any_step(step) -> bool:
+    return True
 
 
 def steps(run, pred):
-    return [s for s in run["steps"] if pred(s["name"])]
+    """The steps of a run that pred (a function of the step) selects."""
+    return [s for s in run["steps"] if pred(s)]
 
 
 def ssum(run, pred, key):
@@ -116,8 +152,9 @@ def cpu_drawn(run):
 
 
 def smax_present(run, pred, key):
-    """Largest value of key over matching steps, or None when no step recorded it."""
-    v = [s[key] for s in steps(run, pred) if key in s]
+    """Largest value of key over matching steps, or None when no step observed it (see sampled)."""
+    v = [sampled(s, key) for s in steps(run, pred)]
+    v = [x for x in v if x is not None]
     return max(v) if v else None
 
 
@@ -131,20 +168,76 @@ def rt_policy_problem(runs):
     return None
 
 
+class _Missing:
+    """A required observation that is absent: requested and not delivered. It is never a value and
+    never "not applicable": a row that meets one is INCONCLUSIVE."""
+
+    def __repr__(self):
+        return "MISSING"
+
+
+MISSING = _Missing()
+
+# Sampled statistics and the sample count each needs. A statistic over too small a sample is
+# absent, not zero: a step with one frame has no interval, a step with no audio block has no CPU
+# percentile. Older probes wrote 0 there, so a value whose count is below the minimum is dropped.
+SAMPLE_COUNT = {"frame_interval_ms_p50": ("frame_count", 2), "frame_interval_ms_p95": ("frame_count", 2),
+                "block_cpu_ms_p50": ("block_count", 1), "block_cpu_ms_p99": ("block_count", 1)}
+
+
+def sampled(step, key):
+    """step[key] when the step observed it over a large enough sample, else None."""
+    if key not in step or step[key] is None or step[key] < 0:
+        return None
+    need = SAMPLE_COUNT.get(key)
+    if need and need[0] in step and step[need[0]] < need[1]:
+        return None
+    return step[key]
+
+
 def step_value(run, name, key):
-    v = [s[key] for s in run["steps"] if s["name"] == name and s.get(key, -1) >= 0]
+    v = [sampled(s, key) for s in run["steps"] if s["name"] == name]
+    v = [x for x in v if x is not None]
     return v[0] if v else None
 
 
+def gfx_requested(run):
+    """True or False when the probe recorded whether graphics footprint detail was requested; None
+    for a run from a probe that did not record it."""
+    return run.get("footprint_detail_requested")
+
+
+def gfx_values(run, pred, read):
+    """Graphics footprint values of the selected steps. A requested measurement that any selected
+    step failed to deliver makes the whole run MISSING; one that was not requested is None. A
+    measured 0 is a value."""
+    sel = steps(run, pred)
+    requested = gfx_requested(run)
+    if requested is False or not sel:
+        return None
+    vals = []
+    for s in sel:
+        status = s.get("gfx_status")
+        d, r = s.get("gfx_dirty_mb", -1), s.get("gfx_reclaimable_mb", -1)
+        if requested is None and status is None:
+            # A probe that did not record the request: a negative value is "not collected".
+            if d >= 0 and r >= 0:
+                vals.append(read(s))
+            continue
+        if status != "ok" or d < 0 or r < 0:
+            return MISSING
+        vals.append(read(s))
+    if not vals:
+        return MISSING if requested else None
+    return max(vals)
+
+
 def gfx_sum(run, pred):
-    v = [s["gfx_dirty_mb"] + s["gfx_reclaimable_mb"] for s in run["steps"]
-         if pred(s["name"]) and s.get("gfx_dirty_mb", -1) >= 0 and s.get("gfx_reclaimable_mb", -1) >= 0]
-    return max(v) if v else None
+    return gfx_values(run, pred, lambda s: s["gfx_dirty_mb"] + s["gfx_reclaimable_mb"])
 
 
 def gfx_max(run, pred, key):
-    v = [s[key] for s in run["steps"] if pred(s["name"]) and s.get(key, -1) >= 0]
-    return max(v) if v else None
+    return gfx_values(run, pred, lambda s: s[key])
 
 
 def frames_of(run, pred):
@@ -188,17 +281,19 @@ METRICS = [
     # Footprint after open and after the interaction steps (informational).
     ("footprint_after_open_mb", lambda r: step_value(r, "editor_open", "footprint_end_mb"), 0.0, False),
     ("footprint_after_interaction_mb", lambda r: max([s["footprint_end_mb"] for s in r["steps"]
-                                                      if interaction(s["name"]) and s.get("footprint_end_mb", -1) > 0] or [0]) or None, 0.0, False),
+                                                      if interaction(s) and s.get("footprint_end_mb", -1) > 0] or [0]) or None, 0.0, False),
     # The GPU pool flips between dirty and reclaimable run to run; dirty plus reclaimable is the
     # allocation (gated), dirty is shown beside it. Needs EDITOR_AB_FOOTPRINT_DETAIL=1.
-    ("gfx_alloc_after_open_mb", lambda r: gfx_sum(r, lambda n: n == "editor_open"), 4.0, True),
+    ("gfx_alloc_after_open_mb", lambda r: gfx_sum(r, named("editor_open")), 4.0, True),
     ("gfx_alloc_after_interaction_mb", lambda r: gfx_sum(r, interaction), 4.0, True),
     ("gfx_dirty_after_interaction_mb", lambda r: gfx_max(r, interaction, "gfx_dirty_mb"), 0.0, False),
     ("interaction_main_ms", lambda r: ssum(r, interaction, "event_ms_total"), 2.0, True),
     ("interaction_main_ms_max_event", lambda r: smax(r, interaction, "event_ms_max"), 1.0, True),
-    ("interaction_presents", lambda r: frames_of(r, interaction), 2.0, True),
+    # Raw frame count: reported, not gated. It grows with how long a step lasts, so the rate below
+    # is what is judged.
+    ("interaction_presents", lambda r: frames_of(r, interaction), 2.0, False),
     ("interaction_cpu_ms", lambda r: ssum(r, interaction, "cpu_ms"), 10.0, True),
-    ("idle_cpu_ms", lambda r: ssum(r, lambda n: n.startswith("idle"), "cpu_ms"), 10.0, True),
+    ("idle_cpu_ms", lambda r: ssum(r, idle_step, "cpu_ms"), 10.0, True),
     ("resize_step_main_ms_p95", lambda r: (lambda v: sorted(v)[int(0.95 * (len(v) - 1))] if v else 0.0)(
         [m for s in r["steps"] for m in s.get("resize_step_main_ms", [])]), 1.0, True),
     # 0.5 ms is a fifth of a 128-sample block at 48 kHz: below that, p99 moves with host load.
@@ -207,10 +302,10 @@ METRICS = [
     # overruns that waited are reported beside it.
     ("block_cpu_ms_p99_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p99"), 0.5, True),
     ("block_ms_p99_editor_in_use", lambda r: smax(r, interaction, "block_ms_p99"), 0.5, False),
-    ("blocks_over_budget_computing", lambda r: ssum(r, lambda n: True, "blocks_over_budget")
-     - ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, True),
-    ("blocks_over_budget", lambda r: ssum(r, lambda n: True, "blocks_over_budget"), 0.0, False),
-    ("blocks_over_budget_waiting", lambda r: ssum(r, lambda n: True, "blocks_over_budget_waiting"), 0.0, False),
+    ("blocks_over_budget_computing", lambda r: ssum(r, any_step, "blocks_over_budget")
+     - ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, True),
+    ("blocks_over_budget", lambda r: ssum(r, any_step, "blocks_over_budget"), 0.0, False),
+    ("blocks_over_budget_waiting", lambda r: ssum(r, any_step, "blocks_over_budget_waiting"), 0.0, False),
     # Informational: not comparable across UI stacks or not lower-is-better.
     ("interaction_inval_full", lambda r: ssum(r, interaction, "inval_full"), 0.0, False),
     ("editor_create_to_attached_ms", lambda r: r["editor_open_ms"], 0.0, False),
@@ -267,12 +362,24 @@ def summarize(a_runs, b_runs):
             vb = [r["load_ms"] for r in b_runs[1:]] or [r["load_ms"] for r in b_runs]
         else:
             va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
+        missing = any(x is MISSING for x in va + vb)
+        absent = [x is None or (isinstance(x, float) and math.isnan(x)) for x in va + vb]
+        if name == "load_ms_warm":
+            problems = [p for p in map(preload_problem, a_runs + b_runs) if p]
+            missing = missing or bool(problems)
+        va = [None if x is MISSING else x for x in va]
+        vb = [None if x is MISSING else x for x in vb]
         ma, mb, floor = median(va), median(vb), spread(va)
         verdict = "info"
         if gated:
-            if ma is None and mb is None and name in OPTIONAL_ROWS:
+            if missing:
+                # Requested and not delivered on some run: neither a value nor not-applicable.
+                verdict = "INCONCLUSIVE"
+            elif all(absent) and name in OPTIONAL_ROWS:
                 verdict = "n/a"
-            elif ma is None or mb is None:
+            elif any(absent):
+                # Observed on some runs and not on others: the median of the rest would hide the
+                # runs that saw nothing.
                 verdict = "INCONCLUSIVE"
             else:
                 verdict = "pass" if mb <= ma + floor + eps else "FAIL"
@@ -296,7 +403,7 @@ def gates(a_runs, b_runs):
 
     def handler_frames(r):
         return sum(s.get("drawables_in_handler", 0) + s.get("presents_in_handler", 0)
-                   for s in r["steps"] if interaction(s["name"]))
+                   for s in r["steps"] if interaction(s))
     worst = max(handler_frames(r) for r in b_runs)
     g("input-handler-frames", "pass" if worst == 0 else "FAIL",
       f"B worst run: {worst} drawables/presents inside input handlers or resize steps "
@@ -334,7 +441,7 @@ def gates(a_runs, b_runs):
                                       "resize presents nothing and must not count as one frame per step")
     elif not b_rf:
         g("resize-one-frame", "INCONCLUSIVE", "no live_resize step in the script")
-    elif sum(b_rf) == 0 and all(r and sum(cpu_frames(x) for x in steps(r, lambda n: n == "live_resize")) for r in b_runs):
+    elif sum(b_rf) == 0 and all(r and sum(cpu_frames(x) for x in steps(r, named("live_resize"))) for r in b_runs):
         g("resize-one-frame", "INCONCLUSIVE", "B draws on the CPU (no Metal frames to count)")
     else:
         a_cpu = all(cpu_drawn(r) for r in a_runs)
@@ -345,6 +452,11 @@ def gates(a_runs, b_runs):
         g("resize-one-frame", "pass" if ok else "FAIL",
           f"B frames per resize step median {statistics.median(b_rf)} max {max(b_rf)} "
           f"(A median {statistics.median(a_rf) if a_rf else 'n/a'} max {max(a_rf) if a_rf else 'n/a'})")
+
+    def updates(st):
+        # What the editor put on screen in the step: Metal presents plus CGImage contents sets, so
+        # an editor that repaints by setting layer contents is not read as idle.
+        return st.get("presents", st.get("frames", 0)) + st.get("cpu_contents", 0)
 
     wa = [watch_steps(r) for r in a_runs]
     wb = [watch_steps(r) for r in b_runs]
@@ -357,8 +469,8 @@ def gates(a_runs, b_runs):
         for n in names:
             a_changed = median([w[n]["watch_changed"] for w in wa if n in w])
             b_changed = median([w[n]["watch_changed"] for w in wb if n in w])
-            b_presents = median([w[n].get("presents", w[n].get("frames", 0)) for w in wb if n in w])
-            a_pres = [w[n].get("presents", w[n].get("frames", 0)) for w in wa if n in w]
+            b_presents = median([updates(w[n]) for w in wb if n in w])
+            a_pres = [updates(w[n]) for w in wa if n in w]
             if a_changed is None or b_changed is None:
                 continue
             if a_changed == 0:
@@ -387,8 +499,8 @@ def gates(a_runs, b_runs):
     # The gate counts computing overruns against A's; waiting ones are reported. Run with
     # --rt-audio (a DAW's thread policy) for a verdict that host load cannot move.
     def computing(r):
-        return ssum(r, lambda n: True, "blocks_over_budget") - ssum(r, lambda n: True, "blocks_over_budget_waiting")
-    over = max(ssum(r, lambda n: True, "blocks_over_budget") for r in b_runs)
+        return ssum(r, any_step, "blocks_over_budget") - ssum(r, any_step, "blocks_over_budget_waiting")
+    over = max(ssum(r, any_step, "blocks_over_budget") for r in b_runs)
     comp_b, comp_a = max(computing(r) for r in b_runs), max(computing(r) for r in a_runs)
     rt_bad = rt_policy_problem(a_runs + b_runs)
     if ra is None or rb is None:
@@ -425,11 +537,16 @@ def gates(a_runs, b_runs):
         # Layers alive 400 ms after a close measure how fast a layer dies, not whether it is kept
         # (a Pulp-UI editor's layers take longer than that and are all gone by 2 s), so they are
         # reported; retention is gated by layers_alive_after_final_close, read once teardown settles.
-        leak = fb_ > fa_ + 2.0
+        # Runs recorded before that count existed carry only the per-reopen count, so for them it
+        # stays gated: replaying older evidence must not drop the retention check it was judged by.
+        legacy = not all("layers_alive_after_final_close" in r for r in a_runs + b_runs)
+        leak = fb_ > fa_ + 2.0 or (legacy and lb_ > la_)
+        layer_note = ("gated: these runs have no final-close count" if legacy
+                      else "teardown latency, informational")
         g("reopen", "FAIL" if slow or leak else "pass",
           f"reopen to content B {median(cb)} ms vs A {median(ca)} ms (A floor {a_floor:.1f}); per reopen, "
-          f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB; layers alive 400 ms after close (teardown latency, "
-          f"informational) growth B {lb_:.1f} vs A {la_:.1f}")
+          f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB; layers alive 400 ms after close ({layer_note}) "
+          f"growth B {lb_:.1f} vs A {la_:.1f}")
 
     # Audio with the editor in use, aligned on the first input event: B against A must null as
     # deeply as A's own runs null against each other (within 3 dB).
@@ -722,18 +839,47 @@ def run_in_own_group(cmd, timeout, env=None):
 SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
 
 
-def linked_libraries(macho, otool=("otool", "-L")):
-    """Install names a Mach-O loads (LC_LOAD_DYLIB, weak, reexport), per otool -L; [] if not Mach-O."""
+MACHO_MAGICS = {bytes.fromhex(m) for m in ("feedfacf", "cffaedfe", "feedface", "cefaedfe", "cafebabe", "bebafeca")}
+
+
+def is_macho(path):
     try:
-        out = subprocess.run([*otool, str(macho)], capture_output=True, text=True, encoding="utf-8",
-                             errors="replace", timeout=30).stdout
-    except (OSError, subprocess.TimeoutExpired):
+        with open(path, "rb") as f:
+            return f.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+class DiscoveryError(RuntimeError):
+    """The libraries a bundle links could not be read, so the preload set is unknown."""
+
+
+def linked_libraries(macho, otool=("otool", "-L")):
+    """Install names a Mach-O loads (LC_LOAD_DYLIB, weak, reexport), per otool -L; [] for a file
+    that is not Mach-O. A Mach-O that otool cannot read raises DiscoveryError: an unknown link set is
+    not an empty one."""
+    if not is_macho(macho):
         return []
+    try:
+        r = subprocess.run([*otool, str(macho)], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise DiscoveryError(f"{macho}: {' '.join(otool)} failed: {e}") from e
+    # otool reports an unreadable object on stdout and still exits 0, so success is a header line
+    # naming the file (one per architecture in a universal binary), not the exit status.
+    lines = r.stdout.splitlines()
+    head = str(macho)
+    headers = [x for x in lines if x == f"{head}:" or (x.startswith(f"{head} (architecture ") and x.endswith("):"))]
+    if r.returncode != 0 or not headers:
+        out = (r.stdout + r.stderr).strip()[-300:]
+        raise DiscoveryError(f"{macho}: {' '.join(otool)} could not read it (exit {r.returncode}): {out}")
     names = []
-    for line in out.splitlines()[1:]:
+    for line in lines:
         line = line.strip()
         if line and " (compatibility version" in line:
-            names.append(line.split(" (compatibility version")[0])
+            name = line.split(" (compatibility version")[0]
+            if name not in names:
+                names.append(name)
     return names
 
 
@@ -756,6 +902,24 @@ def preload_list(bundle, linked=linked_libraries):
     return sorted(libs)
 
 
+def preload_problem(run):
+    """Why this run's load time was not taken with the intended system libraries loaded, or None.
+    The runner records what it asked the probe to preload; the probe records what it loaded and
+    what failed. A run without both records is not comparable on load time."""
+    intended = run.get("_preload_intended")
+    if intended is None:
+        return "the run does not record which libraries were meant to be preloaded"
+    failed = run.get("preload_failed")
+    if not isinstance(failed, list):
+        return "the probe did not report preload failures"
+    if failed:
+        return f"{len(failed)} preload(s) failed: {failed[:3]}"
+    missing = sorted(set(intended) - set(run.get("preloaded") or []))
+    if missing:
+        return f"{len(missing)} intended preload(s) not loaded: {missing[:3]}"
+    return None
+
+
 def foreign_images(bundle, loaded_images):
     """Why the loaded plug-in images are not the bundle asked for, or None.
 
@@ -776,31 +940,56 @@ def foreign_images(bundle, loaded_images):
     return None
 
 
-def bundle_cdhash(bundle):
-    """The code-directory hash of the bundle's executable as codesign reports it, or None."""
-    r = subprocess.run(["codesign", "-dvvv", str(bundle)], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=60)
-    for line in (r.stderr + r.stdout).splitlines():
-        if line.startswith("CDHash="):
-            return line.split("=", 1)[1].strip()
-    return None
+def bundle_identity(bundle):
+    """A digest of every file in the bundle: its executable, bundled dylibs and frameworks, and
+    resources, each by content (a symlink by its target). A bundled library rebuilt on its own
+    changes it as surely as the executable does. Raises SystemExit when the bundle holds no file,
+    since an identity that cannot be read is never equal to another."""
+    import hashlib
+    root = Path(bundle)
+    if not root.is_dir():
+        raise SystemExit(f"editor_ab: {bundle}: not a bundle directory, so its identity cannot be pinned")
+    entries = []
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root).as_posix()
+        if p.is_symlink():
+            entries.append(f"L {rel} {os.readlink(p)}")
+        elif p.is_file():
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            entries.append(f"F {rel} {h.hexdigest()}")
+    if not any(e.startswith("F ") for e in entries):
+        raise SystemExit(f"editor_ab: {bundle}: no files, so its identity cannot be pinned")
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
 
 
-def check_same_build(bundle, pinned, cdhash=bundle_cdhash):
+def check_same_build(bundle, pinned, identity=bundle_identity):
     """Refuse a run whose bundle is no longer the build the comparison started with: a bundle
-    rebuilt or replaced at the same path passes the path guard but is a different binary."""
-    now = cdhash(bundle)
-    if pinned.get(str(bundle)) != now:
+    rebuilt or replaced at the same path passes the path guard but is a different build."""
+    then = pinned.get(str(bundle))
+    if not then:
+        raise SystemExit(f"editor_ab: {bundle} has no pinned identity; pin every bundle before the first run")
+    now = identity(bundle)
+    if then != now:
         raise SystemExit(f"editor_ab: {bundle} changed since the comparison started "
-                         f"(CDHash {pinned.get(str(bundle))} then, {now} now); rerun against one build")
+                         f"(identity {then[:12]} then, {now[:12]} now); rerun against one build")
 
 
 def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
-    if getattr(args, "pinned_cdhash", None) is not None:
-        check_same_build(bundle, args.pinned_cdhash)
+    pinned = getattr(args, "pinned_identity", None)
     # Another agent's quiet window (quiet_window.py) means its timings need this host to itself.
     import quiet_window
     quiet_window.wait_for_quiet(args.owner, log=lambda m: print(f"editor_ab: {m}", file=sys.stderr))
+    # The bundle is checked after the wait, which can be long enough for a rebuild, and again
+    # after the run, so the run measured the pinned build from start to end.
+    if pinned is not None:
+        check_same_build(bundle, pinned)
+    try:
+        intended = preload_list(bundle)
+    except DiscoveryError as e:
+        raise SystemExit(f"editor_ab: cannot list the libraries {bundle} links: {e}")
     cmd = [str(probe), "--format", args.format, "--plugin", bundle, "--scale", str(scale),
            "--out", str(out_json), "--wav", str(out_wav), *extra]
     if args.script:
@@ -809,9 +998,11 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--instrument"]
     if args.rt_audio:
         cmd += ["--rt-audio"]
-    for lib in preload_list(bundle):
+    for lib in intended:
         cmd += ["--preload", lib]
     r = run_in_own_group(cmd, timeout=600)
+    if pinned is not None:
+        check_same_build(bundle, pinned)
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
     data = json.loads(Path(out_json).read_text(encoding="utf-8"))
@@ -825,6 +1016,7 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     if problem:
         raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
     data["_wav"] = str(Path(out_wav).resolve())
+    data["_preload_intended"] = intended
     return data
 
 
@@ -946,10 +1138,14 @@ def main(argv=None):
         return 2
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    # Pin each bundle's build: every run checks it is still the same binary.
-    args.pinned_cdhash = {str(b): bundle_cdhash(b) for b in (args.a, args.b)}
+    # Pin each bundle's build: every run checks it is still the same build, file for file.
+    try:
+        args.pinned_identity = {str(b): bundle_identity(b) for b in (args.a, args.b)}
+    except SystemExit as e:
+        print(e, file=sys.stderr)
+        return 2
     saved = {"meta": {"label": args.label, "a": args.a, "b": args.b, "format": args.format, "runs": args.runs,
-                      "script": args.script, "scales": scales}, "runs": {}}
+                      "script": args.script, "scales": scales, "identity": args.pinned_identity}, "runs": {}}
     try:
         for scale in scales:
             runs = {"a": [], "b": []}

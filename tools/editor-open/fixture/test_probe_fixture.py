@@ -40,7 +40,7 @@ class Ctx:
         self.tmp = Path(tmp)
         self.n = 0
 
-    def run(self, mode, *args, editor=False, bundle=None, script=None, timeout=90):
+    def run(self, mode, *args, editor=False, bundle=None, script=None, timeout=90, env_extra=None):
         """Run the probe in `mode`; returns (exit code, parsed JSON or None, stderr, run dir)."""
         self.n += 1
         d = self.tmp / f"run{self.n}-{mode}"
@@ -54,7 +54,7 @@ class Ctx:
             sp = d / "editor.script"
             sp.write_text(script, encoding="utf-8")
             cmd += ["--script", str(sp)]
-        env = dict(os.environ, EDITOR_AB_FIXTURE_MODE=mode)
+        env = dict(os.environ, EDITOR_AB_FIXTURE_MODE=mode, **(env_extra or {}))
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout)
         data = load_observations(out) if out.exists() else None
@@ -338,6 +338,75 @@ def windowed_cases_skip_without_a_gui_session(ctx):
     return f
 
 
+SAMPLE = Path(__file__).resolve().parent / "footprint-sample.txt"
+
+
+@case()
+def graphics_footprint_reports_how_it_was_read(ctx):
+    """The graphics footprint is a measured value only when footprint(1) ran and was understood: a
+    known sample sums its graphics lines, output without graphics lines is a measured 0, and a
+    failed or unrecognised run reads failed, never a number."""
+    f = []
+    no_graphics = ctx.tmp / "no-graphics.txt"
+    no_graphics.write_text("".join(l for l in SAMPLE.read_text(encoding="utf-8").splitlines(True)
+                                   if "(graphics)" not in l), encoding="utf-8")
+    cases = [
+        ("sample", {"EDITOR_AB_FOOTPRINT_DETAIL": "1", "EDITOR_AB_FOOTPRINT_CMD": f"cat '{SAMPLE}'"}, "ok", (304.12, 4.5)),
+        ("zero", {"EDITOR_AB_FOOTPRINT_DETAIL": "1", "EDITOR_AB_FOOTPRINT_CMD": f"cat '{no_graphics}'"}, "ok", (0.0, 0.0)),
+        ("exit-1", {"EDITOR_AB_FOOTPRINT_DETAIL": "1", "EDITOR_AB_FOOTPRINT_CMD": "false"}, "failed", (-1, -1)),
+        ("garbage", {"EDITOR_AB_FOOTPRINT_DETAIL": "1", "EDITOR_AB_FOOTPRINT_CMD": "echo nothing useful"}, "failed", (-1, -1)),
+        ("disabled", {"EDITOR_AB_FOOTPRINT_DETAIL": "0"}, "disabled", (-1, -1)),
+    ]
+    for label, env, status, (dirty, recl) in cases:
+        rc, d, err, _ = ctx.run("good", env_extra=env)
+        d = observed(f, label, rc, d, err)
+        if not d:
+            continue
+        check(f, d.get("footprint_detail_requested") is (label != "disabled"),
+              f"{label}: footprint_detail_requested {d.get('footprint_detail_requested')!r}")
+        for s in d["steps"]:
+            got = (s.get("gfx_status"), s.get("gfx_dirty_mb"), s.get("gfx_reclaimable_mb"))
+            ok = got[0] == status and abs(got[1] - dirty) < 0.02 and abs(got[2] - recl) < 0.02
+            check(f, ok, f"{label}: step {s['name']} read {got!r}, want {(status, dirty, recl)!r}")
+    return f
+
+
+@case()
+def empty_samples_have_no_percentiles(ctx):
+    """A percentile of an empty sample is left out, never written as 0, and the sample sizes are
+    reported: a step with fewer than two screen updates has no frame interval."""
+    f = []
+    rc, d, err, _ = ctx.run("good")
+    d = observed(f, "good", rc, d, err)
+    if not d:
+        return f
+    for s in d["steps"]:
+        n, b = s.get("frame_count"), s.get("block_count")
+        check(f, isinstance(n, int) and isinstance(b, int), f"{s['name']}: frame_count {n!r} block_count {b!r}")
+        if isinstance(n, int) and n < 2:
+            check(f, "frame_interval_ms_p95" not in s and "frame_interval_ms_p50" not in s,
+                  f"{s['name']}: {n} frames but an interval {s.get('frame_interval_ms_p95')!r}")
+        if isinstance(b, int):
+            check(f, ("block_cpu_ms_p50" in s) == (b > 0) and ("block_cpu_ms_p99" in s) == (b > 0),
+                  f"{s['name']}: {b} blocks, block_cpu_ms_p50 {s.get('block_cpu_ms_p50')!r}")
+    closed = step(d, "audio_editor_closed") or {}
+    check(f, closed.get("block_count", 0) > 0, f"audio_editor_closed block_count {closed.get('block_count')!r}")
+    return f
+
+
+@case()
+def preload_failures_are_reported(ctx):
+    """A system library that fails to preload is named in preload_failed, not silently dropped."""
+    f = []
+    good, bad = "/usr/lib/libz.1.dylib", "/usr/lib/libdoes-not-exist-editor-ab.dylib"
+    rc, d, err, _ = ctx.run("good", "--preload", good, "--preload", bad)
+    d = observed(f, "good", rc, d, err)
+    if d:
+        check(f, d.get("preloaded") == [good], f"preloaded {d.get('preloaded')!r}")
+        check(f, d.get("preload_failed") == [bad], f"preload_failed {d.get('preload_failed')!r}")
+    return f
+
+
 @case(windowed=True)
 def good_editor_reads_clean(ctx):
     """The well-behaved editor: attached, content early from Metal, every resize performed,
@@ -407,6 +476,14 @@ def reopen_releases_closed_editors(ctx):
     check(f, final.get("good") == 0, f"good: layers alive after the final close {final.get('good')!r}, must be 0")
     check(f, isinstance(final.get("leak_view"), int) and final["leak_view"] >= 4,
           f"leak_view: layers alive after the final close {final.get('leak_view')!r}, must count its kept views")
+    # An editor whose layer dies 1.2 s after its close is slow, not leaking: the count is followed
+    # until it reaches 0, up to 2 s, rather than read as retained once it stops moving.
+    rc, d, err, _ = ctx.run("release_late", editor=True, script="label a\nidle 200\n")
+    d = observed(f, "release_late", rc, d, err)
+    if d:
+        check(f, d.get("layers_alive_after_final_close") == 0 and d.get("final_close_settle_ms", 0) >= 1100,
+              f"release_late: layers alive {d.get('layers_alive_after_final_close')!r} after "
+              f"{d.get('final_close_settle_ms')!r} ms; the layer is released 1.2 s after close")
     return f
 
 
@@ -450,6 +527,74 @@ def a_contents_set_editor_reaches_content(ctx):
     if d:
         check(f, d.get("first_content_via") != "cpu_contents",
               f"contents_blank: blank images counted as content ({d.get('first_content_via')!r})")
+        # Nor through any other path: an editor that only ever shows background has no first content.
+        check(f, d.get("editor_first_content_ms", -1) < 0,
+              f"contents_blank: first content {d.get('editor_first_content_ms')} via {d.get('first_content_via')!r}")
+    return f
+
+
+@case(windowed=True)
+def contents_first_content_paths(ctx):
+    """Content set once before the editor is in a window is seen at attach, and a content image
+    followed in the same update by a background-only image on another layer still counts."""
+    f = []
+    for mode in ("contents_oneshot", "contents_multilayer"):
+        rc, d, err, _ = ctx.run(mode, editor=True, script="label a\nidle 300\n")
+        d = observed(f, mode, rc, d, err)
+        if not d:
+            continue
+        fc = d.get("editor_first_content_ms", -1)
+        check(f, d.get("first_content_via") == "cpu_contents" and 0 <= fc < 300,
+              f"{mode}: first content {fc} via {d.get('first_content_via')!r}")
+    return f
+
+
+@case(windowed=True)
+def screen_updates_are_counted_once(ctx):
+    """frame_count is one per screen update: two contents sets in one update are one frame, and a
+    Metal editor's frames are presented frames, no more than its presents."""
+    f = []
+    rc, d, err, _ = ctx.run("contents_multilayer", editor=True, script="label a\nidle 1000\n")
+    d = observed(f, "contents_multilayer", rc, d, err)
+    a = step(d, "a") if d else None
+    if a:
+        sets, frames = a.get("cpu_contents", 0), a.get("frame_count", 0)
+        check(f, sets >= 60 and 0.35 * sets <= frames <= 0.65 * sets,
+              f"contents_multilayer: {frames} frames for {sets} contents sets (two per update)")
+        check(f, a.get("frame_interval_ms_p50", 0) >= 12, f"contents_multilayer: interval p50 {a.get('frame_interval_ms_p50')!r}")
+    rc, d, err, _ = ctx.run("good", editor=True, script="label a\nidle 1000\n")
+    d = observed(f, "good", rc, d, err)
+    a = step(d, "a") if d else None
+    if a:
+        check(f, 30 <= a.get("frame_count", 0) <= a.get("presents", 0),
+              f"good: frame_count {a.get('frame_count')!r} presents {a.get('presents')!r}")
+        hz = d.get("refresh_hz") or 60
+        check(f, a.get("frame_interval_ms_p50", 0) >= 0.8 * 1000 / hz,
+              f"good: interval p50 {a.get('frame_interval_ms_p50')!r} at {hz} Hz")
+    return f
+
+
+@case(windowed=True)
+def contents_editors_feed_the_watch(ctx):
+    """A CGImage editor's updates reach the watch: none for a static one, frames but no change for
+    one that repeats an identical image, and changes for one that animates."""
+    f = []
+    script = "label a\nidle 600\nlabel look\nwatch 500\n"
+    want = {"contents_oneshot": (0, 0, 0), "contents_set": (10, None, 0), "contents_anim": (10, None, 10)}
+    for mode, (min_frames, max_frames, min_changed) in want.items():
+        rc, d, err, _ = ctx.run(mode, editor=True, script=script)
+        d = observed(f, mode, rc, d, err)
+        w = step(d, "look") if d else None
+        if not w:
+            f.append(f"{mode}: no watch step")
+            continue
+        fr, ch = w.get("watch_frames", -1), w.get("watch_changed", -1)
+        if mode == "contents_oneshot":
+            check(f, fr == 0 and ch == 0 and w.get("cpu_contents", -1) == 0, f"{mode}: watch {fr}/{ch}")
+        elif mode == "contents_set":
+            check(f, fr >= min_frames and ch == 0, f"{mode}: identical images read {fr} frames, {ch} changed")
+        else:
+            check(f, fr >= min_frames and ch >= min_changed, f"{mode}: animating images read {fr} frames, {ch} changed")
     return f
 
 
@@ -484,9 +629,17 @@ def cpu_content_is_judged_by_its_pixels(ctx):
 def background_renderer_is_counted(ctx):
     """Drawables taken and presented off the main thread count for the step and the open."""
     f = []
-    rc, d, err, _ = ctx.run("background_render", "--check-frames", editor=True)
+    rc, d, err, _ = ctx.run("background_render", "--check-frames", editor=True,
+                            script="label a\nidle 300\nlabel b\nidle 300\n",
+                            env_extra={"EDITOR_AB_FOOTPRINT_DETAIL": "1"})
     d = observed(f, "background_render", rc, d, err)
     if d:
+        # Off-main presents keep coming while footprint(1) runs at each step end; none may land in
+        # the step that already ended.
+        late = {s["name"]: s.get("presents_after_end") for s in d["steps"] if s.get("presents_after_end") != 0}
+        check(f, not late, f"presents recorded after their step ended: {late!r}")
+        bad = {s["name"]: s.get("gfx_status") for s in d["steps"] if s.get("gfx_status") != "ok"}
+        check(f, not bad and d.get("footprint_detail_requested") is True, f"graphics footprint not measured: {bad!r}")
         op = step(d, "editor_open") or {}
         check(f, op.get("frames", 0) > 0 and op.get("presents", 0) > 0,
               f"editor_open frames {op.get('frames')!r} presents {op.get('presents')!r}")

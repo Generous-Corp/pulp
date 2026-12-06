@@ -21,7 +21,7 @@ bool g_editor_open = false;
 // draw the probe forced reports "forced".
 void wait_first_content(double t0, int gen) {
     const double deadline = t0 + 3000;
-    int seen = 0, seen_contents = 0;
+    int seen = 0;
     double next_force = t0 + 500;
     for (;;) {
         {
@@ -31,13 +31,7 @@ void wait_first_content(double t0, int gen) {
         }
         if (now_ms() >= deadline)
             break;
-        pump(1);
-        if (g_open_cpu_contents != seen_contents) {
-            seen_contents = g_open_cpu_contents;
-            if (!image_blank(g_last_contents))
-                note_content(g_last_contents_at, "cpu_contents", gen);
-            continue;
-        }
+        pump(1); // CGImage contents are judged as they are set (probe_set_contents)
         if (g_open_cpu_draws != seen) {
             seen = g_open_cpu_draws;
             const double end = g_last_cpu_draw_end;
@@ -46,7 +40,7 @@ void wait_first_content(double t0, int gen) {
                 note_content(end, forced ? "forced" : "cpu", gen);
             continue;
         }
-        if (now_ms() >= next_force && g_open_inwin_drawables == 0 && g_open_cpu_contents == 0) {
+        if (now_ms() >= next_force && g_open_inwin_drawables == 0) {
             g_forcing = true;
             [g_root display];
             g_forcing = false;
@@ -116,6 +110,7 @@ OpenResult open_editor_now(Plugin* pl) {
     // otherwise the first open's editor outlives its close until the probe exits.
     @autoreleasepool {
         hook_draw_rect(g_window.contentView);
+        judge_existing_contents(g_window.contentView.layer, r.gen, now_ms());
     }
     stop();
     g_seek_content = true; // stop() ended the attach count; the content wait continues

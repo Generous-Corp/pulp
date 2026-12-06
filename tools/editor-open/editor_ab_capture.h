@@ -469,22 +469,32 @@ void scroll(NSPoint ep, double dx, double dy) {
 }
 // Memory a leak would grow: the process's physical footprint, as Activity Monitor reports it.
 // Graphics-tagged footprint, dirty and reclaimable, from footprint(1) on this process. It costs a
-// subprocess, so it runs only at step ends and only with EDITOR_AB_FOOTPRINT_DETAIL=1.
+// subprocess, so it runs only at step ends and only with EDITOR_AB_FOOTPRINT_DETAIL=1. The result
+// says how it was obtained: "ok" (footprint ran and printed its TOTAL line; no graphics line is a
+// measured 0), "failed" (it did not run, exited non-zero or printed something unrecognised) or
+// "disabled". EDITOR_AB_FOOTPRINT_CMD replaces the command, so a test can feed it known output.
 bool g_footprint_detail = false;
-void graphics_footprint(double* dirty_mb, double* reclaimable_mb) {
+const char* graphics_footprint(double* dirty_mb, double* reclaimable_mb) {
     *dirty_mb = *reclaimable_mb = -1;
-    const std::string cmd = "/usr/bin/footprint -p " + std::to_string(getpid()) + " 2>/dev/null";
+    if (!g_footprint_detail)
+        return "disabled";
+    const char* over = getenv("EDITOR_AB_FOOTPRINT_CMD");
+    const std::string cmd =
+        over && *over ? std::string(over)
+                      : "/usr/bin/footprint -p " + std::to_string(getpid()) + " 2>/dev/null";
     FILE* p = popen(cmd.c_str(), "r");
     if (!p)
-        return;
+        return "failed";
     auto mb = [](double v, const char* unit) {
         const std::string u = unit;
         return u == "GB" ? v * 1024 : u == "MB" ? v : u == "KB" ? v / 1024 : v / 1048576;
     };
     char line[512];
     double d = 0, r = 0;
-    bool seen = false;
+    bool total = false, bad = false;
     while (fgets(line, sizeof line, p)) {
+        if (strstr(line, "TOTAL"))
+            total = true;
         if (!strstr(line, "(graphics)"))
             continue;
         double dv = 0, cv = 0, rv = 0;
@@ -492,14 +502,16 @@ void graphics_footprint(double* dirty_mb, double* reclaimable_mb) {
         if (sscanf(line, " %lf %7s %lf %7s %lf %7s", &dv, du, &cv, cu, &rv, ru) == 6) {
             d += mb(dv, du);
             r += mb(rv, ru);
-            seen = true;
+        } else {
+            bad = true; // a graphics line in a shape this reader does not know
         }
     }
-    pclose(p);
-    if (seen) {
-        *dirty_mb = d;
-        *reclaimable_mb = r;
-    }
+    const int status = pclose(p);
+    if (status != 0 || !total || bad)
+        return "failed";
+    *dirty_mb = d;
+    *reclaimable_mb = r;
+    return "ok";
 }
 double footprint_mb() {
     task_vm_info_data_t vm{};
