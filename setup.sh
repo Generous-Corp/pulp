@@ -793,7 +793,7 @@ retry_git() {
     local label="$1"
     shift
     local attempts=3
-    local sleep_s=5
+    local sleep_s="${PULP_RETRY_SLEEP:-5}"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -819,7 +819,7 @@ retry_git_clone() {
     local target="${@: -1}"   # last positional arg is the destination
     shift
     local attempts=3
-    local sleep_s=5
+    local sleep_s="${PULP_RETRY_SLEEP:-5}"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -871,7 +871,7 @@ ensure_shared_git_source_with_retry() {
     local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
     local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
     local attempts="${PULP_PRIMING_RETRY_ATTEMPTS:-3}"
-    local sleep_s=5
+    local sleep_s="${PULP_RETRY_SLEEP:-5}"
     local i rc
 
     for i in $(seq 1 "$attempts"); do
@@ -993,6 +993,119 @@ restore_source_cache_verbatim_eol() {
     # leaves a cache the completeness check re-primes rather than trusts.
     rm -f "$index_path"
     git -C "$dir" reset --hard --quiet
+}
+
+# gpu_runtime_source_is_pin <dir> <commit>
+#
+# True only when <dir> IS the pinned gpu-runtime checkout in content: HEAD is the
+# commit (replace refs off), every file of the sparse set hashes to the blob the
+# pinned tree names, nothing untracked or ignored sits under it, and no
+# skip-worktree or assume-unchanged bit hides an edit. The same predicate as
+# pulp_check_shared_gpu_runtime_source in tools/cmake/PulpGpuRuntimeRecord.cmake,
+# which the test suite runs against the same fixtures.
+gpu_runtime_source_is_pin() (
+    local dir="$1" ref="$2" flags status tree want have disk treefiles
+    local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE
+        GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
+        git --no-replace-objects -c core.quotepath=false
+        "--git-dir=$dir/.git" "--work-tree=$dir")
+    # A real .git directory: a file or symlink (or core.worktree in its config,
+    # which --work-tree overrides) would point git at another tree than this one.
+    [ -d "$dir/.git" ] && [ ! -L "$dir/.git" ] || return 1
+    cd "$dir" 2>/dev/null || return 1
+    [ "$("${g[@]}" rev-parse HEAD 2>/dev/null)" = "$ref" ] || return 1
+    "${g[@]}" fsck --no-dangling >/dev/null 2>&1 || return 1
+    flags="$("${g[@]}" ls-files -v -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -n "$flags" ] || return 1
+    if printf '%s\n' "$flags" | grep -qv '^H '; then return 1; fi
+    status="$("${g[@]}" status --porcelain --untracked-files=all --ignored \
+        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null | grep -v '\.DS_Store$' || true)" || return 1
+    [ -z "$status" ] || return 1
+    tree="$("${g[@]}" ls-tree -r "$ref" -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -n "$tree" ] || return 1
+    if printf '%s\n' "$tree" | grep -qv '^[0-7]* blob [0-9a-f]*	'; then return 1; fi
+    want="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob \([0-9a-f]*\)	.*/\1/p')"
+    treefiles="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob [0-9a-f]*	//p')"
+    have="$(printf '%s\n' "$treefiles" | "${g[@]}" hash-object --no-filters --stdin-paths 2>/dev/null)" || return 1
+    [ "$want" = "$have" ] || return 1
+    # The files on disk are exactly the tree's files (.DS_Store is Finder noise).
+    disk="$({ find gpu-runtime cmake \( -type f -o -type l \) 2>/dev/null; \
+        [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -v '\.DS_Store$' | LC_ALL=C sort)"
+    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ]
+)
+
+# prime_gpu_runtime_source <repo-url> <commit> <dir-name>
+#
+# Primes the shared cache entry PulpGpuRuntime.cmake registers for the Vellum
+# gpu-runtime source build (pulp_register_fetchcontent_source(vellum_gpu_runtime
+# REF <pulp.lock vellum.sha>)). It is deliberately NOT ensure_shared_git_source:
+# that helper keeps full history (hundreds of MiB, rsynced into every gate guest)
+# and seeds from any local clone of the same origin, which could carry unpushed
+# local branches into a guest. This one fetches exactly one commit, shallow,
+# from the named repository only, and checks out only gpu-runtime/ plus the
+# root CMakeLists.txt and cmake/ it reads through ../ (version, Skia/Dawn
+# platform module). The entry is
+# built beside its final name and renamed into place, so a half-written checkout
+# is never visible. Network git runs with credential helpers emptied and no
+# terminal prompt, so an auth challenge fails in seconds instead of hanging.
+prime_gpu_runtime_source() {
+    local repo="$1" ref="$2" dir_name="$3"
+    local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
+    local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
+
+    if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+        fail "gpu-runtime pin '$ref' is not a full 40-character commit hash"
+        return 1
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+
+    (
+        set -e
+        stage=""
+        aside=""
+        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
+        trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
+
+        if gpu_runtime_source_is_pin "$target" "$ref"; then
+            info "Shared Vellum gpu-runtime source cache already at $ref"
+            exit 0
+        fi
+
+        info "Priming shared Vellum gpu-runtime source cache (one commit, sparse)..."
+        if $DRY_RUN; then
+            dry "git fetch --depth 1 $repo $ref into $target"
+            exit 0
+        fi
+        # A leftover entry that is not at the pin is replaced, never reused.
+        stage="$target.stage.$$"
+        rm -rf "$stage"
+        mkdir -p "$stage"
+        git -C "$stage" init -q
+        git -C "$stage" remote add origin "$repo"
+        git -C "$stage" sparse-checkout set --no-cone '/gpu-runtime/' '/CMakeLists.txt' '/cmake/'
+        retry_git "Vellum gpu-runtime fetch $ref" \
+            env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false \
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+                git -C "$stage" fetch -q --depth 1 origin "$ref"
+        git -C "$stage" checkout -q --detach FETCH_HEAD
+        if ! (cd "$stage" && gpu_runtime_source_is_pin "$stage" "$ref"); then
+            fail "Vellum gpu-runtime checkout is not a clean copy of $ref"
+            exit 1
+        fi
+        # Replace atomically: the old entry moves aside and the verified one
+        # moves in, so a reader never sees a missing or half-written entry.
+        if [ -e "$target" ]; then
+            aside="$target.old.$$"
+            rm -rf "$aside"
+            mv "$target" "$aside"
+            mv "$stage" "$target" || { mv "$aside" "$target"; exit 1; }
+            rm -rf "$aside"
+        else
+            mv "$stage" "$target"
+        fi
+        stage=""
+        mark_source_cache_complete "$dir_name" "$ref"
+    )
 }
 
 ensure_shared_git_source() {
@@ -1495,6 +1608,17 @@ if [ "$PULP_UI" = "vellum" ]; then
     else
         info "Vellum SDK not yet available for $OS-$ARCH; continuing audio-only"
     fi
+fi
+
+# The gpu-runtime source build clones Vellum at the pulp.lock commit. Prime it
+# here so a nested configure never goes to the network for it. The directory
+# name must equal the one pulp_register_fetchcontent_source(vellum_gpu_runtime
+# REF <sha>) derives: test_setup_source_cache.sh pins the pairing.
+if [ "$OS" = "Darwin" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
+    GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
+    prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
+        "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \
+        || fail "Vellum gpu-runtime source priming failed"
 fi
 
 ensure_shared_git_source_with_retry "CHOC" "https://github.com/danielraffel/choc.git" \
