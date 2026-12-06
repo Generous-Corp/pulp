@@ -26,10 +26,18 @@ namespace {
 class Context final : public pulp::format::EditorContext {
   public:
     explicit Context(pulp::format::ParamPort& params) : params_(params) {}
-    pulp::format::ParamPort& params() override { return params_; }
-    pulp::format::VisualPort* visuals() override { return nullptr; }
-    bool request_resize(const pulp::format::EditorSize&) override { return false; }
-    bool host_action(const pulp::format::HostActionRequest&) override { return false; }
+    pulp::format::ParamPort& params() override {
+        return params_;
+    }
+    pulp::format::VisualPort* visuals() override {
+        return nullptr;
+    }
+    bool request_resize(const pulp::format::EditorSize&) override {
+        return false;
+    }
+    bool host_action(const pulp::format::HostActionRequest&) override {
+        return false;
+    }
     pulp::format::EditorHostKind host_kind() const override {
         return pulp::format::EditorHostKind::plugin;
     }
@@ -46,11 +54,15 @@ class MeterFeed final : public ::vellum::value::ValueFeed {
         ++count_;
     }
 
-    std::size_t channel_count() const noexcept override { return 1; }
+    std::size_t channel_count() const noexcept override {
+        return 1;
+    }
     ::vellum::value::ChannelInfo channel(std::size_t) const noexcept override {
         return {"output", "", ::vellum::value::ChannelShape::meter, 0.0f};
     }
-    bool read_scalar(std::size_t, float&) noexcept override { return false; }
+    bool read_scalar(std::size_t, float&) noexcept override {
+        return false;
+    }
     std::size_t read_meter(std::size_t index, std::span<float> rms,
                            std::span<float> peak) noexcept override {
         if (index != 0 || count_ == 0)
@@ -63,7 +75,9 @@ class MeterFeed final : public ::vellum::value::ValueFeed {
         }
         return 2;
     }
-    std::size_t read_vector(std::size_t, std::span<float>) noexcept override { return 0; }
+    std::size_t read_vector(std::size_t, std::span<float>) noexcept override {
+        return 0;
+    }
     std::size_t read_events(std::size_t,
                             std::span<::vellum::value::ChannelEvent>) noexcept override {
         return 0;
@@ -97,8 +111,7 @@ std::uint64_t repaint_requests() {
     return ::vellum::view::View::damage_request_count();
 }
 
-template <typename RootView>
-void check_meter_idle(const char* param) {
+template <typename RootView> void check_meter_idle(const char* param) {
     Params params(param);
     Context context(*params.port);
     MeterFeed feed;
@@ -139,8 +152,7 @@ void check_meter_idle(const char* param) {
     CHECK(repaint_requests() == before);
 }
 
-template <typename RootView>
-void check_no_visuals(const char* param) {
+template <typename RootView> void check_no_visuals(const char* param) {
     // A host may open the editor without a visual feed.
     Params params(param);
     Context context(*params.port);
