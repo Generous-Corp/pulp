@@ -3036,7 +3036,7 @@ public:
     // wait shows nothing in its place.
     bool present_first_frame() override {
         needs_repaint_.store(true, std::memory_order_relaxed);
-        if (frame_ok_count_ > 0)
+        if (presented_)
             return false;
         if (!metal_view_.window) {
             first_frame_pending_ = true;
@@ -3084,16 +3084,17 @@ public:
             return;
         if (size_.width == 0 || size_.height == 0)
             return;
-        // Nothing to re-present when the frame on screen already has this size
-        // and scale: AppKit's backing-change notice after a window join lands
-        // here with both unchanged, and presenting again only repeats a frame.
-        if (size_.width == committed_size_.width && size_.height == committed_size_.height &&
-            metal_view_.metalLayer.contentsScale == committed_scale_)
-            return;
         present_with_transaction();
     }
 
     void set_size(uint32_t width, uint32_t height) override {
+        // Nothing to do once a frame is on screen at this size and scale:
+        // AppKit's backing-change notice after a window join lands here with
+        // both unchanged, and re-presenting or re-arming a repaint would only
+        // draw the same frame again.
+        if (presented_ && size_.width == width && size_.height == height &&
+            surface_scale_ == target_scale())
+            return;
         size_ = {width, height};
         @autoreleasepool {
             [metal_view_ setFrameSize:NSMakeSize(width, height)];
@@ -3285,7 +3286,8 @@ private:
     // teardown is a no-op (DAW teardown order is not under our control).
     std::shared_ptr<std::atomic<bool>> alive_;
     int frame_ok_count_ = 0;
-    bool first_present_traced_ = false;
+    // A frame reached the layer (a capture reads one back and does not).
+    bool presented_ = false;
     int display_link_ticks_ = 0;  // env-gated diagnostic counter only
     // Design viewport: when (>0, >0) root paints at design size and the
     // Skia canvas applies translate+scale to fit the host bounds. Mouse
@@ -3563,8 +3565,8 @@ private:
         // the first frame this host presents, whether content-first or from
         // the display link. Pairs with `editor_attach_begin`. A capture reads
         // the frame back for a screenshot and is not shown, so it is not one.
-        if (!capture_pixels && !first_present_traced_) {
-            first_present_traced_ = true;
+        if (!capture_pixels && !presented_) {
+            presented_ = true;
             PULP_TRACE_INSTANT("render", "editor_first_present");
         }
 
@@ -3777,10 +3779,13 @@ private:
             // backing scale is the one to draw at. Joining a window does not
             // always send viewDidChangeBackingProperties.
             sync_backing_scale();
-            if (first_frame_pending_ && frame_ok_count_ == 0)
-                present_pending_first_frame();
+            // The frame presented here is the current one: the display link
+            // need not draw it again.
+            const bool presented =
+                first_frame_pending_ && !presented_ && present_pending_first_frame();
             start_display_link();
-            needs_repaint_.store(true, std::memory_order_relaxed);
+            if (!presented)
+                needs_repaint_.store(true, std::memory_order_relaxed);
         } else {
             stop_display_link();
         }
@@ -3791,6 +3796,13 @@ private:
     // allocated, at the old scale. Compared with the surfaces' own scale, not
     // the layer's: AppKit can update the layer's contentsScale itself as the
     // view joins the window, without the host hearing about it.
+    // The scale the surfaces should be at: the window's once the view has
+    // one, else the layer's.
+    CGFloat target_scale() const {
+        NSWindow* window = metal_view_.window;
+        return window ? window.backingScaleFactor : metal_view_.metalLayer.contentsScale;
+    }
+
     void sync_backing_scale() {
         CAMetalLayer* layer = metal_view_.metalLayer;
         NSWindow* window = metal_view_.window;
