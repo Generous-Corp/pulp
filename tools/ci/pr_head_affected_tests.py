@@ -81,6 +81,8 @@ import affected_targets  # noqa: E402
 import build_time_report  # noqa: E402
 import changed_surface_inventory as inventory  # noqa: E402
 import cmake_registration_impact as registration_impact  # noqa: E402
+import vellum_suite_lane  # noqa: E402
+import vellum_version_gate  # noqa: E402
 
 SCHEMA = "pulp-pr-head-affected-tests/v1"
 DEFAULT_BUDGET_SECS = 600
@@ -180,9 +182,12 @@ PATH_FAMILIES = (
 
 
 def diff_paths(base: str, head: str, repo: Path = REPO_ROOT) -> list[str]:
-    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", base, head],
-                         cwd=repo, capture_output=True, text=True, check=True).stdout
-    return [os.path.normpath(p) for p in out.splitlines() if p]
+    # NUL-delimited: line mode quotes a path with a quote, control or
+    # non-ASCII character, and the quoted spelling matches no path rule.
+    out = subprocess.run(["git", "diff", "--name-only", "-z", "--no-renames", base, head],
+                         cwd=repo, capture_output=True, check=True).stdout
+    return [os.path.normpath(p.decode("utf-8", "surrogateescape"))
+            for p in out.split(b"\0") if p]
 
 
 def changed_lines(base: str, head: str, paths: list[str],
@@ -194,14 +199,17 @@ def changed_lines(base: str, head: str, paths: list[str],
     if not paths:
         return {}
     out = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", *paths],
-                         cwd=repo, capture_output=True, text=True, check=True).stdout
+                         cwd=repo, capture_output=True, check=True).stdout.decode(
+                             "utf-8", "surrogateescape")
     changes: dict[str, tuple[set[int], list[str]]] = {}
     current: tuple[set[int], list[str]] | None = None
-    for row in out.splitlines():
+    requested = set(paths)
+    exact_paths = (p for p in diff_paths(base, head, repo) if p in requested)
+    for row in out.split("\n"):
         if row.startswith("+++ "):
             name = row[4:]
             current = None if name == "/dev/null" else changes.setdefault(
-                os.path.normpath(name[2:] if name.startswith("b/") else name), (set(), []))
+                os.path.normpath(next(exact_paths)), (set(), []))
             continue
         if row.startswith("--- ") or current is None:
             continue
@@ -300,24 +308,69 @@ _UNOWNED = re.compile(r"^(?:source not owned by any configured target|"
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 SCRIPT_INPUTS_LIST = Path("test/ctest_script_inputs")
 
+# Reuse the repository reads that the generated literal-input inventory
+# cannot infer from the version scan and the retired-suite list.
+VELLUM_SUITE_INPUTS = frozenset(
+    path.relative_to(vellum_suite_lane.REPO).as_posix()
+    for path in (vellum_suite_lane.MANIFEST, vellum_suite_lane.RETIRED_LIST)
+)
+SCRIPT_INPUT_RULES = {
+    "vellum-suite-lane-selftest": VELLUM_SUITE_INPUTS.__contains__,
+    "vellum-version-gate": vellum_version_gate.reads_path,
+}
+
+
+class ScriptInputsError(RuntimeError):
+    """The declared-input inventory is missing, unreadable or the wrong shape."""
+
+
+def script_input_rule_tests(paths: list[str]) -> list[str]:
+    """Checks a path rule in SCRIPT_INPUT_RULES selects; each must execute."""
+    return sorted(name for name, reads_path in SCRIPT_INPUT_RULES.items()
+                  if any(reads_path(path) for path in paths))
+
+
+def declared_script_inputs(root: Path = REPO_ROOT) -> dict[str, list[str]]:
+    """Test name to declared inputs, from test/ctest_script_inputs/.
+
+    An inventory that is absent, unreadable or malformed raises: reading it
+    as empty would silently drop every check it declares. An explicit empty
+    inventory (``{"tests": {}}``) is valid.
+    """
+    import script_inputs_store
+    where = script_inputs_store.location(root).as_posix()
+    try:
+        document = script_inputs_store.load(root)
+    except (OSError, ValueError) as exc:
+        raise ScriptInputsError(f"{where}: cannot read the declared-input inventory: {exc}") from exc
+    if document is None:
+        raise ScriptInputsError(f"{where}: no readable declared-input inventory")
+    tests = document.get("tests") if isinstance(document, dict) else None
+    if not isinstance(tests, dict):
+        raise ScriptInputsError(f"{where}: the inventory has no `tests` mapping")
+    declared: dict[str, list[str]] = {}
+    for name, entry in tests.items():
+        if not isinstance(entry, dict):
+            raise ScriptInputsError(f"{where}: {name}: the entry is not a mapping")
+        inputs = entry["inputs"] if "inputs" in entry else []
+        if not isinstance(inputs, list) or not all(isinstance(i, str) for i in inputs):
+            raise ScriptInputsError(f"{where}: {name}: `inputs` is not a list of paths")
+        declared[name] = [i.rstrip("/") for i in inputs]
+    return declared
+
 
 def script_input_tests(paths: list[str], root: Path = REPO_ROOT) -> list[str]:
     """Script-driven ctests whose declared inputs the diff touches.
 
     test/ctest_script_inputs/ records what each script test reads (its
     imports, fixtures, the files it parses), which the build graph cannot see.
+    Raises ScriptInputsError when that inventory cannot be read.
     """
-    import script_inputs_store
-    try:
-        document = script_inputs_store.load(root) or {}
-    except (OSError, ValueError):
-        return []
-    picked = []
-    for name, entry in sorted((document.get("tests") or {}).items()):
-        inputs = [i.rstrip("/") for i in entry.get("inputs") or []]
+    picked = set(script_input_rule_tests(paths))
+    for name, inputs in declared_script_inputs(root).items():
         if any(p == i or p.startswith(i + "/") for p in paths for i in inputs):
-            picked.append(name)
-    return picked
+            picked.add(name)
+    return sorted(picked)
 
 
 # A Catch2 case header and its name. Discovery registers each case as a ctest
@@ -634,7 +687,14 @@ def select(build: Path, paths: list[str], names: dict[str, set[str]],
     chosen.extend(rebuilt)
     # Declared script inputs are exact, so they apply even where the build
     # projection does not (a docs/status file a census test parses).
-    inputs = script_input_tests(paths, root)
+    # A rule-matched check must execute on this head; main() fails the step
+    # when it is missing from the inventory, excluded or not run.
+    plan["required_input_tests"] = script_input_rule_tests(paths)
+    try:
+        inputs = script_input_tests(paths, root)
+    except ScriptInputsError as exc:
+        plan["script_inputs_error"] = str(exc)
+        inputs = list(plan["required_input_tests"])
     plan["script_inputs"] = len(inputs)
     chosen.extend(inputs)
     scripts = script_reference_tests(paths, root)
@@ -721,6 +781,13 @@ def junit_outcomes(path: Path) -> dict[str, str]:
         else:
             outcomes[case.get("name", "")] = "run"
     return outcomes
+
+
+def fast_lane_executed(build: Path, required: set[str], report: Path | None = None) -> set[str]:
+    """Required checks proved executed by this head's fast-tier JUnit report."""
+    report = report or build / "ctest-pr-fast.junit.xml"
+    outcomes = junit_outcomes(report)
+    return {name for name in required if outcomes.get(name) in {"run", "fail"}}
 
 
 def junit_timeout_tests(path: Path, batch_started: float, batch_ended: float) -> set[str]:
@@ -1009,6 +1076,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="tests per batch (default: 8 per job)")
     parser.add_argument("--label-exclude", default="")
     parser.add_argument("--junit-dir", type=Path)
+    parser.add_argument("--fast-junit", type=Path,
+                        help="the same-head pr-fast JUnit report used as execution evidence")
     parser.add_argument("--admission", action="store_true",
                         help="the head is approved: use --admission-budget-secs and run "
                              "what an earlier attempt deferred")
@@ -1022,11 +1091,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-diff-scoped", action="store_true",
                         help="only check that the diff-scoped checks carry PULP_DIFF_SCOPED")
     parser.add_argument("--retired-file", type=Path,
-                        help="with --check-diff-scoped: one test name per line that this "
-                             "configure retired instead of registering")
+                        help="one test name per line that this configure retired instead "
+                             "of registering; a retired check is not required to run")
     args = parser.parse_args(argv)
 
     build = args.build_dir.resolve()
+    retired: frozenset[str] = frozenset()
+    if args.retired_file:
+        try:
+            retired = frozenset(line.strip() for line in
+                                args.retired_file.read_text(encoding="utf-8").splitlines()
+                                if line.strip())
+        except OSError as exc:
+            print(f"pr-head-affected-tests: cannot read the retired-test list: {exc}",
+                  file=sys.stderr)
+            return 2
     if args.check_diff_scoped:
         out = subprocess.run(["ctest", "--test-dir", str(build), "-N", "--show-only=json-v1"],
                              capture_output=True, text=True, encoding="utf-8", check=False)
@@ -1034,16 +1113,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pr-head-affected-tests: cannot read the ctest inventory: {out.stderr.strip()}",
                   file=sys.stderr)
             return 2
-        retired: frozenset[str] = frozenset()
-        if args.retired_file:
-            try:
-                retired = frozenset(line.strip() for line in
-                                    args.retired_file.read_text(encoding="utf-8").splitlines()
-                                    if line.strip())
-            except OSError as exc:
-                print(f"pr-head-affected-tests: cannot read the retired-test list: {exc}",
-                      file=sys.stderr)
-                return 2
         problems = diff_scoped_registration_problems(
             json.loads(out.stdout).get("tests", []), retired)
         for problem in problems:
@@ -1068,9 +1137,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pr-head-affected-tests: {plan['rebuilt_binaries_ignored']}", flush=True)
     for family in plan.get("empty_required_families", []):
         print(f"::error title=pr-head-affected-tests::{empty_family_message(family)}")
+    inputs_error = plan.get("script_inputs_error", "")
+    if inputs_error:
+        print(f"::error title=pr-head-affected-tests::declared script inputs unreadable, so the "
+              f"checks they declare cannot be selected: {annotation_escape(inputs_error)}")
+    # A check a path rule selects is a requirement, not a preference: it must
+    # be registered here and execute, unless this configure retires it.
+    required_inputs = [t for t in plan.get("required_input_tests", []) if t not in retired]
+    missing_required = [t for t in required_inputs if t not in names]
+    if missing_required:
+        print(f"::error title=pr-head-affected-tests::{len(missing_required)} check(s) this diff's "
+              f"inputs require are not registered in this build: {', '.join(missing_required)}")
     if args.dry_run:
         print(json.dumps(plan, indent=2))
-        return 1 if plan.get("empty_required_families") else 0
+        return 1 if (plan.get("empty_required_families") or inputs_error
+                     or missing_required) else 0
     if plan.get("selection_unknown"):
         # Keep running selections established by declared inputs, registrations,
         # and the build projection. Only the unknown portion is deferred to the
@@ -1126,6 +1207,12 @@ def main(argv: list[str] | None = None) -> int:
     required = set(plan.get("required_family_tests", []))
     excluded_required = [t for t in results["excluded_or_absent"] if t in required]
     deferred = [t for t in results["skipped"] if t not in merge_only]
+    # A required check is satisfied only by a result from this run, a same-head
+    # fast-tier JUnit report, or an earlier attempt passed on this commit.
+    executed = (set(results["passed"]) | set(results["failed"]) | set(pre_existing)
+                | set(dropped) | set(blocking))
+    executed |= fast_lane_executed(build, set(required_inputs), args.fast_junit)
+    unexecuted_required = [t for t in required_inputs if t in names and t not in executed]
     summary = {
         "schema": SCHEMA, "mode": plan["mode"], "reason": plan["reason"],
         "changed_files": plan["changed"], "families": plan["families"],
@@ -1138,6 +1225,9 @@ def main(argv: list[str] | None = None) -> int:
         "excluded_or_absent": len(results["excluded_or_absent"]),
         "required_family_excluded": len(excluded_required),
         "empty_required_families": plan.get("empty_required_families", []),
+        "required_input_missing": missing_required,
+        "required_input_not_executed": unexecuted_required,
+        "script_inputs_error": inputs_error,
         "minutes": round(results["seconds"] / 60, 2), "budget_minutes": budget / 60,
         "admission": bool(args.admission), "prior_passed_not_rerun": len(dropped),
     }
@@ -1157,6 +1247,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error title=pr-head-affected-tests::{len(excluded_required)} test(s) a required "
               f"path family selected did not run (excluded by label or absent): "
               f"{', '.join(excluded_required[:10])}")
+    if unexecuted_required:
+        print(f"::error title=pr-head-affected-tests::{len(unexecuted_required)} check(s) this "
+              f"diff's inputs require did not execute (excluded, self-skipped or absent from the "
+              f"results): {', '.join(unexecuted_required)}")
     if deferred:
         shown = ", ".join(deferred[:40])
         more = len(deferred) - 40
@@ -1177,7 +1271,8 @@ def main(argv: list[str] | None = None) -> int:
                    f"verify=`{reproduce}` passes")
         print(f"::error title=pr-head-affected-tests::{message}")
     return 1 if (results["failed"] or blocking or excluded_required
-                 or plan.get("empty_required_families")) else 0
+                 or plan.get("empty_required_families") or inputs_error
+                 or missing_required or unexecuted_required) else 0
 
 
 if __name__ == "__main__":
