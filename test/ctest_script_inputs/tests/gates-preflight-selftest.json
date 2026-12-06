@@ -40,6 +40,7 @@
    "tools/scripts/gates_script_inputs.py",
    "tools/scripts/install-githooks.sh",
    "tools/scripts/json_schema_lite.py",
+   "tools/scripts/process_liveness.py",
    "tools/scripts/script_inputs_store.py",
    "tools/scripts/script_test_inputs.py",
    "tools/scripts/test_gates_preflight.py",
