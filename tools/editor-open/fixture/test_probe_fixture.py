@@ -57,13 +57,52 @@ class Ctx:
         env = dict(os.environ, EDITOR_AB_FIXTURE_MODE=mode)
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout)
-        data = None
-        if out.exists():
-            try:
-                data = json.loads(out.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as e:
-                data = {"_unparsable": str(e)}
+        data = load_observations(out) if out.exists() else None
         return p.returncode, data, p.stderr, d
+
+
+def observation_problem(data):
+    """Why a parsed probe JSON is not a usable observation record, or None. Every case reads its
+    fields from this record, so a malformed, empty or truncated one must never reach them."""
+    if not isinstance(data, dict):
+        return f"not a JSON object ({type(data).__name__})"
+    if data.get("schema_version") != 2:
+        return f"schema_version {data.get('schema_version')!r}"
+    for key, kind in (("plugin", str), ("attach_ok", bool), ("render_errors", int), ("block", int),
+                      ("rt_audio", dict), ("reopens", list)):
+        if not isinstance(data.get(key), kind) or (kind is int and isinstance(data.get(key), bool)):
+            return f"{key} missing or not {kind.__name__}: {data.get(key)!r}"
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return "no steps"
+    if any(not isinstance(s, dict) or not isinstance(s.get("name"), str) for s in steps):
+        return "a step without a name"
+    return None
+
+
+def load_observations(path):
+    """The probe's JSON as a dict, or {"_invalid": why} when it cannot be read as observations."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        return {"_invalid": f"unreadable JSON: {e}"}
+    why = observation_problem(data)
+    return {"_invalid": why} if why else data
+
+
+def observed(failures, label, rc, d, err, want_rc=0):
+    """The run's observations if it exited want_rc and wrote a valid record; otherwise None, with
+    the reason recorded as a failure. Cases read fields only from what this returns."""
+    if rc != want_rc:
+        failures.append(f"{label}: exit {rc}, expected {want_rc}: {err.strip()[-300:]}")
+        return None
+    if d is None:
+        failures.append(f"{label}: no observations written")
+        return None
+    if "_invalid" in d:
+        failures.append(f"{label}: invalid observations: {d['_invalid']}")
+        return None
+    return d
 
 
 def check(failures, cond, msg):
@@ -80,12 +119,9 @@ def json_escapes_names_and_paths(ctx):
     bundle = odd / "EditorAbFixture.clap"
     shutil.copytree(ctx.fixture, bundle, symlinks=True)
     rc, d, err, _ = ctx.run("good", bundle=bundle)
-    check(f, rc == 0, f"exit {rc}: {err.strip()}")
-    if d is None:
-        return f + ["no JSON written"]
-    if "_unparsable" in d:
-        return f + [f"probe JSON does not parse: {d['_unparsable']}"]
-    check(f, d.get("schema_version") == 2, f"schema_version {d.get('schema_version')!r}")
+    d = observed(f, "good", rc, d, err)
+    if not d:
+        return f
     check(f, d.get("plugin") == 'Editor "AB" \\ Fixture', f"plugin {d.get('plugin')!r}")
     check(f, d.get("bundle") == str(bundle), f"bundle {d.get('bundle')!r}")
     check(f, str(bundle) in d.get("loaded_images", ""), "loaded_images lacks the bundle path")
@@ -133,7 +169,7 @@ def script_errors_name_their_line(ctx):
             "label look\nwatch 200\nlabel grow\nlive_resize 400 300 480 360 2 16\n"
             "right_click 5 5\nkey a shift\ntext hi there\nreopen 1 100\n")
     rc, d, err, _ = ctx.run("good", script=good, timeout=60)
-    check(f, rc == 0 and d is not None, f"valid script rejected: exit {rc}, {err.strip()!r}")
+    observed(f, "valid script", rc, d, err)
     return f
 
 
@@ -142,21 +178,21 @@ def state_restore_must_restore(ctx):
     """state_ok holds only when a restore brings moved parameters back to the saved state."""
     f = []
     rc, d, err, _ = ctx.run("good")
-    check(f, rc == 0 and d is not None and d.get("state_ok") is True,
-          f"good: exit {rc}, state_ok {d and d.get('state_ok')!r}, state {d and d.get('state')!r}")
+    d = observed(f, "good", rc, d, err)
     if d:
+        check(f, d.get("state_ok") is True, f"good: state_ok {d.get('state_ok')!r}, state {d.get('state')!r}")
         check(f, "moved=2/2" in d.get("state", ""), f"good: parameters not moved: {d.get('state')!r}")
     rc, d, err, _ = ctx.run("noop_restore")
-    check(f, rc == 0 and d is not None and d.get("state_ok") is False,
-          f"noop_restore: exit {rc}, state_ok {d and d.get('state_ok')!r}")
+    d = observed(f, "noop_restore", rc, d, err)
     if d:
+        check(f, d.get("state_ok") is False, f"noop_restore: state_ok {d.get('state_ok')!r}")
         check(f, "params_differing=2" in d.get("state", "") and "mismatched" in d.get("state", ""),
               f"noop_restore: mismatch not named: {d.get('state')!r}")
     return f
 
 
 def wav_peak(path):
-    """Largest absolute sample in the probe's float32 stereo WAV."""
+    """Largest absolute sample in the probe's float32 stereo WAV, and the sample count."""
     data = Path(path).read_bytes()
     at = data.index(b"data") + 8
     samples = array.array("f")
@@ -164,27 +200,50 @@ def wav_peak(path):
     return max((abs(x) for x in samples), default=0.0), len(samples)
 
 
+def wav_coverage_problem(d, path, lo=0.05, hi=0.5):
+    """Why the WAV does not hold exactly the blocks that rendered, at a live level, or None.
+
+    Every block the run processed is counted in its step's audio_blocks; a failed one is in
+    render_errors and must not be in the WAV. So the WAV holds (blocks - errors) stereo blocks, up
+    to a couple of blocks run outside any step, and its peak sits in [lo, hi): silent or empty
+    audio fails the lower bound, the planted 0.9 level of a failed block the upper one."""
+    try:
+        peak, n = wav_peak(path)
+    except (OSError, ValueError) as e:
+        return f"WAV unreadable: {e}"
+    block = d["block"]
+    blocks = sum(s.get("audio_blocks", 0) for s in d["steps"])
+    want = blocks - d["render_errors"]
+    got = n / (2 * block)
+    if n == 0 or abs(got - want) > 2:
+        return f"WAV holds {got:g} blocks; {blocks} rendered minus {d['render_errors']} failed is {want}"
+    if not lo <= peak < hi:
+        return f"WAV peak {peak:.3f} outside [{lo}, {hi})"
+    return None
+
+
 @case()
 def render_failures_are_counted_and_dropped(ctx):
     """A block the plug-in reports failed is counted and its output never reaches the WAV."""
     f = []
     rc, d, err, run = ctx.run("good")
-    check(f, rc == 0 and d is not None, f"good: exit {rc}: {err.strip()}")
+    d = observed(f, "good", rc, d, err)
     if d:
-        check(f, d.get("render_errors") == 0, f"good: render_errors {d.get('render_errors')!r}")
+        check(f, d["render_errors"] == 0, f"good: render_errors {d['render_errors']!r}")
         check(f, all(isinstance(s.get("block_cpu_ms_p99"), float) for s in d["steps"]),
               "good: a step lacks block_cpu_ms_p99")
-        peak, n = wav_peak(run / "out.wav")
-        check(f, 0.05 < peak < 0.5 and n > 0, f"good: WAV peak {peak} over {n} samples")
+        why = wav_coverage_problem(d, run / "out.wav")
+        check(f, why is None, f"good: {why}")
     rc, d, err, run = ctx.run("render_fail")
-    check(f, rc == 0 and d is not None, f"render_fail: exit {rc}: {err.strip()}")
+    d = observed(f, "render_fail", rc, d, err)
     if d:
-        total = d.get("render_errors")
-        check(f, isinstance(total, int) and total > 0, f"render_fail: render_errors {total!r}")
+        total = d["render_errors"]
+        check(f, total > 0, f"render_fail: render_errors {total!r}")
         per_step = sum(s.get("render_errors", 0) for s in d["steps"])
-        check(f, 0 < per_step <= (total or 0), f"render_fail: steps count {per_step} of {total}")
-        peak, n = wav_peak(run / "out.wav")
-        check(f, peak < 0.5, f"render_fail: a failed block's 0.9 level reached the WAV (peak {peak})")
+        check(f, 0 < per_step <= total, f"render_fail: steps count {per_step} of {total}")
+        # Failed blocks are left out, the rest are there and live, and no 0.9 block got through.
+        why = wav_coverage_problem(d, run / "out.wav")
+        check(f, why is None, f"render_fail: {why}")
     return f
 
 
@@ -205,11 +264,15 @@ def rt_audio_reports_whether_it_applied(ctx):
     """rt_audio says whether the time-constraint policy was asked for and whether it took."""
     f = []
     rc, d, err, _ = ctx.run("good")
-    rt = (d or {}).get("rt_audio", {})
-    check(f, rt.get("requested") is False and rt.get("applied") is False,
+    d = observed(f, "without --rt-audio", rc, d, err)
+    rt = d["rt_audio"] if d else {}
+    check(f, not d or (rt.get("requested") is False and rt.get("applied") is False),
           f"without --rt-audio: {rt!r}")
     rc, d, err, _ = ctx.run("good", "--rt-audio")
-    rt = (d or {}).get("rt_audio", {})
+    d = observed(f, "with --rt-audio", rc, d, err)
+    if not d:
+        return f
+    rt = d["rt_audio"]
     check(f, rt.get("requested") is True and isinstance(rt.get("applied"), bool)
           and isinstance(rt.get("kr"), int), f"with --rt-audio: {rt!r}")
     check(f, not rt.get("applied") or rt.get("kr") == 0, f"applied with a failing kr: {rt!r}")
@@ -223,6 +286,44 @@ def step(d, name):
 
 GOOD_SCRIPT = ("label turn\nclick 100 100\nlabel grow\nlive_resize 400 300 480 360 3 32\n"
                "label look\nwatch 300\nreopen 1 200\n")
+
+
+@case()
+def bad_observations_are_rejected(ctx):
+    """The checks every case relies on reject what a broken probe could write: unparsable or
+    non-object JSON, an empty or truncated record, and audio that is missing, silent or carries a
+    failed block. A real record of the good mode passes them."""
+    f = []
+    rc, d, err, run = ctx.run("good")
+    good = observed(f, "good", rc, d, err)
+    if not good:
+        return f
+    for text, label in (("{not json", "unparsable"), ("[1, 2]", "a list"), ("{}", "empty"),
+                        (json.dumps({"schema_version": 2}), "no fields"),
+                        (json.dumps(dict(good, steps=[])), "no steps"),
+                        (json.dumps({k: v for k, v in good.items() if k != "reopens"}), "no reopens"),
+                        (json.dumps(dict(good, render_errors="0")), "render_errors not an int")):
+        path = ctx.tmp / f"bad-{len(f)}-{label.replace(' ', '_')}.json"
+        path.write_text(text, encoding="utf-8")
+        loaded = load_observations(path)
+        check(f, "_invalid" in loaded, f"{label}: accepted as observations")
+        check(f, observed([], label, 0, loaded, "") is None, f"{label}: observed() let it through")
+    check(f, observation_problem(good) is None, f"the good record is rejected: {observation_problem(good)}")
+    # A valid record from a run that exited wrongly is not accepted either (the rt_audio runs and
+    # every case that expects exit 0 rely on this).
+    check(f, observed([], "exit 1", 1, good, "") is None, "a run that exited 1 was accepted")
+    check(f, observed([], "exit 0", 0, good, "") is good, "a good run that exited 0 was refused")
+    check(f, wav_coverage_problem(good, run / "out.wav") is None,
+          f"the good WAV is rejected: {wav_coverage_problem(good, run / 'out.wav')}")
+    wav = (run / "out.wav").read_bytes()
+    at = wav.index(b"data") + 8
+    for body, label in ((wav[:at], "empty WAV"), (wav[:at] + bytes(len(wav) - at), "silent WAV"),
+                        (wav[:at] + wav[at:at + (len(wav) - at) // 2], "half the blocks"),
+                        (wav[:at] + array.array("f", [0.9] * ((len(wav) - at) // 4)).tobytes(), "a 0.9 block")):
+        path = ctx.tmp / f"bad-{label.replace(' ', '_')}.wav"
+        path.write_bytes(body)
+        check(f, wav_coverage_problem(good, path) is not None, f"{label}: accepted")
+    return f
 
 
 @case()
@@ -243,7 +344,7 @@ def good_editor_reads_clean(ctx):
     every reopen recorded, frames read back, and nothing drawing after the final close."""
     f = []
     rc, d, err, _ = ctx.run("good", "--check-frames", editor=True, script=GOOD_SCRIPT)
-    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    d = observed(f, "good", rc, d, err)
     if not d:
         return f
     check(f, d.get("attach_ok") is True, f"attach_ok {d.get('attach_ok')!r}")
@@ -283,9 +384,17 @@ def reopen_releases_closed_editors(ctx):
     alive = {}
     for mode in ("good", "leak_view"):
         rc, d, err, _ = ctx.run(mode, editor=True, script=script)
-        ro = (d or {}).get("reopens", [])
-        check(f, rc == 0 and len(ro) == 4 and all(r.get("ok") for r in ro), f"{mode}: exit {rc}, reopens {ro!r}")
-        alive[mode] = [r.get("layers_alive_after_close") for r in ro]
+        d = observed(f, mode, rc, d, err)
+        if not d:
+            return f
+        ro = d["reopens"]
+        check(f, len(ro) == 4 and all(r.get("ok") is True for r in ro), f"{mode}: reopens {ro!r}")
+        counts = [r.get("layers_alive_after_close") for r in ro]
+        # Every reopen must report a count: four missing values would otherwise read as flat.
+        if not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
+            f.append(f"{mode}: layers_alive_after_close not a count for every reopen: {counts!r}")
+            return f
+        alive[mode] = counts
     good, leak = alive["good"], alive["leak_view"]
     check(f, len(good) == 4 and len(set(good)) == 1, f"good: layers alive after each close {good!r} must not grow")
     check(f, len(leak) == 4 and leak[-1] >= leak[0] + 3, f"leak_view: layers alive {leak!r} must grow per reopen")
@@ -298,7 +407,7 @@ def a_layer_hosting_editor_is_in_the_window(ctx):
     in the window, so its first open reaches content and none of its drawables count as windowless."""
     f = []
     rc, d, err, _ = ctx.run("hosting_layer", "--check-frames", editor=True, script="label a\n")
-    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    d = observed(f, "hosting_layer", rc, d, err)
     if not d:
         return f
     check(f, d.get("first_content_via") == "metal" and d.get("editor_first_content_ms", -1) >= 0,
@@ -318,7 +427,7 @@ def drawrect_super_chain_does_not_recurse(ctx):
     """A drawRect: subclass that calls super over a base that also overrides it is drawn once."""
     f = []
     rc, d, err, _ = ctx.run("super_draw", editor=True)
-    check(f, rc == 0 and d is not None, f"exit {rc} (a recursing hook crashes): {err.strip()[-200:]}")
+    d = observed(f, "super_draw (a recursing hook crashes)", rc, d, err)
     if d:
         op = step(d, "editor_open") or {}
         check(f, op.get("cpu_draws", 0) > 0, f"cpu_draws {op.get('cpu_draws')!r}")
@@ -332,7 +441,7 @@ def cpu_content_is_judged_by_its_pixels(ctx):
     """A CPU editor that draws only background for 700 ms has its first content after that."""
     f = []
     rc, d, err, _ = ctx.run("cpu_late", editor=True)
-    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    d = observed(f, "cpu_late", rc, d, err)
     if d:
         fc = d.get("editor_first_content_ms", -1)
         check(f, fc >= 650 and d.get("first_content_via") in ("cpu", "forced"),
@@ -345,7 +454,7 @@ def background_renderer_is_counted(ctx):
     """Drawables taken and presented off the main thread count for the step and the open."""
     f = []
     rc, d, err, _ = ctx.run("background_render", "--check-frames", editor=True)
-    check(f, rc == 0 and d is not None, f"exit {rc}: {err.strip()}")
+    d = observed(f, "background_render", rc, d, err)
     if d:
         op = step(d, "editor_open") or {}
         check(f, op.get("frames", 0) > 0 and op.get("presents", 0) > 0,
@@ -366,9 +475,12 @@ def resize_outcomes_are_reported(ctx):
     f = []
     for mode, want in (("reject_resize", "rejected"), ("fixed_size", "unsupported"), ("good", "ok")):
         rc, d, err, _ = ctx.run(mode, editor=True, script=RESIZE_SCRIPT)
+        d = observed(f, mode, rc, d, err)
+        if not d:
+            continue
         grow = step(d, "grow") or {}
-        check(f, rc == 0 and grow.get("resize_results") == [want] * 4,
-              f"{mode}: exit {rc}, resize_results {grow.get('resize_results')!r}")
+        check(f, grow.get("resize_results") == [want] * 4,
+              f"{mode}: resize_results {grow.get('resize_results')!r}")
         n = 4 if want == "ok" else 0
         check(f, len(grow.get("resize_step_frames", [None] * 9)) == n,
               f"{mode}: resize_step_frames {grow.get('resize_step_frames')!r}")
@@ -380,8 +492,9 @@ def drawing_after_final_close_is_seen(ctx):
     """An editor whose detached layer keeps presenting after close shows it in final_close."""
     f = []
     rc, d, err, _ = ctx.run("draw_after_close", editor=True)
+    d = observed(f, "draw_after_close", rc, d, err)
     fin = step(d, "final_close")
-    check(f, rc == 0 and fin is not None, f"exit {rc}, final_close {fin is not None}")
+    check(f, fin is not None, f"final_close step {fin is not None}")
     if fin:
         check(f, fin.get("drawables_no_window", 0) > 0 and fin.get("presents", 0) > 0,
               f"final_close drawables_no_window {fin.get('drawables_no_window')!r} presents {fin.get('presents')!r}")
@@ -394,10 +507,21 @@ def blank_and_detached_frames_are_not_content(ctx):
     f = []
     for mode in ("blank_first_frame", "detached_first_frame"):
         rc, d, err, _ = ctx.run(mode, editor=True)
-        fc = (d or {}).get("editor_first_content_ms", -1)
-        check(f, rc == 0 and fc >= 350 and (d or {}).get("first_content_via") == "metal",
-              f"{mode}: exit {rc}, first content {fc} via {(d or {}).get('first_content_via')!r}; "
-              "real content starts at 400 ms")
+        d = observed(f, mode, rc, d, err)
+        if not d:
+            continue
+        op = step(d, "editor_open") or {}
+        # The planted frames must actually have been presented in the first open, or a late first
+        # content proves nothing: the fixture delays its real content by 400 ms either way.
+        if mode == "detached_first_frame":
+            check(f, op.get("drawables_no_window", 0) > 0,
+                  f"{mode}: no drawable from the detached layer in the first open "
+                  f"(drawables_no_window {op.get('drawables_no_window')!r})")
+        else:
+            check(f, op.get("frames", 0) > 0, f"{mode}: no frame presented in the first open")
+        fc = d.get("editor_first_content_ms", -1)
+        check(f, fc >= 350 and d.get("first_content_via") == "metal",
+              f"{mode}: first content {fc} via {d.get('first_content_via')!r}; real content starts at 400 ms")
     return f
 
 
@@ -407,11 +531,14 @@ def attach_failure_is_reported(ctx):
     fails is still one reopens entry per attempt."""
     f = []
     rc, d, err, _ = ctx.run("attach_fail", editor=True, script="label a\nclick 10 10\n")
-    check(f, rc == 4 and d is not None and d.get("attach_ok") is False,
-          f"exit {rc}, attach_ok {(d or {}).get('attach_ok')!r}")
+    d = observed(f, "attach_fail", rc, d, err, want_rc=4)
+    check(f, not d or d["attach_ok"] is False, f"attach_fail: attach_ok {(d or {}).get('attach_ok')!r}")
     rc, d, err, _ = ctx.run("reopen_fail", editor=True, script="label a\nreopen 2 100\n")
-    ro = (d or {}).get("reopens", [])
-    check(f, rc == 0 and (d or {}).get("attach_ok") is True, f"reopen_fail: exit {rc}, first open {d and d.get('attach_ok')!r}")
+    d = observed(f, "reopen_fail", rc, d, err)
+    if not d:
+        return f
+    ro = d["reopens"]
+    check(f, d["attach_ok"] is True, f"reopen_fail: first open attach_ok {d['attach_ok']!r}")
     check(f, [r.get("index") for r in ro] == [0, 1]
           and all(r.get("ok") is False and r.get("attach_ok") is False for r in ro),
           f"reopen_fail: every failed attempt must be recorded: {ro!r}")
