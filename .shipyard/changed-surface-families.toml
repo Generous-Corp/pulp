@@ -11119,6 +11119,8 @@ tests = [
   "deps-audit-vellum-drift-selftest",
   "drift-fast-selftest",
   "dsp-capability-registry-selftest",
+  "editor-ab-probe-requires-plugin",
+  "editor-ab-probe-unloadable-bundle",
   "examples-index-guard",
   "examples-index-guard-selftest",
   "examples-manifest-guard",
@@ -11196,6 +11198,7 @@ tests = [
 ]
 build_targets = [
   "pulp-cli",
+  "pulp-editor-ab-probe",
   "pulp-host-lane-probe",
   "pulp-timeline-schema-emit",
 ]

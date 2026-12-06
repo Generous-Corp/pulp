@@ -311,10 +311,30 @@ DAW or standalone process with a `pulp build --trace` bundle; see
   against traced B, with a traced A/A floor, as the recipe does for frame p95
   and open-to-first-present; never compare a traced time with an untraced one,
   and use traces to attribute cost.
+- **Instrument with Perfetto first, cross-check with Apple's tools.** A tracing
+  build is a different binary from the one that ships, so read its numbers only
+  as deltas between equally traced A and B builds. Confirm a finding with
+  `xctrace`, `vmmap`, `footprint` or `leaks` against the untraced build,
+  attached to the running process by pid. Never let them launch it
+  (`xctrace record --launch` and similar): the launched process gets a
+  different environment, and the tool becomes its responsible process, which
+  can raise privacy prompts the real host never shows.
+- **Split memory into dirty and reclaimable.** A single footprint number mixes
+  memory the editor keeps resident with memory the system can take back
+  (purgeable caches, pages the allocator holds but has freed). Compare A and B
+  on dirty memory, report reclaimable memory beside it, and treat a difference
+  that is only reclaimable as no cost.
+- **Hook the CPU path's presents too.** An editor drawing on the CPU path never
+  takes a `CAMetalLayer` drawable; it presents by setting its layer's contents.
+  A probe that counts only drawables reports zero presents for it, which reads
+  as a perfect idle score. Count layer-contents updates as presents, and check
+  the probe sees the presents a click produces before trusting a zero.
 - **Wall time on a shared host is noise.** Report it; don't let it decide.
 - **Hold a quiet window for timing verdicts, through a file, not messages.**
-  Another agent's GPU or audio probes running during your timed runs move
-  every timing metric. Before the first timed run, write the host's quiet-window
+  Every A/B comparison that decides whether the Vellum build costs more than
+  the Pulp-UI build is a timing verdict, not only the timed rows. Another
+  agent's GPU or audio probes running during your runs move every timing
+  metric. Before the first timed run, write the host's quiet-window
   flag file (`~/.config/pulp/QUIET-WINDOW`: owner, start, expected end in ISO
   time, reason); remove it after the last run; and check it between runs before
   starting your own. Messages announcing a window can arrive hours late; a file
@@ -325,6 +345,17 @@ DAW or standalone process with a `pulp build --trace` bundle; see
   Pulp-UI reference as often as the Vellum build. Render on a thread with a
   DAW-like real-time policy, and read an overrun as the editor's only when its
   CPU time, not its waiting time, grew.
+- **Keep reopens out of AU overrun runs.** An AU editor keeps its frame driver
+  running until its view leaves the window, so a script that closes and reopens
+  the editor can stack drivers, and their cost lands on later steps. Measure
+  overruns on a single open, or count live frame drivers after each close and
+  treat a growing count as its own finding.
+- **Check drawable sizes at the target scale.** At 2x, list the editor's
+  `CAMetalLayer Display Drawable` surfaces with `vmmap -v <pid>` once it is
+  idle after opening. Every drawable should be at the window's pixel size; a
+  1x drawable next to 2x ones means the surfaces were configured before the
+  view had a window and never resynced. A lower IOSurface total in that case
+  is the bug, not a saving.
 - **Pair every zero with a control.** Zero presents while idle is only a
   finding if the same instrument counts the presents a click produces.
 
@@ -337,6 +368,16 @@ DAW or standalone process with a `pulp build --trace` bundle; see
 - A full-view invalidation per frame while idle means something requests
   repaints with nothing changed. Find the requester; don't hide it with
   partial repaint.
+- A view created before it has a window sets up its surfaces at the layer's
+  default scale. AppKit sends `viewDidChangeBackingProperties` on joining a
+  window only when the effective scale changes, and a window that reports its
+  own backing scale (as test and probe windows often do) may get none, so
+  compare the window's scale with the surfaces' own scale when the view joins
+  the window, not the layer's, which AppKit can update without telling you.
+- A present committed in a Core Animation transaction into a window that is not
+  yet visible can be lost, leaving the first visible frame blank or stale.
+  Present again once the window is on screen rather than relying on the
+  earlier commit.
 - Off-screen windows can run at a different refresh rate than the display.
   Compare frame counts at the same rate, or as a ratio to A.
 - With the editor open, realtime-paced audio from A and B can differ slightly

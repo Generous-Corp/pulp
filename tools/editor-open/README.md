@@ -4,7 +4,8 @@ Host-side probes for what a plug-in editor does when a host opens, drives and cl
 
 - `editor_open_oop_probe.mm`: the stages an AU editor shows when a host opens it out of process.
 - `host_lane_probe.mm`: load, audio and editor lifecycle facts for a paired host-lane comparison.
-- `editor_ab.py`: the editor A/B gate. See its docstring for the gates.
+- `editor_ab_probe.mm` and `editor_ab.py`: the editor A/B gate. See `editor_ab.py`'s docstring
+  for the gates and `tools/editor-open/editor_ab_probe.mm` for the script ops.
 
 ## editor-ab
 

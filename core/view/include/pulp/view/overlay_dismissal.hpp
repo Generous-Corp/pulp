@@ -315,4 +315,25 @@ OverlayEscapeResult route_escape_to_active_overlay(View& root,
 ///     long would be indistinguishable from the plug-in stealing it.
 bool root_overlay_owns_keyboard(View& root);
 
+/// The view that makes `root_overlay_owns_keyboard` true, or nullptr: the
+/// declared popover that is on screen, else the open dropdown, else the
+/// topmost visible modal. A platform host keys state that must last only as
+/// long as that ownership (a DAW that took the keyboard back) on its identity.
+View* keyboard_owning_overlay(View& root);
+
+/// Return the root-owned overlay claim, if one exists.
+///
+/// Platform hosts use this identity only for state that must survive a
+/// native responder handoff. The overlay-dismissal policy remains the sole
+/// owner of the root interaction slot; callers must not inspect that slot
+/// directly.
+View* keyboard_claimed_overlay(View& root);
+
+/// Return the visible dialog overlay claimed by `root`, if any.
+///
+/// A `ModalOverlay` is found by the shared tree policy above; this helper
+/// covers only the claimed overlay whose accessible role is `dialog` or
+/// `alertdialog`.
+View* keyboard_dialog_overlay(View& root);
+
 }  // namespace pulp::view
