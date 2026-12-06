@@ -97,7 +97,7 @@ PUSH_EVENTS = ("push",)
 def _usable_sha(raw: str | None) -> str | None:
     """Return a 40-hex non-zero sha, or None when it cannot be trusted."""
     candidate = (raw or "").strip()
-    if not candidate or candidate == ZERO_SHA:
+    if not candidate or candidate in (ZERO_SHA, "0" * 64):
         return None
     if not _SHA_RE.match(candidate):
         return None
