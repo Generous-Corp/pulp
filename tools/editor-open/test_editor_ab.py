@@ -32,9 +32,10 @@ def run(animating=True, **over):
              step("editor_open", frames=1, presents=1, ops=[]),
              step("watch_static", watch_frames=90 if animating else 0, watch_changed=88 if animating else 0,
                   presents=90 if animating else 0, note="watch: presented frames ", ops=["watch"]),
-             step("knob", frames=20, presents=20, event_ms_total=10.0, event_ms_max=1.0, ops=["drag"], events=20),
+             step("knob", frames=20, presents=20, event_ms_total=10.0, event_ms_max=1.0, ops=["drag"], events=20,
+                  frame_count=20, frame_interval_ms_p95=16.7),
              step("live_resize", frames=10, presents=10, resize_step_frames=[1] * 10, resize_step_main_ms=[1.0] * 10,
-                  ops=["live_resize"]),
+                  ops=["live_resize"], frame_count=10, frame_interval_ms_p95=16.7),
              step("idle_end", cpu_ms=100.0, ops=["idle"]),
              step("state", ops=[]),
          ]}
@@ -949,8 +950,38 @@ class SampleAvailability(unittest.TestCase):
         b[1] = with_step(b[1], "knob", frame_count=0)
         self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
 
-    def test_absent_on_both_sides_is_not_applicable(self):
-        self.assertEqual(self.rows(runs(), runs())["frame_interval_ms_p95"], "n/a")
+    def test_without_interaction_steps_the_interval_is_not_applicable(self):
+        def no_input(r):
+            r = copy.deepcopy(r)
+            r["steps"] = [s for s in r["steps"] if not editor_ab.interaction(s)]
+            return r
+        a, b = [no_input(r) for r in runs()], [no_input(r) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "n/a")
+
+    def test_interaction_without_any_delivered_interval_is_inconclusive(self):
+        # Frame time was asked for (the script interacts) and neither side delivered it, as when an
+        # off-screen window never yields a screen update: not "not applicable".
+        def starve(r):
+            r = copy.deepcopy(r)
+            for s in r["steps"]:
+                if editor_ab.interaction(s):
+                    s["frame_count"] = 0
+                    s.pop("frame_interval_ms_p95", None)
+            return r
+        a, b = [starve(r) for r in runs()], [starve(r) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_a_starved_candidate_step_is_not_dropped(self):
+        # A measures cadence in both interaction steps; B is starved in one of them and fast in the
+        # other. Taking B's worst over the steps it happened to measure would read B as faster.
+        b = [with_step(r, "live_resize", frame_count=1) for r in runs()]
+        b = [with_step(r, "knob", frame_interval_ms_p95=8.0) for r in b]
+        self.assertEqual(self.rows(runs(), b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_a_step_the_reference_never_measured_is_not_compared(self):
+        a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
+        b = [with_step(r, "live_resize", frame_count=1) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "pass")
 
 
 class RawPresentCount(unittest.TestCase):

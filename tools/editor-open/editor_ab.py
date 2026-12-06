@@ -195,6 +195,37 @@ def sampled(step, key):
     return step[key]
 
 
+def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95"):
+    """Per-run worst frame interval over the interaction steps every A run measured.
+
+    A step is compared only where the reference showed cadence in it, and there B must show it
+    too: a B run whose step got fewer than two screen updates is MISSING for the row, never dropped
+    (dropping it would let a starved candidate pass on its other steps). With interaction steps but
+    no step A measured, frame time was requested and not delivered, so every run is MISSING. With
+    no interaction step at all the row does not apply (None)."""
+    def inter_names(r):
+        return {s["name"] for s in steps(r, interaction)}
+
+    names = set().union(*(inter_names(r) for r in a_runs + b_runs)) if a_runs + b_runs else set()
+    if not names:
+        return [None] * len(a_runs), [None] * len(b_runs)
+
+    def worst(r, n):
+        v = [sampled(s, key) for s in r["steps"] if s["name"] == n]
+        v = [x for x in v if x is not None]
+        return max(v) if v else None
+
+    measured = sorted(n for n in names if all(worst(r, n) is not None for r in a_runs))
+    if not measured:
+        return [MISSING] * len(a_runs), [MISSING] * len(b_runs)
+
+    def value(r):
+        v = [worst(r, n) for n in measured]
+        return MISSING if any(x is None for x in v) else max(v)
+
+    return [value(r) for r in a_runs], [value(r) for r in b_runs]
+
+
 def step_value(run, name, key):
     v = [sampled(s, key) for s in run["steps"] if s["name"] == name]
     v = [x for x in v if x is not None]
@@ -360,6 +391,8 @@ def summarize(a_runs, b_runs):
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
             vb = [r["load_ms"] for r in b_runs[1:]] or [r["load_ms"] for r in b_runs]
+        elif name == "frame_interval_ms_p95":
+            va, vb = frame_interval_values(a_runs, b_runs)
         else:
             va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
         missing = any(x is MISSING for x in va + vb)
