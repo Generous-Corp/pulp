@@ -378,8 +378,9 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 pulp-vellum-scripted Vellum::MirrorView_script Catch2::Catch2WithMain
                 Threads::Threads "-framework AppKit" "-framework ImageIO"
                 "-framework CoreGraphics")
-            # A measurement, not a contract: about 40 s across both, so it is
-            # `slow` and stays off the required macOS gate.
+            # A measurement, not a contract: about 20 s across both on a Mac
+            # and about three times that on a hosted runner, so it is `slow`
+            # and stays off the required macOS gate.
             foreach(_ffab_stack IN LISTS _ffab_stacks)
                 add_test(NAME pulp-editor-first-frame-ab-${_ffab_stack}
                     COMMAND ${CMAKE_COMMAND} -E env --unset=PULP_EDITOR_OPEN ${_ffab_env}
