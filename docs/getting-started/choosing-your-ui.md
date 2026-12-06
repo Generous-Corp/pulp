@@ -37,7 +37,10 @@ The generated editor has a knob bound to the template's parameter and an
 output level bar. The processor publishes an `output` meter channel while
 there is sound, plus one frame as it falls silent; the view reads it on the
 host's idle tick and repaints only when the bar moves, so an idle editor draws
-no frames. The generated test checks that publishing pattern. See the
+no frames. The generated test checks that publishing pattern. The bar shows the
+last block the host processed: a host that stops processing mid-sound (a
+suspended transport, a bypassed track) leaves it at that level until audio
+runs again. See the
 `vellum-editor-performance` skill for the rules the example follows.
 
 ## Vellum in a Pulp source build

@@ -105,17 +105,33 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while a note sounds")
     note_on.add(pulp::midi::MidiEvent::note_on(0, 69, 100));
     render_peak(host, out, note_on);
     REQUIRE(meter->publish_seq() == start + 1);
-    REQUIRE(meter->read().peak[0] > 0.0f);
+    const auto frame = meter->read();
+    REQUIRE(frame.channels == 2);
+    REQUIRE(frame.peak[0] > 0.0f);
+    REQUIRE(frame.peak[1] == frame.peak[0]); // the voice is copied to both
+    REQUIRE(frame.rms[0] > 0.0f);
+    REQUIRE(frame.rms[0] <= frame.peak[0]);
+    REQUIRE(frame.rms[1] == frame.rms[0]);
 
     pulp::midi::MidiBuffer note_off;
     note_off.add(pulp::midi::MidiEvent::note_off(0, 69));
     render_peak(host, out, note_off);
-    // Once the release has died away the meter stops publishing, so an idle
-    // editor has nothing to redraw. Five seconds is far past the release.
-    for (int block = 0; block < 470; ++block) render_peak(host, out, none);
-    const auto settled = meter->publish_seq();
+    // Follow the release block by block. The last frame it publishes is the
+    // quiet one, so the editor sees the level fall; after that the meter stops
+    // publishing and an idle editor has nothing to redraw. Five seconds is far
+    // past the release.
+    auto seq = meter->publish_seq();
+    float last_published_peak = meter->read().peak[0];
+    for (int block = 0; block < 470; ++block) {
+        render_peak(host, out, none);
+        if (meter->publish_seq() != seq) {
+            seq = meter->publish_seq();
+            last_published_peak = meter->read().peak[0];
+        }
+    }
+    REQUIRE(last_published_peak < 1.0e-5f);
     render_peak(host, out, none);
-    REQUIRE(meter->publish_seq() == settled);
+    REQUIRE(meter->publish_seq() == seq);
 }
 
 TEST_CASE("{{PLUGIN_NAME}} has correct descriptor") {
