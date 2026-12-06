@@ -946,7 +946,8 @@ class ObjectIdFallbackTest(unittest.TestCase):
             "assert v.is_object_id('b' * 64); "
             "assert not v.is_object_id('c' * 41)" % str(HERE))
         done = subprocess.run([sys.executable, "-I", "-c", code],
-                              capture_output=True, text=True, check=False)
+                              capture_output=True, text=True,
+                              encoding="utf-8", check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
