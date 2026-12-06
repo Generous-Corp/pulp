@@ -1173,42 +1173,59 @@ static bool pulp_plugin_end_key_input(NSView* host, pulp::view::View* root) {
 // "Select All" and the embedded field never sees it, so select-all/copy/paste
 // appear dead in the plugin (pulp: AU hosted-view key routing). Scoped to THIS
 // editor's tree (focused_input_ is process-global). Returns true when consumed.
-bool pulp_plugin_key_equivalent(pulp::view::View* root, NSEvent* event) {
-  try {
-    if (!root) return false;
-    // Only intercept actual command chords; let everything else flow normally
-    // so host menu shortcuts (⌘W, ⌘Q, ⌘S) keep working.
-    if ((event.modifierFlags & NSEventModifierFlagCommand) == 0) return false;
-    auto* focus = pulp_focus_under_root(root);
-    if (auto* dialog = pulp_open_dialog(root);
-        dialog != nullptr && focus != nullptr && !pulp_is_inside(focus, dialog))
-        return false;
-    pulp::view::KeyEvent ke;
-    ke.key = pulp::view::mac_geometry::key_code_from_ns(event.keyCode);
-    ke.modifiers = pulp::view::mac_geometry::modifiers_from_ns_flags(event.modifierFlags);
-    ke.is_down = true;
-    ke.is_repeat = event.isARepeat;
-    if (auto* fv = focus; fv && fv->accepts_text_input()) {
-        if (pulp::view::deliver_key_event(*fv, ke)) {
-            root->request_repaint();
-            return true;
+bool pulp_plugin_key_equivalent(NSView* host, pulp::view::View* root, NSEvent* event) {
+    try {
+        if (!root)
+            return false;
+        // Only intercept actual command chords; let everything else flow normally
+        // so host menu shortcuts (⌘W, ⌘Q, ⌘S) keep working.
+        if ((event.modifierFlags & NSEventModifierFlagCommand) == 0)
+            return false;
+        auto* focus = pulp_focus_under_root(root);
+        if (auto* dialog = pulp_open_dialog(root);
+            dialog != nullptr && focus != nullptr && !pulp_is_inside(focus, dialog))
+            return false;
+        pulp::view::KeyEvent ke;
+        ke.key = pulp::view::mac_geometry::key_code_from_ns(event.keyCode);
+        ke.modifiers = pulp::view::mac_geometry::modifiers_from_ns_flags(event.modifierFlags);
+        ke.is_down = true;
+        ke.is_repeat = event.isARepeat;
+        if (auto* fv = focus; fv && fv->accepts_text_input()) {
+            if (pulp::view::deliver_key_event(*fv, ke)) {
+                // The field's handler may have closed the editor: repaint only a
+                // root the view still shows.
+                if (pulp_live_root(host) == root)
+                    root->request_repaint();
+                return true;
+            }
+            // A field that closed the editor and declined still acted on the
+            // chord: the DAW must not act on it too.
+            if (pulp_live_root(host) != root)
+                return true;
         }
+        // The focused view declined. A framework-level global hook (e.g. a
+        // CommandRegistry carrying the open-settings convention
+        // (kCommandOpenSettings, Cmd+,)) sees the chord next. The DAW owns the
+        // keyboard: a chord no view and no hook claims returns false here and
+        // forwards to the host unchanged, so an app that never registered a
+        // settings command changes nothing about what the host receives.
+        // The hook lives on the root it may close, so call a copy of it.
+        if (auto hook = root->on_global_key) {
+            const bool handled = hook(ke);
+            // A hook that closed the editor acted on the chord, whatever it
+            // returned, exactly as a field that closes it does.
+            if (pulp_live_root(host) != root)
+                return true;
+            if (handled) {
+                root->request_repaint();
+                return true;
+            }
+        }
+        return false;
+    } catch (...) {
+        std::fprintf(stderr, "[plugin-view-host] performKeyEquivalent handler threw\n");
+        return false;
     }
-    // The focused view declined. A framework-level global hook (e.g. a
-    // CommandRegistry carrying the open-settings convention
-    // (kCommandOpenSettings, Cmd+,)) sees the chord next. The DAW owns the
-    // keyboard: a chord no view and no hook claims returns false here and
-    // forwards to the host unchanged, so an app that never registered a
-    // settings command changes nothing about what the host receives.
-    if (root->on_global_key && root->on_global_key(ke)) {
-        root->request_repaint();
-        return true;
-    }
-    return false;
-  } catch (...) {
-    std::fprintf(stderr, "[plugin-view-host] performKeyEquivalent handler threw\n");
-    return false;
-  }
 }
 
 // Set the macOS cursor from the view under `local` (root coords). Use the same
@@ -1516,7 +1533,10 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // Cmd-chords (⌘A/⌘C/⌘V/⌘X/⌘Z) arrive here BEFORE keyDown:; route them to the
 // focused editor so the host doesn't swallow them. See pulp_plugin_key_equivalent.
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
-    if (pulp_plugin_key_equivalent(self.rootView, event)) {
+#if !__has_feature(objc_arc)
+    [[self retain] autorelease]; // a shortcut may close the editor that owns this view
+#endif
+    if (pulp_plugin_key_equivalent(self, self.rootView, event)) {
         [self setNeedsDisplay:YES];
         return YES;
     }
@@ -2568,7 +2588,10 @@ Class gpu_plugin_layer_class() {
 // Cmd-chords (⌘A/⌘C/⌘V/⌘X/⌘Z) arrive here BEFORE keyDown:; route them to the
 // focused editor so the host doesn't swallow them. See pulp_plugin_key_equivalent.
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
-    if (pulp_plugin_key_equivalent(self.rootView, event)) {
+#if !__has_feature(objc_arc)
+    [[self retain] autorelease]; // a shortcut may close the editor that owns this view
+#endif
+    if (pulp_plugin_key_equivalent(self, self.rootView, event)) {
         self.rootView ? self.rootView->request_repaint() : (void)0;
         return YES;
     }
