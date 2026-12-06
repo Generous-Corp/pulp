@@ -45,7 +45,7 @@ CODE_OWNED_DIGESTS = {
 # in packages.lock.json, so a moving branch would make the lock disagree with
 # the registry the moment upstream moves, and an abbreviated SHA cannot be
 # resolved by a shallow fetch and is ambiguous as the repository grows.
-FULL_COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+FULL_COMMIT_PATTERN = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 # Mixed hex of any length below 40 is an abbreviated commit. An all-digit
 # string is let through because date- and number-style release tags
 # ("20240101") are common and indistinguishable from a digit-only prefix.

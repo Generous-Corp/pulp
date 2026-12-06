@@ -290,6 +290,14 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
                    cwd=self.fixture.repo).stdout.strip()
         self.assertEqual(kind, "commit", "fixture tag was promoted to a signed tag")
 
+    def test_sha256_attestation_revisions_are_valid_shape(self) -> None:
+        attestation = json.loads(
+            (self.fixture.repo / self.fixture.attestation_path).read_text(encoding="utf-8")
+        )
+        attestation["implementation_revision"] = "a" * 64
+        attestation["evidence_publication_revision"] = "b" * 64
+        verifier.validate_shape(attestation)
+
     def test_protected_authenticated_run_verifies(self) -> None:
         result = self.fixture.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -926,6 +934,21 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
                 verified = fixture.verify(now=now)
                 self.assertNotEqual(verified.returncode, 0)
                 self.assertIn(expected, verified.stderr)
+
+
+class ObjectIdFallbackTest(unittest.TestCase):
+    def test_verifier_imports_without_clean_lane_builds(self) -> None:
+        code = (
+            "import sys; sys.modules['clean_lane_builds'] = None; "
+            "sys.path.insert(0, %r); "
+            "import verify_gpu_health_run_attestation as v; "
+            "assert v.is_object_id('a' * 40); "
+            "assert v.is_object_id('b' * 64); "
+            "assert not v.is_object_id('c' * 41)" % str(HERE))
+        done = subprocess.run([sys.executable, "-I", "-c", code],
+                              capture_output=True, text=True,
+                              encoding="utf-8", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 if __name__ == "__main__":

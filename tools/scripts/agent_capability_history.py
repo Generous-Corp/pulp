@@ -764,7 +764,7 @@ def _merge_group_protected_base(
     tip = fields[0].lower() if fields else ""
     if tip == base_sha:
         return base_sha
-    if not re.fullmatch(r"[0-9a-f]{40}", tip):
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", tip):
         return keep(f"could not read {base_ref} from origin")
     # A CI checkout is shallow; bring the group's own chain in reach so the
     # ancestry questions below are answerable. Deepening only adds history.
@@ -834,13 +834,13 @@ def _resolve_protected_comparison(
             )
         if candidate is not None and not (
             isinstance(candidate, str)
-            and re.fullmatch(r"[0-9a-fA-F]{40}", candidate)
+            and re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate)
         ):
             resolved = resolve_git_comparison(root, base_ref, source="github_event")
             return git_comparison_authority_unavailable(
                 resolved, "GitHub event base authority is not a 40-hex commit"
             )
-    if isinstance(candidate, str) and re.fullmatch(r"[0-9a-fA-F]{40}", candidate):
+    if isinstance(candidate, str) and re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate):
         candidate = candidate.lower()
         comparison = _use_exact_base_authority(
             resolve_git_comparison(root, candidate, source="github_event")

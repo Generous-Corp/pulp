@@ -179,7 +179,7 @@ def git_revision_is_ancestor(repository: Path, ancestor: str) -> bool:
 
 def implementation_source_binding(repository: Path, revision: str) -> dict[str, Any]:
     """Bind the exact A3 implementation without hashing the receipt itself."""
-    if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
+    if re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", revision) is None:
         raise AcceptanceError("implementation head must be an exact Git SHA")
     if not git_revision_is_ancestor(repository, revision):
         raise AcceptanceError("implementation head is not an ancestor of current HEAD")
@@ -208,7 +208,7 @@ def implementation_source_binding_errors(
     pulp_revision = ((receipt.get("identity") or {}).get("pulp_revision"))
     if (
         not isinstance(implementation_head, str)
-        or re.fullmatch(r"[0-9a-f]{40}", implementation_head) is None
+        or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", implementation_head) is None
     ):
         errors.append("implementation_head must be an exact Git SHA")
     elif implementation_head != pulp_revision:
@@ -225,7 +225,7 @@ def implementation_source_binding_errors(
             repository, implementation_head, A3_IMPLEMENTATION_SOURCE_PATHS
         )
         if isinstance(implementation_head, str)
-        and re.fullmatch(r"[0-9a-f]{40}", implementation_head)
+        and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", implementation_head)
         else {}
     )
     head = a2t_acceptance.git_blobs(repository, "HEAD", A3_IMPLEMENTATION_SOURCE_PATHS)
@@ -234,7 +234,7 @@ def implementation_source_binding_errors(
         value = declared.get(path)
         if (
             not isinstance(value, str)
-            or re.fullmatch(r"[0-9a-f]{40}", value) is None
+            or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) is None
         ):
             errors.append(f"source blob {path} must be an exact Git blob SHA")
             continue
@@ -258,9 +258,11 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def git_blob_oid(data: bytes) -> str:
+def git_blob_oid(data: bytes, expected: str = "") -> str:
+    """Git blob ID of ``data``; a 64-hex ``expected`` selects the SHA-256 object format."""
     prefix = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(prefix + data).hexdigest()
+    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    return algorithm(prefix + data).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -819,14 +821,13 @@ def validate_campaigns(
             f"{label}.measurement_producer",
         )
         source_blobs = receipt["source_blobs"]
-        if git_blob_oid(adapter_snapshot.data) != source_blobs[
-            "tools/scripts/gpu_first_visible_a3_external_adapter.py"
-        ]:
+        adapter_blob = source_blobs["tools/scripts/gpu_first_visible_a3_external_adapter.py"]
+        if git_blob_oid(adapter_snapshot.data, adapter_blob) != adapter_blob:
             raise AcceptanceError(
                 f"{label}.adapter does not match the source-bound checked-in adapter"
             )
         producer_path = ROLE_PRODUCER_PATHS[role]
-        if git_blob_oid(producer_snapshot.data) != source_blobs[producer_path]:
+        if git_blob_oid(producer_snapshot.data, source_blobs[producer_path]) != source_blobs[producer_path]:
             raise AcceptanceError(
                 f"{label}.measurement_producer does not match its source-bound role entry point"
             )
@@ -903,7 +904,7 @@ def validate_a2t_receipt(
     if (
         producer.get("formal_plan_status") != "accepted-canonical-plan"
         or not isinstance(producer.get("formal_plan_revision"), str)
-        or re.fullmatch(r"[0-9a-f]{40}", producer["formal_plan_revision"]) is None
+        or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", producer["formal_plan_revision"]) is None
         or not isinstance(producer.get("formal_plan_sha256"), str)
         or re.fullmatch(r"[0-9a-f]{64}", producer["formal_plan_sha256"]) is None
         or producer["formal_plan_revision"] != receipt["plan"]["revision"]
@@ -1745,7 +1746,7 @@ def ratify_budget(
 ) -> dict[str, Any]:
     """Derive a budget only from exact, provenance-bearing 10/10 raw trials."""
     for label, revision in (("plan", plan_revision), ("Pulp", pulp_revision)):
-        if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
+        if re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", revision) is None:
             raise AcceptanceError(f"{label} revision must be an exact Git SHA")
     cold_snapshot = snapshot_relative(cold_path, evidence_root, "budget.raw_cold")
     warm_snapshot = snapshot_relative(warm_path, evidence_root, "budget.raw_warm")

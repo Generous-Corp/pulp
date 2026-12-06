@@ -120,7 +120,7 @@ jobs:
           # Any lookup, topology, provenance, or regeneration ambiguity falls
           # through to the existing full relevance decision.
           trusted_verifier_base="${BASE_SHA:-}"
-          if [[ "${BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ "${BASE_SHA:-}" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
             git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
               || git fetch --no-tags --depth=1 origin "$BASE_SHA" \
               || true
@@ -179,7 +179,7 @@ jobs:
               fi
             fi
           fi
-          if [[ "$trusted_verifier_base" =~ ^[0-9a-f]{40}$ ]] \
+          if [[ "$trusted_verifier_base" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]] \
               && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
               && git show "$trusted_verifier_base:tools/scripts/generated_version_bump_check.py" \
                 >"$trusted_bump_check" 2>/dev/null \

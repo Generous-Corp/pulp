@@ -833,6 +833,18 @@ def expect_live_coverage_wrong_producer_revision_rejected() -> None:
             )
 
 
+def _git_sha256_blob(data: bytes) -> str:
+    """The blob ID a real SHA-256 Git repository assigns to ``data``."""
+    with tempfile.TemporaryDirectory() as temporary:
+        subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256", temporary], check=True
+        )
+        return subprocess.run(
+            ["git", "hash-object", "--stdin"], cwd=temporary, input=data,
+            check=True, capture_output=True,
+        ).stdout.decode().strip()
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -1203,6 +1215,9 @@ def main() -> int:
         pass
     else:
         raise AssertionError("incomplete paginated check-runs result was accepted")
+    sha256_blob = _git_sha256_blob(b"policy bytes\n")
+    assert v2.git_blob_digest(b"policy bytes\n", sha256_blob) == sha256_blob
+    assert len(v2.git_blob_digest(b"policy bytes\n")) == 40
     print(
         f"gpu first-visible A3 v2 acceptance: positive=2 "
         f"cli_outcomes=3 planted_negatives={len(negatives)} live_check_controls=26"

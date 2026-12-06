@@ -956,7 +956,7 @@ def _failed_required_check(contexts: list[dict]) -> str | None:
 
 
 _VERDICT_LAST_LINE = re.compile(
-    r"^\s*verdict:\s*(APPROVE|HOLD)\s+head:\s*([0-9a-f]{40})\s*$", re.I)
+    r"^\s*verdict:\s*(APPROVE|HOLD)\s+head:\s*((?:[0-9a-f]{64}|[0-9a-f]{40}))\s*$", re.I)
 
 
 # Verdict comments count only from the App that posts them. The repository is
@@ -984,7 +984,7 @@ def _head_hold(repo: Path, number: str) -> bool | None:
         data = json.loads(res.stdout or "{}") or {}
         head = str(data.get("headRefOid") or "").lower()
         comments = data.get("comments")
-        if len(head) != 40 or not isinstance(comments, list):
+        if len(head) not in (40, 64) or not isinstance(comments, list):
             return None
         latest = None
         for c in comments:

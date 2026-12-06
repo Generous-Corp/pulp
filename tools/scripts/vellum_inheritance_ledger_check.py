@@ -45,7 +45,7 @@ INHERITANCE_PREFIX = (
 MENTIONS_VELLUM_INHERITANCE = re.compile(
     r"vellum.*inherit|inherit.*vellum", re.IGNORECASE | re.DOTALL
 )
-FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+FULL_SHA = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9a-fA-F])")
 EVENT_ID = re.compile(r"20[0-9]{6}-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 
 

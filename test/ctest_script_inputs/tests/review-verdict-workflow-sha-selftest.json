@@ -1,0 +1,11 @@
+{
+ "name": "review-verdict-workflow-sha-selftest",
+ "record": {
+  "entry": "tools/scripts/test_review_verdict_workflow_sha.py",
+  "inputs": [
+   ".github/workflows/review-verdict.yml",
+   "tools/scripts/test_review_verdict_workflow_sha.py"
+  ],
+  "kind": "python"
+ }
+}

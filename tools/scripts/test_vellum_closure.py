@@ -327,7 +327,7 @@ class EveryExternalRowTests(unittest.TestCase):
 
     def test_forged_commit_for_former_tag_dependency_is_rejected(self):
         commit = self.pins["sdl3"]["pin"]
-        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+        self.assertRegex(commit, r"^([0-9a-f]{64}|[0-9a-f]{40})$")
         row = {"path": f"@external/sdl3/{commit}/include/SDL3/SDL.h", "source": self.pins["sdl3"]["source"], "pin": commit, "sha256": "a" * 64}
         self.assertEqual(self.check(row), [])
         forged = "0" * 40
@@ -336,7 +336,7 @@ class EveryExternalRowTests(unittest.TestCase):
 
     def test_closure_dependencies_carry_checked_in_commits(self):
         for name in ("sdl3", "yaml-cpp", "yoga", "sheenbidi", "choc", "brotli", "highway", "woff2", "mbed tls"):
-            self.assertRegex(self.pins[name]["pin"], r"^[0-9a-f]{40}$", name)
+            self.assertRegex(self.pins[name]["pin"], r"^([0-9a-f]{64}|[0-9a-f]{40})$", name)
         self.assertEqual(self.pins["sheenbidi"]["pin"], "cfe430e7375a7845b679adae9d51dac6deaa8858")
 
     def test_dependency_known_only_by_tag_is_rejected(self):
@@ -2822,6 +2822,30 @@ class ExportMetadataTests(unittest.TestCase):
     def test_os_release_names_the_image(self):
         self.assertEqual(os_release_image_name(self.OS_RELEASE), "ubuntu-26.04")
         self.assertEqual(os_release_image_name("ID=ubuntu\n"), "")
+
+
+def _git_sha256_blob(data: bytes) -> str:
+    """The blob ID a real SHA-256 Git repository assigns to ``data``."""
+    with tempfile.TemporaryDirectory() as temporary:
+        subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256", temporary], check=True
+        )
+        return subprocess.run(
+            ["git", "hash-object", "--stdin"], cwd=temporary, input=data,
+            check=True, capture_output=True,
+        ).stdout.decode().strip()
+
+
+class Sha256BlobTests(unittest.TestCase):
+    def test_git_blob_id_follows_the_object_format_of_the_expected_id(self):
+        from vellum_closure import git_blob_id
+        data = b"patch set\n"
+        sha256_id = _git_sha256_blob(data)
+        self.assertEqual(len(sha256_id), 64)
+        self.assertEqual(git_blob_id(data, sha256_id), sha256_id)
+        self.assertEqual(len(git_blob_id(data)), 40)
+        self.assertEqual(len(git_blob_id(data, "0" * 40)), 40)
+
 
 if __name__ == "__main__":
     unittest.main()

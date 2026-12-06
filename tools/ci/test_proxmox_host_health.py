@@ -443,5 +443,30 @@ class HealthCheckTests(unittest.TestCase):
         )
 
 
+class BlobIdFormatTests(unittest.TestCase):
+    def _blob_id(self, path: pathlib.Path, expected: str = "") -> str:
+        script = HEALTH.read_text(encoding="utf-8")
+        start = script.index("git_blob_id() {")
+        function = script[start:script.index("\n}\n", start) + 3]
+        return subprocess.run(
+            ["bash", "-c", function + '\ngit_blob_id "$1" "$2"', "bash", str(path), expected],
+            check=True, capture_output=True, encoding="utf-8",
+        ).stdout.strip()
+
+    def test_git_blob_id_follows_the_object_format_of_the_expected_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = pathlib.Path(temporary) / "repo"
+            subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], check=True)
+            payload = repo / "unit.service"
+            payload.write_bytes(b"[Unit]\n")
+            sha256_id = subprocess.run(
+                ["git", "hash-object", "unit.service"], cwd=repo,
+                check=True, capture_output=True, encoding="utf-8",
+            ).stdout.strip()
+            self.assertEqual(len(sha256_id), 64)
+            self.assertEqual(self._blob_id(payload, sha256_id), sha256_id)
+            self.assertEqual(self._blob_id(payload, ""), blob_id(b"[Unit]\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

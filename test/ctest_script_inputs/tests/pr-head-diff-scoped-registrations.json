@@ -45,6 +45,7 @@
    "tools/scripts/affected_targets.py",
    "tools/scripts/build_time_report.py",
    "tools/scripts/changed_surface_inventory.py",
+   "tools/scripts/clean_lane_builds.py",
    "tools/scripts/consumption_census.py",
    "tools/scripts/gate_common.py",
    "tools/scripts/gate_python_imports_check.py",

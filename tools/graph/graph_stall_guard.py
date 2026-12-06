@@ -54,7 +54,7 @@ HEARTBEAT_STATUSES = {"ACTIVE", "PARTIAL"}
 DEFAULT_MAX_HEARTBEAT_MINUTES = 90.0
 DEFAULT_MAX_SNAPSHOT_MINUTES = 180.0
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-SHA1_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+SHA1_RE = re.compile(r"^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$")
 REPO = "Generous-Corp/pulp"
 
 

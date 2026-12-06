@@ -38,9 +38,9 @@ from typing import Any, Iterator
 READ_ONLY_SUBCOMMANDS = frozenset({
     "cat-file", "diff-tree", "log", "ls-tree", "merge-base", "rev-list", "rev-parse", "show",
 })
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
-_SHA_RANGE = re.compile(r"[0-9a-f]{40}\.\.\.?[0-9a-f]{40}")
-_SHA_PATH = re.compile(r"[0-9a-f]{40}[:^~].*")
+_FULL_SHA = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
+_SHA_RANGE = re.compile(r"(?:[0-9a-f]{64}|[0-9a-f]{40})\.\.\.?(?:[0-9a-f]{64}|[0-9a-f]{40})")
+_SHA_PATH = re.compile(r"(?:[0-9a-f]{64}|[0-9a-f]{40})[:^~].*")
 
 
 @dataclass

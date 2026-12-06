@@ -790,3 +790,7 @@ lacks the field. Rules that keep the anchor honest:
 - **Install provenance checks the anchor first.** It checks the anchor before it opens
   any manifest path, and every path must stay inside the installed tree: relative, no
   `.` or `..` segments, and no parent directory that resolves outside the tree.
+
+## Commit IDs are 40 or 64 hex
+
+`pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.

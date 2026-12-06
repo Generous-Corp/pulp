@@ -793,6 +793,38 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
                 claim.close()
 
     @darwin_mutation_proof
+    def test_retained_git_tree_seals_a_sha256_repository(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "repository"
+            repository.mkdir()
+            for command in (
+                ["git", "init", "-q", "--object-format=sha256"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+            ):
+                MODULE.subprocess.run(command, cwd=repository, check=True)
+            source = repository / "source.cpp"
+            source.write_text("exact\n", encoding="utf-8")
+            MODULE.subprocess.run(["git", "add", "source.cpp"], cwd=repository, check=True)
+            MODULE.subprocess.run(
+                ["git", "commit", "-qm", "source"], cwd=repository, check=True
+            )
+            revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+            self.assertEqual(len(revision), 64)
+            claim, evidence = MODULE.retain_git_source_tree(
+                repository, revision, "sha256 source"
+            )
+            try:
+                self.assertEqual(evidence["revision"], revision)
+                claim.assert_current()
+                source.write_text("substituted\n", encoding="utf-8")
+                source.write_text("exact\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "mutation event"):
+                    claim.assert_current()
+            finally:
+                claim.close()
+
+    @darwin_mutation_proof
     def test_retained_generated_build_inputs_reject_write_and_restore(self):
         with tempfile.TemporaryDirectory() as temporary:
             build = Path(temporary) / "build"
@@ -1023,6 +1055,15 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             ),
             errors,
         )
+
+    def test_sha256_a2t_trace_source_binding_accepts_full_object_ids(self):
+        receipt = self.bound_receipt()
+        receipt["source_revision"] = receipt["integration_head"] = "a" * 64
+        blobs = {path: "b" * 64 for path in receipt["source_blobs"]}
+        receipt["source_blobs"] = blobs
+        with mock.patch.object(MODULE, "git_blobs", return_value=blobs), \
+             mock.patch.object(MODULE, "checkout_blobs", return_value=blobs):
+            self.assertEqual(MODULE.source_binding_errors(receipt, ROOT), [])
 
     def test_exact_current_source_binding_passes(self):
         self.assertEqual(MODULE.source_binding_errors(self.bound_receipt(), ROOT), [])

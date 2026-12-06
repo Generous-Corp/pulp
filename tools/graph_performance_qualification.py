@@ -775,7 +775,7 @@ def validate_activation_cell(cell: dict[str, Any]) -> dict[str, Any]:
     _require(set(meta) == ACTIVATION_META, "activation metadata fields mismatch")
     for key in ACTIVATION_META - {"backend", "compiled_source", "build_type", "node_latencies", "edge_delays"}:
         _require(type(meta[key]) is int and meta[key] >= 0, f"invalid activation integer {key}")
-    _require(isinstance(meta["compiled_source"], str) and re.fullmatch(r"[0-9a-f]{40}", meta["compiled_source"]) and
+    _require(isinstance(meta["compiled_source"], str) and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", meta["compiled_source"]) and
              meta["build_type"] == "Release" and meta["build_dirty"] == 0, "configure-time source/build stamp mismatch")
     rate, frames, backend = meta["rate"], meta["frames"], meta["backend"]
     _require((rate, frames, backend) in ACTIVATION_KEYS, "unexpected activation matrix cell")
@@ -873,7 +873,7 @@ def validate_activation_receipt(path: Path, receipt: dict[str, Any], source_root
     count = receipt.get("callback_count")
     _require(type(count) is int and (count == 100000 if qualifying else 16 <= count <= 128),
              "activation callback count does not match lane")
-    _require(isinstance(receipt.get("source_sha"), str) and re.fullmatch(r"[0-9a-f]{40}", receipt["source_sha"]),
+    _require(isinstance(receipt.get("source_sha"), str) and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", receipt["source_sha"]),
              "activation source commit invalid")
     _require(receipt.get("build_profile", {}).get("CMAKE_BUILD_TYPE") == "Release" and
              not receipt["build_profile"].get("PULP_SANITIZER"), "activation timing requires ordinary Release")

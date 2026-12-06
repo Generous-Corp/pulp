@@ -15,7 +15,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "tools" / "scripts"
 LOCK = ROOT / "pulp.lock"
-HEX40 = re.compile(r"^[0-9a-f]{40}$")
+HEX40 = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
 

@@ -398,7 +398,7 @@ def verify_development_identity(
     import re
     import subprocess
 
-    if re.fullmatch(r"[0-9a-f]{40}", source_sha) is None:
+    if re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", source_sha) is None:
         raise HandoffError("source SHA must be a full lowercase Git commit SHA")
     source_dir = source_dir.resolve(strict=True)
 

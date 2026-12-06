@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cheap-first: {why}; the native matrix starts at once")
         _write_output("pass", why)
         return 0
-    if len(args.sha) != 40:
+    if len(args.sha) not in (40, 64):
         reason = f"no head sha to read ({args.sha!r})"
         print(f"::warning title=cheap-first::{reason}; starting the native matrix")
         _write_output("unknown", reason)
