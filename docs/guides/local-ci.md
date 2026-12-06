@@ -2578,8 +2578,9 @@ optional and is not part of the checked set.
 
 ## Every build leg reports its toolchain against the manifest
 
-Before configuring, each `build.yml` leg runs `tools/toolchain/check_env.py
---format github`. It prints one `::warning::` annotation per tool whose version
+After installing build-time Node dependencies, each `build.yml` build leg
+runs `tools/toolchain/check_env.py --format github`. It prints one
+`::warning::` annotation per tool whose version
 differs from `tools/toolchain/manifest.toml` (`python3`, `cmake`, `ninja`,
 `node`, `rustc`, `clang-format`, `mise`, and the npm lockfile installs), with
 the found version, its path and the fix. The step is report only: the manifest
@@ -3482,6 +3483,8 @@ in flight finish, so a suite failing at test 101 runs about 8 more, not 21,663.
 
 Both event-dependent ctest decisions (this flag, and the label set) live in
 `tools/ci/ctest_gate_args.py` so they are stated once and tested.
+Linux-only parked tests live in `LINUX_TEST_QUARANTINES` in the same file. Each entry names the test, a tracking record and an expiry date; `build.yml` passes the resulting `test_exclude` to ctest as an anchored name exclusion, only on the Linux runner. After the expiry date the step fails instead of silently skipping.
+
 `tools/ci/test_ctest_gate_args.py` (ctest `ctest-gate-args-selftest`) pins the
 rules AND asserts `build.yml` still calls the module and still passes both
 outputs to ctest, because a decision module that is correct but unreferenced

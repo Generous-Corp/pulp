@@ -18,6 +18,7 @@ never needed to.
 
 from __future__ import annotations
 
+import datetime as dt
 import pathlib
 import re
 import shlex
@@ -26,6 +27,7 @@ import tempfile
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -118,6 +120,52 @@ class StopOnFailureTests(unittest.TestCase):
         for event in ("pull_request", "workflow_dispatch", "schedule", ""):
             with self.subTest(event=event):
                 self.assertEqual(ctest_gate_args.stop_on_failure(event), "")
+
+
+class LinuxTestQuarantineTests(unittest.TestCase):
+    RECORDS = (
+        {"name": "a parked case (with) regex+chars", "record": "test-record-1",
+         "expires": dt.date(2099, 1, 2)},
+        {"name": "another parked case", "record": "test-record-2",
+         "expires": dt.date(2099, 1, 9)},
+    )
+
+    def parked(self, records=RECORDS):
+        return mock.patch.object(ctest_gate_args, "LINUX_TEST_QUARANTINES", records)
+
+    def test_no_records_exclude_nothing(self) -> None:
+        with self.parked(()):
+            self.assertEqual(ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 1)), "")
+
+    def test_linux_excludes_exactly_the_parked_names_anchored(self) -> None:
+        with self.parked():
+            exclude = ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 1))
+        self.assertEqual(
+            exclude,
+            "^a\\ parked\\ case\\ \\(with\\)\\ regex\\+chars$|^another\\ parked\\ case$",
+        )
+        pattern = re.compile(exclude)
+        self.assertTrue(pattern.search("another parked case"))
+        self.assertIsNone(pattern.search("another parked case, longer"))
+
+    def test_macos_and_other_platforms_exclude_nothing(self) -> None:
+        with self.parked():
+            for runner_os in ("macOS", "Windows", "", "linux-host"):
+                with self.subTest(runner_os=runner_os):
+                    self.assertEqual(ctest_gate_args.linux_test_exclude(runner_os), "")
+
+    def test_expired_entry_fails_closed_with_its_record(self) -> None:
+        with self.parked():
+            # The day before the first expiry still excludes.
+            self.assertTrue(ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 1)))
+            with self.assertRaisesRegex(RuntimeError,
+                                        "expired Linux test quarantine: .*test-record-1"):
+                ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 2))
+
+    def test_decide_carries_the_linux_exclusion(self) -> None:
+        with self.parked():
+            self.assertEqual(ctest_gate_args.decide("pull_request", "macOS")["test_exclude"], "")
+            self.assertIn("another", ctest_gate_args.decide("pull_request", "Linux")["test_exclude"])
 
 
 class ShellOutputTests(unittest.TestCase):
@@ -413,6 +461,11 @@ class WorkflowWiringTests(unittest.TestCase):
             re.search(r'ctest --test-dir "\$PULP_BUILD_DIR".*-LE "\$label_exclude"', self.text),
             "the non-Windows ctest command no longer passes the computed label set.",
         )
+
+    def test_linux_quarantine_output_reaches_full_suite_exclude(self) -> None:
+        self.assertIn('if [ -n "${test_exclude:-}" ]; then', self.text)
+        self.assertIn('exclude="${exclude}|${test_exclude}"', self.text)
+        self.assertIn('--exclude-regex "$exclude"', self.text)
 
     def test_workflow_no_longer_hardcodes_the_gate_label_set(self) -> None:
         """A leftover inline copy would be a second source of truth, free to drift."""
