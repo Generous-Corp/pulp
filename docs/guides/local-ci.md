@@ -3159,6 +3159,8 @@ superseded tick loses nothing, because the next one reads main's *current* head,
 which is strictly more relevant than the head the cancelled tick would have
 reported on.
 
+Pull-request retargeting is handled as a base-change edit. `build.yml` and `drift-fast.yml` listen for `pull_request: edited`, but their jobs proceed only when `github.event.changes.base` is present. Title and body edits produce isolated skipped runs in an `edited-noop-<run-id>` concurrency group, so they leave required contexts successful without cancelling the real `build-<ref>` or `drift-fast-<ref>` run. A base retarget uses the normal ref group and supersedes stale validation.
+
 **Where main's evidence comes from without a build.** The merge group whose
 head sha is main's tip (`main_evidence_source: head-sha`). Under the MERGE
 method its runs tested exactly the commit on main. It is judged on **every

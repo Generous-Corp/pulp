@@ -156,6 +156,15 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("filters its trigger with paths:", out)
 
+    def test_edited_title_guard_is_the_only_allowed_job_condition(self):
+        text = drift_fast.WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("types: [opened, synchronize, reopened, edited]", text)
+        self.assertIn("github.event.changes.base", text)
+        self.assertIn("format('edited-noop-{0}', github.run_id)", text)
+        self.assertIn("github.ref", text)
+        rc, out = self.check(text)
+        self.assertEqual(rc, 0, out)
+
     def test_workflow_with_conditional_job_fails(self):
         runs_on = re.search(r"^    runs-on: .*\n", drift_fast.WORKFLOW.read_text(encoding="utf-8"), re.M).group(0)
         text = drift_fast.WORKFLOW.read_text(encoding="utf-8").replace(
