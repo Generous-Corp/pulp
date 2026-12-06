@@ -45,6 +45,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <objc/message.h>
+#include <objc/runtime.h>
 
 using namespace pulp::view;
 
@@ -127,6 +128,18 @@ using namespace pulp::view;
 // The focus-sync entry point is an internal method on the embedded NSView;
 // declare it so the test can drive the exact code path mouseDown/mouseUp/
 // keyDown use, without synthesizing NSEvents.
+// Attached to a view as an associated object; its dealloc records that the view
+// it was attached to has been freed.
+static bool g_pulp_test_view_freed = false;
+@interface PulpTestDeallocWitness : NSObject
+@end
+@implementation PulpTestDeallocWitness
+- (void)dealloc {
+    g_pulp_test_view_freed = true;
+    [super dealloc];
+}
+@end
+
 @interface NSView (PulpKeyFocusTestHooks)
 - (void)syncKeyFocus;
 @end
@@ -214,7 +227,22 @@ void ReusedAddressTextEditor::operator delete(void* ptr) noexcept {
 }
 
 // A focused text field whose consumption answers the test dictates, so a case
-// can pin what happens to a key the field DECLINED — the half that breaks.
+// can pin what happens to a key the field DECLINED: the half that breaks.
+// A text field that runs `on_close` on ⌘W and then declines the chord.
+class DecliningClosingField : public View {
+  public:
+    void paint(pulp::canvas::Canvas&) override {}
+    bool accepts_text_input() const override {
+        return true;
+    }
+    bool on_key_event(const KeyEvent& e) override {
+        if (e.is_down && e.key == KeyCode::w && on_close)
+            on_close();
+        return false;
+    }
+    std::function<void()> on_close;
+};
+
 // A text field that takes ⌘W and runs `on_close` while handling it.
 class ClosingTextInputView : public View {
   public:
@@ -1110,7 +1138,7 @@ TEST_CASE("PluginViewHost (mac CPU) — Escape dismisses a claimed overlay and "
 
         // A bare claim is not enough. The web-compat CSS-shape heuristic
         // claims on an inference that can fire on a decorative box, and such
-        // a box can hold the slot for the editor's whole lifetime — holding
+        // a box can hold the slot for the editor's whole lifetime, and holding
         // the DAW keyboard that long is indistinguishable from stealing it.
         popover->claim_overlay();
         [pulp_view syncKeyFocus];
@@ -1215,6 +1243,191 @@ TEST_CASE("PluginViewHost (mac CPU) — a Command shortcut that closes the edito
             host.reset();
             [window close];
         }
+    }
+}
+
+// State the next case's hook reads through globals, never through its own
+// captures: the hook clears the stored hook while it runs.
+std::weak_ptr<int> g_hook_witness;
+View* g_hook_root = nullptr;
+bool g_hook_alive_after_clear = false;
+
+// The editor-wide hook clears itself (a command registry tearing down) while it
+// runs. The shortcut path must call a copy, so the running callable and what it
+// captured stay alive until it returns.
+TEST_CASE("PluginViewHost (mac CPU) — a Command hook that clears itself stays "
+          "alive until it returns",
+          "[plugin-view-host][key-focus][mac][cpu][lifetime]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — self-clearing hook test skipped.");
+        }
+        PulpTestForwardRecorder* daw =
+            [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = find_pulp_plugin_view(daw);
+        REQUIRE(pulp_view != nil);
+
+        {
+            auto token = std::make_shared<int>(1);
+            g_hook_witness = token;
+            g_hook_root = &root;
+            g_hook_alive_after_clear = false;
+            root.on_global_key = [token](const KeyEvent&) {
+                g_hook_root->on_global_key = {};
+                g_hook_alive_after_clear = !g_hook_witness.expired();
+                return true;
+            };
+        }
+        REQUIRE_FALSE(g_hook_witness.expired());
+        CHECK(
+            [pulp_view performKeyEquivalent:make_key_event(13, NSEventModifierFlagCommand, @"w")]);
+        CHECK(g_hook_alive_after_clear);
+        CHECK(g_hook_witness.expired()); // released once the call returned
+        CHECK(!root.on_global_key);
+
+        host->detach();
+        host.reset();
+        [window close];
+    }
+}
+
+// A focused field that closes the editor and declines the chord, or a hook
+// that closes it and declines: the editor acted on the chord, so it is reported
+// handled, and the old root's hook is never called after the editor closed.
+TEST_CASE("PluginViewHost (mac CPU) — a Command shortcut that closes the editor "
+          "and declines is still handled",
+          "[plugin-view-host][key-focus][mac][cpu][lifetime]") {
+    @autoreleasepool {
+        for (const bool from_field : {true, false}) {
+            FocusGuard guard;
+            NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                           styleMask:NSWindowStyleMaskBorderless
+                                                             backing:NSBackingStoreBuffered
+                                                               defer:NO];
+            if (!window || !window.contentView) {
+                SKIP("No Cocoa window — close-and-decline test skipped.");
+            }
+            PulpTestForwardRecorder* daw =
+                [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+            window.contentView = daw;
+            View root;
+            root.set_bounds({0, 0, 400, 200});
+            auto field_owned = std::make_unique<DecliningClosingField>();
+            auto* field = field_owned.get();
+            field->set_bounds({10, 10, 200, 40});
+            root.add_child(std::move(field_owned));
+            PluginViewHost::Options opts;
+            opts.size = {400u, 200u};
+            opts.use_gpu = false;
+            auto host = PluginViewHost::create(root, opts);
+            REQUIRE(host != nullptr);
+            host->attach_to_parent((__bridge void*)daw);
+            NSView* pulp_view = find_pulp_plugin_view(daw);
+            REQUIRE(pulp_view != nil);
+
+            auto close_editor = [pulp_view] {
+                reinterpret_cast<void (*)(id, SEL, View*)>(objc_msgSend)(
+                    pulp_view, @selector(setRootView:), nullptr);
+            };
+            int hook_calls = 0;
+            if (from_field) {
+                field->on_close = close_editor;
+                field->claim_input_focus();
+                root.on_global_key = [&hook_calls](const KeyEvent&) {
+                    ++hook_calls;
+                    return true;
+                };
+            } else {
+                root.on_global_key = [&hook_calls, close_editor](const KeyEvent&) {
+                    ++hook_calls;
+                    close_editor();
+                    return false;
+                };
+            }
+            const auto repaints = View::damage_request_count();
+            CHECK([pulp_view
+                performKeyEquivalent:make_key_event(13, NSEventModifierFlagCommand, @"w")]);
+            CHECK(hook_calls == (from_field ? 0 : 1));
+            CHECK(View::damage_request_count() == repaints);
+
+            reinterpret_cast<void (*)(id, SEL, View*)>(objc_msgSend)(
+                pulp_view, @selector(setRootView:), &root);
+            root.on_global_key = {};
+            host->detach();
+            host.reset();
+            [window close];
+        }
+    }
+}
+
+// The hook closes the editor by destroying its host, which detaches and releases
+// the native view. Nothing but the shortcut path keeps the view alive, so it
+// must keep itself alive until -performKeyEquivalent: returns.
+TEST_CASE("PluginViewHost (mac CPU) — the editor view survives a Command "
+          "shortcut that destroys its host",
+          "[plugin-view-host][key-focus][mac][cpu][lifetime]") {
+    @autoreleasepool {
+        FocusGuard guard;
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (!window || !window.contentView) {
+            SKIP("No Cocoa window — host-destroying shortcut test skipped.");
+        }
+        PulpTestForwardRecorder* daw =
+            [[PulpTestForwardRecorder alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        window.contentView = daw;
+        View root;
+        root.set_bounds({0, 0, 400, 200});
+        PluginViewHost::Options opts;
+        opts.size = {400u, 200u};
+        opts.use_gpu = false;
+        auto host = PluginViewHost::create(root, opts);
+        REQUIRE(host != nullptr);
+        host->attach_to_parent((__bridge void*)daw);
+        NSView* pulp_view = nil;
+        @autoreleasepool {
+            // Looked up inside its own pool, so no autoreleased array of
+            // subviews is left holding the view.
+            pulp_view = find_pulp_plugin_view(daw);
+        }
+        REQUIRE(pulp_view != nil);
+        static char witness_key = 0;
+        PulpTestDeallocWitness* witness = [[PulpTestDeallocWitness alloc] init];
+        objc_setAssociatedObject(pulp_view, &witness_key, witness, OBJC_ASSOCIATION_RETAIN);
+        [witness release];
+
+        root.on_global_key = [&host](const KeyEvent&) {
+            host.reset();
+            return true;
+        };
+        g_pulp_test_view_freed = false;
+        bool alive_when_returned = false;
+        @autoreleasepool {
+            NSEvent* chord = make_key_event(13, NSEventModifierFlagCommand, @"w");
+            CHECK([pulp_view performKeyEquivalent:chord]);
+            alive_when_returned = !g_pulp_test_view_freed;
+        }
+        CHECK(host == nullptr);
+        CHECK(alive_when_returned);
+        CHECK(g_pulp_test_view_freed); // released once the event was handled
+        root.on_global_key = {};
+        [window close];
     }
 }
 

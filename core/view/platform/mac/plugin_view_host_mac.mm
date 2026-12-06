@@ -1173,15 +1173,6 @@ static bool pulp_plugin_end_key_input(NSView* host, pulp::view::View* root) {
 // "Select All" and the embedded field never sees it, so select-all/copy/paste
 // appear dead in the plugin (pulp: AU hosted-view key routing). Scoped to THIS
 // editor's tree (focused_input_ is process-global). Returns true when consumed.
-// The root `host` shows now. A shortcut handler can close the editor, which
-// clears the view's root (and may free the old one) before the handler returns.
-static pulp::view::View* pulp_root_shown_by(NSView* host) {
-    if (![host respondsToSelector:@selector(rootView)])
-        return nullptr;
-    return reinterpret_cast<pulp::view::View* (*)(id, SEL)>(objc_msgSend)(host,
-                                                                          @selector(rootView));
-}
-
 bool pulp_plugin_key_equivalent(NSView* host, pulp::view::View* root, NSEvent* event) {
     try {
         if (!root)
@@ -1203,11 +1194,13 @@ bool pulp_plugin_key_equivalent(NSView* host, pulp::view::View* root, NSEvent* e
             if (pulp::view::deliver_key_event(*fv, ke)) {
                 // The field's handler may have closed the editor: repaint only a
                 // root the view still shows.
-                if (pulp_root_shown_by(host) == root)
+                if (pulp_live_root(host) == root)
                     root->request_repaint();
                 return true;
             }
-            if (pulp_root_shown_by(host) != root)
+            // A field that closed the editor and declined still acted on the
+            // chord: the DAW must not act on it too.
+            if (pulp_live_root(host) != root)
                 return true;
         }
         // The focused view declined. A framework-level global hook (e.g. a
@@ -1217,10 +1210,16 @@ bool pulp_plugin_key_equivalent(NSView* host, pulp::view::View* root, NSEvent* e
         // forwards to the host unchanged, so an app that never registered a
         // settings command changes nothing about what the host receives.
         // The hook lives on the root it may close, so call a copy of it.
-        if (auto hook = root->on_global_key; hook && hook(ke)) {
-            if (pulp_root_shown_by(host) == root)
+        if (auto hook = root->on_global_key) {
+            const bool handled = hook(ke);
+            // A hook that closed the editor acted on the chord, whatever it
+            // returned, exactly as a field that closes it does.
+            if (pulp_live_root(host) != root)
+                return true;
+            if (handled) {
                 root->request_repaint();
-            return true;
+                return true;
+            }
         }
         return false;
     } catch (...) {
