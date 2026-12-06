@@ -335,11 +335,24 @@ def cli_ui_mode_required(
     )
 
 
+def _object_without_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object, refused when a key repeats (json.loads would keep the last value)."""
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
 def cli_recorded_ui_from_vellum(archive: "Archive") -> bool:
     """The UI mode the CLI archive records for its own build; refuses anything else."""
     try:
-        document = json.loads(archive.read(CLI_UI_MODE_MEMBER, limit=4096).decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        document = json.loads(
+            archive.read(CLI_UI_MODE_MEMBER, limit=4096).decode("utf-8"),
+            object_pairs_hook=_object_without_duplicate_keys,
+        )
+    except (ValueError, UnicodeDecodeError) as exc:
         raise ContentError(f"{archive.path.name}: invalid {CLI_UI_MODE_MEMBER}: {exc}") from exc
     if (
         not isinstance(document, dict)

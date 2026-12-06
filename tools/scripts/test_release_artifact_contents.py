@@ -2723,20 +2723,41 @@ class SdkUiSourceDetection(unittest.TestCase):
             with self.assertRaisesRegex(rac.ContentError, rac.CLI_UI_MODE_MEMBER):
                 self.verify(Path(td))
 
+    def _cli_with_mode_record(self, root: Path, record: bytes) -> Path:
+        """A Pulp-UI CLI archive whose UI-mode record is replaced by ``record``."""
+        path = standalone_capability_archive(root, STANDALONE_GPU_CAPABILITIES)
+        with tarfile.open(path, "r:gz") as source:
+            members = [(m, source.extractfile(m).read() if m.isfile() else None)
+                       for m in source.getmembers()]
+        with tarfile.open(path, "w:gz") as target:
+            for info, data in members:
+                if info.name == rac.CLI_UI_MODE_MEMBER:
+                    data = record
+                    info.size = len(data)
+                target.addfile(info, io.BytesIO(data) if data is not None else None)
+        return path
+
     def test_malformed_cli_mode_record_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            path = standalone_capability_archive(Path(td), STANDALONE_GPU_CAPABILITIES)
-            with tarfile.open(path, "r:gz") as source:
-                members = [(m, source.extractfile(m).read() if m.isfile() else None)
-                           for m in source.getmembers()]
-            with tarfile.open(path, "w:gz") as target:
-                for info, data in members:
-                    if info.name == rac.CLI_UI_MODE_MEMBER:
-                        data = b'{"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": "OFF"}\n'
-                        info.size = len(data)
-                    target.addfile(info, io.BytesIO(data) if data is not None else None)
+            path = self._cli_with_mode_record(
+                Path(td), b'{"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": "OFF"}\n')
             with self.assertRaisesRegex(rac.ContentError, "must be"):
                 rac.verify_cli_archive(path, "darwin-arm64", VERSION, matrix=RULE_MATRIX)
+
+    def test_cli_mode_record_with_a_repeated_key_is_refused(self) -> None:
+        # json.loads keeps the last value, so a repeated key would quietly decide
+        # the mode the Standalone host is judged by.
+        record = (b'{"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": false, '
+                  b'"ui_from_vellum": true}\n')
+        with tempfile.TemporaryDirectory() as td:
+            path = self._cli_with_mode_record(Path(td), record)
+            with self.assertRaisesRegex(rac.ContentError, "duplicate key 'ui_from_vellum'"):
+                rac.verify_cli_archive(path, "darwin-arm64", VERSION, matrix=RULE_MATRIX)
+        # Control: the same record with the key once verifies.
+        with tempfile.TemporaryDirectory() as td:
+            path = self._cli_with_mode_record(
+                Path(td), b'{"schema": "pulp.cli-ui-mode.v1", "ui_from_vellum": false}\n')
+            rac.verify_cli_archive(path, "darwin-arm64", VERSION, matrix=RULE_MATRIX)
 
     def test_the_installed_config_template_sets_the_flag_the_reader_parses(self) -> None:
         # Control: the reader is only meaningful if the template writes the
