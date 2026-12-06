@@ -46,22 +46,32 @@ std::mutex g_mu;
 std::deque<Step> g_steps;
 Step* g_cur = nullptr; // g_mu for readers off the main thread; null once the run has ended
 // Screen updates the editor made, one per update however it drew it (g_mu): an in-window Metal
-// drawable that the compositor reports presented (its presentedTime, deduplicated, so several
-// submissions shown at one refresh are one update), or one main run-loop turn in which the editor
-// drew on the CPU (drawRect: passes and CGImage contents sets in that turn are one update). Each
-// is {probe ms, presentedTime or -1}. A step's frame times are the updates inside its window, so
-// an update after a step ended never counts for it.
+// drawable once presented (several submissions shown at one refresh are one update), or one main
+// run-loop turn in which the editor drew on the CPU (drawRect: passes and CGImage contents sets in
+// that turn are one update). Each is {probe ms, tag}: -1 for a CPU update, -2 - presentedTime for
+// a Metal one. A step's frame times are the updates inside its window, so an update after a step
+// ended never counts for it.
 std::vector<std::pair<double, double>> g_screen_updates;
+double g_refresh_ms = 1000.0 / 60; // one display refresh, set from the main screen at start
 void note_presented(double presented_time) {
-    if (presented_time <= 0) // never shown: dropped, or from a layer the compositor did not show
-        return;
-    const double t = now_ms() - (CACurrentMediaTime() - presented_time) * 1000.0;
+    // The compositor reports a presentedTime only for a window it shows; the probe's off-screen
+    // window often gets 0. Then the handler's own time stands for the update, and handlers less
+    // than half a refresh apart (several submissions for one refresh) are one update.
+    const double now = now_ms();
+    const double t =
+        presented_time > 0 ? now - (CACurrentMediaTime() - presented_time) * 1000.0 : now;
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto it = g_screen_updates.rbegin();
-         it != g_screen_updates.rend() && it - g_screen_updates.rbegin() < 8; ++it)
-        if (it->second == presented_time)
-            return;
-    g_screen_updates.push_back({t, presented_time});
+         it != g_screen_updates.rend() && it - g_screen_updates.rbegin() < 8; ++it) {
+        if (it->second < -1.5) { // a Metal update; CPU updates are -1
+            if (presented_time > 0 && it->second == -2 - presented_time)
+                return;
+            if (presented_time <= 0 && std::fabs(t - it->first) < 0.5 * g_refresh_ms)
+                return;
+            break;
+        }
+    }
+    g_screen_updates.push_back({t, -2 - std::max(presented_time, 0.0)});
 }
 bool g_cpu_update_pending = false; // main thread
 void note_cpu_update() {
@@ -560,8 +570,9 @@ void probe_set_contents(CALayer* self, SEL sel, id contents) {
         watch_note(image_fingerprint(img));
 }
 // Content an editor put in its layers before they entered the window (a one-shot image set at
-// creation) is on screen as soon as the window shows it: judged once, at attach.
-void judge_existing_contents(CALayer* layer, int gen, double t) {
+// creation) is on screen as soon as the window shows it: judged once, at attach, over every view's
+// layer tree (the window's content view itself need not have a layer).
+void judge_layer_contents(CALayer* layer, int gen, double t) {
     if (!layer)
         return;
     id c = layer.contents;
@@ -569,6 +580,13 @@ void judge_existing_contents(CALayer* layer, int gen, double t) {
         !image_blank((__bridge CGImageRef)c))
         note_content(t, "cpu_contents", gen);
     for (CALayer* sub in layer.sublayers)
+        judge_layer_contents(sub, gen, t);
+}
+void judge_existing_contents(NSView* view, int gen, double t) {
+    if (!view)
+        return;
+    judge_layer_contents(view.layer, gen, t);
+    for (NSView* sub in view.subviews)
         judge_existing_contents(sub, gen, t);
 }
 // True if the image is blank by the frame gates' test (or unreadable).

@@ -20,7 +20,7 @@
 //                         paints again.
 //   contents_multilayer   every tick sets content on its layer and then a background-only image
 //                         on a sublayer: two contents sets per screen update.
-//   contents_anim         every tick sets an image whose content moves.
+//   contents_anim         every tick sets an image whose content alternates between two places.
 //   release_late          Metal editor whose view (and layer) is released 1.2 s after it is
 //                         destroyed, stopped: slow teardown, not a leak.
 //   hosting_layer         Metal editor in a layer-hosting view: the view sets its own layer, so
@@ -339,7 +339,7 @@ CGImageRef fx_image(bool content, int offset) {
 - (void)paint {
     ++self.ticks;
     if (mode("contents_multilayer") || mode("contents_anim")) {
-        CGImageRef img = fx_image(true, mode("contents_anim") ? self.ticks : 0);
+        CGImageRef img = fx_image(true, mode("contents_anim") ? (self.ticks % 2) * 20 : 0);
         self.layer.contents = (__bridge id)img;
         CGImageRelease(img);
         if (self.under) {

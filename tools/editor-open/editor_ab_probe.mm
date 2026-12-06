@@ -132,6 +132,8 @@ double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's 
 @end
 
 int main(int argc, char** argv) {
+    if ([NSScreen mainScreen].maximumFramesPerSecond > 0)
+        g_refresh_ms = 1000.0 / [NSScreen mainScreen].maximumFramesPerSecond;
     g_footprint_detail = getenv("EDITOR_AB_FOOTPRINT_DETAIL") &&
                          strcmp(getenv("EDITOR_AB_FOOTPRINT_DETAIL"), "1") == 0;
     @autoreleasepool {

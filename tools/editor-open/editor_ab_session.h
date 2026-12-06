@@ -110,7 +110,7 @@ OpenResult open_editor_now(Plugin* pl) {
     // otherwise the first open's editor outlives its close until the probe exits.
     @autoreleasepool {
         hook_draw_rect(g_window.contentView);
-        judge_existing_contents(g_window.contentView.layer, r.gen, now_ms());
+        judge_existing_contents(g_window.contentView, r.gen, now_ms());
     }
     stop();
     g_seek_content = true; // stop() ended the attach count; the content wait continues
