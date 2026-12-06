@@ -198,7 +198,7 @@ class StackedClassify(unittest.TestCase):
         if candidate_on_queue:
             candidate = fixture["commits"][fixture["head"]]["parents"][1]
             fixture["commits"][candidate]["parents"] = [fixture["base"]]
-        text = BUILD.read_text()
+        text = BUILD.read_text(encoding="utf-8")
         start = text.index("              trusted_bump_check=$(mktemp)")
         end = text.index("            fi\n          else\n", start)
         block = "\n".join(line[14:] for line in text[start:end].splitlines())
@@ -213,13 +213,13 @@ class StackedClassify(unittest.TestCase):
                 "elif args[:2]==['show','-s']:\n" +
                 (" print('f'*40+' '+'e'*40)\n" if two_ahead else
                  " print(' '.join(commits[args[-1]]['parents']))\n") +
-                "elif args[0]=='show': print('protected verifier')\n")
+                "elif args[0]=='show': print('protected verifier')\n", encoding="utf-8")
             fake_git.chmod(0o755)
             fake_python = work / "verifier"
             fake_python.write_text("#!/bin/bash\n" +
                 '[[ "$*" == *"--base '+fixture['base']+'"* ]] || exit 2\n' +
                 ('[[ "$*" == *"--allowlist-diff"* ]] && exit 0\n' + "echo 'generated-version-bump: full validation (cumulative projection differs)' >&2\nexit 1\n"
-                 if extra_file else "exit 0\n"))
+                 if extra_file else "exit 0\n"), encoding="utf-8")
             fake_python.chmod(0o755)
             script = "set -euo pipefail\n" + "\n".join([
                 "base="+fixture['main'], "MERGE_GROUP_BASE_SHA="+fixture['base'],
@@ -232,7 +232,7 @@ class StackedClassify(unittest.TestCase):
             ]) + "\n" + block.replace("${{ github.token }}", "token")
             result = subprocess.run(["/bin/bash", "-c", script], text=True,
                                     capture_output=True, timeout=30,
-                                    env={"PATH": str(work)+":/usr/bin:/bin"})
+                                    env={"PATH": str(work)+":/usr/bin:/bin"}, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.count("::notice title=bump-fast-path::"), 1)
             return result.stdout
@@ -241,13 +241,13 @@ class StackedClassify(unittest.TestCase):
         self.assertIn("::refused: stacked:", self.run_shape(candidate_on_queue=True))
 
     def test_notice_survives_early_exit(self):
-        text = BUILD.read_text()
+        text = BUILD.read_text(encoding="utf-8")
         start = text.index('          bump_outcome=')
         end = text.index('          # LaunchAgents inherit', start)
         prefix = "\n".join(line[10:] for line in text[start:end].splitlines())
         for suffix in ("exit 0", "exit 1"):
             result = subprocess.run(["/bin/bash", "-c", prefix + "\n" + suffix],
-                                    text=True, capture_output=True)
+                                    text=True, capture_output=True, encoding="utf-8")
             self.assertEqual(result.stdout.count("::notice title=bump-fast-path::refused:"), 1)
 
     def test_real_one_entry_group_exact_projection_is_taken(self):
