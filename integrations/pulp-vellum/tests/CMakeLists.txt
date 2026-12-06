@@ -273,9 +273,9 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             LABELS pulp-vellum-editor)
 
         # The `pulp create --ui vellum` editor views, expanded from their
-        # templates the way the CLI expands them, against the editor's real
-        # idle path: the output meter moves with sound, stays clean on an
-        # unchanged reading, and clears on the final quiet one.
+        # templates the way the CLI expands them, for the editor test's cases
+        # on the generated output meter: it moves with sound, stays clean on
+        # an unchanged reading, and clears on the final quiet one.
         set(_tpl_view_dir "${CMAKE_CURRENT_BINARY_DIR}/create-template-views")
         foreach(_tpl_type effect instrument)
             set(_tpl_in "${PULP_ROOT_DIR}/tools/templates/${_tpl_type}/view.hpp.template")
@@ -285,15 +285,7 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             file(WRITE "${_tpl_view_dir}/tpl_${_tpl_type}_view.hpp" "${_tpl_text}")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_tpl_in}")
         endforeach()
-        add_executable(pulp-test-create-template-vellum-view
-            ${PULP_ROOT_DIR}/test/test_create_template_vellum_view.cpp)
-        target_include_directories(pulp-test-create-template-vellum-view PRIVATE
-            "${_tpl_view_dir}")
-        target_link_libraries(pulp-test-create-template-vellum-view PRIVATE
-            pulp::vellum Vellum::MirrorView_core Catch2::Catch2WithMain
-            Threads::Threads)
-        catch_discover_tests(pulp-test-create-template-vellum-view
-            PROPERTIES LABELS "pulp-vellum-editor;create-template")
+        target_include_directories(pulp-test-pulp-vellum-editor PRIVATE "${_tpl_view_dir}")
 
         # A VST3 host opening a Vellum editor through the view-free contract
         # view. The cases define make_plug_view() themselves, so the

@@ -37,7 +37,6 @@ on:
       - 'integrations/pulp-vellum-graph/**'
       - 'integrations/pulp-vellum/cmake/PulpVellumEditorPackage.cmake'
       - 'test/test_pulp_vellum_editor.cpp'
-      - 'test/test_create_template_vellum_view.cpp'
       - 'tools/templates/effect/view.hpp.template'
       - 'tools/templates/instrument/view.hpp.template'
       - 'test/test_pulp_vellum_audio.cpp'
