@@ -58,6 +58,19 @@ pulp_add_plugin(PulpNoEditorLinkFloorControl
     PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain
 )
 
+# A tracing build whose runtime another library provides
+# (pulp_tracing_set_runtime_provider; the Vellum bridge does this to trace
+# through the Vellum foundation's Perfetto) links every Pulp image to that
+# library through pulp-tracing, so the image holds one Perfetto. That edge, and
+# only what it reaches, is not a UI stack. Development builds only.
+set(_no_editor_tracing_closure)
+if(TARGET pulp-tracing)
+    get_target_property(_no_editor_tracing_provider pulp-tracing PULP_TRACING_RUNTIME_PROVIDER)
+    if(_no_editor_tracing_provider)
+        pulp_link_closure(pulp-tracing TARGETS_OUT _no_editor_tracing_closure)
+    endif()
+endif()
+
 # Target-graph contract, checked at configure time before dead stripping could
 # hide a regression in the binary.
 foreach(_fmt IN LISTS _no_editor_formats)
@@ -82,7 +95,8 @@ foreach(_fmt IN LISTS _no_editor_formats)
         endif()
     endforeach()
     foreach(_target IN LISTS _no_editor_closure)
-        if(_target MATCHES "^(Vellum|VellumRmlUi|RmlUi)::")
+        if(_target MATCHES "^(Vellum|VellumRmlUi|RmlUi)::" AND
+           NOT _target IN_LIST _no_editor_tracing_closure)
             message(FATAL_ERROR
                 "PulpNoEditorLinkFloor_${_fmt} reaches ${_target}: ${_no_editor_closure}")
         endif()

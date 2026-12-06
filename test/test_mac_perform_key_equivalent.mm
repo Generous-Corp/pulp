@@ -43,6 +43,7 @@
 // runtime lookup via NSClassFromString is sufficient for this test.
 @interface PulpView : NSView
 @property (nonatomic, assign) pulp::view::View* rootView;
+- (void)prepareForTeardown;
 @end
 
 // The embedded plugin editor view (what AU/VST3/CLAP hosts instantiate) — distinct
@@ -124,18 +125,57 @@ NSEvent* make_cmd_shift_option_v_event() {
                              keyCode:9];
 }
 
-PulpView* make_pulp_view(pulp::view::View* root) {
+// A PulpView over a root that lives on the test's stack. The holder tears the
+// view down (its animation timer and rootView) when the test ends, before the
+// root goes: a key or pointer event can start the view's animation timer, and
+// that timer keeps the view alive and would otherwise tick a freed root when a
+// later test runs the run loop. Declare the holder after the root.
+class PulpViewHolder {
+  public:
+    explicit PulpViewHolder(PulpView* view) : view_(view) {}
+    ~PulpViewHolder() {
+        [view_ prepareForTeardown];
+    }
+    PulpViewHolder(const PulpViewHolder&) = delete;
+    PulpViewHolder& operator=(const PulpViewHolder&) = delete;
+    PulpView* get() const {
+        return view_;
+    }
+
+  private:
+    PulpView* view_;
+};
+
+PulpViewHolder make_pulp_view(pulp::view::View* root) {
     // Instantiate PulpView at runtime (class is registered by the static
     // initializer in window_host_mac.mm — pulp::view static linkage pulls
     // it in via the link line). nil when the class isn't registered, in
     // which case callers skip rather than false-fail.
     Class cls = NSClassFromString(@"PulpView");
-    if (cls == nil) return nil;
+    if (cls == nil)
+        return PulpViewHolder(nil);
     PulpView* view =
         [[(PulpView*)[cls alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)] autorelease];
     view.rootView = root;
-    return view;
+    return PulpViewHolder(view);
 }
+
+// Swaps in a script key dispatcher for one test and puts back whatever was
+// installed before it (normally WidgetBridge's), so no later test runs
+// without script key dispatch.
+class ScopedScriptKeyDispatcher {
+  public:
+    explicit ScopedScriptKeyDispatcher(pulp::view::script_events::GlobalKeyDispatcher dispatcher)
+        : previous_(pulp::view::script_events::set_global_key_dispatcher(dispatcher)) {}
+    ~ScopedScriptKeyDispatcher() {
+        pulp::view::script_events::set_global_key_dispatcher(previous_);
+    }
+    ScopedScriptKeyDispatcher(const ScopedScriptKeyDispatcher&) = delete;
+    ScopedScriptKeyDispatcher& operator=(const ScopedScriptKeyDispatcher&) = delete;
+
+  private:
+    pulp::view::script_events::GlobalKeyDispatcher previous_;
+};
 
 // keyCode 49 == kVK_Space — the key hosts bind to transport (play/stop), so it
 // arrives via performKeyEquivalent: before keyDown:.
@@ -183,7 +223,8 @@ TEST_CASE("standalone keyDown routes a claimed materialized navigation root",
     )JS");
     REQUIRE(root.accepts_navigation_input());
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     REQUIRE(view != nil);
     [view keyDown:make_down_event()];
 
@@ -217,7 +258,8 @@ TEST_CASE("one unclaimed arrow press reaches a script listener once",
         });
     )JS");
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) { WARN("PulpView not registered; skipping"); return; }
     REQUIRE_FALSE(root.accepts_navigation_input());
 
@@ -251,7 +293,8 @@ TEST_CASE("a Command chord still reaches script listeners through pKE",
         });
     )JS");
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) { WARN("PulpView not registered; skipping"); return; }
 
     [view performKeyEquivalent:make_cmd_shift_option_v_event()];
@@ -276,7 +319,8 @@ TEST_CASE("performKeyEquivalent: routes Cmd-modified chord to rootView->on_globa
         return false;
     };
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) {
         WARN("PulpView class not registered — skipping platform test "
              "(expected when pulp::view isn't linked in)");
@@ -290,9 +334,11 @@ TEST_CASE("performKeyEquivalent: routes Cmd-modified chord to rootView->on_globa
     // UNCONSUMED chord must keep the additive behavior — script dispatch
     // fires AND the override returns NO so menu shortcuts still work.
     g_script_hits = 0;
-    script_events::set_global_key_dispatcher(&counting_script_dispatcher);
-    BOOL handled = [view performKeyEquivalent:make_cmd_comma_event()];
-    script_events::set_global_key_dispatcher(nullptr);
+    BOOL handled = NO;
+    {
+        ScopedScriptKeyDispatcher spy(&counting_script_dispatcher);
+        handled = [view performKeyEquivalent:make_cmd_comma_event()];
+    }
 
     REQUIRE(handled == NO);
     REQUIRE(hits == 1);
@@ -321,13 +367,16 @@ TEST_CASE("performKeyEquivalent: consumed chord returns YES and does not double-
         return true;
     };
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) return;
 
     g_script_hits = 0;
-    script_events::set_global_key_dispatcher(&counting_script_dispatcher);
-    BOOL handled = [view performKeyEquivalent:make_cmd_comma_event()];
-    script_events::set_global_key_dispatcher(nullptr);
+    BOOL handled = NO;
+    {
+        ScopedScriptKeyDispatcher spy(&counting_script_dispatcher);
+        handled = [view performKeyEquivalent:make_cmd_comma_event()];
+    }
 
     // Consumed: YES stops AppKit's menu fallthrough; the script fan-out
     // is skipped so the same chord can't fire a JS 'keydown' too.
@@ -346,15 +395,18 @@ TEST_CASE("performKeyEquivalent: no-op when rootView->on_global_key is null",
     TestRoot root;
     // root.on_global_key intentionally left null.
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) return;
 
     // Should not crash; should return NO so AppKit's default chain runs,
     // and the additive script fan-out must still happen.
     g_script_hits = 0;
-    script_events::set_global_key_dispatcher(&counting_script_dispatcher);
-    BOOL handled = [view performKeyEquivalent:make_cmd_comma_event()];
-    script_events::set_global_key_dispatcher(nullptr);
+    BOOL handled = NO;
+    {
+        ScopedScriptKeyDispatcher spy(&counting_script_dispatcher);
+        handled = [view performKeyEquivalent:make_cmd_comma_event()];
+    }
     REQUIRE(handled == NO);
     REQUIRE(g_script_hits == 1);
 }
@@ -364,7 +416,8 @@ TEST_CASE("PulpView advertises NSTextInputClient protocol conformance",
     using namespace pulp::view;
 
     TestRoot root;
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) return;
 
     REQUIRE([view conformsToProtocol:@protocol(NSTextInputClient)] == YES);
@@ -393,13 +446,16 @@ TEST_CASE("performKeyEquivalent: focused TextEditor handles paste-and-match-styl
     editor->claim_input_focus();
     pulp::platform::Clipboard::set_text("b");
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) return;
 
     g_script_hits = 0;
-    script_events::set_global_key_dispatcher(&counting_script_dispatcher);
-    BOOL handled = [view performKeyEquivalent:make_cmd_shift_option_v_event()];
-    script_events::set_global_key_dispatcher(nullptr);
+    BOOL handled = NO;
+    {
+        ScopedScriptKeyDispatcher spy(&counting_script_dispatcher);
+        handled = [view performKeyEquivalent:make_cmd_shift_option_v_event()];
+    }
 
     REQUIRE(handled == YES);
     REQUIRE(editor->text() == "ab");
@@ -425,7 +481,8 @@ TEST_CASE("PulpView keyDown offers Tab to focused TextEditor before focus traver
     editor->on_focus_changed(true);
     editor->claim_input_focus();
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) return;
 
     [view keyDown:make_tab_event()];
@@ -456,7 +513,8 @@ TEST_CASE("PulpView keyDown still traverses focus when TextEditor leaves Tab unh
     first->on_focus_changed(true);
     first->claim_input_focus();
 
-    PulpView* view = make_pulp_view(&root);
+    auto view_holder = make_pulp_view(&root);
+    PulpView* view = view_holder.get();
     if (view == nil) return;
 
     [view keyDown:make_tab_event()];

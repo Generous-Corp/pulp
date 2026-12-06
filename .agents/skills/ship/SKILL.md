@@ -1752,6 +1752,40 @@ authoritative capability floor in the manual-backfill helper overlay; otherwise
 current releases fail closed or historical releases are incorrectly forced to
 synthesize a contract they predate.
 
+An SDK whose UI comes from Vellum (`PULP_SDK_UI_FROM_VELLUM` ON in its
+`PulpConfig.cmake`) ships neither Pulp's view nor the design importer, so two
+rules change for it. The handoff is schema v2 (`pulp.agent-capability-handoff.v2`),
+which records `ui_from_vellum` and has `importer: null` exactly when that is
+true; it still binds the capability manifest either way. Nothing writes v1 any
+more, so a v1 reader keeps its "importer is an object" guarantee, and the
+verifier refuses a v1 handoff from an SDK whose UI comes from Vellum. Its release marker records `ui_from_vellum: true`,
+and the coherence pair it binds is the bundled Vellum's verified
+`pulp-vellum-provenance.json` plus that `PulpConfig.cmake`, in place of
+`widget_bridge.hpp` and `pulp-view-script`. The stamp reads the mode from the
+build's `PULP_UI_FROM_VELLUM_IN_TREE` and refuses when the installed
+`PulpConfig.cmake` records the other mode, when the bundled Vellum is not
+pulp.lock's verified pinned release, or when the SDK still ships Pulp's view.
+`find_package(Pulp)` applies the same rules. `PulpSdkProvenance.cmake` runs
+before `PulpConfig.cmake` sets `PULP_SDK_UI_FROM_VELLUM`, so it reads the mode
+from the installed `PulpConfig.cmake` file. Do not move that `set` line: the
+Vellum UI compat package tests copy the block that starts with it.
+The release-content verifier reads the same flag from the archive's
+`PulpConfig.cmake`. For such an SDK it drops the
+`ui_from_vellum_absent_library_stems` archives in `release_product_matrix.json`
+and the importer from the required members, requires them ABSENT, still requires
+the v2 handoff (with `importer: null`), and requires the marker to record
+`ui_from_vellum: true`. A new UI archive in `PulpInstallRules.cmake` that the
+mode does not build belongs in that list too.
+
+The CLI and the SDK are separate builds (`build/` and `build-sdk/` in
+release-cli), so they can differ in UI mode; on darwin-arm64 today the SDK is
+in the Vellum mode and the CLI is not. From the matrix's `cli_ui_mode_floor`
+on, the verifier requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in
+the CLI archive and judges the CLI's Standalone host by that record, never by
+the SDK's `PulpConfig.cmake`; a CLI archive without it is refused. A matrix
+without `cli_ui_mode_floor` or `ui_from_vellum_absent_library_stems` leaves
+both rules inert.
+
 ### Shipyard pin: one source of truth
 
 `tools/shipyard.toml` is the only Shipyard pin. Local installs, `shipyard pr`,

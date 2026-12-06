@@ -12,6 +12,11 @@ AAX, Standalone) opens its editor through
 the invariants the API enforces and the pitfalls that bit us enough
 times to be worth remembering.
 
+For a Vellum editor (`--ui vellum`, `pulp_add_vellum_editor_package`, a
+scripted Vellum editor), the frame, focus, open-time and cache rules, and the
+A/B-against-Pulp-UI measurement discipline, live in the
+`vellum-editor-performance` skill.
+
 ## Windows editor client pixels
 
 `PluginViewHost::set_size()` and `get_size()` use logical units. HWND client
@@ -507,11 +512,19 @@ What Pulp does for you (every hosted format, nothing to opt into):
   editor's `attach`; the host emits `editor_first_present` once, on its first
   presented frame. `editor_first_frame` and its settle slice time Pulp-UI's
   synchronous content-first work, which the Vellum editor does not do.
-- The macOS GPU host paints into its CAMetalLayer with no window, presenting
-  this one frame **with its Core Animation transaction** after the GPU has
+- A view that has no window yet (AU v2's factory) does not present here: the
+  host holds the request and presents the frame as the view joins a window,
+  after taking that window's backing scale, so the first frame is drawn once,
+  at the scale it is shown at. Presenting into the windowless layer drew it at
+  the main screen's scale and then again at the window's. AppKit's
+  backing-change notice that follows the join resizes to the same size and
+  scale, and that re-presents nothing.
+- The macOS GPU host paints into its CAMetalLayer as soon as the view has a
+  window, presenting this one frame **with its Core Animation transaction** after the GPU has
   finished it (`SkiaSurface::wait_for_submitted_work()`), then one flush
   commits the layer geometry and its first contents together. Out of process
-  the view arrives already holding the frame; in a window that is already on
+  the AU v2 view arrives empty and is presented in the transaction that
+  inserts it into AUHostingService's window; in a window that is already on
   screen (VST3/CLAP/AU v3 attach) there is no vsync of backing colour. A plain
   asynchronous present lost that race (an empty-colour image on most in-window
   opens; repro: the hidden `[composite]` case below). A view with no window yet
@@ -524,7 +537,11 @@ What Pulp does for you (every hosted format, nothing to opt into):
   bounds, or only the backing colour when the drawable size changed, for a
   vsync. Deferring that present to the end of the run-loop turn is not enough:
   AUHostingService commits its container's intermediate sizes before the turn
-  ends (about one open in twenty-five showed the backing colour).
+  ends (about one open in twenty-five showed the backing colour). A view sized
+  before it has a window draws nothing; the join draws at the final size. A
+  `set_size()` to the size and scale already on screen does nothing, so it
+  neither presents nor re-arms a repaint. A screenshot capture is not a
+  present: it never stands in for the frame the join presents.
 - Hosts that only paint from the platform's display pass (CPU host, Windows,
   Linux) mark themselves dirty; their first paint is already the document
   because it mounted before they got the view.
@@ -617,10 +634,13 @@ Gates: `[content-first]` in `test/test_view_bridge.cpp` (the document is
 mounted when the host is asked for its first frame; a commit two frames after
 the mount is in that frame; `view-first` presents nothing out of turn; the env
 switch) and in `test_plugin_view_host_first_frame_macos.mm` (the GPU host
-paints with no window and the layer holds contents; a resize before the
-display link's first frame re-presents at the new size; the hidden `[composite]`
-case opens six times into an on-screen window and fails on any image that
-shows only the backing colour — run it explicitly, it needs a window server).
+paints into a windowed view at once and a windowless one when it joins its
+window, once, at that window's scale, even after a capture; the join's frame
+is not drawn again while idle; a resize before the display link's first frame
+re-presents at the new size; the hidden `[composite]` case opens six times
+into an on-screen window, with the frame requested both before and after
+insertion, and fails on any image that shows only the backing colour. Run it
+explicitly: it needs a window server).
 The `[editor-open]` cases still pin that `open()` itself evaluates nothing.
 
 Measure the stages a user sees from the **host window**, not from the
@@ -3919,6 +3939,12 @@ frame-in-flight gate, capture a trace and read the standalone GPU window's
 trace-analysis skill. `PULP_GPU_TIMING=1` turns on GPU render timing for a
 standalone window (it relaxes Dawn validation, so it is never on by default),
 and `PULP_AUDIO_DEVICE=null` lets that session run without an audio device.
+A standalone started with `PULP_TEST_OFFSCREEN=1` (every ctest run), no
+`PULP_AUDIO_DEVICE` and no `StandaloneConfig::audio_device_id` uses the null
+device too: any CoreAudio HAL query, even
+device enumeration, makes macOS run a Microphone permission check on the
+process, so test runs must not reach the platform audio system. Name a device
+(`PULP_AUDIO_DEVICE=default`) only in a test that is about the real device.
 
 ## Scripted Canvas2D editors: the frame cost is the bridge-call count
 

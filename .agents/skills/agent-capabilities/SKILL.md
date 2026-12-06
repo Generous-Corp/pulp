@@ -293,6 +293,8 @@ The consumer manifest, its schema, and the handoff schema install into the SDK.
 Official release packaging stamps `agent-capability-handoff.json` only after
 installation; it binds the exact SDK source SHA and platform to the installed
 importer's SHA-256 plus the installed manifest's exact content and byte hash.
+Schema v2 also records `ui_from_vellum`; the importer is `null` exactly when it
+is true, since an SDK whose UI comes from Vellum ships no Pulp importer.
 The release archive verifier must require and revalidate that identity at the
 configured capability-handoff floor. The surface ledger, surface schema, legacy
 baseline, and contract history are maintenance artifacts and must not be
@@ -302,6 +304,10 @@ When adding an installed SDK library in `PulpInstallRules.cmake`, register its
 archive stem in `release_product_matrix.json` and classify every newly covered
 public header here in the same change. A successful CMake export alone does not
 prove the release archive or installed agent-capability contract is complete.
+Tracing-only archives are the exception: `pulp-perfetto` and
+`pulp-vellum-tracing` (the bridge's forwarder to the Vellum foundation's
+Perfetto) install only from a `PULP_TRACING=ON` tree, which never produces a
+release, so they stay out of `release_product_matrix.json`.
 
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime

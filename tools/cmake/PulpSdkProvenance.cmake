@@ -210,21 +210,109 @@ if(EXISTS "${_pulp_sdk_provenance}")
         set(PULP_SDK_AUDIO_PROBES_ENABLED FALSE)
         set(PULP_SDK_INSPECTOR_ENABLED "${_pulp_sdk_inspector}")
 
+        # The marker records whether the SDK's UI comes from Vellum; markers
+        # minted before the key existed describe Pulp's own UI. It must agree
+        # with the one set(PULP_SDK_UI_FROM_VELLUM "ON"|"OFF") line the
+        # installed PulpConfig.cmake carries. That line runs after this module,
+        # so it is read from the file, which an SDK from before the flag lacks.
+        string(JSON _pulp_sdk_ui_type ERROR_VARIABLE _pulp_sdk_ui_error
+               TYPE "${_pulp_sdk_provenance_json}" ui_from_vellum)
+        if(_pulp_sdk_ui_error)
+            set(_pulp_sdk_marker_ui FALSE)
+        elseif(_pulp_sdk_ui_type STREQUAL "BOOLEAN")
+            string(JSON _pulp_sdk_marker_ui GET "${_pulp_sdk_provenance_json}" ui_from_vellum)
+        else()
+            message(FATAL_ERROR
+                "Pulp SDK provenance at ${_pulp_sdk_provenance} records a non-boolean "
+                "ui_from_vellum; refusing to consume it.")
+        endif()
+        set(_pulp_sdk_config_ui FALSE)
+        set(_pulp_sdk_config "${PULP_SDK_DIR}/lib/cmake/Pulp/PulpConfig.cmake")
+        if(EXISTS "${_pulp_sdk_config}")
+            file(STRINGS "${_pulp_sdk_config}" _pulp_sdk_config_modes
+                 REGEX "^set\\(PULP_SDK_UI_FROM_VELLUM \"[^\"]*\"\\)$")
+            list(LENGTH _pulp_sdk_config_modes _pulp_sdk_config_mode_count)
+            string(REGEX REPLACE "^set\\(PULP_SDK_UI_FROM_VELLUM \"([^\"]*)\"\\)$" "\\1"
+                   _pulp_sdk_config_mode "${_pulp_sdk_config_modes}")
+            if(_pulp_sdk_config_mode_count GREATER 1)
+                message(FATAL_ERROR
+                    "Pulp SDK at ${PULP_SDK_DIR} records its UI mode "
+                    "${_pulp_sdk_config_mode_count} times in PulpConfig.cmake; "
+                    "refusing to consume it.")
+            elseif(_pulp_sdk_config_mode STREQUAL "ON")
+                set(_pulp_sdk_config_ui TRUE)
+            elseif(_pulp_sdk_config_mode_count EQUAL 1 AND
+                   NOT _pulp_sdk_config_mode STREQUAL "OFF")
+                message(FATAL_ERROR
+                    "Pulp SDK at ${PULP_SDK_DIR} records an unknown UI mode "
+                    "'${_pulp_sdk_config_mode}'; refusing to consume it.")
+            endif()
+        endif()
+        if(_pulp_sdk_marker_ui AND NOT _pulp_sdk_config_ui)
+            message(FATAL_ERROR
+                "Pulp SDK provenance at ${_pulp_sdk_provenance} records an SDK whose UI "
+                "comes from Vellum, but PulpConfig.cmake records Pulp's own UI; "
+                "refusing to consume it.")
+        elseif(_pulp_sdk_config_ui AND NOT _pulp_sdk_marker_ui)
+            message(FATAL_ERROR
+                "Pulp SDK provenance at ${_pulp_sdk_provenance} records an SDK with "
+                "Pulp's own UI, but PulpConfig.cmake records a UI from Vellum; "
+                "refusing to consume it.")
+        endif()
+
         # WidgetBridge owns callback-lifetime state in its public class layout,
         # while event dispatch is implemented by pulp-view-script. Mixing a
         # stale installed header with a fresh archive can therefore link cleanly
         # and crash on the first click. Official SDKs bind those two files in
         # the release provenance marker and fail before any consumer compiles.
+        # An SDK whose UI comes from Vellum ships neither; it binds the bundled
+        # Vellum's verified provenance record and the PulpConfig.cmake that
+        # records the mode instead.
         if(NOT _pulp_sdk_version VERSION_LESS "0.807.0" AND
            _pulp_sdk_platform MATCHES "^windows-")
             set(_pulp_sdk_view_script_path "lib/pulp-view-script.lib")
         elseif(NOT _pulp_sdk_version VERSION_LESS "0.807.0")
             set(_pulp_sdk_view_script_path "lib/libpulp-view-script.a")
         endif()
-        if(NOT _pulp_sdk_version VERSION_LESS "0.807.0")
+        if(NOT _pulp_sdk_version VERSION_LESS "0.807.0" AND _pulp_sdk_config_ui)
+            foreach(_pulp_sdk_view_path IN ITEMS
+                    "include/pulp/view/widget_bridge.hpp" "${_pulp_sdk_view_script_path}")
+                if(EXISTS "${PULP_SDK_DIR}/${_pulp_sdk_view_path}")
+                    message(FATAL_ERROR
+                        "Pulp SDK at ${PULP_SDK_DIR} records a UI from Vellum but ships "
+                        "Pulp's own ${_pulp_sdk_view_path}; refusing to consume it.")
+                endif()
+            endforeach()
+            file(GLOB _pulp_sdk_vellum_records LIST_DIRECTORIES false RELATIVE "${PULP_SDK_DIR}"
+                 "${PULP_SDK_DIR}/share/pulp/vellum-sdk/*/pulp-vellum-provenance.json")
+            list(LENGTH _pulp_sdk_vellum_records _pulp_sdk_vellum_record_count)
+            if(NOT _pulp_sdk_vellum_record_count EQUAL 1)
+                message(FATAL_ERROR
+                    "Pulp SDK at ${PULP_SDK_DIR} records a UI from Vellum but does not "
+                    "bundle exactly one Vellum SDK under share/pulp/vellum-sdk; "
+                    "refusing to consume it.")
+            endif()
+            file(READ "${PULP_SDK_DIR}/${_pulp_sdk_vellum_records}" _pulp_sdk_vellum_record)
+            string(JSON _pulp_sdk_vellum_verified ERROR_VARIABLE _pulp_sdk_vellum_verified_error
+                   GET "${_pulp_sdk_vellum_record}" verified)
+            string(JSON _pulp_sdk_vellum_source ERROR_VARIABLE _pulp_sdk_vellum_source_error
+                   GET "${_pulp_sdk_vellum_record}" source)
+            if(_pulp_sdk_vellum_verified_error OR _pulp_sdk_vellum_source_error OR
+               NOT _pulp_sdk_vellum_verified STREQUAL "ON" OR
+               NOT _pulp_sdk_vellum_source STREQUAL "pinned-release")
+                message(FATAL_ERROR
+                    "Pulp SDK at ${PULP_SDK_DIR} bundles a Vellum that is not a verified "
+                    "pinned release (${_pulp_sdk_vellum_records}); refusing to consume it.")
+            endif()
+            set(_pulp_sdk_integrity_paths
+                "${_pulp_sdk_vellum_records}"
+                "lib/cmake/Pulp/PulpConfig.cmake")
+        elseif(NOT _pulp_sdk_version VERSION_LESS "0.807.0")
             set(_pulp_sdk_integrity_paths
                 "include/pulp/view/widget_bridge.hpp"
                 "${_pulp_sdk_view_script_path}")
+        endif()
+        if(NOT _pulp_sdk_version VERSION_LESS "0.807.0")
             string(JSON _pulp_sdk_integrity_schema ERROR_VARIABLE _pulp_sdk_integrity_schema_error
                    GET "${_pulp_sdk_provenance_json}" integrity schema)
             string(JSON _pulp_sdk_integrity_algorithm ERROR_VARIABLE _pulp_sdk_integrity_algorithm_error
@@ -234,7 +322,7 @@ if(EXISTS "${_pulp_sdk_provenance}")
                NOT _pulp_sdk_integrity_algorithm STREQUAL "sha256")
                 message(FATAL_ERROR
                     "Pulp SDK provenance at ${_pulp_sdk_provenance} has no valid "
-                    "WidgetBridge coherence contract; refusing to consume it.")
+                    "SDK coherence contract; refusing to consume it.")
             endif()
             foreach(_pulp_sdk_integrity_path IN LISTS _pulp_sdk_integrity_paths)
                 string(JSON _pulp_sdk_expected_hash ERROR_VARIABLE _pulp_sdk_hash_error

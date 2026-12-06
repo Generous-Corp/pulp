@@ -1614,11 +1614,13 @@ if(Python3_Interpreter_FOUND)
     # declare that cost with room for the child tree, without holding every
     # slot: a full-width reservation cannot start until the rest of the suite
     # drains, which made this test run alone at the end of the gate. COST
-    # starts it early; the 300s budget covers the 80-115s seen on a loaded host.
+    # starts it early. A clean run took 256s at background priority on a busy
+    # build host (m5, 2026-12-04), so 300s left no margin and a cut-off run
+    # orphaned its fake hosts; 600s is a little over twice that run.
     set_tests_properties(gpu-first-visible-role-producers-selftest PROPERTIES
         PROCESSORS 2
         COST 55
-        TIMEOUT 300)
+        TIMEOUT 600)
     add_test(NAME gpu-first-visible-trace-producer-overhead-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_first_visible_a3_trace_producer_overhead.py")
     # Both drive the acceptance tooling over whole planted corpora -- the
@@ -2010,6 +2012,11 @@ if(Python3_Interpreter_FOUND)
                 COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_host_vitals.sh")
             set_tests_properties(host-vitals-selftest PROPERTIES TIMEOUT 120)
         endif()
+
+        add_test(NAME clean-lane-builds-selftest
+            COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_lane_builds
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+        set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds

@@ -12,6 +12,9 @@
 #include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/dataplane/value_channel_set.hpp>
+#include <pulp/dataplane/value_source.hpp>
+#include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log_sink.hpp>
@@ -689,6 +692,71 @@ TEST_CASE("Vellum lays out the root at its design size through host resizes",
     CHECK(f.root->bounds().height == 860.0f);
 }
 
+// A sized root with a child, counting the layout passes run over it.
+template <bool HasDesign> class LayoutCountingView final : public HookView {
+  public:
+    explicit LayoutCountingView(pulp::vellum::EditorEnv& env) : HookView(env) {
+        auto child = std::make_unique<::vellum::view::View>();
+        child->flex().flex_grow = 1;
+        add_child(std::move(child));
+    }
+
+    pulp::format::ViewSize editor_view_size() const {
+        return {.preferred_width = 990,
+                .preferred_height = 645,
+                .min_width = 792,
+                .min_height = 516,
+                .max_width = 2640,
+                .max_height = 1720,
+                .aspect_ratio = 1320.0 / 860,
+                .design_width = HasDesign ? 1320u : 0u,
+                .design_height = HasDesign ? 860u : 0u};
+    }
+
+    void layout_children() override {
+        ++passes;
+        HookView::layout_children();
+    }
+
+    int passes = 0;
+};
+
+TEST_CASE("A live resize under a design viewport lays the root out only when it changed",
+          "[pulp-vellum][editor][design-layout]") {
+    HookFixture<LayoutCountingView<true>> f;
+    // The open laid the root out at its design size.
+    CHECK(f.root->passes >= 1);
+    CHECK(f.root->child_at(0)->bounds().width == 1320.0f);
+
+    // Thirty host sizes, as a DAW dragging the editor's edge: the root keeps
+    // its authored box, so no step lays it out again.
+    const int opened = f.root->passes;
+    for (uint32_t step = 1; step <= 30; ++step)
+        REQUIRE(f.editor->set_size({990 + step * 10, 645 + step * 6, 1.0}));
+    // Control: the steps reached the host.
+    CHECK(f.host->get_size().width > 1200);
+    CHECK(f.root->passes == opened);
+    CHECK(f.root->bounds().width == 1320.0f);
+
+    // A layout change since the last pass still gets one at the next step.
+    f.root->child_at(0)->invalidate_layout();
+    REQUIRE(f.editor->set_size({1300, 846, 1.0}));
+    CHECK(f.root->passes == opened + 1);
+}
+
+TEST_CASE("A live resize without a design viewport lays the root out at every new size",
+          "[pulp-vellum][editor][responsive-layout]") {
+    HookFixture<LayoutCountingView<false>> f;
+    const int opened = f.root->passes;
+    REQUIRE(f.editor->set_size({1000, 700, 1.0}));
+    REQUIRE(f.editor->set_size({1100, 760, 1.0}));
+    CHECK(f.root->passes == opened + 2);
+    CHECK(f.root->child_at(0)->bounds().width == 1100.0f);
+    // The same size again changes nothing.
+    REQUIRE(f.editor->set_size({1100, 760, 1.0}));
+    CHECK(f.root->passes == opened + 2);
+}
+
 TEST_CASE("Vellum constrains host resizes to the root's size hints",
           "[pulp-vellum][editor][host-constraints]") {
     HookFixture<SizedHookView<>> f;
@@ -1078,6 +1146,66 @@ TEST_CASE("Vellum editor idle repaints for visual publishes and preserves view d
     CHECK(fixture.host->pending_dirty_bounds().width == 3.0f);
 }
 
+TEST_CASE("Vellum editor in a host session asks for a frame when the processor publishes",
+          "[pulp-vellum][editor][idle-damage]") {
+    // The whole host path: the format adapters' shared session gives the
+    // editor a visual port over the processor's channels, and the editor's
+    // idle tick turns a publish into exactly one frame request.
+    class MeteredProcessor final : public pulp::format::Processor {
+      public:
+        MeteredProcessor() {
+            meter = channels.declare_meter("level");
+        }
+        pulp::format::PluginDescriptor descriptor() const override {
+            return {};
+        }
+        void define_parameters(pulp::state::StateStore&) override {}
+        void prepare(const pulp::format::PrepareContext&) override {}
+        void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                     pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                     const pulp::format::ProcessContext&) override {}
+        pulp::dataplane::ValueChannelSet* value_channels() override {
+            return &channels;
+        }
+        pulp::dataplane::ValueChannelSet channels;
+        pulp::dataplane::MeterSource* meter = nullptr;
+    };
+
+    using ::vellum::view::PluginViewHost;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    PluginViewHost::set_factory([&](::vellum::view::View&, const PluginViewHost::Options& options) {
+        auto stub = std::make_unique<StubHost>(options.size);
+        host = stub.get();
+        return stub;
+    });
+    Fixture fixture;
+    MeteredProcessor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto session = pulp::format::ContractEditorSession::create(
+        processor, fixture.store, factory, {},
+        pulp::format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(host != nullptr);
+    REQUIRE(session->attach({.kind = pulp::format::NativeParentKind::cocoa_view, .handle = host}));
+    host->clear_pending_dirty();
+    host->repaint_calls = 0;
+
+    for (int i = 0; i < 30; ++i)
+        session->tick();
+    CHECK(host->repaint_calls == 0);
+
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = 1;
+    frame.peak[0] = 0.5f;
+    processor.meter->publish(frame);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->tick();
+    CHECK(host->repaint_calls == 1);
+    session->close_for_owner();
+}
+
 #if defined(PULP_TEST_VELLUM_SCRIPTED_AUDIO)
 TEST_CASE("Vellum scripted editor samples its own visual feed on idle",
           "[pulp-vellum][editor][scripted-editor]") {
@@ -1201,6 +1329,24 @@ TEST_CASE("Vellum asks a host that has the option for an offscreen surface",
     CHECK(with.offscreen);
     OptionsWithoutOffscreen without;
     CHECK_FALSE(pulp::vellum::detail::request_offscreen_host(without));
+}
+
+namespace {
+struct OptionsWithCallerPresents {
+    bool caller_presents_first_frame = false;
+};
+} // namespace
+
+TEST_CASE("Vellum asks a host that has the option to leave the open frame to attach",
+          "[pulp-vellum][editor][host][first-frame]") {
+    OptionsWithCallerPresents with;
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, true));
+    CHECK(with.caller_presents_first_frame);
+    // A deferred root keeps the host's own deferral and paints nothing early.
+    CHECK(pulp::vellum::detail::request_caller_presents_first_frame(with, false));
+    CHECK_FALSE(with.caller_presents_first_frame);
+    OptionsWithoutOffscreen without;
+    CHECK_FALSE(pulp::vellum::detail::request_caller_presents_first_frame(without, true));
 }
 
 TEST_CASE("Vellum editor host renders offscreen when its window is never shown",
@@ -1967,6 +2113,21 @@ class DeferredNativeView final : public ::vellum::view::View {
     }
 };
 
+class EditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit EditorOpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+
+class DeferredEditorOpenedView final : public ::vellum::view::View {
+  public:
+    explicit DeferredEditorOpenedView(pulp::vellum::EditorEnv&) {}
+    static bool editor_defers_presentation() {
+        return true;
+    }
+    void editor_opened() {}
+};
+
 template <typename Root> struct PresentationFixture {
     using PluginViewHost = ::vellum::view::PluginViewHost;
 
@@ -1976,7 +2137,16 @@ template <typename Root> struct PresentationFixture {
     Processor processor;
     StubHost* host = nullptr;
     std::optional<bool> deferred;
+    std::optional<bool> caller_presents_first_frame;
     std::unique_ptr<pulp::format::Editor> editor;
+
+    template <typename Options>
+    static std::optional<bool> requested_caller_presents_first_frame(const Options& options) {
+        if constexpr (requires(const Options& o) { o.caller_presents_first_frame; })
+            return options.caller_presents_first_frame;
+        else
+            return std::nullopt;
+    }
 
     PresentationFixture() {
         PluginViewHost::set_factory(
@@ -1985,6 +2155,7 @@ template <typename Root> struct PresentationFixture {
                     deferred = options.defer_presentation;
                 else
                     deferred = false;
+                caller_presents_first_frame = requested_caller_presents_first_frame(options);
                 auto stub = std::make_unique<StubHost>(options.size);
                 host = stub.get();
                 return stub;
@@ -2101,6 +2272,27 @@ TEST_CASE("A Vellum root that does not opt in keeps immediate presentation",
     CHECK(f.host->presentation_allowed());
 }
 
+TEST_CASE("A Vellum editor sets caller-first presentation for editor_opened roots",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    PresentationFixture<EditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    CHECK(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
+}
+
+TEST_CASE("A deferred editor_opened root leaves first presentation to the host",
+          "[pulp-vellum][editor][presentation][first-frame]") {
+    if constexpr (!has_presentation_api())
+        SKIP("installed Vellum SDK has no deferred-presentation host API");
+    PresentationFixture<DeferredEditorOpenedView> f;
+    if (!f.caller_presents_first_frame)
+        SKIP("installed Vellum SDK has no caller-first presentation option");
+    REQUIRE(f.deferred == std::optional<bool>{true});
+    CHECK_FALSE(*f.caller_presents_first_frame);
+    REQUIRE(f.attach());
+}
+
 namespace {
 // The bytes of a trace recorded around @p open, or nullopt when tracing is
 // compiled out (the macros are then no-ops and no session starts).
@@ -2144,6 +2336,52 @@ TEST_CASE("A Vellum editor's attach marks editor_attach_begin in a trace",
     REQUIRE(idle);
     CHECK(idle->find("control_instant") != std::string::npos);
     CHECK(idle->find("editor_attach_begin") == std::string::npos);
+}
+
+namespace {
+// A root whose open callback lets the editor present the opened tree before
+// attach returns, as a plug-in editor's does.
+class OpenedView final : public ::vellum::view::View {
+  public:
+    explicit OpenedView(pulp::vellum::EditorEnv&) {}
+    void editor_opened() {}
+};
+} // namespace
+
+// One trace holds an editor open end to end: the Vellum editor's attach marks
+// `editor_attach_begin` from this image, and the Vellum host marks
+// `editor_first_present` from the Vellum libraries. Both reach the one session
+// only when Pulp traces through the Vellum foundation's Perfetto; a Perfetto of
+// this image's own would take the attach mark into a runtime nobody started.
+TEST_CASE("One trace holds a Vellum editor's attach and its first present",
+          "[pulp-vellum][editor][trace]") {
+#if !defined(PULP_TRACING_EXTERNAL_RUNTIME) || !PULP_TRACING_EXTERNAL_RUNTIME || !defined(__APPLE__)
+    SKIP("needs a macOS tracing build that traces through a tracing Vellum SDK");
+#else
+    REQUIRE(pulp::vellum::register_editor_dawn_bootstrap("com.pulp.test-vellum"));
+    Fixture fixture;
+    Context context(*fixture.port);
+    context.offscreen = true;
+    Processor processor;
+    pulp::vellum::EditorFactory<OpenedView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    ::vellum::view::View parent_root;
+    auto parent = ::vellum::view::PluginViewHost::create(
+        parent_root, ::vellum::view::PluginViewHost::Size{400, 300});
+    REQUIRE(parent != nullptr);
+
+    const auto bytes = trace_bytes_around("pulp-vellum-open-end-to-end.pftrace", [&] {
+        REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::cocoa_view,
+                                .handle = parent->native_handle()}));
+        editor->idle();
+    });
+    REQUIRE(bytes);
+    CHECK(bytes->find("editor_attach_begin") != std::string::npos);
+    CHECK(bytes->find("editor_first_present") != std::string::npos);
+    editor->detach();
+    editor->invalidate();
+#endif
 }
 
 // ── A VST3 host opening a Vellum editor ─────────────────────────────────────
@@ -3443,3 +3681,64 @@ TEST_CASE("Vellum editor automation reports a scaled or scrolled control where a
         CHECK(gain->value() > before);
     }
 }
+
+#if defined(PULP_TEST_VELLUM_SCRIPTED_UI)
+// An editor package built on editor_factory<> has its processor's editor prewarm
+// serviced by Vellum's worker with no scripted-editor package linked in: the
+// scheduler is installed by editor.hpp, in this image, and the worker and its
+// counters live in the Vellum view library.
+#include <vellum/view/scripted_ui_prewarm.hpp>
+#include "support/portable_env.hpp"
+namespace {
+
+// Larger than the bytecode cache's size floor, and unique to this test.
+std::string prewarmed_script() {
+    std::string source = "var prewarmedByEditorFactory = 1;\n";
+    for (int i = 0; i < 400; ++i)
+        source += "function editorFactoryPrewarm" + std::to_string(i) + "(a, b) { return a + b + " +
+                  std::to_string(i) + "; }\n";
+    return source;
+}
+
+class PrewarmProcessor final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor descriptor;
+        descriptor.bundle_id = "test.vellum.editor-factory-prewarm";
+        descriptor.name = "Editor factory prewarm";
+        return descriptor;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+    EditorPrewarm editor_prewarm() const override {
+        return {{script}, {}};
+    }
+    std::string script = prewarmed_script();
+};
+
+} // namespace
+
+TEST_CASE("An editor-factory package has its editor prewarm serviced off the main thread",
+          "[pulp-vellum][editor-prewarm]") {
+    // Format-core declines a prewarm in CI, headless and test environments.
+    for (const char* name : {"CI", "PULP_HEADLESS", "PULP_TEST_MODE", "PULP_DISABLE_PLUGIN_EDITOR"})
+        pulp::test::set_env_var(name, "0");
+    pulp::test::set_env_var("PULP_EDITOR_PREWARM", "1");
+    pulp::test::set_env_var("DISPLAY", ":0");
+    pulp::format::detail::reset_editor_prewarm_requests_for_tests();
+    PrewarmProcessor processor;
+    const auto before = ::vellum::view::scripted_ui_prewarm_stats();
+
+    // The request a CLAP/VST3/AU adapter makes at instantiation. Nothing in
+    // this executable links the scripted editor package or creates a factory.
+    REQUIRE(pulp::format::request_editor_prewarm(processor));
+
+    REQUIRE(::vellum::view::wait_for_scripted_ui_prewarm(std::chrono::seconds(20)));
+    const auto after = ::vellum::view::scripted_ui_prewarm_stats();
+    CHECK(after.requests == before.requests + 1);
+    CHECK(after.scripts_compiled == before.scripts_compiled + 1);
+}
+#endif

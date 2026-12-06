@@ -1,0 +1,12 @@
+{
+ "name": "trace-categories-check-selftest",
+ "record": {
+  "entry": "tools/scripts/test_trace_categories_check.py",
+  "inputs": [
+   "core/runtime/include/pulp/runtime/trace.hpp",
+   "tools/scripts/test_trace_categories_check.py",
+   "tools/scripts/trace_categories_check.py"
+  ],
+  "kind": "python"
+ }
+}
