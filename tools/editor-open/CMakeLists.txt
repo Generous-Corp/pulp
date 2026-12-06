@@ -43,3 +43,16 @@ if(APPLE AND NOT IOS AND TARGET clap)
     target_link_options(pulp-editor-ab-probe PRIVATE "-Wl,-dead_strip_dylibs")
 endif()
 
+# pulp-editor-ab-fixture: a CLAP effect whose editor misbehaves on request (EDITOR_AB_FIXTURE_MODE),
+# so the probe's observations can be checked against known answers. Loaded by path, never installed.
+if(APPLE AND NOT IOS AND TARGET clap)
+    add_library(pulp-editor-ab-fixture MODULE fixture/editor_ab_fixture.mm)
+    set_source_files_properties(fixture/editor_ab_fixture.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_compile_features(pulp-editor-ab-fixture PRIVATE cxx_std_20)
+    target_link_libraries(pulp-editor-ab-fixture PRIVATE clap
+        "-framework AppKit" "-framework Metal" "-framework QuartzCore")
+    set_target_properties(pulp-editor-ab-fixture PROPERTIES
+        BUNDLE TRUE BUNDLE_EXTENSION clap OUTPUT_NAME EditorAbFixture
+        MACOSX_BUNDLE_BUNDLE_NAME EditorAbFixture
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.pulp.editor-ab-fixture)
+endif()
