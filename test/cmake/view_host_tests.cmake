@@ -978,6 +978,14 @@ if(NOT WIN32 AND TARGET pulp-view-tooling AND TARGET pulp-canvas AND NOT _pulp_r
         PROPERTIES LABELS "pr;view;gate" TIMEOUT 60)
 endif()
 
+# The shared probe launch guard's decisions, independent of how ctest started.
+if(PROJECT_IS_TOP_LEVEL AND NOT WIN32)
+    add_executable(pulp-test-probe-guard ${CMAKE_SOURCE_DIR}/tools/probe-guard/test_probe_guard.c)
+    target_link_libraries(pulp-test-probe-guard PRIVATE pulp-probe-guard)
+    add_test(NAME probe-guard-decisions COMMAND pulp-test-probe-guard)
+    set_tests_properties(probe-guard-decisions PROPERTIES LABELS "tools" TIMEOUT 30)
+endif()
+
 # pulp-host-lane-probe (tools/editor-open/host_lane_probe.mm) must refuse to
 # run without plug-ins and must report an unloadable bundle as a setup error
 # (exit 2), never as written observations. The functional lane needs built
@@ -988,8 +996,11 @@ if(APPLE AND NOT IOS AND TARGET pulp::host AND PROJECT_IS_TOP_LEVEL)
     add_test(NAME host-lane-probe-unloadable-bundle-is-setup-error
         COMMAND sh -c "out=$(\"$1\" --plugin /nonexistent/Missing.clap --out \"$2\" 2>&1); rc=$?; test $rc -eq 2 && printf '%s' \"$out\" | grep -q 'load /nonexistent/Missing.clap failed' && test ! -e \"$2/host-observation.json\""
             sh $<TARGET_FILE:pulp-host-lane-probe> ${CMAKE_CURRENT_BINARY_DIR}/host-lane-probe-missing)
+    # ctest runs over ssh on CI's VM runners and the build gates, so the probe's
+    # launch guard (tools/probe-guard) would refuse; the marker waives it here.
     set_tests_properties(host-lane-probe-requires-plugins host-lane-probe-unloadable-bundle-is-setup-error
-        PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+        PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60
+        ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
 endif()
 
 # editor_ab.py (tools/editor-open): every gate passes a well-behaved candidate and fails the
@@ -1010,8 +1021,10 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
         add_test(NAME editor-ab-probe-unloadable-bundle
             COMMAND sh -c "rm -f \"$2\"; \"$1\" --format clap --plugin /nonexistent/Missing.clap --out \"$2\" >/dev/null 2>&1; test $? -eq 3 && test ! -e \"$2\""
                 sh $<TARGET_FILE:pulp-editor-ab-probe> ${CMAKE_CURRENT_BINARY_DIR}/editor-ab-missing.json)
+        # The probe's launch guard refuses an ssh-started ctest; the marker waives it.
         set_tests_properties(editor-ab-probe-requires-plugin editor-ab-probe-unloadable-bundle
-            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60
+            ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
         # The probe on its fixture plug-in (tools/editor-open/fixture): each fixture mode plants
         # one behaviour and the named observation must report it. The first test opens no
         # window; the second opens the editor in an off-screen window and is labelled windowed.
@@ -1022,7 +1035,8 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
                     --probe $<TARGET_FILE:pulp-editor-ab-probe>
                     --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
             set_tests_properties(editor-ab-probe-fixture PROPERTIES
-                LABELS "view;editor-open;tools" TIMEOUT 120)
+                LABELS "view;editor-open;tools" TIMEOUT 120
+                ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
             add_test(NAME editor-ab-probe-fixture-windowed
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
@@ -1032,7 +1046,8 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
             # They open and drive a real editor many times, which takes minutes, so they run in
             # the slow lane rather than on the per-PR gate.
             set_tests_properties(editor-ab-probe-fixture-windowed PROPERTIES
-                LABELS "view;editor-open;tools;windowed;slow" TIMEOUT 300 SKIP_RETURN_CODE 77)
+                LABELS "view;editor-open;tools;windowed;slow" TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "PULP_PROBE_UNATTENDED=1")
         endif()
     endif()
 endif()

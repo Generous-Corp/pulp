@@ -3,6 +3,7 @@
 // Figma-exported SVG 1:1. Diagnostic tool for the Figma→Pulp import lane.
 //
 //   svg_probe <in.svg> <out.png> [width] [height]
+#include "pulp_probe_guard.h"
 #include <pulp/view/design_frame_view.hpp>
 #include <pulp/view/screenshot.hpp>
 
@@ -14,6 +15,7 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     if (argc < 3) { std::fprintf(stderr, "usage: svg_probe <in.svg> <out.png> [w] [h]\n"); return 2; }
     std::ifstream f(argv[1], std::ios::binary);
     if (!f) { std::fprintf(stderr, "cannot read %s\n", argv[1]); return 1; }

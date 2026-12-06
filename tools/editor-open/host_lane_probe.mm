@@ -23,6 +23,7 @@
 //          [--fault-null-parent]
 // Exit: 0 observations written, 2 setup error (bad arguments, a plug-in did
 // not load or prepare).
+#include "pulp_probe_guard.h"
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -506,6 +507,7 @@ int parse(int argc, char** argv, Options& o) {
 } // namespace
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     Options o;
     if (int rc = parse(argc, argv, o))
         return rc;

@@ -583,6 +583,14 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME canvas-path-flush-lint-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_canvas_path_flush.py")
 
+    # Host probes under tools/ call the shared launch guard (tools/probe-guard)
+    # first in main(), so a probe started outside a cmux shell cannot raise a
+    # macOS privacy prompt.
+    add_test(NAME probe-guard-lint COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/probe_guard_lint.py")
+    add_test(NAME probe-guard-lint-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_probe_guard_lint.py")
+
     # Skip-not-pass lint: a case that cannot meet its precondition must report
     # Catch2's SKIP(), which ctest surfaces as ***Skipped. SUCCEED(), WARN(),
     # and a bare `return;` all leave the case PASSING, so the suite's pass count

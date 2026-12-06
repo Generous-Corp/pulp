@@ -5,6 +5,8 @@
 // simply whether any parameter exists to flush, and only the built binary can
 // answer that -- maybe_synthesize_bypass is conditional on a host quirk, so
 // the source does not settle it.
+// Build with -I tools/probe-guard: the shared launch guard every probe calls.
+#include "pulp_probe_guard.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <clap/clap.h>
@@ -20,6 +22,7 @@ static bool probe_out_push(const clap_output_events_t* list, const clap_event_he
 }
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     if (argc < 2) { fprintf(stderr, "usage: probe <binary>\n"); return 2; }
     void* lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }

@@ -2,10 +2,13 @@
 // equivalent of the CLAP dlopen check: not a full pluginval run, but it
 // catches the failures that matter at scan time -- a missing binary, an
 // unresolved symbol, a bundle whose entry point never ran.
+// Build with -I tools/probe-guard: the shared launch guard every probe calls.
+#include "pulp_probe_guard.h"
 #include <dlfcn.h>
 #include <stdio.h>
 
 int main(int argc, char** argv) {
+    PULP_PROBE_GUARD();
     if (argc < 2) return 2;
     void* lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
