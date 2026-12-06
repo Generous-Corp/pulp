@@ -1130,7 +1130,7 @@ def protected_required_coverage_errors(
             errors.append(f"required coverage source/producer binding is invalid: {error}")
             continue
         path = wrapper["artifact"]["path"]
-        expected_blob = git_blob_digest(artifact.read_bytes())
+        artifact_bytes = artifact.read_bytes()
         for revision, label in (
             (policy_revision, "claimed source revision"),
             (pulp_head, "current protected head"),
@@ -1145,6 +1145,7 @@ def protected_required_coverage_errors(
                     f"required coverage lookup failed at {label}: {path}: {error}"
                 )
                 continue
+            expected_blob = git_blob_digest(artifact_bytes, contents.get("sha", ""))
             if (
                 contents.get("type") != "file"
                 or contents.get("path") != path

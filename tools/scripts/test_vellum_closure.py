@@ -456,11 +456,15 @@ class ResolverTests(unittest.TestCase):
 
     SOURCE = "https://example.invalid/dep.git"
 
-    def make_checkout(self, root, name="dep"):
+    def make_checkout(self, root, name="dep", object_format=None):
         checkout = root / f"cache/{name}-v1"
         (checkout / "include").mkdir(parents=True)
         (checkout / "include/a.h").write_text("int a;\n", encoding="utf-8")
-        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        init = ["git", "init", "-q"]
+        if object_format:
+            init.append(f"--object-format={object_format}")
+        init.append(str(checkout))
+        subprocess.run(init, check=True)
         git(checkout, "add", ".")
         git(checkout, "commit", "-qm", "base")
         build = root / "build"
@@ -555,6 +559,46 @@ class ResolverTests(unittest.TestCase):
             (copy / ".pulp-source-key").write_text(f"{checkout}\n{'d' * 64}\n", encoding="utf-8")
             unknown = self.resolver(root, build, head).identify(str(copy / "include/a.h"))
             self.assertEqual(unknown["pin"], "unresolved")
+
+    def test_sha256_patch_set_uses_repository_blob_format(self):
+        from vellum_closure import (
+            PATCH_RECIPE_FORMULA,
+            PATCH_RECIPE_ID,
+            git_blob_id,
+            git_object_format,
+            patch_id,
+            patch_replay,
+            patch_set_source,
+            patch_violations,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "source"
+            (repo / "tools/cmake").mkdir(parents=True)
+            patch = repo / "tools/cmake/PulpPatchDep.cmake"
+            patch.write_text("function(pulp_patch_dep dir)\nendfunction()\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], check=True)
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "patch")
+            self.assertEqual(git_object_format(repo), "sha256")
+            key = hashlib.sha256(patch.read_bytes()).hexdigest()
+            patch_set = patch_set_source(repo, key)
+            self.assertIsNotNone(patch_set)
+            expected = git(repo, "hash-object", str(patch))
+            self.assertEqual(patch_set["pulp_blob"], expected)
+            self.assertEqual(patch_set["pulp_blob"], git_blob_id(patch.read_bytes(), "sha256"))
+            row = {
+                "path": "@external/dep/" + "a" * 40 + "+patch-" + patch_id(key, "", "c" * 64)[:16] + "/include/a.h",
+                "patch": patch_id(key, "", "c" * 64),
+                "patch_set": patch_set,
+                "base_modification": "",
+                "copy_tree": "c" * 64,
+                "patch_recipe": {
+                    "id": PATCH_RECIPE_ID,
+                    "formula": PATCH_RECIPE_FORMULA,
+                    "replay": patch_replay(patch, patch_set["pulp_blob"]),
+                },
+            }
+            self.assertEqual(patch_violations(row, repo), [])
 
     def test_base_working_tree_does_not_affect_the_patched_identity(self):
         with tempfile.TemporaryDirectory() as td:

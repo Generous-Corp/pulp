@@ -478,10 +478,18 @@ def patch_id(key: str, base_modification: str, copy_tree: str) -> str:
 def git_blob_id(data: bytes, expected: str = "") -> str:
     """The git blob id of ``data``, as ``git hash-object`` computes it.
 
-    A 64-hex ``expected`` id selects the SHA-256 object format; anything else is SHA-1.
+    A 64-hex ``expected`` id or the ``sha256`` format name selects SHA-256. Anything else selects SHA-1.
     """
-    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    algorithm = hashlib.sha256 if expected == "sha256" or len(expected) == 64 else hashlib.sha1
     return algorithm(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def git_object_format(repository: Path) -> str:
+    """Return the object format configured by a repository."""
+    try:
+        return run("git", "-C", str(repository), "rev-parse", "--show-object-format")
+    except (subprocess.CalledProcessError, OSError):
+        return "sha1"
 
 
 def patch_set_source(source: Path, key: str) -> dict | None:
@@ -489,7 +497,7 @@ def patch_set_source(source: Path, key: str) -> dict | None:
     for candidate in sorted((source / "tools/cmake").glob("PulpPatch*.cmake")):
         data = candidate.read_bytes()
         if hashlib.sha256(data).hexdigest() == key:
-            return {"pulp_path": candidate.relative_to(source).as_posix(), "pulp_blob": git_blob_id(data), "key": key}
+            return {"pulp_path": candidate.relative_to(source).as_posix(), "pulp_blob": git_blob_id(data, git_object_format(source)), "key": key}
     return None
 
 
@@ -522,7 +530,7 @@ def patch_violations(row: dict, source: Path | None) -> list[str]:
         candidate = source / patch_set["pulp_path"]
         if candidate.is_file():
             data = candidate.read_bytes()
-            if hashlib.sha256(data).hexdigest() != patch_set["key"] or git_blob_id(data, patch_set["pulp_blob"]) != patch_set["pulp_blob"]:
+            if hashlib.sha256(data).hexdigest() != patch_set["key"] or git_blob_id(data, git_object_format(source)) != patch_set["pulp_blob"]:
                 violations.append(f"patch-set source does not match its recorded key and blob {path}")
             elif isinstance(replay, dict) and replay.get("functions") != patch_functions(candidate):
                 violations.append(f"replay functions are not the patch set's functions in order {path}")

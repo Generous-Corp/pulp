@@ -808,8 +808,10 @@ def expect_live_coverage_wrong_producer_revision_rejected() -> None:
             root, wrapper_ref,
             lambda value: value.update(producer_provenance=provenance_ref),
         )
+        # A protected SHA-256 repository reports 64-hex blob IDs. The
+        # validator must select that format from each protected response.
         protected_blobs = {
-            path: v2.git_blob_digest((root / path).read_bytes())
+            path: _git_sha256_blob((root / path).read_bytes())
             for path in (v2.SUPPORT_MATRIX, v2.A0_GPU_BASELINE)
         }
 
@@ -976,8 +978,10 @@ def main() -> int:
                 commit_date="2026-08-29T01:00:01Z",
             )
         )
+        # A protected SHA-256 repository reports 64-hex blob IDs. The
+        # validator must select that format from each protected response.
         protected_blobs = {
-            path: v2.git_blob_digest((root / path).read_bytes())
+            path: _git_sha256_blob((root / path).read_bytes())
             for path in (v2.SUPPORT_MATRIX, v2.A0_GPU_BASELINE)
         }
 
