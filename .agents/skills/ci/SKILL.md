@@ -1432,6 +1432,10 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+## Retargeting a PR reruns the required gates
+
+`build.yml` and `drift-fast.yml` also listen for `pull_request: edited`, but their jobs run only when the edit changed the base branch (`github.event.changes.base`). A title or body edit gets an isolated skipped run in an `edited-noop-<run-id>` concurrency group, so it never cancels the real run. After retargeting a PR, expect fresh required contexts on the same head.
+
 ## Runner timing metrics
 
 When asked whether Pulp's local runners are fast, stuck, regressing, or worth
