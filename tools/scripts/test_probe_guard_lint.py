@@ -99,11 +99,23 @@ class DebuggerLaunch(unittest.TestCase):
         ):
             self.assertTrue(lint.launch_problems("tools/x/run.sh", line + "\n"), line)
 
-    def test_attach_forms_pass(self):
+    def test_attach_forms_are_flagged(self):
+        # Attaching asks for Developer Tools authorization with Developer Mode off.
         for line in (
             "lldb -p \"$PID\"",
+            "lldb --attach-pid 123",
             "xcrun xctrace record --template 'Time Profiler' --attach \"$PID\"",
+            'subprocess.run(["lldb", "-p", str(pid)])',
+            'cmd = ["xcrun", "xctrace", "record", "--attach", str(pid)]',
+        ):
+            self.assertTrue(lint.launch_problems("tools/x/run.sh", line + "\n"), line)
+
+    def test_unrelated_mentions_pass(self):
+        for line in (
             'debugger = debugger_command or "lldb"',
+            'which_fn("lldb")',
+            "xcrun xctrace list devices",
+            "footprint -p \"$PID\"",
         ):
             self.assertEqual(lint.launch_problems("tools/x/run.sh", line + "\n"), [], line)
 

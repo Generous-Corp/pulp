@@ -10,11 +10,12 @@ keeps a new probe from shipping without it.
 A source is a probe when it defines main() and either its file name contains
 "probe" or it lives under a host-probe directory. Exempt sources carry a reason.
 
-It also fails a script under tools/ or test/ that launches a program under
-lldb (`lldb ... -- prog`) or with `xctrace record --launch`. Both make the
-target its own responsible process, and when the target's executable sits on
-/Volumes, dyld asks for Removable Volumes before main() runs, so the guard
-cannot help. Attach to a running foreground child instead.
+It also fails a script under tools/ or test/ that runs a program under lldb or
+xctrace. Launching (`lldb ... -- prog`, `xctrace record --launch`) makes the
+target its own responsible process, and when its executable sits on /Volumes,
+dyld asks for Removable Volumes before main() runs, so the guard cannot help.
+Attaching (`lldb -p`, `xctrace record --attach`) asks for Developer Tools
+authorization on a host with Developer Mode off. Measure in-process instead.
 
 It also fails any tracked file that names an override for a self-responsible
 probe (PULP_PROBE_ALLOW_SELF_RESPONSIBLE): the guard deliberately has none, and
@@ -161,13 +162,16 @@ def override_uses(repo: Path) -> list[str]:
 
 LAUNCH_SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh", ".py", ".cmake"}
 LAUNCH_SCRIPT_ROOTS = ("tools/", "test/")
-# Shell-style and Python-list-style launch forms. Attaching (`lldb -p`,
-# `xctrace record --attach`) is fine and does not match.
+# Shell-style and Python-list-style launch and attach forms. Launching makes
+# the target self-responsible; attaching (`lldb -p`, `xctrace record --attach`)
+# asks for Developer Tools authorization on a host with Developer Mode off,
+# which the fleet's hosts are (m5s, 2026-12-05). Neither is allowed in scripts.
 DEBUGGER_LAUNCH = re.compile(
     r"\blldb\b[^\n#]*\s--(?:\s|$)"
-    r"|\bxctrace\b[^\n#]*--launch\b"
-    r"|[\"']lldb[\"'][^\n\]]*[\"']--[\"']"
-    r"|[\"']xctrace[\"'][^\n\]]*[\"']--launch[\"']"
+    r"|\blldb\b[^\n#]*\s(?:-p|--attach-pid|--attach-name|-n)\s"
+    r"|\bxctrace\b[^\n#]*--(?:launch|attach)\b"
+    r"|[\"']lldb[\"'][^\n\]]*[\"'](?:--|-p|--attach-pid|--attach-name|-n)[\"']"
+    r"|[\"']xctrace[\"'][^\n\]]*[\"']--(?:launch|attach)[\"']"
 )
 # This lint and its test name the forms they reject.
 LAUNCH_ALLOWED = {
@@ -188,8 +192,8 @@ def launch_problems(path: str, text: str) -> list[str]:
     found = []
     for number, line in enumerate(text.splitlines(), 1):
         if DEBUGGER_LAUNCH.search(line):
-            found.append(f"{path}:{number}: launches a program under lldb or xctrace --launch; "
-                         "attach to a running foreground child instead")
+            found.append(f"{path}:{number}: runs a program under lldb or xctrace (launch or "
+                         "attach); measure in-process instead (Perfetto spans, footprint -p)")
     return found
 
 

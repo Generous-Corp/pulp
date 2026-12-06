@@ -182,9 +182,11 @@ comment or a string, or placed after other code, does not count.
 under lldb or by `xctrace record --launch`.** dyld asks for Removable Volumes
 while it opens the executable, before `main()` and the guard run, so the dialog
 appears anyway (m5s, 2026-12-05, from a guard "control" run under `lldb --`).
-Never launch a probe that way: `probe_guard_lint.py` rejects a script under
-`tools/` or `test/` that does, and attaching (`lldb -p`, `xctrace record
---attach`) is the way to debug or profile. To prove the guard refuses, use the
+Never launch a probe that way, and do not attach to one either: `lldb -p` and
+`xctrace record --attach` ask Daniel for Developer Tools authorization on a host
+with Developer Mode off (m5s reports it disabled, and we do not ask him to turn
+it on). `probe_guard_lint.py` rejects a script under `tools/` or `test/` that
+launches or attaches either tool. To prove the guard refuses, use the
 `probe-guard-launch-control` ctest: it copies its fixture to `$TMPDIR` and spawns
 it self-responsible with the responsibility-disclaim spawn attribute, no
 debugger involved.
@@ -199,11 +201,12 @@ debugger involved.
 - **Stage the probe's inputs off the removable volume**: copy the bundle or data
   to the internal disk (`$TMPDIR` or `~/Code/...`), so no file under `/Volumes/*`
   is touched.
-- **Debug or profile a probe** by starting it as a foreground child of the cmux
-  shell and attaching: `lldb -p <pid>`, or `xcrun xctrace record --attach <pid>`.
-  `lldb -- probe` and `xctrace record --launch -- probe` both make the probe its
-  own responsible process (the 2026-12-05 dialogs came from `xctrace --launch`),
-  as does running it over ssh or detached from an ssh session.
+- **Measure in-process instead of debugging or profiling from outside**: Perfetto
+  spans (the trace-analysis skill), `footprint -p` on your own child,
+  `MTLDevice.currentAllocatedSize`, Graphite budget stats. `lldb -- probe` and
+  `xctrace record --launch -- probe` make the probe its own responsible process
+  (the 2026-12-05 dialogs came from `xctrace --launch`), and attaching either
+  tool asks for Developer Tools authorization with Developer Mode off.
 
 ## Step 0 — check the crash logs BEFORE any bisect
 
