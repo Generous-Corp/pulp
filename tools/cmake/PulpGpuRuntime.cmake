@@ -62,6 +62,16 @@ if(PULP_GPU_RUNTIME_PREFIX)
     unset(_pulp_gpu_runtime_error)
 else()
     include(FetchContent)
+    # Without a registered source every nested configure (ctest drivers share
+    # HOME) clones the repository again; setup.sh --deps-only primes the entry
+    # this resolves to. The path stays the repository root: SOURCE_SUBDIR
+    # still selects gpu-runtime/ for an overridden source.
+    pulp_register_fetchcontent_source(vellum_gpu_runtime REF ${PULP_GPU_RUNTIME_COMMIT})
+    if(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME
+       AND FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME)
+        pulp_check_shared_gpu_runtime_source(
+            "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "${PULP_GPU_RUNTIME_COMMIT}")
+    endif()
     FetchContent_Declare(
         vellum_gpu_runtime
         GIT_REPOSITORY https://github.com/Generous-Corp/vellum.git

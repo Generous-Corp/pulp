@@ -19,6 +19,46 @@ function(pulp_check_gpu_runtime_record prefix commit)
     endif()
 endfunction()
 
+# pulp_check_shared_gpu_runtime_source(<source-dir> <commit>)
+#
+# A shared-cache source for the gpu-runtime source build is keyed by the pinned
+# commit, but the key is only a directory name. After a pin bump with the new
+# entry unprimed, an earlier configure's cached path survives and the build
+# would silently compile the old commit, because the version check alone
+# cannot tell two commits of one release apart. The checkout must sit on the
+# pin and have no changes in the paths a sparse priming carries (gpu-runtime/, the
+# root CMakeLists.txt and cmake/, which gpu-runtime reads through ../).
+function(pulp_check_shared_gpu_runtime_source dir commit)
+    set(_hint "run ./setup.sh --deps-only to prime the shared cache at ${commit}")
+    find_package(Git QUIET)
+    if(NOT GIT_FOUND)
+        message(FATAL_ERROR "Pulp: git is needed to verify the shared gpu-runtime source ${dir}")
+    endif()
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${dir}" rev-parse HEAD
+        RESULT_VARIABLE _result OUTPUT_VARIABLE _head ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _result EQUAL 0)
+        message(FATAL_ERROR
+            "Pulp: the shared gpu-runtime source ${dir} is not a git checkout; ${_hint}")
+    endif()
+    string(TOLOWER "${commit}" _pin)
+    if(NOT _head STREQUAL _pin)
+        message(FATAL_ERROR
+            "Pulp: the shared gpu-runtime source ${dir} is at ${_head}, not the pinned "
+            "${_pin}; ${_hint}")
+    endif()
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${dir}" diff-index --quiet HEAD -- gpu-runtime CMakeLists.txt cmake
+        RESULT_VARIABLE _dirty ERROR_QUIET)
+    if(NOT _dirty EQUAL 0 OR NOT EXISTS "${dir}/gpu-runtime/CMakeLists.txt"
+       OR NOT EXISTS "${dir}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "Pulp: the shared gpu-runtime source ${dir} has local changes or is missing "
+            "files; ${_hint}")
+    endif()
+endfunction()
+
 # _pulp_gpu_runtime_check_contained(<real-prefix> <prefix> <relative-path>)
 #
 # Refuses a listed path that is not a plain file reached through plain

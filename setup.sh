@@ -995,6 +995,77 @@ restore_source_cache_verbatim_eol() {
     git -C "$dir" reset --hard --quiet
 }
 
+# prime_gpu_runtime_source <repo-url> <commit> <dir-name>
+#
+# Primes the shared cache entry PulpGpuRuntime.cmake registers for the Vellum
+# gpu-runtime source build (pulp_register_fetchcontent_source(vellum_gpu_runtime
+# REF <pulp.lock vellum.sha>)). It is deliberately NOT ensure_shared_git_source:
+# that helper keeps full history (hundreds of MiB, rsynced into every gate guest)
+# and seeds from any local clone of the same origin, which could carry unpushed
+# local branches into a guest. This one fetches exactly one commit, shallow,
+# from the named repository only, and checks out only gpu-runtime/ plus the
+# root CMakeLists.txt and cmake/ it reads through ../ (version, Skia/Dawn
+# platform module). The entry is
+# built beside its final name and renamed into place, so a half-written checkout
+# is never visible. Network git runs with credential helpers emptied and no
+# terminal prompt, so an auth challenge fails in seconds instead of hanging.
+prime_gpu_runtime_source() {
+    local repo="$1" ref="$2" dir_name="$3"
+    local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
+    local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
+
+    if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+        fail "gpu-runtime pin '$ref' is not a full 40-character commit hash"
+        return 1
+    fi
+    mkdir -p "$FETCHCONTENT_CACHE_ROOT"
+
+    (
+        set -e
+        stage=""
+        acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
+        trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
+
+        if [ -d "$target/.git" ] \
+            && [ "$(git -C "$target" rev-parse HEAD 2>/dev/null)" = "$ref" ] \
+            && git -C "$target" diff-index --quiet HEAD -- gpu-runtime CMakeLists.txt cmake 2>/dev/null \
+            && [ -f "$target/gpu-runtime/CMakeLists.txt" ]; then
+            info "Shared Vellum gpu-runtime source cache already at $ref"
+            exit 0
+        fi
+
+        info "Priming shared Vellum gpu-runtime source cache (one commit, sparse)..."
+        if $DRY_RUN; then
+            dry "git fetch --depth 1 $repo $ref into $target"
+            exit 0
+        fi
+        # A leftover entry that is not at the pin is replaced, never reused.
+        stage="$target.stage.$$"
+        rm -rf "$stage"
+        mkdir -p "$stage"
+        git -C "$stage" init -q
+        git -C "$stage" remote add origin "$repo"
+        git -C "$stage" sparse-checkout set --no-cone '/gpu-runtime/' '/CMakeLists.txt' '/cmake/'
+        retry_git "Vellum gpu-runtime fetch $ref" \
+            env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false \
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+                git -C "$stage" fetch -q --depth 1 origin "$ref"
+        git -C "$stage" checkout -q --detach FETCH_HEAD
+        if [ "$(git -C "$stage" rev-parse HEAD)" != "$ref" ] \
+            || [ ! -f "$stage/gpu-runtime/CMakeLists.txt" ] || [ ! -f "$stage/CMakeLists.txt" ] || [ ! -f "$stage/cmake/VellumSkiaDawnPlatform.cmake" ] \
+            || ! git -C "$stage" diff-index --quiet HEAD -- gpu-runtime CMakeLists.txt cmake; then
+            fail "Vellum gpu-runtime checkout is not a clean copy of $ref"
+            exit 1
+        fi
+        if [ -e "$target" ]; then
+            rm -rf "$target"
+        fi
+        mv "$stage" "$target"
+        stage=""
+        mark_source_cache_complete "$dir_name" "$ref"
+    )
+}
+
 ensure_shared_git_source() {
     local label="$1"
     local repo="$2"
@@ -1495,6 +1566,17 @@ if [ "$PULP_UI" = "vellum" ]; then
     else
         info "Vellum SDK not yet available for $OS-$ARCH; continuing audio-only"
     fi
+fi
+
+# The gpu-runtime source build clones Vellum at the pulp.lock commit. Prime it
+# here so a nested configure never goes to the network for it. The directory
+# name must equal the one pulp_register_fetchcontent_source(vellum_gpu_runtime
+# REF <sha>) derives: test_setup_source_cache.sh pins the pairing.
+if [ "$OS" = "Darwin" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
+    GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
+    prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
+        "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \
+        || fail "Vellum gpu-runtime source priming failed"
 fi
 
 ensure_shared_git_source_with_retry "CHOC" "https://github.com/danielraffel/choc.git" \
