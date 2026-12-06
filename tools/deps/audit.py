@@ -1371,6 +1371,14 @@ GPU_RUNTIME_SOURCE_OVERRIDE_VARS = ("FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME"
 GPU_RUNTIME_LOCK_PATH_VAR = "PULP_VELLUM_LOCK_FILE"
 GPU_RUNTIME_SOURCE_HELPERS = ("pulp_register_fetchcontent_source",
                               "pulp_materialize_mutable_fetchcontent_source")
+# The one registration of vellum_gpu_runtime with Pulp's shared source cache
+# that is allowed, and only in the pin file: keyed by the lock commit, with no
+# DIR (a cache directory named by the lock commit cannot be chosen by the
+# tree). The pin file must then verify the selected checkout against the same
+# commit with pulp_check_shared_gpu_runtime_source before FetchContent runs.
+GPU_RUNTIME_SHARED_REGISTRATION = ["vellum_gpu_runtime", "REF", "${PULP_GPU_RUNTIME_COMMIT}"]
+GPU_RUNTIME_SHARED_CHECK = "pulp_check_shared_gpu_runtime_source"
+GPU_RUNTIME_RECORD_FILE = "tools/cmake/PulpGpuRuntimeRecord.cmake"
 # Commands that read a variable name without writing it.
 CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 # Commands the driver records; a function() or macro() of the same name
@@ -1378,6 +1386,7 @@ CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 GPU_RUNTIME_RELIED_COMMANDS = {
     "include", "set", "string", "file", "foreach", "message", "return", "find_package",
     "get_directory_property", "fetchcontent_declare", "fetchcontent_makeavailable",
+    "pulp_check_shared_gpu_runtime_source",
 }
 
 
@@ -1792,12 +1801,18 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                 problems.append(f"{rel}:{command.line} sets a dependency provider, which can "
                                 "replace the pinned gpu-runtime fetch")
         if (command.name in GPU_RUNTIME_SOURCE_HELPERS and command.arguments
-                and command.arguments[0].value.lower() == "vellum_gpu_runtime"):
+                and command.arguments[0].value.lower() == "vellum_gpu_runtime"
+                and not (rel == GPU_RUNTIME_PIN_FILE
+                         and command.name == "pulp_register_fetchcontent_source"
+                         and command.values() == GPU_RUNTIME_SHARED_REGISTRATION)):
             problems.append(f"{rel}:{command.line} registers a FetchContent source for "
                             f"vellum_gpu_runtime with {command.name}(), so it may not build "
                             "from the pinned commit")
         if command.name in ("function", "macro") and command.arguments:
             defined = command.arguments[0].value
+            if (defined.lower() == GPU_RUNTIME_SHARED_CHECK
+                    and rel == GPU_RUNTIME_RECORD_FILE and command.name == "function"):
+                continue
             if defined.lower() in GPU_RUNTIME_RELIED_COMMANDS or (
                     CMAKE_EXPANSION.search(defined) and any(CMAKE_EXPANSION.split(defined))
                     and any(re.fullmatch(".*".join(re.escape(part) for part in
@@ -1837,7 +1852,35 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
         if rel != GPU_RUNTIME_LOCK_READER:
             protected = (*protected, GPU_RUNTIME_LOCK_PATH_VAR)
         _scan_tree_commands(rel, commands, protected, {}, problems, depth=0)
+        if rel == GPU_RUNTIME_PIN_FILE:
+            problems.extend(_shared_source_check_problems(rel, commands))
     return problems
+
+
+def _shared_source_check_problems(rel: str, commands) -> list[str]:
+    """A registered shared source must be verified against the lock commit before use.
+
+    The cache directory name is only a name, and a path cached by an earlier
+    configure outlives a pin bump, so the pin file must call
+    pulp_check_shared_gpu_runtime_source with the lock commit after the
+    registration and before FetchContent_MakeAvailable(vellum_gpu_runtime).
+    """
+    registered = [c.line for c in commands
+                  if c.name == "pulp_register_fetchcontent_source" and c.arguments
+                  and c.arguments[0].value.lower() == "vellum_gpu_runtime"]
+    if not registered:
+        return []
+    made = [c.line for c in commands if c.name == "fetchcontent_makeavailable"
+            and c.arguments and c.arguments[0].value.lower() == "vellum_gpu_runtime"]
+    checked = [c.line for c in commands if c.name == GPU_RUNTIME_SHARED_CHECK
+               and len(c.values()) == 2 and c.values()[1] == "${PULP_GPU_RUNTIME_COMMIT}"
+               and c.values()[0] == "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}"]
+    if not any(registered[0] < line and (not made or line < made[0]) for line in checked):
+        return [f"{rel}:{registered[0]} registers vellum_gpu_runtime with the shared source cache "
+                f"but does not call {GPU_RUNTIME_SHARED_CHECK}(\"${{FETCHCONTENT_SOURCE_DIR_"
+                "VELLUM_GPU_RUNTIME}\" \"${PULP_GPU_RUNTIME_COMMIT}\") between the registration "
+                "and FetchContent_MakeAvailable, so a stale checkout could be built"]
+    return []
 
 
 def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT) -> list[str]:

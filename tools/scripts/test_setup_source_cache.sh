@@ -711,6 +711,32 @@ EOF
     git -C "$tmp/co" checkout -q -- gpu-runtime
     cmake -S "$tmp/src" -B "$tmp/b-dirty2" -DTEST_PIN="$pin" >"$tmp/dirty2.log" 2>&1; rc=$?
     check "$([ "$rc" -eq 0 ] && echo accepted || echo refused)" "refused" "local changes to the root CMakeLists.txt are refused"
+    # The pin-bump scenario through the real registration: configure with the
+    # old pin primed, then reconfigure the same build directory at a new pin
+    # whose cache entry was never primed. The registration keeps the old path;
+    # the check PulpGpuRuntime.cmake runs on a shared selection must refuse it.
+    mkdir -p "$tmp/cache2" "$tmp/src2"
+    cp -R "$tmp/co" "$tmp/cache2/gr-$old"
+    git -C "$tmp/cache2/gr-$old" checkout -q -f "$old"
+    cat > "$tmp/src2/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(gpu_stale NONE)
+set(PULP_SHARED_FETCHCONTENT_SOURCE_DIR "$tmp/cache2")
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+include("$repo_root/tools/cmake/PulpFetchContent.cmake")
+include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
+pulp_register_fetchcontent_source(gr DIR gr REF \${TEST_PIN})
+if(PULP_FETCHCONTENT_SOURCE_IS_SHARED_GR AND FETCHCONTENT_SOURCE_DIR_GR)
+    pulp_check_shared_gpu_runtime_source("\${FETCHCONTENT_SOURCE_DIR_GR}" "\${TEST_PIN}")
+endif()
+EOF
+    cmake -S "$tmp/src2" -B "$tmp/b-bump" -DTEST_PIN="$old" >"$tmp/bump1.log" 2>&1; rc=$?
+    check "$rc" "0" "the primed old pin configures"
+    cmake -S "$tmp/src2" -B "$tmp/b-bump" -DTEST_PIN="$pin" >"$tmp/bump2.log" 2>&1; rc=$?
+    check "$([ "$rc" -eq 0 ] && echo accepted || echo refused)" "refused" \
+        "a pin bump with the new entry unprimed is refused, not built from the old commit"
+    check "$(tr -s '\n ' '  ' < "$tmp/bump2.log" | grep -c 'run ./setup.sh --deps-only')" "1" \
+        "the refusal names setup.sh --deps-only"
     # The consumer must run that check on a shared selection.
     gpu="$repo_root/tools/cmake/PulpGpuRuntime.cmake"
     check "$(awk '/pulp_register_fetchcontent_source\(vellum_gpu_runtime/{r=NR} /pulp_check_shared_gpu_runtime_source\(/{c=NR} /FetchContent_MakeAvailable\(vellum_gpu_runtime\)/{m=NR} END{print (r&&c&&m&&r<c&&c<m)?"ordered":"missing"}' "$gpu")" "ordered" \

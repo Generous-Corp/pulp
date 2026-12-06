@@ -91,6 +91,14 @@ function(get_directory_property out)
     set(${out} "${_pulp_driver_value}" PARENT_SCOPE)
 endfunction()
 
+# The shared-cache registration and its check are recorded, not run: the driver
+# has no cache, so the source stays the declared one. audit.py checks the
+# registration's form and the check's presence on the command text.
+function(pulp_register_fetchcontent_source)
+    set(_pulp_driver_argc ${ARGC})
+    _pulp_driver_capture(pulp_register_fetchcontent_source)
+endfunction()
+
 function(find_package)
     set(_pulp_driver_argc ${ARGC})
     _pulp_driver_capture(find_package)

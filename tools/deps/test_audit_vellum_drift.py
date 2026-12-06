@@ -549,6 +549,32 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.edit(self.GPU, old, new)
                 self.assertFlags(fragment)
 
+    def test_only_the_lock_keyed_shared_registration_is_accepted(self) -> None:
+        reg = "pulp_register_fetchcontent_source(vellum_gpu_runtime REF ${PULP_GPU_RUNTIME_COMMIT})"
+        for new, fragment in (
+                ("pulp_register_fetchcontent_source(vellum_gpu_runtime DIR x REF ${PULP_GPU_RUNTIME_COMMIT})",
+                 "registers a FetchContent source for vellum_gpu_runtime"),
+                ("pulp_register_fetchcontent_source(vellum_gpu_runtime REF main)",
+                 "registers a FetchContent source for vellum_gpu_runtime")):
+            with self.subTest(new=new):
+                self.setUp()
+                self.edit(self.GPU, reg, new)
+                self.assertFlags(fragment)
+
+    def test_a_shared_registration_must_be_checked_against_the_lock_commit(self) -> None:
+        check = ('pulp_check_shared_gpu_runtime_source(\n'
+                 '            "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "${PULP_GPU_RUNTIME_COMMIT}")')
+        for new in ("", 'pulp_check_shared_gpu_runtime_source("${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "x")'):
+            with self.subTest(new=new):
+                self.setUp()
+                self.edit(self.GPU, check, new)
+                self.assertFlags("does not call pulp_check_shared_gpu_runtime_source")
+
+    def test_the_shared_source_check_cannot_be_redefined_elsewhere(self) -> None:
+        (self.root / "tools/cmake/Other.cmake").write_text(
+            "function(pulp_check_shared_gpu_runtime_source)\nendfunction()\n", encoding="utf-8")
+        self.assertFlags("redefines pulp_check_shared_gpu_runtime_source()")
+
     def test_source_overrides_elsewhere_in_the_tree_fail(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"
         for override, fragment in (
