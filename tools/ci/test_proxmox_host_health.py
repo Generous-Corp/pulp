@@ -450,7 +450,7 @@ class BlobIdFormatTests(unittest.TestCase):
         function = script[start:script.index("\n}\n", start) + 3]
         return subprocess.run(
             ["bash", "-c", function + '\ngit_blob_id "$1" "$2"', "bash", str(path), expected],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, encoding="utf-8",
         ).stdout.strip()
 
     def test_git_blob_id_follows_the_object_format_of_the_expected_id(self):
@@ -461,7 +461,7 @@ class BlobIdFormatTests(unittest.TestCase):
             payload.write_bytes(b"[Unit]\n")
             sha256_id = subprocess.run(
                 ["git", "hash-object", "unit.service"], cwd=repo,
-                check=True, capture_output=True, text=True,
+                check=True, capture_output=True, encoding="utf-8",
             ).stdout.strip()
             self.assertEqual(len(sha256_id), 64)
             self.assertEqual(self._blob_id(payload, sha256_id), sha256_id)
