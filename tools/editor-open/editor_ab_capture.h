@@ -468,6 +468,39 @@ void scroll(NSPoint ep, double dx, double dy) {
     }
 }
 // Memory a leak would grow: the process's physical footprint, as Activity Monitor reports it.
+// Graphics-tagged footprint, dirty and reclaimable, from footprint(1) on this process. It costs a
+// subprocess, so it runs only at step ends and only with EDITOR_AB_FOOTPRINT_DETAIL=1.
+bool g_footprint_detail = false;
+void graphics_footprint(double* dirty_mb, double* reclaimable_mb) {
+    *dirty_mb = *reclaimable_mb = -1;
+    const std::string cmd = "/usr/bin/footprint -p " + std::to_string(getpid()) + " 2>/dev/null";
+    FILE* p = popen(cmd.c_str(), "r");
+    if (!p)
+        return;
+    auto mb = [](double v, const char* unit) {
+        const std::string u = unit;
+        return u == "GB" ? v * 1024 : u == "MB" ? v : u == "KB" ? v / 1024 : v / 1048576;
+    };
+    char line[512];
+    double d = 0, r = 0;
+    bool seen = false;
+    while (fgets(line, sizeof line, p)) {
+        if (!strstr(line, "(graphics)"))
+            continue;
+        double dv = 0, cv = 0, rv = 0;
+        char du[8] = {}, cu[8] = {}, ru[8] = {};
+        if (sscanf(line, " %lf %7s %lf %7s %lf %7s", &dv, du, &cv, cu, &rv, ru) == 6) {
+            d += mb(dv, du);
+            r += mb(rv, ru);
+            seen = true;
+        }
+    }
+    pclose(p);
+    if (seen) {
+        *dirty_mb = d;
+        *reclaimable_mb = r;
+    }
+}
 double footprint_mb() {
     task_vm_info_data_t vm{};
     mach_msg_type_number_t n = TASK_VM_INFO_COUNT;

@@ -22,6 +22,7 @@ struct Step {
     double cpu_end_user_ms = 0, cpu_end_sys_ms = 0; // and when it ended
     int transaction_presents = 0;                   // presentsWithTransaction set to YES (g_mu)
     int cpu_draws = 0;
+    int cpu_contents = 0; // CGImage contents set on an in-window editor layer (a CPU paint path)
     double cpu_draw_ms = 0;       // drawRect: calls in the editor (CPU-drawn editors)
     int drawables_in_handler = 0; // nextDrawable while an injected input event is being handled
     int drawables_no_window = 0;  // nextDrawable from a layer in no window (never composited)
@@ -33,6 +34,11 @@ struct Step {
     std::vector<int> resize_step_frames;     // frames painted after each performed resize
     std::vector<double> resize_step_main_ms; // main-thread time of each performed resize
     std::vector<std::string> ops;            // script ops run in this step
+    double close_ms = -1;                    // wall time of the editor close this step drove
+    double footprint_end_mb = -1;            // phys_footprint when the step ended
+    // Graphics-tagged footprint at the step's end, from footprint(1), split as it reports it: the
+    // GPU pool flips between dirty and reclaimable from run to run, so their sum is the allocation.
+    double gfx_dirty_mb = -1, gfx_reclaimable_mb = -1;
 };
 std::mutex g_mu;
 std::deque<Step> g_steps;
@@ -467,6 +473,51 @@ void on_cpu_draw(double ms) {
     ++g_open_cpu_draws;
     g_last_cpu_draw_end = now_ms();
     g_last_cpu_draw_forced = g_forcing;
+}
+// CPU paint paths that present by setting a CGImage as a layer's contents (no drawRect:, no
+// drawable): each such set on an in-window editor layer counts as a cpu_contents frame, and the
+// image is what first-content judges. AppKit's own layer-backed drawing sets backing-store objects,
+// not CGImages, so a drawRect: editor is not counted twice. Main thread only.
+IMP g_orig_set_contents = nullptr;
+int g_open_cpu_contents = 0;
+double g_last_contents_at = -1;
+CGImageRef g_last_contents = nullptr; // retained
+bool layer_in_window(CALayer* layer);
+extern bool g_sampling;
+void probe_set_contents(CALayer* self, SEL sel, id contents) {
+    reinterpret_cast<void (*)(id, SEL, id)>(g_orig_set_contents)(self, sel, contents);
+    if (!contents || g_sampling || ![NSThread isMainThread] ||
+        CFGetTypeID((__bridge CFTypeRef)contents) != CGImageGetTypeID() || !g_root ||
+        !layer_in_window(self))
+        return;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_cur) {
+            g_cur->cpu_contents++;
+        }
+    }
+    if (g_last_contents)
+        CGImageRelease(g_last_contents);
+    g_last_contents = CGImageRetain((__bridge CGImageRef)contents);
+    g_last_contents_at = now_ms();
+    ++g_open_cpu_contents;
+}
+// True if the image is blank by the frame gates' test (or unreadable).
+bool frame_blank(const std::vector<uint8_t>& px, size_t w, size_t h, size_t stride_px);
+bool image_blank(CGImageRef img) {
+    if (!img)
+        return true;
+    const size_t w = 64, h = 48;
+    std::vector<uint8_t> px(w * h * 4);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px.data(), w, h, 8, w * 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx)
+        return true;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+    CGContextRelease(ctx);
+    return frame_blank(px, w, h, w);
 }
 // Image loads: dyld reports each image as it is added; the gap from the previous add is that
 // image's share of the plug-in's load time (mapping, binding and the previous image's work).

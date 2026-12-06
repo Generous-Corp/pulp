@@ -381,7 +381,7 @@ def reopen_releases_closed_editors(ctx):
     flat for the well-behaved editor, and still grow for one that really keeps its views."""
     f = []
     script = "label a\nreopen 4 150\n"
-    alive = {}
+    alive, final = {}, {}
     for mode in ("good", "leak_view"):
         rc, d, err, _ = ctx.run(mode, editor=True, script=script)
         d = observed(f, mode, rc, d, err)
@@ -395,9 +395,18 @@ def reopen_releases_closed_editors(ctx):
             f.append(f"{mode}: layers_alive_after_close not a count for every reopen: {counts!r}")
             return f
         alive[mode] = counts
+        final[mode] = d.get("layers_alive_after_final_close")
     good, leak = alive["good"], alive["leak_view"]
-    check(f, len(good) == 4 and len(set(good)) == 1, f"good: layers alive after each close {good!r} must not grow")
+    # Nothing of a released editor survives its close, the first open's included, so the
+    # well-behaved editor leaves no layer alive after any close; a constant 1 would be a probe
+    # holding the first editor.
+    check(f, len(good) == 4 and set(good) == {0}, f"good: layers alive after each close {good!r} must all be 0")
     check(f, len(leak) == 4 and leak[-1] >= leak[0] + 3, f"leak_view: layers alive {leak!r} must grow per reopen")
+    # The settled count after the final close: 0 for the editor that releases, its kept views for
+    # the one that does not (the control).
+    check(f, final.get("good") == 0, f"good: layers alive after the final close {final.get('good')!r}, must be 0")
+    check(f, isinstance(final.get("leak_view"), int) and final["leak_view"] >= 4,
+          f"leak_view: layers alive after the final close {final.get('leak_view')!r}, must count its kept views")
     return f
 
 
@@ -419,6 +428,28 @@ def a_layer_hosting_editor_is_in_the_window(ctx):
     frames = sum(s.get("frames", 0) for s in d.get("steps", []))
     walks = d.get("view_tree_walks", -1)
     check(f, 0 < walks <= 20 and frames > 4 * walks, f"view tree searched {walks} times for {frames} frames")
+    return f
+
+
+@case(windowed=True)
+def a_contents_set_editor_reaches_content(ctx):
+    """An editor that presents by setting CGImage layer contents (no drawRect:, no drawable) is seen:
+    its frames count as cpu_contents and first content is the first non-blank image it set; one that
+    only ever sets background images never reaches content through them (the control)."""
+    f = []
+    rc, d, err, _ = ctx.run("contents_set", editor=True, script="label a\nidle 600\n")
+    d = observed(f, "contents_set", rc, d, err)
+    if d:
+        fc = d.get("editor_first_content_ms", -1)
+        check(f, d.get("first_content_via") == "cpu_contents" and 350 <= fc < 1500,
+              f"contents_set: first content {fc} via {d.get('first_content_via')!r}")
+        n = sum(s.get("cpu_contents", 0) for s in d["steps"])
+        check(f, n > 10, f"contents_set: cpu_contents {n}")
+    rc, d, err, _ = ctx.run("contents_blank", editor=True, script="label a\nidle 600\n")
+    d = observed(f, "contents_blank", rc, d, err)
+    if d:
+        check(f, d.get("first_content_via") != "cpu_contents",
+              f"contents_blank: blank images counted as content ({d.get('first_content_via')!r})")
     return f
 
 
