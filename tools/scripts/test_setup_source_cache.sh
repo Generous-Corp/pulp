@@ -854,16 +854,16 @@ EOF
 
     # A source that is not from the shared cache is a developer override; CI refuses it.
     fresh "$e"; git -C "$e" checkout -q --detach "$pin"
-    cmake -S "$tmp/src" -B "$tmp/bo1" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o1.log" 2>&1
+    env -u CI -u GITHUB_ACTIONS cmake -S "$tmp/src" -B "$tmp/bo1" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o1.log" 2>&1
     check "$?" "0" "outside CI a developer override is left alone"
-    CI=true cmake -S "$tmp/src" -B "$tmp/bo2" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o2.log" 2>&1
+    CI=true GITHUB_ACTIONS= cmake -S "$tmp/src" -B "$tmp/bo2" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o2.log" 2>&1
     check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "CI refuses a source override"
     check "$(tr -s '\n ' '  ' < "$tmp/o2.log" | grep -c 'CI builds gpu-runtime from the pinned')" "1" "the CI refusal says why"
     CI= GITHUB_ACTIONS=true cmake -S "$tmp/src" -B "$tmp/bo5" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o5.log" 2>&1
     check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "GITHUB_ACTIONS=true is CI too"
-    CI=0 cmake -S "$tmp/src" -B "$tmp/bo3" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o3.log" 2>&1
+    CI=0 GITHUB_ACTIONS= cmake -S "$tmp/src" -B "$tmp/bo3" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o3.log" 2>&1
     check "$?" "0" "CI=0 is not CI"
-    CI=true cmake -S "$tmp/src" -B "$tmp/bo4" -DTEST_DIR="" -DTEST_SHARED=OFF >"$tmp/o4.log" 2>&1
+    CI=true GITHUB_ACTIONS=true cmake -S "$tmp/src" -B "$tmp/bo4" -DTEST_DIR="" -DTEST_SHARED=OFF >"$tmp/o4.log" 2>&1
     check "$?" "0" "CI with no source selected is fine"
 
     # The primer heals what it used to keep, and replaces atomically.

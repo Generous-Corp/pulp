@@ -422,7 +422,9 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.setUp()
                 self.edit(self.GPU, "    include(FetchContent)",
                           f"    include(FetchContent)\n    {override}")
-                self.assertFlags("FetchContent takes vellum_gpu_runtime from")
+                # In CI the source guard stops before the driver can record FetchContent.
+                with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                    self.assertFlags("FetchContent takes vellum_gpu_runtime from")
 
     def test_an_include_the_driver_cannot_evaluate_fails(self) -> None:
         (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")
