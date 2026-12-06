@@ -27,6 +27,7 @@ import tempfile
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -122,31 +123,49 @@ class StopOnFailureTests(unittest.TestCase):
 
 
 class LinuxTestQuarantineTests(unittest.TestCase):
-    def test_linux_excludes_exactly_the_two_parked_tests(self) -> None:
-        exclude = ctest_gate_args.linux_test_exclude("Linux", dt.date(2026, 12, 18))
+    RECORDS = (
+        {"name": "a parked case (with) regex+chars", "record": "test-record-1",
+         "expires": dt.date(2099, 1, 2)},
+        {"name": "another parked case", "record": "test-record-2",
+         "expires": dt.date(2099, 1, 9)},
+    )
+
+    def parked(self, records=RECORDS):
+        return mock.patch.object(ctest_gate_args, "LINUX_TEST_QUARANTINES", records)
+
+    def test_no_records_exclude_nothing(self) -> None:
+        with self.parked(()):
+            self.assertEqual(ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 1)), "")
+
+    def test_linux_excludes_exactly_the_parked_names_anchored(self) -> None:
+        with self.parked():
+            exclude = ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 1))
         self.assertEqual(
             exclude,
-            "^mapping\\ and\\ unmapping\\ updates\\ the\\ on\\-screen\\ state$|"
-            "^LV2\\ slot\\ saves\\ state\\ while\\ blocks\\ keep\\ running$",
+            "^a\\ parked\\ case\\ \\(with\\)\\ regex\\+chars$|^another\\ parked\\ case$",
         )
+        pattern = re.compile(exclude)
+        self.assertTrue(pattern.search("another parked case"))
+        self.assertIsNone(pattern.search("another parked case, longer"))
 
-    def test_macos_and_other_platforms_keep_both_tests(self) -> None:
-        for runner_os in ("macOS", "Windows", "", "linux-host"):
-            with self.subTest(runner_os=runner_os):
-                self.assertEqual(ctest_gate_args.linux_test_exclude(runner_os), "")
+    def test_macos_and_other_platforms_exclude_nothing(self) -> None:
+        with self.parked():
+            for runner_os in ("macOS", "Windows", "", "linux-host"):
+                with self.subTest(runner_os=runner_os):
+                    self.assertEqual(ctest_gate_args.linux_test_exclude(runner_os), "")
 
-    def test_expired_entry_fails_closed(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "expired Linux test quarantine"):
-            ctest_gate_args.linux_test_exclude("Linux", dt.date(2026, 12, 19))
+    def test_expired_entry_fails_closed_with_its_record(self) -> None:
+        with self.parked():
+            # The day before the first expiry still excludes.
+            self.assertTrue(ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 1)))
+            with self.assertRaisesRegex(RuntimeError,
+                                        "expired Linux test quarantine: .*test-record-1"):
+                ctest_gate_args.linux_test_exclude("Linux", dt.date(2099, 1, 2))
 
-    def test_records_and_expiry_are_explicit(self) -> None:
-        self.assertEqual(len(ctest_gate_args.LINUX_TEST_QUARANTINES), 2)
-        self.assertEqual(
-            [entry["record"] for entry in ctest_gate_args.LINUX_TEST_QUARANTINES],
-            ["pulp#13080", "https://github.com/Generous-Corp/pulp/issues/13337#issuecomment-7445551077"],
-        )
-        self.assertTrue(all(entry["expires"] == dt.date(2026, 12, 19)
-                            for entry in ctest_gate_args.LINUX_TEST_QUARANTINES))
+    def test_decide_carries_the_linux_exclusion(self) -> None:
+        with self.parked():
+            self.assertEqual(ctest_gate_args.decide("pull_request", "macOS")["test_exclude"], "")
+            self.assertIn("another", ctest_gate_args.decide("pull_request", "Linux")["test_exclude"])
 
 
 class ShellOutputTests(unittest.TestCase):

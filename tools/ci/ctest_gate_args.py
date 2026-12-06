@@ -74,20 +74,10 @@ AFFECTED_SLOW_LABEL = "slow-affected"
 STOP_ON_FAILURE_FLAG = "--stop-on-failure"
 
 # Linux-only parking records for tests that currently make the advisory Linux
-# leg unreadable. Each record is bounded so it cannot silently become a
+# leg unreadable. Each record is a mapping with the ctest `name`, a tracking
+# `record` and an `expires` date, so a parked test cannot silently become a
 # permanent exclusion.
-LINUX_TEST_QUARANTINES = (
-    {
-        "name": "mapping and unmapping updates the on-screen state",
-        "record": "pulp#13080",
-        "expires": dt.date(2026, 12, 19),
-    },
-    {
-        "name": "LV2 slot saves state while blocks keep running",
-        "record": "https://github.com/Generous-Corp/pulp/issues/13337#issuecomment-7445551077",
-        "expires": dt.date(2026, 12, 19),
-    },
-)
+LINUX_TEST_QUARANTINES: tuple[dict, ...] = ()
 
 
 def _norm(value: str | None) -> str:
