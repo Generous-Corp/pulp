@@ -6108,6 +6108,21 @@ bisectable.
       a comment of a reachable script such as `version_at_land.py`: the
       changed-surface reachability scan treats the mention as a call and
       unmaps that test and everything it imports from its bounded family.
+  - **A plugin-only patch intent is held, not lost.** With no bump PR open
+      and only `plugin=patch` pending, the PR-route drain reports `held` and
+      opens nothing. The intent rides the next bump another surface needs (or
+      a higher plugin level). Otherwise `plugin_patch_drain_due` releases it
+      on any event once the oldest held intent is 24 hours old or landed
+      before the latest 06:00 UTC; an intent landing after that moment waits
+      for the next one. `release_now` bypasses the hold, and an open bump PR
+      is always driven. The pending-intent alarm allows a plugin-only patch
+      24h + 210 min (1650 min), aged from the landed unit's time like the drain
+      decision, on the PR route only (the alarm reads `PULP_BUMP_ROUTE`; the
+      direct route never holds). Once any other intent lands, the plugin intent
+      gets the normal 210 min counted from that landing, but never a later
+      deadline than it already had. The hold needs a confirmed absence of a
+      bump PR (a failed lookup does not hold), and a due release skips new-PR
+      coalescing.
   - **Intent is read `--no-merges`-scoped.** `version_at_land.intent_trailers`
     reads `Version-Bump:` trailers only from the range's NON-merge commits
     (`git_range_trailers(..., no_merges=True)`). A "Merge origin/main into
