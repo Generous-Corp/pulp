@@ -22,7 +22,8 @@ on:
 
 # The default 210-minute grace remains above version-at-land's coalescing
 # window plus its drain cadence and queue validation. Held plugin-only patches
-# use a 24-hour hold plus this grace in the script.
+# use a 24-hour hold plus this grace in the script, on the PR route only (the
+# direct route never holds).
 concurrency:
   group: pending-intent-liveness
   cancel-in-progress: false
@@ -45,6 +46,7 @@ jobs:
         id: assess
         env:
           PULP_PENDING_INTENT_GRACE_MIN: ${{ github.event.inputs.grace_minutes || '210' }}
+          PULP_BUMP_ROUTE: ${{ vars.PULP_BUMP_ROUTE || 'direct' }}
         run: |
           set -euo pipefail
           if python3 tools/scripts/pending_intent_liveness.py \

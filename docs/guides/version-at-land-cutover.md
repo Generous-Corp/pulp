@@ -477,9 +477,12 @@ The bump can land two ways, selected by the `PULP_BUMP_ROUTE` repo variable
     plugin-only patches are batched. The pending-intent alarm allows such an
     intent 24 hours plus the normal 210-minute grace (1650 minutes), aged from
     the time the change landed on main, the same clock the drain decision
-    uses. Once any
-    other intent lands, the plugin intent gets the normal 210-minute grace
-    counted from that landing.
+    uses, and only on the PR route (the direct route never holds, so it keeps
+    210 minutes; the alarm reads `PULP_BUMP_ROUTE`). Once any other intent
+    lands, the plugin intent gets the normal 210-minute grace counted from
+    that landing, but the deadline never moves later than the one it already
+    had. The hold needs a confirmed absence of a bump PR (a failed lookup does
+    not hold), and a due release skips new-PR coalescing.
   - **No regression / no double-bump.** `_strictly_increasing` drops any
     assignment that does not exceed the surface's version at the fresh head, so a
     stale drain can never walk a version backward (independent of whether the

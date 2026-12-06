@@ -112,10 +112,37 @@ class LivenessAlarmTests(unittest.TestCase):
              f"chore: bump versions\n\nVersion-Bump-Applied: sdk={ver}\n")
         return _rev(self.repo)
 
-    def _assess(self, now_off_min: int, grace: int = 45) -> dict:
+    def _assess(self, now_off_min: int, grace: int = 45,
+                route: str = "pr") -> dict:
         started = self._intent_epoch
         return pil.assess(self.repo, self.cfg, "HEAD", grace_minutes=grace,
-                          now_epoch=started + now_off_min * 60)
+                          now_epoch=started + now_off_min * 60, route=route)
+
+    def _merge_feature(self, msg: str, f: str, *, commit_off_min: int,
+                       land_off_min: int) -> None:
+        """Land a feature-branch commit made at `commit_off_min` by a merge
+        commit made at `land_off_min` (offsets from the first intent)."""
+        import os
+        _git(self.repo, "checkout", "-q", "-b", f"feat{self._n}")
+        self._n += 1
+        when = f"{self._intent_epoch + commit_off_min * 60} +0000"
+        env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        p = self.repo / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"// {msg}\n", encoding="utf-8")
+        for args in (["add", "-A"], ["commit", "-q", "-m", msg]):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                           env=env, capture_output=True)
+        branch = subprocess.run(
+            ["git", "-C", str(self.repo), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True, text=True, encoding="utf-8",
+            check=True).stdout.strip()
+        _git(self.repo, "checkout", "-q", "main")
+        when = f"{self._intent_epoch + land_off_min * 60} +0000"
+        env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        subprocess.run(["git", "-C", str(self.repo), "merge", "-q", "--no-ff",
+                        "-m", f"Merge {branch}", branch],
+                       check=True, env=env, capture_output=True)
 
     def test_aged_intent_alarms(self) -> None:
         self._marker("0.1.0")
@@ -196,6 +223,46 @@ class LivenessAlarmTests(unittest.TestCase):
         # Land + 24 h + 211 min is overdue.
         self.assertTrue(self._assess(now_off_min=7 * 60 + 24 * 60 + 211, grace=210)["overdue"])
 
+    def test_restart_clock_is_the_unheld_landing_not_its_commit(self) -> None:
+        """An SDK PR whose commit predates its merge by hours restarts the
+        plugin grace at the merge."""
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        self._merge_feature("fix(core): y\n\nVersion-Bump: sdk=patch\n",
+                            "core/runtime/src/y.cpp", commit_off_min=60, land_off_min=600)
+        # Landed at +600 min: +600+209 is inside the normal 210 min grace
+        # (counted from the commit at +60 it would be 749 min over).
+        r = self._assess(now_off_min=600 + 209, grace=210)
+        self.assertFalse([x for x in r["overdue"] if x["surface"] == "plugin"], r)
+        self.assertTrue(self._assess(now_off_min=600 + 211, grace=210)["overdue"])
+
+    def test_unheld_arrival_after_the_deadline_keeps_the_alarm(self) -> None:
+        """Once a held patch is past its 24 h + grace deadline, a later SDK
+        intent must not reset the clock and clear the alarm."""
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        deadline = 24 * 60 + 210
+        self.assertTrue(self._assess(now_off_min=deadline + 5, grace=210)["overdue"])
+        self._commit_after_first_intent(
+            "fix(core): y\n\nVersion-Bump: sdk=patch\n", "core/runtime/src/y.cpp",
+            deadline + 60)
+        r = self._assess(now_off_min=deadline + 61, grace=210)
+        self.assertIn("plugin", {x["surface"] for x in r["overdue"]}, r)
+
+    def test_direct_route_never_holds_so_keeps_the_normal_grace(self) -> None:
+        self._marker("0.1.0")
+        self._commit("fix(plugin): tweak skill\n\nVersion-Bump: plugin=patch\n",
+                     ".agents/skills/demo/SKILL.md")
+        self._intent_epoch = _ct(self.repo)
+        self.assertTrue(self._assess(now_off_min=300, grace=210,
+                                     route="direct")["overdue"])
+        self.assertFalse(self._assess(now_off_min=300, grace=210,
+                                      route="pr")["overdue"])
+
     def test_sdk_arrival_restarts_the_held_plugin_patch_clock(self) -> None:
         """A plugin patch held 300 minutes is not overdue the minute an SDK
         intent lands: the patch now rides that bump and gets the normal grace
@@ -206,7 +273,7 @@ class LivenessAlarmTests(unittest.TestCase):
         self._intent_epoch = _ct(self.repo)
         self.assertFalse(self._assess(now_off_min=300, grace=210)["overdue"])
         self._commit_after_first_intent(
-            "fix(core): y\n\nVersion-Bump: sdk=patch\n", "core/y.txt", 300)
+            "fix(core): y\n\nVersion-Bump: sdk=patch\n", "core/runtime/src/y.cpp", 300)
         r = self._assess(now_off_min=301, grace=210)
         self.assertFalse(r["overdue"], r)
         self.assertEqual({row["surface"] for row in r["pending"]},

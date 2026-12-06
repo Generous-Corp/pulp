@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 import unittest.mock
@@ -752,7 +753,8 @@ class PrRouteTest(unittest.TestCase):
         # ...and it never arms the existing PR: the steward admits it.
         self.assertFalse(fake.did("pr", "merge"))
 
-    def _land_plugin_patch(self, *, level: str = "patch") -> None:
+    def _land_plugin_patch(self, *, level: str = "patch",
+                           age_seconds: int = 0) -> None:
         work = self.root / "land-plugin-patch"
         subprocess.run(["git", "clone", "-q", str(self.origin), str(work)],
                        check=True)
@@ -762,8 +764,12 @@ class PrRouteTest(unittest.TestCase):
         target.write_text("# patch\n", encoding="utf-8")
         _git(work, "add", "--", str(target.relative_to(work)))
         subject = "feat(plugin): new hook" if level == "minor" else "fix(plugin): patch skill"
+        env = None
+        if age_seconds:
+            when = f"{int(time.time()) - age_seconds} +0000"  # clock-ok: ages a fixture commit relative to the drain clock the test also reads
+            env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
         _git(work, "commit", "-q", "-m",
-             f"{subject}\n\nVersion-Bump: plugin={level}\n")
+             f"{subject}\n\nVersion-Bump: plugin={level}\n", env=env)
         _git(work, "push", "-q", "origin", "HEAD:main")
 
     def test_plugin_only_patch_is_held_without_opening_a_pr(self) -> None:
@@ -831,6 +837,31 @@ class PrRouteTest(unittest.TestCase):
         val._gh = _FakeGh(open_prs=1)
         status, _ = val.apply_via_pr(self.clone, self._cfg(), now=landed)
         self.assertNotEqual(status, "held")
+
+    def test_unknown_bump_pr_state_is_not_reported_as_held(self) -> None:
+        """A failed open-PR lookup is not a confirmed absence: the hold does
+        not apply, so a standing bump PR is never ignored."""
+        self._fixture_with_held_plugin_patch()
+        val._gh = _FakeGh(open_prs=0, list_rc=1)
+        status, _ = val.apply_via_pr(self.clone, self._cfg())
+        self.assertNotEqual(status, "held")
+
+    def test_due_plugin_release_skips_new_pr_coalescing(self) -> None:
+        """Past the drain cutoff, queued PRs and a recent bump must not hold
+        the plugin patch another window."""
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(age_seconds=25 * 3600)  # past 24 h and the cutoff
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, _ = val.apply_via_pr(
+            self.clone, self._cfg(), coalesce_window=120,
+            queue_reader=lambda repo, branch: 3)
+        self.assertEqual(status, "pr-opened")
+        # The same queue and a recent bump still hold a non-plugin bump.
+        self.assertTrue(fake.did("pr", "create"))
 
     def test_release_now_bypasses_the_plugin_patch_hold(self) -> None:
         fake, landed = self._fixture_with_held_plugin_patch()
