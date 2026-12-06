@@ -512,8 +512,15 @@ What Pulp does for you (every hosted format, nothing to opt into):
   editor's `attach`; the host emits `editor_first_present` once, on its first
   presented frame. `editor_first_frame` and its settle slice time Pulp-UI's
   synchronous content-first work, which the Vellum editor does not do.
-- The macOS GPU host paints into its CAMetalLayer with no window, presenting
-  this one frame **with its Core Animation transaction** after the GPU has
+- A view that has no window yet (AU v2's factory) does not present here: the
+  host holds the request and presents the frame as the view joins a window,
+  after taking that window's backing scale, so the first frame is drawn once,
+  at the scale it is shown at. Presenting into the windowless layer drew it at
+  the main screen's scale and then again at the window's. AppKit's
+  backing-change notice that follows the join resizes to the same size and
+  scale, and that re-presents nothing.
+- The macOS GPU host paints into its CAMetalLayer as soon as the view has a
+  window, presenting this one frame **with its Core Animation transaction** after the GPU has
   finished it (`SkiaSurface::wait_for_submitted_work()`), then one flush
   commits the layer geometry and its first contents together. Out of process
   the view arrives already holding the frame; in a window that is already on
