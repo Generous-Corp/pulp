@@ -2886,29 +2886,6 @@ jobs:
         if: runner.os == 'macOS'
         run: npm ci --prefix tools/import-design/jsx-runtime --no-audit --no-fund
 
-      # Names every tool this leg runs at a version other than
-      # tools/toolchain/manifest.toml pins, as ::warning:: annotations, so
-      # drift between gate VMs, hosts and hosted runners is visible on every
-      # run. Report only: the manifest is in warn mode, the script exits 0 on
-      # a mismatch, and continue-on-error keeps even an unreadable manifest
-      # (exit 3) from failing the leg. It reads versions and installs
-      # nothing. It runs on whatever python3 the runner has (3.9 compatible)
-      # because it is what checks that interpreter.
-      # Measured: 0.45 s on the macOS gate VM, 0.10 s on hosted Linux. Each
-      # version probe is capped at 5 s, and the step at 2 minutes.
-      - name: Toolchain report against the manifest (warn only)
-        continue-on-error: true
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          py="$(command -v python3 || command -v python || true)"
-          if [ -z "$py" ]; then
-            echo "::warning title=toolchain::no python3 or python on PATH; toolchain report skipped"
-            exit 0
-          fi
-          "$py" tools/toolchain/check_env.py --format github \
-            || echo "::warning title=toolchain::check_env.py exited $?; the report above is incomplete"
-
       - name: Configure
         # On PR and Shipyard workflow_dispatch validation, skip the examples tree
         # (PulpDrums / PulpSynth / PulpMpeSynth / PulpPluck /
@@ -3093,6 +3070,30 @@ jobs:
           done
           echo "::error::could not install $prefix/package-lock.json after 3 attempts; the Three.js bundler would fail the build" >&2
           exit 1
+
+      # Check the npm lockfile installs after provisioning them in this job.
+      # Names every tool this leg runs at a version other than
+      # tools/toolchain/manifest.toml pins, as ::warning:: annotations, so
+      # drift between gate VMs, hosts and hosted runners is visible on every
+      # run. Report only: the manifest is in warn mode, the script exits 0 on
+      # a mismatch, and continue-on-error keeps even an unreadable manifest
+      # (exit 3) from failing the leg. It reads versions and installs
+      # nothing. It runs on whatever python3 the runner has (3.9 compatible)
+      # because it is what checks that interpreter.
+      # Measured: 0.45 s on the macOS gate VM, 0.10 s on hosted Linux. Each
+      # version probe is capped at 5 s, and the step at 2 minutes.
+      - name: Toolchain report against the manifest (warn only)
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python || true)"
+          if [ -z "$py" ]; then
+            echo "::warning title=toolchain::no python3 or python on PATH; toolchain report skipped"
+            exit 0
+          fi
+          "$py" tools/toolchain/check_env.py --format github \
+            || echo "::warning title=toolchain::check_env.py exited $?; the report above is incomplete"
 
       - name: Test configure-only drift checks before the build (pull request head)
         # The `pr-fast-configure` members of the fast tier

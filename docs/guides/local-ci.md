@@ -2578,8 +2578,9 @@ optional and is not part of the checked set.
 
 ## Every build leg reports its toolchain against the manifest
 
-Before configuring, each `build.yml` leg runs `tools/toolchain/check_env.py
---format github`. It prints one `::warning::` annotation per tool whose version
+After installing build-time Node dependencies, each `build.yml` build leg
+runs `tools/toolchain/check_env.py --format github`. It prints one
+`::warning::` annotation per tool whose version
 differs from `tools/toolchain/manifest.toml` (`python3`, `cmake`, `ninja`,
 `node`, `rustc`, `clang-format`, `mise`, and the npm lockfile installs), with
 the found version, its path and the fix. The step is report only: the manifest

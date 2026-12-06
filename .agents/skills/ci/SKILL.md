@@ -1555,8 +1555,8 @@ workflow is dispatchable only once it exists on the default branch).
 
 ## `toolchain` warnings on a build leg are drift reports, not the failure
 
-Every `build.yml` leg runs `tools/toolchain/check_env.py --format github`
-before configuring and annotates the run with `::warning title=toolchain ...`
+Each `build.yml` build leg runs `tools/toolchain/check_env.py --format github`
+after installing build-time Node dependencies and emits `::warning title=toolchain ...`
 lines: one per tool whose version differs from `tools/toolchain/manifest.toml`.
 While the manifest is in warn mode the step never fails a leg, so a red leg
 with toolchain warnings failed somewhere else; read the failing step, not the
