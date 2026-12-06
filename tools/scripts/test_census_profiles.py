@@ -440,7 +440,7 @@ class CensusProfilesTests(unittest.TestCase):
         with mock.patch.object(cp, "process", boom), contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(RuntimeError):
                 cp.main(["census_profiles.py", "--repo-root", str(self.root), "--write"])
-        self.assertEqual(list(self.root.glob(".census-write.*")), [])
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".census-write.")], [])
 
     def test_write_clears_the_cache(self) -> None:
         self.run_main("--check")
