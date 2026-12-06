@@ -1475,6 +1475,7 @@ jobs:
           PY
           )
           [[ "$strategy" =~ ^[A-Za-z_]+$ ]] || strategy=unreadable
+          printf 'strategy=%s\n' "$strategy" >>"$GITHUB_OUTPUT"
           skip=false
           report() {
             # report <verdict> <class>
@@ -1575,8 +1576,11 @@ jobs:
           # `true` only from the docs entry-delta step in enforce mode, on a
           # merge group whose own entry is docs-only under ALLGREEN.
           DOCS_ENTRY_DELTA_SKIP: ${{ steps.docs_entry_delta.outputs.skip }}
+          BUMP_QUEUE_STRATEGY: ${{ steps.docs_entry_delta.outputs.strategy }}
         run: |
           set -euo pipefail
+          bump_outcome="refused: bump verification not attempted"
+          trap 'printf "::notice title=bump-fast-path::%s\n" "${bump_outcome//%/%25}"' EXIT
           # LaunchAgents inherit macOS's stripped /usr/bin-only PATH. That made
           # the same merge group pass on M3 but fail on M5 when /usr/bin/python3
           # (3.9) could not import tomllib. Resolve one reviewed 3.11+ runtime
@@ -1656,7 +1660,8 @@ jobs:
             # docs-only and the live queue rule is ALLGREEN (see that step).
             # It runs after this job's own classification, so it can only
             # lower the answer, and before the bump fast path below, which
-            # keeps its main-tip shape checks. The HOLD check and the queue
+            # guards stacked groups with the live queue strategy. The HOLD check
+            # and the queue
             # breaker have already passed: either one failing fails this job
             # before this step. An A2T receipt change keeps the build.
             if [ "$EVENT_NAME" = merge_group ] && [ "${DOCS_ENTRY_DELTA_SKIP:-}" = true ] \
@@ -1678,7 +1683,9 @@ jobs:
             if [ "$native_build_required" = true ]; then
               trusted_bump_check=$(mktemp)
               bump_check_err=$(mktemp)
-              trap 'rm -f "$trusted_bump_check" "$bump_check_err"' EXIT
+              bump_verifier_base="$base"
+              stacked=false
+              stacked_refusal=
               trusted_verifier_base=
               if [ "$EVENT_NAME" = pull_request ] \
                   && [ "$base" = "$PR_BASE_SHA" ]; then
@@ -1687,15 +1694,8 @@ jobs:
                 trusted_verifier_base="$PR_BASE_SHA"
               fi
               if [ "$EVENT_NAME" = merge_group ]; then
-                # `$base` is main's tip here, so a group stacked on unlanded
-                # queue entries (`merge_group.base_sha` != main) fails the
-                # `[ "$base" = "$MERGE_GROUP_BASE_SHA" ]` shape check below and
-                # keeps the full path: the entries ahead were never validated
-                # on main, and this group would land them. Resolve the generated
-                # candidate's ORIGINAL protected-main parent without executing
-                # any code from either queue entry. Support only GitHub's exact
-                # #7771 shape: [prior cumulative group, candidate], where that
-                # prior group itself has candidate_base as its first parent.
+                # A stacked entry may use its group base only under the live
+                # ALLGREEN rule: the preceding group must validate on its own.
                 trusted_verifier_base=
                 group_parents=()
                 group_parent_count=0
@@ -1706,9 +1706,27 @@ jobs:
                   git cat-file -p "$EVENT_HEAD_SHA" 2>/dev/null \
                     | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
                 )
-                if [ "$base" = "$MERGE_GROUP_BASE_SHA" ] \
+                if [ "$base" != "$MERGE_GROUP_BASE_SHA" ]; then
+                  stacked=true
+                  stacked_refusal="stacked: base is not one queue entry past main"
+                  prior_parents=($(git show -s --format=%P "$MERGE_GROUP_BASE_SHA" 2>/dev/null || true))
+                  if [ "${#prior_parents[@]}" -eq 2 ] && [ "${prior_parents[0]}" = "$base" ]; then
+                    stacked_refusal="stacked: live queue strategy is not ALLGREEN"
+                    if [ "${BUMP_QUEUE_STRATEGY:-}" = ALLGREEN ]; then
+                      stacked_refusal="stacked: preceding entry has no independent merge-group validation"
+                      prior_run=$(GH_TOKEN="${{ github.token }}" gh api \
+                        "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?event=merge_group&head_sha=$MERGE_GROUP_BASE_SHA&per_page=100" \
+                        --jq '.workflow_runs[] | select(.event == "merge_group" and (.head_branch | startswith("gh-readonly-queue/"))) | .head_sha' 2>/dev/null || true)
+                      if printf '%s\n' "$prior_run" | grep -Fxq "$MERGE_GROUP_BASE_SHA"; then
+                        stacked_refusal=
+                        bump_verifier_base="$MERGE_GROUP_BASE_SHA"
+                      fi
+                    fi
+                  fi
+                fi
+                if [ -z "$stacked_refusal" ] \
                     && [ "$group_parent_count" -eq 2 ] \
-                    && [ "${group_parents[0]}" = "$base" ]; then
+                    && [ "${group_parents[0]}" = "$bump_verifier_base" ]; then
                   candidate="${group_parents[1]}"
                   git cat-file -e "$candidate^{commit}" 2>/dev/null \
                     || git fetch --no-tags --depth=1 origin "$candidate" \
@@ -1727,7 +1745,7 @@ jobs:
                     git cat-file -e "$candidate_base^{commit}" 2>/dev/null \
                       || git fetch --no-tags --depth=1 origin "$candidate_base" \
                       || true
-                    if [ "$candidate_base" = "$base" ]; then
+                    if [ "$candidate_base" = "$bump_verifier_base" ]; then
                       trusted_verifier_base="$candidate_base"
                     else
                       cumulative_parents=()
@@ -1736,7 +1754,7 @@ jobs:
                         cumulative_parents+=("$parent")
                         cumulative_parent_count=$((cumulative_parent_count + 1))
                       done < <(
-                        git cat-file -p "$base" 2>/dev/null \
+                        git cat-file -p "$bump_verifier_base" 2>/dev/null \
                           | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
                       )
                       if [ "$cumulative_parent_count" -eq 2 ] \
@@ -1746,6 +1764,11 @@ jobs:
                     fi
                   fi
                 fi
+              fi
+              # Stacked entries never supply executable verifier code: their
+              # original candidate parent must be the resolved protected tip.
+              if [ "$stacked" = true ] && [ "$trusted_verifier_base" != "$base" ]; then
+                trusted_verifier_base=
               fi
               # The repository variable, never PR content, decides whether the
               # merge-ref proof is offered. A base verifier that predates the
@@ -1757,7 +1780,9 @@ jobs:
               fi
               # Why the fast path was not taken, reported (never decided) below.
               bump_refusal=
-              if [[ ! "$trusted_verifier_base" =~ ^[0-9a-f]{40}$ ]]; then
+              if [ -n "$stacked_refusal" ]; then
+                bump_refusal="$stacked_refusal"
+              elif [[ ! "$trusted_verifier_base" =~ ^[0-9a-f]{40}$ ]]; then
                 bump_refusal="shape: no trusted verifier base (a pull request on a moved base, or a group base that is neither the candidate's parent nor one queue entry past it)"
               elif ! git show "$trusted_verifier_base:tools/scripts/generated_version_bump_check.py" \
                   >"$trusted_bump_check" 2>/dev/null; then
@@ -1766,7 +1791,7 @@ jobs:
                     --repo . \
                     --event-name "$EVENT_NAME" \
                     --event-path "$EVENT_PATH" \
-                    --base "$base" \
+                    --base "$bump_verifier_base" \
                     --head "$EVENT_HEAD_SHA" \
                     ${accept_pr_merge_ref:+"$accept_pr_merge_ref"} 2>"$bump_check_err"; then
                 native_build_required=false
@@ -1785,7 +1810,7 @@ jobs:
                 # batches the bump with any other change leaves the allowlist
                 # and keeps the full path. A base verifier without the flag
                 # exits nonzero here and the run keeps the full path.
-                if GH_TOKEN="${{ github.token }}" "$ci_python" "$trusted_bump_check" \
+                if [ "$stacked" = false ] && GH_TOKEN="${{ github.token }}" "$ci_python" "$trusted_bump_check" \
                       --repo . \
                       --event-name "$EVENT_NAME" \
                       --event-path "$EVENT_PATH" \
@@ -1798,30 +1823,16 @@ jobs:
                 fi
               fi
               [ ! -s "$bump_check_err" ] || cat "$bump_check_err" >&2
-              # Report the outcome for the release bot's bump only, as a
-              # `bump-fast-path` notice that tools/scripts/bump_fastpath_report.py
-              # counts. Recognizing the bump here is for the report alone; the
-              # verifier above is what decides.
-              bump_candidate=
-              if [ "$EVENT_NAME" = pull_request ] \
-                  && [ "${GITHUB_HEAD_REF:-}" = release/version-bump ]; then
-                bump_candidate="$EVENT_HEAD_SHA"
-              elif [ "$EVENT_NAME" = merge_group ] && [ -n "${candidate:-}" ] \
-                  && [ "$(git log -1 --format=%s "$candidate" 2>/dev/null || true)" \
-                    = "chore: bump versions" ]; then
-                bump_candidate="$candidate"
+              if [ "$native_build_required" = false ]; then
+                bump_outcome=taken
+              else
+                [[ "$stacked" = false || "$bump_refusal" = stacked:* ]] || bump_refusal="stacked: $bump_refusal"
+                bump_outcome="refused: $bump_refusal"
               fi
-              if [ -n "$bump_candidate" ]; then
-                if [ "$native_build_required" = false ]; then
-                  bump_outcome=taken
-                else
-                  bump_outcome="refused: $bump_refusal"
-                fi
-                bump_outcome=$(printf '%s' "$bump_outcome" | tr -d '\r' | tr '\n' ' ' | cut -c1-300)
-                printf '::notice title=bump-fast-path::%s\n' "${bump_outcome//%/%25}"
-                printf 'bump fast path (%s, %s): %s\n' "$EVENT_NAME" "${bump_candidate:0:12}" \
-                  "$bump_outcome" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-              fi
+              bump_outcome=$(printf '%s' "$bump_outcome" | tr -d '\r' | tr '\n' ' ' | cut -c1-300)
+              printf 'bump fast path (%s, %s): %s\n' "$EVENT_NAME" "${EVENT_HEAD_SHA:0:12}" \
+                "$bump_outcome" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+              rm -f "$trusted_bump_check" "$bump_check_err"
             fi
           else
             # Never trust a retained remote-tracking ref in a reusable shallow

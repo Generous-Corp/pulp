@@ -3417,6 +3417,8 @@ base has no verifier`. Only the bump is reported; other runs print nothing.
 it every Monday into its job summary. A run from before the notice existed
 counts as `unreported`, never as taken.
 
+A merge group with one earlier queue entry ahead of the bump takes the fast path only while the ALLGREEN ruleset is live and the earlier entry's exact head has its own successful build merge-group run. The verifier is read from protected main and must reproduce the cumulative tree byte for byte. A stacked entry never falls back to the allowlist pass, and the report counts such refusals as `stacked-refused`.
+
 The four advisory workflows that `pull_request: auto_merge_enabled` starts
 (`coverage.yml`, `control-shipping-native.yml`, `examples-validation.yml`,
 `intel-portability.yml`) skip every job on `release/version-bump`: the bump's
