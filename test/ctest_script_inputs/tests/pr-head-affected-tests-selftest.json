@@ -41,6 +41,7 @@
    "test/test_buffer_ops.cpp",
    "test/test_meter_source.cpp",
    "test/test_sync_race_hammer.cpp",
+   "test/vellum-suite-lane/manifest.json",
    "tools/ci",
    "tools/ci/build_dir_lock.py",
    "tools/ci/changed_surface_lane_reds.json",
@@ -61,6 +62,7 @@
    "tools/ci/spawn_none_build_path_reviews.json",
    "tools/ci/test_pr_head_affected_tests.py",
    "tools/ci/wide_non_native_checks.json",
+   "tools/cli/cmake/PulpCliVellumPin.cmake",
    "tools/cmake",
    "tools/cmake/PulpGpuAudioProviderIdentity.cmake",
    "tools/cmake/PulpPlugin.cmake",
@@ -92,7 +94,10 @@
    "tools/scripts/script_test_inputs.py",
    "tools/scripts/test_build_time_report.py",
    "tools/scripts/test_generated_version_bump_check.py",
-   "tools/scripts/test_sdk_development_provenance.py"
+   "tools/scripts/test_sdk_development_provenance.py",
+   "tools/scripts/vellum_suite_lane.py",
+   "tools/scripts/vellum_version_gate.py",
+   "tools/templates/effect/CMakeLists.txt.template"
   ],
   "kind": "python"
  }

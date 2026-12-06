@@ -849,6 +849,7 @@
    "test/sample_region_compat/old_graph_serializer_v2.hpp",
    "test/sample_region_compat/old_installed_sdk_consumer.cpp",
    "test/support",
+   "test/vellum-suite-lane/manifest.json",
    "tools/ci",
    "tools/ci/build_dir_lock.py",
    "tools/ci/changed_surface_lane_reds.json",
@@ -892,7 +893,9 @@
    "tools/scripts/script_inputs_store.py",
    "tools/scripts/script_test_inputs.py",
    "tools/scripts/test_generated_version_bump_check.py",
-   "tools/scripts/test_sample_region_compat_baseline.py"
+   "tools/scripts/test_sample_region_compat_baseline.py",
+   "tools/scripts/vellum_suite_lane.py",
+   "tools/scripts/vellum_version_gate.py"
   ],
   "kind": "python"
  }
