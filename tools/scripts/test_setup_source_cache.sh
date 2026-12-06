@@ -24,6 +24,9 @@ unset PULP_SHARED_FETCHCONTENT_SOURCE_DIR
 # tests then pass without ever exercising the bug).
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
+# retry_git backs off 5 s then 10 s between attempts; the tests that exercise a
+# failing fetch do not need to wait for it.
+export PULP_RETRY_SLEEP=0
 
 PASS=0
 FAIL=0
@@ -819,6 +822,36 @@ EOF
     fresh "$e"; git -C "$e" sparse-checkout set --no-cone '/gpu-runtime/' '/cmake/'
     verdict "an entry missing the root CMakeLists.txt" "$e" refused
 
+    # Finder noise is not source.
+    fresh "$e"; printf 'x' > "$e/gpu-runtime/.DS_Store"; printf 'x' > "$e/cmake/.DS_Store"
+    verdict "a .DS_Store beside the source" "$e" accepted
+
+    # core.worktree redirects git to another work tree than the directory on
+    # disk: the redirect is a clean copy while the entry's own files are tampered.
+    fresh "$e"; rm -rf "$tmp/wt"; mkdir "$tmp/wt"
+    cp -R "$e/gpu-runtime" "$e/cmake" "$e/CMakeLists.txt" "$tmp/wt/"
+    git -C "$e" config core.worktree "$tmp/wt"
+    mkdir -p "$e/gpu-runtime/cmake"; printf '{"shadow":true}\n' > "$e/gpu-runtime/cmake/renderer-lock.json"
+    verdict "a core.worktree redirect over a shadow lock" "$e" refused
+    printf '{"evil":true}\n' > "$e/gpu-runtime/renderer-lock.json"
+    verdict "a core.worktree redirect over a shadow lock and an edited file" "$e" refused
+    # A .git that is a symlink to a repository elsewhere.
+    fresh "$e"; mv "$e/.git" "$tmp/elsewhere.git"; ln -s "$tmp/elsewhere.git" "$e/.git"
+    verdict "a .git symlink" "$e" refused
+
+    # A forged subtree: the gpu-runtime tree object is replaced by one that names
+    # an edited blob, and the index and file agree with it. Status, the hashes
+    # and HEAD all look clean; only the object store is wrong.
+    fresh "$e"
+    printf '{"forged":true}\n' > "$e/gpu-runtime/renderer-lock.json"
+    git -C "$e" add gpu-runtime/renderer-lock.json
+    real="$(git -C "$e" rev-parse "$pin:gpu-runtime")"
+    forged="$(git -C "$e" write-tree --prefix=gpu-runtime/)"
+    rm -f "$e/.git/objects/${real:0:2}/${real:2}"
+    cp "$e/.git/objects/${forged:0:2}/${forged:2}" "$e/.git/objects/${real:0:2}/${real:2}"
+    check "$(git -C "$e" status --porcelain -- gpu-runtime | wc -l | tr -d ' ')" "0" "the forged-subtree fixture looks clean to status"
+    verdict "a forged gpu-runtime subtree object" "$e" refused
+
     # A source that is not from the shared cache is a developer override; CI refuses it.
     fresh "$e"; git -C "$e" checkout -q --detach "$pin"
     cmake -S "$tmp/src" -B "$tmp/bo1" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o1.log" 2>&1
@@ -826,6 +859,8 @@ EOF
     CI=true cmake -S "$tmp/src" -B "$tmp/bo2" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o2.log" 2>&1
     check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "CI refuses a source override"
     check "$(tr -s '\n ' '  ' < "$tmp/o2.log" | grep -c 'CI builds gpu-runtime from the pinned')" "1" "the CI refusal says why"
+    CI= GITHUB_ACTIONS=true cmake -S "$tmp/src" -B "$tmp/bo5" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o5.log" 2>&1
+    check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "GITHUB_ACTIONS=true is CI too"
     CI=0 cmake -S "$tmp/src" -B "$tmp/bo3" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o3.log" 2>&1
     check "$?" "0" "CI=0 is not CI"
     CI=true cmake -S "$tmp/src" -B "$tmp/bo4" -DTEST_DIR="" -DTEST_SHARED=OFF >"$tmp/o4.log" 2>&1
@@ -846,6 +881,16 @@ EOF
         check "$(ls -d "$FETCHCONTENT_CACHE_ROOT"/*.old.* "$FETCHCONTENT_CACHE_ROOT"/*.stage.* 2>/dev/null | wc -l | tr -d ' ')" "0" \
             "no aside or staging directory is left after replacing ($bad)"
     done
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the test knob removes the retry backoff"
+(
+    load_setup_lib
+    start=$SECONDS
+    PULP_RETRY_SLEEP=0 retry_git "knob" false >/dev/null 2>&1
+    check "$([ $((SECONDS - start)) -lt 4 ] && echo fast || echo slow)" "fast" \
+        "a failing retry_git does not back off when PULP_RETRY_SLEEP=0"
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 

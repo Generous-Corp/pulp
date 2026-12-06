@@ -601,6 +601,18 @@ class GpuRuntimePinTests(unittest.TestCase):
                     other.write_text(f"{keyword}({name})\n{end}()\n", encoding="utf-8")
                     self.assertFlags(f"defines {name}()")
 
+    def test_the_pin_and_record_files_cannot_detect_the_audit_driver(self) -> None:
+        for rel in (self.GPU, self.RECORD):
+            for probe in ("if(CMAKE_SCRIPT_MODE_FILE)\nendif()",
+                          'if(DEFINED PULP_DRIVER_SHARED_SOURCE)\nendif()',
+                          'if("${PULP_DRIVER_ROOT}")\nendif()'):
+                with self.subTest(rel=rel, probe=probe):
+                    self.setUp()
+                    path = self.root / rel
+                    path.write_text(path.read_text(encoding="utf-8") + "\n" + probe + "\n",
+                                    encoding="utf-8")
+                    self.assertFlags("lets the file behave differently under the audit's driver")
+
     def test_the_environment_override_and_markers_are_protected(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"
         for text in ("set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME} /x)",

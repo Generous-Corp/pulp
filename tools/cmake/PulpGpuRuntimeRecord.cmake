@@ -44,8 +44,8 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
         return()
     endif()
     if(NOT is_shared)
-        if(NOT "$ENV{CI}" STREQUAL "" AND NOT "$ENV{CI}" STREQUAL "0"
-           AND NOT "$ENV{CI}" STREQUAL "false")
+        if((NOT "$ENV{CI}" STREQUAL "" AND NOT "$ENV{CI}" STREQUAL "0"
+            AND NOT "$ENV{CI}" STREQUAL "false") OR "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
             message(FATAL_ERROR
                 "Pulp: CI builds gpu-runtime from the pinned ${commit}, but the source is "
                 "overridden to ${dir} (PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME or "
@@ -61,13 +61,22 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
     if(NOT GIT_EXECUTABLE)
         message(FATAL_ERROR "Pulp: git is needed to verify the shared gpu-runtime source ${dir}")
     endif()
-    # Replace refs and the process environment must not change what is read.
+    # The repository must be the directory's own .git, a real directory: a .git
+    # file or symlink, or a core.worktree in its config, would point git at
+    # another tree than the one on disk here.
+    if(NOT IS_DIRECTORY "${dir}/.git" OR IS_SYMLINK "${dir}/.git")
+        message(FATAL_ERROR
+            "Pulp: the shared gpu-runtime source ${dir} has no real .git directory; ${_hint}")
+    endif()
+    # Replace refs and the process environment must not change what is read, and
+    # git is told both the repository and the work tree rather than finding them.
     set(_git "${CMAKE_COMMAND}" -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
         --unset=GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
-        "${GIT_EXECUTABLE}" --no-replace-objects -c core.quotepath=false -C "${dir}")
+        "${GIT_EXECUTABLE}" --no-replace-objects -c core.quotepath=false
+        "--git-dir=${dir}/.git" "--work-tree=${dir}")
     execute_process(COMMAND ${_git} rev-parse HEAD
         RESULT_VARIABLE _result OUTPUT_VARIABLE _head ERROR_QUIET
-        OUTPUT_STRIP_TRAILING_WHITESPACE)
+        OUTPUT_STRIP_TRAILING_WHITESPACE WORKING_DIRECTORY "${dir}")
     if(NOT _result EQUAL 0)
         message(FATAL_ERROR
             "Pulp: the shared gpu-runtime source ${dir} is not a git checkout; ${_hint}")
@@ -79,10 +88,20 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
             "${_pin}; ${_hint}")
     endif()
 
+    # Object integrity: a tree or blob stored under another object's name would
+    # make every later read here describe content that is not the pin.
+    execute_process(COMMAND ${_git} fsck --no-dangling
+        RESULT_VARIABLE _result OUTPUT_QUIET ERROR_QUIET WORKING_DIRECTORY "${dir}")
+    if(NOT _result EQUAL 0)
+        message(FATAL_ERROR
+            "Pulp: git fsck reports damaged or forged objects in the shared gpu-runtime "
+            "source ${dir}; ${_hint}")
+    endif()
+
     # Hidden-edit bits: ls-files -v tags skip-worktree 'S' and assume-unchanged
     # lowercase; every tracked file of the sparse set must be plain 'H'.
     execute_process(COMMAND ${_git} ls-files -v -- ${_paths}
-        RESULT_VARIABLE _result OUTPUT_VARIABLE _flags ERROR_QUIET)
+        RESULT_VARIABLE _result OUTPUT_VARIABLE _flags ERROR_QUIET WORKING_DIRECTORY "${dir}")
     if(NOT _result EQUAL 0 OR _flags STREQUAL "")
         message(FATAL_ERROR
             "Pulp: the shared gpu-runtime source ${dir} lists no tracked files; ${_hint}")
@@ -99,7 +118,8 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
     # Nothing untracked or ignored beside the tracked files.
     execute_process(COMMAND ${_git} status --porcelain --untracked-files=all --ignored
         -- ${_paths}
-        RESULT_VARIABLE _result OUTPUT_VARIABLE _status ERROR_QUIET)
+        RESULT_VARIABLE _result OUTPUT_VARIABLE _status ERROR_QUIET WORKING_DIRECTORY "${dir}")
+    string(REGEX REPLACE "[^\n]*(^|/)\\.DS_Store\n?" "" _status "${_status}")
     if(NOT _result EQUAL 0 OR NOT _status STREQUAL "")
         string(REGEX REPLACE "\n.*" "" _first "${_status}")
         message(FATAL_ERROR
@@ -109,7 +129,7 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
 
     # Content: hash each file on disk (no filters) against the pinned tree.
     execute_process(COMMAND ${_git} ls-tree -r ${_pin} -- ${_paths}
-        RESULT_VARIABLE _result OUTPUT_VARIABLE _tree ERROR_QUIET)
+        RESULT_VARIABLE _result OUTPUT_VARIABLE _tree ERROR_QUIET WORKING_DIRECTORY "${dir}")
     if(NOT _result EQUAL 0 OR _tree STREQUAL "")
         message(FATAL_ERROR
             "Pulp: the shared gpu-runtime source ${dir} has no tree for ${_pin}; ${_hint}")
@@ -117,10 +137,12 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
     string(REPLACE "\n" ";" _tree_lines "${_tree}")
     set(_want "")
     set(_files "")
+    set(_tree_paths "")
     foreach(_line IN LISTS _tree_lines)
         if(_line MATCHES "^[0-7]+ blob ([0-9a-f]+)\t(.+)$")
             list(APPEND _want "${CMAKE_MATCH_1}")
             string(APPEND _files "${CMAKE_MATCH_2}\n")
+            list(APPEND _tree_paths "${CMAKE_MATCH_2}")
         elseif(NOT _line STREQUAL "")
             message(FATAL_ERROR
                 "Pulp: the shared gpu-runtime source ${dir} has an unexpected tree entry "
@@ -141,6 +163,23 @@ function(pulp_check_shared_gpu_runtime_source dir commit is_shared)
         message(FATAL_ERROR
             "Pulp: the shared gpu-runtime source ${dir} has files that differ from the "
             "pinned ${_pin}, or are missing; ${_hint}")
+    endif()
+
+    # The files on disk under the sparse paths are exactly the tree's files, so
+    # nothing a work-tree redirect or a hidden directory adds goes unseen.
+    # (.DS_Store is Finder noise, never source.)
+    file(GLOB_RECURSE _disk RELATIVE "${dir}" LIST_DIRECTORIES false
+        "${dir}/gpu-runtime/*" "${dir}/cmake/*")
+    if(EXISTS "${dir}/CMakeLists.txt")
+        list(APPEND _disk "CMakeLists.txt")
+    endif()
+    list(FILTER _disk EXCLUDE REGEX "(^|/)\\.DS_Store$")
+    list(SORT _disk)
+    list(SORT _tree_paths)
+    if(NOT _disk STREQUAL "${_tree_paths}")
+        message(FATAL_ERROR
+            "Pulp: the files on disk under the shared gpu-runtime source ${dir} are not "
+            "exactly the files of ${_pin}; ${_hint}")
     endif()
 endfunction()
 

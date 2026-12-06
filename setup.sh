@@ -793,7 +793,7 @@ retry_git() {
     local label="$1"
     shift
     local attempts=3
-    local sleep_s=5
+    local sleep_s="${PULP_RETRY_SLEEP:-5}"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -819,7 +819,7 @@ retry_git_clone() {
     local target="${@: -1}"   # last positional arg is the destination
     shift
     local attempts=3
-    local sleep_s=5
+    local sleep_s="${PULP_RETRY_SLEEP:-5}"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -871,7 +871,7 @@ ensure_shared_git_source_with_retry() {
     local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
     local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
     local attempts="${PULP_PRIMING_RETRY_ATTEMPTS:-3}"
-    local sleep_s=5
+    local sleep_s="${PULP_RETRY_SLEEP:-5}"
     local i rc
 
     for i in $(seq 1 "$attempts"); do
@@ -1003,27 +1003,36 @@ restore_source_cache_verbatim_eol() {
 # skip-worktree or assume-unchanged bit hides an edit. The same predicate as
 # pulp_check_shared_gpu_runtime_source in tools/cmake/PulpGpuRuntimeRecord.cmake,
 # which the test suite runs against the same fixtures.
-gpu_runtime_source_is_pin() {
-    local dir="$1" ref="$2" flags status tree want have
+gpu_runtime_source_is_pin() (
+    local dir="$1" ref="$2" flags status tree want have disk treefiles
     local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE
         GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
-        git --no-replace-objects -c core.quotepath=false -C "$dir")
-    [ -d "$dir/.git" ] || return 1
+        git --no-replace-objects -c core.quotepath=false
+        "--git-dir=$dir/.git" "--work-tree=$dir")
+    # A real .git directory: a file or symlink (or core.worktree in its config,
+    # which --work-tree overrides) would point git at another tree than this one.
+    [ -d "$dir/.git" ] && [ ! -L "$dir/.git" ] || return 1
+    cd "$dir" 2>/dev/null || return 1
     [ "$("${g[@]}" rev-parse HEAD 2>/dev/null)" = "$ref" ] || return 1
+    "${g[@]}" fsck --no-dangling >/dev/null 2>&1 || return 1
     flags="$("${g[@]}" ls-files -v -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
     [ -n "$flags" ] || return 1
     if printf '%s\n' "$flags" | grep -qv '^H '; then return 1; fi
     status="$("${g[@]}" status --porcelain --untracked-files=all --ignored \
-        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null | grep -v '\.DS_Store$' || true)" || return 1
     [ -z "$status" ] || return 1
     tree="$("${g[@]}" ls-tree -r "$ref" -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
     [ -n "$tree" ] || return 1
     if printf '%s\n' "$tree" | grep -qv '^[0-7]* blob [0-9a-f]*	'; then return 1; fi
     want="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob \([0-9a-f]*\)	.*/\1/p')"
-    have="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob [0-9a-f]*	//p' \
-        | "${g[@]}" hash-object --no-filters --stdin-paths 2>/dev/null)" || return 1
-    [ "$want" = "$have" ]
-}
+    treefiles="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob [0-9a-f]*	//p')"
+    have="$(printf '%s\n' "$treefiles" | "${g[@]}" hash-object --no-filters --stdin-paths 2>/dev/null)" || return 1
+    [ "$want" = "$have" ] || return 1
+    # The files on disk are exactly the tree's files (.DS_Store is Finder noise).
+    disk="$({ find gpu-runtime cmake \( -type f -o -type l \) 2>/dev/null; \
+        [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -v '\.DS_Store$' | LC_ALL=C sort)"
+    [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ]
+)
 
 # prime_gpu_runtime_source <repo-url> <commit> <dir-name>
 #

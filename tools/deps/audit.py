@@ -1387,6 +1387,7 @@ GPU_RUNTIME_SOURCE_HELPERS = ("pulp_register_fetchcontent_source",
 GPU_RUNTIME_SHARED_REGISTRATION = ["vellum_gpu_runtime", "REF", "${PULP_GPU_RUNTIME_COMMIT}"]
 GPU_RUNTIME_SHARED_CHECK = "pulp_check_shared_gpu_runtime_source"
 GPU_RUNTIME_RECORD_FILE = "tools/cmake/PulpGpuRuntimeRecord.cmake"
+GPU_RUNTIME_AUDIT_AWARE = re.compile(r"CMAKE_SCRIPT_MODE_FILE|PULP_DRIVER_", re.IGNORECASE)
 # Commands that read a variable name without writing it.
 CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 # Commands the driver records; a function() or macro() of the same name
@@ -1945,6 +1946,16 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
             protected = (*protected, GPU_RUNTIME_LOCK_PATH_VAR)
         _scan_tree_commands(rel, commands, protected, {}, problems, depth=0,
                             definitions=definitions)
+        if rel in (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_RECORD_FILE):
+            # The audit runs these files under `cmake -P` through its own driver.
+            # A file that notices either would behave differently in a real
+            # configure than the audit saw.
+            for command in commands:
+                for argument in command.arguments:
+                    if GPU_RUNTIME_AUDIT_AWARE.search(argument.value):
+                        problems.append(f"{rel}:{command.line} reads {argument.value!r}, which "
+                                        "lets the file behave differently under the audit's "
+                                        "driver than in a configure")
     return problems
 
 
