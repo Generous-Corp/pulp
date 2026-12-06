@@ -28,6 +28,9 @@ template <typename Session> class ScriptedEditorRoot final : public ::vellum::vi
 #endif
           session_(*this, env.params, script_options(processor, env.context.host_kind())) {
         set_theme(::vellum::view::Theme::dark());
+        // A scripted editor renders through the GPU host, as Pulp's own
+        // scripted UIs do (format::decide_gpu_host).
+        set_requires_gpu_host(true);
         flex().direction = ::vellum::view::FlexDirection::column;
 #if defined(PULP_VELLUM_AUDIO)
         ::pulp::vellum_audio::register_audio_widgets();

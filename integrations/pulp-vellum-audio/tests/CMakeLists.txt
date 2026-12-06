@@ -25,6 +25,18 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
         PULP_VELLUM_AUDIO_README="${CMAKE_CURRENT_SOURCE_DIR}/../README.md")
     target_link_libraries(pulp-test-pulp-vellum-audio PRIVATE
         pulp::vellum-audio Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)
+    # The keyboard drawn on a plug-in host's CPU path and on its GPU host,
+    # compared as PNG captures (ImageIO decodes them). macOS has both paths.
+    if(APPLE)
+        add_executable(pulp-test-vellum-keyboard-paint-path
+            ${CMAKE_CURRENT_SOURCE_DIR}/keyboard_paint_path_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/keyboard_png_decode_mac.cpp)
+        target_link_libraries(pulp-test-vellum-keyboard-paint-path PRIVATE
+            pulp::vellum-audio Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads
+            "-framework ImageIO" "-framework CoreGraphics" "-framework CoreFoundation")
+        catch_discover_tests(pulp-test-vellum-keyboard-paint-path PROPERTIES
+            LABELS pulp-vellum-audio TIMEOUT 120)
+    endif()
     include(Catch)
     catch_discover_tests(pulp-test-pulp-vellum-audio PROPERTIES LABELS pulp-vellum-audio)
 endif()

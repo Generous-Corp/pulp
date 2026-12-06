@@ -520,6 +520,51 @@ TEST_CASE("A registered PluginViewHost factory wins over the platform host",
     CHECK_FALSE(PluginViewHost::has_factory());
 }
 
+// The paint path a Vellum editor's host is given mirrors Pulp UI's host
+// choice (format::decide_gpu_host): the GPU only for a root that requires it,
+// the CPU path for every other, and PULP_DISABLE_PLUGIN_GPU forces the CPU.
+class GpuView final : public ::vellum::view::View {
+  public:
+    explicit GpuView(pulp::vellum::EditorEnv&) {
+        set_requires_gpu_host(true);
+    }
+};
+
+template <typename View> bool host_use_gpu_for() {
+    using ::vellum::view::PluginViewHost;
+    FactoryReset reset;
+    std::optional<bool> use_gpu;
+    PluginViewHost::set_factory(
+        [&use_gpu](::vellum::view::View&, const PluginViewHost::Options& o) {
+            use_gpu = o.use_gpu;
+            return std::unique_ptr<PluginViewHost>(std::make_unique<StubHost>());
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+    pulp::vellum::EditorFactory<View> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    REQUIRE(use_gpu.has_value());
+    return *use_gpu;
+}
+
+TEST_CASE("A Vellum editor whose root does not need the GPU gets the CPU path",
+          "[pulp-vellum][editor][host][paint-path]") {
+    ::unsetenv("PULP_DISABLE_PLUGIN_GPU");
+    CHECK_FALSE(host_use_gpu_for<TestView>());
+}
+
+TEST_CASE("A Vellum editor whose root needs the GPU gets the GPU host",
+          "[pulp-vellum][editor][host][paint-path]") {
+    ::unsetenv("PULP_DISABLE_PLUGIN_GPU");
+    CHECK(host_use_gpu_for<GpuView>());
+    // The operator's opt-out forces the CPU path, as it does for Pulp UI.
+    ::setenv("PULP_DISABLE_PLUGIN_GPU", "1", 1);
+    CHECK_FALSE(host_use_gpu_for<GpuView>());
+    ::unsetenv("PULP_DISABLE_PLUGIN_GPU");
+}
+
 TEST_CASE("A Vellum editor attaches to a native parent view", "[pulp-vellum][editor][host]") {
 #if !defined(__APPLE__)
     SKIP("Vellum's SDK ships its GPU plug-in view host on macOS only");

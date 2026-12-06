@@ -39,6 +39,8 @@
 #include <vellum/view/view.hpp>
 
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -115,6 +117,13 @@ PULP_FORMAT_IMAGE_LOCAL inline bool register_editor_dawn_bootstrap(std::string_v
 }
 
 namespace detail {
+
+/// `PULP_DISABLE_PLUGIN_GPU=1` forces the CPU path, as it does for Pulp's own
+/// plug-in hosts.
+inline bool plugin_gpu_disabled_by_env() {
+    const char* v = std::getenv("PULP_DISABLE_PLUGIN_GPU");
+    return v != nullptr && v[0] != '\0' && std::strcmp(v, "0") != 0;
+}
 /// Ask a `PluginViewHost` for an offscreen-only GPU surface. True when the
 /// installed Vellum host takes the request; an older host has no such option
 /// and keeps its presentable surface.
@@ -197,12 +206,18 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 size_ = preferred;
         }
         layout_root();
+        // Registered whatever the paint path: a Vellum host that predates the
+        // CPU path ignores use_gpu and always initializes the GPU.
         if (!register_editor_dawn_bootstrap(bundle_id, &bootstrap_error_))
             return;
-        root_->set_requires_gpu_host(true);
         ::vellum::view::PluginViewHost::Options options;
         options.size = {size_.width, size_.height};
-        options.use_gpu = true;
+        // Pulp's paint-path rule (format::decide_gpu_host): the GPU host for a
+        // root that requires it (a scripted editor's root does), the CPU path
+        // otherwise, and PULP_DISABLE_PLUGIN_GPU forces the CPU path.
+        options.use_gpu = root_->requires_gpu_host() && !detail::plugin_gpu_disabled_by_env();
+        runtime::log_info("[plugin-gpu-host] vellum editor use_gpu={} requires_gpu_host={}",
+                          options.use_gpu, root_->requires_gpu_host());
         // A host that never shows the window (a headless capture) needs no
         // presentable surface; the editor renders for frame capture only.
         if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)

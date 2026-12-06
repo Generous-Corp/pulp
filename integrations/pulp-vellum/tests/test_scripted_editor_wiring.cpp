@@ -200,6 +200,26 @@ TEST_CASE("Scripted root forwards surface replacement and unsubscribes on close"
     REQUIRE(RecordingSession::attachments.size() == 6);
 }
 
+// A scripted editor renders through the GPU host, as Pulp UI's scripted
+// editors do: its root declares that, and the editor asks for the GPU.
+TEST_CASE("Scripted root asks for the GPU host", "[pulp-vellum][scripted-wiring][paint-path]") {
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    bool use_gpu = false;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View& root, const ::vellum::view::PluginViewHost::Options& options) {
+            use_gpu = options.use_gpu;
+            CHECK(root.requires_gpu_host());
+            return std::make_unique<RecordingHost>();
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    CHECK(use_gpu);
+}
+
 TEST_CASE("Scripted root logs its mode when it opens", "[pulp-vellum][scripted-wiring][log]") {
     FactoryReset reset;
     pulp::runtime::CaptureLogSink capture;
