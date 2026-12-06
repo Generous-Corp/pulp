@@ -523,7 +523,8 @@ What Pulp does for you (every hosted format, nothing to opt into):
   window, presenting this one frame **with its Core Animation transaction** after the GPU has
   finished it (`SkiaSurface::wait_for_submitted_work()`), then one flush
   commits the layer geometry and its first contents together. Out of process
-  the view arrives already holding the frame; in a window that is already on
+  the AU v2 view arrives empty and is presented in the transaction that
+  inserts it into AUHostingService's window; in a window that is already on
   screen (VST3/CLAP/AU v3 attach) there is no vsync of backing colour. A plain
   asynchronous present lost that race (an empty-colour image on most in-window
   opens; repro: the hidden `[composite]` case below). A view with no window yet
@@ -536,7 +537,11 @@ What Pulp does for you (every hosted format, nothing to opt into):
   bounds, or only the backing colour when the drawable size changed, for a
   vsync. Deferring that present to the end of the run-loop turn is not enough:
   AUHostingService commits its container's intermediate sizes before the turn
-  ends (about one open in twenty-five showed the backing colour).
+  ends (about one open in twenty-five showed the backing colour). A view sized
+  before it has a window draws nothing; the join draws at the final size. A
+  `set_size()` to the size and scale already on screen does nothing, so it
+  neither presents nor re-arms a repaint. A screenshot capture is not a
+  present: it never stands in for the frame the join presents.
 - Hosts that only paint from the platform's display pass (CPU host, Windows,
   Linux) mark themselves dirty; their first paint is already the document
   because it mounted before they got the view.
@@ -629,10 +634,13 @@ Gates: `[content-first]` in `test/test_view_bridge.cpp` (the document is
 mounted when the host is asked for its first frame; a commit two frames after
 the mount is in that frame; `view-first` presents nothing out of turn; the env
 switch) and in `test_plugin_view_host_first_frame_macos.mm` (the GPU host
-paints with no window and the layer holds contents; a resize before the
-display link's first frame re-presents at the new size; the hidden `[composite]`
-case opens six times into an on-screen window and fails on any image that
-shows only the backing colour — run it explicitly, it needs a window server).
+paints into a windowed view at once and a windowless one when it joins its
+window, once, at that window's scale, even after a capture; the join's frame
+is not drawn again while idle; a resize before the display link's first frame
+re-presents at the new size; the hidden `[composite]` case opens six times
+into an on-screen window, with the frame requested both before and after
+insertion, and fails on any image that shows only the backing colour. Run it
+explicitly: it needs a window server).
 The `[editor-open]` cases still pin that `open()` itself evaluates nothing.
 
 Measure the stages a user sees from the **host window**, not from the
