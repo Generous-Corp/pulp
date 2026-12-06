@@ -10,7 +10,6 @@
 #include <pulp/canvas/image_file_cache.hpp>
 #include <pulp/render/gpu_surface.hpp>
 #include <pulp/render/headless_surface.hpp>
-#include "document_asset_base.hpp"
 #include "render_observer_private.hpp"
 #include <pulp/render/skia_surface.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
@@ -24,6 +23,7 @@
 #include <iostream>
 #include <optional>
 
+#include "document_asset_base.hpp"
 #include "observer_script_lane.hpp"
 #include "text_diagnostic_observer.hpp"
 #include <pulp/view/widgets.hpp>

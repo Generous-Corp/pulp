@@ -281,6 +281,37 @@ TEST_BINARY="$(printf '%s' "$TEST_CMD" | awk '{print $1}')"
 # another binary, otherwise the test executable itself.
 FINGERPRINTED="${SUBJECT:-$TEST_BINARY}"
 
+# Without --subject the build lane deletes $TEST_BINARY to force a relink, so it
+# must be the compiled test, not a driver script that runs one: a script there
+# was deleted, and every later run of it failed before the edit as "the test
+# already fails". A token that is not a file (a command found on PATH, or a
+# binary not built yet) deletes nothing and is left alone.
+is_compiled_binary() {
+    local magic
+    magic="$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')"
+    case "$magic" in
+        7f454c46) return 0 ;;                                      # ELF
+        feedface|feedfacf|cefaedfe|cffaedfe|cafebabe|bebafeca) return 0 ;; # Mach-O, universal
+        4d5a*) return 0 ;;                                         # PE (Windows)
+        *) return 1 ;;
+    esac
+}
+# Checked here, and again in invalidate() right before the delete, because a
+# driver the build generates (./build/run.sh) only exists after a build.
+refuse_driver_script() {
+    [ "$NO_BUILD" -eq 0 ] && [ -z "$SUBJECT" ] && [ -f "$TEST_BINARY" ] || return 0
+    is_compiled_binary "$TEST_BINARY" && return 0
+    echo "confirm-failure: --test starts with '$TEST_BINARY', which is not a compiled binary (Mach-O, ELF or PE)." >&2
+    echo "  Without --subject this script deletes that file to force a relink." >&2
+    echo "  When --test runs a driver script, name the compiled binary it runs: --subject <binary>." >&2
+    # Refused after a break (a driver the build generated): put the source back.
+    if [ -n "${PRISTINE:-}" ] && [ -f "$PRISTINE" ] && ! cmp -s "$PRISTINE" "$FILE"; then
+        cp -p "$PRISTINE" "$FILE"
+    fi
+    exit 2
+}
+refuse_driver_script
+
 binary_fingerprint() {
     # An interpreted test runs through a shared interpreter whose bytes never
     # change, so fingerprinting it would compare a constant against itself and
@@ -338,6 +369,7 @@ invalidate() {
     if [ -n "$SUBJECT" ]; then
         rm -f "$SUBJECT" 2>/dev/null || true
     else
+        refuse_driver_script
         rm -f "$TEST_BINARY" 2>/dev/null || true
     fi
     local objects="${OBJ_BASE}.o"

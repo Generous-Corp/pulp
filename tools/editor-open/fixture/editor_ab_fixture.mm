@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: MIT
+// A CLAP effect whose Cocoa editor misbehaves on request, so pulp-editor-ab-probe can be run
+// against a known plug-in and each of its observations checked against a known answer.
+//
+// The behaviour comes from EDITOR_AB_FIXTURE_MODE, or, when that is unset, from the bundle
+// name: a copy named editor-ab-mode-<mode>.clap runs <mode>. Modes:
+//   good                  Metal editor drawing content on the main thread; state restores.
+//   super_draw            CPU editor: a drawRect: subclass that calls super over a base class
+//                         that also overrides drawRect:.
+//   cpu_late              CPU editor that draws only background until 700 ms after attach.
+//   background_render     Metal editor that takes and presents drawables off the main thread.
+//   reject_resize         says it can resize, then refuses every set_size.
+//   fixed_size            says it cannot resize.
+//   draw_after_close      keeps presenting from its detached layer after the editor is destroyed.
+//   leak_view             keeps every destroyed editor view (and its layer) alive, stopped.
+//   hosting_layer         Metal editor in a layer-hosting view: the view sets its own layer, so
+//                         the layer has no view delegate.
+// Every mode hands out autoreleased references to its view while the editor is created and
+// attached, as framework editors do; a host that drains its pool per event releases them.
+//   noop_restore          state load reports success and restores nothing.
+//   render_fail           process() fails on some blocks after setup succeeded.
+//   blank_first_frame     presents background-only frames (one bright line) for 400 ms.
+//   detached_first_frame  presents content from a layer in no window for 400 ms; the in-window
+//                         layer shows a uniform fill meanwhile.
+//   attach_fail           set_parent fails.
+//   reopen_fail           set_parent succeeds the first time and fails on every reopen.
+//   no_factory            the entry returns no plug-in factory.
+//   empty_factory         the factory lists no plug-ins.
+// The descriptor name holds a quote and a backslash so the probe's JSON escaping is exercised;
+// EDITOR_AB_FIXTURE_NAME overrides it.
+
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <clap/clap.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string g_mode = "good";
+bool mode(const char* m) {
+    return g_mode == m;
+}
+double now_ms() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+constexpr uint32_t kW = 400, kH = 300;
+constexpr uint32_t kBackground = 0xff202020; // BGRA in memory: dark grey
+constexpr uint32_t kBright = 0xffe0c040;
+
+// Fill `px` (w x h, BGRA) with one of the frames the fixture can present.
+enum class Frame { content, uniform, background_line };
+void paint(std::vector<uint32_t>& px, size_t w, size_t h, Frame f) {
+    px.assign(w * h, kBackground);
+    if (f == Frame::uniform)
+        return;
+    if (f == Frame::background_line) {
+        // One white row on a row index divisible by 8, so a sparse luminance grid sees it: the
+        // frame has contrast, yet under 2% of its pixels differ from the background.
+        const size_t row = (h / 2) & ~(size_t)7;
+        for (size_t x = 0; x < w; ++x)
+            px[row * w + x] = 0xffffffff;
+        return;
+    }
+    for (size_t y = h / 4; y < h * 3 / 4; ++y)
+        for (size_t x = w / 8; x < w / 2; ++x)
+            px[y * w + x] = kBright;
+}
+
+// Present one frame on `layer` by blitting a CPU-filled texture into its drawable.
+void present(CAMetalLayer* layer, id<MTLCommandQueue> q, Frame f) {
+    @autoreleasepool {
+        id<CAMetalDrawable> d = [layer nextDrawable];
+        if (!d)
+            return;
+        id<MTLTexture> t = d.texture;
+        const size_t w = t.width, h = t.height;
+        std::vector<uint32_t> px;
+        paint(px, w, h, f);
+        MTLTextureDescriptor* td =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                               width:w
+                                                              height:h
+                                                           mipmapped:NO];
+        td.storageMode = MTLStorageModeShared;
+        id<MTLTexture> src = [q.device newTextureWithDescriptor:td];
+        [src replaceRegion:MTLRegionMake2D(0, 0, w, h)
+               mipmapLevel:0
+                 withBytes:px.data()
+               bytesPerRow:w * 4];
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
+        [be copyFromTexture:src toTexture:t];
+        [be endEncoding];
+        [cb presentDrawable:d];
+        [cb commit];
+    }
+}
+
+CAMetalLayer* make_metal_layer(id<MTLDevice> dev) {
+    CAMetalLayer* l = [CAMetalLayer layer];
+    l.device = dev;
+    l.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    l.framebufferOnly = NO;
+    l.drawableSize = CGSizeMake(kW, kH);
+    return l;
+}
+
+} // namespace
+
+// ── Metal editor ────────────────────────────────────────────────────────────
+@interface FxMetalView : NSView
+@property(nonatomic, strong) CAMetalLayer* metalLayer;
+@property(nonatomic, strong) CAMetalLayer* detachedLayer;
+@property(nonatomic, strong) id<MTLCommandQueue> queue;
+@property(nonatomic, strong) NSTimer* timer;
+@property(nonatomic, strong) dispatch_source_t bgTimer;
+@property(nonatomic) double attachedAt;
+@end
+
+@implementation FxMetalView
+- (instancetype)initWithFrame:(NSRect)r {
+    if ((self = [super initWithFrame:r])) {
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        _queue = [dev newCommandQueue];
+        _metalLayer = make_metal_layer(dev);
+        if (mode("hosting_layer")) {
+            self.layer = _metalLayer; // layer-hosting: AppKit does not make the view its delegate
+            _metalLayer.delegate = nil;
+        }
+        self.wantsLayer = YES;
+        _attachedAt = -1;
+    }
+    return self;
+}
+- (CALayer*)makeBackingLayer {
+    return self.metalLayer;
+}
+- (void)setFrameSize:(NSSize)s {
+    [super setFrameSize:s];
+    const CGFloat scale = self.window ? self.window.backingScaleFactor : 1.0;
+    self.metalLayer.drawableSize =
+        CGSizeMake(std::max(1.0, s.width * scale), std::max(1.0, s.height * scale));
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (self.window) {
+        [self setFrameSize:self.frame.size];
+        if (self.attachedAt < 0)
+            self.attachedAt = now_ms();
+    }
+}
+- (Frame)frameKind {
+    const double since = self.attachedAt < 0 ? 0 : now_ms() - self.attachedAt;
+    if (mode("blank_first_frame") && since < 400)
+        return Frame::background_line;
+    if (mode("detached_first_frame") && since < 400)
+        return Frame::uniform;
+    return Frame::content;
+}
+- (void)tick {
+    if (mode("detached_first_frame") && self.attachedAt >= 0 && now_ms() - self.attachedAt < 400) {
+        if (!self.detachedLayer)
+            self.detachedLayer = make_metal_layer(self.queue.device);
+        present(self.detachedLayer, self.queue, Frame::content);
+    }
+    present(self.metalLayer, self.queue, [self frameKind]);
+}
+- (void)start {
+    if (mode("background_render")) {
+        dispatch_queue_t q =
+            dispatch_queue_create("editor-ab-fixture.render", DISPATCH_QUEUE_SERIAL);
+        self.bgTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        dispatch_source_set_timer(self.bgTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 60,
+                                  NSEC_PER_MSEC);
+        CAMetalLayer* layer = self.metalLayer;
+        id<MTLCommandQueue> cq = self.queue;
+        dispatch_source_set_event_handler(self.bgTimer, ^{
+          present(layer, cq, Frame::content);
+        });
+        dispatch_resume(self.bgTimer);
+        return;
+    }
+    __weak FxMetalView* weakSelf = self;
+    self.timer = [NSTimer timerWithTimeInterval:1.0 / 60
+                                        repeats:YES
+                                          block:^(NSTimer*) {
+                                            [weakSelf tick];
+                                          }];
+    [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+}
+- (void)stop {
+    [self.timer invalidate];
+    self.timer = nil;
+    if (self.bgTimer) {
+        dispatch_source_cancel(self.bgTimer);
+        self.bgTimer = nil;
+    }
+}
+@end
+
+// ── CPU editor ──────────────────────────────────────────────────────────────
+double g_cpu_attached_at = -1;
+bool cpu_content_ready() {
+    if (!mode("cpu_late"))
+        return true;
+    return g_cpu_attached_at >= 0 && now_ms() - g_cpu_attached_at >= 700;
+}
+
+@interface FxBaseView : NSView
+@end
+@implementation FxBaseView
+- (void)drawRect:(NSRect)r {
+    (void)r;
+    [[NSColor colorWithCalibratedWhite:0.125 alpha:1] setFill];
+    NSRectFill(self.bounds);
+    if (cpu_content_ready()) {
+        [[NSColor colorWithCalibratedRed:0.25 green:0.75 blue:0.88 alpha:1] setFill];
+        NSRectFill(
+            NSInsetRect(self.bounds, self.bounds.size.width / 4, self.bounds.size.height / 4));
+    }
+}
+@end
+
+@interface FxSubView : FxBaseView
+@end
+@implementation FxSubView
+- (void)drawRect:(NSRect)r {
+    [super drawRect:r];
+    if (cpu_content_ready()) {
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(4, 4, 24, 24));
+    }
+}
+@end
+
+@interface FxCpuRoot : NSView
+@property(nonatomic, strong) NSTimer* late;
+@end
+@implementation FxCpuRoot
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!self.window || g_cpu_attached_at >= 0)
+        return;
+    g_cpu_attached_at = now_ms();
+    if (mode("cpu_late")) {
+        __weak FxCpuRoot* weakSelf = self;
+        self.late = [NSTimer timerWithTimeInterval:0.72
+                                           repeats:NO
+                                             block:^(NSTimer*) {
+                                               for (NSView* v in weakSelf.subviews)
+                                                   [v setNeedsDisplay:YES];
+                                             }];
+        [[NSRunLoop mainRunLoop] addTimer:self.late forMode:NSRunLoopCommonModes];
+    }
+}
+@end
+
+namespace {
+
+// ── plug-in ─────────────────────────────────────────────────────────────────
+const char* kFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
+clap_plugin_descriptor_t kDesc{CLAP_VERSION_INIT,
+                               "org.pulp.editor-ab-fixture",
+                               "Editor \"AB\" \\ Fixture",
+                               "Pulp",
+                               "",
+                               "",
+                               "",
+                               "1.0",
+                               "Fixture for pulp-editor-ab-probe",
+                               kFeatures};
+
+struct Fixture {
+    clap_plugin_t plugin{};
+    std::atomic<double> gain{0.5}, tone{3.0};
+    std::atomic<uint64_t> blocks{0};
+    NSView* editor = nil;
+    FxMetalView* metal = nil;
+    uint32_t w = kW, h = kH;
+};
+Fixture* fx(const clap_plugin_t* p) {
+    return (Fixture*)p->plugin_data;
+}
+
+// Parameters: 1 gain [0, 1], 2 tone [0, 10] stepped. Both automatable.
+uint32_t params_count(const clap_plugin_t*) {
+    return 2;
+}
+bool params_info(const clap_plugin_t*, uint32_t i, clap_param_info_t* info) {
+    if (i > 1)
+        return false;
+    *info = {};
+    info->id = i + 1;
+    info->flags = CLAP_PARAM_IS_AUTOMATABLE | (i == 1 ? CLAP_PARAM_IS_STEPPED : 0);
+    std::strncpy(info->name, i == 0 ? "gain" : "tone", sizeof info->name - 1);
+    info->min_value = 0;
+    info->max_value = i == 0 ? 1 : 10;
+    info->default_value = i == 0 ? 0.5 : 3;
+    return true;
+}
+bool params_value(const clap_plugin_t* p, clap_id id, double* v) {
+    if (id == 1)
+        *v = fx(p)->gain;
+    else if (id == 2)
+        *v = fx(p)->tone;
+    else
+        return false;
+    return true;
+}
+bool params_v2t(const clap_plugin_t*, clap_id, double v, char* out, uint32_t n) {
+    snprintf(out, n, "%g", v);
+    return true;
+}
+bool params_t2v(const clap_plugin_t*, clap_id, const char* t, double* v) {
+    *v = atof(t);
+    return true;
+}
+void apply_events(Fixture* f, const clap_input_events_t* in) {
+    if (!in)
+        return;
+    for (uint32_t i = 0, n = in->size(in); i < n; ++i) {
+        const clap_event_header_t* h = in->get(in, i);
+        if (h->space_id != CLAP_CORE_EVENT_SPACE_ID || h->type != CLAP_EVENT_PARAM_VALUE)
+            continue;
+        auto* e = (const clap_event_param_value_t*)h;
+        if (e->param_id == 1)
+            f->gain = e->value;
+        else if (e->param_id == 2)
+            f->tone = e->value;
+    }
+}
+void params_flush(const clap_plugin_t* p, const clap_input_events_t* in,
+                  const clap_output_events_t*) {
+    apply_events(fx(p), in);
+}
+const clap_plugin_params_t kParams{params_count, params_info, params_value,
+                                   params_v2t,   params_t2v,  params_flush};
+
+// State: gain and tone as two doubles.
+bool state_save(const clap_plugin_t* p, const clap_ostream_t* os) {
+    const double v[2] = {fx(p)->gain, fx(p)->tone};
+    return os->write(os, v, sizeof v) == (int64_t)sizeof v;
+}
+bool state_load(const clap_plugin_t* p, const clap_istream_t* is) {
+    double v[2] = {};
+    if (is->read(is, v, sizeof v) != (int64_t)sizeof v)
+        return false;
+    if (mode("noop_restore"))
+        return true;
+    fx(p)->gain = v[0];
+    fx(p)->tone = v[1];
+    return true;
+}
+const clap_plugin_state_t kState{state_save, state_load};
+
+uint32_t ports_count(const clap_plugin_t*, bool) {
+    return 1;
+}
+bool ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_audio_port_info_t* info) {
+    if (i != 0)
+        return false;
+    *info = {};
+    info->id = is_input ? 0 : 1;
+    std::strncpy(info->name, is_input ? "in" : "out", sizeof info->name - 1);
+    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+    info->channel_count = 2;
+    info->port_type = CLAP_PORT_STEREO;
+    info->in_place_pair = CLAP_INVALID_ID;
+    return true;
+}
+const clap_plugin_audio_ports_t kPorts{ports_count, ports_get};
+
+// GUI.
+bool gui_api(const clap_plugin_t*, const char* api, bool floating) {
+    return !floating && std::strcmp(api, CLAP_WINDOW_API_COCOA) == 0;
+}
+bool gui_pref(const clap_plugin_t*, const char** api, bool* floating) {
+    *api = CLAP_WINDOW_API_COCOA;
+    *floating = false;
+    return true;
+}
+// An autoreleased collection holding the view: it keeps the view alive until the caller's
+// autorelease pool drains.
+__attribute__((noinline)) void hand_out_autoreleased(NSView* v) {
+    NSArray* held = [NSArray arrayWithObject:v];
+    (void)held.count;
+    CFRetain((__bridge CFTypeRef)held);
+    CFAutorelease((__bridge CFTypeRef)held);
+}
+bool gui_create(const clap_plugin_t* p, const char* api, bool floating) {
+    if (!gui_api(p, api, floating))
+        return false;
+    Fixture* f = fx(p);
+    const NSRect r = NSMakeRect(0, 0, f->w, f->h);
+    if (mode("super_draw") || mode("cpu_late")) {
+        g_cpu_attached_at = -1;
+        FxCpuRoot* root = [[FxCpuRoot alloc] initWithFrame:r];
+        FxBaseView* base = [[FxBaseView alloc] initWithFrame:NSMakeRect(0, 0, f->w / 2, f->h)];
+        FxSubView* sub = [[FxSubView alloc] initWithFrame:NSMakeRect(f->w / 2, 0, f->w / 2, f->h)];
+        base.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        sub.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:base];
+        [root addSubview:sub];
+        f->editor = root;
+    } else {
+        f->metal = [[FxMetalView alloc] initWithFrame:r];
+        f->editor = f->metal;
+    }
+    f->editor.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    hand_out_autoreleased(f->editor);
+    return true;
+}
+void gui_destroy(const clap_plugin_t* p) {
+    Fixture* f = fx(p);
+    [f->editor removeFromSuperview];
+    // draw_after_close keeps the view alive with its render timer running, so the detached
+    // layer keeps presenting.
+    static NSMutableArray* leaked = [NSMutableArray array];
+    if (f->metal && mode("draw_after_close"))
+        [leaked addObject:f->metal];
+    else if (f->metal)
+        [f->metal stop];
+    if (f->metal && mode("leak_view"))
+        [leaked addObject:f->metal];
+    f->metal = nil;
+    f->editor = nil;
+}
+bool gui_scale(const clap_plugin_t*, double) {
+    return true;
+}
+bool gui_get_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h) {
+    *w = fx(p)->w;
+    *h = fx(p)->h;
+    return true;
+}
+bool gui_can_resize(const clap_plugin_t*) {
+    return !mode("fixed_size");
+}
+bool gui_hints(const clap_plugin_t*, clap_gui_resize_hints_t*) {
+    return false;
+}
+bool gui_adjust(const clap_plugin_t*, uint32_t*, uint32_t*) {
+    return true;
+}
+bool gui_set_size(const clap_plugin_t* p, uint32_t w, uint32_t h) {
+    if (mode("reject_resize") || mode("fixed_size"))
+        return false;
+    Fixture* f = fx(p);
+    f->w = w;
+    f->h = h;
+    [f->editor setFrameSize:NSMakeSize(w, h)];
+    return true;
+}
+bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win) {
+    Fixture* f = fx(p);
+    static int attaches = 0;
+    if (mode("attach_fail") || (mode("reopen_fail") && ++attaches > 1) || !f->editor || !win ||
+        !win->cocoa)
+        return false;
+    NSView* parent = (__bridge NSView*)win->cocoa;
+    f->editor.frame = NSMakeRect(0, 0, f->w, f->h);
+    [parent addSubview:f->editor];
+    hand_out_autoreleased(f->editor);
+    if (f->metal)
+        [f->metal start];
+    return true;
+}
+bool gui_transient(const clap_plugin_t*, const clap_window_t*) {
+    return false;
+}
+void gui_title(const clap_plugin_t*, const char*) {}
+bool gui_show(const clap_plugin_t*) {
+    return true;
+}
+bool gui_hide(const clap_plugin_t*) {
+    return true;
+}
+const clap_plugin_gui_t kGui{gui_api,        gui_pref,       gui_create, gui_destroy, gui_scale,
+                             gui_get_size,   gui_can_resize, gui_hints,  gui_adjust,  gui_set_size,
+                             gui_set_parent, gui_transient,  gui_title,  gui_show,    gui_hide};
+
+bool p_init(const clap_plugin_t*) {
+    return true;
+}
+void p_destroy(const clap_plugin_t* p) {
+    delete fx(p);
+}
+bool p_activate(const clap_plugin_t*, double, uint32_t, uint32_t) {
+    return true;
+}
+void p_deactivate(const clap_plugin_t*) {}
+bool p_start(const clap_plugin_t*) {
+    return true;
+}
+void p_stop(const clap_plugin_t*) {}
+void p_reset(const clap_plugin_t*) {}
+// Output = input * gain. render_fail: from block 50 on, every fourth block writes a 0.9 DC
+// level the input never reaches and reports an error.
+clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) {
+    Fixture* f = fx(p);
+    apply_events(f, pr->in_events);
+    const uint64_t b = f->blocks++;
+    if (pr->audio_outputs_count < 1 || pr->audio_inputs_count < 1)
+        return CLAP_PROCESS_ERROR;
+    const bool fail = mode("render_fail") && b >= 50 && b % 4 == 0;
+    const float g = (float)f->gain.load();
+    for (uint32_t c = 0; c < 2; ++c) {
+        float* out = pr->audio_outputs[0].data32[c];
+        const float* in = pr->audio_inputs[0].data32[c];
+        for (uint32_t i = 0; i < pr->frames_count; ++i)
+            out[i] = fail ? 0.9f : in[i] * g;
+    }
+    return fail ? CLAP_PROCESS_ERROR : CLAP_PROCESS_CONTINUE;
+}
+const void* p_ext(const clap_plugin_t*, const char* id) {
+    if (!std::strcmp(id, CLAP_EXT_PARAMS))
+        return &kParams;
+    if (!std::strcmp(id, CLAP_EXT_STATE))
+        return &kState;
+    if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS))
+        return &kPorts;
+    if (!std::strcmp(id, CLAP_EXT_GUI))
+        return &kGui;
+    return nullptr;
+}
+void p_main(const clap_plugin_t*) {}
+
+uint32_t f_count(const clap_plugin_factory_t*) {
+    return mode("empty_factory") ? 0 : 1;
+}
+const clap_plugin_descriptor_t* f_desc(const clap_plugin_factory_t*, uint32_t i) {
+    return i == 0 && !mode("empty_factory") ? &kDesc : nullptr;
+}
+const clap_plugin_t* f_create(const clap_plugin_factory_t*, const clap_host_t*, const char* id) {
+    if (!id || std::strcmp(id, kDesc.id) != 0)
+        return nullptr;
+    auto* f = new Fixture;
+    clap_plugin_t& p = f->plugin;
+    p.desc = &kDesc;
+    p.plugin_data = f;
+    p.init = p_init;
+    p.destroy = p_destroy;
+    p.activate = p_activate;
+    p.deactivate = p_deactivate;
+    p.start_processing = p_start;
+    p.stop_processing = p_stop;
+    p.reset = p_reset;
+    p.process = p_process;
+    p.get_extension = p_ext;
+    p.on_main_thread = p_main;
+    return &f->plugin;
+}
+const clap_plugin_factory_t kFactory{f_count, f_desc, f_create};
+
+bool e_init(const char* path) {
+    // EDITOR_AB_FIXTURE_NAME replaces the descriptor name (a probe that cannot escape JSON can
+    // then still be run against the other modes).
+    static std::string name;
+    if (const char* n = getenv("EDITOR_AB_FIXTURE_NAME"); n && *n) {
+        name = n;
+        kDesc.name = name.c_str();
+    }
+    if (const char* m = getenv("EDITOR_AB_FIXTURE_MODE"); m && *m) {
+        g_mode = m;
+        return true;
+    }
+    const std::string p = path ? path : "";
+    const std::string key = "editor-ab-mode-";
+    const size_t at = p.rfind(key);
+    if (at != std::string::npos) {
+        const size_t end = p.find(".clap", at);
+        g_mode = p.substr(at + key.size(),
+                          end == std::string::npos ? std::string::npos : end - at - key.size());
+    }
+    return true;
+}
+void e_deinit() {}
+const void* e_factory(const char* id) {
+    if (mode("no_factory") || std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) != 0)
+        return nullptr;
+    return &kFactory;
+}
+
+} // namespace
+
+extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry{CLAP_VERSION_INIT, e_init, e_deinit,
+                                                            e_factory};

@@ -9,6 +9,79 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12872"></a>
+## [1.287.2] - 2026-12-06
+
+- release/version bump ([#13464](https://github.com/Generous-Corp/pulp/pull/13464))
+- release/version bump ([#13460](https://github.com/Generous-Corp/pulp/pull/13460))
+- fix/plugin editor first frame clean ([#13449](https://github.com/Generous-Corp/pulp/pull/13449))
+- fix/release contents vellum mode ([#13399](https://github.com/Generous-Corp/pulp/pull/13399))
+- feature/editor ab fixture ([#13435](https://github.com/Generous-Corp/pulp/pull/13435))
+
+<a id="v12871"></a>
+## [1.287.1] - 2026-12-06
+
+- release/version bump ([#13448](https://github.com/Generous-Corp/pulp/pull/13448))
+- fix/plugin editor first frame once ([#13445](https://github.com/Generous-Corp/pulp/pull/13445))
+- release/version bump ([#13443](https://github.com/Generous-Corp/pulp/pull/13443))
+- docs/editor perf skill lessons ([#13442](https://github.com/Generous-Corp/pulp/pull/13442))
+
+<a id="v12870"></a>
+## [1.287.0] - 2026-12-05
+
+- release/version bump ([#13440](https://github.com/Generous-Corp/pulp/pull/13440))
+- fix/plugin overlay forwards unclaimed keys ([#13402](https://github.com/Generous-Corp/pulp/pull/13402))
+- feature/editor ab probe ([#13434](https://github.com/Generous-Corp/pulp/pull/13434))
+- release/version bump ([#13433](https://github.com/Generous-Corp/pulp/pull/13433))
+- chore/flake requeue shadow ([#13425](https://github.com/Generous-Corp/pulp/pull/13425))
+- release/version bump ([#13432](https://github.com/Generous-Corp/pulp/pull/13432))
+- feature/editor ab gate ([#13408](https://github.com/Generous-Corp/pulp/pull/13408))
+
+<a id="v12860"></a>
+## [1.286.0] - 2026-12-05
+
+- release/version bump ([#13430](https://github.com/Generous-Corp/pulp/pull/13430))
+- fix/a3 role producers host leak ([#13414](https://github.com/Generous-Corp/pulp/pull/13414))
+- feature/c4a ui free header closure ([#13346](https://github.com/Generous-Corp/pulp/pull/13346))
+
+<a id="v12850"></a>
+## [1.285.0] - 2026-12-05
+
+- release/version bump ([#13423](https://github.com/Generous-Corp/pulp/pull/13423))
+- fix/metal layer worker transaction ([#13394](https://github.com/Generous-Corp/pulp/pull/13394))
+- fix/window host view release ([#13392](https://github.com/Generous-Corp/pulp/pull/13392))
+- fix/vellum editor one open frame ([#13420](https://github.com/Generous-Corp/pulp/pull/13420))
+- fix/standalone test null device ([#13412](https://github.com/Generous-Corp/pulp/pull/13412))
+
+<a id="v12843"></a>
+## [1.284.3] - 2026-12-04
+
+- release/version bump ([#13419](https://github.com/Generous-Corp/pulp/pull/13419))
+- fix/plugin view host release ([#13381](https://github.com/Generous-Corp/pulp/pull/13381))
+
+<a id="v12842"></a>
+## [1.284.2] - 2026-12-04
+
+- release/version bump ([#13416](https://github.com/Generous-Corp/pulp/pull/13416))
+- fix/plugin editor first frame scale ([#13411](https://github.com/Generous-Corp/pulp/pull/13411))
+- fix/cpu host test activation policy ([#13409](https://github.com/Generous-Corp/pulp/pull/13409))
+
+<a id="v12841"></a>
+## [1.284.1] - 2026-12-04
+
+- release/version bump ([#13410](https://github.com/Generous-Corp/pulp/pull/13410))
+- fix/confirm failure driver guard ([#13405](https://github.com/Generous-Corp/pulp/pull/13405))
+- feature/graph poisoned pool gpu ragged ([#13398](https://github.com/Generous-Corp/pulp/pull/13398))
+
+<a id="v12840"></a>
+## [1.284.0] - 2026-12-04
+
+- release/version bump ([#13404](https://github.com/Generous-Corp/pulp/pull/13404))
+- fix/editor session visual port ([#13397](https://github.com/Generous-Corp/pulp/pull/13397))
+- test/mac view isolation ([#13401](https://github.com/Generous-Corp/pulp/pull/13401))
+- feature/c4a single dawn normalizer ([#13347](https://github.com/Generous-Corp/pulp/pull/13347))
+- release/version bump ([#13393](https://github.com/Generous-Corp/pulp/pull/13393))
+
 <a id="v12830"></a>
 ## [1.283.0] - 2026-12-04
 
@@ -14418,6 +14491,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.287.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.2
+[1.287.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.1
+[1.287.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.0
+[1.286.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.286.0
+[1.285.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.285.0
+[1.284.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.3
+[1.284.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.2
+[1.284.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.1
+[1.284.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.284.0
 [1.283.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.283.0
 [1.282.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.282.0
 [1.281.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.281.0

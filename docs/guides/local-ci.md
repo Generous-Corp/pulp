@@ -2578,8 +2578,9 @@ optional and is not part of the checked set.
 
 ## Every build leg reports its toolchain against the manifest
 
-Before configuring, each `build.yml` leg runs `tools/toolchain/check_env.py
---format github`. It prints one `::warning::` annotation per tool whose version
+After installing build-time Node dependencies, each `build.yml` build leg
+runs `tools/toolchain/check_env.py --format github`. It prints one
+`::warning::` annotation per tool whose version
 differs from `tools/toolchain/manifest.toml` (`python3`, `cmake`, `ninja`,
 `node`, `rustc`, `clang-format`, `mise`, and the npm lockfile installs), with
 the found version, its path and the fix. The step is report only: the manifest
@@ -3482,6 +3483,8 @@ in flight finish, so a suite failing at test 101 runs about 8 more, not 21,663.
 
 Both event-dependent ctest decisions (this flag, and the label set) live in
 `tools/ci/ctest_gate_args.py` so they are stated once and tested.
+Linux-only parked tests live in `LINUX_TEST_QUARANTINES` in the same file. Each entry names the test, a tracking record and an expiry date; `build.yml` passes the resulting `test_exclude` to ctest as an anchored name exclusion, only on the Linux runner. After the expiry date the step fails instead of silently skipping.
+
 `tools/ci/test_ctest_gate_args.py` (ctest `ctest-gate-args-selftest`) pins the
 rules AND asserts `build.yml` still calls the module and still passes both
 outputs to ctest, because a decision module that is correct but unreferenced
@@ -3981,18 +3984,18 @@ Two candidate signals were evaluated against live runs and are deliberately
 
 ### One flake re-enqueue when the same test ejected two pull requests
 
-`[auto_merge] flake_requeue = "apply"` (a bounded trial from 2026-11-17) lets
-the steward re-enqueue an approved, green head once, with no new push, when the
-test that ejected its merge group also ejected a different pull request's group
-within 24 hours. The guards are once per head; a breaker, so a re-admitted head
-ejected again on the same signature stops that signature; and, for the trial,
-`flake_max_requeues = 1` re-enqueue per signature per window (Shipyard's
-default is 3). The steward also files one root-cause
-issue per signature. The rollback is manual: the steward tick's `flake_requeue` records are
-read daily, and the trial goes back to `"shadow"` if a re-admitted group fails
-again on the same signature, or after 2 re-admissions in 7 days. In
-5 days of shadow it made one decision: #12448, with #12374, at 2026-11-17
-10:04Z, about 54 minutes before that head was actually re-enqueued.
+`[auto_merge] flake_requeue = "shadow"` has the steward record, without
+acting, when it would re-enqueue an approved, green head once with no new push
+because the test that ejected its merge group also ejected a different pull
+request's group within 24 hours. Each decision and the per-signature root-cause
+record appear in the steward tick's `flake_requeue` block.
+
+It does not run in `"apply"`. The only evidence it uses is another merge
+group's failure, which the decisions contract (row 34) does not accept as flake
+corroboration: merge-group heads are not independent, because a deterministic
+breakage carried by one queue entry fails every group behind it. A same-head
+re-enqueue after a test failure is also a retry of the kind row 14 rules out.
+Running it in `"apply"` again needs its own contract row first.
 
 ### One same-head retry after a network ejection
 

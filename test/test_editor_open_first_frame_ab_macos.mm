@@ -9,7 +9,7 @@
 // classified against two references taken on the same stack:
 //
 //   background  an editor whose document creates nothing (`void 0;`)
-//   settled     the same editor after kTicks ticks
+//   settled     the same editor once its frame has stopped changing
 //
 // A frame within the noise floor of `settled` is "settled", one within the
 // floor of `background` is "background", anything else is "partial". Every
@@ -72,7 +72,15 @@ constexpr const char* kStack = "pulp-ui";
 constexpr const char* kStack = "vellum-ui";
 #endif
 
+/// The most manual ticks an open is sampled for.
 constexpr int kTicks = 60;
+/// Sampling stops early once a frame was presented, every deferred stage ran
+/// and this many consecutive samples are pixel-identical: the editor has
+/// stopped changing, so further samples only repeat it. Waiting for a count of
+/// samples, not for time, keeps the test's length independent of how fast the
+/// machine reads frames back (a hosted runner's paravirtual GPU is several
+/// times slower than a Mac's).
+constexpr int kStableSamples = 8;
 constexpr auto kTickPeriod = std::chrono::milliseconds(16);
 /// Per-channel tolerance when two pixels are compared.
 constexpr int kChannelTolerance = 2;
@@ -440,6 +448,20 @@ int ticks_to_settled(const OpenResult& o, const Refs& r) {
     return -1;
 }
 
+/// True once sampling can stop: a frame was presented, every deferred stage
+/// ran, and the last kStableSamples samples are identical.
+bool sampling_settled(const OpenResult& out, const pulp::state::StateStore& store) {
+    if (!out.first_frame_available || !all_stages(store))
+        return false;
+    const auto n = out.frames.size();
+    if (n < static_cast<std::size_t>(kStableSamples))
+        return false;
+    for (std::size_t i = n - static_cast<std::size_t>(kStableSamples) + 1; i < n; ++i)
+        if (diff_pixels(out.frames[i], out.frames[n - 1]) != 0)
+            return false;
+    return true;
+}
+
 /// The samples after attach, shared by the real Vellum host and the tests'
 /// fake one. One presentation baseline is taken when attach has returned,
 /// before the idle-first tick, so a presentation that tick makes is counted
@@ -479,6 +501,8 @@ void sample_after_attach(OpenResult& out, const pulp::state::StateStore& store, 
             record_first_presentation(out, store, "tick", t + 1,
                                       static_cast<int>(out.frames.size() - 1));
         }
+        if (sampling_settled(out, store))
+            break;
     }
     out.presented_in_ticks = static_cast<long>(presented() - after_attach);
 }
@@ -532,8 +556,20 @@ OpenResult open_editor(Doc d, const char* /*ordering*/, bool design) {
         out.skip_reason = "no Dawn/Metal adapter in this process";
         return out;
     }
+    // The parent is in a window, as a host's container is when it attaches
+    // (VST3 attached(), CLAP set_parent(), AU once the view is inserted): the
+    // GPU host presents a content-first frame only once its view has a
+    // window, at that window's scale. Never ordered in, so nothing reaches
+    // the screen.
+    NSWindow* window =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, bridge.width(), bridge.height())
+                                    styleMask:NSWindowStyleMaskBorderless
+                                      backing:NSBackingStoreBuffered
+                                        defer:NO];
+    window.releasedWhenClosed = NO;
     NSView* parent =
         [[NSView alloc] initWithFrame:NSMakeRect(0, 0, bridge.width(), bridge.height())];
+    [window.contentView addSubview:parent];
     host->attach_to_parent((__bridge void*)parent);
     pulp::format::configure_native_viewport(*host, bridge.size_hints());
     bridge.notify_attached();
@@ -559,11 +595,16 @@ OpenResult open_editor(Doc d, const char* /*ordering*/, bool design) {
         pump();
         out.frames.push_back(decode_png(host->capture_back_buffer_png()));
         out.sample_ticks.push_back(t + 1);
+        if (sampling_settled(out, store))
+            break;
     }
     out.repeat = decode_png(host->capture_back_buffer_png());
     out.all_stages_done = all_stages(store);
     host->detach();
     host.reset();
+    [parent release];
+    [window close];
+    [window release];
     return out;
 }
 
@@ -791,8 +832,10 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
     variants.push_back(Doc::settling_react_import);
 #endif
 
-    std::printf("\n== editor first frame A/B: %s (%d ticks of %lld ms, channel tolerance %d) ==\n",
-                kStack, kTicks, static_cast<long long>(kTickPeriod.count()), kChannelTolerance);
+    std::printf("\n== editor first frame A/B: %s (up to %d ticks of %lld ms, stopping after %d "
+                "identical samples; channel tolerance %d) ==\n",
+                kStack, kTicks, static_cast<long long>(kTickPeriod.count()), kStableSamples,
+                kChannelTolerance);
     std::printf("columns: viewport | document | requested/observed ordering | first-frame class | "
                 "ticks to settled |\n"
                 "         deferred stages run at first frame | settle API | px off background/"
@@ -818,7 +861,7 @@ TEST_CASE("Editor open: first presented frame, Pulp-UI vs Vellum-UI (measurement
                 if (o.skipped)
                     SKIP(o.skip_reason);
                 REQUIRE(o.frames.size() == o.sample_ticks.size());
-                REQUIRE(o.frames.size() >= static_cast<std::size_t>(kTicks));
+                REQUIRE(o.frames.size() >= static_cast<std::size_t>(kStableSamples));
                 if (o.first_frame_available)
                     REQUIRE(o.first_frame_tick >= 0);
                 if (o.first_frame_available)

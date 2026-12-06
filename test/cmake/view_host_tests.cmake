@@ -165,10 +165,26 @@ if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-plugin-view-first-frame-macos GROUP pulp-test-group-view-host-mac
         SOURCES test_plugin_view_host_first_frame_macos.mm
         LIBRARIES pulp::view "-framework AppKit")
+    # A closed plug-in editor releases its view and layer on every reopen, and
+    # a layer still held after close has given up its drawables. ARC for the
+    # weak references the test watches the view and layer through.
+    pulp_add_test_suite(pulp-test-plugin-view-teardown-macos GROUP pulp-test-group-view-host-mac
+        SOURCES test_plugin_view_host_teardown_macos.mm
+        LIBRARIES pulp::view "-framework AppKit")
+    set_source_files_properties(test_plugin_view_host_teardown_macos.mm
+        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     # The same contract for standalone app windows (WindowOptions::background_rgb).
     pulp_add_test_suite(pulp-test-window-host-first-frame-macos GROUP pulp-test-group-view-host-mac
         SOURCES test_window_host_first_frame_macos.mm
         LIBRARIES pulp::view "-framework AppKit")
+    # A destroyed standalone window host releases its window, view and layer
+    # on every reopen, and a layer still held after it has given up its
+    # drawables. ARC for the weak references the test watches them through.
+    pulp_add_test_suite(pulp-test-window-host-teardown-macos GROUP pulp-test-group-view-host-mac
+        SOURCES test_window_host_teardown_macos.mm
+        LIBRARIES pulp::view "-framework AppKit")
+    set_source_files_properties(test_window_host_teardown_macos.mm
+        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     # A plug-in editor's wheel event says whether its deltas are wheel lines
     # or points (MouseEvent::scroll_precise from hasPreciseScrollingDeltas).
     pulp_add_test_suite(pulp-test-plugin-view-wheel-macos GROUP pulp-test-group-view-host-mac
@@ -974,6 +990,51 @@ if(APPLE AND NOT IOS AND TARGET pulp::host AND PROJECT_IS_TOP_LEVEL)
             sh $<TARGET_FILE:pulp-host-lane-probe> ${CMAKE_CURRENT_BINARY_DIR}/host-lane-probe-missing)
     set_tests_properties(host-lane-probe-requires-plugins host-lane-probe-unloadable-bundle-is-setup-error
         PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+endif()
+
+# editor_ab.py (tools/editor-open): every gate passes a well-behaved candidate and fails the
+# defect it exists to catch, on synthetic probe runs. pulp-editor-ab-probe must refuse to run
+# without a plug-in (exit 2) and report an unloadable bundle as a load failure (exit 3) without
+# writing observations.
+if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-ab-gates
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
+        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+    endif()
+    # The probe target is defined later (tools/editor-open); test on the same condition it uses.
+    if(TARGET clap)
+        add_test(NAME editor-ab-probe-requires-plugin
+            COMMAND sh -c "\"$1\" >/dev/null 2>&1; test $? -eq 2" sh $<TARGET_FILE:pulp-editor-ab-probe>)
+        add_test(NAME editor-ab-probe-unloadable-bundle
+            COMMAND sh -c "rm -f \"$2\"; \"$1\" --format clap --plugin /nonexistent/Missing.clap --out \"$2\" >/dev/null 2>&1; test $? -eq 3 && test ! -e \"$2\""
+                sh $<TARGET_FILE:pulp-editor-ab-probe> ${CMAKE_CURRENT_BINARY_DIR}/editor-ab-missing.json)
+        set_tests_properties(editor-ab-probe-requires-plugin editor-ab-probe-unloadable-bundle
+            PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+        # The probe on its fixture plug-in (tools/editor-open/fixture): each fixture mode plants
+        # one behaviour and the named observation must report it. The first test opens no
+        # window; the second opens the editor in an off-screen window and is labelled windowed.
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME editor-ab-probe-fixture
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            set_tests_properties(editor-ab-probe-fixture PROPERTIES
+                LABELS "view;editor-open;tools" TIMEOUT 120)
+            add_test(NAME editor-ab-probe-fixture-windowed
+                COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture.py
+                    --windowed --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                    --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+            # Without a logged-in GUI session the windowed cases report a skip (77), never a pass.
+            # They open and drive a real editor many times, which takes minutes, so they run in
+            # the slow lane rather than on the per-PR gate.
+            set_tests_properties(editor-ab-probe-fixture-windowed PROPERTIES
+                LABELS "view;editor-open;tools;windowed;slow" TIMEOUT 300 SKIP_RETURN_CODE 77)
+        endif()
+    endif()
 endif()
 
 # Exact CLAP descriptor selection uses a hermetic multi-descriptor factory.

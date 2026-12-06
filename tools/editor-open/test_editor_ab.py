@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""Gate logic of editor_ab.py on synthetic probe runs: each gate passes a well-behaved candidate
+and fails the defect it exists to catch (its negative control)."""
+from __future__ import annotations
+
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import editor_ab  # noqa: E402
+
+
+def step(name, **kw):
+    s = {"name": name, "frames": 0, "presents": 0, "event_ms_total": 0.0, "event_ms_max": 0.0, "cpu_ms": 0.0,
+         "inval_full": 0, "cpu_draws": 0, "drawables_in_handler": 0, "presents_in_handler": 0,
+         "presents_within_half_refresh": 0, "watch_frames": 0, "watch_changed": 0, "block_ms_p99": 0.1, "block_cpu_ms_p99": 0.05,
+         "blocks_over_budget": 0, "resize_step_frames": [], "resize_step_main_ms": [], "note": ""}
+    s.update(kw)
+    return s
+
+
+def run(animating=True, **over):
+    """A well-behaved run: one knob drag, a live resize at one frame per step, two watch steps."""
+    r = {"schema_version": 2, "editor_open_ms": 50.0, "editor_first_frame_ms": 20.0, "editor_first_content_ms": 40.0, "load_ms": 4.0, "max_rss_bytes": 100 << 20,
+         "latency_samples": 0, "output_rms_db_editor_closed": -15.05, "state_ok": True, "attach_frames": 1,
+         "steps": [
+             step("audio_editor_closed"),
+             step("editor_open", frames=1, presents=1),
+             step("watch_static", watch_frames=90 if animating else 0, watch_changed=88 if animating else 0,
+                  presents=90 if animating else 0, note="watch: presented frames "),
+             step("knob", frames=20, presents=20, event_ms_total=10.0, event_ms_max=1.0),
+             step("live_resize", frames=10, presents=10, resize_step_frames=[1] * 10, resize_step_main_ms=[1.0] * 10),
+             step("idle_end", cpu_ms=100.0),
+             step("state"),
+         ]}
+    r.update(over)
+    return r
+
+
+def runs(n=5, **kw):
+    return [run(**kw) for _ in range(n)]
+
+
+def gate(a, b, name):
+    return next(g for g in editor_ab.gates(a, b) if g["gate"] == name)["verdict"]
+
+
+def with_step(r, name, **kw):
+    r = copy.deepcopy(r)
+    for s in r["steps"]:
+        if s["name"] == name:
+            s.update(kw)
+    return r
+
+
+class Gates(unittest.TestCase):
+    def test_identical_builds_pass_everything(self):
+        a = runs()
+        rows, gs = editor_ab.summarize(a, runs()), editor_ab.gates(a, runs())
+        self.assertEqual(editor_ab.verdict_of(rows, gs), 0, gs)
+
+    def test_drawable_inside_input_handler_fails(self):
+        b = [with_step(r, "knob", drawables_in_handler=17) for r in runs()]
+        self.assertEqual(gate(runs(), b, "input-handler-frames"), "FAIL")
+
+    def test_present_inside_resize_step_fails(self):
+        b = [with_step(r, "live_resize", presents_in_handler=3) for r in runs()]
+        self.assertEqual(gate(runs(), b, "input-handler-frames"), "FAIL")
+
+    def test_two_presents_in_one_refresh_fails(self):
+        b = [with_step(r, "knob", presents_within_half_refresh=6) for r in runs()]
+        self.assertEqual(gate(runs(), b, "present-per-refresh"), "FAIL")
+
+    def test_close_presents_as_rare_as_the_reference_pass(self):
+        a = [with_step(r, "knob", presents_within_half_refresh=2) for r in runs()]
+        b = [with_step(r, "knob", presents_within_half_refresh=1) for r in runs()]
+        self.assertEqual(gate(a, b, "present-per-refresh"), "pass")
+
+    def test_close_presents_while_opening_are_allowed(self):
+        b = [with_step(r, "editor_open", presents_within_half_refresh=4) for r in runs()]
+        self.assertEqual(gate(runs(), b, "present-per-refresh"), "pass")
+
+    def test_many_attach_frames_fail(self):
+        self.assertEqual(gate(runs(), runs(attach_frames=62), "attach-frames"), "FAIL")
+        self.assertEqual(gate(runs(), runs(attach_frames=1), "attach-frames"), "pass")
+
+    def test_several_frames_per_resize_step_fail(self):
+        b = [with_step(r, "live_resize", resize_step_frames=[2, 3, 4, 4, 4, 4, 4, 4, 4, 4]) for r in runs()]
+        self.assertEqual(gate(runs(), b, "resize-one-frame"), "FAIL")
+
+    def test_frozen_animation_fails_parity(self):
+        # A animates; B shows frames but none of them change, or shows none at all.
+        b1 = [with_step(r, "watch_static", watch_frames=91, watch_changed=0) for r in runs()]
+        b2 = [with_step(r, "watch_static", watch_frames=0, watch_changed=0, presents=0) for r in runs()]
+        self.assertEqual(gate(runs(), b1, "animation-parity"), "FAIL")
+        self.assertEqual(gate(runs(), b2, "animation-parity"), "FAIL")
+
+    def test_repainting_a_static_editor_fails(self):
+        a = runs(animating=False)
+        b = [with_step(r, "watch_static", presents=60, watch_frames=60, watch_changed=0) for r in runs(animating=False)]
+        self.assertEqual(gate(a, b, "idle-static"), "FAIL")
+        self.assertEqual(gate(a, runs(animating=False), "idle-static"), "pass")
+
+    def test_matching_a_reference_that_repaints_static_content_passes(self):
+        a = [with_step(r, "watch_static", presents=96, watch_frames=96, watch_changed=0) for r in runs(animating=False)]
+        b = [with_step(r, "watch_static", presents=100, watch_frames=100, watch_changed=1) for r in runs(animating=False)]
+        self.assertEqual(gate(a, b, "idle-static"), "pass")
+        b2 = [with_step(r, "watch_static", presents=190, watch_frames=190, watch_changed=0) for r in runs(animating=False)]
+        self.assertEqual(gate(a, b2, "idle-static"), "FAIL")
+
+    def test_missing_watch_step_is_inconclusive(self):
+        def strip(r):
+            r = copy.deepcopy(r)
+            r["steps"] = [s for s in r["steps"] if s["name"] != "watch_static"]
+            return r
+        a, b = [strip(r) for r in runs()], [strip(r) for r in runs()]
+        self.assertEqual(gate(a, b, "animation-parity"), "INCONCLUSIVE")
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(a, b), editor_ab.gates(a, b)), 3)
+
+    def test_audio_change_with_editor_closed_fails(self):
+        self.assertEqual(gate(runs(), runs(output_rms_db_editor_closed=-14.0), "audio-unchanged"), "FAIL")
+
+    def test_waiting_overruns_alone_do_not_fail(self):
+        b = [with_step(r, "knob", blocks_over_budget=11, blocks_over_budget_waiting=11) for r in runs()]
+        self.assertEqual(gate(runs(), b, "audio-unchanged"), "pass")
+
+    def test_computing_overruns_fail(self):
+        b = [with_step(r, "knob", blocks_over_budget=5, blocks_over_budget_waiting=0) for r in runs()]
+        self.assertEqual(gate(runs(), b, "audio-unchanged"), "FAIL")
+
+    def test_waiting_overruns_and_wall_clock_spikes_do_not_fail_the_aggregate(self):
+        # Preemption inflates wall time and makes overruns that waited; the CPU time is unchanged.
+        b = [with_step(r, "knob", blocks_over_budget=11, blocks_over_budget_waiting=11, block_ms_p99=9.0)
+             for r in runs()]
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(runs(), b), editor_ab.gates(runs(), b)), 0)
+
+    def test_computing_overruns_fail_the_aggregate(self):
+        b = [with_step(r, "knob", blocks_over_budget=5, blocks_over_budget_waiting=0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["blocks_over_budget_computing"], "FAIL")
+        self.assertEqual(editor_ab.verdict_of(editor_ab.summarize(runs(), b), editor_ab.gates(runs(), b)), 1)
+
+    def test_more_audio_cpu_per_block_fails(self):
+        b = [with_step(r, "knob", block_cpu_ms_p99=2.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["block_cpu_ms_p99_editor_in_use"], "FAIL")
+
+    def test_a_real_time_policy_that_did_not_take_is_inconclusive(self):
+        a = [dict(r, rt_audio={"requested": True, "applied": True, "kr": 0}) for r in runs()]
+        b = [dict(r, rt_audio={"requested": True, "applied": False, "kr": 4}) for r in runs()]
+        self.assertEqual(gate(a, b, "audio-unchanged"), "INCONCLUSIVE")
+        self.assertEqual(gate(a, [dict(r, rt_audio={"requested": True, "applied": True, "kr": 0}) for r in runs()],
+                              "audio-unchanged"), "pass")
+
+    def test_state_failure_fails(self):
+        b = runs()
+        b[2]["state_ok"] = False
+        self.assertEqual(gate(runs(), b, "state"), "FAIL")
+
+
+def cpu_run(**over):
+    r = run(**over)
+    for s in r["steps"]:
+        s["cpu_draws"], s["frames"], s["presents"] = s.get("presents", 0), 0, 0
+        s["resize_step_frames"] = []
+    r["attach_frames"] = 0
+    return r
+
+
+class CpuReference(unittest.TestCase):
+    def test_a_cpu_reference_counts_its_draws_as_frames(self):
+        a = [cpu_run() for _ in range(5)]
+        rows = editor_ab.summarize(a, runs())
+        self.assertEqual(next(r for r in rows if r["metric"] == "interaction_presents")["verdict"], "pass")
+        self.assertEqual(gate(a, runs(), "attach-frames"), "pass")
+        self.assertEqual(gate(a, runs(attach_frames=4), "attach-frames"), "FAIL")
+
+    def test_double_presents_still_fail_against_a_cpu_reference(self):
+        a = [cpu_run() for _ in range(5)]
+        b = [with_step(r, "knob", presents_within_half_refresh=5) for r in runs()]
+        self.assertEqual(gate(a, b, "present-per-refresh"), "FAIL")
+
+
+class Ratchet(unittest.TestCase):
+    def row(self, rows, name):
+        return next(r for r in rows if r["metric"] == name)
+
+    def test_slower_open_beyond_floor_fails(self):
+        rows = editor_ab.summarize(runs(), runs(editor_first_content_ms=300.0))
+        self.assertEqual(self.row(rows, "editor_open_to_content_ms")["verdict"], "FAIL")
+
+    def test_noise_inside_floor_passes(self):
+        a = [run(editor_first_content_ms=v) for v in (40, 45, 50, 55, 60)]
+        b = [run(editor_first_content_ms=v) for v in (52, 54, 56, 58, 60)]
+        self.assertEqual(self.row(editor_ab.summarize(a, b), "editor_open_to_content_ms")["verdict"], "pass")
+
+    def test_a_fast_attach_that_shows_nothing_is_not_a_fast_open(self):
+        # A presents its first content 30 ms after create although it attaches in 20 ms; B attaches
+        # in 70 ms and shows content at 60. Judged on content, B is slower; on attach it would hide.
+        a = runs(editor_open_ms=20.0, editor_first_content_ms=30.0)
+        b = runs(editor_open_ms=70.0, editor_first_content_ms=60.0)
+        self.assertEqual(self.row(editor_ab.summarize(a, b), "editor_open_to_content_ms")["verdict"], "FAIL")
+
+    def test_no_content_ever_is_inconclusive(self):
+        rows = editor_ab.summarize(runs(), runs(editor_first_content_ms=-1))
+        self.assertEqual(self.row(rows, "editor_open_to_content_ms")["verdict"], "INCONCLUSIVE")
+
+    def test_cold_load_cannot_widen_the_warm_floor(self):
+        # A's cold run is slow; the warm row ignores it, so a B 4x slower when warm still fails.
+        a = [run(load_ms=500.0)] + [run(load_ms=4.0) for _ in range(4)]
+        b = [run(load_ms=500.0)] + [run(load_ms=16.0) for _ in range(4)]
+        self.assertEqual(self.row(editor_ab.summarize(a, b), "load_ms_warm")["verdict"], "FAIL")
+
+    def test_invalidation_count_is_informational(self):
+        b = [with_step(r, "knob", inval_full=1700) for r in runs()]
+        self.assertEqual(self.row(editor_ab.summarize(runs(), b), "interaction_inval_full")["verdict"], "info")
+
+
+def frame(step, thumb="40", w=600, h=400, uniform=False):
+    return {"t": 0.0, "step": step, "w": w, "h": h, "uniform": uniform, "thumb": thumb * (32 * 24)}
+
+
+def frames_ok():
+    """Open at the final size, then a knob drag that changes content steadily."""
+    fs = [frame("editor_open"), frame("editor_open")]
+    fs += [frame("knob", thumb=f"{0x40 + 4 * i:02x}") for i in range(10)]
+    return {"checked_frames": fs}
+
+
+def accounted(check):
+    """A --check-frames run whose every presented frame was read back."""
+    c = dict(check)
+    n = len(c.get("checked_frames", []))
+    c.setdefault("opens_frames", {"frames_expected": n, "frames_observed": n, "frames_unreadable": 0})
+    c.setdefault("steps", [])
+    return c
+
+
+def fgate(a, b, name):
+    return next(g for g in editor_ab.frame_gates(accounted(a), accounted(b)) if g["gate"] == name)["verdict"]
+
+
+class FrameGates(unittest.TestCase):
+    def test_clean_frames_pass(self):
+        for n in ("no-empty-frame", "no-flash", "size-stable"):
+            self.assertEqual(fgate(frames_ok(), frames_ok(), n), "pass", n)
+
+    def test_a_blank_frame_after_content_fails(self):
+        b = frames_ok()
+        b["checked_frames"].insert(5, frame("knob", thumb="00", uniform=True))
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "FAIL")
+
+    def test_a_background_only_frame_after_content_fails(self):
+        b = frames_ok()
+        f = frame("knob")
+        f["nondominant_pct"] = 0.8  # chrome lines on a cleared canvas: not uniform, still empty
+        b["checked_frames"].insert(5, f)
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "FAIL")
+
+    def test_blank_frames_before_first_content_are_allowed(self):
+        b = frames_ok()
+        b["checked_frames"].insert(0, frame("editor_open", thumb="00", uniform=True))
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "pass")
+
+    def test_a_cleared_canvas_for_two_frames_is_a_flash(self):
+        # bars, cleared, cleared, bars: a canvas clear presented between the clear and its redraw.
+        fs = [frame("editor_open"), frame("band_draw", "60"), frame("band_draw", "60"),
+              frame("band_draw", "20"), frame("band_draw", "20"), frame("band_draw", "60"), frame("band_draw", "60")]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-flash"), "FAIL")
+        self.assertEqual(len(editor_ab.flashes(fs)), 1)
+
+    def test_a_reopen_warming_up_into_the_closed_picture_is_not_a_flash(self):
+        # The closed editor's last frame shows the band; the reopened one shows it after two
+        # frames. The new instance's first frames are not a flash of the old one.
+        fs = [frame("editor_open", "60"), frame("knob", "60"), frame("reopen_close_0", "60"),
+              frame("reopen_0", "40"), frame("reopen_0", "40"), frame("reopen_0", "60"), frame("reopen_0", "60")]
+        self.assertEqual(editor_ab.flashes(fs), [])
+
+    def test_a_flash_inside_a_reopened_editor_still_counts(self):
+        fs = [frame("reopen_close_0", "60"), frame("reopen_0", "60"), frame("reopen_0", "60"),
+              frame("reopen_0", "20"), frame("reopen_0", "60"), frame("reopen_0", "60")]
+        self.assertEqual(len(editor_ab.flashes(fs)), 1)
+
+    def test_steady_animation_is_not_a_flash(self):
+        fs = [frame("watch", f"{0x20 + 3 * i:02x}") for i in range(20)]
+        self.assertEqual(editor_ab.flashes(fs), [])
+
+    def test_a_size_pop_while_opening_fails(self):
+        b = frames_ok()
+        b["checked_frames"].insert(0, frame("editor_open", w=300, h=200))
+        self.assertEqual(fgate(frames_ok(), b, "size-stable"), "FAIL")
+
+    def test_blank_frames_while_closing_fail(self):
+        b = frames_ok()
+        b["checked_frames"] += [frame("end", thumb="00", uniform=True)] * 3
+        self.assertEqual(fgate(frames_ok(), b, "close-clean"), "FAIL")
+        self.assertEqual(fgate(frames_ok(), b, "no-empty-frame"), "pass")
+
+    def test_frames_from_a_layer_in_no_window_are_not_judged(self):
+        b = frames_ok()
+        f = frame("editor_open", w=300, h=200)
+        f["in_window"] = False  # an AU view drawing before it is attached
+        b["checked_frames"].insert(0, f)
+        self.assertEqual(fgate(frames_ok(), b, "size-stable"), "pass")
+
+    def test_a_driver_still_presenting_after_close_fails(self):
+        a = runs()
+        b = [with_step(r, "state", drawables_no_window=0) for r in runs()]
+        for r in b:
+            r["steps"].append(step("end", drawables_no_window=40))
+        for r in a:
+            r["steps"].append(step("end", drawables_no_window=0))
+        self.assertEqual(gate(a, b, "no-window-after-close"), "FAIL")
+
+    def test_no_check_run_is_inconclusive(self):
+        self.assertEqual(fgate({}, {}, "no-flash"), "INCONCLUSIVE")
+
+
+def reopens(content=150.0, foot_step=5.0, layer_step=1):
+    return [{"attached_ms": 50.0, "first_content_ms": content, "attach_frames": 1,
+             "footprint_after_close_mb": 300.0 + foot_step * k, "layers_alive_after_close": 1 + layer_step * k}
+            for k in range(5)]
+
+
+class FrameEvidence(unittest.TestCase):
+    def gate_of(self, a, b, name="no-empty-frame"):
+        return next(g for g in editor_ab.frame_gates(a, b) if g["gate"] == name)["verdict"]
+
+    def test_unreadable_frames_make_the_frame_gates_inconclusive(self):
+        b = accounted(frames_ok())
+        b["opens_frames"] = {"frames_expected": 14, "frames_observed": 12, "frames_unreadable": 2}
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "INCONCLUSIVE")
+
+    def test_no_frames_and_no_cpu_drawing_is_inconclusive_not_cpu_drawn(self):
+        b = {"checked_frames": [], "opens_frames": {"frames_expected": 0, "frames_observed": 0, "frames_unreadable": 0},
+             "steps": [step("editor_open")]}
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "INCONCLUSIVE")
+
+    def test_a_cpu_drawn_editor_is_not_applicable(self):
+        b = {"checked_frames": [], "opens_frames": {"frames_expected": 0, "frames_observed": 0, "frames_unreadable": 0},
+             "steps": [step("editor_open", cpu_draws=3)]}
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "n/a")
+
+    def test_a_reopen_with_frames_presented_and_none_read_is_inconclusive(self):
+        b = accounted(frames_ok())
+        b["reopens"] = [{"index": 0, "ok": True, "frames_expected": 5, "frames_observed": 0, "frames_unreadable": 0}]
+        self.assertEqual(self.gate_of(accounted(frames_ok()), b), "INCONCLUSIVE")
+
+
+class ProbeContract(unittest.TestCase):
+    def test_a_rejected_resize_is_not_one_frame_per_step(self):
+        b = [with_step(r, "live_resize", resize_results=["ok"] * 5 + ["rejected"] * 5) for r in runs()]
+        self.assertEqual(gate(runs(), b, "resize-one-frame"), "FAIL")
+
+    def test_render_errors_make_the_audio_gates_inconclusive(self):
+        b = [dict(r, render_errors=3) for r in runs()]
+        self.assertEqual(gate(runs(), b, "audio-unchanged"), "INCONCLUSIVE")
+
+    def test_drawing_after_the_final_close_fails(self):
+        a = [dict(r, steps=r["steps"] + [step("final_close", drawables_no_window=0)]) for r in runs()]
+        b = [dict(r, steps=r["steps"] + [step("final_close", drawables_no_window=4)]) for r in runs()]
+        self.assertEqual(gate(a, b, "no-window-after-close"), "FAIL")
+
+    def test_the_final_close_is_not_an_interaction(self):
+        b = [dict(r, steps=r["steps"] + [step("final_close", frames=40, presents=40, event_ms_total=50.0)]) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["interaction_presents"], "pass")
+        self.assertEqual(rows["interaction_main_ms"], "pass")
+
+    def test_a_run_from_another_probe_schema_is_refused(self):
+        saved = {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": [dict(r, schema_version=1) for r in runs(3)]}}}
+        self.assertIn("schema", editor_ab.validate_saved(saved))
+
+
+class Reopen(unittest.TestCase):
+    def test_same_as_reference_passes(self):
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens()), "reopen"), "pass")
+
+    def test_slower_reopen_fails(self):
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens(content=400.0)), "reopen"), "FAIL")
+
+    def test_faster_memory_growth_fails(self):
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=reopens(foot_step=20.0)), "reopen"), "FAIL")
+
+    def test_a_failed_first_reopen_attempt_fails(self):
+        def failing():
+            rs = reopens()
+            rs[0] = dict(rs[0], ok=False, first_content_ms=-1.0)
+            return rs
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=failing()), "reopen"), "FAIL")
+
+    def test_a_reopen_that_attaches_but_never_shows_content_fails(self):
+        def blank():
+            rs = reopens()
+            rs[-1] = dict(rs[-1], first_content_ms=-1.0)
+            return rs
+        self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=blank()), "reopen"), "FAIL")
+
+    def test_leaking_a_layer_per_reopen_fails(self):
+        self.assertEqual(gate(runs(reopens=reopens(layer_step=0)), runs(reopens=reopens(layer_step=1)), "reopen"), "FAIL")
+
+    def test_blank_frames_before_a_reopen_shows_content_are_allowed(self):
+        fs = [frame("editor_open"), frame("knob"), frame("reopen_close_0"),
+              frame("reopen_0", thumb="00", uniform=True), frame("reopen_0")]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-empty-frame"), "pass")
+
+    def test_a_reopen_that_never_shows_content_fails(self):
+        fs = [frame("editor_open"), frame("knob"), frame("reopen_0", thumb="00", uniform=True)]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "no-empty-frame"), "FAIL")
+
+    def test_a_size_pop_on_reopen_fails(self):
+        fs = [frame("editor_open"), frame("reopen_0", w=300, h=200), frame("reopen_0")]
+        self.assertEqual(fgate(frames_ok(), {"checked_frames": fs}, "size-stable"), "FAIL")
+
+
+def write_wav(path, frames, rate=48000, right=None):
+    import struct as st
+    right = frames if right is None else right
+    data = st.pack(f"<{len(frames) * 2}f", *[v for f, g in zip(frames, right) for v in (f, g)])
+    hdr = (b"RIFF" + st.pack("<I", 36 + len(data)) + b"WAVEfmt " + st.pack("<IHHIIHH", 16, 3, 2, rate, rate * 8, 8, 32)
+           + b"data" + st.pack("<I", len(data)))
+    Path(path).write_bytes(hdr + data)
+
+
+def audio_run(tmp, name, event_ms, gain_after=1.0, rate=48000, right_sign_after=1.0):
+    """A 1 s render whose level steps up at the first input event (a scripted parameter change).
+    right_sign_after flips the right channel after the event: an RMS-preserving right-only change."""
+    import math as m
+    n = rate
+    ev = int(event_ms * rate / 1000)
+    frames = [0.25 * m.sin(2 * m.pi * 440 * i / rate) * (1.0 if i < ev else 2.0 * gain_after) for i in range(n)]
+    right = [v * (1.0 if i < ev else right_sign_after) for i, v in enumerate(frames)]
+    path = Path(tmp) / f"{name}.wav"
+    write_wav(path, frames, rate, right)
+    r = run()
+    r["audio_start_ms"] = 1000.0
+    r["steps"][3]["event_spans"] = [[1000.0 + event_ms, 1.0]]
+    r["_wav"] = str(path)
+    return r
+
+
+class AudioWithEditor(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def test_a_later_open_is_not_an_audio_difference(self):
+        a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
+        b = [audio_run(self.tmp, f"b{i}", 400.0) for i in range(3)]  # the whole script 100 ms later
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+        ev = next(g for g in editor_ab.gates(a, b) if g["gate"] == "audio-with-editor")["evidence"]
+        self.assertIn("100.0", ev)
+
+    def test_an_altered_audio_path_fails_after_alignment(self):
+        a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
+        b = [audio_run(self.tmp, f"c{i}", 400.0, gain_after=0.8) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "FAIL")
+
+    def test_a_right_channel_only_change_fails(self):
+        a = [audio_run(self.tmp, f"a{i}", 300.0) for i in range(3)]
+        b = [audio_run(self.tmp, f"r{i}", 300.0, right_sign_after=-1.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "FAIL")
+
+    def test_too_little_common_audio_is_inconclusive(self):
+        a = [audio_run(self.tmp, f"a{i}", 800.0) for i in range(3)]  # 200 ms left after the event
+        b = [audio_run(self.tmp, f"s{i}", 800.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "INCONCLUSIVE")
+
+
+class ZeroObservations(unittest.TestCase):
+    def test_an_empty_scale_list_is_refused(self):
+        for text in ("", " , ", "0", "-1", "two", "2,2"):
+            with self.assertRaises(ValueError):
+                editor_ab.parse_scales(text)
+        self.assertEqual(editor_ab.parse_scales("1, 2"), ["1", "2"])
+
+    def test_cli_refuses_empty_scales_before_running_anything(self):
+        with self.assertRaises(SystemExit) as cm:
+            editor_ab.main(["--a", "x", "--b", "y", "--format", "clap", "--scales", ",", "--probe", "/nonexistent"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_replay_of_an_empty_runs_map_is_a_setup_error(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for saved in ({"meta": {"label": "x"}, "runs": {}},
+                          {"meta": {"label": "x", "scales": ["1", "2"]}, "runs": {"1": {"a": runs(3), "b": runs(3)}}},
+                          {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": []}}},
+                          {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": [{"steps": []}] * 3}}}):
+                p = Path(d) / "r.json"
+                p.write_text(json.dumps(saved), encoding="utf-8")
+                self.assertEqual(editor_ab.main(["--evaluate", str(p)]), 2, saved)
+
+    def test_replay_of_a_complete_file_still_judges(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.json"
+            p.write_text(json.dumps({"meta": {"label": "x", "a": "A", "b": "B", "format": "clap", "runs": 5, "scales": ["1"]},
+                                     "runs": {"1": {"a": runs(5), "b": runs(5)}}}), encoding="utf-8")
+            self.assertIn(editor_ab.main(["--evaluate", str(p)]), (0, 1, 3))
+
+
+class BundleIdentity(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for b in ("Foo.clap", "Foo.clap2.clap"):
+            (self.root / b / "Contents" / "MacOS").mkdir(parents=True)
+            (self.root / b / "Contents" / "MacOS" / "Foo").write_bytes(b"")
+        (self.root / "Foo.clap" / "Contents" / "Frameworks").mkdir()
+        (self.root / "Foo.clap" / "Contents" / "Frameworks" / "libx.dylib").write_bytes(b"")
+
+    def img(self, bundle, rel):
+        return str(self.root / bundle / rel)
+
+    def test_the_requested_bundle_passes(self):
+        imgs = "|".join([self.img("Foo.clap", "Contents/MacOS/Foo"), self.img("Foo.clap", "Contents/Frameworks/libx.dylib"),
+                         "/usr/lib/libSystem.B.dylib"])
+        self.assertIsNone(editor_ab.foreign_images(str(self.root / "Foo.clap"), imgs))
+
+    def test_a_similarly_named_bundle_is_foreign(self):
+        # The requested bundle's executable loaded too; only ancestry can tell the other one apart.
+        imgs = "|".join([self.img("Foo.clap", "Contents/MacOS/Foo"), self.img("Foo.clap2.clap", "Contents/MacOS/Foo")])
+        self.assertIsNotNone(editor_ab.foreign_images(str(self.root / "Foo.clap"), imgs))
+
+    def test_a_bundle_whose_executable_never_loaded_is_refused(self):
+        imgs = self.img("Foo.clap", "Contents/Frameworks/libx.dylib")
+        self.assertIsNotNone(editor_ab.foreign_images(str(self.root / "Foo.clap"), imgs))
+
+
+class QuietWindow(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import quiet_window
+        self.qw = quiet_window
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "QUIET-WINDOW"
+
+    def write(self, owner, end_offset_min):
+        import datetime as dt
+        now = dt.datetime.now().astimezone()  # clock-ok: windows are written relative to now, so the date never matters
+        self.path.write_text(f"owner: {owner}\nstart: {now.isoformat()}\n"
+                             f"expected_end: {(now + dt.timedelta(minutes=end_offset_min)).isoformat()}\nreason: test\n",
+                             encoding="utf-8")
+
+    def test_no_window_is_clear(self):
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "clear")
+
+    def test_own_window_does_not_block(self):
+        self.write("me", 60)
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "own")
+
+    def test_someone_elses_window_blocks_until_closed(self):
+        self.write("other", 60)
+        sleeps = []
+
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 3:
+                self.path.unlink()
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None, sleep=sleep), "clear")
+        self.assertEqual(len(sleeps), 3)
+
+    def test_an_abandoned_window_does_not_stall_the_host(self):
+        self.write("other", -45)  # ended 45 minutes ago and never closed
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None), "stale")
+
+    def test_close_through_a_symlink_removes_the_shared_flag(self):
+        # A host links ~/.config/pulp/QUIET-WINDOW to a shared flag. Unlinking the link instead of
+        # the flag left the window open for every other reader of the shared path.
+        shared = self.path.parent / "shared-QUIET-WINDOW"
+        self.path = shared
+        self.write("me", 60)
+        link = shared.parent / "link-QUIET-WINDOW"
+        link.symlink_to(shared)
+        self.assertEqual(self.qw.close_window(link, "me"), 0)
+        self.assertFalse(shared.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertIsNone(self.qw.read(link))
+
+    def test_open_through_a_symlink_writes_the_shared_flag_and_keeps_the_link(self):
+        shared = self.path.parent / "shared-QUIET-WINDOW"
+        link = self.path.parent / "link-QUIET-WINDOW"
+        link.symlink_to(shared)  # dangling until the first window
+        self.assertEqual(self.qw.open_window(link, "me", 30, "test"), 0)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.qw.read(shared)["owner"], "me")
+
+    def test_concurrent_opens_have_one_winner(self):
+        import threading
+        results = []
+        barrier = threading.Barrier(8)
+
+        def go(i):
+            barrier.wait()
+            results.append(self.qw.open_window(self.path, f"agent{i}", 30, "test"))
+        threads = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(results), [0] + [1] * 7)
+
+    def test_close_leaves_a_window_someone_else_opened(self):
+        self.write("other", 60)
+        self.assertEqual(self.qw.close_window(self.path, "me"), 1)
+        self.assertEqual(self.qw.read(self.path)["owner"], "other")
+
+    def test_interrupted_publication_leaves_no_partial_record(self):
+        from unittest import mock
+        self.write("me", 60)
+        before = self.path.read_text(encoding="utf-8")
+        with mock.patch.object(self.qw.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.qw.open_window(self.path, "me", 90, "extend")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        self.assertEqual([p.name for p in self.path.parent.iterdir() if p.name.startswith(".quiet-window-")], [])
+
+    def test_an_old_malformed_record_does_not_stall_the_host(self):
+        import os
+        self.path.write_text("", encoding="utf-8")
+        old = self.path.stat().st_mtime - 600
+        os.utime(self.path, (old, old))
+
+        def sleep(_):
+            raise AssertionError("waited on an abandoned malformed record")
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None, sleep=sleep), "stale")
+
+    def test_a_fresh_malformed_record_still_waits(self):
+        self.path.write_text("garbage\n", encoding="utf-8")
+        sleeps = []
+
+        def sleep(_):
+            sleeps.append(1)
+            self.path.unlink()
+        self.assertEqual(self.qw.wait_for_quiet("me", path=self.path, log=lambda m: None, sleep=sleep), "clear")
+        self.assertEqual(len(sleeps), 1)
+
+
+class OwnGroupRunner(unittest.TestCase):
+    """run_in_own_group leaves nothing of the probe's process group behind."""
+
+    def helper_alive(self, pid_file):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import process_liveness
+        return process_liveness.pid_alive(int(Path(pid_file).read_text(encoding="utf-8"))) is True
+
+    def test_a_helper_is_reaped_on_normal_exit(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = Path(d) / "helper.pid"
+            code = ("import subprocess, sys, pathlib; "
+                    "h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                    f"pathlib.Path({str(pid_file)!r}).write_text(str(h.pid))")
+            r = editor_ab.run_in_own_group([sys.executable, "-c", code], timeout=30)
+            self.assertEqual(r.returncode, 0)
+            self.assertFalse(self.helper_alive(pid_file))
+
+    def test_a_timeout_stops_the_group(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = Path(d) / "helper.pid"
+            code = ("import subprocess, sys, pathlib, time; "
+                    "h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                    f"pathlib.Path({str(pid_file)!r}).write_text(str(h.pid)); time.sleep(60)")
+            r = editor_ab.run_in_own_group([sys.executable, "-c", code], timeout=2)
+            self.assertEqual(r.returncode, 124)
+            self.assertFalse(self.helper_alive(pid_file))
+
+
+if __name__ == "__main__":
+    unittest.main()
