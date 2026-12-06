@@ -20,6 +20,23 @@ A's own run-to-run spread, and the behaviour gates each name the defect they cat
 `--rt-audio` for audio verdicts: it gives the audio thread the scheduling a DAW gives it, so host
 load cannot read as a plug-in overrun.
 
+What the comparison controls for, so a difference is the plug-in's and not the harness's:
+
+- Load time is measured after the probe loads every system library any Mach-O in the bundle links
+  (`preloaded` in each run), as a host has them loaded already; both builds are treated the same.
+- Each bundle's code-directory hash is pinned when the comparison starts, and a run refuses a
+  bundle rebuilt or replaced at the same path.
+- Editor creation, attach, window ordering and close each drain their own autorelease pool, as a
+  host's event loop does, so a closed editor is not kept alive by the probe.
+- Layers alive 400 ms after a reopen's close measure teardown latency and are reported; retention
+  is the gated count after the final close, polled until it settles (at most 2 s).
+- An editor that paints by setting CGImage layer contents counts those as CPU frames
+  (`cpu_contents`) beside `drawRect:` draws, and its first non-blank image is first content.
+- Presents are also judged per second over the interaction steps, since an editor that animates
+  at vsync presents in proportion to how long a step lasts.
+- `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
+  each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
+
 Copy `editor_ab.py` together with `quiet_window.py` if you run them from another directory.
 
 ## Quiet windows

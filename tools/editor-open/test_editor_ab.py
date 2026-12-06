@@ -398,8 +398,12 @@ class Reopen(unittest.TestCase):
             return rs
         self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=blank()), "reopen"), "FAIL")
 
-    def test_leaking_a_layer_per_reopen_fails(self):
-        self.assertEqual(gate(runs(reopens=reopens(layer_step=0)), runs(reopens=reopens(layer_step=1)), "reopen"), "FAIL")
+    def test_layers_alive_per_reopen_are_reported_not_gated(self):
+        # Retention is judged after the final close (Retention); the per-reopen count is latency.
+        ev = next(g for g in editor_ab.gates(runs(reopens=reopens(layer_step=0)), runs(reopens=reopens(layer_step=1)))
+                  if g["gate"] == "reopen")
+        self.assertEqual(ev["verdict"], "pass")
+        self.assertIn("teardown latency", ev["evidence"])
 
     def test_blank_frames_before_a_reopen_shows_content_are_allowed(self):
         fs = [frame("editor_open"), frame("knob"), frame("reopen_close_0"),
@@ -674,6 +678,103 @@ class OwnGroupRunner(unittest.TestCase):
             r = editor_ab.run_in_own_group([sys.executable, "-c", code], timeout=2)
             self.assertEqual(r.returncode, 124)
             self.assertFalse(self.helper_alive(pid_file))
+
+
+class Preload(unittest.TestCase):
+    """System libraries the bundle's images link are loaded before the plug-in's load is timed."""
+
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.b = Path(tmp.name) / "P.clap"
+        (self.b / "Contents" / "MacOS").mkdir(parents=True)
+        (self.b / "Contents" / "MacOS" / "P").write_bytes(b"")
+        (self.b / "Contents" / "MacOS" / "libvellum-x.dylib").write_bytes(b"")
+        self.links = {
+            "P": ["@rpath/libvellum-x.dylib", "/usr/lib/libSystem.B.dylib",
+                  "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"],
+            "libvellum-x.dylib": ["@rpath/libvellum-x.dylib",
+                                  "/System/Library/Frameworks/GameController.framework/Versions/A/GameController",
+                                  "@loader_path/../Frameworks/libother.dylib"],
+        }
+
+    def linked(self, path):
+        return self.links.get(Path(path).name, [])
+
+    def test_a_framework_only_a_dylib_links_is_preloaded(self):
+        libs = editor_ab.preload_list(self.b, linked=self.linked)
+        self.assertIn("/System/Library/Frameworks/GameController.framework/Versions/A/GameController", libs)
+        self.assertIn("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", libs)
+
+    def test_non_system_names_are_never_preloaded(self):
+        libs = editor_ab.preload_list(self.b, linked=self.linked)
+        self.assertTrue(all(x.startswith(("/System/", "/usr/lib/")) for x in libs), libs)
+
+    def test_a_run_that_does_not_record_its_preloads_is_refused(self):
+        import tempfile, json as js, types
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "probe"
+            out = Path(d) / "o.json"
+            fake.write_text("#!/bin/sh\n"
+                            "while [ $# -gt 0 ]; do [ \"$1\" = --out ] && o=\"$2\"; shift; done\n"
+                            f"cat > \"$o\" <<'EOF'\n{js.dumps({'schema_version': 2, 'steps': [{'name': 'x'}]})}\nEOF\n",
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            args = types.SimpleNamespace(owner=None, format="clap", script=None, instrument=False, rt_audio=False)
+            with self.assertRaises(SystemExit) as cm:
+                editor_ab.run_probe(fake, args, str(self.b), 2, str(out), str(Path(d) / "o.wav"))
+            self.assertIn("preloaded", str(cm.exception))
+
+    def test_a_bundle_with_no_images_preloads_nothing(self):
+        self.assertEqual(editor_ab.preload_list(self.b.parent / "missing.clap", linked=self.linked), [])
+
+
+class PresentRate(unittest.TestCase):
+    def test_a_longer_drag_at_the_same_rate_is_not_extra_presents(self):
+        # B's drag lasts 10 ms longer and so catches one more vsync: same rate, not more work.
+        a = [with_step(r, "knob", presents=34, frames=34, duration_ms=575.0) for r in runs()]
+        b = [with_step(r, "knob", presents=35, frames=35, duration_ms=591.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["interaction_presents_per_s"], "pass")
+
+    def test_a_higher_rate_fails(self):
+        a = [with_step(r, "knob", presents=34, frames=34, duration_ms=575.0) for r in runs()]
+        b = [with_step(r, "knob", presents=60, frames=60, duration_ms=575.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["interaction_presents_per_s"], "FAIL")
+
+
+class Retention(unittest.TestCase):
+    def test_slow_teardown_after_a_reopen_close_is_not_a_leak(self):
+        # A's layers die more slowly (1..5 alive at 400 ms); B's die at once. Neither is kept.
+        a = runs(reopens=reopens(layer_step=1))
+        b = runs(reopens=reopens(layer_step=0))
+        self.assertEqual(gate(a, b, "reopen"), "pass")
+        self.assertEqual(gate(b, a, "reopen"), "pass")
+
+    def test_a_layer_kept_after_the_final_close_fails(self):
+        a = [dict(r, layers_alive_after_final_close=0) for r in runs()]
+        b = [dict(r, layers_alive_after_final_close=1) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["layers_alive_after_final_close"], "FAIL")
+        b0 = [dict(r, layers_alive_after_final_close=0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b0)}
+        self.assertEqual(rows["layers_alive_after_final_close"], "pass")
+
+
+class SameBuild(unittest.TestCase):
+    def test_a_bundle_rebuilt_at_the_same_path_is_refused(self):
+        pinned = {"/x/P.clap": "aaa"}
+        with self.assertRaises(SystemExit):
+            editor_ab.check_same_build("/x/P.clap", pinned, cdhash=lambda b: "bbb")
+
+    def test_the_same_build_runs(self):
+        editor_ab.check_same_build("/x/P.clap", {"/x/P.clap": "aaa"}, cdhash=lambda b: "aaa")
+
+    def test_cdhash_reads_a_signed_bundle(self):
+        # Control for the real reader: a system binary is always signed.
+        self.assertTrue(editor_ab.bundle_cdhash("/bin/ls"))
 
 
 if __name__ == "__main__":

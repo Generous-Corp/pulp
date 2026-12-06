@@ -103,10 +103,16 @@ def smax(run, pred, key):
     return max(v) if v else 0.0
 
 
+def cpu_frames(step):
+    """CPU-painted frames in a step: drawRect: calls plus CGImage contents set on an editor layer."""
+    return step.get("cpu_draws", 0) + step.get("cpu_contents", 0)
+
+
 def cpu_drawn(run):
-    """An editor that drew on the CPU (drawRect:) and presented no Metal frame at all."""
+    """An editor that painted on the CPU (drawRect:, or CGImage layer contents) and presented no
+    Metal frame at all."""
     return (sum(s.get("frames", 0) for s in run["steps"]) == 0
-            and sum(s.get("cpu_draws", 0) for s in run["steps"]) > 0)
+            and sum(cpu_frames(s) for s in run["steps"]) > 0)
 
 
 def smax_present(run, pred, key):
@@ -125,10 +131,28 @@ def rt_policy_problem(runs):
     return None
 
 
+def step_value(run, name, key):
+    v = [s[key] for s in run["steps"] if s["name"] == name and s.get(key, -1) >= 0]
+    return v[0] if v else None
+
+
+def gfx_sum(run, pred):
+    v = [s["gfx_dirty_mb"] + s["gfx_reclaimable_mb"] for s in run["steps"]
+         if pred(s["name"]) and s.get("gfx_dirty_mb", -1) >= 0 and s.get("gfx_reclaimable_mb", -1) >= 0]
+    return max(v) if v else None
+
+
+def gfx_max(run, pred, key):
+    v = [s[key] for s in run["steps"] if pred(s["name"]) and s.get(key, -1) >= 0]
+    return max(v) if v else None
+
+
 def frames_of(run, pred):
     """Frames an editor produced in the matching steps: Metal presents, or drawRect: calls for a
     CPU-drawn editor, so a CPU reference is not read as one that never draws."""
-    return ssum(run, pred, "cpu_draws" if cpu_drawn(run) else "presents")
+    if cpu_drawn(run):
+        return sum(cpu_frames(s) for s in steps(run, pred))
+    return ssum(run, pred, "presents")
 
 
 def incomplete_reopens(per_run):
@@ -156,6 +180,20 @@ METRICS = [
     ("editor_open_to_content_ms", lambda r: r.get("editor_first_content_ms", -1) if r.get("editor_first_content_ms", -1) >= 0 else None, 2.0, True),
     ("load_ms_warm", None, 1.0, True),            # computed from runs 1..N, see summarize()
     ("max_rss_mb", lambda r: r["max_rss_bytes"] / 1048576, 4.0, True),
+    # Close: the wall time of each close the probe drove (reopen closes and the final close).
+    ("close_ms", lambda r: median([s["close_ms"] for s in r["steps"] if s.get("close_ms", -1) >= 0]), 5.0, True),
+    # Reopen to first content, per reopen attempt that reached content.
+    ("reopen_to_content_ms", lambda r: median([x["first_content_ms"] for x in r.get("reopens", [])
+                                               if x.get("ok", True) and x.get("first_content_ms", -1) >= 0]), 2.0, True),
+    # Footprint after open and after the interaction steps (informational).
+    ("footprint_after_open_mb", lambda r: step_value(r, "editor_open", "footprint_end_mb"), 0.0, False),
+    ("footprint_after_interaction_mb", lambda r: max([s["footprint_end_mb"] for s in r["steps"]
+                                                      if interaction(s["name"]) and s.get("footprint_end_mb", -1) > 0] or [0]) or None, 0.0, False),
+    # The GPU pool flips between dirty and reclaimable run to run; dirty plus reclaimable is the
+    # allocation (gated), dirty is shown beside it. Needs EDITOR_AB_FOOTPRINT_DETAIL=1.
+    ("gfx_alloc_after_open_mb", lambda r: gfx_sum(r, lambda n: n == "editor_open"), 4.0, True),
+    ("gfx_alloc_after_interaction_mb", lambda r: gfx_sum(r, interaction), 4.0, True),
+    ("gfx_dirty_after_interaction_mb", lambda r: gfx_max(r, interaction, "gfx_dirty_mb"), 0.0, False),
     ("interaction_main_ms", lambda r: ssum(r, interaction, "event_ms_total"), 2.0, True),
     ("interaction_main_ms_max_event", lambda r: smax(r, interaction, "event_ms_max"), 1.0, True),
     ("interaction_presents", lambda r: frames_of(r, interaction), 2.0, True),
@@ -178,6 +216,14 @@ METRICS = [
     ("editor_create_to_attached_ms", lambda r: r["editor_open_ms"], 0.0, False),
     ("editor_first_drawable_ms", lambda r: r["editor_first_frame_ms"], 0.0, False),
     ("interaction_cpu_draws", lambda r: ssum(r, interaction, "cpu_draws"), 0.0, False),
+    # Presents per second over the interaction steps: an editor that animates at vsync presents in
+    # proportion to how long a step lasts, so a raw per-step count reads a longer step as extra work.
+    # Editor layers still alive after the final close once teardown has settled (polled up to 2 s):
+    # retention, unlike the 400 ms per-reopen count, which is teardown latency.
+    ("layers_alive_after_final_close", lambda r: r.get("layers_alive_after_final_close"), 0.0, True),
+    ("interaction_presents_per_s", lambda r: (lambda frames, ms: frames * 1000.0 / ms if ms > 0 else None)(
+        frames_of(r, interaction), sum(s.get("duration_ms", 0) for s in steps(r, interaction))), 2.0, True),
+    ("interaction_cpu_contents", lambda r: ssum(r, interaction, "cpu_contents"), 0.0, False),
     ("latency_samples", lambda r: r["latency_samples"], 0.0, False),
     ("output_rms_db_editor_closed", lambda r: r.get("output_rms_db_editor_closed", float("nan")), 0.0, False),
 ]
@@ -193,6 +239,11 @@ def spread(v):
     return (max(v) - min(v)) if len(v) > 1 else 0.0
 
 
+# Rows a run only has when its script or environment asks for them (a reopen step, a close, the
+# footprint detail): absent on both sides they are not applicable rather than inconclusive.
+OPTIONAL_ROWS = {"layers_alive_after_final_close", "interaction_presents_per_s", "close_ms", "reopen_to_content_ms", "gfx_alloc_after_open_mb", "gfx_alloc_after_interaction_mb"}
+
+
 def summarize(a_runs, b_runs):
     """Metric rows: medians, A/A floor, verdict for gated metrics."""
     rows = []
@@ -205,7 +256,9 @@ def summarize(a_runs, b_runs):
         ma, mb, floor = median(va), median(vb), spread(va)
         verdict = "info"
         if gated:
-            if ma is None or mb is None:
+            if ma is None and mb is None and name in OPTIONAL_ROWS:
+                verdict = "n/a"
+            elif ma is None or mb is None:
                 verdict = "INCONCLUSIVE"
             else:
                 verdict = "pass" if mb <= ma + floor + eps else "FAIL"
@@ -267,7 +320,7 @@ def gates(a_runs, b_runs):
                                       "resize presents nothing and must not count as one frame per step")
     elif not b_rf:
         g("resize-one-frame", "INCONCLUSIVE", "no live_resize step in the script")
-    elif sum(b_rf) == 0 and all(r and ssum(r, lambda n: n == "live_resize", "cpu_draws") for r in b_runs):
+    elif sum(b_rf) == 0 and all(r and sum(cpu_frames(x) for x in steps(r, lambda n: n == "live_resize")) for r in b_runs):
         g("resize-one-frame", "INCONCLUSIVE", "B draws on the CPU (no Metal frames to count)")
     else:
         a_cpu = all(cpu_drawn(r) for r in a_runs)
@@ -355,10 +408,14 @@ def gates(a_runs, b_runs):
         slow = median(cb) is None or median(ca) is None or median(cb) > median(ca) + a_floor + 2.0
         fa_, fb_ = growth(ra_, "footprint_after_close_mb"), growth(rb_, "footprint_after_close_mb")
         la_, lb_ = growth(ra_, "layers_alive_after_close"), growth(rb_, "layers_alive_after_close")
-        leak = fb_ > fa_ + 2.0 or lb_ > la_
+        # Layers alive 400 ms after a close measure how fast a layer dies, not whether it is kept
+        # (a Pulp-UI editor's layers take longer than that and are all gone by 2 s), so they are
+        # reported; retention is gated by layers_alive_after_final_close, read once teardown settles.
+        leak = fb_ > fa_ + 2.0
         g("reopen", "FAIL" if slow or leak else "pass",
           f"reopen to content B {median(cb)} ms vs A {median(ca)} ms (A floor {a_floor:.1f}); per reopen, "
-          f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB, layers alive growth B {lb_:.1f} vs A {la_:.1f}")
+          f"footprint growth B {fb_:.1f} MB vs A {fa_:.1f} MB; layers alive 400 ms after close (teardown latency, "
+          f"informational) growth B {lb_:.1f} vs A {la_:.1f}")
 
     # Audio with the editor in use, aligned on the first input event: B against A must null as
     # deeply as A's own runs null against each other (within 3 dB).
@@ -648,6 +705,43 @@ def run_in_own_group(cmd, timeout, env=None):
         return subprocess.CompletedProcess(cmd, code, out.read().decode("utf-8", "replace"), stderr)
 
 
+SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
+
+
+def linked_libraries(macho, otool=("otool", "-L")):
+    """Install names a Mach-O loads (LC_LOAD_DYLIB, weak, reexport), per otool -L; [] if not Mach-O."""
+    try:
+        out = subprocess.run([*otool, str(macho)], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    names = []
+    for line in out.splitlines()[1:]:
+        line = line.strip()
+        if line and " (compatibility version" in line:
+            names.append(line.split(" (compatibility version")[0])
+    return names
+
+
+def preload_list(bundle, linked=linked_libraries):
+    """System libraries any Mach-O in the bundle loads: its executable and every file under
+    Contents/MacOS and Contents/Frameworks. A host has these loaded before it loads a plug-in, so
+    the probe loads them before it times the plug-in's own load. Non-system names (@rpath, the
+    bundle's own dylibs) are never preloaded."""
+    root = Path(bundle)
+    files = []
+    for sub in ("Contents/MacOS", "Contents/Frameworks"):
+        d = root / sub
+        if d.is_dir():
+            files += sorted(p for p in d.rglob("*") if p.is_file() and not p.is_symlink())
+    libs = set()
+    for f in files:
+        for name in linked(f):
+            if name.startswith(SYSTEM_PREFIXES):
+                libs.add(name)
+    return sorted(libs)
+
+
 def foreign_images(bundle, loaded_images):
     """Why the loaded plug-in images are not the bundle asked for, or None.
 
@@ -668,7 +762,28 @@ def foreign_images(bundle, loaded_images):
     return None
 
 
+def bundle_cdhash(bundle):
+    """The code-directory hash of the bundle's executable as codesign reports it, or None."""
+    r = subprocess.run(["codesign", "-dvvv", str(bundle)], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=60)
+    for line in (r.stderr + r.stdout).splitlines():
+        if line.startswith("CDHash="):
+            return line.split("=", 1)[1].strip()
+    return None
+
+
+def check_same_build(bundle, pinned, cdhash=bundle_cdhash):
+    """Refuse a run whose bundle is no longer the build the comparison started with: a bundle
+    rebuilt or replaced at the same path passes the path guard but is a different binary."""
+    now = cdhash(bundle)
+    if pinned.get(str(bundle)) != now:
+        raise SystemExit(f"editor_ab: {bundle} changed since the comparison started "
+                         f"(CDHash {pinned.get(str(bundle))} then, {now} now); rerun against one build")
+
+
 def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
+    if getattr(args, "pinned_cdhash", None) is not None:
+        check_same_build(bundle, args.pinned_cdhash)
     # Another agent's quiet window (quiet_window.py) means its timings need this host to itself.
     import quiet_window
     quiet_window.wait_for_quiet(args.owner, log=lambda m: print(f"editor_ab: {m}", file=sys.stderr))
@@ -680,6 +795,8 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--instrument"]
     if args.rt_audio:
         cmd += ["--rt-audio"]
+    for lib in preload_list(bundle):
+        cmd += ["--preload", lib]
     r = run_in_own_group(cmd, timeout=600)
     if r.returncode != 0 or not Path(out_json).exists():
         raise SystemExit(f"editor_ab: probe failed on {bundle}: rc={r.returncode}\n{r.stderr[-2000:]}")
@@ -687,6 +804,9 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     if data.get("schema_version") != SCHEMA_VERSION:
         raise SystemExit(f"editor_ab: {probe} wrote probe schema {data.get('schema_version')!r}; "
                          f"this editor_ab reads schema {SCHEMA_VERSION}")
+    if not isinstance(data.get("preloaded"), list):
+        raise SystemExit(f"editor_ab: {probe} did not record which system libraries it preloaded, so its "
+                         f"load time is not comparable with a run that did")
     problem = foreign_images(bundle, data.get("loaded_images", ""))
     if problem:
         raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
@@ -812,6 +932,8 @@ def main(argv=None):
         return 2
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    # Pin each bundle's build: every run checks it is still the same binary.
+    args.pinned_cdhash = {str(b): bundle_cdhash(b) for b in (args.a, args.b)}
     saved = {"meta": {"label": args.label, "a": args.a, "b": args.b, "format": args.format, "runs": args.runs,
                       "script": args.script, "scales": scales}, "runs": {}}
     try:
