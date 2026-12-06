@@ -845,7 +845,7 @@ EOF
     fresh "$e"
     printf '{"forged":true}\n' > "$e/gpu-runtime/renderer-lock.json"
     git -C "$e" add gpu-runtime/renderer-lock.json
-    real="$(git -C "$e" rev-parse "$pin:gpu-runtime")"
+    real="$(git -C "$e" rev-parse "${pin}:gpu-runtime")"
     forged="$(git -C "$e" write-tree --prefix=gpu-runtime/)"
     rm -f "$e/.git/objects/${real:0:2}/${real:2}"
     cp "$e/.git/objects/${forged:0:2}/${forged:2}" "$e/.git/objects/${real:0:2}/${real:2}"
