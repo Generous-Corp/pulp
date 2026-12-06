@@ -789,8 +789,9 @@ TEST_CASE(
     [window release];
 }
 
-TEST_CASE("GPU plug-in host: a capture before the window join does not stand in for the first frame",
-          "[plugin-view-host][first-frame][content-first][macos][gpu]") {
+TEST_CASE(
+    "GPU plug-in host: a capture before the window join does not stand in for the first frame",
+    "[plugin-view-host][first-frame][content-first][macos][gpu]") {
     // A screenshot reads a frame back and never reaches the layer, so the
     // frame requested before the window still presents when the view joins.
     [NSApplication sharedApplication];
