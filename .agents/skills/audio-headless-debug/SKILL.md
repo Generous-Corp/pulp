@@ -182,11 +182,13 @@ comment or a string, or placed after other code, does not count.
 under lldb or by `xctrace record --launch`.** dyld asks for Removable Volumes
 while it opens the executable, before `main()` and the guard run, so the dialog
 appears anyway (m5s, 2026-12-05, from a guard "control" run under `lldb --`).
-Never launch a probe that way, and do not attach to one either: `lldb -p` and
-`xctrace record --attach` ask Daniel for Developer Tools authorization on a host
-with Developer Mode off (m5s reports it disabled, and we do not ask him to turn
-it on). `probe_guard_lint.py` rejects a script under `tools/` or `test/` that
-launches or attaches either tool. To prove the guard refuses, use the
+Never launch a probe that way. Attaching (`lldb -p`, `xctrace record --attach`)
+asks Daniel for Developer Tools authorization unless Developer Mode is on, so
+attach only on a host where `DevToolsSecurity -status` reports enabled (m5s
+reports it disabled, and we do not ask him to turn it on); by default, measure
+in-process. `probe_guard_lint.py` rejects a script under `tools/` or `test/`
+that launches either tool, or attaches without checking `DevToolsSecurity
+-status` for "enabled" first. To prove the guard refuses, use the
 `probe-guard-launch-control` ctest: it copies its fixture to `$TMPDIR` and spawns
 it self-responsible with the responsibility-disclaim spawn attribute, no
 debugger involved.
@@ -206,7 +208,8 @@ debugger involved.
   `MTLDevice.currentAllocatedSize`, Graphite budget stats. `lldb -- probe` and
   `xctrace record --launch -- probe` make the probe its own responsible process
   (the 2026-12-05 dialogs came from `xctrace --launch`), and attaching either
-  tool asks for Developer Tools authorization with Developer Mode off.
+  tool asks for Developer Tools authorization unless `DevToolsSecurity -status`
+  reports enabled.
 
 ## Step 0 — check the crash logs BEFORE any bisect
 

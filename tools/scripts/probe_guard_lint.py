@@ -10,12 +10,13 @@ keeps a new probe from shipping without it.
 A source is a probe when it defines main() and either its file name contains
 "probe" or it lives under a host-probe directory. Exempt sources carry a reason.
 
-It also fails a script under tools/ or test/ that runs a program under lldb or
-xctrace. Launching (`lldb ... -- prog`, `xctrace record --launch`) makes the
-target its own responsible process, and when its executable sits on /Volumes,
-dyld asks for Removable Volumes before main() runs, so the guard cannot help.
-Attaching (`lldb -p`, `xctrace record --attach`) asks for Developer Tools
-authorization on a host with Developer Mode off. Measure in-process instead.
+It also fails a script under tools/ or test/ that launches a program under lldb
+or xctrace (`lldb ... -- prog`, `xctrace record --launch`): the target becomes
+its own responsible process, and when its executable sits on /Volumes, dyld asks
+for Removable Volumes before main() runs, so the guard cannot help. A script
+that attaches (`lldb -p`, `xctrace record --attach`) must check
+`DevToolsSecurity -status` for "enabled" first, since attaching asks for
+Developer Tools authorization when Developer Mode is off.
 
 It also fails any tracked file that names an override for a self-responsible
 probe (PULP_PROBE_ALLOW_SELF_RESPONSIBLE): the guard deliberately has none, and
@@ -162,17 +163,31 @@ def override_uses(repo: Path) -> list[str]:
 
 LAUNCH_SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh", ".py", ".cmake"}
 LAUNCH_SCRIPT_ROOTS = ("tools/", "test/")
-# Shell-style and Python-list-style launch and attach forms. Launching makes
-# the target self-responsible; attaching (`lldb -p`, `xctrace record --attach`)
-# asks for Developer Tools authorization on a host with Developer Mode off,
-# which the fleet's hosts are (m5s, 2026-12-05). Neither is allowed in scripts.
+# Launching a program under lldb or xctrace makes it self-responsible, and a
+# binary on /Volumes then prompts in dyld before main(); that is rejected
+# outright. Attaching (`lldb -p`, `xctrace record --attach`) asks for Developer
+# Tools authorization unless Developer Mode is enabled (m5s reports it disabled,
+# 2026-12-05), so an attach is allowed only in a script that checks
+# `DevToolsSecurity -status` for "enabled" first.
 DEBUGGER_LAUNCH = re.compile(
     r"\blldb\b[^\n#]*\s--(?:\s|$)"
-    r"|\blldb\b[^\n#]*\s(?:-p|--attach-pid|--attach-name|-n)\s"
-    r"|\bxctrace\b[^\n#]*--(?:launch|attach)\b"
-    r"|[\"']lldb[\"'][^\n\]]*[\"'](?:--|-p|--attach-pid|--attach-name|-n)[\"']"
-    r"|[\"']xctrace[\"'][^\n\]]*[\"']--(?:launch|attach)[\"']"
+    r"|\bxctrace\b[^\n#]*--launch\b"
+    r"|[\"']lldb[\"'][^\n\]]*[\"']--[\"']"
+    r"|[\"']xctrace[\"'][^\n\]]*[\"']--launch[\"']"
 )
+DEBUGGER_ATTACH = re.compile(
+    r"\blldb\b[^\n#]*\s(?:-p|--attach-pid|--attach-name|-n)\s"
+    r"|\bxctrace\b[^\n#]*--attach\b"
+    r"|[\"']lldb[\"'][^\n\]]*[\"'](?:-p|--attach-pid|--attach-name|-n)[\"']"
+    r"|[\"']xctrace[\"'][^\n\]]*[\"']--attach[\"']"
+)
+# The script must ask whether Developer Mode is on and look for "enabled".
+DEVTOOLS_STATUS = re.compile(r"DevToolsSecurity[\"',\s]+-status")
+DEVTOOLS_ENABLED = re.compile(r"\benabled\b")
+
+
+def checks_devtools(text: str) -> bool:
+    return bool(DEVTOOLS_STATUS.search(text) and DEVTOOLS_ENABLED.search(text))
 # This lint and its test name the forms they reject.
 LAUNCH_ALLOWED = {
     "tools/scripts/probe_guard_lint.py",
@@ -190,10 +205,14 @@ def launch_problems(path: str, text: str) -> list[str]:
     if path in LAUNCH_ALLOWED or not is_launch_script(path):
         return []
     found = []
+    devtools_checked = checks_devtools(text)
     for number, line in enumerate(text.splitlines(), 1):
         if DEBUGGER_LAUNCH.search(line):
-            found.append(f"{path}:{number}: runs a program under lldb or xctrace (launch or "
-                         "attach); measure in-process instead (Perfetto spans, footprint -p)")
+            found.append(f"{path}:{number}: launches a program under lldb or xctrace; "
+                         "measure in-process instead (Perfetto spans, footprint -p)")
+        elif DEBUGGER_ATTACH.search(line) and not devtools_checked:
+            found.append(f"{path}:{number}: attaches lldb or xctrace without first checking "
+                         "`DevToolsSecurity -status` reports enabled; measure in-process instead")
     return found
 
 

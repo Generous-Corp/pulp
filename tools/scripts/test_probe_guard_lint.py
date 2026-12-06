@@ -99,7 +99,7 @@ class DebuggerLaunch(unittest.TestCase):
         ):
             self.assertTrue(lint.launch_problems("tools/x/run.sh", line + "\n"), line)
 
-    def test_attach_forms_are_flagged(self):
+    def test_attach_forms_without_a_devtools_check_are_flagged(self):
         # Attaching asks for Developer Tools authorization with Developer Mode off.
         for line in (
             "lldb -p \"$PID\"",
@@ -109,6 +109,20 @@ class DebuggerLaunch(unittest.TestCase):
             'cmd = ["xcrun", "xctrace", "record", "--attach", str(pid)]',
         ):
             self.assertTrue(lint.launch_problems("tools/x/run.sh", line + "\n"), line)
+
+    def test_attach_after_a_devtools_check_passes(self):
+        shell = ('DevToolsSecurity -status | grep -q enabled || exit 3\n'
+                 'xcrun xctrace record --attach "$PID"\n'
+                 'lldb -p "$PID"\n')
+        self.assertEqual(lint.launch_problems("tools/x/profile.sh", shell), [])
+        python = ('if "enabled" not in subprocess.run(["DevToolsSecurity", "-status"], '
+                  'capture_output=True, text=True).stdout:\n    sys.exit(3)\n'
+                  'subprocess.run(["xcrun", "xctrace", "record", "--attach", str(pid)])\n')
+        self.assertEqual(lint.launch_problems("tools/x/profile.py", python), [])
+
+    def test_a_devtools_check_does_not_allow_launching(self):
+        text = 'DevToolsSecurity -status | grep -q enabled || exit 3\nlldb -- ./probe\n'
+        self.assertTrue(lint.launch_problems("tools/x/run.sh", text))
 
     def test_unrelated_mentions_pass(self):
         for line in (

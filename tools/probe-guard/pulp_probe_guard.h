@@ -28,9 +28,9 @@
  * /Volumes that is launched under lldb or by xctrace --launch: dyld asks for
  * Removable Volumes while it opens the executable, before main(). Never launch
  * a probe that way (probe_guard_lint rejects scripts that do). Attaching a
- * debugger or Instruments asks for Developer Tools authorization on a host with
- * Developer Mode off, so measure in-process instead (Perfetto spans,
- * footprint -p on your own child). The guard's own live control copies its fixture to
+ * debugger or Instruments asks for Developer Tools authorization unless
+ * `DevToolsSecurity -status` reports enabled; by default measure in-process
+ * instead (Perfetto spans, footprint -p on your own child). The guard's own live control copies its fixture to
  * $TMPDIR and spawns it self-responsible without a debugger.
  * Off macOS the guard does nothing. Header-only C, so a probe built by hand
  * (`cc probe.c -I tools/probe-guard`) needs no link step.
@@ -100,8 +100,9 @@ static inline void pulp_probe_guard_or_exit(void) {
             "probe: refusing to run: %s, so macOS would show a privacy prompt "
             "(for example Removable Volumes for /Volumes/*). Run the probe as a "
             "foreground child of a cmux shell; `timeout N ./probe ...` there is fine. "
-            "Do not run it under lldb or xctrace (launch or attach); measure "
-            "in-process instead (Perfetto spans, footprint -p). ctest "
+            "Do not launch it under lldb or xctrace; attach only where "
+            "`DevToolsSecurity -status` reports enabled, and otherwise measure "
+            "in-process (Perfetto spans, footprint -p). ctest "
             "registrations set PULP_PROBE_UNATTENDED=1 through ENVIRONMENT.\n",
             verdict == PULP_PROBE_GUARD_REFUSE_SELF
                 ? "the probe is its own responsible process (launched under lldb or "
