@@ -139,6 +139,11 @@ CONTROL_STANDALONE_HOST_CAPABILITY_MARKERS = {
 }
 
 SDK_PULP_CONFIG_MEMBER = "pulp-sdk/lib/cmake/Pulp/PulpConfig.cmake"
+# The CLI archive's record of the UI mode its own build used. The CLI and the
+# SDK are separate builds, so the CLI's Standalone host is judged by this, not
+# by the SDK's PulpConfig.cmake.
+CLI_UI_MODE_MEMBER = "pulp-cli-ui-mode.json"
+CLI_UI_MODE_SCHEMA = "pulp.cli-ui-mode.v1"
 
 
 def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple[str, ...], ...]:
@@ -319,6 +324,49 @@ def control_standalone_host_required(
     )
 
 
+def cli_ui_mode_required(
+    platform: str, matrix: "ProductMatrix", version: str | None
+) -> bool:
+    """Whether the CLI archive must record the UI mode of its own build."""
+    return (
+        control_standalone_host_required(platform, matrix, version)
+        and version is not None
+        and version_tuple(version) >= version_tuple(matrix.cli_ui_mode_floor)
+    )
+
+
+def _object_without_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object, refused when a key repeats (json.loads would keep the last value)."""
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
+def cli_recorded_ui_from_vellum(archive: "Archive") -> bool:
+    """The UI mode the CLI archive records for its own build; refuses anything else."""
+    try:
+        document = json.loads(
+            archive.read(CLI_UI_MODE_MEMBER, limit=4096).decode("utf-8"),
+            object_pairs_hook=_object_without_duplicate_keys,
+        )
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ContentError(f"{archive.path.name}: invalid {CLI_UI_MODE_MEMBER}: {exc}") from exc
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"schema", "ui_from_vellum"}
+        or document["schema"] != CLI_UI_MODE_SCHEMA
+        or not isinstance(document["ui_from_vellum"], bool)
+    ):
+        raise ContentError(
+            f"{archive.path.name}: {CLI_UI_MODE_MEMBER} must be "
+            f'{{"schema": "{CLI_UI_MODE_SCHEMA}", "ui_from_vellum": true|false}}'
+        )
+    return document["ui_from_vellum"]
+
+
 def materialized_binding_contract_required(
     matrix: ProductMatrix, version: str | None
 ) -> bool:
@@ -377,6 +425,12 @@ class ProductMatrix:
     platform_library_stems: dict[str, frozenset[str]]
     common_sdk_members: frozenset[str]
     darwin_sdk_members: frozenset[str]
+    # Pulp's own UI archives, which an SDK whose UI comes from Vellum does not
+    # build and must not ship. Matrices from before that mode list none.
+    ui_from_vellum_absent_library_stems: frozenset[str] = frozenset()
+    # The first release whose CLI archive records its own UI mode. Matrices
+    # from before the record never require it.
+    cli_ui_mode_floor: str = "999999.0.0"
 
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
@@ -407,6 +461,7 @@ class ProductMatrix:
                 control_broker_floor=str(
                     doc.get("control_broker_floor", "999999.0.0")
                 ),
+                cli_ui_mode_floor=str(doc.get("cli_ui_mode_floor", "999999.0.0")),
                 control_standalone_host_floor=str(
                     doc.get("control_standalone_host_floor", "999999.0.0")
                 ),
@@ -483,6 +538,9 @@ class ProductMatrix:
                 },
                 common_sdk_members=frozenset(doc["common_sdk_members"]),
                 darwin_sdk_members=frozenset(doc["darwin_sdk_members"]),
+                ui_from_vellum_absent_library_stems=frozenset(
+                    doc.get("ui_from_vellum_absent_library_stems", ())
+                ),
             )
         except (KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
             raise ContentError(f"invalid release product matrix {path}: {exc}") from exc
@@ -781,6 +839,8 @@ def cli_members(
         }
     if control_standalone_host_required(platform, matrix, version):
         members |= {CONTROL_STANDALONE_HOST_CLI_MANIFEST}
+    if cli_ui_mode_required(platform, matrix, version):
+        members |= {CLI_UI_MODE_MEMBER}
     return frozenset(members)
 
 
@@ -850,23 +910,58 @@ def platform_family(platform: str) -> str:
     return platform.split("-", 1)[0]
 
 
-def expected_pulp_libraries(platform: str, matrix: ProductMatrix) -> frozenset[str]:
+def expected_pulp_libraries(
+    platform: str, matrix: ProductMatrix, ui_from_vellum: bool = False
+) -> frozenset[str]:
     expected = set(matrix.pulp_library_stems)
     expected.update(matrix.platform_library_stems.get(platform_family(platform), ()))
     expected.update(matrix.platform_library_stems.get(platform, ()))
+    if ui_from_vellum:
+        expected -= matrix.ui_from_vellum_absent_library_stems
     return frozenset(expected)
+
+
+# Where the SDK installs the design importer's runtime.
+SDK_IMPORTER_RUNTIME_PREFIXES = (
+    "pulp-sdk/bin/browser_capture-v1/",
+    "pulp-sdk/bin/jsx-runtime/",
+    "pulp-sdk/bin/import-design/",
+)
+UI_FROM_VELLUM_IMPORTER_NOTE = (
+    "design import in an SDK whose UI comes from Vellum belongs to Vellum's "
+    "importer (Generous-Corp/vellum#917 to #922)"
+)
+
+
+def ui_from_vellum_forbidden_members(
+    names: set[str], platform: str, matrix: ProductMatrix
+) -> tuple[list[str], list[str]]:
+    """(Pulp UI archives, importer members) an SDK whose UI comes from Vellum ships anyway."""
+    ui_archives = sorted(
+        sdk_library_member(stem, platform)
+        for stem in matrix.ui_from_vellum_absent_library_stems
+        if sdk_library_member(stem, platform) in names
+    )
+    importer = f"pulp-sdk/{importer_path(platform).as_posix()}"
+    importer_members = sorted(
+        name
+        for name in names
+        if name == importer or name.startswith(SDK_IMPORTER_RUNTIME_PREFIXES)
+    )
+    return ui_archives, importer_members
 
 
 def required_sdk_members(
     platform: str,
     matrix: ProductMatrix = DEFAULT_MATRIX,
     version: str | None = None,
+    ui_from_vellum: bool = False,
 ) -> frozenset[str]:
     required = set(matrix.common_sdk_members)
     required.update(sdk_binary_members(platform, matrix, version))
     required.update(
         sdk_library_member(stem, platform)
-        for stem in expected_pulp_libraries(platform, matrix)
+        for stem in expected_pulp_libraries(platform, matrix, ui_from_vellum)
     )
     required.add(
         "pulp-sdk/lib/wgpu_native.dll"
@@ -906,12 +1001,15 @@ def required_sdk_members(
                 f"pulp-sdk/{HANDOFF_SCHEMA_PATH.as_posix()}",
                 f"pulp-sdk/{CAPABILITIES_PATH.as_posix()}",
                 f"pulp-sdk/{CAPABILITIES_SCHEMA_PATH.as_posix()}",
-                f"pulp-sdk/{importer_path(platform).as_posix()}",
             }
         )
-        required.update(
-            sdk_import_design_runtime_members(platform, matrix, version)
-        )
+        # An SDK whose UI comes from Vellum ships no Pulp design importer; its
+        # handoff still binds the capability manifest above.
+        if not ui_from_vellum:
+            required.add(f"pulp-sdk/{importer_path(platform).as_posix()}")
+            required.update(
+                sdk_import_design_runtime_members(platform, matrix, version)
+            )
     if (
         version is not None
         and version_tuple(version) >= version_tuple(matrix.gpu_health_contract_floor)
@@ -1207,6 +1305,10 @@ def verify_cli_archive(
             require_executable(
                 archive, cli_binary_members(platform, matrix, version)
             )
+        # From the floor on, the CLI records the mode its own build used and
+        # its host is judged by that; before it, by the mode the caller passes.
+        if cli_ui_mode_required(platform, matrix, version):
+            ui_from_vellum = cli_recorded_ui_from_vellum(archive)
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MEMBER, 0o700)
             require_mode(archive, CONTROL_STANDALONE_HOST_CLI_MANIFEST, 0o600)
@@ -1234,10 +1336,26 @@ def verify_sdk_archive(
                 f"{path.name}: development-only Vellum D15 runtime is in a "
                 "production SDK release archive"
             )
-        required = required_sdk_members(platform, matrix, version)
+        ui_from_vellum = sdk_ui_from_vellum(archive)
+        required = required_sdk_members(platform, matrix, version, ui_from_vellum)
         missing = sorted(required - names)
         if missing:
             raise ContentError(f"{path.name}: missing SDK product(s): {missing}")
+        if ui_from_vellum:
+            ui_archives, importer_members = ui_from_vellum_forbidden_members(
+                names, platform, matrix
+            )
+            if ui_archives:
+                raise ContentError(
+                    f"{path.name}: an SDK whose UI comes from Vellum must not ship "
+                    f"Pulp's own UI archives: {ui_archives}"
+                )
+            if importer_members:
+                raise ContentError(
+                    f"{path.name}: an SDK whose UI comes from Vellum must not ship "
+                    f"Pulp's design importer ({UI_FROM_VELLUM_IMPORTER_NOTE}): "
+                    f"{importer_members}"
+                )
         if version_tuple(version) >= version_tuple(matrix.gpu_recipe_catalog_floor):
             if set(matrix.gpu_recipe_catalog_sha256) != set(GPU_RECIPE_CATALOG_MEMBERS):
                 raise ContentError("GPU recipe catalog digests are missing from the product matrix")
@@ -1268,7 +1386,7 @@ def verify_sdk_archive(
             )
 
         actual_libraries = installed_pulp_libraries(names, platform)
-        expected_libraries = expected_pulp_libraries(platform, matrix)
+        expected_libraries = expected_pulp_libraries(platform, matrix, ui_from_vellum)
         missing_libraries = sorted(expected_libraries - actual_libraries)
         stale_libraries = sorted(actual_libraries - expected_libraries)
         if missing_libraries or stale_libraries:
@@ -1331,6 +1449,11 @@ def verify_sdk_archive(
                 "build_type": "Release",
                 "features": expected_features,
             }
+            # `ui_from_vellum` is newer than the marker: an archive minted
+            # before it describes Pulp's own UI. When present, and always for
+            # an SDK whose UI comes from Vellum, it must match PulpConfig.cmake.
+            if ui_from_vellum or "ui_from_vellum" in provenance:
+                expected["ui_from_vellum"] = ui_from_vellum
             # `build_profile` (the PULP_PROFILE the SDK was configured under)
             # is absent from archives minted before the profile existed and
             # binding when present: a release archive can only come from a
@@ -1367,18 +1490,13 @@ def verify_sdk_archive(
                 ) from exc
         if version_tuple(version) >= version_tuple(matrix.capability_handoff_floor):
             prefix = "pulp-sdk/"
-            expected_runtime = sdk_import_design_runtime_members(
-                platform, matrix, version
-            )
-            runtime_prefixes = (
-                "pulp-sdk/bin/browser_capture-v1/",
-                "pulp-sdk/bin/jsx-runtime/",
-                "pulp-sdk/bin/import-design/",
+            expected_runtime = (
+                frozenset()
+                if ui_from_vellum
+                else sdk_import_design_runtime_members(platform, matrix, version)
             )
             actual_runtime = {
-                name
-                for name in names
-                if any(name.startswith(prefix) for prefix in runtime_prefixes)
+                name for name in names if name.startswith(SDK_IMPORTER_RUNTIME_PREFIXES)
             }
             if actual_runtime != expected_runtime:
                 raise ContentError(
@@ -1394,11 +1512,15 @@ def verify_sdk_archive(
                     handoff_schema_bytes=archive.read(
                         prefix + HANDOFF_SCHEMA_PATH.as_posix()
                     ),
-                    importer_bytes=archive.read(
+                    importer_bytes=None
+                    if ui_from_vellum
+                    else archive.read(
                         prefix + importer_path(platform).as_posix(),
                         limit=512 * 1024 * 1024,
                     ),
-                    importer_runtime_bytes={
+                    importer_runtime_bytes=None
+                    if ui_from_vellum
+                    else {
                         member.removeprefix(prefix): archive.read(
                             member, limit=256 * 1024 * 1024
                         )
@@ -1502,8 +1624,10 @@ def verify_platform(
     for path in (cli, sdk):
         if not path.is_file():
             raise ContentError(f"missing release archive: {path.name}")
-    # The CLI archive carries no PulpConfig; its Standalone host comes from the
-    # same build as the SDK, so the SDK says where the UI comes from.
+    # The CLI and the SDK are separate builds (release-cli builds the CLI in
+    # build/ and the SDK in build-sdk/), so they can differ in UI mode. A CLI
+    # archive at or past cli_ui_mode_floor records its own mode and is judged by
+    # it; an older one predates the Vellum UI mode, and the SDK's mode stands in.
     with Archive(sdk) as sdk_archive:
         ui_from_vellum = sdk_ui_from_vellum(sdk_archive)
     verify_cli_archive(
