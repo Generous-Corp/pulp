@@ -22,6 +22,8 @@ from pathlib import Path
 
 import yaml
 
+from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "workflow-lint.yml"
@@ -68,6 +70,33 @@ def _find_uses_step(text: str, uses: str) -> str:
     if not match:
         raise AssertionError(f"could not find workflow uses step {uses!r}")
     return match.group(0)
+
+
+class RequiredWorkflowTriggerTests(unittest.TestCase):
+    def test_no_new_edited_or_labeled_pull_request_triggers(self) -> None:
+        contexts = required_contexts(REPO_ROOT)
+        self.assertTrue(contexts, "missing required contexts in the main ruleset")
+        workflows = {
+            path for context in contexts for path in CONTEXT_PRODUCERS[context]
+        }
+        for path in sorted(workflows):
+            with self.subTest(workflow=path):
+                workflow = yaml.load(
+                    (REPO_ROOT / path).read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+                )
+                triggers = workflow["on"]
+                if not isinstance(triggers, dict):
+                    continue
+                pull_request = triggers.get("pull_request") or {}
+                forbidden = {"edited", "labeled"}.intersection(pull_request.get("types", []))
+                # The existing version gate revalidates PR titles on edits.
+                if path == ".github/workflows/version-skill-check.yml":
+                    forbidden.discard("edited")
+                self.assertFalse(
+                    forbidden,
+                    f"{path}: forbidden on.pull_request.types {sorted(forbidden)}. "
+                    "Use a synchronize push to revalidate a retargeted pull request.",
+                )
 
 
 class WorkflowLintWorkflowTests(unittest.TestCase):
