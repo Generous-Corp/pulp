@@ -101,6 +101,11 @@ class VellumVersionGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(f"{path}:1: names Vellum v4.5.6", result.stdout)
 
+    def test_carriage_return_in_git_path_reaches_tracked(self) -> None:
+        path = "docs/vellum\rnotes.md"
+        self.write(path, "Pulp uses Vellum v4.5.6.\n")
+        self.assertIn(path, gate.tracked(self.root))
+
     def test_undecodable_in_scope_file_fails_with_its_path(self) -> None:
         self.write("docs/guides/binary.md", "placeholder\n")
         (self.root / "docs/guides/binary.md").write_bytes(b"Vellum \xff\xfe v4.5.6\n")

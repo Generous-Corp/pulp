@@ -205,11 +205,18 @@ def changed_lines(base: str, head: str, paths: list[str],
     current: tuple[set[int], list[str]] | None = None
     requested = set(paths)
     exact_paths = (p for p in diff_paths(base, head, repo) if p in requested)
+    pending: str | None = None
     for row in out.split("\n"):
+        if row.startswith("diff --git "):
+            # One section per file, in diff_paths() order; a deleted file has a
+            # section but no '+++ ' path, so advance here, not on the header.
+            pending = next(exact_paths, None)
+            current = None
+            continue
         if row.startswith("+++ "):
             name = row[4:]
-            current = None if name == "/dev/null" else changes.setdefault(
-                os.path.normpath(next(exact_paths)), (set(), []))
+            current = None if name == "/dev/null" or pending is None else changes.setdefault(
+                os.path.normpath(pending), (set(), []))
             continue
         if row.startswith("--- ") or current is None:
             continue

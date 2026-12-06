@@ -1764,6 +1764,27 @@ class GitPathSpellingTests(unittest.TestCase):
         self.assertEqual(paths, [path])
         self.assertIn(path, changes)
 
+    def test_deleted_file_does_not_shift_later_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True,  # noqa: E731
+                                            capture_output=True)
+            git("init", "-q")
+            (repo / "test").mkdir()
+            (repo / "test/a.txt").write_text("a\n", encoding="utf-8")
+            (repo / "test/b.txt").write_text("b\n", encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+            (repo / "test/a.txt").unlink()
+            (repo / "test/b.txt").write_text("b2\n", encoding="utf-8")
+            git("add", "-A")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "head")
+            paths = step.diff_paths("HEAD^", "HEAD", repo)
+            changes = step.changed_lines("HEAD^", "HEAD", paths, repo)
+        self.assertEqual(sorted(paths), ["test/a.txt", "test/b.txt"])
+        self.assertEqual(changes["test/b.txt"], ({1}, ["b"]))
+        self.assertNotIn("test/a.txt", changes)
+
 
 if __name__ == "__main__":
     unittest.main()

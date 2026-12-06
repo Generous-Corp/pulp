@@ -81,9 +81,11 @@ def patterns(tag: str) -> list[re.Pattern[str]]:
 def tracked(root: Path) -> list[str]:
     # NUL-delimited: without -z, git quotes a path with a space-like, quote or
     # non-ASCII character, and the quoted spelling matches no scope pattern.
+    # Bytes, not text=True: universal-newline translation would turn a CR
+    # inside a path into LF before the split.
     result = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True,
-                            text=True, encoding="utf-8", errors="surrogateescape", check=True)
-    return [path for path in result.stdout.split("\0") if path]
+                            check=True)
+    return [path.decode("utf-8", "surrogateescape") for path in result.stdout.split(b"\0") if path]
 
 
 def in_scope(path: str) -> bool:
