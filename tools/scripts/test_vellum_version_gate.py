@@ -93,7 +93,7 @@ class VellumVersionGateTests(unittest.TestCase):
         # Control: line-mode git output spells this path quoted and escaped,
         # which no scope pattern would match.
         listed = subprocess.run(["git", "-C", str(self.root), "-c", "core.quotePath=true",
-                                 "ls-files"], capture_output=True, text=True,
+                                 "diff", "--cached", "--name-only"], capture_output=True, text=True,
                                 encoding="utf-8", check=True).stdout.splitlines()
         self.assertNotIn(path, listed)
         self.assertIn(path, gate.tracked(self.root))
