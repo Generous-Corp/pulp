@@ -27,7 +27,7 @@ public:
     // Declares an "output" level meter. process() publishes it while there is
     // sound and once more when the output falls silent, then stops, so an
     // editor that reads it (see the view) has nothing to redraw while idle.
-    {{CLASS_NAME}}() { output_meter_ = channels_.declare_meter("output"); }
+    {{CLASS_NAME}}();  // defined in {{SOURCE_NAME}}
 
     pulp::dataplane::ValueChannelSet* value_channels() override { return &channels_; }
 
