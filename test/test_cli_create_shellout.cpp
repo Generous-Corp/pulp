@@ -1251,7 +1251,8 @@ template <typename W, typename M, typename H> ParameterBinding bind_parameter(W&
                "set(PACKAGE_VERSION_COMPATIBLE TRUE)\n");
     const auto pulp_include_dirs = include + ";" + source + "/core/format/include;" + source +
                                    "/core/audio/include;" + source + "/core/runtime/include;" +
-                                   source + "/core/state/include;" + source + "/core/midi/include";
+                                   source + "/core/state/include;" + source +
+                                   "/core/midi/include;" + source + "/core/dataplane/include";
     write_file(cfg / "PulpConfig.cmake",
                "set(PULP_SDK_DIR \"" + native_path_string(sdk) +
                    "\")\n"
