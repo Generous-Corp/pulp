@@ -221,6 +221,18 @@ METRICS = [
     # Editor layers still alive after the final close once teardown has settled (polled up to 2 s):
     # retention, unlike the 400 ms per-reopen count, which is teardown latency.
     ("layers_alive_after_final_close", lambda r: r.get("layers_alive_after_final_close"), 0.0, True),
+    # Audio thread CPU per block, median and tail, with the editor in use and with it closed.
+    ("audio_cpu_ms_p50_editor_in_use", lambda r: smax_present(r, interaction, "block_cpu_ms_p50"), 0.02, True),
+    ("audio_cpu_ms_p50_editor_closed", lambda r: step_value(r, "audio_editor_closed", "block_cpu_ms_p50"), 0.02, True),
+    ("audio_cpu_ms_p99_editor_closed", lambda r: step_value(r, "audio_editor_closed", "block_cpu_ms_p99"), 0.05, True),
+    # Reported latency: a UI stack must not add any.
+    ("latency_samples_gated", lambda r: r.get("latency_samples"), 0.0, True),
+    # Frame time as a user sees it: the spacing of every frame the editor put up (Metal present,
+    # drawRect: pass or contents set) during the interaction steps.
+    ("frame_interval_ms_p95", lambda r: smax_present(r, interaction, "frame_interval_ms_p95"), 2.0, True),
+    # Main-thread time per injected event.
+    ("main_ms_per_event", lambda r: (lambda ev, ms: ms / ev if ev else None)(
+        ssum(r, interaction, "events"), ssum(r, interaction, "event_ms_total")), 0.2, True),
     ("interaction_presents_per_s", lambda r: (lambda frames, ms: frames * 1000.0 / ms if ms > 0 else None)(
         frames_of(r, interaction), sum(s.get("duration_ms", 0) for s in steps(r, interaction))), 2.0, True),
     ("interaction_cpu_contents", lambda r: ssum(r, interaction, "cpu_contents"), 0.0, False),
@@ -241,7 +253,9 @@ def spread(v):
 
 # Rows a run only has when its script or environment asks for them (a reopen step, a close, the
 # footprint detail): absent on both sides they are not applicable rather than inconclusive.
-OPTIONAL_ROWS = {"layers_alive_after_final_close", "interaction_presents_per_s", "close_ms", "reopen_to_content_ms", "gfx_alloc_after_open_mb", "gfx_alloc_after_interaction_mb"}
+OPTIONAL_ROWS = {"audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_closed", "audio_cpu_ms_p99_editor_closed",
+                 "latency_samples_gated", "frame_interval_ms_p95", "main_ms_per_event",
+                 "layers_alive_after_final_close", "interaction_presents_per_s", "close_ms", "reopen_to_content_ms", "gfx_alloc_after_open_mb", "gfx_alloc_after_interaction_mb"}
 
 
 def summarize(a_runs, b_runs):

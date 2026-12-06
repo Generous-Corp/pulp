@@ -777,5 +777,43 @@ class SameBuild(unittest.TestCase):
         self.assertTrue(editor_ab.bundle_cdhash("/bin/ls"))
 
 
+class CutoverMetrics(unittest.TestCase):
+    """The rows the cutover gate needs beyond the originals: audio CPU p50, latency, frame time and
+    main-thread time per event. Each passes an identical B and fails a B that is worse on it."""
+
+    def rows(self, a, b):
+        return {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+
+    def test_audio_cpu_p50_with_the_editor_in_use(self):
+        a = [with_step(r, "knob", block_cpu_ms_p50=0.05) for r in runs()]
+        self.assertEqual(self.rows(a, a)["audio_cpu_ms_p50_editor_in_use"], "pass")
+        b = [with_step(r, "knob", block_cpu_ms_p50=0.2) for r in runs()]
+        self.assertEqual(self.rows(a, b)["audio_cpu_ms_p50_editor_in_use"], "FAIL")
+
+    def test_audio_cpu_with_the_editor_closed(self):
+        a = [with_step(r, "audio_editor_closed", block_cpu_ms_p50=0.05, block_cpu_ms_p99=0.1) for r in runs()]
+        b = [with_step(r, "audio_editor_closed", block_cpu_ms_p50=0.05, block_cpu_ms_p99=0.4) for r in runs()]
+        rows = self.rows(a, b)
+        self.assertEqual(rows["audio_cpu_ms_p50_editor_closed"], "pass")
+        self.assertEqual(rows["audio_cpu_ms_p99_editor_closed"], "FAIL")
+
+    def test_added_latency_fails(self):
+        a = [dict(r, latency_samples=0) for r in runs()]
+        self.assertEqual(self.rows(a, a)["latency_samples_gated"], "pass")
+        self.assertEqual(self.rows(a, [dict(r, latency_samples=64) for r in runs()])["latency_samples_gated"], "FAIL")
+
+    def test_slower_frames_fail(self):
+        a = [with_step(r, "knob", frame_interval_ms_p95=16.7) for r in runs()]
+        b = [with_step(r, "knob", frame_interval_ms_p95=33.4) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+        self.assertEqual(self.rows(a, a)["frame_interval_ms_p95"], "pass")
+
+    def test_more_main_thread_time_per_event_fails(self):
+        a = [with_step(r, "knob", events=20, event_ms_total=10.0) for r in runs()]
+        b = [with_step(r, "knob", events=20, event_ms_total=40.0) for r in runs()]
+        self.assertEqual(self.rows(a, b)["main_ms_per_event"], "FAIL")
+        self.assertEqual(self.rows(a, a)["main_ms_per_event"], "pass")
+
+
 if __name__ == "__main__":
     unittest.main()

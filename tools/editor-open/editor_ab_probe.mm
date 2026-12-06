@@ -794,7 +794,13 @@ int main(int argc, char** argv) {
         j.arr("steps");
         for (size_t i = 0; i < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
-            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu;
+            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu, intervals;
+            {
+                std::vector<double> ft = s.frame_times;
+                std::sort(ft.begin(), ft.end());
+                for (size_t k = 1; k < ft.size(); ++k)
+                    intervals.push_back(ft[k] - ft[k - 1]);
+            }
             int render_errors = 0;
             for (size_t k = 1; k < s.drawables.size(); ++k)
                 gaps.push_back(s.drawables[k] - s.drawables[k - 1]);
@@ -838,6 +844,14 @@ int main(int argc, char** argv) {
             j.integer("blocks_over_budget", over)
                 .integer("blocks_over_budget_waiting", over_waiting);
             j.num("block_cpu_ms_p99", pct(bl_cpu, .99)).integer("render_errors", render_errors);
+            j.num("block_cpu_ms_p50", pct(bl_cpu, .5));
+            j.integer("frame_count", (long long)s.frame_times.size());
+            j.num("frame_interval_ms_p50", pct(intervals, .5), 2)
+                .num("frame_interval_ms_p95", pct(intervals, .95), 2);
+            {
+                std::vector<double> cf = s.cpu_frame_ms;
+                j.num("cpu_frame_ms_p95", pct(cf, .95), 3);
+            }
             j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                   1);
             j.integer("transaction_presents", s.transaction_presents);

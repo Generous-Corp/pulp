@@ -28,6 +28,10 @@ struct Step {
     int drawables_no_window = 0;  // nextDrawable from a layer in no window (never composited)
     int presents_in_handler = 0;  // -present while an injected input event is being handled
     std::vector<double> presents; // -present call times (g_mu)
+    // Every frame the editor put up, however it drew it: Metal presents, drawRect: passes and
+    // CGImage contents sets (g_mu). Their spacing is the frame time a user sees.
+    std::vector<double> frame_times;
+    std::vector<double> cpu_frame_ms; // wall time of each drawRect: pass (CPU-painted editors)
     int watch_frames = 0,
         watch_changed = 0; // watch op: frames seen and frames whose content changed
     std::vector<std::string> resize_results; // one per resize request: ok, rejected, unsupported
@@ -129,6 +133,7 @@ void probe_present(id self, SEL sel, id drawable) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_cur) {
             g_cur->presents.push_back(t);
+            g_cur->frame_times.push_back(t);
             if ([NSThread isMainThread] && g_in_handler)
                 g_cur->presents_in_handler++;
         }
@@ -468,6 +473,8 @@ void on_cpu_draw(double ms) {
         if (g_cur) {
             g_cur->cpu_draws++;
             g_cur->cpu_draw_ms += ms;
+            g_cur->cpu_frame_ms.push_back(ms);
+            g_cur->frame_times.push_back(now_ms());
         }
     }
     ++g_open_cpu_draws;
@@ -494,6 +501,7 @@ void probe_set_contents(CALayer* self, SEL sel, id contents) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_cur) {
             g_cur->cpu_contents++;
+            g_cur->frame_times.push_back(now_ms());
         }
     }
     if (g_last_contents)
