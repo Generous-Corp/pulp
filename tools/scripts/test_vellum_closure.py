@@ -2823,5 +2823,29 @@ class ExportMetadataTests(unittest.TestCase):
         self.assertEqual(os_release_image_name(self.OS_RELEASE), "ubuntu-26.04")
         self.assertEqual(os_release_image_name("ID=ubuntu\n"), "")
 
+
+def _git_sha256_blob(data: bytes) -> str:
+    """The blob ID a real SHA-256 Git repository assigns to ``data``."""
+    with tempfile.TemporaryDirectory() as temporary:
+        subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256", temporary], check=True
+        )
+        return subprocess.run(
+            ["git", "hash-object", "--stdin"], cwd=temporary, input=data,
+            check=True, capture_output=True,
+        ).stdout.decode().strip()
+
+
+class Sha256BlobTests(unittest.TestCase):
+    def test_git_blob_id_follows_the_object_format_of_the_expected_id(self):
+        from vellum_closure import git_blob_id
+        data = b"patch set\n"
+        sha256_id = _git_sha256_blob(data)
+        self.assertEqual(len(sha256_id), 64)
+        self.assertEqual(git_blob_id(data, sha256_id), sha256_id)
+        self.assertEqual(len(git_blob_id(data)), 40)
+        self.assertEqual(len(git_blob_id(data, "0" * 40)), 40)
+
+
 if __name__ == "__main__":
     unittest.main()

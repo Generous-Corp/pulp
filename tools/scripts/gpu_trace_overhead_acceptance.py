@@ -1172,9 +1172,17 @@ def retain_existing_directory(path: Path, label: str) -> RetainedDirectoryClaim:
         raise
 
 
-def _git_blob_digest_descriptor(descriptor: int) -> str:
+def _git_object_hasher(object_format: str) -> Any:
+    if object_format == "sha1":
+        return hashlib.sha1()
+    if object_format == "sha256":
+        return hashlib.sha256()
+    raise ValueError(f"unsupported Git object format: {object_format}")
+
+
+def _git_blob_digest_descriptor(descriptor: int, object_format: str = "sha1") -> str:
     metadata = os.fstat(descriptor)
-    digest = hashlib.sha1()
+    digest = _git_object_hasher(object_format)
     digest.update(f"blob {metadata.st_size}\0".encode())
     offset = 0
     while offset < metadata.st_size:
@@ -1190,8 +1198,10 @@ def _git_blob_digest_descriptor(descriptor: int) -> str:
     return digest.hexdigest()
 
 
-def _git_blob_digest_bytes(data: bytes) -> str:
-    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+def _git_blob_digest_bytes(data: bytes, object_format: str = "sha1") -> str:
+    digest = _git_object_hasher(object_format)
+    digest.update(b"blob " + str(len(data)).encode() + b"\0" + data)
+    return digest.hexdigest()
 
 
 # The Windows UCRT fixes its low-level descriptor table at 8192 entries
@@ -1223,8 +1233,9 @@ class RetainedTreeClaim:
 
     def __init__(
         self, root: Path, label: str, expected: dict[str, tuple[str, str]],
-        *, watch_directory_writes: bool = True,
+        *, watch_directory_writes: bool = True, object_format: str = "sha1",
     ):
+        self.object_format = object_format
         self.root = root
         self.label = label
         self.expected = expected
@@ -1323,12 +1334,14 @@ class RetainedTreeClaim:
                 raise ValueError(f"{self.label} source identity drift: {relative}")
             if symlink:
                 target = os.readlink(relative, dir_fd=self.root_descriptor)
-                actual_blob = _git_blob_digest_bytes(os.fsencode(target))
+                actual_blob = _git_blob_digest_bytes(
+                    os.fsencode(target), self.object_format
+                )
             else:
                 executable = bool(metadata.st_mode & 0o111)
                 if executable != (mode == "100755"):
                     raise ValueError(f"{self.label} source mode drift: {relative}")
-                actual_blob = _git_blob_digest_descriptor(descriptor)
+                actual_blob = _git_blob_digest_descriptor(descriptor, self.object_format)
             if expected_blob and actual_blob != expected_blob:
                 raise ValueError(f"{self.label} source blob drift: {relative}")
             self.file_claims.append({
@@ -1388,8 +1401,10 @@ class RetainedTreeClaim:
             actual_blob = (
                 _git_blob_digest_bytes(os.fsencode(os.readlink(
                     claim["relative"], dir_fd=self.root_descriptor
-                )))
-                if symlink else _git_blob_digest_descriptor(claim["descriptor"])
+                )), self.object_format)
+                if symlink else _git_blob_digest_descriptor(
+                    claim["descriptor"], self.object_format
+                )
             )
             if (
                 identity != claim["identity"]
@@ -1437,8 +1452,9 @@ def retain_git_source_tree(
     *, overlays: dict[str, bytes] | None = None,
 ) -> tuple[RetainedTreeClaim, dict[str, Any]]:
     overlays = overlays or {}
-    if _git_text(repository, "rev-parse", "--show-object-format") != "sha1":
-        raise ValueError("exact source sealing currently requires SHA-1 Git objects")
+    object_format = _git_text(repository, "rev-parse", "--show-object-format")
+    if object_format not in {"sha1", "sha256"}:
+        raise ValueError(f"exact source sealing does not support Git object format {object_format}")
     completed = subprocess.run(
         ["git", "ls-tree", "-rz", "-r", revision],
         cwd=repository, check=False, capture_output=True,
@@ -1468,11 +1484,13 @@ def retain_git_source_tree(
         if mode not in {"100644", "100755", "120000"} or kind != "blob":
             raise ValueError(f"unsupported exact source row for {label}: {relative}")
         if relative in overlays:
-            blob = _git_blob_digest_bytes(overlays[relative])
+            blob = _git_blob_digest_bytes(overlays[relative], object_format)
         expected[relative] = (mode, blob)
     if set(overlays) - set(expected):
         raise ValueError(f"{label} overlay does not name a tracked regular file")
-    claim = RetainedTreeClaim(repository, label, expected)
+    claim = RetainedTreeClaim(
+        repository, label, expected, object_format=object_format
+    )
     evidence = claim.evidence()
     evidence.update({
         "revision": revision,
@@ -4040,7 +4058,9 @@ def bind_independent_human_review_document(
         raise ValueError(
             "independent human-review document is not the exact source-revision Git blob"
         )
-    blob = _git_blob_digest_bytes(data)
+    blob = _git_blob_digest_bytes(
+        data, _git_text(repository, "rev-parse", "--show-object-format")
+    )
     if _git_text(repository, "rev-parse", f"{source_revision}:{relative}") != blob:
         raise ValueError("independent human-review Git blob identity disagrees")
     if _git_text(repository, "rev-parse", f"HEAD:{relative}") != blob:

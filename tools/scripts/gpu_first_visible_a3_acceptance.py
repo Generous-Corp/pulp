@@ -258,9 +258,11 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def git_blob_oid(data: bytes) -> str:
+def git_blob_oid(data: bytes, expected: str = "") -> str:
+    """Git blob ID of ``data``; a 64-hex ``expected`` selects the SHA-256 object format."""
     prefix = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(prefix + data).hexdigest()
+    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    return algorithm(prefix + data).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -819,14 +821,13 @@ def validate_campaigns(
             f"{label}.measurement_producer",
         )
         source_blobs = receipt["source_blobs"]
-        if git_blob_oid(adapter_snapshot.data) != source_blobs[
-            "tools/scripts/gpu_first_visible_a3_external_adapter.py"
-        ]:
+        adapter_blob = source_blobs["tools/scripts/gpu_first_visible_a3_external_adapter.py"]
+        if git_blob_oid(adapter_snapshot.data, adapter_blob) != adapter_blob:
             raise AcceptanceError(
                 f"{label}.adapter does not match the source-bound checked-in adapter"
             )
         producer_path = ROLE_PRODUCER_PATHS[role]
-        if git_blob_oid(producer_snapshot.data) != source_blobs[producer_path]:
+        if git_blob_oid(producer_snapshot.data, source_blobs[producer_path]) != source_blobs[producer_path]:
             raise AcceptanceError(
                 f"{label}.measurement_producer does not match its source-bound role entry point"
             )

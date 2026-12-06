@@ -286,9 +286,13 @@ def _positive_int(value: Any, label: str) -> int:
     return value
 
 
-def git_blob_digest(data: bytes) -> str:
-    """Return the Git object ID for regular-file bytes, not a security digest."""
-    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+def git_blob_digest(data: bytes, expected: str = "") -> str:
+    """Return the Git object ID for regular-file bytes, not a security digest.
+
+    A 64-hex ``expected`` ID selects the SHA-256 object format; anything else is SHA-1.
+    """
+    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    return algorithm(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
 
 def signature_set_digest(signatures: Any, label: str) -> tuple[str, frozenset[str]]:
@@ -975,7 +979,7 @@ def product_policy_publication_errors(
     policy_path = validation["path"]
     expected_blob = validation["blob"]
     approved_head = validation["approved_head"]
-    if git_blob_digest(policy_bytes) != expected_blob:
+    if git_blob_digest(policy_bytes, expected_blob) != expected_blob:
         errors.append("bound product policy bytes do not match the protected Git blob")
 
     branch = _command_json([ghapp, "api", f"repos/{repository}/branches/main"])

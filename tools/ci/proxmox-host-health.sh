@@ -102,7 +102,7 @@ stage_matches() {
         [ -n "$repo_file" ] || continue
         expected="$(listing_blob "$listing" "$repo_file")"
         [ -n "$expected" ] && [ -f "${dir}/tools/ci/${repo_file}" ] || return 1
-        [ "$(git_blob_id "${dir}/tools/ci/${repo_file}")" = "$expected" ] || return 1
+        [ "$(git_blob_id "${dir}/tools/ci/${repo_file}" "$expected")" = "$expected" ] || return 1
     done <<< "$MANIFEST"
 }
 
@@ -148,11 +148,14 @@ record_drift() {
     printf '%s\n' "$first"
 }
 
+# git_blob_id FILE [EXPECTED]: a 64-hex EXPECTED id selects the SHA-256 object
+# format, anything else the SHA-1 one.
 git_blob_id() {
-    python3 - "$1" <<'PY'
+    python3 - "$1" "${2:-}" <<'PY'
 import hashlib, sys
 data = open(sys.argv[1], "rb").read()
-print(hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest())
+algorithm = hashlib.sha256 if len(sys.argv[2]) == 64 else hashlib.sha1
+print(algorithm(b"blob %d\0" % len(data) + data).hexdigest())
 PY
 }
 
@@ -201,7 +204,7 @@ do_check() {
             log "DRIFT $host_path — not installed (expected tools/ci/${repo_file})"
             drift_rows+="${host_path}"$'\t'"${repo_file}"$'\t'$'\t'"${expected}"$'\t'"not_installed"$'\n'
         else
-            actual="$(git_blob_id "$target")"
+            actual="$(git_blob_id "$target" "$expected")"
             if [ "$actual" != "$expected" ]; then
                 log "DRIFT $host_path — installed ${actual:0:12}, ${REF} has ${expected:0:12} (tools/ci/${repo_file})"
                 drift_rows+="${host_path}"$'\t'"${repo_file}"$'\t'"${actual}"$'\t'"${expected}"$'\t'"modified"$'\n'
