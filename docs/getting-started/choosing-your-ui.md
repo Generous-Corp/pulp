@@ -40,8 +40,14 @@ host's idle tick and repaints only when the bar moves, so an idle editor draws
 no frames. The generated test checks that publishing pattern. The bar shows the
 last block the host processed: a host that stops processing mid-sound (a
 suspended transport, a bypassed track) leaves it at that level until audio
-runs again. See the
-`vellum-editor-performance` skill for the rules the example follows.
+runs again. The view follows three rules worth keeping in your own editors:
+read meters on the idle tick rather than on a timer, repaint only when the
+drawn value visibly changes, and stop publishing once the output is silent.
+
+The effect and instrument processor templates are shared by every `--ui`
+choice, so every generated plug-in publishes the `output` meter and measures
+its peak and RMS each block, whichever UI it uses. Only the Vellum editor
+draws it.
 
 ## Vellum in a Pulp source build
 
