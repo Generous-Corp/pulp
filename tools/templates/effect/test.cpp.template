@@ -26,6 +26,52 @@ TEST_CASE("{{PLUGIN_NAME}} processes audio") {
     REQUIRE(out.channel(0)[0] != 0.0f);
 }
 
+TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while there is sound") {
+    pulp::format::HeadlessHost host({{NAMESPACE}}::create_{{FACTORY_NAME}});
+    host.prepare(48000, 512);
+    auto* channels = host.processor()->value_channels();
+    REQUIRE(channels != nullptr);
+    auto* meter = channels->meter("output");
+    REQUIRE(meter != nullptr);
+
+    pulp::audio::Buffer<float> in(2, 512), out(2, 512);
+    // The right channel runs at half the left's level, so a mixed-up or
+    // missing channel shows.
+    const auto run_block = [&](float level) {
+        for (std::size_t i = 0; i < 512; ++i) {
+            in.channel(0)[i] = level;
+            in.channel(1)[i] = level * 0.5f;
+        }
+        const float* in_ptrs[] = {in.channel(0).data(), in.channel(1).data()};
+        pulp::audio::BufferView<const float> iv(in_ptrs, 2, 512);
+        auto ov = out.view();
+        host.process(ov, iv);
+        return meter->publish_seq();
+    };
+
+    // Silence from the start publishes nothing.
+    const auto start = meter->publish_seq();
+    REQUIRE(run_block(0.0f) == start);
+
+    // Sound publishes every block, with each channel's peak and RMS (a
+    // constant block's RMS equals its level).
+    REQUIRE(run_block(0.5f) == start + 1);
+    const auto frame = meter->read();
+    REQUIRE(frame.channels == 2);
+    REQUIRE(frame.peak[0] == Approx(0.5f));
+    REQUIRE(frame.rms[0] == Approx(0.5f));
+    REQUIRE(frame.peak[1] == Approx(0.25f));
+    REQUIRE(frame.rms[1] == Approx(0.25f));
+    REQUIRE(run_block(0.25f) == start + 2);
+
+    // Falling silent publishes one last frame so the editor sees the drop,
+    // then nothing more, so an idle editor has nothing to redraw.
+    REQUIRE(run_block(0.0f) == start + 3);
+    REQUIRE(meter->read().peak[0] == 0.0f);
+    REQUIRE(meter->read().peak[1] == 0.0f);
+    REQUIRE(run_block(0.0f) == start + 3);
+}
+
 TEST_CASE("{{PLUGIN_NAME}} has correct descriptor") {
     pulp::format::HeadlessHost host({{NAMESPACE}}::create_{{FACTORY_NAME}});
     auto desc = host.descriptor();
