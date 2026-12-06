@@ -695,7 +695,7 @@ echo "== a shared gpu-runtime source off the pinned commit is refused"
 cmake_minimum_required(VERSION 3.24)
 project(gpu_pin_check NONE)
 include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
-pulp_check_shared_gpu_runtime_source("$tmp/co" "\${TEST_PIN}")
+pulp_check_shared_gpu_runtime_source("$tmp/co" "\${TEST_PIN}" ON)
 EOF
     cmake -S "$tmp/src" -B "$tmp/b-ok" -DTEST_PIN="$pin" >"$tmp/ok.log" 2>&1; rc=$?
     check "$rc" "0" "a checkout on the pinned commit is accepted"
@@ -726,9 +726,8 @@ set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
 include("$repo_root/tools/cmake/PulpFetchContent.cmake")
 include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
 pulp_register_fetchcontent_source(gr DIR gr REF \${TEST_PIN})
-if(PULP_FETCHCONTENT_SOURCE_IS_SHARED_GR AND FETCHCONTENT_SOURCE_DIR_GR)
-    pulp_check_shared_gpu_runtime_source("\${FETCHCONTENT_SOURCE_DIR_GR}" "\${TEST_PIN}")
-endif()
+pulp_check_shared_gpu_runtime_source("\${FETCHCONTENT_SOURCE_DIR_GR}" "\${TEST_PIN}"
+    "\${PULP_FETCHCONTENT_SOURCE_IS_SHARED_GR}")
 EOF
     cmake -S "$tmp/src2" -B "$tmp/b-bump" -DTEST_PIN="$old" >"$tmp/bump1.log" 2>&1; rc=$?
     check "$rc" "0" "the primed old pin configures"
@@ -737,10 +736,116 @@ EOF
         "a pin bump with the new entry unprimed is refused, not built from the old commit"
     check "$(tr -s '\n ' '  ' < "$tmp/bump2.log" | grep -c 'run ./setup.sh --deps-only')" "1" \
         "the refusal names setup.sh --deps-only"
-    # The consumer must run that check on a shared selection.
+    # The consumer wiring is proven behaviourally by tools/deps/audit.py (it
+    # runs the pin file against a stale checkout); here, only that it is called.
     gpu="$repo_root/tools/cmake/PulpGpuRuntime.cmake"
-    check "$(awk '/pulp_register_fetchcontent_source\(vellum_gpu_runtime/{r=NR} /pulp_check_shared_gpu_runtime_source\(/{c=NR} /FetchContent_MakeAvailable\(vellum_gpu_runtime\)/{m=NR} END{print (r&&c&&m&&r<c&&c<m)?"ordered":"missing"}' "$gpu")" "ordered" \
-        "PulpGpuRuntime.cmake checks the shared source between registration and population"
+    check "$(grep -c 'pulp_check_shared_gpu_runtime_source(' "$gpu")" "1" \
+        "PulpGpuRuntime.cmake calls the shared-source check"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== the gpu-runtime source check and the primer refuse content that is not the pin"
+(
+    load_setup_lib
+    repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    FETCHCONTENT_CACHE_ROOT="$tmp/cache"; DRY_RUN=false
+    up="$tmp/upstream"
+    git init -q "$up"
+    git -C "$up" config user.email t@t.t; git -C "$up" config user.name t
+    git -C "$up" config uploadpack.allowAnySHA1InWant true
+    mkdir -p "$up/gpu-runtime/cmake" "$up/cmake" "$up/other"
+    printf 'project(x)\n' > "$up/gpu-runtime/CMakeLists.txt"
+    printf '{"tracked":true}\n' > "$up/gpu-runtime/renderer-lock.json"
+    printf 'a\n' > "$up/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake"
+    printf 'project(vellum VERSION 1)\n' > "$up/CMakeLists.txt"
+    printf '# platform\n' > "$up/cmake/VellumSkiaDawnPlatform.cmake"
+    printf 'unrelated\n' > "$up/other/big.txt"
+    git -C "$up" add -A; git -C "$up" commit -qm pin
+    pin="$(git -C "$up" rev-parse HEAD)"
+    printf 'evil\n' >> "$up/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake"
+    git -C "$up" commit -qam evil
+    evil="$(git -C "$up" rev-parse HEAD)"
+    git -C "$up" reset -q --hard "$pin"
+
+    mkdir -p "$tmp/src"
+    cat > "$tmp/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(gpu_content NONE)
+include("$repo_root/tools/cmake/PulpGpuRuntimeRecord.cmake")
+pulp_check_shared_gpu_runtime_source("\${TEST_DIR}" "$pin" "\${TEST_SHARED}")
+EOF
+    n=0
+    cmake_check() {  # <dir> [shared]: 0 when the CMake check accepts it
+        n=$((n + 1))
+        cmake -S "$tmp/src" -B "$tmp/b$n" -DTEST_DIR="$1" -DTEST_SHARED="${2:-ON}" >"$tmp/cm$n.log" 2>&1
+    }
+    # A fresh entry exactly as the primer lays it out.
+    fresh() {
+        rm -rf "$1"; mkdir -p "$1"
+        git -C "$1" init -q; git -C "$1" remote add origin "file://$up"
+        git -C "$1" sparse-checkout set --no-cone '/gpu-runtime/' '/CMakeLists.txt' '/cmake/'
+        git -C "$1" fetch -q --depth 1 origin "$pin"; git -C "$1" checkout -q --detach FETCH_HEAD
+    }
+    verdict() {  # <label> <dir> <want: accepted|refused>
+        local c=refused s=refused
+        cmake_check "$2" && c=accepted
+        gpu_runtime_source_is_pin "$2" "$pin" && s=accepted
+        check "$c" "$3" "$1: the configure check $3 it"
+        check "$s" "$3" "$1: the setup predicate $3 it"
+    }
+    e="$tmp/entry"
+    fresh "$e"; verdict "a clean sparse entry" "$e" accepted
+
+    fresh "$e"; printf '{"evil":true}\n' > "$e/gpu-runtime/cmake/renderer-lock.json"
+    verdict "an untracked gpu-runtime/cmake/renderer-lock.json" "$e" refused
+    fresh "$e"; printf 'x\n' > "$e/cmake/extra.cmake"
+    verdict "an untracked file under cmake/" "$e" refused
+    fresh "$e"; printf 'x\n' >> "$e/gpu-runtime/renderer-lock.json"
+    verdict "an edited tracked file" "$e" refused
+    fresh "$e"; rm "$e/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake"
+    verdict "a deleted tracked file" "$e" refused
+    fresh "$e"; git -C "$e" update-index --skip-worktree gpu-runtime/renderer-lock.json
+    printf 'x\n' >> "$e/gpu-runtime/renderer-lock.json"
+    verdict "a skip-worktree file with an edit" "$e" refused
+    fresh "$e"; git -C "$e" update-index --assume-unchanged gpu-runtime/renderer-lock.json
+    printf 'x\n' >> "$e/gpu-runtime/renderer-lock.json"
+    verdict "an assume-unchanged file with an edit" "$e" refused
+    fresh "$e"; git -C "$e" fetch -q --depth 1 origin "$evil"
+    git -C "$e" replace "$pin" "$evil" 2>/dev/null || git -C "$e" replace -f "$pin" "$evil"
+    git -C "$e" checkout -q -f --detach "$pin"
+    check "$(grep -c evil "$e/gpu-runtime/cmake/GpuRuntimeRendererLock.cmake")" "1" "the replace-ref fixture checked out the evil content"
+    verdict "a git replace of the pin" "$e" refused
+    fresh "$e"; git -C "$e" sparse-checkout set --no-cone '/gpu-runtime/' '/cmake/'
+    verdict "an entry missing the root CMakeLists.txt" "$e" refused
+
+    # A source that is not from the shared cache is a developer override; CI refuses it.
+    fresh "$e"; git -C "$e" checkout -q --detach "$pin"
+    cmake -S "$tmp/src" -B "$tmp/bo1" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o1.log" 2>&1
+    check "$?" "0" "outside CI a developer override is left alone"
+    CI=true cmake -S "$tmp/src" -B "$tmp/bo2" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o2.log" 2>&1
+    check "$([ "$?" -eq 0 ] && echo accepted || echo refused)" "refused" "CI refuses a source override"
+    check "$(tr -s '\n ' '  ' < "$tmp/o2.log" | grep -c 'CI builds gpu-runtime from the pinned')" "1" "the CI refusal says why"
+    CI=0 cmake -S "$tmp/src" -B "$tmp/bo3" -DTEST_DIR="$tmp/upstream" -DTEST_SHARED=OFF >"$tmp/o3.log" 2>&1
+    check "$?" "0" "CI=0 is not CI"
+    CI=true cmake -S "$tmp/src" -B "$tmp/bo4" -DTEST_DIR="" -DTEST_SHARED=OFF >"$tmp/o4.log" 2>&1
+    check "$?" "0" "CI with no source selected is fine"
+
+    # The primer heals what it used to keep, and replaces atomically.
+    dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
+    for bad in shadow-lock no-root; do
+        fresh "$FETCHCONTENT_CACHE_ROOT/$dir"
+        if [ "$bad" = shadow-lock ]; then
+            printf '{"evil":true}\n' > "$FETCHCONTENT_CACHE_ROOT/$dir/gpu-runtime/cmake/renderer-lock.json"
+        else
+            git -C "$FETCHCONTENT_CACHE_ROOT/$dir" sparse-checkout set --no-cone '/gpu-runtime/' '/cmake/'
+        fi
+        prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/heal.log" 2>&1
+        check "$(gpu_runtime_source_is_pin "$FETCHCONTENT_CACHE_ROOT/$dir" "$pin" && echo pin || echo bad)" "pin" \
+            "the primer replaces an entry with $bad"
+        check "$(ls -d "$FETCHCONTENT_CACHE_ROOT"/*.old.* "$FETCHCONTENT_CACHE_ROOT"/*.stage.* 2>/dev/null | wc -l | tr -d ' ')" "0" \
+            "no aside or staging directory is left after replacing ($bad)"
+    done
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 

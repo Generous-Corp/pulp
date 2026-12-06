@@ -995,6 +995,36 @@ restore_source_cache_verbatim_eol() {
     git -C "$dir" reset --hard --quiet
 }
 
+# gpu_runtime_source_is_pin <dir> <commit>
+#
+# True only when <dir> IS the pinned gpu-runtime checkout in content: HEAD is the
+# commit (replace refs off), every file of the sparse set hashes to the blob the
+# pinned tree names, nothing untracked or ignored sits under it, and no
+# skip-worktree or assume-unchanged bit hides an edit. The same predicate as
+# pulp_check_shared_gpu_runtime_source in tools/cmake/PulpGpuRuntimeRecord.cmake,
+# which the test suite runs against the same fixtures.
+gpu_runtime_source_is_pin() {
+    local dir="$1" ref="$2" flags status tree want have
+    local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE
+        GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
+        git --no-replace-objects -c core.quotepath=false -C "$dir")
+    [ -d "$dir/.git" ] || return 1
+    [ "$("${g[@]}" rev-parse HEAD 2>/dev/null)" = "$ref" ] || return 1
+    flags="$("${g[@]}" ls-files -v -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -n "$flags" ] || return 1
+    if printf '%s\n' "$flags" | grep -qv '^H '; then return 1; fi
+    status="$("${g[@]}" status --porcelain --untracked-files=all --ignored \
+        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -z "$status" ] || return 1
+    tree="$("${g[@]}" ls-tree -r "$ref" -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    [ -n "$tree" ] || return 1
+    if printf '%s\n' "$tree" | grep -qv '^[0-7]* blob [0-9a-f]*	'; then return 1; fi
+    want="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob \([0-9a-f]*\)	.*/\1/p')"
+    have="$(printf '%s\n' "$tree" | sed -n 's/^[0-7]* blob [0-9a-f]*	//p' \
+        | "${g[@]}" hash-object --no-filters --stdin-paths 2>/dev/null)" || return 1
+    [ "$want" = "$have" ]
+}
+
 # prime_gpu_runtime_source <repo-url> <commit> <dir-name>
 #
 # Primes the shared cache entry PulpGpuRuntime.cmake registers for the Vellum
@@ -1023,13 +1053,11 @@ prime_gpu_runtime_source() {
     (
         set -e
         stage=""
+        aside=""
         acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
         trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
 
-        if [ -d "$target/.git" ] \
-            && [ "$(git -C "$target" rev-parse HEAD 2>/dev/null)" = "$ref" ] \
-            && git -C "$target" diff-index --quiet HEAD -- gpu-runtime CMakeLists.txt cmake 2>/dev/null \
-            && [ -f "$target/gpu-runtime/CMakeLists.txt" ]; then
+        if gpu_runtime_source_is_pin "$target" "$ref"; then
             info "Shared Vellum gpu-runtime source cache already at $ref"
             exit 0
         fi
@@ -1051,16 +1079,21 @@ prime_gpu_runtime_source() {
                 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
                 git -C "$stage" fetch -q --depth 1 origin "$ref"
         git -C "$stage" checkout -q --detach FETCH_HEAD
-        if [ "$(git -C "$stage" rev-parse HEAD)" != "$ref" ] \
-            || [ ! -f "$stage/gpu-runtime/CMakeLists.txt" ] || [ ! -f "$stage/CMakeLists.txt" ] || [ ! -f "$stage/cmake/VellumSkiaDawnPlatform.cmake" ] \
-            || ! git -C "$stage" diff-index --quiet HEAD -- gpu-runtime CMakeLists.txt cmake; then
+        if ! (cd "$stage" && gpu_runtime_source_is_pin "$stage" "$ref"); then
             fail "Vellum gpu-runtime checkout is not a clean copy of $ref"
             exit 1
         fi
+        # Replace atomically: the old entry moves aside and the verified one
+        # moves in, so a reader never sees a missing or half-written entry.
         if [ -e "$target" ]; then
-            rm -rf "$target"
+            aside="$target.old.$$"
+            rm -rf "$aside"
+            mv "$target" "$aside"
+            mv "$stage" "$target" || { mv "$aside" "$target"; exit 1; }
+            rm -rf "$aside"
+        else
+            mv "$stage" "$target"
         fi
-        mv "$stage" "$target"
         stage=""
         mark_source_cache_complete "$dir_name" "$ref"
     )

@@ -1366,16 +1366,24 @@ GPU_RUNTIME_PROBE_LOCK = {
 # declared one. A developer's own -D or PULP_FETCHCONTENT_SOURCE_DIR_<NAME>
 # override is outside the tree and not audited here.
 GPU_RUNTIME_SOURCE_OVERRIDE_VARS = ("FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME",
-                                    "FETCHCONTENT_FULLY_DISCONNECTED")
+                                    "FETCHCONTENT_FULLY_DISCONNECTED",
+                                    # The environment override and the markers
+                                    # pulp_register_fetchcontent_source keeps:
+                                    # setting them elsewhere selects a source
+                                    # (or marks one as verified) outside the pin.
+                                    "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME",
+                                    "PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME",
+                                    "PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME",
+                                    "PULP_FETCHCONTENT_MUTABLE_SELECTED_PATH_VELLUM_GPU_RUNTIME")
 # Set before the pin file runs, this makes the lock reader read another lock.
 GPU_RUNTIME_LOCK_PATH_VAR = "PULP_VELLUM_LOCK_FILE"
 GPU_RUNTIME_SOURCE_HELPERS = ("pulp_register_fetchcontent_source",
                               "pulp_materialize_mutable_fetchcontent_source")
 # The one registration of vellum_gpu_runtime with Pulp's shared source cache
 # that is allowed, and only in the pin file: keyed by the lock commit, with no
-# DIR (a cache directory named by the lock commit cannot be chosen by the
-# tree). The pin file must then verify the selected checkout against the same
-# commit with pulp_check_shared_gpu_runtime_source before FetchContent runs.
+# DIR. Whether the pin file then verifies the selected checkout is not read from
+# the text: gpu_runtime_cmake_problems runs it against a stale checkout and
+# requires configure to stop before anything is made available.
 GPU_RUNTIME_SHARED_REGISTRATION = ["vellum_gpu_runtime", "REF", "${PULP_GPU_RUNTIME_COMMIT}"]
 GPU_RUNTIME_SHARED_CHECK = "pulp_check_shared_gpu_runtime_source"
 GPU_RUNTIME_RECORD_FILE = "tools/cmake/PulpGpuRuntimeRecord.cmake"
@@ -1386,7 +1394,14 @@ CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 GPU_RUNTIME_RELIED_COMMANDS = {
     "include", "set", "string", "file", "foreach", "message", "return", "find_package",
     "get_directory_property", "fetchcontent_declare", "fetchcontent_makeavailable",
-    "pulp_check_shared_gpu_runtime_source",
+}
+# Commands the pin file relies on that the tree defines once, in the named file
+# and nowhere else: a second definition (even an empty one) replaces the first.
+GPU_RUNTIME_SINGLE_DEFINITION = {
+    "pulp_check_shared_gpu_runtime_source": "tools/cmake/PulpGpuRuntimeRecord.cmake",
+    "pulp_register_fetchcontent_source": "tools/cmake/PulpFetchContent.cmake",
+    "pulp_materialize_mutable_fetchcontent_source": "tools/cmake/PulpFetchContent.cmake",
+    "pulp_default_fetchcontent_cache_root": "tools/cmake/PulpFetchContent.cmake",
 }
 
 
@@ -1416,6 +1431,7 @@ def find_cmake() -> str | None:
 
 def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                            prefix: bool = False, lock_file: Path | None = None,
+                           shared_source: Path | None = None,
                            cmake: str | None = None) -> GpuRuntimeRun:
     """Evaluate `source` under `root` with gpu_runtime_driver.cmake."""
     with tempfile.TemporaryDirectory() as work:
@@ -1430,6 +1446,8 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                    f"-DPULP_DRIVER_PREFIX_MODE={'ON' if prefix else 'OFF'}"]
         if lock_file is not None:
             command.append(f"-D{GPU_RUNTIME_LOCK_PATH_VAR}={lock_file}")
+        if shared_source is not None:
+            command.append(f"-DPULP_DRIVER_SHARED_SOURCE={shared_source}")
         command += ["-P", str(GPU_RUNTIME_DRIVER)]
         try:
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
@@ -1493,6 +1511,47 @@ def _declaration_problems(source: str, args: list[str], sha: str) -> list[str]:
                         f"{', '.join(sorted(GPU_RUNTIME_DECLARE_OPTIONS | GPU_RUNTIME_DECLARE_FLAGS))} "
                         "are allowed")
     return problems
+
+
+def _stale_gpu_runtime_checkout(path: Path) -> Path | None:
+    """A git checkout with the files gpu-runtime needs, on a commit no lock names."""
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    git = shutil.which("git")
+    if git is None:
+        return None
+    try:
+        (path / "gpu-runtime").mkdir(parents=True)
+        (path / "cmake").mkdir()
+        (path / "gpu-runtime/CMakeLists.txt").write_text("project(stale)\n", encoding="utf-8")
+        (path / "CMakeLists.txt").write_text("project(stale_root)\n", encoding="utf-8")
+        (path / "cmake/stale.cmake").write_text("# stale\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.name=audit", "-c", "user.email=audit@invalid",
+                      "commit", "-q", "-m", "stale"]):
+            subprocess.run([git, "-C", str(path), *args], env=env, check=True,
+                           capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return path
+
+
+def _shared_source_refusal_problems(source: str, run: GpuRuntimeRun, sha: str,
+                                    label: str) -> list[str]:
+    registers = [i for i, args in run.named("pulp_register_fetchcontent_source")
+                 if args[:1] == ["vellum_gpu_runtime"]]
+    stops = [(i, args) for i, args in run.named("message")]
+    started = [i for name in ("FetchContent_Declare", "FetchContent_MakeAvailable")
+               for i, _ in run.named(name)]
+    text = "".join(stops[-1][1]) if stops else ""
+    if (len(registers) != 1 or not stops or stops[-1][0] < registers[0]
+            or any(i < stops[-1][0] for i in started)
+            or sha not in text or "setup.sh --deps-only" not in text):
+        return [f"{source} ({label}) must stop configure with a FATAL_ERROR naming the lock's "
+                f"commit {sha} and ./setup.sh --deps-only when the shared-cache source it "
+                "registered is a checkout of another commit, before FetchContent declares or "
+                "makes anything available; it accepted the stale source"]
+    return []
 
 
 def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
@@ -1570,6 +1629,10 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         probe_sha = GPU_RUNTIME_PROBE_LOCK["vellum"]["sha"]
         probe_version = GPU_RUNTIME_PROBE_LOCK["vellum"]["tag"].removeprefix("v")
         probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime_digest"]
+        stale = _stale_gpu_runtime_checkout(Path(work) / "stale")
+        if stale is None:
+            return [f"cannot build a stale gpu-runtime checkout with git, so whether {source} "
+                    "refuses one cannot be checked"]
         runs = {
             "source": run_gpu_runtime_driver(root, source, version, cmake=cmake),
             "fetched version above": run_gpu_runtime_driver(root, source, version + ".99",
@@ -1580,6 +1643,11 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
             "prefix": run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
             "prefix, probe lock": run_gpu_runtime_driver(root, source, probe_version, prefix=True,
                                                          cmake=cmake, lock_file=probe_lock),
+            "stale shared source": run_gpu_runtime_driver(
+                root, source, version, cmake=cmake, shared_source=stale),
+            "stale shared source, probe lock": run_gpu_runtime_driver(
+                root, source, probe_version, cmake=cmake, lock_file=probe_lock,
+                shared_source=stale),
         }
         for label, run in runs.items():
             if not run.stopped:
@@ -1601,6 +1669,12 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                           "source")
         problems += _source_mode_problems(root, source, runs["probe lock"], probe_sha, probe_lock,
                                           "probe lock")
+        # Behaviour, not text: a shared source on a commit other than the lock's
+        # must stop configure, naming the lock's commit, before anything is
+        # declared or made available. A call that never runs, an emptied check
+        # or a second definition of it all leave the stale checkout accepted.
+        for label, want in (("stale shared source", sha), ("stale shared source, probe lock", probe_sha)):
+            problems += _shared_source_refusal_problems(source, runs[label], want, label)
 
         # The version check. These runs differ from the source run only in
         # the fetched project's version. Each must stop with FATAL_ERROR
@@ -1662,8 +1736,15 @@ def _named_writes(command: cmake_commands.Command, names: tuple[str, ...]) -> li
     if command.name in CMAKE_READ_ONLY_COMMANDS:
         return []
     upper = {name.upper(): name for name in names}
-    return [upper[argument.value.upper()] for argument in command.arguments
-            if argument.value.upper() in upper]
+    found = []
+    for argument in command.arguments:
+        text = argument.value.upper()
+        # set(ENV{NAME} v) writes the environment variable NAME.
+        if text.startswith("ENV{") and text.endswith("}"):
+            text = text[4:-1]
+        if text in upper:
+            found.append(upper[text])
+    return found
 
 
 CMAKE_EXPANSION = re.compile(r"\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]*@|\$<[^>]*>")
@@ -1745,13 +1826,16 @@ def _unescape_cmake(text: str) -> str:
 
 def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                         protected: tuple[str, ...], known: dict[str, set[str]],
-                        problems: list[str], depth: int) -> None:
+                        problems: list[str], depth: int,
+                        definitions: dict[str, list[str]] | None = None) -> None:
     """Flag what `commands` could do to the gpu-runtime fetch.
 
     cmake_language(EVAL CODE ...) is evaluated: its code text is tokenized and
     scanned as commands too, so the text is not an opaque string. A CALL is
     scanned as the command it calls. Code that cannot be read fails closed.
     """
+    if definitions is None:
+        definitions = {}
     for command in commands:
         if rel != GPU_RUNTIME_SOURCE_HELPER_FILE:
             # The helper file builds FETCHCONTENT_SOURCE_DIR_<name> for any dependency;
@@ -1783,7 +1867,7 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                         f"audit cannot parse as CMake: {error}")
                     else:
                         _scan_tree_commands(f"{rel}:{command.line} EVAL", embedded, protected,
-                                            known, problems, depth + 1)
+                                            known, problems, depth + 1, definitions)
             elif mode == "CALL":
                 if len(values) < 2:
                     problems.append(f"{rel}:{command.line} cmake_language(CALL) names no command")
@@ -1792,7 +1876,7 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                                     command.line)
                     if not CMAKE_EXPANSION.search(values[1]):
                         _scan_tree_commands(f"{rel} CALL", [called], protected, known,
-                                            problems, depth + 1)
+                                            problems, depth + 1, definitions)
                     else:
                         problems.append(f"{rel}:{command.line} cmake_language(CALL) names its "
                                         f"command by an expansion, {values[1]}, so the audit "
@@ -1810,14 +1894,21 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                             "from the pinned commit")
         if command.name in ("function", "macro") and command.arguments:
             defined = command.arguments[0].value
-            if (defined.lower() == GPU_RUNTIME_SHARED_CHECK
-                    and rel == GPU_RUNTIME_RECORD_FILE and command.name == "function"):
+            home = GPU_RUNTIME_SINGLE_DEFINITION.get(defined.lower())
+            if home is not None:
+                seen = definitions.setdefault(defined.lower(), [])
+                seen.append(f"{rel}:{command.line}")
+                if rel != home or command.name != "function" or len(seen) > 1:
+                    problems.append(f"{rel}:{command.line} defines {defined}() with "
+                                    f"{command.name}(), but the gpu-runtime pin relies on exactly "
+                                    f"one definition, a function() in {home} (definitions seen: "
+                                    f"{', '.join(seen)})")
                 continue
             if defined.lower() in GPU_RUNTIME_RELIED_COMMANDS or (
                     CMAKE_EXPANSION.search(defined) and any(CMAKE_EXPANSION.split(defined))
                     and any(re.fullmatch(".*".join(re.escape(part) for part in
                                                    CMAKE_EXPANSION.split(defined)), name, re.IGNORECASE)
-                            for name in GPU_RUNTIME_RELIED_COMMANDS)):
+                            for name in (*GPU_RUNTIME_RELIED_COMMANDS, *GPU_RUNTIME_SINGLE_DEFINITION))):
                 problems.append(f"{rel}:{command.line} redefines {defined}() "
                                 "with " + command.name + "(), which the gpu-runtime pin relies on")
 
@@ -1834,6 +1925,7 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
     replacing a command the pin evaluation relies on.
     """
     problems: list[str] = []
+    definitions: dict[str, list[str]] = {}
     candidates = sorted((root / "tools/cmake").glob("*.cmake"))
     if (root / "CMakeLists.txt").is_file():
         candidates.append(root / "CMakeLists.txt")
@@ -1851,36 +1943,9 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
         protected = GPU_RUNTIME_SOURCE_OVERRIDE_VARS
         if rel != GPU_RUNTIME_LOCK_READER:
             protected = (*protected, GPU_RUNTIME_LOCK_PATH_VAR)
-        _scan_tree_commands(rel, commands, protected, {}, problems, depth=0)
-        if rel == GPU_RUNTIME_PIN_FILE:
-            problems.extend(_shared_source_check_problems(rel, commands))
+        _scan_tree_commands(rel, commands, protected, {}, problems, depth=0,
+                            definitions=definitions)
     return problems
-
-
-def _shared_source_check_problems(rel: str, commands) -> list[str]:
-    """A registered shared source must be verified against the lock commit before use.
-
-    The cache directory name is only a name, and a path cached by an earlier
-    configure outlives a pin bump, so the pin file must call
-    pulp_check_shared_gpu_runtime_source with the lock commit after the
-    registration and before FetchContent_MakeAvailable(vellum_gpu_runtime).
-    """
-    registered = [c.line for c in commands
-                  if c.name == "pulp_register_fetchcontent_source" and c.arguments
-                  and c.arguments[0].value.lower() == "vellum_gpu_runtime"]
-    if not registered:
-        return []
-    made = [c.line for c in commands if c.name == "fetchcontent_makeavailable"
-            and c.arguments and c.arguments[0].value.lower() == "vellum_gpu_runtime"]
-    checked = [c.line for c in commands if c.name == GPU_RUNTIME_SHARED_CHECK
-               and len(c.values()) == 2 and c.values()[1] == "${PULP_GPU_RUNTIME_COMMIT}"
-               and c.values()[0] == "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}"]
-    if not any(registered[0] < line and (not made or line < made[0]) for line in checked):
-        return [f"{rel}:{registered[0]} registers vellum_gpu_runtime with the shared source cache "
-                f"but does not call {GPU_RUNTIME_SHARED_CHECK}(\"${{FETCHCONTENT_SOURCE_DIR_"
-                "VELLUM_GPU_RUNTIME}\" \"${PULP_GPU_RUNTIME_COMMIT}\") between the registration "
-                "and FetchContent_MakeAvailable, so a stale checkout could be built"]
-    return []
 
 
 def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT) -> list[str]:

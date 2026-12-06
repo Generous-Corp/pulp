@@ -561,19 +561,55 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.edit(self.GPU, reg, new)
                 self.assertFlags(fragment)
 
-    def test_a_shared_registration_must_be_checked_against_the_lock_commit(self) -> None:
-        check = ('pulp_check_shared_gpu_runtime_source(\n'
-                 '            "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "${PULP_GPU_RUNTIME_COMMIT}")')
-        for new in ("", 'pulp_check_shared_gpu_runtime_source("${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "x")'):
-            with self.subTest(new=new):
-                self.setUp()
-                self.edit(self.GPU, check, new)
-                self.assertFlags("does not call pulp_check_shared_gpu_runtime_source")
+    CALL = ('pulp_check_shared_gpu_runtime_source(\n'
+            '        "${FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME}" "${PULP_GPU_RUNTIME_COMMIT}"\n'
+            '        "${PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME}")')
+    REFUSAL = "must stop configure with a FATAL_ERROR naming the lock's commit"
 
-    def test_the_shared_source_check_cannot_be_redefined_elsewhere(self) -> None:
-        (self.root / "tools/cmake/Other.cmake").write_text(
-            "function(pulp_check_shared_gpu_runtime_source)\nendfunction()\n", encoding="utf-8")
-        self.assertFlags("redefines pulp_check_shared_gpu_runtime_source()")
+    def test_a_stale_shared_source_must_stop_configure(self) -> None:
+        # Each of these leaves the check text in place but dead, or gone.
+        for label, rel, old, new in (
+                ("call removed", self.GPU, self.CALL, ""),
+                ("call under if(FALSE)", self.GPU, self.CALL, "if(FALSE)\n" + self.CALL + "\nendif()"),
+                ("wrong commit", self.GPU, '"${PULP_GPU_RUNTIME_COMMIT}"\n        "${PULP_FETCHCONTENT_SOURCE_IS_SHARED',
+                 '"0123456789abcdef0123456789abcdef01234567"\n        "${PULP_FETCHCONTENT_SOURCE_IS_SHARED'),
+                ("marker argument dropped", self.GPU,
+                 '"${PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME}")', '"OFF")'),
+                ("body emptied", self.RECORD,
+                 "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)",
+                 "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)\n    return()")):
+            with self.subTest(label=label):
+                self.setUp()
+                self.edit(rel, old, new)
+                self.assertFlags(self.REFUSAL)
+
+    def test_a_second_empty_definition_of_the_check_fails(self) -> None:
+        path = self.root / self.RECORD
+        path.write_text(path.read_text(encoding="utf-8")
+                        + "\nfunction(pulp_check_shared_gpu_runtime_source)\nendfunction()\n",
+                        encoding="utf-8")
+        self.assertFlags("defines pulp_check_shared_gpu_runtime_source()")
+        self.assertFlags(self.REFUSAL)
+
+    def test_the_relied_helpers_cannot_be_defined_elsewhere(self) -> None:
+        other = self.root / "tools/cmake/Other.cmake"
+        for name in ("pulp_check_shared_gpu_runtime_source", "pulp_register_fetchcontent_source",
+                     "pulp_materialize_mutable_fetchcontent_source",
+                     "pulp_default_fetchcontent_cache_root"):
+            for keyword, end in (("function", "endfunction"), ("macro", "endmacro")):
+                with self.subTest(name=name, keyword=keyword):
+                    other.write_text(f"{keyword}({name})\n{end}()\n", encoding="utf-8")
+                    self.assertFlags(f"defines {name}()")
+
+    def test_the_environment_override_and_markers_are_protected(self) -> None:
+        other = self.root / "tools/cmake/Other.cmake"
+        for text in ("set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME} /x)",
+                     "set(PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME /x)",
+                     "set(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME ON CACHE INTERNAL \"\")",
+                     "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)"):
+            with self.subTest(text=text):
+                other.write_text(text + "\n", encoding="utf-8")
+                self.assertFlags("sets ")
 
     def test_source_overrides_elsewhere_in_the_tree_fail(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"

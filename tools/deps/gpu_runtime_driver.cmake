@@ -91,12 +91,19 @@ function(get_directory_property out)
     set(${out} "${_pulp_driver_value}" PARENT_SCOPE)
 endfunction()
 
-# The shared-cache registration and its check are recorded, not run: the driver
-# has no cache, so the source stays the declared one. audit.py checks the
-# registration's form and the check's presence on the command text.
+# The shared-cache registration is recorded and, when PULP_DRIVER_SHARED_SOURCE
+# names a directory, behaves as a registration that selected that directory from
+# the shared cache: it sets the marker and the source override the real helper
+# would. The pin file's own call to pulp_check_shared_gpu_runtime_source then
+# runs for real (PulpGpuRuntimeRecord.cmake is really included), so the audit
+# can see whether the check stops configure on a source that is not the pin.
 function(pulp_register_fetchcontent_source)
     set(_pulp_driver_argc ${ARGC})
     _pulp_driver_capture(pulp_register_fetchcontent_source)
+    if(DEFINED PULP_DRIVER_SHARED_SOURCE AND ARGV0 STREQUAL "vellum_gpu_runtime")
+        set(FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME "${PULP_DRIVER_SHARED_SOURCE}" PARENT_SCOPE)
+        set(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME TRUE PARENT_SCOPE)
+    endif()
 endfunction()
 
 function(find_package)
