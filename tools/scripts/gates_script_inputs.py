@@ -97,6 +97,7 @@ CENSUS_SCHEMA = "docs/status/consumption-profiles.schema.json"
 # profile's key is also a change that makes this gate run the census.
 HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".inc")
 CENSUS_CMAKE_SUFFIXES = ("CMakeLists.txt", ".cmake", ".cmake.in")
+COMPILED_SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm")
 CENSUS_INPUT_FILES = (CENSUS_FILE, CENSUS_SCHEMA, CENSUS_SCRIPT.as_posix(), CENSUS_PROFILES_SCRIPT.as_posix(),
                       "tools/scripts/configure_only.py")
 FAMILIES = HERE / "changed_surface_script_families.py"
@@ -139,20 +140,42 @@ def census_reasons(root: Path, base: str, changed: set[str]) -> list[str]:
             for path in line.split("\t")[1:]:
                 if path.endswith(HEADER_SUFFIXES) and "/include/" in path:
                     reasons.add(path)
-    # A successful profile configure records the tracked files CMake read in the
-    # shared result cache. If one of those files changes, dispatch the census
-    # lane even when it is not itself a CMake manifest.
+    # A profile configure records the tracked files CMake read. If one of those files
+    # changes, dispatch the census lane even when it is not itself a CMake manifest.
+    # That record is kept apart from the result cache (a --write clears the cache, not
+    # it); where it is missing for any profile this host records, nothing says which
+    # files a configure reads, so every changed file is treated as one, except compiled
+    # sources and headers, whose content a configure never reads (a header added or
+    # removed is a reason above).
     proc = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                           capture_output=True, text=True, encoding="utf-8")
     common = Path(proc.stdout.strip()) if proc.returncode == 0 and proc.stdout.strip() else root / ".git"
+    tracked_inputs: set[str] = set()
     try:
         cached = json.loads((common / "pulp-census-verified.json").read_text(encoding="utf-8"))
-        tracked_inputs = {path for entry in cached.values() if isinstance(entry, dict)
-                          for path in entry.get("inputs", []) if isinstance(path, str)}
-        reasons.update(path for path in changed if path in tracked_inputs)
+        tracked_inputs |= {path for entry in cached.values() if isinstance(entry, dict)
+                           for path in entry.get("inputs", []) if isinstance(path, str)}
     except (OSError, ValueError, AttributeError):
         pass
+    covered, complete = census_dependency_coverage(root)
+    tracked_inputs |= covered
+    if not complete:
+        reasons.update(p for p in changed if not p.endswith(COMPILED_SOURCE_SUFFIXES + HEADER_SUFFIXES))
+    else:
+        reasons.update(path for path in changed if path in tracked_inputs)
     return sorted(reasons)
+
+
+def census_dependency_coverage(root: Path) -> tuple[set[str], bool]:
+    """census_profiles.dependency_coverage, or no coverage when that script is absent."""
+    try:
+        import census_profiles  # noqa: PLC0415 (only the census gate needs it)
+    except Exception:  # noqa: BLE001 (a broken or missing checker means no coverage)
+        return set(), False
+    try:
+        return census_profiles.dependency_coverage(root)
+    except Exception:  # noqa: BLE001
+        return set(), False
 
 
 def say(msg: str = "") -> None:
@@ -331,7 +354,9 @@ def check_census(root: Path, build: Path, shown: str) -> int:
     if rc in (0, SKIP_EXIT):
         if rc == SKIP_EXIT:
             say(f"NOT CHECKED locally: {CENSUS_TEST} (consumption_census.py --check skipped on {shown})")
-        verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out)
+        # Only a passing check measured its profile; a skipped one measured nothing,
+        # whatever its output says, so it may not excuse that profile from the siblings.
+        verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out) if rc == 0 else None
         return check_other_profiles(root, verified.group(1) if verified else None)
     if rc == 1:
         say("  consumption-census: DRIFT. Regenerate the census from this configured tree and commit it "
@@ -354,8 +379,6 @@ def check_other_profiles(root: Path, verified_key: str | None) -> int:
     host that happens to configure to it.
     """
     script = root / CENSUS_PROFILES_SCRIPT
-    if not script.is_file():
-        return 0
     if os.environ.get("PULP_GATES_CENSUS_LOCAL_ONLY") == "1":
         say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: PULP_GATES_CENSUS_LOCAL_ONLY=1)")
         return 0
@@ -364,6 +387,12 @@ def check_other_profiles(root: Path, verified_key: str | None) -> int:
         say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: PULP_GATES_NO_CONFIGURE=1; "
             "measuring them configures a tree per profile)")
         return 0
+    if not script.is_file():
+        # Nothing opted out of the all-profile check, so a missing checker is a failure:
+        # passing here would mean the local profile alone was ever measured.
+        say(f"  consumption-census: {CENSUS_PROFILES_SCRIPT.as_posix()} is missing, so no other profile was "
+            "checked. That is a failure of the check itself.")
+        return 1
     cmd = [sys.executable, str(script), "--check", "--cached"] + (["--skip", verified_key] if verified_key else [])
     rc, out = run_tool(cmd, root)
     for line in out.splitlines()[-16:]:

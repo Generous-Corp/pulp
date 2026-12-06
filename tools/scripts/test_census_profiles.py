@@ -52,11 +52,17 @@ def fake_cmake(path: Path, record: Path, features_json: dict, mode: str = "", ca
     cache_gpu = cache_gpu or ("ON" if features_json.get("PULP_HAS_SKIA") == "ON" else "OFF")
     if mode == "wrong-feature":
         cache_gpu = "OFF"
-    facts_system = "Plan9" if mode in ("other-platform", "other-platform-toolchain") else platform.system()
-    if mode == "unrelated-feature":
+    facts_system = ("Plan9" if mode in ("other-platform", "other-platform-toolchain", "other-platform-cross",
+                                        "other-platform-cross-unrelated") else platform.system())
+    if mode in ("unrelated-feature", "other-platform-cross-unrelated"):
         features_json = {**features_json, "PULP_ENABLE_JS": "OFF"}
-    toolchain = ('echo "CMAKE_TOOLCHAIN_FILE:FILEPATH=/x/toolchain.cmake" >> "$build/CMakeCache.txt"'
-                 if mode == "other-platform-toolchain" else "")
+    toolchain = {
+        # A native toolchain file: present, but it targets this host.
+        "other-platform-toolchain": 'echo "CMAKE_TOOLCHAIN_FILE:FILEPATH=/x/toolchain.cmake" >> "$build/CMakeCache.txt"',
+        # A genuine cross-target request: another system name.
+        "other-platform-cross": 'echo "CMAKE_SYSTEM_NAME:STRING=Plan9" >> "$build/CMakeCache.txt"',
+        "other-platform-cross-unrelated": 'echo "CMAKE_SYSTEM_NAME:STRING=Plan9" >> "$build/CMakeCache.txt"',
+    }.get(mode, "")
     path.write_text(f"""#!/bin/sh
 echo "$GIT_OPTIONAL_LOCKS" > "{record}.locks"
 src=""; build=""
@@ -235,10 +241,15 @@ class CensusProfilesTests(unittest.TestCase):
         self.assertEqual(self.kind, cp.UNAVAILABLE)
 
     def test_a_feature_mismatch_with_available_skia_is_a_configuration_error(self) -> None:
+        # A GPU profile configured without Skia while a Skia archive is present: only the
+        # archive detection separates this from an unavailable host.
+        spec = cp.Spec(f"{HOST}-js+skia", features("OFF", gpu="ON"))
+        self.configure(spec, features("OFF"))
+        self.assertEqual(self.kind, cp.UNAVAILABLE, "control: without the archive it is the host")
         skia = self.root / "external" / "skia-build" / "darwin-arm64-gpu" / "lib" / "Release" / "libskia.a"
         skia.parent.mkdir(parents=True)
         skia.write_bytes(b"skia")
-        why, _ = self.configure(cp.Spec(KEY_NONE, features("OFF")), features("ON"))
+        why, _ = self.configure(spec, features("OFF"))
         self.assertEqual(self.kind, cp.BROKEN)
         self.assertIn("expected", why)
 
@@ -252,8 +263,18 @@ class CensusProfilesTests(unittest.TestCase):
         spec = cp.Spec(KEY_NONE, features("OFF"))
         self.configure(spec, features("OFF"), mode="other-platform")
         self.assertEqual(self.kind, cp.BROKEN)
+        # A toolchain file alone is not evidence: a native toolchain targets this host.
         self.configure(spec, features("OFF"), mode="other-platform-toolchain")
+        self.assertEqual(self.kind, cp.BROKEN)
+        # Control: a requested system name other than this host's is a genuine cross target.
+        self.configure(spec, features("OFF"), mode="other-platform-cross")
         self.assertEqual(self.kind, cp.UNAVAILABLE)
+
+    def test_a_cross_target_with_another_feature_difference_is_a_configuration_error(self) -> None:
+        # The feature comparison runs before the platform one: a cross target does not
+        # excuse a feature the configure did not honour.
+        self.configure(cp.Spec(KEY_NONE, features("OFF")), features("OFF"), mode="other-platform-cross-unrelated")
+        self.assertEqual(self.kind, cp.BROKEN)
 
     def test_missing_skia_plus_an_unrelated_feature_mismatch_is_a_configuration_error(self) -> None:
         spec = cp.Spec(f"{HOST}-js+skia", features("OFF", gpu="ON"))
@@ -366,6 +387,60 @@ class CensusProfilesTests(unittest.TestCase):
         self.run_main("--check", results={KEY_NONE: ("drift", "y")})
         _, _, calls = self.run_main("--check", "--cached")
         self.assertEqual(calls, [KEY_NONE])
+
+    def test_a_forced_overlay_result_never_stands_in_for_a_default_run(self) -> None:
+        self.assertEqual(self.run_main("--check", "--force-overlay")[0], 0)
+        _, _, calls = self.run_main("--check", "--cached")
+        self.assertEqual(calls, [KEY_ALL, KEY_NONE])
+
+    def test_an_unavailable_result_is_invalidated_by_a_file_its_configure_read(self) -> None:
+        data = self.root / "tools" / "data.json"
+        data.parent.mkdir(exist_ok=True)
+        data.write_text("{}", encoding="utf-8")
+        configures: list[str] = []
+
+        def fake_configure(root: Path, spec: cp.Spec, build: Path, scratch: Path, force: bool = False):
+            configures.append(spec.key)
+            (build / "CMakeCache.txt").write_text("", encoding="utf-8")
+            if spec.key == KEY_ALL:
+                return cp.UNAVAILABLE, "this host configures that feature set as x", root
+            return "", "", root
+
+        def fake_inputs(build: Path, source: Path) -> list[str]:
+            return ["tools/data.json"]
+
+        def go() -> list[str]:
+            configures.clear()
+            err = io.StringIO()
+            with mock.patch.object(cp, "configure_profile", fake_configure), \
+                    mock.patch.object(cp, "configure_input_paths", fake_inputs), \
+                    mock.patch.object(cp, "run_census", lambda *a, **k: (0, "consumption_census_verified=true")), \
+                    contextlib.redirect_stderr(err):
+                cp.main(["census_profiles.py", "--repo-root", str(self.root), "--check", "--cached"])
+            return list(configures)
+
+        self.assertEqual(go(), [KEY_ALL, KEY_NONE])
+        self.assertEqual(go(), [], "control: nothing changed, both reused")
+        data.write_text('{"changed": true}', encoding="utf-8")
+        self.assertEqual(go(), [KEY_ALL, KEY_NONE])
+
+    def test_dependency_coverage_survives_a_write_and_is_incomplete_until_measured(self) -> None:
+        paths, complete = cp.dependency_coverage(self.root)
+        self.assertEqual((paths, complete), (set(), False))
+        inputs = {KEY_ALL: ["tools/data.json"], KEY_NONE: []}
+        self.run_main("--check", inputs=inputs)
+        self.assertEqual(cp.dependency_coverage(self.root), ({"tools/data.json"}, True))
+        self.run_main("--write", inputs=inputs)
+        self.assertEqual(cp.dependency_coverage(self.root), ({"tools/data.json"}, True))
+
+    def test_the_staged_census_is_removed_when_a_measurement_raises(self) -> None:
+        def boom(*a, **k):
+            raise RuntimeError("measurement blew up")
+
+        with mock.patch.object(cp, "process", boom), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                cp.main(["census_profiles.py", "--repo-root", str(self.root), "--write"])
+        self.assertEqual(list(self.root.glob(".census-write.*")), [])
 
     def test_write_clears_the_cache(self) -> None:
         self.run_main("--check")
@@ -506,6 +581,40 @@ class CensusProfilesTests(unittest.TestCase):
         reasons = gsi.census_reasons(self.root, "HEAD", {"tools/scripts/census_profiles.py"})
         self.assertIn("tools/scripts/census_profiles.py", reasons)
 
+    def test_without_dependency_coverage_every_changed_file_is_a_reason(self) -> None:
+        # A fresh checkout: no result cache and no coverage record.
+        reasons = gsi.census_reasons(self.root, "HEAD", {"tools/data.json", "README.md", "core/src/a.cpp"})
+        self.assertEqual(reasons, ["README.md", "tools/data.json"],
+                         "every file but a compiled source, whose content no configure reads")
+
+    def test_coverage_kept_across_a_write_still_dispatches_a_dependency(self) -> None:
+        inputs = {KEY_ALL: ["tools/data.json"], KEY_NONE: []}
+        self.run_main("--check", inputs=inputs)
+        self.run_main("--write", inputs=inputs)  # clears the result cache
+        self.assertFalse(json.loads((self.root / ".git" / cp.CACHE_NAME).read_text(encoding="utf-8")))
+        reasons = gsi.census_reasons(self.root, "HEAD", {"tools/data.json", "README.md"})
+        self.assertIn("tools/data.json", reasons)
+        self.assertNotIn("README.md", reasons, "complete coverage keeps the set narrow after a write")
+
+    def test_the_gate_entry_point_runs_the_census_for_an_uncovered_dependency(self) -> None:
+        git = ("git", "-c", "user.email=t@t", "-c", "user.name=t")
+        sh(self.root, *git, "commit", "-qm", "base")
+        base = sh(self.root, "git", "rev-parse", "HEAD").strip()
+        data = self.root / "tools" / "data.json"
+        data.parent.mkdir(exist_ok=True)
+        data.write_text("{}", encoding="utf-8")
+        sh(self.root, "git", "add", "tools/data.json")
+        sh(self.root, *git, "commit", "-qm", "data")
+        out = io.StringIO()
+        with mock.patch.object(gsi.sti, "touch_reasons", lambda root, base: []), \
+                mock.patch.object(gsi, "families_surface", lambda paths: []), \
+                mock.patch.object(gsi.sst, "choose_build_dir", lambda root, env: (None, "none")), \
+                mock.patch.dict(os.environ, {"PULP_GATES_NO_CONFIGURE": "1"}), \
+                contextlib.redirect_stdout(out):
+            gsi.main(["gates_script_inputs.py", "--base", base, "--repo-root", str(self.root)])
+        self.assertIn("consumption census: the diff can drift", out.getvalue())
+        self.assertIn("tools/data.json", out.getvalue())
+
     def test_a_cached_configure_dependency_is_a_reason_to_run_the_check(self) -> None:
         cache = self.root / ".git" / cp.CACHE_NAME
         cache.write_text(json.dumps({"profile": {"inputs": ["tools/data.json"]}}), encoding="utf-8")
@@ -588,11 +697,26 @@ class CensusInputAgreementTests(unittest.TestCase):
                 sh(self.root, "git", "rm", "-q", "-f", rel)
 
     def test_control_a_source_file_is_not_a_reason(self) -> None:
-        self.assertEqual(gsi.census_reasons(self.root, "main", {"core/src/a.cpp", "README.md"}), [])
+        # With every profile's configure dependencies known, a file none of them reads is
+        # not a reason. (Without that record every non-source file is; see above.)
+        with mock.patch.object(gsi, "census_dependency_coverage", lambda root: (set(), True)):
+            self.assertEqual(gsi.census_reasons(self.root, "main", {"core/src/a.cpp", "README.md"}), [])
+
+
+@contextlib.contextmanager
+def clean_gate_env(env: dict | None = None):
+    """The gate's opt-out variables cleared, then only ``env`` set: a test must not
+    inherit an opt-out from the shell that runs it."""
+    with mock.patch.dict(os.environ):
+        for name in ("PULP_GATES_NO_CONFIGURE", "PULP_GATES_CENSUS_LOCAL_ONLY"):
+            os.environ.pop(name, None)
+        os.environ.update(env or {})
+        yield
 
 
 class GatesIntegrationTests(unittest.TestCase):
-    def check(self, rc: int, out: str = "", key: str | None = "k", env: dict | None = None) -> tuple[int, str, list]:
+    def check(self, rc: int, out: str = "", key: str | None = "k", env: dict | None = None,
+              missing_script: bool = False) -> tuple[int, str, list]:
         seen: list = []
 
         def fake_run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
@@ -603,11 +727,61 @@ class GatesIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "tools/scripts").mkdir(parents=True)
-            (root / "tools/scripts/census_profiles.py").write_text("", encoding="utf-8")
-            with mock.patch.object(gsi, "run_tool", fake_run_tool), \
-                    mock.patch.dict(os.environ, env or {}), contextlib.redirect_stdout(err):
+            if not missing_script:
+                (root / "tools/scripts/census_profiles.py").write_text("", encoding="utf-8")
+            with mock.patch.object(gsi, "run_tool", fake_run_tool), clean_gate_env(env), \
+                    contextlib.redirect_stdout(err):
                 result = gsi.check_other_profiles(root, key)
         return result, err.getvalue(), seen
+
+    def test_a_missing_checker_fails_the_gate(self) -> None:
+        result, err, seen = self.check(0, missing_script=True)
+        self.assertEqual((result, seen), (1, []))
+        self.assertIn("census_profiles.py is missing", err)
+
+    def test_control_a_missing_checker_is_fine_when_the_siblings_were_opted_out(self) -> None:
+        for env in ({"PULP_GATES_CENSUS_LOCAL_ONLY": "1"}, {"PULP_GATES_NO_CONFIGURE": "1"}):
+            with self.subTest(env=env):
+                result, err, _ = self.check(0, env=env, missing_script=True)
+                self.assertEqual(result, 0)
+                self.assertIn("NOT CHECKED locally", err)
+
+    def test_a_skipped_local_check_never_passes_its_marker_as_a_skip(self) -> None:
+        seen: list = []
+        replies = iter([(77, "consumption_census_verified=true targets=1 profile=k"), (0, "current")])
+
+        def fake_run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
+            seen.append(cmd)
+            return next(replies)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools/scripts").mkdir(parents=True)
+            for name in ("consumption_census.py", "census_profiles.py"):
+                (root / "tools/scripts" / name).write_text("", encoding="utf-8")
+            with mock.patch.object(gsi, "run_tool", fake_run_tool), clean_gate_env(), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                gsi.check_census(root, root / "build", "build")
+        self.assertEqual(len(seen), 2)
+        self.assertNotIn("--skip", seen[1])
+
+    def test_control_a_passing_local_check_passes_its_profile_as_a_skip(self) -> None:
+        seen: list = []
+        replies = iter([(0, "consumption_census_verified=true targets=1 profile=k"), (0, "current")])
+
+        def fake_run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
+            seen.append(cmd)
+            return next(replies)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools/scripts").mkdir(parents=True)
+            for name in ("consumption_census.py", "census_profiles.py"):
+                (root / "tools/scripts" / name).write_text("", encoding="utf-8")
+            with mock.patch.object(gsi, "run_tool", fake_run_tool), clean_gate_env(), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                gsi.check_census(root, root / "build", "build")
+        self.assertEqual(seen[1][-2:], ["--skip", "k"])
 
     def test_stale_sibling_fails_the_gate_with_the_write_command(self) -> None:
         result, err, seen = self.check(1, "drift darwin-x")
@@ -634,7 +808,8 @@ class GatesIntegrationTests(unittest.TestCase):
             (root / "tools/scripts").mkdir(parents=True)
             for name in ("consumption_census.py", "census_profiles.py"):
                 (root / "tools/scripts" / name).write_text("", encoding="utf-8")
-            with mock.patch.object(gsi, "run_tool", lambda cmd, r: next(replies)), contextlib.redirect_stdout(err):
+            with mock.patch.object(gsi, "run_tool", lambda cmd, r: next(replies)), clean_gate_env(), \
+                    contextlib.redirect_stdout(err):
                 result = gsi.check_census(root, root / "build", "build")
         return result, err.getvalue()
 
@@ -698,7 +873,7 @@ class GatesIntegrationTests(unittest.TestCase):
             for name in ("consumption_census.py", "census_profiles.py"):
                 (root / "tools/scripts" / name).write_text("", encoding="utf-8")
             with mock.patch.object(gsi, "run_tool", fake_run_tool), \
-                    mock.patch.dict(os.environ, {"PULP_GATES_NO_CONFIGURE": "1"}), contextlib.redirect_stdout(err):
+                    clean_gate_env({"PULP_GATES_NO_CONFIGURE": "1"}), contextlib.redirect_stdout(err):
                 result = gsi.check_census(root, root / "build", "build")
         self.assertEqual(result, 0)
         self.assertEqual(len(seen), 1, "only the local census runs")

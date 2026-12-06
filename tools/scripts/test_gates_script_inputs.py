@@ -79,6 +79,16 @@ FAKE_CENSUS = """import os, sys
 print(os.environ.get("FAKE_CENSUS_SAYS", "consumption_census_verified=true"))
 sys.exit(int(os.environ.get("FAKE_CENSUS_RC", "0")))
 """
+# Stands in for census_profiles.py: its own suite covers the sibling profiles. The
+# gate imports its dependency_coverage, so the stub reports complete coverage (the
+# narrow dispatch these cases assert) and runs as a current all-profile check.
+FAKE_CENSUS_PROFILES = """import os, sys
+def dependency_coverage(root):
+    return set(), True
+if __name__ == "__main__":
+    print(os.environ.get("FAKE_PROFILES_SAYS", "census_profiles: 0 profile(s) current"))
+    sys.exit(int(os.environ.get("FAKE_PROFILES_RC", "0")))
+"""
 STUBS = [
     "tools/scripts/version_bump_check.py",
     "tools/scripts/skill_sync_check.py",
@@ -166,6 +176,7 @@ class GatesScriptInputsTests(unittest.TestCase):
         self.write("test/CMakeLists.txt", "# registrations\n")
         self.write("README.md", "readme\n")
         self.write("tools/scripts/consumption_census.py", FAKE_CENSUS)
+        self.write("tools/scripts/census_profiles.py", FAKE_CENSUS_PROFILES)
         self.write("core/foo/include/pulp/foo/existing.hpp", "#pragma once\n")
         self.write("tools/scripts/changed_surface_script_families.py", FAKE_FAMILIES)
         self.write(".github/workflows/version-skill-check.yml", LANE_WORKFLOW)

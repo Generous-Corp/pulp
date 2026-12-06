@@ -25,6 +25,10 @@ An uncommitted result cache (under the git common dir) remembers which profiles
 were verified for a digest of every tracked CMake file, the header inventory,
 this script, the census generator and the committed census. The digest is
 computed in about 0.1 s; a profile whose digest matches is not configured again.
+A --force-overlay run is a control through another source view and is never
+remembered. A separate record (pulp-census-inputs.json) keeps the files each
+profile's configure read; a --write does not clear it, and the local gate uses it
+to decide which changed files can move the census.
 
 Exit codes: 0 every configurable profile is current, 1 drift (check) or a failed
 write, 2 internal error, 3 a profile could not be configured here (and none drifted).
@@ -229,29 +233,43 @@ def cache_option(build: Path, name: str) -> str | None:
 
 
 def explicit_cross_target(build: Path) -> bool:
-    """Independent evidence that CMake was asked for a target other than this host."""
-    if cache_option(build, "CMAKE_TOOLCHAIN_FILE"):
-        return True
+    """Independent evidence that CMake was asked for a target other than this host.
+
+    A toolchain file alone is not evidence: a native toolchain file is common and
+    targets this host. What counts is a requested system name or architecture that
+    differs from the host's."""
     name = cache_option(build, "CMAKE_SYSTEM_NAME")
-    return bool(name) and name.lower() != platform.system().lower()
+    if name and name.lower() != platform.system().lower():
+        return True
+    processor = cache_option(build, "CMAKE_SYSTEM_PROCESSOR")
+    if processor and processor.lower() != platform.machine().lower() \
+            and cache_option(build, "CMAKE_CROSSCOMPILING") in {"ON", "TRUE", "1"}:
+        return True
+    archs = cache_option(build, "CMAKE_OSX_ARCHITECTURES")
+    if archs:
+        requested = {a.strip().lower() for a in archs.split(";") if a.strip()}
+        if requested and platform.machine().lower() not in requested:
+            return True
+    return False
 
 
 def mismatch_is_host_unavailable(root: Path, spec: Spec, facts: dict, build: Path) -> bool:
     """Return true only for a mismatch explained by this host's capabilities."""
+    def on(value: object) -> bool:
+        return str(value).upper() in {"ON", "TRUE", "1"}
+
+    # Checked first, for every mismatch: a differing feature other than Skia is never a
+    # capability boundary, whatever else differs.
+    recorded = facts.get("features", {})
+    if any(name != "PULP_HAS_SKIA" and on(recorded.get(name, "")) != on(want)
+           for name, want in spec.features.items()):
+        return False
     actual_platform = (f"{str(facts['system_name']).lower()}-"
                        f"{str(facts['system_processor']).lower()}-")
     if actual_platform != host_prefix():
         # CMake's own facts cannot vouch for themselves: a different platform is a host
         # boundary only when the configure was explicitly pointed at another target.
         return explicit_cross_target(build)
-
-    def on(value: object) -> bool:
-        return str(value).upper() in {"ON", "TRUE", "1"}
-
-    recorded = facts.get("features", {})
-    if any(name != "PULP_HAS_SKIA" and on(recorded.get(name, "")) != on(want)
-           for name, want in spec.features.items()):
-        return False  # a differing feature other than Skia is never a capability boundary
     expected_skia = str(spec.features.get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
     actual_skia = str(facts.get("features", {}).get("PULP_HAS_SKIA", "")).upper() in {"ON", "TRUE", "1"}
     # A missing Skia archive is an established capability boundary only when
@@ -346,6 +364,47 @@ def store_cache(root: Path, entries: dict) -> None:
         pass  # a cache that cannot be written only costs the next run a configure
 
 
+# The configure dependencies each profile was last measured with, kept apart from the
+# result cache: a --write clears the results but not what each configure reads, so
+# gates_script_inputs.census_reasons can still tell which changed files a census
+# measurement depends on.
+COVERAGE_NAME = "pulp-census-inputs.json"
+
+
+def coverage_path(root: Path) -> Path:
+    return cache_path(root).with_name(COVERAGE_NAME)
+
+
+def load_coverage(root: Path) -> dict:
+    try:
+        data = json.loads(coverage_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def store_coverage(root: Path, coverage: dict) -> None:
+    try:
+        coverage_path(root).write_text(json.dumps(coverage, sort_keys=True), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def dependency_coverage(root: Path) -> tuple[set[str], bool]:
+    """(the files some host profile's configure reads, whether every host profile is covered).
+
+    Coverage is incomplete on a fresh checkout, or for a profile whose configure has never
+    been measured here; the caller must then assume any changed file may be an input."""
+    coverage = load_coverage(root)
+    try:
+        specs, _ = committed_specs(root)
+    except (OSError, ValueError, KeyError):
+        return set(), False
+    complete = bool(specs) and all(isinstance(coverage.get(s.key), list) for s in specs)
+    paths = {p for entry in coverage.values() if isinstance(entry, list) for p in entry if isinstance(p, str)}
+    return paths, complete
+
+
 UNAVAILABLE, BROKEN = "unavailable", "error"
 
 
@@ -409,14 +468,19 @@ def process(root: Path, spec: Spec, mode: str, force_overlay: bool = False,
     with configure_only.temporary_build(root) as build, scratch_source_dir(root) as scratch:
         kind, why, source = configure_profile(root, spec, build, Path(scratch), force_overlay)
         if kind == UNAVAILABLE:
-            return "not-configurable", why, []
+            # A configure that ran and produced another feature set read files like any other:
+            # the result is valid only for those inputs. A missing SDK ran no configure.
+            ran = (build / "CMakeCache.txt").is_file()
+            return "not-configurable", why, configure_input_paths(build, source) if ran else []
         if kind:
             return "error", why, []
         inputs = configure_input_paths(build, source)
         rc, text = run_census(root, build, mode, source, census_path)
         if rc == 0:
             return "ok", text.splitlines()[-1] if text else "", inputs
-        return ("drift" if mode == "--check" and rc == 1 else "error"), text, []
+        # Drift is still a measurement: what it read is coverage for the gate.
+        return ("drift" if mode == "--check" and rc == 1 else "error"), text, (
+            inputs if mode == "--check" and rc == 1 else [])
 
 
 def main(argv: list[str]) -> int:
@@ -448,12 +512,32 @@ def main(argv: list[str]) -> int:
             f"(recorded: {', '.join(other) or 'none'})")
         return EXIT_NOT_CONFIGURABLE
     cache = load_cache(root)
+    coverage = load_coverage(root)
+    # The staged census a --write publishes on success; removed on every other path, an
+    # exception during a measurement included.
+    staged_holder: list[Path | None] = [None]
+    try:
+        return run_profiles(root, args, flag, document, specs, other, common, cache, coverage,
+                            staged_holder)
+    finally:
+        staged = staged_holder[0]
+        if staged is not None:
+            try:
+                staged.unlink()
+            except OSError:
+                pass
+
+
+def run_profiles(root: Path, args: argparse.Namespace, flag: str, document: dict, specs: list[Spec],
+                 other: list[str], common: str, cache: dict, coverage: dict, staged_holder: list) -> int:
+    """Measure every profile; ``staged_holder[0]`` is the staged census the caller removes."""
     staged_census: Path | None = None
     if args.write:
         try:
             fd, staged_name = tempfile.mkstemp(prefix=".census-write.", suffix=".json", dir=root)
             os.close(fd)
             staged_census = Path(staged_name)
+            staged_holder[0] = staged_census
             staged_census.write_bytes((root / census.CENSUS_RELPATH).read_bytes())
         except OSError as error:
             say(f"census_profiles: cannot stage the census for atomic write: {error}")
@@ -475,22 +559,22 @@ def main(argv: list[str]) -> int:
             say(f"census_profiles: {flag[2:]} {spec.key}")
             status, detail, inputs = process(root, spec, flag, args.force_overlay, staged_census)
             results[spec.key] = (status, detail)
+            if status in ("ok", "not-configurable", "drift"):
+                coverage[spec.key] = inputs
             if status in ("ok", "not-configurable"):
                 fresh[spec.key] = {"status": status, "why": detail if status != "ok" else "", "inputs": inputs,
                                    "digest": profile_digest(common, document, spec.key, root, inputs)}
     if args.write and not any(status in ("error", "drift") for status, _ in results.values()):
         try:
             os.replace(staged_census, root / census.CENSUS_RELPATH)
-            staged_census = None
+            staged_holder[0] = None
         except OSError as error:
             say(f"census_profiles: cannot publish the regenerated census: {error}")
             return EXIT_ERROR
-    if staged_census is not None:
-        try:
-            staged_census.unlink()
-        except OSError:
-            pass
-    if args.check:
+    store_coverage(root, coverage)
+    if args.check and args.force_overlay:
+        pass  # a control through another source view: its results never stand in for a default run
+    elif args.check:
         # Only what this run measured (or reused a measurement of) is remembered: a profile that was
         # skipped because the caller's build covered it has not been measured here.
         for key in list(cache):
