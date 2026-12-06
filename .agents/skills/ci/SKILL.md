@@ -1805,6 +1805,22 @@ numpy/Pillow on the host, `cmake-*-sdk-consumer`,
 `pulp-browser-capture-node-integration`) are host gaps, not timing. They each
 want their own fix; a label would only hide them.
 
+### A sanitizer job reruns once on a single unrelated flake (shadow by default)
+
+`.github/workflows/flake-rerun-once.yml` observes each failed `Sanitizer Tests`
+pull-request run and decides with `tools/ci/flake_rerun_once.py` whether to ask
+GitHub for one failed-job rerun. It reruns only when every condition holds: first
+attempt of a PR run (never `merge_group`), exactly one failing test, that test
+passed on main's latest executed gate, the test sits outside the PR's changed
+surface (an unknown mapping never reruns), and it is not a deterministic-tier
+(`pr-fast`) test. It never changes a conclusion and never runs PR code: the
+workflow checks out the default branch. It acts only when the repository variable
+`PULP_FLAKE_RERUN_ONCE` is `1`; otherwise it annotates what it would have done
+(`pulp-flake-rerun-once/v1`) so the decisions can be checked against real
+failures first. `sanitizers.yml` uploads each job's ctest junit and selected-test
+list as the evidence it reads. Switch the variable off when a rerun hides a real
+regression.
+
 ## Test lanes — what gates the required `macos` check
 
 For native pull requests, Shipyard `workflow_dispatch` validation, and merge
