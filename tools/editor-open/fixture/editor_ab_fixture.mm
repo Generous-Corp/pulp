@@ -304,7 +304,8 @@ bool cpu_content_ready() {
 - (void)paint {
     const size_t w = 64, h = 48;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(nullptr, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx =
+        CGBitmapContextCreate(nullptr, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     CGContextSetRGBFillColor(ctx, 0.1, 0.1, 0.12, 1);
     CGContextFillRect(ctx, CGRectMake(0, 0, w, h));

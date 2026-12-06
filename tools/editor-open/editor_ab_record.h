@@ -510,8 +510,8 @@ bool image_blank(CGImageRef img) {
     const size_t w = 64, h = 48;
     std::vector<uint8_t> px(w * h * 4);
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(px.data(), w, h, 8, w * 4, cs,
-                                             kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx =
+        CGBitmapContextCreate(px.data(), w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     if (!ctx)
         return true;

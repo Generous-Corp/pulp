@@ -132,7 +132,8 @@ double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's 
 @end
 
 int main(int argc, char** argv) {
-    g_footprint_detail = getenv("EDITOR_AB_FOOTPRINT_DETAIL") && strcmp(getenv("EDITOR_AB_FOOTPRINT_DETAIL"), "1") == 0;
+    g_footprint_detail = getenv("EDITOR_AB_FOOTPRINT_DETAIL") &&
+                         strcmp(getenv("EDITOR_AB_FOOTPRINT_DETAIL"), "1") == 0;
     @autoreleasepool {
         std::string format = "clap", bundle, script, out = "editor-ab.json", wav, shots_dir;
         bool rt_audio = false;
@@ -213,7 +214,8 @@ int main(int argc, char** argv) {
         swizzle([CAMetalLayer class], @selector(nextDrawable), (IMP)probe_next_drawable,
                 &g_orig_nd);
         swizzle([NSView class], @selector(setNeedsDisplay:), (IMP)probe_snd, &g_orig_snd);
-        swizzle([CALayer class], @selector(setContents:), (IMP)probe_set_contents, &g_orig_set_contents);
+        swizzle([CALayer class], @selector(setContents:), (IMP)probe_set_contents,
+                &g_orig_set_contents);
         swizzle([NSView class], @selector(setNeedsDisplayInRect:), (IMP)probe_sndr, &g_orig_sndr);
         swizzle([CAMetalLayer class], @selector(setPresentsWithTransaction:), (IMP)probe_set_pwt,
                 &g_orig_pwt);
@@ -782,7 +784,8 @@ int main(int argc, char** argv) {
                 errors += !b.ok;
             j.integer("render_errors", errors);
             j.integer("view_tree_walks", g_view_tree_walks);
-            j.integer("layers_alive_after_final_close", final_layers).num("final_close_settle_ms", final_settle_ms, 0);
+            j.integer("layers_alive_after_final_close", final_layers)
+                .num("final_close_settle_ms", final_settle_ms, 0);
         }
         j.obj("clock").num("probe_ms", clk_probe_ms, 6).integer("mach_ns", (long long)clk_mach);
         j.integer("monotonic_ns", (long long)clk_mono)
@@ -838,7 +841,9 @@ int main(int argc, char** argv) {
             j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                   1);
             j.integer("transaction_presents", s.transaction_presents);
-            j.integer("cpu_contents", s.cpu_contents).integer("cpu_draws", s.cpu_draws).num("cpu_draw_ms", s.cpu_draw_ms, 2);
+            j.integer("cpu_contents", s.cpu_contents)
+                .integer("cpu_draws", s.cpu_draws)
+                .num("cpu_draw_ms", s.cpu_draw_ms, 2);
             j.integer("drawables_in_handler", s.drawables_in_handler);
             j.integer("drawables_no_window", s.drawables_no_window);
             j.integer("presents_in_handler", s.presents_in_handler);
@@ -870,8 +875,11 @@ int main(int argc, char** argv) {
             j.end_arr().arr("ops");
             for (const std::string& o : s.ops)
                 j.str(nullptr, o);
-            j.end_arr().num("close_ms", s.close_ms, 3).num("footprint_end_mb", s.footprint_end_mb, 2);
-            j.num("gfx_dirty_mb", s.gfx_dirty_mb, 2).num("gfx_reclaimable_mb", s.gfx_reclaimable_mb, 2);
+            j.end_arr()
+                .num("close_ms", s.close_ms, 3)
+                .num("footprint_end_mb", s.footprint_end_mb, 2);
+            j.num("gfx_dirty_mb", s.gfx_dirty_mb, 2)
+                .num("gfx_reclaimable_mb", s.gfx_reclaimable_mb, 2);
             j.str("note", s.note).end_obj();
         }
         auto frames = [&](int gen) {
