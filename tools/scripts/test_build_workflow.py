@@ -35,6 +35,21 @@ def _wgpu_native_diagnostic_workflow() -> dict[str, object]:
     )
 
 
+class ToolchainReportWorkflowTest(unittest.TestCase):
+    def test_report_runs_after_node_install_in_each_job(self) -> None:
+        install = "Install build-time Node dependencies"
+        report = "Toolchain report against the manifest (warn only)"
+        checked_jobs = []
+        for job_name, job in _workflow()["jobs"].items():
+            names = [step.get("name") for step in job.get("steps", [])]
+            if install in names and report in names:
+                checked_jobs.append(job_name)
+                with self.subTest(job=job_name):
+                    self.assertLess(names.index(install), names.index(report))
+
+        self.assertIn("build", checked_jobs, "the build job must have both steps")
+
+
 class MiseCandidateWorkflowTest(unittest.TestCase):
     """The M1 pinned-mise lane is explicit, main-only, and ordered safely."""
 

@@ -87,6 +87,44 @@ class VellumVersionGateTests(unittest.TestCase):
         self.write("pulp.lock", "{}")
         self.assertEqual(self.run_gate().returncode, 2)
 
+    def test_quoted_git_paths_reach_the_scan_literally(self) -> None:
+        path = "docs/na\u00efve \"vellum\" notes.md"
+        self.write(path, "Pulp uses Vellum v4.5.6.\n")
+        # Control: line-mode git output spells this path quoted and escaped,
+        # which no scope pattern would match.
+        listed = subprocess.run(["git", "-C", str(self.root), "-c", "core.quotePath=true",
+                                 "diff", "--cached", "--name-only"], capture_output=True, text=True,
+                                encoding="utf-8", check=True).stdout.splitlines()
+        self.assertNotIn(path, listed)
+        self.assertIn(path, gate.tracked(self.root))
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"{path}:1: names Vellum v4.5.6", result.stdout)
+
+    def test_carriage_return_in_git_path_reaches_tracked(self) -> None:
+        path = "docs/vellum\rnotes.md"
+        self.write(path, "Pulp uses Vellum v4.5.6.\n")
+        self.assertIn(path, gate.tracked(self.root))
+
+    def test_undecodable_in_scope_file_fails_with_its_path(self) -> None:
+        self.write("docs/guides/binary.md", "placeholder\n")
+        (self.root / "docs/guides/binary.md").write_bytes(b"Vellum \xff\xfe v4.5.6\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("docs/guides/binary.md: cannot read as UTF-8 text", result.stdout)
+
+    def test_unreadable_in_scope_file_fails_with_its_path(self) -> None:
+        self.write("tools/cmake/PulpGone.cmake", "set(X 1)\n")
+        (self.root / "tools/cmake/PulpGone.cmake").unlink()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("tools/cmake/PulpGone.cmake: cannot read as UTF-8 text", result.stdout)
+
+    def test_unreadable_out_of_scope_file_is_ignored(self) -> None:
+        self.write("test/fixtures/gone.cmake", "set(X 1)\n")
+        (self.root / "test/fixtures/gone.cmake").unlink()
+        self.assertEqual(self.run_gate().returncode, 0)
+
     def test_repository_passes_and_scans_its_surfaces(self) -> None:
         root = HERE.parents[1]
         scanned = [path for path in gate.tracked(root) if gate.in_scope(path)]

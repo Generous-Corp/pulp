@@ -691,6 +691,10 @@ census after a bump.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+The PR-head selector uses the same scan scope and also treats `pulp.lock` as
+an input. When a pin reader moves, check that the version gate still reaches
+the new path through that predicate so the first run can catch the change
+before the merge queue.
 The audit's agreement files (`tools/deps/manifest.json`, `DEPENDENCIES.md`,
 `NOTICE.md`) and history (CHANGELOG, reports) are outside its scope. So a bump
 edits the lock and those agreement files, nothing else.
