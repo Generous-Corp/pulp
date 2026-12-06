@@ -1565,5 +1565,172 @@ class AdmissionTests(unittest.TestCase):
         self.assertIn('"deferred_to_merge_queue": 1', out)
 
 
+
+class DeclaredInputInventoryTests(unittest.TestCase):
+    """An unreadable inventory fails the check instead of reading as empty."""
+
+    def write_legacy(self, root: Path, text: str) -> None:
+        import script_inputs_store
+        (root / script_inputs_store.LEGACY_LIST).parent.mkdir(parents=True, exist_ok=True)
+        (root / script_inputs_store.LEGACY_LIST).write_text(text, encoding="utf-8")
+
+    def test_explicit_empty_inventory_is_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            import script_inputs_store
+            root = Path(tmp)
+            script_inputs_store.write_path(root / step.SCRIPT_INPUTS_LIST, {"tests": {}})
+            self.assertEqual(step.declared_script_inputs(root), {})
+            self.assertEqual(step.script_input_tests(["core/a.cpp"], root), [])
+
+    def test_absent_malformed_or_misshapen_inventory_raises(self) -> None:
+        cases = {
+            "absent": None,
+            "not json": "{",
+            "not a mapping": "[]",
+            "no tests": '{"other": 1}',
+            "tests a list": '{"tests": []}',
+            "entry a string": '{"tests": {"t": "x"}}',
+            "inputs a string": '{"tests": {"t": {"inputs": "x"}}}',
+            "inputs not paths": '{"tests": {"t": {"inputs": [1]}}}',
+        }
+        for label, text in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if text is not None:
+                    self.write_legacy(root, text)
+                with self.assertRaises(step.ScriptInputsError):
+                    step.declared_script_inputs(root)
+                # Control: the same root with a valid inventory reads.
+                self.write_legacy(root, '{"tests": {"t": {"inputs": ["x/"]}}}')
+                self.assertEqual(step.declared_script_inputs(root), {"t": ["x"]})
+
+    def test_inconsistent_fragment_directory_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / step.SCRIPT_INPUTS_LIST / "tests").mkdir(parents=True)
+            (root / step.SCRIPT_INPUTS_LIST / "tests" / "t.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(step.ScriptInputsError):
+                step.declared_script_inputs(root)
+
+    def test_select_records_the_error_and_keeps_rule_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_legacy(root, "{")
+            plan = step.select(Path(tmp) / "build", ["pulp.lock"],
+                               {"vellum-version-gate": {"tools"}}, root=root)
+            self.assertIn("declared-input inventory", plan["script_inputs_error"])
+            self.assertEqual(plan["tests"], ["vellum-version-gate"])
+            # Control: a valid empty inventory records no error.
+            self.write_legacy(root, '{"tests": {}}')
+            plan = step.select(Path(tmp) / "build", ["pulp.lock"],
+                               {"vellum-version-gate": {"tools"}}, root=root)
+            self.assertNotIn("script_inputs_error", plan)
+
+    def test_main_fails_on_an_inventory_error(self) -> None:
+        def run(error: str) -> int:
+            plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                    "tests": ["a"], "merge_only": []}
+            if error:
+                plan["script_inputs_error"] = error
+            results = {"passed": ["a"], "failed": [], "skipped": [], "notrun": [],
+                       "excluded_or_absent": [], "seconds": 1.0}
+            with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
+                    mock.patch.object(step, "inventory_tests", return_value={"a": set()}), \
+                    mock.patch.object(step, "select", return_value=plan), \
+                    mock.patch.object(step, "run_budgeted", return_value=results), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                code = step.main(["--build-dir", "/nonexistent"])
+            self.output = out.getvalue()
+            return code
+        self.assertEqual(run("test/ctest_script_inputs: cannot read"), 1)
+        self.assertIn("declared script inputs unreadable", self.output)
+        self.assertEqual(run(""), 0)
+
+
+class RequiredInputCheckTests(unittest.TestCase):
+    """A check a path rule selects must be registered and execute."""
+
+    GATE = "vellum-version-gate"
+
+    def _main(self, names: dict, results: dict, argv: list[str] | None = None) -> int:
+        plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                "tests": [self.GATE] if self.GATE in names else [],
+                "merge_only": [self.GATE] if self.GATE in names else [],
+                "required_input_tests": [self.GATE]}
+        full = {"passed": [], "failed": [], "skipped": [], "notrun": [],
+                "excluded_or_absent": [], "seconds": 1.0}
+        full.update(results)
+        with mock.patch.object(step, "diff_paths", return_value=["pulp.lock"]), \
+                mock.patch.object(step, "inventory_tests", return_value=names), \
+                mock.patch.object(step, "select", return_value=plan), \
+                mock.patch.object(step, "run_budgeted", return_value=full), \
+                mock.patch.object(step, "label_base_failures", return_value={}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = step.main(["--build-dir", "/nonexistent"] + (argv or []))
+        self.output = out.getvalue()
+        return code
+
+    def test_passed_check_is_green(self) -> None:
+        self.assertEqual(self._main({self.GATE: set()}, {"passed": [self.GATE]}), 0)
+
+    def test_unregistered_check_fails(self) -> None:
+        self.assertEqual(self._main({"other": set()}, {}), 1)
+        self.assertIn("not registered in this build: vellum-version-gate", self.output)
+
+    def test_retired_check_is_not_required(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            retired = Path(tmp) / "retired.txt"
+            retired.write_text(f"{self.GATE}\n", encoding="utf-8")
+            self.assertEqual(self._main({"other": set()}, {}, ["--retired-file", str(retired)]), 0)
+
+    def test_excluded_absent_or_self_skipped_check_fails(self) -> None:
+        for key in ("excluded_or_absent", "notrun"):
+            with self.subTest(key):
+                self.assertEqual(self._main({self.GATE: set()}, {key: [self.GATE]}), 1)
+                self.assertIn("did not execute", self.output)
+        with self.subTest("no result at all"):
+            self.assertEqual(self._main({self.GATE: set()}, {}), 1)
+
+    def test_check_failure_is_reported_once_as_a_failure(self) -> None:
+        self.assertEqual(self._main({self.GATE: set()}, {"failed": [self.GATE]}), 1)
+        self.assertNotIn("did not execute", self.output)
+
+    def test_check_another_lane_runs_is_satisfied(self) -> None:
+        self.assertEqual(self._main({self.GATE: {step.PR_FAST_LABEL}}, {}), 0)
+
+    def test_select_keeps_the_requirement_when_inventory_lacks_the_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = step.select(Path(tmp), ["pulp.lock"], {"other": set()}, root=REPO)
+        self.assertEqual(plan["required_input_tests"], [self.GATE])
+        self.assertNotIn(self.GATE, plan["tests"])
+
+
+class GitPathSpellingTests(unittest.TestCase):
+    """Paths Git would quote reach the selector literally."""
+
+    def test_quoted_paths_reach_the_vellum_predicate(self) -> None:
+        path = 'docs/naïve "vellum" notes.md'
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, "-c", "core.quotePath=true", *a],  # noqa: E731
+                                            check=True, capture_output=True, text=True,
+                                            encoding="utf-8").stdout
+            git("init", "-q")
+            (repo / "base.txt").write_text("x\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+            (repo / "docs").mkdir()
+            (repo / path).write_text("Vellum\n", encoding="utf-8")
+            git("add", "--", path)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "head")
+            # Control: line-mode output spells the path quoted and escaped.
+            line_mode = git("diff", "--name-only", "HEAD^", "HEAD").splitlines()
+            self.assertNotIn(path, line_mode)
+            paths = step.diff_paths("HEAD^", "HEAD", repo)
+        self.assertEqual(paths, [path])
+        self.assertTrue(step.vellum_version_gate.reads_path(paths[0]))
+        self.assertIn("vellum-version-gate", step.script_input_rule_tests(paths))
+
+
 if __name__ == "__main__":
     unittest.main()

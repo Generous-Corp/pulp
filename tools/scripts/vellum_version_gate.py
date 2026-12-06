@@ -12,6 +12,8 @@ The places the strict dependency audit requires to agree with the lock
 (tools/deps/manifest.json, DEPENDENCIES.md, NOTICE.md) and historical records
 (CHANGELOG, reports, migrations, vendored code, tests) are outside its scope.
 Exit 0 clean, 1 with one line per finding, 2 when pulp.lock cannot be read.
+A tracked in-scope file the gate cannot read as UTF-8 text is a finding too,
+since an unread file is an incomplete scan, not a clean one.
 """
 
 from __future__ import annotations
@@ -77,9 +79,11 @@ def patterns(tag: str) -> list[re.Pattern[str]]:
 
 
 def tracked(root: Path) -> list[str]:
-    result = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True,
-                            text=True, encoding="utf-8", check=True)
-    return result.stdout.splitlines()
+    # NUL-delimited: without -z, git quotes a path with a space-like, quote or
+    # non-ASCII character, and the quoted spelling matches no scope pattern.
+    result = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True,
+                            text=True, encoding="utf-8", errors="surrogateescape", check=True)
+    return [path for path in result.stdout.split("\0") if path]
 
 
 def in_scope(path: str) -> bool:
@@ -101,7 +105,8 @@ def scan(root: Path, files: list[str] | None = None) -> list[str]:
             continue
         try:
             text = (root / path).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError) as error:
+            findings.append(f"{path}: cannot read as UTF-8 text ({error}); the scan cannot check it")
             continue
         for number, line in enumerate(text.splitlines(), 1):
             if any(check.search(line) for check in checks):
@@ -124,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     for finding in findings:
         print(finding)
     if findings:
-        print(f"vellum-version-gate: {len(findings)} place(s) name the pinned Vellum version")
+        print(f"vellum-version-gate: {len(findings)} finding(s): the pinned Vellum version is "
+              "named outside pulp.lock, or an in-scope file could not be read")
         return 1
     return 0
 
