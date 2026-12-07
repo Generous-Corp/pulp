@@ -260,6 +260,8 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_star
         return statistics.median(d) if d else 0.0
 
     floor_d = {n: a_duration(n) for n in cadence}
+    if any(v <= 0 for v in floor_d.values()):
+        return missing(dropped)  # a cadence step A gives no duration for cannot be judged
 
     def per_run(r):
         worst, starved = None, set()
@@ -287,40 +289,65 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_star
 
 
 def sparse_step_problems(a_runs, b_runs, dropped, key="frame_interval_ms_p95"):
-    """A step A paints in some runs but starves in most is left out of the cadence set, but B is
-    still judged there, per step and symmetrically: each run's interval in the step (a starved run
-    reads the step's duration, never less than A's median duration), rule (1) on the medians.
-    Returns (problems, unjudgeable): a step with no usable values on a side is unjudgeable."""
+    """Judge B in the steps the cadence set leaves out, so none of them exempts B.
+
+    A step A paints in some runs but starves in most: B is judged against the A runs that did paint
+    it (rule (1) with an interquartile floor), and by the starvation fraction rule. With fewer than
+    three painting A runs the step cannot be judged. A step that exists only in B cannot be judged
+    either. Returns (problems, unjudgeable), each a list of step descriptions."""
     problems, unjudgeable = [], []
+    a_names = {s["name"] for r in a_runs for s in r["steps"]}
+    b_only = sorted({s["name"] for r in b_runs for s in steps(r, interaction)} - a_names)
+    unjudgeable += [f"{n} (only in B)" for n in b_only]
     for n in dropped:
+        painted = [sampled(s, key) for r in a_runs for s in r["steps"]
+                   if s["name"] == n and isinstance(s.get("frame_count"), int) and s["frame_count"] >= 2]
+        painted = [x for x in painted if x is not None]
         d = [s.get("duration_ms") for r in a_runs for s in r["steps"] if s["name"] == n]
         d = [x for x in d if isinstance(x, (int, float)) and x > 0]
-        floor_d = statistics.median(d) if d else 0.0
+        if len(painted) < 3 or not d:
+            unjudgeable.append(f"{n} (A paints it in {len(painted)} runs)")
+            continue
+        floor_d = statistics.median(d)
 
         def val(r):
             v = [s for s in r["steps"] if s["name"] == n]
-            if not v or floor_d <= 0:
-                return None
-            out = None
+            if not v:
+                return None, False
+            out, starved = None, False
             for st in v:
                 fc = st.get("frame_count")
                 x = sampled(st, key) if isinstance(fc, int) and fc >= 2 else None
                 if x is None:
                     dd = st.get("duration_ms")
                     if not isinstance(dd, (int, float)) or dd <= 0:
-                        return None
-                    x = max(float(dd), floor_d)
+                        return None, False
+                    x, starved = max(float(dd), floor_d), True
                 out = x if out is None else max(out, x)
-            return out
+            return out, starved
 
-        va, vb = [val(r) for r in a_runs], [val(r) for r in b_runs]
-        if any(x is None for x in va + vb):
-            unjudgeable.append(n)
+        vb = [val(r) for r in b_runs]
+        if any(x is None for x, _ in vb):
+            unjudgeable.append(f"{n} (missing in a B run)")
             continue
-        ma, mb, fl = median(va), median(vb), spread(va)
+        ma, mb, fl = median(painted), median([x for x, _ in vb]), robust_spread(painted)
+        fa = 1 - len(painted) / max(1, len(a_runs))
+        cb = sum(1 for _, st in vb if st)
         if mb > ma + fl + 2.0:
-            problems.append(f"{n} (A paints it in few runs): B {mb:.1f} ms vs A {ma:.1f} + floor {fl:.1f}")
+            problems.append(f"{n} (A paints it in {len(painted)} runs): B {mb:.1f} ms vs A {ma:.1f} + floor {fl:.1f}")
+        elif cb >= 2 and cb / len(vb) >= fa + 0.3:
+            problems.append(f"{n}: B starved in {cb}/{len(vb)} runs, A in {fa * len(a_runs):.0f}/{len(a_runs)}")
     return problems, unjudgeable
+
+
+def robust_spread(v):
+    """The interquartile range of v (four values or more; the full range below that): a single long
+    outlier must not open rule (1)'s floor for the frame-time row."""
+    v = sorted(x for x in v if x is not None)
+    if len(v) < 4:
+        return (v[-1] - v[0]) if len(v) > 1 else 0.0
+    q = statistics.quantiles(v, n=4, method="inclusive")
+    return q[2] - q[0]
 
 
 def reference_values(va, sa):
@@ -337,7 +364,8 @@ def starvation_problem(sa, sb, cadence_names):
     """Why B starves a cadence step clearly more often than A, or None. Judged per step on the
     fraction of runs: B fails a step when it starved in at least two runs and in a fraction of its
     runs at least 0.3 above A's (the same build starves now and then; a regression starves often).
-    A single starved B run is never enough on its own; its interval still counts in the row."""
+    A single starved B run is never enough on its own (one-run tolerance, by design); its interval
+    still counts in the row."""
     if any(x is None for x in sa + sb) or not sa or not sb:
         return None
     bad = []
@@ -510,7 +538,7 @@ OPTIONAL_ROWS = {"audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_clos
 def summarize(a_runs, b_runs):
     """Metric rows: medians, A/A floor, verdict for gated metrics."""
     rows = []
-    starve, frame_dropped = None, []
+    starve, frame_dropped, frame_unjudged = None, [], []
     for name, get, eps, gated in METRICS:
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
@@ -524,6 +552,7 @@ def summarize(a_runs, b_runs):
                 starve = "; ".join(x for x in (starve, *sparse) if x)
             if sparse_unj:
                 va = [MISSING]
+                frame_unjudged = sparse_unj
             va = reference_values(va, sa) if all(x is not None for x in sa) else va
         else:
             va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
@@ -534,7 +563,8 @@ def summarize(a_runs, b_runs):
             missing = missing or bool(problems)
         va = [None if x is MISSING else x for x in va]
         vb = [None if x is MISSING else x for x in vb]
-        ma, mb, floor = median(va), median(vb), spread(va)
+        ma, mb = median(va), median(vb)
+        floor = robust_spread(va) if name == "frame_interval_ms_p95" else spread(va)
         verdict = "info"
         if gated:
             if missing:
@@ -550,10 +580,18 @@ def summarize(a_runs, b_runs):
                 verdict = "pass" if mb <= ma + floor + eps else "FAIL"
                 if name == "frame_interval_ms_p95" and starve:
                     verdict = "FAIL"
+                # A floor wider than twice A's median interval cannot see a regression under it:
+                # that is not a pass.
+                if name == "frame_interval_ms_p95" and verdict == "pass" and ma and floor > 2 * ma:
+                    verdict = "INSENSITIVE"
         row = {"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict}
-        if name == "frame_interval_ms_p95" and (starve or frame_dropped):
-            row["note"] = "; ".join(x for x in (starve, frame_dropped and
-                                    f"judged per step (A paints them in few runs): {', '.join(frame_dropped)}") if x)
+        if name == "frame_interval_ms_p95" and (starve or frame_dropped or frame_unjudged or verdict == "INSENSITIVE"):
+            row["note"] = "; ".join(x for x in (
+                starve,
+                frame_dropped and f"judged per step (A paints them in few runs): {', '.join(frame_dropped)}",
+                frame_unjudged and f"cannot be judged: {', '.join(frame_unjudged)}",
+                verdict == "INSENSITIVE" and f"floor {floor:.1f} ms is over twice A's median {ma:.1f} ms",
+            ) if x)
         rows.append(row)
     cold = {"metric": "load_ms_cold (run 0)", "a": a_runs[0]["load_ms"], "b": b_runs[0]["load_ms"],
             "floor": 0.0, "eps": 0.0, "verdict": "info"}
@@ -897,10 +935,10 @@ def frame_gates(a_check, b_check):
 
 
 def verdict_of(rows, gate_rows):
-    vs = [r["verdict"] for r in rows if r["verdict"] in ("pass", "FAIL", "INCONCLUSIVE")] + [g["verdict"] for g in gate_rows]
+    vs = [r["verdict"] for r in rows if r["verdict"] in ("pass", "FAIL", "INCONCLUSIVE", "INSENSITIVE")] + [g["verdict"] for g in gate_rows]
     if "FAIL" in vs:
         return 1
-    if "INCONCLUSIVE" in vs:
+    if "INCONCLUSIVE" in vs or "INSENSITIVE" in vs:
         return 3
     return 0
 

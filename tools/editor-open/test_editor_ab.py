@@ -1046,15 +1046,56 @@ class SampleAvailability(unittest.TestCase):
         self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
 
     def test_a_step_the_reference_paints_in_few_runs_still_judges_the_candidate(self):
-        # A paints live_resize in 2 of 5 runs; B shows a 900 ms gap there in every run.
-        a = [with_step(r, "live_resize", frame_count=1) if i >= 2 else r for i, r in enumerate(runs())]
-        b = [with_step(r, "live_resize", frame_interval_ms_p95=900.0) for r in runs()]
+        # A paints live_resize in 4 of 10 runs; B shows a 900 ms gap there in every run.
+        a = [with_step(r, "live_resize", frame_count=1) if i >= 4 else r for i, r in enumerate(runs(n=10))]
+        b = [with_step(r, "live_resize", frame_interval_ms_p95=900.0) for r in runs(n=10)]
         self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
 
     def test_a_starved_step_without_a_reference_duration_is_inconclusive(self):
         a = [with_step(r, "knob", duration_ms=0.0) for r in runs()]
         b = [with_step(r, "knob", frame_count=1, duration_ms=1.0) if i == 0 else r for i, r in enumerate(runs())]
         self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_a_step_the_reference_paints_in_too_few_runs_is_inconclusive(self):
+        # A paints live_resize in 2 of 5 runs: fewer than three painting runs to judge B against.
+        a = [with_step(r, "live_resize", frame_count=1) if i >= 2 else r for i, r in enumerate(runs())]
+        b = [with_step(r, "live_resize", frame_interval_ms_p95=900.0) for r in runs()]
+        rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INCONCLUSIVE")
+        self.assertIn("live_resize", rows["frame_interval_ms_p95"]["note"])
+
+    def test_a_step_only_in_the_candidate_is_inconclusive(self):
+        def extra(r):
+            r = copy.deepcopy(r)
+            s = copy.deepcopy(next(x for x in r["steps"] if x["name"] == "knob"))
+            s["name"], s["frame_count"] = "knob2", 0
+            r["steps"].append(s)
+            return r
+        rows = {r["metric"]: r for r in editor_ab.summarize(runs(), [extra(r) for r in runs()])}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INCONCLUSIVE")
+        self.assertIn("knob2 (only in B)", rows["frame_interval_ms_p95"]["note"])
+
+    def test_a_cadence_step_without_a_reference_duration_is_inconclusive(self):
+        a = [with_step(r, "knob", duration_ms=0.0) for r in runs()]
+        self.assertEqual(self.rows(a, runs())["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_one_long_reference_interval_does_not_open_the_floor(self):
+        # One A run has a 2785 ms gap (seen on real data); B twice as slow as A's usual 16.7 ms
+        # must still fail, and the floor must stay near A's usual spread.
+        a = runs(n=10)
+        a[2] = with_step(a[2], "knob", frame_interval_ms_p95=2785.0)
+        b = [with_step(r, "knob", frame_interval_ms_p95=33.4) for r in runs(n=10)]
+        rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "FAIL")
+        self.assertLess(rows["frame_interval_ms_p95"]["floor"], 100.0)
+
+    def test_a_floor_wider_than_twice_the_median_is_insensitive_not_pass(self):
+        vals = [5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 200.0, 200.0, 200.0, 200.0]
+        a = [with_step(r, "knob", frame_interval_ms_p95=v) for r, v in zip(runs(n=10), vals)]
+        b = [with_step(r, "knob", frame_interval_ms_p95=5.0) for r in runs(n=10)]
+        rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INSENSITIVE")
+        self.assertEqual(editor_ab.verdict_of([rows["frame_interval_ms_p95"]], []), 3)
 
     def test_a_step_the_reference_mostly_does_not_paint_is_not_compared(self):
         a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
