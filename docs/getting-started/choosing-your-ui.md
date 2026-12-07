@@ -34,15 +34,16 @@ cmake --build build
 Every format bundle carries the Vellum runtime libraries it needs.
 
 The generated editor has a knob bound to the template's parameter and an
-output level bar. The processor publishes an `output` meter channel while
-there is sound, plus one frame as it falls silent; the view reads it on the
+output level bar. The processor publishes an `output` meter channel only when
+the bar's level changes by a step it can show (1/200 of its range), including
+the fall to silence; the view reads it on the
 host's idle tick and repaints only when the bar moves, so an idle editor draws
 no frames. The generated test checks that publishing pattern. The bar shows the
 last block the host processed: a host that stops processing mid-sound (a
 suspended transport, a bypassed track) leaves it at that level until audio
 runs again. The view follows three rules worth keeping in your own editors:
 read meters on the idle tick rather than on a timer, repaint only when the
-drawn value visibly changes, and stop publishing once the output is silent.
+drawn value visibly changes, and publish only when the drawn value would change, so a steady or silent output publishes nothing.
 
 The effect and instrument processor templates are shared by every `--ui`
 choice, so every generated plug-in publishes the `output` meter and measures

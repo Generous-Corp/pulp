@@ -20,7 +20,7 @@ namespace {{NAMESPACE}} {
 // samples it from editor_idle(), which the editor calls on the host's idle
 // tick; no timer and no frame clock are involved. It marks itself for repaint
 // only when the bar would visibly move, and the processor stops publishing
-// once its output is silent, so a quiet plug-in draws no frames at all.
+// once its bar holds still, so a steady or quiet plug-in draws no frames.
 class OutputMeter final : public ::vellum::view::View {
 public:
     void sample(::vellum::value::ValueFeed* feed) {

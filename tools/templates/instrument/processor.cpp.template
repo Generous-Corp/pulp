@@ -52,15 +52,17 @@ void {{CLASS_NAME}}::process(
     publish_output_meter(output);
 }
 
-// Publishes each channel's peak and RMS for the editor. The meter is
-// published only while the output is above about -100 dBFS, plus one frame on
-// the way down so the editor sees the level fall; after that a silent plug-in
-// publishes nothing and its editor stays idle. Publishing is a fixed-size copy:
-// no allocation and no lock on the audio thread.
+// Publishes each channel's peak and RMS for the editor, but only when the bar
+// the editor draws would move. The editor's bar spans -60..0 dBFS and ignores
+// changes under half a percent of its length, so the loudest peak is quantized
+// to the same 1/200 steps and a frame goes out only when that step changes.
+// A steady signal therefore publishes nothing after its first frame, a fall to
+// silence publishes one last frame (step 0) so the editor sees the drop, and
+// the editor schedules no host frames while the bar holds still. Publishing is
+// a fixed-size copy: no allocation and no lock on the audio thread.
 void {{CLASS_NAME}}::publish_output_meter(const pulp::audio::BufferView<float>& output)
 {
     if (output_meter_ == nullptr) return;
-    constexpr float kSilence = 1.0e-5f; // -100 dBFS
     pulp::dataplane::MeterFrame frame;
     frame.channels = static_cast<int>(std::min<std::size_t>(
         output.num_channels(), pulp::dataplane::MeterFrame::kMaxChannels));
@@ -72,10 +74,16 @@ void {{CLASS_NAME}}::publish_output_meter(const pulp::audio::BufferView<float>& 
         frame.rms[ch] = level.rms;
         loudest = std::max(loudest, level.peak);
     }
-    const bool silent = loudest < kSilence;
-    if (silent && output_silent_) return;
+    // Same mapping as the editor's bar: -60 dBFS (and below) is empty.
+    int step = 0;
+    if (loudest > 0.001f) {
+        const float fraction =
+            std::clamp((20.0f * std::log10(loudest) + 60.0f) / 60.0f, 0.0f, 1.0f);
+        step = static_cast<int>(std::lround(fraction * 200.0f));
+    }
+    if (step == output_meter_step_) return;
     output_meter_->publish(frame);
-    output_silent_ = silent;
+    output_meter_step_ = step;
 }
 
 } // namespace {{NAMESPACE}}

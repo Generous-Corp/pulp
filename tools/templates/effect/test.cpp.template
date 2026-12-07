@@ -26,7 +26,7 @@ TEST_CASE("{{PLUGIN_NAME}} processes audio") {
     REQUIRE(out.channel(0)[0] != 0.0f);
 }
 
-TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while there is sound") {
+TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only when the bar would move") {
     pulp::format::HeadlessHost host({{NAMESPACE}}::create_{{FACTORY_NAME}});
     host.prepare(48000, 512);
     auto* channels = host.processor()->value_channels();
@@ -53,8 +53,8 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while there is sound"
     const auto start = meter->publish_seq();
     REQUIRE(run_block(0.0f) == start);
 
-    // Sound publishes every block, with each channel's peak and RMS (a
-    // constant block's RMS equals its level).
+    // The first sound publishes, with each channel's peak and RMS (a constant
+    // block's RMS equals its level).
     REQUIRE(run_block(0.5f) == start + 1);
     const auto frame = meter->read();
     REQUIRE(frame.channels == 2);
@@ -62,6 +62,13 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while there is sound"
     REQUIRE(frame.rms[0] == Approx(0.5f));
     REQUIRE(frame.peak[1] == Approx(0.25f));
     REQUIRE(frame.rms[1] == Approx(0.25f));
+
+    // A steady signal publishes nothing more, and neither does a change too
+    // small to move the bar, so the editor schedules no host frames for it.
+    for (int block = 0; block < 8; ++block) REQUIRE(run_block(0.5f) == start + 1);
+    REQUIRE(run_block(0.5005f) == start + 1);
+    // A change the bar can show publishes once.
+    REQUIRE(run_block(0.25f) == start + 2);
     REQUIRE(run_block(0.25f) == start + 2);
 
     // Falling silent publishes one last frame so the editor sees the drop,

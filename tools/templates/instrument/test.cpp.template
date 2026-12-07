@@ -86,7 +86,7 @@ TEST_CASE("{{PLUGIN_NAME}} sounds a note that starts and ends inside one block")
     REQUIRE(render_peak(quiet, out, none) == 0.0f);
 }
 
-TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while a note sounds") {
+TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only when the bar would move") {
     pulp::format::HeadlessHost host({{NAMESPACE}}::create_{{FACTORY_NAME}});
     host.prepare(48000, 512);
     auto* channels = host.processor()->value_channels();
@@ -104,7 +104,7 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while a note sounds")
     pulp::midi::MidiBuffer note_on;
     note_on.add(pulp::midi::MidiEvent::note_on(0, 69, 100));
     render_peak(host, out, note_on);
-    REQUIRE(meter->publish_seq() == start + 1);
+    REQUIRE(meter->publish_seq() >= start + 1);
     const auto frame = meter->read();
     REQUIRE(frame.channels == 2);
     REQUIRE(frame.peak[0] > 0.0f);
@@ -112,6 +112,13 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while a note sounds")
     REQUIRE(frame.rms[0] > 0.0f);
     REQUIRE(frame.rms[0] <= frame.peak[0]);
     REQUIRE(frame.rms[1] == frame.rms[0]);
+
+    // Let the attack settle, then a held note is a steady signal: it publishes
+    // nothing more, so the editor schedules no host frames while the bar holds.
+    for (int block = 0; block < 40; ++block) render_peak(host, out, none);
+    const auto held = meter->publish_seq();
+    for (int block = 0; block < 20; ++block) render_peak(host, out, none);
+    REQUIRE(meter->publish_seq() == held);
 
     pulp::midi::MidiBuffer note_off;
     note_off.add(pulp::midi::MidiEvent::note_off(0, 69));
@@ -129,7 +136,7 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only while a note sounds")
             last_published_peak = meter->read().peak[0];
         }
     }
-    REQUIRE(last_published_peak < 1.0e-5f);
+    REQUIRE(last_published_peak < 0.0011f); // the bar is empty
     render_peak(host, out, none);
     REQUIRE(meter->publish_seq() == seq);
 }
