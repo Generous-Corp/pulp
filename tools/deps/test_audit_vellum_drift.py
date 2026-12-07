@@ -677,11 +677,16 @@ class GpuRuntimePinTests(unittest.TestCase):
                           "if(NOT DEFINED ${_pulp_tell})\nendif()",
                           'set(_pulp_tell "PULP_DRI")\nstring(APPEND _pulp_tell "VER_ROOT")\n'
                           'if("${${_pulp_tell}}")\nendif()',
+                          'set(_pulp_a "_pulp_dri")\nset(_pulp_b "ver_module")\n'
+                          "if(NOT DEFINED ${_pulp_a}${_pulp_b})\nendif()",
+                          "if(NOT DEFINED ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR})\nendif()",
                           "get_cmake_property(_c CACHE_VARIABLES)",
                           "get_cmake_property(_c VARIABLES)",
                           "get_directory_property(_c VARIABLES)",
                           'if(DEFINED PULP_DRIVER_SHARED_SOURCE)\nendif()',
                           'if("${PULP_DRIVER_ROOT}")\nendif()'):
+                if rel == self.HELPERS and "PULP_SHARED_FETCHCONTENT_SOURCE_DIR" in probe:
+                    continue  # the cache-root resolver lives there and reads it
                 with self.subTest(rel=rel, probe=probe):
                     self.setUp()
                     path = self.root / rel
@@ -857,6 +862,14 @@ class GpuRuntimePinTests(unittest.TestCase):
         stop = run.calls[-1]
         self.assertEqual(stop[0], "message", run.output)
         self.assertNotIn("PULP_DRIVER_", "".join(stop[1]))
+
+    def test_the_driver_leaves_the_binary_directory_alone(self) -> None:
+        probe = "tools/cmake/Probe.cmake"
+        (self.root / probe).write_text(
+            'message(FATAL_ERROR "${CMAKE_BINARY_DIR}|${PROJECT_BINARY_DIR}")\n', encoding="utf-8")
+        stop = audit.run_gpu_runtime_driver(self.root, probe, "0.2.0").calls[-1]
+        binary, project = "".join(stop[1][1:]).split("|")
+        self.assertEqual(binary, project)
 
     def test_the_developers_cmake_environment_does_not_reach_the_probe(self) -> None:
         env = {"CMAKE_GENERATOR": "Ninja-Does-Not-Exist", "CMAKE_TOOLCHAIN_FILE": "/nonexistent.cmake",

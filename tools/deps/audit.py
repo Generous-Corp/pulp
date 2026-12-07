@@ -2333,8 +2333,19 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
 
 # Names only the driver defines: its inputs and state, and the originals of the
 # commands it replaces. A computed name that can be one of these is a tell.
-GPU_RUNTIME_DRIVER_NAMES = ("PULP_DRIVER_ROOT", "_pulp_driver_record", "_message", "_include",
-                            "_find_package", "_get_directory_property")
+def _driver_names() -> tuple[str, ...]:
+    """Every variable and command name the driver defines, read from the driver itself."""
+    try:
+        text = GPU_RUNTIME_DRIVER.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    names = set(re.findall(r"\b(?:_pulp_driver_\w+|PULP_DRIVER_\w+)", text))
+    # The originals CMake keeps of the commands the driver replaces.
+    names.update("_" + name for name in re.findall(r"^function\((\w+)", text, re.MULTILINE))
+    return tuple(sorted(names)) or ("PULP_DRIVER_ROOT", "_pulp_driver_record", "_message")
+
+
+GPU_RUNTIME_DRIVER_NAMES = _driver_names()
 # Arguments that list every variable, cache entry, command or macro.
 CMAKE_LISTINGS = {"VARIABLES", "CACHE_VARIABLES", "COMMANDS", "MACROS"}
 
@@ -2393,6 +2404,11 @@ def _audit_aware_problems(rel: str, commands: list[cmake_commands.Command],
         for value in values:
             if GPU_RUNTIME_AUDIT_AWARE.search(value):
                 problems.append(f"{rel}:{command.line} reads {value!r}, which {tell}")
+            if rel != GPU_RUNTIME_HELPER_ENTRY and "PULP_SHARED_FETCHCONTENT_SOURCE_DIR" in value.upper():
+                # The driver sets the cache root through it; only the helper
+                # that resolves the cache root reads it.
+                problems.append(f"{rel}:{command.line} reads PULP_SHARED_FETCHCONTENT_SOURCE_DIR, "
+                                f"which the driver sets, which {tell}")
             for name_text in _nested_names(value):
                 if computed(name_text):
                     problems.append(f"{rel}:{command.line} reads a variable through the computed "

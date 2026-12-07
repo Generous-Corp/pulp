@@ -242,8 +242,6 @@ foreach(_pulp_driver_helper IN LISTS _pulp_driver_helper_inputs)
     list(APPEND _pulp_driver_helper_includes "${_pulp_driver_helper}")
 endforeach()
 set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
-# The check stages a file list under the binary directory.
-get_filename_component(CMAKE_BINARY_DIR "${_pulp_driver_record}" DIRECTORY)
 unset(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME})
 if(DEFINED _pulp_driver_cache_root)
     set(ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR} "${_pulp_driver_cache_root}")
