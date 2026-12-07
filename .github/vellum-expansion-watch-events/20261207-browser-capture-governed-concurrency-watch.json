@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261207-browser-capture-governed-concurrency-watch",
+  "created_at": "2026-12-07T15:37:26Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "chromium-authoring-frontend",
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "The browser-capture integration launcher sizes its file concurrency from the governed share (tartci lease, PULP_BUILD_JOBS, CTEST_PARALLEL_LEVEL, else a small fixed share) and grows the capture deadline with the browsers in flight. Test-lane scheduling only; no design-import, Chromium, rendering or packaging behaviour or authority moves.",
+  "tests": [
+    "node --test tools/import-design/browser_capture/run_integration.test.mjs",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

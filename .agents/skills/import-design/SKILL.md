@@ -475,6 +475,15 @@ the release provenance handoff hashes the complete tree and rejects a missing
 sibling or an undeclared extra. Validate the archive with
 `python3 tools/scripts/test_release_artifact_contents.py` before publishing.
 
+The real-browser integration suite (`pulp-browser-capture-node-integration`)
+sizes its file concurrency in `browser_capture/run_integration.mjs` from the
+governed share (tartci lease, then `PULP_BUILD_JOBS`, then `CTEST_PARALLEL_LEVEL`),
+never from raw host cores: on a loaded shared host nine Chromes at once stalled
+about half the cases past the capture deadline. With no governed share it takes
+at most four cores' worth. The launcher exports the width and the capture
+deadline in `capture_integration_support.mjs` grows with it, so size a new case's
+timeout from `captureCaseTimeout`, not a literal.
+
 A new module `capture.mjs` imports must be named in FOUR lists, not one:
 `browser_capture/runtime_manifest.txt` (the source of truth CMake installs
 from), `tools/cli/upgrade_install.hpp` (`browser_capture_runtime_files`),
