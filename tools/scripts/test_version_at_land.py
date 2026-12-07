@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 import unittest.mock
@@ -751,6 +752,134 @@ class PrRouteTest(unittest.TestCase):
         self.assertFalse(fake.did("pr", "create"))
         # ...and it never arms the existing PR: the steward admits it.
         self.assertFalse(fake.did("pr", "merge"))
+
+    def _land_plugin_patch(self, *, level: str = "patch",
+                           age_seconds: int = 0) -> None:
+        work = self.root / "land-plugin-patch"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(work)],
+                       check=True)
+        self._config(work)
+        target = work / ".claude-plugin/hooks.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# patch\n", encoding="utf-8")
+        _git(work, "add", "--", str(target.relative_to(work)))
+        subject = "feat(plugin): new hook" if level == "minor" else "fix(plugin): patch skill"
+        env = None
+        if age_seconds:
+            when = f"{int(time.time()) - age_seconds} +0000"  # clock-ok: ages a fixture commit relative to the drain clock the test also reads
+            env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        _git(work, "commit", "-q", "-m",
+             f"{subject}\n\nVersion-Bump: plugin={level}\n", env=env)
+        _git(work, "push", "-q", "origin", "HEAD:main")
+
+    def test_plugin_only_patch_is_held_without_opening_a_pr(self) -> None:
+        # First drain the fixture's SDK intent so only the plugin patch remains.
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch()
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        report: dict[str, str] = {}
+        status, plan = val.apply_via_pr(self.clone, self._cfg(), report=report)
+        self.assertEqual(status, "held", plan)
+        self.assertEqual(report["hold"], val.PLUGIN_PATCH_HOLD_MESSAGE)
+        self.assertFalse(fake.did("pr", "create"))
+
+    def _fixture_with_held_plugin_patch(self) -> tuple[_FakeGh, int]:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch()
+        landed = int(_git(self.origin, "log", "-1", "--format=%ct", "main"))
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        return fake, landed
+
+    def test_held_plugin_patch_is_released_at_24_hours_not_before(self) -> None:
+        day = 20_000 * 86400
+        landed = day + 6 * 3600 + 1800  # just after a drain: next 06:00 is 23.5 h on
+        self.assertFalse(val.plugin_patch_drain_due(landed, landed + 23 * 3600))
+        self.assertTrue(val.plugin_patch_drain_due(landed, landed + 24 * 3600))
+        fake, real_landed = self._fixture_with_held_plugin_patch()
+        status, _ = val.apply_via_pr(self.clone, self._cfg(),
+                                     now=real_landed + 24 * 3600)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_drain_decision_follows_the_06_utc_boundary(self) -> None:
+        day = 20_000 * 86400
+        drain = day + 6 * 3600
+        # Landed 05:00, now 07:00 the same day: held across 06:00, so due.
+        self.assertTrue(val.plugin_patch_drain_due(day + 5 * 3600, day + 7 * 3600))
+        # Landed 07:00, still 08:00 the same day: nothing to release yet.
+        self.assertFalse(val.plugin_patch_drain_due(day + 7 * 3600, day + 8 * 3600))
+        # Landed 07:00 stays held all day and into 05:59 next day...
+        self.assertFalse(val.plugin_patch_drain_due(day + 7 * 3600, day + 29 * 3600 - 61))
+        # ...and is released by the next day's 06:00 drain (23 h old here).
+        self.assertTrue(val.plugin_patch_drain_due(day + 7 * 3600, drain + 86400))
+        # Not twice in one day: an intent landed after today's drain waits.
+        self.assertFalse(val.plugin_patch_drain_due(drain + 600, drain + 3 * 3600))
+        self.assertFalse(val.plugin_patch_drain_due(drain + 600, drain + 23 * 3600))
+
+    def test_held_plugin_patch_released_by_the_route_after_06_utc(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        # Any clock reading past the next 06:00 UTC releases it, on any event.
+        later = landed - landed % 86400 + 86400 + 6 * 3600 + 60
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), now=later)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_open_bump_pr_is_driven_even_for_a_plugin_only_patch(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        val._gh = _FakeGh(open_prs=1)
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), now=landed)
+        self.assertNotEqual(status, "held")
+
+    def test_unknown_bump_pr_state_is_not_reported_as_held(self) -> None:
+        """A failed open-PR lookup is not a confirmed absence: the hold does
+        not apply, so a standing bump PR is never ignored."""
+        self._fixture_with_held_plugin_patch()
+        val._gh = _FakeGh(open_prs=0, list_rc=1)
+        status, _ = val.apply_via_pr(self.clone, self._cfg())
+        self.assertNotEqual(status, "held")
+
+    def test_due_plugin_release_skips_new_pr_coalescing(self) -> None:
+        """Past the drain cutoff, queued PRs and a recent bump must not hold
+        the plugin patch another window."""
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(age_seconds=25 * 3600)  # past 24 h and the cutoff
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, _ = val.apply_via_pr(
+            self.clone, self._cfg(), coalesce_window=120,
+            queue_reader=lambda repo, branch: 3)
+        self.assertEqual(status, "pr-opened")
+        # The same queue and a recent bump still hold a non-plugin bump.
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_release_now_bypasses_the_plugin_patch_hold(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), release_now=True,
+                                     now=landed)
+        self.assertEqual(status, "pr-opened")
+
+    def test_plugin_minor_is_applied_immediately(self) -> None:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(level="minor")
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, plan = val.apply_via_pr(self.clone, self._cfg())
+        self.assertEqual(status, "pr-opened", plan)
+        self.assertTrue(fake.did("pr", "create"))
 
     def test_pr_route_never_reports_a_stale_bump_pr_as_covering(self) -> None:
         """A bump PR cut before this merge does not carry its intent.
@@ -2028,6 +2157,27 @@ class BumpPrLivenessTest(unittest.TestCase):
     def test_hold_on_older_head_leaves_current_head_live(self) -> None:
         self.assertFalse(self._hold_for(
             [f"findings\n\nverdict: HOLD head:{self.OLD}"]))
+
+    def test_sha256_head_rejects_a_forty_char_prefix(self) -> None:
+        full_head = "a" * 64
+        self.assertTrue(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{full_head}"], head=full_head))
+        self.assertFalse(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{full_head[:40]}"], head=full_head))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertFalse(self._hold_for(
+                    [f"findings\n\nverdict: HOLD head:{full_head[:length]}"], head=full_head))
+
+    def test_malformed_head_is_unreadable_not_unheld(self) -> None:
+        # 13441-r7-f7: a malformed head cannot be matched by any verdict, so
+        # it must read as unknown (None) rather than as an unheld head.
+        for head in ("g" * 64, "z" * 40, "a" * 63 + "-", "a" * 41, "a" * 39):
+            with self.subTest(head=head):
+                self.assertIsNone(self._hold_for(
+                    [f"findings\n\nverdict: HOLD head:{head}"], head=head))
+        self.assertTrue(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{'c' * 64}"], head="C" * 64))
 
     def test_later_approval_at_current_head_clears_a_hold(self) -> None:
         self.assertFalse(self._hold_for(

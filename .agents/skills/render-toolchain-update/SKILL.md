@@ -691,6 +691,10 @@ census after a bump.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+The PR-head selector uses the same scan scope and also treats `pulp.lock` as
+an input. When a pin reader moves, check that the version gate still reaches
+the new path through that predicate so the first run can catch the change
+before the merge queue.
 The audit's agreement files (`tools/deps/manifest.json`, `DEPENDENCIES.md`,
 `NOTICE.md`) and history (CHANGELOG, reports) are outside its scope. So a bump
 edits the lock and those agreement files, nothing else.
@@ -790,3 +794,7 @@ lacks the field. Rules that keep the anchor honest:
 - **Install provenance checks the anchor first.** It checks the anchor before it opens
   any manifest path, and every path must stay inside the installed tree: relative, no
   `.` or `..` segments, and no parent directory that resolves outside the tree.
+
+## Commit IDs are 40 or 64 hex
+
+`pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.

@@ -1073,7 +1073,7 @@ PIN_TRANSITION_FILE = "tools/deps/pin_transition.json"
 VELLUM_ARCHIVE_SHA_RE = re.compile(
     r'set\(\s*_vellum_expected_archive_sha256\s+"([0-9A-Fa-f]{64})"\s*\)')
 VELLUM_TUPLE_RE = re.compile(r"(chrome/m\d+)\s+macOS universal tuple")
-FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
+FULL_SHA_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 
 
 def validate_pin_transition(transition: object, artifact_id: str, old_digest: str,

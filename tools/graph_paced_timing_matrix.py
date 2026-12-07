@@ -514,7 +514,7 @@ def parse_provenance_trailers(stdout: str) -> dict[str, Any]:
     source = dict(_TOKEN.findall(source_lines[0]))
     build = dict(_TOKEN.findall(build_lines[0]))
     _require(set(source) == {"sha", "dirty", "tracked_changes", "untracked_count", "untracked_digest"} and
-             re.fullmatch(r"[0-9a-f]{40}", source["sha"]) is not None and
+             re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", source["sha"]) is not None and
              re.fullmatch(r"[0-9a-f]{64}", source["untracked_digest"]) is not None and
              source["tracked_changes"].isdigit() and source["untracked_count"].isdigit(),
              "malformed source trailer")

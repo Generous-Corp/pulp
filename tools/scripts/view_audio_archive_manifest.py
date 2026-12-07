@@ -64,7 +64,7 @@ import sys
 import tempfile
 
 SCHEMA = "pulp.view-audio-archive.v1"
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import nm_symbols  # noqa: E402
 

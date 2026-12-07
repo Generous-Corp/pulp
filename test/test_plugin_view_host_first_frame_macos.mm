@@ -18,6 +18,7 @@
 #include <dlfcn.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/view/plugin_view_host.hpp>
@@ -584,6 +585,10 @@ TEST_CASE(
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     // Whether the backing colour wins the race shows up on some opens and not
     // others, so open several times and count every image.
+    // AU v2 asks for the frame before the host inserts the view (the frame
+    // waits for the window join); the other formats ask once it is attached.
+    const bool requested_before_insertion = GENERATE(false, true);
+    INFO("frame requested before insertion: " << requested_before_insertion);
     constexpr int kOpens = 6;
     int background_images = 0, content_images = 0, opens = 0;
     for (int n = 0; n < kOpens; ++n) {
@@ -613,8 +618,13 @@ TEST_CASE(
         if (before.magenta < 0.99)
             SKIP("no window server composite in this session");
 
-        host->attach_to_parent((__bridge void*)window.contentView);
-        REQUIRE(host->present_first_frame());
+        if (requested_before_insertion) {
+            REQUIRE_FALSE(host->present_first_frame());
+            host->attach_to_parent((__bridge void*)window.contentView);
+        } else {
+            host->attach_to_parent((__bridge void*)window.contentView);
+            REQUIRE(host->present_first_frame());
+        }
         ++opens;
         const auto start = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(250)) {
@@ -772,6 +782,75 @@ TEST_CASE(
     // The display link owns painting from here; the frame is not repeated.
     CHECK_FALSE(host->present_first_frame());
     CHECK(root.paints == 1);
+
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE(
+    "GPU plug-in host: a capture before the window join does not stand in for the first frame",
+    "[plugin-view-host][first-frame][content-first][macos][gpu]") {
+    // A screenshot reads a frame back and never reaches the layer, so the
+    // frame requested before the window still presents when the view joins.
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [view setValue:nil forKey:@"onBackingChange"];
+
+    CHECK_FALSE(host->present_first_frame());
+    CHECK_FALSE(host->capture_back_buffer_png().empty());
+    CHECK(root.paints == 1); // the capture rendered
+
+    [window.contentView addSubview:view];
+    CHECK(root.paints == 2); // and the join still presented the frame
+    CHECK(((CAMetalLayer*)view.layer).drawableSize.width == 64 * scale);
+
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: the frame presented on window join is not drawn again while idle",
+          "[plugin-view-host][first-frame][content-first][macos][gpu]") {
+    [NSApplication sharedApplication];
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    // Never ordered in: nothing reaches the screen.
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+
+    CHECK_FALSE(host->present_first_frame());
+    [window.contentView addSubview:view];
+    REQUIRE(root.paints == 1);
+    // AppKit's backing-change notice for the join, as it arrives after it.
+    [view viewDidChangeBackingProperties];
+    spin_main(0.25);
+    const int idle_paints = root.paints;
+
+    // Control: the display link does draw a frame that something asks for.
+    host->repaint();
+    spin_main(0.25);
+    if (root.paints == idle_paints)
+        SKIP("the display link did not tick in this process");
+    CHECK(idle_paints == 1);
 
     [view removeFromSuperview];
     host.reset();

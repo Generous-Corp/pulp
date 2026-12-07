@@ -1215,7 +1215,7 @@ jobs:
             echo "::error title=$title::#$DISPATCH_PR_NUMBER is '$state $head_repo $head_ref $head_sha', not '$expected'; dispatch on its head branch at its current head"
             exit 1
           fi
-          if [ "$mergeable" != true ] || ! [[ "$merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
+          if [ "$mergeable" != true ] || ! [[ "$merge_sha" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
             echo "::error title=$title::#$DISPATCH_PR_NUMBER has no merge commit to test (mergeable=$mergeable); resolve conflicts or dispatch again"
             exit 1
           fi
@@ -1225,7 +1225,7 @@ jobs:
           fi
           read -r -a parent_list <<< "$parents"
           if [ "${#parent_list[@]}" -ne 2 ] || [ "${parent_list[1]}" != "$GITHUB_SHA" ] \
-              || ! [[ "${parent_list[0]}" =~ ^[0-9a-f]{40}$ ]]; then
+              || ! [[ "${parent_list[0]}" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
             echo "::error title=$title::merge commit $merge_sha has parents '$parents', not '<base> $GITHUB_SHA'"
             exit 1
           fi
@@ -1278,7 +1278,7 @@ jobs:
           else
             echo "::warning title=$title::no protected resolver that walks to main on '$MERGE_GROUP_BASE_REF'; failing closed"
           fi
-          if ! [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "$base" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             echo "::warning title=$title::base_sha $MERGE_GROUP_BASE_SHA does not reach $MERGE_GROUP_BASE_REF's tip; classify builds natively and the HOLD check fails the group"
             base=origin/main
           fi
@@ -1317,7 +1317,7 @@ jobs:
             echo "::notice title=$title::$MERGE_GROUP_BASE_REF has no HOLD check yet; not checked"
             exit 0
           fi
-          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             echo "::error title=$title::main's tip could not be resolved from this group (got '${MERGE_GROUP_MAIN_BASE:-}'), so the entries ahead of it cannot be checked. Fix: $fix"
             exit 1
           fi
@@ -1365,7 +1365,7 @@ jobs:
           trap 'rm -f "$breaker"' EXIT
           git show "FETCH_HEAD:tools/ci/queue_breaker.py" >"$breaker"
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
               echo "::error title=$title::queue breaker: open, but main's tip could not be resolved from this group (got '${MERGE_GROUP_MAIN_BASE:-}'), so the entries ahead of it cannot be judged; failing closed. Fix: re-run this merge group's classify job, or re-queue its pull requests"
               exit 1
             fi
@@ -1492,11 +1492,11 @@ jobs:
             report not_applicable not_read
             exit 0
           fi
-          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "${MERGE_GROUP_MAIN_BASE:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             report kept main_base_unresolved
             exit 0
           fi
-          if ! [[ "${MERGE_GROUP_BASE_SHA:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if ! [[ "${MERGE_GROUP_BASE_SHA:-}" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             report kept delta_unreadable
             exit 0
           fi
@@ -1611,7 +1611,7 @@ jobs:
           native_build_required=true
           ios_compile_required=true
           agent_capability_installed_sdk_required=true
-          if [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          if [[ "$base" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
             if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
               # A failed bounded fetch is not a failed gate: the classifier
               # cannot resolve the tree and safely requests the native build.
@@ -1704,7 +1704,7 @@ jobs:
                   group_parent_count=$((group_parent_count + 1))
                 done < <(
                   git cat-file -p "$EVENT_HEAD_SHA" 2>/dev/null \
-                    | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                    | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                 )
                 if [ "$base" = "$MERGE_GROUP_BASE_SHA" ] \
                     && [ "$group_parent_count" -eq 2 ] \
@@ -1720,7 +1720,7 @@ jobs:
                     candidate_parent_count=$((candidate_parent_count + 1))
                   done < <(
                     git cat-file -p "$candidate" 2>/dev/null \
-                      | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                      | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                   )
                   if [ "$candidate_parent_count" -eq 1 ]; then
                     candidate_base="${candidate_parents[0]}"
@@ -1737,7 +1737,7 @@ jobs:
                         cumulative_parent_count=$((cumulative_parent_count + 1))
                       done < <(
                         git cat-file -p "$base" 2>/dev/null \
-                          | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                          | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                       )
                       if [ "$cumulative_parent_count" -eq 2 ] \
                           && [ "${cumulative_parents[0]}" = "$candidate_base" ]; then
@@ -1757,7 +1757,7 @@ jobs:
               fi
               # Why the fast path was not taken, reported (never decided) below.
               bump_refusal=
-              if [[ ! "$trusted_verifier_base" =~ ^[0-9a-f]{40}$ ]]; then
+              if [[ ! "$trusted_verifier_base" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
                 bump_refusal="shape: no trusted verifier base (a pull request on a moved base, or a group base that is neither the candidate's parent nor one queue entry past it)"
               elif ! git show "$trusted_verifier_base:tools/scripts/generated_version_bump_check.py" \
                   >"$trusted_bump_check" 2>/dev/null; then
@@ -2061,7 +2061,7 @@ jobs:
           set -euo pipefail
           source_revision="$(
             git show '${{ needs.classify.outputs.a2t_evidence_head }}:evidence/receipt.json' \
-              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else sys.exit(1)'
+              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) else sys.exit(1)'
           )"
           git fetch --no-tags --depth=1 origin "$source_revision"
           python3 tools/scripts/a2t_structural_verification_ci.py --verify-only
@@ -2886,29 +2886,6 @@ jobs:
         if: runner.os == 'macOS'
         run: npm ci --prefix tools/import-design/jsx-runtime --no-audit --no-fund
 
-      # Names every tool this leg runs at a version other than
-      # tools/toolchain/manifest.toml pins, as ::warning:: annotations, so
-      # drift between gate VMs, hosts and hosted runners is visible on every
-      # run. Report only: the manifest is in warn mode, the script exits 0 on
-      # a mismatch, and continue-on-error keeps even an unreadable manifest
-      # (exit 3) from failing the leg. It reads versions and installs
-      # nothing. It runs on whatever python3 the runner has (3.9 compatible)
-      # because it is what checks that interpreter.
-      # Measured: 0.45 s on the macOS gate VM, 0.10 s on hosted Linux. Each
-      # version probe is capped at 5 s, and the step at 2 minutes.
-      - name: Toolchain report against the manifest (warn only)
-        continue-on-error: true
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          py="$(command -v python3 || command -v python || true)"
-          if [ -z "$py" ]; then
-            echo "::warning title=toolchain::no python3 or python on PATH; toolchain report skipped"
-            exit 0
-          fi
-          "$py" tools/toolchain/check_env.py --format github \
-            || echo "::warning title=toolchain::check_env.py exited $?; the report above is incomplete"
-
       - name: Configure
         # On PR and Shipyard workflow_dispatch validation, skip the examples tree
         # (PulpDrums / PulpSynth / PulpMpeSynth / PulpPluck /
@@ -3093,6 +3070,30 @@ jobs:
           done
           echo "::error::could not install $prefix/package-lock.json after 3 attempts; the Three.js bundler would fail the build" >&2
           exit 1
+
+      # Check the npm lockfile installs after provisioning them in this job.
+      # Names every tool this leg runs at a version other than
+      # tools/toolchain/manifest.toml pins, as ::warning:: annotations, so
+      # drift between gate VMs, hosts and hosted runners is visible on every
+      # run. Report only: the manifest is in warn mode, the script exits 0 on
+      # a mismatch, and continue-on-error keeps even an unreadable manifest
+      # (exit 3) from failing the leg. It reads versions and installs
+      # nothing. It runs on whatever python3 the runner has (3.9 compatible)
+      # because it is what checks that interpreter.
+      # Measured: 0.45 s on the macOS gate VM, 0.10 s on hosted Linux. Each
+      # version probe is capped at 5 s, and the step at 2 minutes.
+      - name: Toolchain report against the manifest (warn only)
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python || true)"
+          if [ -z "$py" ]; then
+            echo "::warning title=toolchain::no python3 or python on PATH; toolchain report skipped"
+            exit 0
+          fi
+          "$py" tools/toolchain/check_env.py --format github \
+            || echo "::warning title=toolchain::check_env.py exited $?; the report above is incomplete"
 
       - name: Test configure-only drift checks before the build (pull request head)
         # The `pr-fast-configure` members of the fast tier
@@ -3378,7 +3379,7 @@ jobs:
             # A clean merge of main into a head whose full lane passed: the
             # merged tree's drift checks ran here; Build and the tests it feeds
             # run in the merge group (decisions contract row 31).
-            [[ "$PULP_CLEAN_MERGE_FROM" =~ ^[0-9a-f]{40}$ ]] || PULP_CLEAN_MERGE_FROM=""
+            [[ "$PULP_CLEAN_MERGE_FROM" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]] || PULP_CLEAN_MERGE_FROM=""
             echo "::notice title=shipyard-test-tier::{\"schema\":\"shipyard-test-tier/v1\",\"tier\":\"clean-merge\",\"selector\":\"pr-fast+pr-guard\",\"carried_from\":\"$PULP_CLEAN_MERGE_FROM\",\"full_suite_runs_in\":\"merge_group\"}"
             {
               echo "### macos: clean-merge lane, no build on this head"
@@ -3613,6 +3614,9 @@ jobs:
           stop_on_failure="${stop_on_failure:-}"
           echo "ctest gate args: label_exclude=$label_exclude stop_on_failure=${stop_on_failure:-<none>}"
           exclude='STFT|VisualizationBridge|Clipboard|Toolbar add items'
+          if [ -n "${test_exclude:-}" ]; then
+            exclude="${exclude}|${test_exclude}"
+          fi
           if [ "${RUNNER_OS}" = "macOS" ]; then
             # macOS self-hosted required gate stability:
             # these tests currently fail only on the local runner image
@@ -4135,7 +4139,7 @@ jobs:
           set -euo pipefail
           source_revision="$(
             git show '${{ needs.classify.outputs.a2t_evidence_head }}:evidence/receipt.json' \
-              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else sys.exit(1)'
+              | python3 -c 'import json, re, sys; value=json.load(sys.stdin).get("source_revision"); sys.stdout.write(value + "\n") if isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) else sys.exit(1)'
           )"
           git fetch --no-tags --depth=1 origin "$source_revision"
           if [ '${{ needs.classify.outputs.a2t_receipt_attestation_required }}' = true ]; then

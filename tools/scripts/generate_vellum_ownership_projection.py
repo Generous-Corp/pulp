@@ -31,7 +31,7 @@ ROUTING_EVIDENCE_PATH = (
 )
 FRAMEWORK_REPOSITORY = "Generous-Corp/vellum"
 FREEZE_OWNER = "@danielraffel"
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 EVENT_ID_RE = re.compile(r"^[0-9]{8}-[a-z0-9][a-z0-9-]{2,79}$")
 RECORD_PATH_RE = re.compile(
     r"^provenance/authority/records/[a-z0-9][a-z0-9._-]{2,120}\.json$"

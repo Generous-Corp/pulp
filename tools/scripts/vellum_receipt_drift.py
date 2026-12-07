@@ -119,11 +119,11 @@ PULP_REPOSITORY = "Generous-Corp/pulp"
 FRAMEWORK_REPOSITORY = "Generous-Corp/vellum"
 EXPORT_ID_RE = re.compile(r"^[0-9]{8}-[0-9a-f]{12}$")
 EVENT_ID_RE = re.compile(r"^[0-9]{8}-[a-z0-9][a-z0-9-]{2,79}$")
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA40_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # Where Vellum stands on a change Pulp keeps: the issue tracking its port, or
 # the Vellum commit that already has it.
-VELLUM_REF_RE = re.compile(r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@([0-9a-f]{40}))$")
+VELLUM_REF_RE = re.compile(r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@((?:[0-9a-f]{64}|[0-9a-f]{40})))$")
 MIN_REASON_CHARS = 24
 MAX_EVENT_BYTES = 32 * 1024
 # Where an added false export event says Vellum stands. The claim is this
@@ -158,7 +158,7 @@ def export_claim_problem(event: dict) -> str | None:
         ref = event.get("vellum_ref")
         if not isinstance(ref, str) or not VELLUM_REF_RE.fullmatch(ref):
             return ('vellum_needs_basis "vellum_ref" needs a vellum_ref of '
-                    'Generous-Corp/vellum#<issue> or Generous-Corp/vellum@<40-hex commit>')
+                    'Generous-Corp/vellum#<issue> or Generous-Corp/vellum@<40-or-64-hex commit>')
         return None
     if basis == "not_applicable":
         if "vellum_ref" in event:
@@ -1366,7 +1366,7 @@ def _judged_changes(repo: pathlib.Path, main: str, head: str) -> list[tuple[str,
     """
     merged = _git(repo, "merge-tree", "--write-tree", main, head, check=False)
     tree = merged.stdout.decode("utf-8", errors="replace").split("\n", 1)[0].strip()
-    if merged.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", tree):
+    if merged.returncode == 0 and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree):
         return _changes(repo, main, tree)
     fork = _git(repo, "merge-base", main, head).stdout.decode().strip()
     return _changes(repo, fork, head)

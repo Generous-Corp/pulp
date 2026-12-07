@@ -25,15 +25,19 @@ def run(animating=True, **over):
     """A well-behaved run: one knob drag, a live resize at one frame per step, two watch steps."""
     r = {"schema_version": 2, "editor_open_ms": 50.0, "editor_first_frame_ms": 20.0, "editor_first_content_ms": 40.0, "load_ms": 4.0, "max_rss_bytes": 100 << 20,
          "latency_samples": 0, "output_rms_db_editor_closed": -15.05, "state_ok": True, "attach_frames": 1,
+         "_preload_intended": ["/usr/lib/libSystem.B.dylib"], "preloaded": ["/usr/lib/libSystem.B.dylib"],
+         "preload_failed": [],
          "steps": [
-             step("audio_editor_closed"),
-             step("editor_open", frames=1, presents=1),
+             step("audio_editor_closed", ops=[]),
+             step("editor_open", frames=1, presents=1, ops=[]),
              step("watch_static", watch_frames=90 if animating else 0, watch_changed=88 if animating else 0,
-                  presents=90 if animating else 0, note="watch: presented frames "),
-             step("knob", frames=20, presents=20, event_ms_total=10.0, event_ms_max=1.0),
-             step("live_resize", frames=10, presents=10, resize_step_frames=[1] * 10, resize_step_main_ms=[1.0] * 10),
-             step("idle_end", cpu_ms=100.0),
-             step("state"),
+                  presents=90 if animating else 0, note="watch: presented frames ", ops=["watch"]),
+             step("knob", frames=20, presents=20, event_ms_total=10.0, event_ms_max=1.0, ops=["drag"], events=20,
+                  frame_count=20, frame_interval_ms_p95=16.7),
+             step("live_resize", frames=10, presents=10, resize_step_frames=[1] * 10, resize_step_main_ms=[1.0] * 10,
+                  ops=["live_resize"], frame_count=10, frame_interval_ms_p95=16.7),
+             step("idle_end", cpu_ms=100.0, ops=["idle"]),
+             step("state", ops=[]),
          ]}
     r.update(over)
     return r
@@ -102,6 +106,13 @@ class Gates(unittest.TestCase):
         b = [with_step(r, "watch_static", presents=60, watch_frames=60, watch_changed=0) for r in runs(animating=False)]
         self.assertEqual(gate(a, b, "idle-static"), "FAIL")
         self.assertEqual(gate(a, runs(animating=False), "idle-static"), "pass")
+
+    def test_repainting_by_layer_contents_is_not_idle(self):
+        # B presents no Metal frame but sets an identical CGImage 60 times: it repaints all the same.
+        a = runs(animating=False)
+        b = [with_step(r, "watch_static", presents=0, cpu_contents=60, watch_frames=60, watch_changed=0)
+             for r in runs(animating=False)]
+        self.assertEqual(gate(a, b, "idle-static"), "FAIL")
 
     def test_matching_a_reference_that_repaints_static_content_passes(self):
         a = [with_step(r, "watch_static", presents=96, watch_frames=96, watch_changed=0) for r in runs(animating=False)]
@@ -173,7 +184,8 @@ class CpuReference(unittest.TestCase):
     def test_a_cpu_reference_counts_its_draws_as_frames(self):
         a = [cpu_run() for _ in range(5)]
         rows = editor_ab.summarize(a, runs())
-        self.assertEqual(next(r for r in rows if r["metric"] == "interaction_presents")["verdict"], "pass")
+        row = next(r for r in rows if r["metric"] == "interaction_presents")
+        self.assertEqual((row["a"], row["b"]), (30, 30))
         self.assertEqual(gate(a, runs(), "attach-frames"), "pass")
         self.assertEqual(gate(a, runs(attach_frames=4), "attach-frames"), "FAIL")
 
@@ -365,9 +377,9 @@ class ProbeContract(unittest.TestCase):
 
     def test_the_final_close_is_not_an_interaction(self):
         b = [dict(r, steps=r["steps"] + [step("final_close", frames=40, presents=40, event_ms_total=50.0)]) for r in runs()]
-        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
-        self.assertEqual(rows["interaction_presents"], "pass")
-        self.assertEqual(rows["interaction_main_ms"], "pass")
+        rows = {r["metric"]: r for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["interaction_presents"]["b"], rows["interaction_presents"]["a"])
+        self.assertEqual(rows["interaction_main_ms"]["verdict"], "pass")
 
     def test_a_run_from_another_probe_schema_is_refused(self):
         saved = {"meta": {"label": "x"}, "runs": {"1": {"a": runs(3), "b": [dict(r, schema_version=1) for r in runs(3)]}}}
@@ -398,8 +410,13 @@ class Reopen(unittest.TestCase):
             return rs
         self.assertEqual(gate(runs(reopens=reopens()), runs(reopens=blank()), "reopen"), "FAIL")
 
-    def test_leaking_a_layer_per_reopen_fails(self):
-        self.assertEqual(gate(runs(reopens=reopens(layer_step=0)), runs(reopens=reopens(layer_step=1)), "reopen"), "FAIL")
+    def test_layers_alive_per_reopen_are_reported_not_gated(self):
+        # Retention is judged after the final close (Retention); the per-reopen count is latency.
+        ev = next(g for g in editor_ab.gates(runs(reopens=reopens(layer_step=0), layers_alive_after_final_close=0),
+                                             runs(reopens=reopens(layer_step=1), layers_alive_after_final_close=0))
+                  if g["gate"] == "reopen")
+        self.assertEqual(ev["verdict"], "pass")
+        self.assertIn("teardown latency", ev["evidence"])
 
     def test_blank_frames_before_a_reopen_shows_content_are_allowed(self):
         fs = [frame("editor_open"), frame("knob"), frame("reopen_close_0"),
@@ -674,6 +691,460 @@ class OwnGroupRunner(unittest.TestCase):
             r = editor_ab.run_in_own_group([sys.executable, "-c", code], timeout=2)
             self.assertEqual(r.returncode, 124)
             self.assertFalse(self.helper_alive(pid_file))
+
+
+class Preload(unittest.TestCase):
+    """System libraries the bundle's images link are loaded before the plug-in's load is timed."""
+
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.b = Path(tmp.name) / "P.clap"
+        (self.b / "Contents" / "MacOS").mkdir(parents=True)
+        (self.b / "Contents" / "MacOS" / "P").write_bytes(b"")
+        (self.b / "Contents" / "MacOS" / "libvellum-x.dylib").write_bytes(b"")
+        self.links = {
+            "P": ["@rpath/libvellum-x.dylib", "/usr/lib/libSystem.B.dylib",
+                  "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"],
+            "libvellum-x.dylib": ["@rpath/libvellum-x.dylib",
+                                  "/System/Library/Frameworks/GameController.framework/Versions/A/GameController",
+                                  "@loader_path/../Frameworks/libother.dylib"],
+        }
+
+    def linked(self, path):
+        return self.links.get(Path(path).name, [])
+
+    def test_a_framework_only_a_dylib_links_is_preloaded(self):
+        libs = editor_ab.preload_list(self.b, linked=self.linked)
+        self.assertIn("/System/Library/Frameworks/GameController.framework/Versions/A/GameController", libs)
+        self.assertIn("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", libs)
+
+    def test_non_system_names_are_never_preloaded(self):
+        libs = editor_ab.preload_list(self.b, linked=self.linked)
+        self.assertTrue(all(x.startswith(("/System/", "/usr/lib/")) for x in libs), libs)
+
+    def test_a_run_that_does_not_record_its_preloads_is_refused(self):
+        import tempfile, json as js, types
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "probe"
+            out = Path(d) / "o.json"
+            fake.write_text("#!/bin/sh\n"
+                            "while [ $# -gt 0 ]; do [ \"$1\" = --out ] && o=\"$2\"; shift; done\n"
+                            f"cat > \"$o\" <<'EOF'\n{js.dumps({'schema_version': 2, 'steps': [{'name': 'x'}]})}\nEOF\n",
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            args = types.SimpleNamespace(owner=None, format="clap", script=None, instrument=False, rt_audio=False)
+            with self.assertRaises(SystemExit) as cm:
+                editor_ab.run_probe(fake, args, str(self.b), 2, str(out), str(Path(d) / "o.wav"))
+            self.assertIn("preloaded", str(cm.exception))
+
+    def test_a_bundle_with_no_images_preloads_nothing(self):
+        self.assertEqual(editor_ab.preload_list(self.b.parent / "missing.clap", linked=self.linked), [])
+
+
+class PresentRate(unittest.TestCase):
+    def test_a_longer_drag_at_the_same_rate_is_not_extra_presents(self):
+        # B's drag lasts 10 ms longer and so catches one more vsync: same rate, not more work.
+        a = [with_step(r, "knob", presents=34, frames=34, duration_ms=575.0) for r in runs()]
+        b = [with_step(r, "knob", presents=35, frames=35, duration_ms=591.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["interaction_presents_per_s"], "pass")
+
+    def test_a_higher_rate_fails(self):
+        a = [with_step(r, "knob", presents=34, frames=34, duration_ms=575.0) for r in runs()]
+        b = [with_step(r, "knob", presents=60, frames=60, duration_ms=575.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["interaction_presents_per_s"], "FAIL")
+
+
+class Retention(unittest.TestCase):
+    def test_slow_teardown_after_a_reopen_close_is_not_a_leak(self):
+        # A's layers die more slowly (1..5 alive at 400 ms); B's die at once. Neither is kept.
+        a = runs(reopens=reopens(layer_step=1), layers_alive_after_final_close=0)
+        b = runs(reopens=reopens(layer_step=0), layers_alive_after_final_close=0)
+        self.assertEqual(gate(a, b, "reopen"), "pass")
+        self.assertEqual(gate(b, a, "reopen"), "pass")
+
+    def test_a_layer_kept_after_the_final_close_fails(self):
+        a = [dict(r, layers_alive_after_final_close=0) for r in runs()]
+        b = [dict(r, layers_alive_after_final_close=1) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["layers_alive_after_final_close"], "FAIL")
+        b0 = [dict(r, layers_alive_after_final_close=0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b0)}
+        self.assertEqual(rows["layers_alive_after_final_close"], "pass")
+
+
+def make_bundle(root, exe=b"exe-v1", dylib=b"lib-v1"):
+    b = Path(root) / "P.clap"
+    (b / "Contents" / "MacOS").mkdir(parents=True)
+    (b / "Contents" / "Frameworks").mkdir(parents=True)
+    (b / "Contents" / "MacOS" / "P").write_bytes(exe)
+    (b / "Contents" / "Frameworks" / "libvellum-x.dylib").write_bytes(dylib)
+    return b
+
+
+def fake_probe(d, body=""):
+    """A stand-in probe: runs `body`, then writes a well-formed run for the bundle it was given."""
+    import json as js
+    fake = Path(d) / "probe"
+    run_json = js.dumps({"schema_version": 2, "steps": [{"name": "x"}], "preloaded": [], "preload_failed": []})
+    fake.write_text("#!/bin/sh\n"
+                    "o=; p=\n"
+                    "while [ $# -gt 0 ]; do [ \"$1\" = --out ] && o=\"$2\"; [ \"$1\" = --plugin ] && p=\"$2\"; shift; done\n"
+                    f"{body}\n"
+                    f"printf '%s' '{run_json[:-1]}, \"loaded_images\": \"'\"$p\"'/Contents/MacOS/P\"}}' > \"$o\"\n",
+                    encoding="utf-8")
+    fake.chmod(0o755)
+    return fake
+
+
+def probe_args(**kw):
+    import types
+    a = types.SimpleNamespace(owner=None, format="clap", script=None, instrument=False, rt_audio=False)
+    a.__dict__.update(kw)
+    return a
+
+
+class SameBuild(unittest.TestCase):
+    """Every file of a bundle is pinned, and checked after the quiet-window wait and after the run."""
+
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.b = make_bundle(self.d)
+
+    def test_a_bundle_rebuilt_at_the_same_path_is_refused(self):
+        pinned = {str(self.b): editor_ab.bundle_identity(self.b)}
+        (self.b / "Contents" / "MacOS" / "P").write_bytes(b"exe-v2")
+        with self.assertRaises(SystemExit):
+            editor_ab.check_same_build(str(self.b), pinned)
+
+    def test_the_same_build_runs(self):
+        pinned = {str(self.b): editor_ab.bundle_identity(self.b)}
+        editor_ab.check_same_build(str(self.b), pinned)
+
+    def test_a_changed_bundled_dylib_is_refused(self):
+        pinned = {str(self.b): editor_ab.bundle_identity(self.b)}
+        (self.b / "Contents" / "Frameworks" / "libvellum-x.dylib").write_bytes(b"lib-v2")
+        with self.assertRaises(SystemExit):
+            editor_ab.check_same_build(str(self.b), pinned)
+
+    def test_a_missing_identity_is_never_equal(self):
+        with self.assertRaises(SystemExit):
+            editor_ab.check_same_build(str(self.b), {})
+        empty = self.d / "Empty.clap"
+        (empty / "Contents" / "MacOS").mkdir(parents=True)
+        with self.assertRaises(SystemExit):
+            editor_ab.bundle_identity(empty)
+
+    def test_a_rebuild_during_the_quiet_window_wait_is_refused_before_the_probe_runs(self):
+        from unittest import mock
+        marker = self.d / "probe-ran"
+        fake = fake_probe(self.d, f"touch '{marker}'")
+        args = probe_args(pinned_identity={str(self.b): editor_ab.bundle_identity(self.b)})
+
+        def rebuild(*a, **k):
+            (self.b / "Contents" / "MacOS" / "P").write_bytes(b"exe-v2")
+        import quiet_window
+        with mock.patch.object(quiet_window, "wait_for_quiet", side_effect=rebuild):
+            with self.assertRaises(SystemExit):
+                editor_ab.run_probe(fake, args, str(self.b), 2, str(self.d / "o.json"), str(self.d / "o.wav"))
+        self.assertFalse(marker.exists(), "the probe ran against a rebuilt bundle")
+
+    def test_a_bundle_changed_during_the_run_is_refused(self):
+        lib = self.b / "Contents" / "Frameworks" / "libvellum-x.dylib"
+        fake = fake_probe(self.d, f"printf changed > '{lib}'")
+        args = probe_args(pinned_identity={str(self.b): editor_ab.bundle_identity(self.b)})
+        with self.assertRaises(SystemExit):
+            editor_ab.run_probe(fake, args, str(self.b), 2, str(self.d / "o.json"), str(self.d / "o.wav"))
+
+    def test_an_unchanged_bundle_runs_and_records_its_preloads(self):
+        fake = fake_probe(self.d)
+        args = probe_args(pinned_identity={str(self.b): editor_ab.bundle_identity(self.b)})
+        data = editor_ab.run_probe(fake, args, str(self.b), 2, str(self.d / "o.json"), str(self.d / "o.wav"))
+        self.assertEqual(data["_preload_intended"], [])
+        self.assertIsNone(editor_ab.preload_problem(data))
+
+
+class PreloadCoverage(unittest.TestCase):
+    """Load time is judged only when every intended system library was loaded first."""
+
+    def rows(self, a, b):
+        return {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+
+    def test_complete_preloads_judge_load_time(self):
+        self.assertEqual(self.rows(runs(), runs())["load_ms_warm"], "pass")
+
+    def test_a_partial_preload_failure_is_inconclusive(self):
+        b = runs()
+        b[2] = dict(b[2], preload_failed=["/usr/lib/libSystem.B.dylib"], preloaded=[])
+        self.assertEqual(self.rows(runs(), b)["load_ms_warm"], "INCONCLUSIVE")
+
+    def test_an_intended_preload_the_probe_did_not_load_is_inconclusive(self):
+        b = [dict(r, preloaded=[]) for r in runs()]
+        self.assertEqual(self.rows(runs(), b)["load_ms_warm"], "INCONCLUSIVE")
+
+    def test_a_run_without_failure_accounting_is_inconclusive(self):
+        b = runs()
+        for r in b:
+            del r["preload_failed"]
+        self.assertEqual(self.rows(runs(), b)["load_ms_warm"], "INCONCLUSIVE")
+
+    def test_an_unreadable_mach_o_stops_the_run(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            b = make_bundle(d, exe=bytes.fromhex("cffaedfe") + b"0" * 16)
+            with self.assertRaises(SystemExit) as cm:
+                editor_ab.run_probe(fake_probe(d), probe_args(), str(b), 2, str(Path(d) / "o.json"),
+                                    str(Path(d) / "o.wav"))
+            self.assertIn("cannot list", str(cm.exception))
+            self.assertRaises(editor_ab.DiscoveryError, editor_ab.linked_libraries, b / "Contents" / "MacOS" / "P")
+
+
+class LegacyRetention(unittest.TestCase):
+    """Runs saved before the final-close count keep the per-close layer growth gated."""
+
+    def test_replaying_a_legacy_receipt_that_grew_layers_still_fails(self):
+        a = runs(reopens=reopens(layer_step=0))
+        b = runs(reopens=reopens(layer_step=1))
+        self.assertEqual(gate(a, b, "reopen"), "FAIL")
+
+    def test_with_a_final_close_count_the_per_close_count_is_reported_only(self):
+        a = [dict(r, layers_alive_after_final_close=0) for r in runs(reopens=reopens(layer_step=0))]
+        b = [dict(r, layers_alive_after_final_close=0) for r in runs(reopens=reopens(layer_step=1))]
+        self.assertEqual(gate(a, b, "reopen"), "pass")
+
+
+class SampleAvailability(unittest.TestCase):
+    """A statistic over too small a sample is absent, and one side missing it is inconclusive."""
+
+    def rows(self, a, b):
+        return {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+
+    def test_a_one_frame_step_has_no_interval(self):
+        a = [with_step(r, "knob", frame_count=20, frame_interval_ms_p95=16.7) for r in runs()]
+        b = [with_step(r, "knob", frame_count=1) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_an_older_probe_zero_over_one_frame_is_not_a_fast_interval(self):
+        a = [with_step(r, "knob", frame_count=20, frame_interval_ms_p95=16.7) for r in runs()]
+        b = [with_step(r, "knob", frame_count=1, frame_interval_ms_p95=0.0) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_a_zero_block_step_has_no_audio_cpu(self):
+        a = [with_step(r, "audio_editor_closed", block_count=300, block_cpu_ms_p50=0.05, block_cpu_ms_p99=0.1)
+             for r in runs()]
+        b = [with_step(r, "audio_editor_closed", block_count=0, block_cpu_ms_p50=0.0, block_cpu_ms_p99=0.0)
+             for r in runs()]
+        rows = self.rows(a, b)
+        self.assertEqual(rows["audio_cpu_ms_p50_editor_closed"], "INCONCLUSIVE")
+        self.assertEqual(rows["audio_cpu_ms_p99_editor_closed"], "INCONCLUSIVE")
+
+    def test_one_run_without_the_observation_is_inconclusive(self):
+        a = [with_step(r, "knob", frame_count=20, frame_interval_ms_p95=16.7) for r in runs()]
+        b = [with_step(r, "knob", frame_count=20, frame_interval_ms_p95=16.7) for r in runs()]
+        b[1] = with_step(b[1], "knob", frame_count=0)
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_without_interaction_steps_the_interval_is_not_applicable(self):
+        def no_input(r):
+            r = copy.deepcopy(r)
+            r["steps"] = [s for s in r["steps"] if not editor_ab.interaction(s)]
+            return r
+        a, b = [no_input(r) for r in runs()], [no_input(r) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "n/a")
+
+    def test_interaction_without_any_delivered_interval_is_inconclusive(self):
+        # Frame time was asked for (the script interacts) and neither side delivered it, as when an
+        # off-screen window never yields a screen update: not "not applicable".
+        def starve(r):
+            r = copy.deepcopy(r)
+            for s in r["steps"]:
+                if editor_ab.interaction(s):
+                    s["frame_count"] = 0
+                    s.pop("frame_interval_ms_p95", None)
+            return r
+        a, b = [starve(r) for r in runs()], [starve(r) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_a_starved_candidate_step_is_not_dropped(self):
+        # A measures cadence in both interaction steps; B is starved in one of them and fast in the
+        # other. Taking B's worst over the steps it happened to measure would read B as faster.
+        b = [with_step(r, "live_resize", frame_count=1) for r in runs()]
+        b = [with_step(r, "knob", frame_interval_ms_p95=8.0) for r in b]
+        self.assertEqual(self.rows(runs(), b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
+    def test_sides_timed_by_different_paths_are_inconclusive(self):
+        a = [with_step(r, "knob", metal_updates_handler_time=20) for r in runs()]
+        b = [with_step(r, "knob", metal_updates_presented_time=20) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+        same = [with_step(r, "knob", metal_updates_handler_time=20) for r in runs()]
+        self.assertEqual(self.rows(a, same)["frame_interval_ms_p95"], "pass")
+
+    def test_a_step_the_reference_never_measured_is_not_compared(self):
+        a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
+        b = [with_step(r, "live_resize", frame_count=1) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "pass")
+
+
+class RawPresentCount(unittest.TestCase):
+    def test_a_same_rate_count_difference_passes_the_overall_verdict(self):
+        a = [with_step(r, "knob", presents=34, frames=34, duration_ms=575.0) for r in runs()]
+        b = [with_step(r, "knob", presents=40, frames=40, duration_ms=675.0) for r in runs()]
+        rows = editor_ab.summarize(a, b)
+        by = {r["metric"]: r["verdict"] for r in rows}
+        self.assertEqual(by["interaction_presents"], "info")
+        self.assertEqual(by["interaction_presents_per_s"], "pass")
+        self.assertEqual(editor_ab.verdict_of(rows, editor_ab.gates(a, b)), 0)
+
+
+class StepClassification(unittest.TestCase):
+    """Interaction rows are taken from steps that drove the editor, whatever their labels."""
+
+    def with_lifecycle(self, r):
+        r = copy.deepcopy(r)
+        r["steps"][-1:-1] = [
+            step("look", ops=["watch"], presents=500, frames=500, duration_ms=3000.0, cpu_ms=400.0, watch_frames=500),
+            step("reopen5", ops=["reopen"], cpu_ms=300.0),
+            step("reopen_close_0", ops=["reopen"], cpu_ms=300.0, close_ms=40.0, presents=5, frames=5),
+            step("reopen_0", ops=["reopen"], cpu_ms=300.0, presents=30, frames=30, event_ms_total=80.0, events=0),
+        ]
+        return r
+
+    def test_a_watch_under_a_neutral_label_and_a_reopen_are_not_interaction(self):
+        a = runs()
+        b = [self.with_lifecycle(r) for r in runs()]
+        rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["interaction_cpu_ms"]["verdict"], "pass")
+        self.assertEqual(rows["interaction_main_ms"]["verdict"], "pass")
+        self.assertEqual(rows["interaction_presents"]["b"], rows["interaction_presents"]["a"])
+
+    def test_a_click_under_any_label_is_interaction(self):
+        b = [with_step(r, "idle_end", ops=["click"], events=1, cpu_ms=500.0) for r in runs()]
+        rows = {r["metric"]: r["verdict"] for r in editor_ab.summarize(runs(), b)}
+        self.assertEqual(rows["interaction_cpu_ms"], "FAIL")
+
+    def test_runs_without_ops_fall_back_to_the_label(self):
+        r = run()
+        for s_ in r["steps"]:
+            s_.pop("ops")
+        names = [s_["name"] for s_ in r["steps"] if editor_ab.interaction(s_)]
+        self.assertEqual(names, ["knob", "live_resize"])
+
+
+def gfx_runs(requested=True, dirty=20.0, reclaim=20.0, status="ok", fail_step=None):
+    out = []
+    for r in runs():
+        r = dict(r, footprint_detail_requested=requested)
+        r["steps"] = [dict(s_) for s_ in r["steps"]]
+        for s_ in r["steps"]:
+            if requested:
+                bad = fail_step is not None and (fail_step == "*" or s_["name"] == fail_step)
+                s_.update(gfx_status="failed" if bad else status,
+                          gfx_dirty_mb=-1.0 if bad else dirty, gfx_reclaimable_mb=-1.0 if bad else reclaim)
+            else:
+                s_.update(gfx_status="disabled", gfx_dirty_mb=-1.0, gfx_reclaimable_mb=-1.0)
+        out.append(r)
+    return out
+
+
+class GraphicsFootprint(unittest.TestCase):
+    """The gated allocation is dirty plus reclaimable; a requested reading that failed never passes."""
+
+    def rows(self, a, b):
+        return {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+
+    def test_not_requested_is_not_applicable(self):
+        self.assertEqual(self.rows(gfx_runs(False), gfx_runs(False))["gfx_alloc_after_interaction_mb"], "n/a")
+
+    def test_a_measured_zero_is_a_value(self):
+        rows = self.rows(gfx_runs(dirty=0.0, reclaim=0.0), gfx_runs(dirty=0.0, reclaim=0.0))
+        self.assertEqual(rows["gfx_alloc_after_interaction_mb"], "pass")
+        self.assertEqual(rows["gfx_alloc_after_open_mb"], "pass")
+
+    def test_a_partial_failure_is_inconclusive(self):
+        rows = self.rows(gfx_runs(), gfx_runs(fail_step="knob"))
+        self.assertEqual(rows["gfx_alloc_after_interaction_mb"], "INCONCLUSIVE")
+        self.assertEqual(rows["gfx_alloc_after_open_mb"], "pass")
+
+    def test_a_total_failure_is_inconclusive(self):
+        rows = self.rows(gfx_runs(), gfx_runs(fail_step="*"))
+        self.assertEqual(rows["gfx_alloc_after_interaction_mb"], "INCONCLUSIVE")
+        self.assertEqual(rows["gfx_alloc_after_open_mb"], "INCONCLUSIVE")
+        # Failed on both sides is still a requested measurement that never arrived, not n/a.
+        rows = self.rows(gfx_runs(fail_step="*"), gfx_runs(fail_step="*"))
+        self.assertEqual(rows["gfx_alloc_after_interaction_mb"], "INCONCLUSIVE")
+        self.assertEqual(rows["gfx_alloc_after_open_mb"], "INCONCLUSIVE")
+
+    def test_the_sum_is_gated_whichever_pool_holds_it(self):
+        a = gfx_runs(dirty=20.0, reclaim=20.0)
+        self.assertEqual(self.rows(a, gfx_runs(dirty=30.0, reclaim=10.0))["gfx_alloc_after_interaction_mb"], "pass")
+        # More in total, less dirty: only the sum sees it.
+        self.assertEqual(self.rows(a, gfx_runs(dirty=5.0, reclaim=50.0))["gfx_alloc_after_interaction_mb"], "FAIL")
+        # More in total, less reclaimable.
+        self.assertEqual(self.rows(a, gfx_runs(dirty=35.0, reclaim=15.0))["gfx_alloc_after_interaction_mb"], "FAIL")
+
+
+def with_closes(r, ms):
+    r = copy.deepcopy(r)
+    r["steps"].append(step("final_close", ops=[], close_ms=ms))
+    return r
+
+
+class CloseTime(unittest.TestCase):
+    def rows(self, a, b):
+        return {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+
+    def test_close_within_epsilon_passes_and_beyond_fails(self):
+        a = [with_closes(r, 20.0) for r in runs()]
+        self.assertEqual(self.rows(a, [with_closes(r, 24.0) for r in runs()])["close_ms"], "pass")
+        self.assertEqual(self.rows(a, [with_closes(r, 26.0) for r in runs()])["close_ms"], "FAIL")
+
+    def test_a_candidate_with_no_recorded_close_is_inconclusive(self):
+        a = [with_closes(r, 20.0) for r in runs()]
+        self.assertEqual(self.rows(a, runs())["close_ms"], "INCONCLUSIVE")
+
+
+class CutoverMetrics(unittest.TestCase):
+    """The rows the cutover gate needs beyond the originals: audio CPU p50, latency, frame time and
+    main-thread time per event. Each passes an identical B and fails a B that is worse on it."""
+
+    def rows(self, a, b):
+        return {r["metric"]: r["verdict"] for r in editor_ab.summarize(a, b)}
+
+    def test_audio_cpu_p50_with_the_editor_in_use(self):
+        a = [with_step(r, "knob", block_cpu_ms_p50=0.05) for r in runs()]
+        self.assertEqual(self.rows(a, a)["audio_cpu_ms_p50_editor_in_use"], "pass")
+        b = [with_step(r, "knob", block_cpu_ms_p50=0.2) for r in runs()]
+        self.assertEqual(self.rows(a, b)["audio_cpu_ms_p50_editor_in_use"], "FAIL")
+
+    def test_audio_cpu_with_the_editor_closed(self):
+        a = [with_step(r, "audio_editor_closed", block_cpu_ms_p50=0.05, block_cpu_ms_p99=0.1) for r in runs()]
+        b = [with_step(r, "audio_editor_closed", block_cpu_ms_p50=0.05, block_cpu_ms_p99=0.4) for r in runs()]
+        rows = self.rows(a, b)
+        self.assertEqual(rows["audio_cpu_ms_p50_editor_closed"], "pass")
+        self.assertEqual(rows["audio_cpu_ms_p99_editor_closed"], "FAIL")
+
+    def test_added_latency_fails(self):
+        a = [dict(r, latency_samples=0) for r in runs()]
+        self.assertEqual(self.rows(a, a)["latency_samples_gated"], "pass")
+        self.assertEqual(self.rows(a, [dict(r, latency_samples=64) for r in runs()])["latency_samples_gated"], "FAIL")
+
+    def test_slower_frames_fail(self):
+        a = [with_step(r, "knob", frame_interval_ms_p95=16.7) for r in runs()]
+        b = [with_step(r, "knob", frame_interval_ms_p95=33.4) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+        self.assertEqual(self.rows(a, a)["frame_interval_ms_p95"], "pass")
+
+    def test_more_main_thread_time_per_event_fails(self):
+        a = [with_step(r, "knob", events=20, event_ms_total=10.0) for r in runs()]
+        b = [with_step(r, "knob", events=20, event_ms_total=40.0) for r in runs()]
+        self.assertEqual(self.rows(a, b)["main_ms_per_event"], "FAIL")
+        self.assertEqual(self.rows(a, a)["main_ms_per_event"], "pass")
 
 
 if __name__ == "__main__":

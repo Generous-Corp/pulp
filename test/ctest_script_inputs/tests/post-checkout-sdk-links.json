@@ -1,0 +1,13 @@
+{
+ "name": "post-checkout-sdk-links",
+ "record": {
+  "entry": "tools/scripts/test_post_checkout_sdk_links.sh",
+  "inputs": [
+   ".githooks/post-checkout",
+   "setup.sh",
+   "tools/deps/shared-source-contract.txt",
+   "tools/scripts/test_post_checkout_sdk_links.sh"
+  ],
+  "kind": "shell"
+ }
+}

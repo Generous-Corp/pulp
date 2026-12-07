@@ -718,6 +718,18 @@ raise SystemExit(2)
     return receipt
 
 
+def _git_sha256_blob(data: bytes) -> str:
+    """The blob ID a real SHA-256 Git repository assigns to ``data``."""
+    with tempfile.TemporaryDirectory() as temporary:
+        subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256", temporary], check=True
+        )
+        return subprocess.run(
+            ["git", "hash-object", "--stdin"], cwd=temporary, input=data,
+            check=True, capture_output=True,
+        ).stdout.decode().strip()
+
+
 def main() -> int:
     with git_read_memo.memoized_git_reads() as stats:
         result = run_checks()
@@ -1324,11 +1336,16 @@ print(json.dumps({"schema":"pulp.trace-gpu-analysis.v1","question":"gpu-startup"
             current_receipt, current_root, allow_fixture_overhead=True,
         ) is False
 
+        sha256_blob = _git_sha256_blob(b"adapter bytes\n")
+        assert a3.git_blob_oid(b"adapter bytes\n", sha256_blob) == sha256_blob
+        assert len(a3.git_blob_oid(b"adapter bytes\n")) == 40
+
         print(
             "gpu-first-visible-a3-acceptance: positive=8 planted_negatives=55 "
             "checked_in_nonterminal=verified"
         )
     return 0
+
 
 
 if __name__ == "__main__":

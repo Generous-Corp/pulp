@@ -7666,6 +7666,47 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-87eb43637ce4"
+paths = ["tools/scripts/test_review_verdict_workflow_sha.py"]
+tests = [
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "reuse-policy-replay-selftest",
+  "review-verdict-workflow-sha-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-599ee2c5b13a"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
@@ -11155,6 +11196,7 @@ paths = [
   "tools/scripts/test_resolve_runs_on_extra.py",
   "tools/scripts/test_resolve_runs_on_fork.py",
   "tools/scripts/test_reuse_policy_replay.py",
+  "tools/scripts/test_review_verdict_workflow_sha.py",
   "tools/scripts/test_ruleset_drift_config.py",
   "tools/scripts/test_run_changed_surface_tests.py",
   "tools/scripts/test_run_coverage.py",
@@ -11331,6 +11373,7 @@ tests = [
   "deps-audit-vellum-drift-selftest",
   "drift-fast-selftest",
   "dsp-capability-registry-selftest",
+  "editor-ab-probe-fixture",
   "editor-ab-probe-requires-plugin",
   "editor-ab-probe-unloadable-bundle",
   "examples-index-guard",
@@ -11410,6 +11453,7 @@ tests = [
 ]
 build_targets = [
   "pulp-cli",
+  "pulp-editor-ab-fixture",
   "pulp-editor-ab-probe",
   "pulp-host-lane-probe",
   "pulp-timeline-schema-emit",
@@ -11818,6 +11862,7 @@ paths = [
   "tools/scripts/test_resolve_runs_on_extra.py",
   "tools/scripts/test_resolve_runs_on_fork.py",
   "tools/scripts/test_reuse_policy_replay.py",
+  "tools/scripts/test_review_verdict_workflow_sha.py",
   "tools/scripts/test_ruleset_drift_config.py",
   "tools/scripts/test_run_changed_surface_tests.py",
   "tools/scripts/test_run_coverage.py",

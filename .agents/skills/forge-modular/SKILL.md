@@ -2288,3 +2288,7 @@ an unconditional `import fcntl` made every rack tool that imports `generate`
 fail to load on Windows. `GenerationLockSafety` in `test_generate_safety.py`
 pins that a second claim exits with "already running" and that closing the
 holder frees it.
+
+## Commit IDs are 40 or 64 hex
+
+`release-package.sh`, `release_inputs.py` and `qualify_scenes.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a Pulp ref.

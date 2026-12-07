@@ -89,6 +89,83 @@ BUMP_BRANCH = "release/version-bump"
 # bump landed. The pending-intent liveness grace sits above this window plus
 # the drain cadence; the liveness alarm's own tests check that margin.
 COALESCE_WINDOW_MINUTES = 120
+PLUGIN_PATCH_HOLD_MESSAGE = (
+    "held: plugin-only patch (next other bump, 24 hours, or the 06:00 UTC drain)"
+)
+
+
+def is_plugin_only_patch(plan: list[Assignment]) -> bool:
+    """Whether every pending assignment is the plugin's patch level."""
+    return bool(plan) and all(
+        assignment.surface == "plugin" and assignment.level == "patch"
+        for assignment in plan
+    )
+
+
+PLUGIN_PATCH_MAX_HOLD_MINUTES = 24 * 60
+PLUGIN_PATCH_DRAIN_HOUR_UTC = 6
+
+
+def landed_intent_units(repo: Path, config: Config, base: str, head: str
+                        ) -> list[tuple[int | None, dict[str, str]]]:
+    """Each first-parent landed unit in `base..head` that carries a version
+    level, oldest first, as `(landing committer epoch, {surface: level})`. The
+    epoch is the unit's own landing commit (the merge, not the feature commit),
+    None when it cannot be read."""
+    units: list[tuple[int | None, dict[str, str]]] = []
+    with _in_repo(repo):
+        for unit_head in _undrained_units(repo, base, head):
+            unit_base = _rev_parse(repo, f"{unit_head}^1")
+            changed = filter_generated(
+                git_diff_names(unit_base, unit_head), config.generated_globs,
+            )
+            levels = {
+                v.surface.name: v.final_level
+                for v in assess_surfaces(
+                    config, changed, unit_base, unit_head, repo)
+                if v.final_level != "none"
+            }
+            if not levels:
+                continue
+            stamp = _git(repo, "log", "-1", "--format=%ct", unit_head,
+                         check=False).stdout.strip()
+            units.append((int(stamp) if stamp.isdigit() else None, levels))
+    return units
+
+
+def oldest_intent_epoch(repo: Path, config: Config, base: str, head: str) -> int | None:
+    """Landing time of the oldest unit in `base..head` that carries a version
+    level. None when none does or a time cannot be read."""
+    units = landed_intent_units(repo, config, base, head)
+    return units[0][0] if units else None
+
+
+def first_unheld_landing_epoch(repo: Path, config: Config, base: str,
+                               head: str) -> int | None:
+    """Landing time of the oldest unit in `base..head` whose effective level
+    is anything but a plugin patch (the only intent this module holds)."""
+    for epoch, levels in landed_intent_units(repo, config, base, head):
+        if any(not (surface == "plugin" and level == "patch")
+               for surface, level in levels.items()):
+            return epoch
+    return None
+
+
+def plugin_patch_drain_due(oldest_epoch: int | None, now: int) -> bool:
+    """Whether a held plugin-only patch is released now. It is when its oldest
+    intent landed at least 24 hours ago, or when it landed before the most
+    recent 06:00 UTC and that moment has passed. A bump that already applied
+    the intent after that moment would have cleared it, so the same day never
+    releases twice. A time that cannot be read releases (never hold blind)."""
+    if oldest_epoch is None:
+        return True
+    if now - oldest_epoch >= PLUGIN_PATCH_MAX_HOLD_MINUTES * 60:
+        return True
+    day = now - now % 86400
+    cutoff = day + PLUGIN_PATCH_DRAIN_HOUR_UTC * 3600
+    if cutoff > now:
+        cutoff -= 86400
+    return oldest_epoch < cutoff
 
 
 def coalesce_decision(*, other_queue_entries: int | None,
@@ -956,7 +1033,7 @@ def _failed_required_check(contexts: list[dict]) -> str | None:
 
 
 _VERDICT_LAST_LINE = re.compile(
-    r"^\s*verdict:\s*(APPROVE|HOLD)\s+head:\s*([0-9a-f]{40})\s*$", re.I)
+    r"^\s*verdict:\s*(APPROVE|HOLD)\s+head:\s*((?:[0-9a-f]{64}|[0-9a-f]{40}))\s*$", re.I)
 
 
 # Verdict comments count only from the App that posts them. The repository is
@@ -984,7 +1061,9 @@ def _head_hold(repo: Path, number: str) -> bool | None:
         data = json.loads(res.stdout or "{}") or {}
         head = str(data.get("headRefOid") or "").lower()
         comments = data.get("comments")
-        if len(head) != 40 or not isinstance(comments, list):
+        # An unreadable head is unknown (None), never "not held".
+        if (re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head) is None
+                or not isinstance(comments, list)):
             return None
         latest = None
         for c in comments:
@@ -1466,6 +1545,11 @@ def apply_via_pr(
 
       "noop"       — nothing to assign (no intent, or every surface already at/
                      above target at the fresh head).
+      "held"       — only plugin patch intent is pending and no bump PR is open;
+                     it stays pending until another surface or a higher plugin
+                     level needs a bump, it is 24 hours old, or it predates the
+                     latest 06:00 UTC (see `plugin_patch_drain_due`).
+                     `release_now` bypasses the hold.
       "pending"    — an open bump PR already exists; this run RE-ARMS its
                      auto-merge (healing a prior failed arm) and defers instead
                      of opening a rival PR.
@@ -1536,6 +1620,20 @@ def apply_via_pr(
     # A failed re-arm surfaces as "arm-failed" (red run) — never a green defer,
     # or a persistently-unarmable PR would wedge the drain silently.
     ok, existing = _list_open_bump_pr(repo)
+    # Plugin patch numbers only signal a marketplace update, so with a
+    # CONFIRMED absence of a bump PR they wait for another surface's bump, a
+    # higher plugin level, or the drain decision. An open or unknown bump PR is
+    # always handled below. A release that is due also skips new-PR coalescing,
+    # or a queued PR could push it past the day it was meant to ship.
+    plugin_release_due = False
+    if ok and existing is None and is_plugin_only_patch(plan):
+        plugin_release_due = release_now or plugin_patch_drain_due(
+            oldest_intent_epoch(repo, config, base, head),
+            now if now is not None else int(time.time()))
+        if not plugin_release_due:
+            if report is not None:
+                report["hold"] = PLUGIN_PATCH_HOLD_MESSAGE
+            return "held", plan
     if ok and existing is None and coalesce_window > 0:
         # Only a CONFIRMED absence of a bump PR is held; an open PR keeps its
         # re-arm / wait / heal handling below, and an unknown lookup opens as
@@ -1544,7 +1642,8 @@ def apply_via_pr(
         hold, why = coalesce_decision(
             other_queue_entries=(queue_reader or _other_merge_queue_entries)(repo, branch),
             minutes_since_last_bump=_minutes_since_last_bump(repo, head, stamp),
-            window_minutes=coalesce_window, release_now=release_now)
+            window_minutes=coalesce_window,
+            release_now=release_now or plugin_release_due)
         if report is not None:
             report.update(coalesce=why)
         if hold:
@@ -1788,6 +1887,10 @@ def main(argv: list[str]) -> int:
             print("version-at-land: no version intent in range — nothing to push.")
         elif status == "pending":
             print("version-at-land: a bump PR is already open — deferring to it.")
+        elif status == "held":
+            line = f"version-at-land: {report.get('hold', PLUGIN_PATCH_HOLD_MESSAGE)}"
+            print(line)
+            _write_step_summary(line)
         elif status in ("applied", "pr-opened"):
             verb = "pushed" if status == "applied" else "opened bump PR for"
             for a in plan:

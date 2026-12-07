@@ -127,7 +127,7 @@ jobs:
             GITHUB_EVENT_NAME=pull_request_target GITHUB_EVENT_PATH="$dir/event.json" \
               "$PYTHON" scripts/review_verdict_status.py > "$dir/out.txt" 2>&1 || rc=$?
             cat "$dir/out.txt"
-            if grep -Eq '^review-verdict: (success|failure) on [0-9a-f]{40}$' "$dir/out.txt"; then
+            if grep -Eq '^review-verdict: (success|failure) on ([0-9a-f]{64}|[0-9a-f]{40})$' "$dir/out.txt"; then
               posted=$((posted + 1))
             fi
             if [ "$rc" -ne 0 ]; then

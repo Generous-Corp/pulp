@@ -2315,3 +2315,7 @@ effect needs to release the pitch that actually sounded after the shift has
 changed. Reserve and limit the destination buffer before processing, and
 keep processing subsequent blocks to deliver any deferred releases. The
 caller owns sidecars and selects the range and poly-pressure policies.
+
+## Commit IDs are 40 or 64 hex
+
+`agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

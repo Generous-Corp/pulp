@@ -17,7 +17,7 @@ if [[ ! "$head" =~ ^[A-Za-z0-9._/-]+$ ]]; then
 fi
 
 ref="$head"
-if [[ "$head" =~ ^[0-9a-fA-F]{40}$ ]]; then
+if [[ "$head" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
   ref="$($gh_bin api "repos/${repo}/commits/${head}/branches-where-head" --jq '.[0].name')"
   if [[ -z "$ref" ]]; then
     echo "dispatch-advisory-lanes: no branch resolves to approved head ${head}" >&2

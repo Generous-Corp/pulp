@@ -28,7 +28,7 @@ CONSUMER_PROTOCOLS = {
     "g3": ("pulp-g3-resolved-identity-consumer", "pulp.graph.g3-resolved-identity-consumer.v1"),
     "spectral": ("spectral-frame-codec-consumer", "pulp.signal.spectral-frame-codec-consumer.v1"),
 }
-SOURCE_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+SOURCE_HEAD_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 
 
 def canonical(value: Any) -> bytes:

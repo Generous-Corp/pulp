@@ -67,7 +67,7 @@ jobs:
               -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid } } }' \
               -f owner="${repo%%/*}" -f name="${repo#*/}" -F number="$PR_NUMBER" \
               --jq '.data.repository.pullRequest.headRefOid // ""') \
-              || ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              || ! [[ "$HEAD_SHA" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
             HEAD_SHA="$EVENT_HEAD_SHA"
             reason="could not verify its macos check: the pull request's current head could not be read"
           elif [ "$HEAD_SHA" != "$EVENT_HEAD_SHA" ]; then

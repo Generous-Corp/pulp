@@ -1161,16 +1161,18 @@ TEST_CASE("pulp-cpp create --ui vellum emits a Vellum editor package and configu
                       fs::copy_options::overwrite_existing, choc_copy_ec);
         REQUIRE_FALSE(choc_copy_ec);
     }
-    // Stubs carry only the surface the effect template's view uses, so the
+    // Stubs carry only the surface the effect template's view uses (the knob
+    // and the output meter), so the
     // generated sources compile without a Vellum SDK. They sit in their own
     // include directory, reachable only through the Vellum targets as in a
     // real SDK, so a view compiled outside the editor package fails here too.
     const auto vellum_include = sdk / "vellum-include";
     write_file(vellum_include / "pulp" / "vellum" / "editor_env.hpp", R"(
 #pragma once
+namespace vellum::value { class ValueFeed; }
 namespace pulp::vellum {
 struct ParamModel { int resolve(const char*) { return 0; } };
-struct EditorEnv { ParamModel params; };
+struct EditorEnv { ParamModel params; ::vellum::value::ValueFeed* visuals = nullptr; };
 }
 )");
     write_file(vellum_include / "pulp" / "vellum" / "editor.hpp", R"(
@@ -1184,17 +1186,51 @@ template <typename ViewType> format::EditorFactory* editor_factory() { return nu
     write_file(vellum_include / "vellum" / "view" / "view.hpp", R"(
 #pragma once
 #include <memory>
+#include <vellum/canvas/canvas.hpp>
 namespace vellum::view {
 enum class FlexAlign { center };
 enum class FlexJustify { center };
-struct Flex { FlexAlign align_items{}; FlexJustify justify_content{}; float preferred_width = 0; float preferred_height = 0; };
+struct Flex { FlexAlign align_items{}; FlexJustify justify_content{}; float preferred_width = 0; float preferred_height = 0; float margin_top = 0; };
+struct Rect { float x = 0, y = 0, width = 0, height = 0; };
 class View {
 public:
     virtual ~View() = default;
     Flex& flex() { return flex_; }
     void add_child(std::unique_ptr<View>) {}
+    virtual void paint(::vellum::canvas::Canvas&) {}
+    Rect local_bounds() const { return {}; }
+    void request_repaint() {}
 private:
     Flex flex_;
+};
+}
+)");
+    write_file(vellum_include / "vellum" / "canvas" / "canvas.hpp", R"(
+#pragma once
+#include <cstdint>
+namespace vellum::canvas {
+struct Color { static Color rgba8(std::uint8_t, std::uint8_t, std::uint8_t, std::uint8_t = 255) { return {}; } };
+class Canvas {
+public:
+    void set_fill_color(Color) {}
+    void fill_rect(float, float, float, float) {}
+};
+}
+)");
+    write_file(vellum_include / "vellum" / "value" / "value_feed.hpp", R"(
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+namespace vellum::value {
+enum class ChannelShape : std::uint8_t { scalar, meter };
+class ValueFeed {
+public:
+    virtual ~ValueFeed() = default;
+    virtual std::size_t read_meter(std::size_t, std::span<float>, std::span<float>) { return 0; }
+    std::optional<std::size_t> find(std::string_view, ChannelShape) const { return std::nullopt; }
 };
 }
 )");
@@ -1215,7 +1251,8 @@ template <typename W, typename M, typename H> ParameterBinding bind_parameter(W&
                "set(PACKAGE_VERSION_COMPATIBLE TRUE)\n");
     const auto pulp_include_dirs = include + ";" + source + "/core/format/include;" + source +
                                    "/core/audio/include;" + source + "/core/runtime/include;" +
-                                   source + "/core/state/include;" + source + "/core/midi/include";
+                                   source + "/core/state/include;" + source +
+                                   "/core/midi/include;" + source + "/core/dataplane/include";
     write_file(cfg / "PulpConfig.cmake",
                "set(PULP_SDK_DIR \"" + native_path_string(sdk) +
                    "\")\n"
