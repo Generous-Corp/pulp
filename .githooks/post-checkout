@@ -9,10 +9,22 @@
 # directory would trust every repository under it, and a .mise.toml can run
 # code. The path is the physical one (a worktree reached through a symlink is
 # trusted at its real location), and a .mise.toml that is itself a symlink is
-# never trusted, since its target could be anywhere. Never fails the checkout.
+# never trusted, since its target could be anywhere.
+#
+# The same fresh checkout also needs external/vst3sdk and (macOS)
+# external/AudioUnitSDK, which are symlinks into the shared FetchContent cache.
+# A raw CMake configure without them silently drops the VST3 and AU formats, so
+# the hook links them with `setup.sh --link-cached-sdks`: offline, never a
+# download. If the cache lacks a pinned SDK it prints one line naming
+# `./setup.sh --deps-only`. Never fails the checkout.
 null_sha=0000000000000000000000000000000000000000
 [ "${1:-}" = "$null_sha" ] && [ "${3:-}" = 1 ] || exit 0
 dir="$(pwd -P)" || exit 0
+if [ -f "$dir/setup.sh" ] && { [ ! -e "$dir/external/vst3sdk" ] \
+    || { [ "$(uname -s)" = Darwin ] && [ ! -e "$dir/external/AudioUnitSDK" ]; }; }; then
+  bash "$dir/setup.sh" --link-cached-sdks >/dev/null 2>&1 \
+    || echo "post-checkout: VST3/AudioUnit SDKs are not in the shared cache; run ./setup.sh --deps-only before configuring, or raw CMake builds silently lack VST3/AU" >&2
+fi
 config="$dir/.mise.toml"
 [ -f "$config" ] || exit 0
 if [ -L "$config" ]; then

@@ -10,6 +10,7 @@
 #   ./setup.sh --dry-run    # Show what would be done without doing it
 #   ./setup.sh --debug      # Configure/build Debug instead of Release
 #   ./setup.sh --examples   # Also build the example projects
+#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache, offline
 #   ./setup.sh --print-plan # Print the resolved configure/build plan and exit
 #   ./setup.sh --print-skia-ci-dest # Resolve the exact CI cache generation
 
@@ -24,6 +25,7 @@ DEPS_ONLY=false
 NON_INTERACTIVE=false
 PRINT_SKIA_CI_DEST=false
 PRINT_PLAN=false
+LINK_CACHED_SDKS=false
 ERRORS=0
 PULP_UI="${PULP_UI:-vellum}"
 
@@ -54,6 +56,7 @@ for arg in "$@"; do
         --examples) BUILD_EXAMPLES=ON ;;
         --no-examples) BUILD_EXAMPLES=OFF ;;
         --print-plan) PRINT_PLAN=true ;;
+        --link-cached-sdks) LINK_CACHED_SDKS=true ;;
         --help|-h)
             echo "Usage: ./setup.sh [--ci] [--deps-only] [--non-interactive] [--dry-run]"
             echo ""
@@ -66,6 +69,7 @@ for arg in "$@"; do
             echo "  --release   Configure/build Release (the default)"
             echo "  --examples  Also build the example projects (default: off)"
             echo "  --no-examples Skip the example projects (the default)"
+            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache without network, then exit (3 if the cache lacks them)"
             echo "  --print-plan Print the resolved configure/build plan and exit"
             echo "  --print-skia-ci-dest Print the manifest-selected CI Skia cache and exit"
             exit 0
@@ -1165,6 +1169,7 @@ refuse_full_setup_on_gate_host() {
     $DEPS_ONLY && return 0
     $DRY_RUN && return 0
     $PRINT_PLAN && return 0
+    $LINK_CACHED_SDKS && return 0
     [ "${PULP_SETUP_ALLOW_FULL:-0}" = 1 ] && return 0
     local tartci_bin profile reserved
     tartci_bin="$(command -v tartci 2>/dev/null || true)"
@@ -1179,6 +1184,38 @@ refuse_full_setup_on_gate_host() {
 }
 
 refuse_full_setup_on_gate_host
+
+
+# Offline link-only mode, used by .githooks/post-checkout on a fresh worktree.
+# It only symlinks SDKs the shared cache already holds at the pinned refs (from
+# tools/deps/shared-source-contract.txt); it never downloads, audits the host,
+# or touches any other dependency. Exit 3 means the cache lacks a pinned SDK
+# and `./setup.sh --deps-only` is needed.
+if $LINK_CACHED_SDKS; then
+    case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
+    FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
+    link_contract_ref() {
+        tr ';' '\n' < "$REPO_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
+    }
+    link_cached_sdk() {
+        local label="$1" base="$2" ref="$3" local_dir="$4" marker_path="$5" dir_name
+        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 1; }
+        dir_name="$(fetchcontent_cache_dir_name "$base" "$ref")"
+        if [ ! -d "$FETCHCONTENT_CACHE_ROOT/$dir_name" ] || [ ! -e "$(source_cache_marker "$dir_name")" ]; then
+            warn "$label ($ref) is not in the shared cache $FETCHCONTENT_CACHE_ROOT"
+            return 1
+        fi
+        reuse_shared_git_source "$label" "$FETCHCONTENT_CACHE_ROOT/$dir_name" "$local_dir" "$marker_path"
+    }
+    LINK_RC=0
+    link_cached_sdk "VST3 SDK" "vst3sdk" "$(link_contract_ref vst3)" \
+        "$REPO_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
+    if [ "$PLATFORM" = "macOS" ]; then
+        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" "$(link_contract_ref ausdk)" \
+            "$REPO_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
+    fi
+    exit "$LINK_RC"
+fi
 
 # ── Platform detection ───────────────────────────────────────────────────────
 

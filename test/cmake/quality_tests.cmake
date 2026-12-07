@@ -2160,6 +2160,14 @@ if(UNIX)
         COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_setup_source_cache.sh")
 endif()
 
+# .githooks/post-checkout links the VST3/AudioUnit SDKs into a fresh worktree
+# from the shared cache (offline) and warns, without failing the checkout, when
+# the cache lacks them.
+if(UNIX)
+    add_test(NAME post-checkout-sdk-links
+        COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_post_checkout_sdk_links.sh")
+endif()
+
 # setup.sh's shared source cache after a killed priming run: a lock whose owner
 # is gone is reclaimed (a live one never is), and a half-populated cache is
 # re-fetched rather than trusted. Windows runs it under Git for Windows' bash,
