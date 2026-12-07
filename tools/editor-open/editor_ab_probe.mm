@@ -132,6 +132,10 @@ double g_scale = 0; // --scale: backing scale the editor sees (0 = the screen's 
 @end
 
 int main(int argc, char** argv) {
+    if ([NSScreen mainScreen].maximumFramesPerSecond > 0)
+        g_refresh_ms = 1000.0 / [NSScreen mainScreen].maximumFramesPerSecond;
+    g_footprint_detail = getenv("EDITOR_AB_FOOTPRINT_DETAIL") &&
+                         strcmp(getenv("EDITOR_AB_FOOTPRINT_DETAIL"), "1") == 0;
     @autoreleasepool {
         std::string format = "clap", bundle, script, out = "editor-ab.json", wav, shots_dir;
         bool rt_audio = false;
@@ -149,6 +153,9 @@ int main(int argc, char** argv) {
             }
             return d;
         };
+        // System libraries to load before the plug-in's load is timed: a host has them loaded
+        // already, so their first-load cost is not the plug-in's (editor_ab.py lists them).
+        std::vector<std::string> preload, preloaded, preload_failed;
         for (int i = 1; i < argc; ++i) {
             std::string a = argv[i];
             auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -170,6 +177,8 @@ int main(int argc, char** argv) {
                 instrument = true;
             else if (a == "--no-editor")
                 editor = false;
+            else if (a == "--preload")
+                preload.push_back(next());
             else if (a == "--settle-ms")
                 settle_ms = num_arg(a, next(), 0, 600000);
             else if (a == "--shots-dir")
@@ -207,6 +216,8 @@ int main(int argc, char** argv) {
         swizzle([CAMetalLayer class], @selector(nextDrawable), (IMP)probe_next_drawable,
                 &g_orig_nd);
         swizzle([NSView class], @selector(setNeedsDisplay:), (IMP)probe_snd, &g_orig_snd);
+        swizzle([CALayer class], @selector(setContents:), (IMP)probe_set_contents,
+                &g_orig_set_contents);
         swizzle([NSView class], @selector(setNeedsDisplayInRect:), (IMP)probe_sndr, &g_orig_sndr);
         swizzle([CAMetalLayer class], @selector(setPresentsWithTransaction:), (IMP)probe_set_pwt,
                 &g_orig_pwt);
@@ -227,6 +238,9 @@ int main(int argc, char** argv) {
             pl = std::make_unique<ClapPlugin>();
         _dyld_register_func_for_add_image(
             on_add_image); // fires for existing images first (ignored)
+        for (const std::string& lib : preload)
+            (dlopen(lib.c_str(), RTLD_NOW | RTLD_GLOBAL) ? preloaded : preload_failed)
+                .push_back(lib);
         g_track_images = true;
         const double t_load0 = now_ms();
         if (!pl->load(bundle)) {
@@ -317,15 +331,25 @@ int main(int argc, char** argv) {
         std::map<uint32_t, double> before = pl->params();
         // Close the current step (its end time, CPU and the parameters that changed in it) and
         // start the next. The step list is shared with hooks on other threads; see Step.
+        // The step is closed to the hooks at its end time, before the end-of-step measurements
+        // run: a frame presented while footprint(1) runs belongs to no step.
         auto finish = [&]() {
-            if (!g_cur)
-                return;
-            g_cur->end_ms = now_ms();
-            cpu_times(&g_cur->cpu_end_user_ms, &g_cur->cpu_end_sys_ms);
+            Step* s = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                if (!g_cur)
+                    return;
+                s = g_cur;
+                s->end_ms = now_ms();
+                g_cur = nullptr;
+            }
+            cpu_times(&s->cpu_end_user_ms, &s->cpu_end_sys_ms);
+            s->footprint_end_mb = footprint_mb();
+            s->gfx_status = graphics_footprint(&s->gfx_dirty_mb, &s->gfx_reclaimable_mb);
             auto after = pl->params();
             for (auto& [id, v] : after)
                 if (before.count(id) && std::fabs(before[id] - v) > 1e-9)
-                    g_cur->changed[id] = {before[id], v};
+                    s->changed[id] = {before[id], v};
             before = after;
         };
         auto begin = [&](const std::string& name) {
@@ -517,7 +541,7 @@ int main(int argc, char** argv) {
                     for (int k = 0; k < n; ++k) {
                         begin("reopen_close_" + std::to_string(k));
                         g_cur->ops.push_back("reopen");
-                        close_editor_now(pl.get());
+                        g_cur->close_ms = close_editor_now(pl.get());
                         for (int d = 0; d < 4; ++d)
                             @autoreleasepool {
                                 pump(100);
@@ -525,11 +549,7 @@ int main(int argc, char** argv) {
                         ReopenRec rec;
                         rec.index = k;
                         rec.footprint_after_close_mb = footprint_mb();
-                        {
-                            std::lock_guard<std::mutex> lk(g_mu);
-                            rec.layers_alive_after_close =
-                                g_layers ? (int)[g_layers allObjects].count : 0;
-                        }
+                        rec.layers_alive_after_close = layers_alive_now();
                         begin("reopen_" + std::to_string(k));
                         g_cur->ops.push_back("reopen");
                         const OpenResult o = open_editor_now(pl.get());
@@ -655,11 +675,23 @@ int main(int argc, char** argv) {
         // the editor leaves drawing shows up here as drawables_no_window and presents.
         begin("final_close");
         if (g_editor_open)
-            close_editor_now(pl.get());
+            g_cur->close_ms = close_editor_now(pl.get());
         for (int d = 0; d < 5; ++d)
             @autoreleasepool {
                 pump(100);
             }
+        // Retention after the final close: the editor's CAMetalLayers still alive once teardown has
+        // settled. A layer can take a while to die after a close, so the count is polled every
+        // 100 ms until it is 0, for up to 2 s after the close: only a layer alive at 2 s counts.
+        int final_layers = layers_alive_now();
+        double final_settle_ms = 500;
+        while (final_layers > 0 && final_settle_ms < 2000) {
+            @autoreleasepool {
+                pump(100);
+            }
+            final_settle_ms += 100;
+            final_layers = layers_alive_now();
+        }
         finish();
         {
             std::lock_guard<std::mutex> lk(g_mu);
@@ -721,6 +753,14 @@ int main(int argc, char** argv) {
         j.num("output_rms_db", rms_db, 2).num("output_rms_db_editor_closed", rms_closed_db, 2);
         j.boolean("state_ok", state_ok).str("state", state_note);
         j.integer("max_rss_bytes", (long long)ru.ru_maxrss).str("loaded_images", loaded_images);
+        j.arr("preloaded");
+        for (const std::string& lib : preloaded)
+            j.str(nullptr, lib);
+        j.end_arr().arr("preload_failed");
+        for (const std::string& lib : preload_failed)
+            j.str(nullptr, lib);
+        j.end_arr();
+        j.boolean("footprint_detail_requested", g_footprint_detail);
         // Every image added from the start of the plug-in load: path, ms after load start, ms
         // since the previous add, and whether it was added during load() (before the editor).
         j.arr("image_loads");
@@ -747,6 +787,8 @@ int main(int argc, char** argv) {
                 errors += !b.ok;
             j.integer("render_errors", errors);
             j.integer("view_tree_walks", g_view_tree_walks);
+            j.integer("layers_alive_after_final_close", final_layers)
+                .num("final_close_settle_ms", final_settle_ms, 0);
         }
         j.obj("clock").num("probe_ms", clk_probe_ms, 6).integer("mach_ns", (long long)clk_mach);
         j.integer("monotonic_ns", (long long)clk_mono)
@@ -755,7 +797,27 @@ int main(int argc, char** argv) {
         j.arr("steps");
         for (size_t i = 0; i < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
-            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu;
+            std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu, intervals, ft;
+            int metal_presented_time = 0, metal_handler_time = 0;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                for (auto& u : g_screen_updates)
+                    if (u.first >= s.start_ms && u.first < s.end_ms) {
+                        ft.push_back(u.first);
+                        // How each Metal update was timed: by the compositor's presentedTime, or
+                        // by the presented handler's call (an off-screen window gets no time).
+                        if (u.second < -2.0)
+                            ++metal_presented_time;
+                        else if (u.second < -1.5)
+                            ++metal_handler_time;
+                    }
+            }
+            std::sort(ft.begin(), ft.end());
+            for (size_t k = 1; k < ft.size(); ++k)
+                intervals.push_back(ft[k] - ft[k - 1]);
+            int presents_after_end = 0;
+            for (double t : s.presents)
+                presents_after_end += t > s.end_ms;
             int render_errors = 0;
             for (size_t k = 1; k < s.drawables.size(); ++k)
                 gaps.push_back(s.drawables[k] - s.drawables[k - 1]);
@@ -798,11 +860,29 @@ int main(int argc, char** argv) {
             j.num("block_ms_max", bl.empty() ? 0 : *std::max_element(bl.begin(), bl.end()));
             j.integer("blocks_over_budget", over)
                 .integer("blocks_over_budget_waiting", over_waiting);
-            j.num("block_cpu_ms_p99", pct(bl_cpu, .99)).integer("render_errors", render_errors);
+            j.integer("render_errors", render_errors).integer("block_count", (long long)bl.size());
+            // Percentiles of an empty sample are left out, never written as 0: a step with no
+            // audio blocks, fewer than two screen updates or no CPU frame has no such value.
+            if (!bl_cpu.empty())
+                j.num("block_cpu_ms_p99", pct(bl_cpu, .99))
+                    .num("block_cpu_ms_p50", pct(bl_cpu, .5));
+            j.integer("frame_count", (long long)ft.size());
+            if (!intervals.empty())
+                j.num("frame_interval_ms_p50", pct(intervals, .5), 2)
+                    .num("frame_interval_ms_p95", pct(intervals, .95), 2);
+            if (!s.cpu_frame_ms.empty()) {
+                std::vector<double> cf = s.cpu_frame_ms;
+                j.num("cpu_frame_ms_p95", pct(cf, .95), 3);
+            }
+            j.integer("presents_after_end", presents_after_end);
+            j.integer("metal_updates_presented_time", metal_presented_time)
+                .integer("metal_updates_handler_time", metal_handler_time);
             j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                   1);
             j.integer("transaction_presents", s.transaction_presents);
-            j.integer("cpu_draws", s.cpu_draws).num("cpu_draw_ms", s.cpu_draw_ms, 2);
+            j.integer("cpu_contents", s.cpu_contents)
+                .integer("cpu_draws", s.cpu_draws)
+                .num("cpu_draw_ms", s.cpu_draw_ms, 2);
             j.integer("drawables_in_handler", s.drawables_in_handler);
             j.integer("drawables_no_window", s.drawables_no_window);
             j.integer("presents_in_handler", s.presents_in_handler);
@@ -834,7 +914,13 @@ int main(int argc, char** argv) {
             j.end_arr().arr("ops");
             for (const std::string& o : s.ops)
                 j.str(nullptr, o);
-            j.end_arr().str("note", s.note).end_obj();
+            j.end_arr()
+                .num("close_ms", s.close_ms, 3)
+                .num("footprint_end_mb", s.footprint_end_mb, 2);
+            j.num("gfx_dirty_mb", s.gfx_dirty_mb, 2)
+                .num("gfx_reclaimable_mb", s.gfx_reclaimable_mb, 2)
+                .str("gfx_status", s.gfx_status);
+            j.str("note", s.note).end_obj();
         }
         auto frames = [&](int gen) {
             std::lock_guard<std::mutex> lk(g_mu);

@@ -383,7 +383,7 @@ def validate_receipt(receipt_path: Path, source_root: Path | None = None) -> Non
     _require(receipt.get("measurement_contract") == MEASUREMENT_CONTRACT, "measurement contract mismatch")
     _require(receipt.get("receipt_sha256") == receipt_digest(receipt), "receipt digest mismatch")
     source_sha = receipt.get("source_sha")
-    _require(isinstance(source_sha, str) and re.fullmatch(r"[0-9a-f]{40,64}", source_sha) is not None,
+    _require(isinstance(source_sha, str) and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_sha) is not None,
              "source_sha must be a full git object id")
     executable_sha = receipt.get("executable_sha256")
     _require(isinstance(executable_sha, str) and re.fullmatch(r"[0-9a-f]{64}", executable_sha) is not None,

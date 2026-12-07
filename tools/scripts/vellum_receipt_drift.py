@@ -1366,7 +1366,7 @@ def _judged_changes(repo: pathlib.Path, main: str, head: str) -> list[tuple[str,
     """
     merged = _git(repo, "merge-tree", "--write-tree", main, head, check=False)
     tree = merged.stdout.decode("utf-8", errors="replace").split("\n", 1)[0].strip()
-    if merged.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", tree):
+    if merged.returncode == 0 and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree):
         return _changes(repo, main, tree)
     fork = _git(repo, "merge-base", main, head).stdout.decode().strip()
     return _changes(repo, fork, head)
