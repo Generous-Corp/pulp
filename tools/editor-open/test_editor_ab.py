@@ -1412,6 +1412,28 @@ class RawPresentCount(unittest.TestCase):
         self.assertEqual(editor_ab.verdict_of(rows, editor_ab.gates(a, b)), 0)
 
 
+class GateVerdictExitCode(unittest.TestCase):
+    def test_a_void_gate_row_is_inconclusive_not_a_pass(self):
+        self.assertEqual(editor_ab.verdict_of([], [{"verdict": "pass"}, {"verdict": "VOID"}]), 3)
+
+    def test_a_flag_gate_row_fails(self):
+        self.assertEqual(editor_ab.verdict_of([], [{"verdict": "pass"}, {"verdict": "FLAG"}]), 1)
+
+    def test_a_flag_outranks_a_void(self):
+        self.assertEqual(editor_ab.verdict_of([], [{"verdict": "VOID"}, {"verdict": "FLAG"}]), 1)
+
+    def test_pass_and_not_applicable_rows_exit_zero(self):
+        self.assertEqual(editor_ab.verdict_of([], [{"verdict": "pass"}, {"verdict": "n/a"}]), 0)
+
+    def test_a_missed_first_content_flag_exits_one_and_counts_runs(self):
+        b = runs(10)
+        b[2] = run(editor_first_content_ms=-1.0)
+        gs = editor_ab.gates(runs(10), b)
+        self.assertEqual(editor_ab.verdict_of([], gs), 1)
+        ev = [g for g in gs if g["gate"] == "first-content"][0]["evidence"] if "gate" in gs[0] else ""
+        self.assertIn("B 1 of 10", ev)
+
+
 class StepClassification(unittest.TestCase):
     """Interaction rows are taken from steps that drove the editor, whatever their labels."""
 

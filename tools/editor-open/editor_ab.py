@@ -69,7 +69,8 @@ Open time is create to the first presented frame with content (the first drawRec
 CPU-drawn editor): attach time alone flatters a stack that attaches before it can draw.
 
 The script must hold at least one `watch` step for the idle and animation gates; without one
-they report INCONCLUSIVE. Exit: 0 every gate passed, 1 a gate failed, 3 inconclusive only,
+they report INCONCLUSIVE. Exit: 0 every gate passed, 1 a gate failed (FAIL, or FLAG: an editor never
+reached content), 3 inconclusive only (INCONCLUSIVE, INSENSITIVE, or VOID: the null cannot be trusted),
 2 setup error (probe missing, a run failed, the wrong binary was measured).
 """
 from __future__ import annotations
@@ -825,8 +826,8 @@ def gates(a_runs, b_runs):
     if any("editor_first_content_ms" in r for r in a_runs + b_runs):
         miss_a, miss_b = first_content_misses(a_runs), first_content_misses(b_runs)
         g("first-content", "FLAG" if miss_a or miss_b else "pass",
-          f"runs whose editor never reported first content: A {miss_a} of {len(a_runs)}, "
-          f"B {miss_b} of {len(b_runs)}")
+          f"runs whose editor never reported first content: A {len(miss_a)} of {len(a_runs)}, "
+          f"B {len(miss_b)} of {len(b_runs)}")
 
     # Audio level and spectrum per step, which judges what a null cannot (a synth that does not null
     # against itself still has a stable level and spectrum): B inside A's run-to-run range.
@@ -1003,9 +1004,11 @@ def frame_gates(a_check, b_check):
 
 def verdict_of(rows, gate_rows):
     vs = [r["verdict"] for r in rows if r["verdict"] in ("pass", "FAIL", "INCONCLUSIVE", "INSENSITIVE")] + [g["verdict"] for g in gate_rows]
-    if "FAIL" in vs:
+    # FLAG (an editor never reached content) is a failure; VOID (the null cannot be trusted) is
+    # inconclusive. Neither may fall through to exit 0, which means every gate passed.
+    if "FAIL" in vs or "FLAG" in vs:
         return 1
-    if "INCONCLUSIVE" in vs or "INSENSITIVE" in vs:
+    if "INCONCLUSIVE" in vs or "INSENSITIVE" in vs or "VOID" in vs:
         return 3
     return 0
 
