@@ -90,9 +90,9 @@ def _skia_consumed_top_level_entries(authority: dict[str, Any]) -> frozenset[str
         top_level.add(path.parts[0])
     return frozenset(top_level)
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-GIT_SHA = re.compile(r"^[0-9a-f]{40}$")
+GIT_SHA = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 GPU_EVIDENCE_ID = re.compile(r"^[0-9a-f]{32}$")
-SOURCE_STAMP = re.compile(r"^[0-9a-f]{7,40}$")
+SOURCE_STAMP = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{7,40})$")
 GROUPS = {
     "compute": "gpu-compute.magnitude.v1",
     "stft": "gpu-audio.stft.v1",

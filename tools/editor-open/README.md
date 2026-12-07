@@ -20,6 +20,55 @@ A's own run-to-run spread, and the behaviour gates each name the defect they cat
 `--rt-audio` for audio verdicts: it gives the audio thread the scheduling a DAW gives it, so host
 load cannot read as a plug-in overrun.
 
+What the comparison controls for, so a difference is the plug-in's and not the harness's:
+
+- Load time is measured after the probe loads every system library any Mach-O in the bundle links,
+  as a host has them loaded already; both builds are treated the same. Each run records what was
+  meant to be preloaded, what the probe loaded (`preloaded`) and what failed (`preload_failed`).
+  A run with a failed or missing preload makes the load-time row inconclusive, and a Mach-O whose
+  links cannot be read stops the run.
+- Every file in each bundle (executable, bundled libraries, resources) is hashed when the
+  comparison starts. Each run checks the bundle again after any quiet-window wait and after the
+  probe exits, and refuses a bundle rebuilt or replaced in between.
+- Editor creation, attach, window ordering and close each drain their own autorelease pool, as a
+  host's event loop does, so a closed editor is not kept alive by the probe.
+- Layers alive 400 ms after a reopen's close measure teardown latency and are reported; retention
+  is the gated count after the final close, polled until it settles (at most 2 s). Both count
+  CAMetalLayers only, so an editor that draws on the CPU shows 0 in either. Runs saved before the
+  final-close count existed keep the per-close growth gated when they are re-judged.
+- An editor that paints by setting CGImage layer contents counts those as CPU frames
+  (`cpu_contents`) beside `drawRect:` draws, and its first non-blank image is first content.
+- Presents are judged per second over the interaction steps, since an editor that animates at
+  vsync presents in proportion to how long a step lasts; the raw count is reported only.
+- Interaction steps are the steps that ran an input op (click, drag, key, resize and the rest) or
+  injected events, whatever their labels. Watch, idle, open, reopen and close steps are not
+  interaction, so watch time and teardown cannot dilute or dominate those rows.
+- A statistic over too small a sample is absent, not zero: a step with fewer than two frames has
+  no frame interval and a step with no audio block has no audio CPU. A row observed on some runs
+  and not others, or on one side only, is inconclusive.
+- Frame time is the worst frame interval over the interaction steps A paints at cadence (in at
+  least half its runs). A run with fewer than two screen updates in such a step showed one frame
+  for the whole step, so its interval there is the step's duration (never less than A's median
+  duration): starvation reads as slow on either side. B also fails a step it starves in at least
+  two runs and 0.3 more of its runs than A; a single starved run is tolerated. Rule (1) compares
+  against A's unstarved runs with the interquartile range as the floor, so one long A interval
+  cannot open it; a floor over A's median reads INSENSITIVE, not pass. A step A paints in few runs
+  is judged against the A runs that painted it; with fewer than three of those, a step B treats as
+  an interaction and A does not, or a cadence step without an A duration, the row is inconclusive
+  and names it. A definite failure stands even when another step cannot be judged. Limits: the
+  rules compare medians, so a regression in a minority of runs is not seen and there is no tail
+  check; a step A never paints is not judged; and INCONCLUSIVE is reached easily, by design.
+- Audio with the editor in use is judged on steady audio only: the steps in which the script
+  changes the audio are left out on each side's own timeline. Those are a recorded parameter
+  change, or a step A's own runs do not reproduce (a mode or mix that is not a host parameter),
+  plus the step on either side of each. A faster editor applies the same changes earlier, which a
+  whole-render null reads as an audio difference. A per-step difference in when audio changes is
+  not seen here, which is why overruns and render errors stay separate gates.
+- `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
+  each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
+  Each run records whether the detail was requested and each step whether its reading succeeded.
+  A requested reading that failed on any step makes the row inconclusive; a measured 0 is a value.
+
 Copy `editor_ab.py` together with `quiet_window.py` if you run them from another directory.
 
 ## Quiet windows

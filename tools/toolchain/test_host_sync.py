@@ -656,6 +656,14 @@ class PostCheckoutTrustHookTests(unittest.TestCase):
         self.hook(self.repo, self.NULL, "2" * 40, "1")  # control: the creation case does trust
         self.assertEqual(1, len(self.log()))
 
+    def test_a_sha256_clone_null_head_is_the_creation_case(self) -> None:
+        # A SHA-256 repository reports the previous HEAD as 64 zeros.
+        out = self.hook(self.repo, "0" * 64, "2" * 64, "1")
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertEqual([f"{self.repo}|trust --quiet {self.repo}/.mise.toml"], self.log())
+        self.hook(self.repo, "0" * 63 + "1", "2" * 64, "1")  # control: not all zeros
+        self.assertEqual(1, len(self.log()))
+
     def test_no_mise_or_no_config_is_a_quiet_success(self) -> None:
         out = self.hook(self.repo, self.NULL, "2" * 40, "1", path="/usr/bin:/bin")
         self.assertEqual((0, ""), (out.returncode, out.stderr))

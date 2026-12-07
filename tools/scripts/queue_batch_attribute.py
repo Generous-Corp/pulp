@@ -370,7 +370,7 @@ def attribute(
 
 # A merge-queue ref names the LAST entry in the batch and the base it was built
 # on: `gh-readonly-queue/main/pr-8726-<base sha>`.
-BATCH_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-(\d+)-([0-9a-f]{40})$")
+BATCH_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-(\d+)-((?:[0-9a-f]{64}|[0-9a-f]{40}))$")
 MERGED_PR_RE = re.compile(r"^Merge pull request #(\d+)\b")
 
 

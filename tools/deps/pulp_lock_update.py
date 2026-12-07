@@ -100,7 +100,7 @@ def tag_commit(fetcher: Fetcher, tag: str) -> str:
     obj = ref.get("object") or {}
     for _ in range(5):
         kind, sha = obj.get("type"), obj.get("sha", "")
-        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        if not isinstance(sha, str) or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", sha):
             raise Refusal(f"tag {tag} resolves to a malformed object id")
         if kind == "commit":
             return sha

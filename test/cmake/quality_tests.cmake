@@ -963,6 +963,11 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_vellum_trusted_merge.py")
     set_tests_properties(vellum-trusted-merge-selftest PROPERTIES TIMEOUT 120)
 
+    # The review-verdict workflow accepts only complete 40- or 64-hex IDs.
+    add_test(NAME review-verdict-workflow-sha-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_review_verdict_workflow_sha.py")
+    set_tests_properties(review-verdict-workflow-sha-selftest PROPERTIES TIMEOUT 120)
+
     # Advisory drift report over transferred UI paths: planted-change control,
     # non-UI and frozen exclusions, and the exit-2 contract for missing records.
     add_test(NAME vellum-ui-drift-report-selftest COMMAND ${Python3_EXECUTABLE}
@@ -2158,6 +2163,14 @@ endif()
 if(UNIX)
     add_test(NAME setup-source-cache
         COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_setup_source_cache.sh")
+endif()
+
+# .githooks/post-checkout links the VST3/AudioUnit SDKs into a fresh worktree
+# from the shared cache (offline) and warns, without failing the checkout, when
+# the cache lacks them.
+if(UNIX)
+    add_test(NAME post-checkout-sdk-links
+        COMMAND bash "${CMAKE_SOURCE_DIR}/tools/scripts/test_post_checkout_sdk_links.sh")
 endif()
 
 # setup.sh's shared source cache after a killed priming run: a lock whose owner

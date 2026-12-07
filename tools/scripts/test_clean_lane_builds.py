@@ -1239,6 +1239,18 @@ class FreshPrState(Base):
         self.assertIn("open", why)
 
 
+class ObjectIdShape(unittest.TestCase):
+    def test_accepts_only_full_lowercase_sha1_and_sha256_ids(self):
+        self.assertTrue(reaper.is_object_id("a" * 40))
+        self.assertTrue(reaper.is_object_id("0123456789abcdef" * 4))
+        for n in (0, 39, 41, 63, 65):
+            self.assertFalse(reaper.is_object_id("a" * n), n)
+        self.assertFalse(reaper.is_object_id("A" * 40))
+        self.assertFalse(reaper.is_object_id("A" * 64))
+        self.assertFalse(reaper.is_object_id("g" * 64))
+        self.assertFalse(reaper.is_object_id("a" * 64 + "\n"))
+
+
 class ArgumentGuards(Base):
     def test_negative_and_nonfinite_thresholds_are_rejected(self):
         self.lane("a")

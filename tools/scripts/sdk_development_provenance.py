@@ -147,7 +147,7 @@ def platform_of(build):
 
 def inspect(source, build, prefix, sha):
     source, build, prefix = (p.resolve(strict=True) for p in (source, build, prefix))
-    require(re.fullmatch('[0-9a-f]{40}', sha), 'expected exact source SHA')
+    require(re.fullmatch('(?:[0-9a-f]{64}|[0-9a-f]{40})', sha), 'expected exact source SHA')
     require(git(source, 'rev-parse', 'HEAD') == sha, 'source HEAD drift')
     require(not git(source, 'status', '--porcelain', '--untracked-files=no'), 'dirty source')
     cache_bytes = (build / 'CMakeCache.txt').read_bytes()

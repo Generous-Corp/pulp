@@ -44,7 +44,7 @@ REQUIRED_STRING_FIELDS = (
     "result_markdown",
 )
 PLACEHOLDER_RE = re.compile(r"(?:^|\b)(?:TBD|TODO|FIXME|<[^>]+>|paste here)(?:\b|$)", re.I)
-COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+COMMIT_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{7,40})$")
 FLAG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 LOG_LINE_RE = re.compile(r"^[^\t]+\t(?P<event>[A-Za-z_][A-Za-z0-9_]*)")
 LOG_PLUGIN_VERSION_KEYS = {"plugin_version", "pulp_bench_plugin"}

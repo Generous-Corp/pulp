@@ -13,6 +13,16 @@
 //   fixed_size            says it cannot resize.
 //   draw_after_close      keeps presenting from its detached layer after the editor is destroyed.
 //   leak_view             keeps every destroyed editor view (and its layer) alive, stopped.
+//   contents_set          CPU editor that presents by setting a CGImage as its layer's contents
+//                         (no drawRect:, no drawable): background only for 400 ms, then content.
+//   contents_blank        the same editor, but every image it sets is background only.
+//   contents_oneshot      sets one content image at creation, before it is in a window, and never
+//                         paints again.
+//   contents_multilayer   every tick sets content on its layer and then a background-only image
+//                         on a sublayer: two contents sets per screen update.
+//   contents_anim         every tick sets an image whose content alternates between two places.
+//   release_late          Metal editor whose view (and layer) is released 1.2 s after it is
+//                         destroyed, stopped: slow teardown, not a leak.
 //   hosting_layer         Metal editor in a layer-hosting view: the view sets its own layer, so
 //                         the layer has no view delegate.
 // Every mode hands out autoreleased references to its view while the editor is created and
@@ -263,6 +273,100 @@ bool cpu_content_ready() {
 }
 @end
 
+// A CPU editor that never draws in drawRect: and takes no drawable: every 1/60 s it renders a
+// CGImage and sets it as its layer's contents. contents_set shows background only for 400 ms after
+// it is attached, then a white square; contents_blank never shows anything but background.
+@interface FxContentsView : NSView
+@property(nonatomic, strong) NSTimer* tick;
+@property(nonatomic) double attachedAt;
+@property(nonatomic) int ticks;
+@property(nonatomic, strong) CALayer* under;
+@end
+CGImageRef fx_image(bool content, int offset) {
+    const size_t w = 64, h = 48;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx =
+        CGBitmapContextCreate(nullptr, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    CGContextSetRGBFillColor(ctx, 0.1, 0.1, 0.12, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+    if (content) {
+        CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+        CGContextFillRect(ctx, CGRectMake(8 + offset % 24, 8, 32, 24));
+    }
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return img;
+}
+@implementation FxContentsView
+- (instancetype)initWithFrame:(NSRect)r {
+    if ((self = [super initWithFrame:r])) {
+        self.wantsLayer = YES;
+        _attachedAt = -1;
+        if (mode("contents_oneshot")) {
+            CGImageRef img = fx_image(true, 0);
+            self.layer.contents = (__bridge id)img;
+            CGImageRelease(img);
+        }
+        if (mode("contents_multilayer")) {
+            _under = [CALayer layer];
+            _under.frame = CGRectMake(0, 0, r.size.width / 2, r.size.height / 2);
+            [self.layer addSublayer:_under];
+        }
+    }
+    return self;
+}
+- (BOOL)wantsUpdateLayer {
+    return YES;
+}
+- (void)updateLayer {
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self.tick invalidate];
+    self.tick = nil;
+    if (!self.window || mode("contents_oneshot"))
+        return;
+    self.attachedAt = now_ms();
+    __weak FxContentsView* weakSelf = self;
+    self.tick = [NSTimer timerWithTimeInterval:1.0 / 60
+                                       repeats:YES
+                                         block:^(NSTimer*) {
+                                           [weakSelf paint];
+                                         }];
+    [[NSRunLoop mainRunLoop] addTimer:self.tick forMode:NSRunLoopCommonModes];
+}
+- (void)paint {
+    ++self.ticks;
+    if (mode("contents_multilayer") || mode("contents_anim")) {
+        CGImageRef img = fx_image(true, mode("contents_anim") ? (self.ticks % 2) * 20 : 0);
+        self.layer.contents = (__bridge id)img;
+        CGImageRelease(img);
+        if (self.under) {
+            CGImageRef bg = fx_image(false, 0);
+            self.under.contents = (__bridge id)bg;
+            CGImageRelease(bg);
+        }
+        return;
+    }
+    const size_t w = 64, h = 48;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx =
+        CGBitmapContextCreate(nullptr, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    CGContextSetRGBFillColor(ctx, 0.1, 0.1, 0.12, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+    if (mode("contents_set") && now_ms() - self.attachedAt >= 400) {
+        CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+        CGContextFillRect(ctx, CGRectMake(8, 8, 32, 24));
+    }
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    self.layer.contents = (__bridge id)img;
+    CGImageRelease(img);
+}
+@end
+
 namespace {
 
 // ── plug-in ─────────────────────────────────────────────────────────────────
@@ -410,6 +514,9 @@ bool gui_create(const clap_plugin_t* p, const char* api, bool floating) {
         [root addSubview:base];
         [root addSubview:sub];
         f->editor = root;
+    } else if (mode("contents_set") || mode("contents_blank") || mode("contents_oneshot") ||
+               mode("contents_multilayer") || mode("contents_anim")) {
+        f->editor = [[FxContentsView alloc] initWithFrame:r];
     } else {
         f->metal = [[FxMetalView alloc] initWithFrame:r];
         f->editor = f->metal;
@@ -430,6 +537,15 @@ void gui_destroy(const clap_plugin_t* p) {
         [f->metal stop];
     if (f->metal && mode("leak_view"))
         [leaked addObject:f->metal];
+    if (f->metal && mode("release_late")) {
+        __block FxMetalView* held = f->metal;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                         held = nil;
+                       });
+    }
+    if ([f->editor isKindOfClass:[FxContentsView class]])
+        [((FxContentsView*)f->editor).tick invalidate];
     f->metal = nil;
     f->editor = nil;
 }

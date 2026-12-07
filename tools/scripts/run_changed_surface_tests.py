@@ -33,6 +33,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import build_dir_lock
 import changed_surface_inventory as inventory
 import lane_reuse_record
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
+
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -150,9 +159,7 @@ def decode_selection_receipt(
         if not isinstance(receipt[key], str) or not receipt[key]:
             raise SelectionExecutionError(f"selection receipt {key} is invalid")
     for key in ("base_sha", "head_sha", "tree_sha"):
-        if not isinstance(receipt[key], str) or not re.fullmatch(
-            r"[0-9a-fA-F]{40}", receipt[key]
-        ):
+        if not isinstance(receipt[key], str) or not is_object_id(receipt[key]):
             raise SelectionExecutionError(f"selection receipt {key} is invalid")
     for key in (
         "policy_digest",
@@ -414,7 +421,7 @@ def validate_audit_binding(audit: Any) -> None:
     if audit.get("status") != "staged" or set(audit) != set(AUDIT_STAGED) or any(
             not isinstance(audit[k], t) or isinstance(audit[k], bool) for k, t in AUDIT_STAGED.items()) \
             or not audit["run_id"] or audit["commits_behind"] < 0 \
-            or not re.fullmatch(r"[0-9a-fA-F]{40}", audit["audit_commit"]) \
+            or not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", audit["audit_commit"]) \
             or not re.fullmatch(r"[0-9a-f]{64}", audit["report_sha256"]):
         raise SelectionExecutionError("selection receipt executable_reuse.audit is invalid")
 
@@ -438,7 +445,7 @@ def validate_executable_reuse_binding(binding: Any) -> None:
         if not isinstance(candidate, dict) or set(candidate) != set(EXECUTABLE_REUSE_CANDIDATE) or any(
                 not isinstance(candidate[k], t) or not candidate[k] for k, t in EXECUTABLE_REUSE_CANDIDATE.items()) \
                 or not re.fullmatch(r"[0-9a-f]{64}", candidate["record_sha256"]) \
-                or not re.fullmatch(r"[0-9a-fA-F]{40}", candidate["commit"]):
+                or not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", candidate["commit"]):
             raise SelectionExecutionError("selection receipt executable_reuse.candidates is invalid")
     if not 1 <= binding["sample_percent"] <= 100:
         raise SelectionExecutionError("selection receipt executable_reuse.sample_percent is invalid")
@@ -754,7 +761,7 @@ def base_projection(
     is all a registration-level comparison needs. Any failure raises; the
     caller falls back to the full suite ("inventory: base not recorded")."""
 
-    if not re.fullmatch(r"[0-9a-f]{40}", base_sha or ""):
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", base_sha or ""):
         raise SelectionExecutionError(f"inventory: base not recorded: invalid base {base_sha!r}")
     flags = [str(flag) for flag in policy.get("build_flags", [])]
     cache_entries = _cache_entries(build_dir)

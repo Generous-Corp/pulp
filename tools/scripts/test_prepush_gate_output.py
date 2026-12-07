@@ -166,6 +166,14 @@ def main() -> int:
             print("FAIL: branch deletion was refused", file=sys.stderr)
             return 1
 
+        # A SHA-256 repository sends the deletion's zero ID at 64 hex.
+        deletion_sha256 = run_hook(
+            f"(delete) {'0' * 64} refs/heads/old {prior}\n"
+        )
+        if deletion_sha256.returncode != 0:
+            print("FAIL: SHA-256 branch deletion was refused", file=sys.stderr)
+            return 1
+
         custom_exact = run_hook(
             f"refs/heads/main {head} refs/review/topic {zeros}\n"
         )

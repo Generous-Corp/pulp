@@ -97,6 +97,25 @@ class EvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(evidence.EvidenceError, "SHA-256"):
             evidence.validate(item)
 
+    def test_sha256_commit_ids_validate_and_zero_sentinel_rejected(self):
+        # 13441-r7-f2: the all-zero ID names no object at either width.
+        item = self.valid()
+        for field, char in zip(
+            ("base_sha", "head_sha", "merge_group_sha", "merge_commit_sha"), "abcd"
+        ):
+            item[field] = char * 64
+        self.signed(item)
+        self.assertEqual(evidence.validate(item), item)
+        for field in ("base_sha", "head_sha", "merge_group_sha", "merge_commit_sha"):
+            for width in (40, 64):
+                zero = copy.deepcopy(item); zero[field] = "0" * width; self.signed(zero)
+                with self.assertRaisesRegex(evidence.EvidenceError, field):
+                    evidence.validate(zero)
+            for bad in ("a" * 41, "a" * 63, "A" * 64, "g" * 64):
+                wrong = copy.deepcopy(item); wrong[field] = bad; self.signed(wrong)
+                with self.assertRaisesRegex(evidence.EvidenceError, field):
+                    evidence.validate(wrong)
+
     def test_duplicate_json_keys_are_rejected(self):
         with tempfile.NamedTemporaryFile("w+", encoding="utf-8") as stream:
             stream.write('{"schema":"bad","schema":"still-bad"}')

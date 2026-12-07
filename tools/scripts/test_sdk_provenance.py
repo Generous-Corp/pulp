@@ -23,6 +23,23 @@ VERSION = "9.8.7"
 
 
 class SdkProvenanceTests(unittest.TestCase):
+    def test_sha_lengths_reject_short_sha256_prefixes(self):
+        self.assertTrue(provenance.SHA_RE.fullmatch("a" * 40))
+        self.assertTrue(provenance.SHA_RE.fullmatch("a" * 64))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertIsNone(provenance.SHA_RE.fullmatch("a" * length))
+
+    def test_build_info_rejects_a_40_char_prefix_of_a_sha256_source(self):
+        source_sha = self.sha256_source_sha
+        self.write_build_info(git_sha=source_sha[:40])
+        with self.assertRaisesRegex(provenance.ProvenanceError, "source SHA"):
+            provenance.verify_build_info_text(
+                (self.prefix / provenance.BUILD_INFO_PATH).read_text(encoding="utf-8"),
+                expected_version=VERSION,
+                expected_source_sha=source_sha,
+            )
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
@@ -51,8 +68,9 @@ class SdkProvenanceTests(unittest.TestCase):
             check=True,
         )
         self.sha = subprocess.check_output(
-            ["git", "-C", self.source, "rev-parse", "HEAD"], text=True
+            ["git", "-C", self.source, "rev-parse", "HEAD"], text=True, encoding="utf-8"
         ).strip()
+        self.sha256_source_sha = self.sha + "b" * 24
         self.write_build_info()
         (self.prefix / "include/pulp/view").mkdir(parents=True)
         (self.prefix / "include/pulp/view/widget_bridge.hpp").write_bytes(
@@ -89,6 +107,7 @@ class SdkProvenanceTests(unittest.TestCase):
         dirty: bool = False,
         version: str = VERSION,
         source_sha: str | None = None,
+        git_sha: str | None = None,
     ) -> None:
         path = self.prefix / provenance.BUILD_INFO_PATH
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +117,7 @@ class SdkProvenanceTests(unittest.TestCase):
             "namespace pulp::runtime {\n"
             f'inline constexpr std::string_view kBuildType = "{build_type}";\n'
             'inline constexpr std::string_view kBuildIso8601 = "2026-08-10T00:00:00Z";\n'
-            f'inline constexpr std::string_view kGitSha = "{(source_sha or self.sha)[:7]}";\n'
+            f'inline constexpr std::string_view kGitSha = "{git_sha or (source_sha or self.sha)[:7]}";\n'
             f"inline constexpr bool kGitDirty = {'true' if dirty else 'false'};\n"
             f'inline constexpr std::string_view kSdkVersion = "{version}";\n'
             f'inline constexpr std::string_view kStampLabel = "{version} fixture";\n'
@@ -150,7 +169,7 @@ class SdkProvenanceTests(unittest.TestCase):
         facts = {"shared_provider": shared, "shared_convolver": convolver,
                  "exact_provider_proof": exact}
         cache = self.build / "CMakeCache.txt"
-        with cache.open("a") as stream:
+        with cache.open("a", encoding="utf-8") as stream:
             stream.write("PULP_GPU_AUDIO_CAPABILITY_SCHEMA:INTERNAL=1\n")
             for key, (name, _) in provenance.GPU_AUDIO_CAPABILITIES.items():
                 stream.write(f"{name}:BOOL={'ON' if facts[key] else 'OFF'}\n")
@@ -159,7 +178,7 @@ class SdkProvenanceTests(unittest.TestCase):
         config.write_text('set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA "1")\n' + "\n".join(
             f'set({exported} "{"ON" if facts[key] else "OFF"}")'
             for key, (_, exported) in provenance.GPU_AUDIO_CAPABILITIES.items()
-        ))
+        ), encoding="utf-8")
         (self.prefix / "lib/libpulp-gpu-audio.a").write_bytes(b"gpu audio fixture")
         return facts
 
@@ -229,17 +248,17 @@ class SdkProvenanceTests(unittest.TestCase):
     def test_gpu_audio_unsupported_or_partial_installed_schema_rejected(self):
         self.install_gpu_audio_capabilities()
         config = self.prefix / "lib/cmake/Pulp/PulpConfig.cmake"
-        original = config.read_text()
+        original = config.read_text(encoding="utf-8")
         for replacement in ('set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA "2")',
                             'set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA)'):
             with self.subTest(replacement=replacement):
-                config.write_text(original.replace('set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA "1")', replacement))
+                config.write_text(original.replace('set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA "1")', replacement), encoding="utf-8")
                 with self.assertRaisesRegex(provenance.ProvenanceError, "unsupported installed"):
                     self.marker()
-        config.write_text(original)
+        config.write_text(original, encoding="utf-8")
 
     def test_installed_template_exports_producer_facts_over_consumer_cache(self):
-        template = (SCRIPT.parents[1] / "cmake/PulpConfig.cmake.in").read_text()
+        template = (SCRIPT.parents[1] / "cmake/PulpConfig.cmake.in").read_text(encoding="utf-8")
         section = template.split('set(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO', 1)[1].split(
             '\n# pulp_make_bundle_relocatable()', 1)[0]
         section = 'set(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO' + section
@@ -250,14 +269,14 @@ class SdkProvenanceTests(unittest.TestCase):
         exports = [value[1] for value in provenance.GPU_AUDIO_CAPABILITIES.values()]
         script.write_text('\n'.join(f'set({name} OFF CACHE BOOL "consumer spoof")' for name in exports)
                           + '\n' + section + '\n'
-                          + '\n'.join(f'if(NOT {name})\nmessage(FATAL_ERROR "wrong producer fact")\nendif()' for name in exports))
-        result = subprocess.run(['cmake', '-P', str(script)], text=True, capture_output=True)
+                          + '\n'.join(f'if(NOT {name})\nmessage(FATAL_ERROR "wrong producer fact")\nendif()' for name in exports), encoding="utf-8")
+        result = subprocess.run(['cmake', '-P', str(script)], text=True, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_gpu_audio_missing_modern_cache_schema_rejected(self):
         self.install_gpu_audio_capabilities()
         cache = self.build / "CMakeCache.txt"
-        cache.write_text(cache.read_text().replace("PULP_GPU_AUDIO_CAPABILITY_SCHEMA:INTERNAL=1\n", ""))
+        cache.write_text(cache.read_text(encoding="utf-8").replace("PULP_GPU_AUDIO_CAPABILITY_SCHEMA:INTERNAL=1\n", ""), encoding="utf-8")
         with self.assertRaisesRegex(provenance.ProvenanceError, "missing GPU-audio producer"):
             self.marker()
 
@@ -274,19 +293,19 @@ class SdkProvenanceTests(unittest.TestCase):
     def test_gpu_audio_rejects_installed_config_disagreement(self):
         self.install_gpu_audio_capabilities()
         path = self.prefix / "lib/cmake/Pulp/PulpConfig.cmake"
-        path.write_text(path.read_text().replace('ENABLED "ON"', 'ENABLED "OFF"'))
+        path.write_text(path.read_text(encoding="utf-8").replace('ENABLED "ON"', 'ENABLED "OFF"'), encoding="utf-8")
         with self.assertRaisesRegex(provenance.ProvenanceError, "capability mismatch"):
             self.marker()
 
     def test_gpu_audio_missing_modern_fact_is_not_false(self):
         self.install_gpu_audio_capabilities()
         path = self.build / "CMakeCache.txt"
-        path.write_text(path.read_text().replace("PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON\n", ""))
+        path.write_text(path.read_text(encoding="utf-8").replace("PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON\n", ""), encoding="utf-8")
         with self.assertRaisesRegex(provenance.ProvenanceError, "missing"):
             self.marker()
 
     def test_old_gpu_audio_flags_without_schema_remain_unknown(self):
-        with (self.build / "CMakeCache.txt").open("a") as stream:
+        with (self.build / "CMakeCache.txt").open("a", encoding="utf-8") as stream:
             stream.write("PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF\n")
         self.assertNotIn("gpu_audio", self.marker())
 
@@ -619,7 +638,7 @@ class SdkProvenanceTests(unittest.TestCase):
             check=True,
         )
         later = subprocess.check_output(
-            ["git", "-C", self.source, "rev-parse", "HEAD"], text=True
+            ["git", "-C", self.source, "rev-parse", "HEAD"], text=True, encoding="utf-8"
         ).strip()
         with self.assertRaisesRegex(provenance.ProvenanceError, "identify one commit"):
             self.marker(source_sha=later)
@@ -700,7 +719,7 @@ class SdkProvenanceTests(unittest.TestCase):
             check=True,
         )
         later = subprocess.check_output(
-            ["git", "-C", self.source, "rev-parse", "HEAD"], text=True
+            ["git", "-C", self.source, "rev-parse", "HEAD"], text=True, encoding="utf-8"
         ).strip()
         subprocess.run(
             [
@@ -773,7 +792,7 @@ class SdkProvenanceTests(unittest.TestCase):
 
     def test_rejects_preprocessor_disabled_safe_declarations(self) -> None:
         path = self.prefix / provenance.BUILD_INFO_PATH
-        path.write_text("#if 0\n" + path.read_text(encoding="utf-8") + "#endif\n")
+        path.write_text("#if 0\n" + path.read_text(encoding="utf-8") + "#endif\n", encoding="utf-8")
         with self.assertRaisesRegex(
             provenance.ProvenanceError, "canonical generated structure"
         ):
