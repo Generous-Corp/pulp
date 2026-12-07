@@ -9,6 +9,21 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v12874"></a>
+## [1.287.4] - 2026-12-07
+
+- release/version bump ([#13479](https://github.com/Generous-Corp/pulp/pull/13479))
+- fix/worktree format sdks ([#13476](https://github.com/Generous-Corp/pulp/pull/13476))
+- feature/main thread timer no rearm ([#13475](https://github.com/Generous-Corp/pulp/pull/13475))
+- release/version bump ([#13474](https://github.com/Generous-Corp/pulp/pull/13474))
+- feature/editor ab followup ([#13470](https://github.com/Generous-Corp/pulp/pull/13470))
+- decisions/no edited on required workflows ([#13473](https://github.com/Generous-Corp/pulp/pull/13473))
+- feat/create vellum meter example ([#13446](https://github.com/Generous-Corp/pulp/pull/13446))
+- fix/vellum pin suite affected tests ([#13453](https://github.com/Generous-Corp/pulp/pull/13453))
+- fix/toolchain report after npm install ([#13450](https://github.com/Generous-Corp/pulp/pull/13450))
+- fix/park two linux tests ([#13452](https://github.com/Generous-Corp/pulp/pull/13452))
+- feat/hold plugin only bumps ([#13438](https://github.com/Generous-Corp/pulp/pull/13438))
+
 <a id="v12873"></a>
 ## [1.287.3] - 2026-12-06
 
@@ -14499,6 +14514,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.287.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.4
 [1.287.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.3
 [1.287.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.2
 [1.287.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.287.1
