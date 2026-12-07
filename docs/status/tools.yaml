@@ -1163,6 +1163,18 @@ tools:
   availability: always
   skill: import-design
   docs: guides/importing-designs.md
+- name: plugin-ab-bench
+  path: tools/cli/cmd_bench.cpp
+  category: audio
+  use_when: Reanalyse paired plugin measurements with quiet gates, calibrated controls and confidence intervals.
+  invocation: pulp bench report <directory> --json
+  inputs: Immutable plan.json and versioned rows.jsonl from a paired capture.
+  outputs: Deterministic pulp.bench.ab.v1 report.json and report.md; blind controls withhold verdicts.
+  availability: always
+  skill: audio-harness
+  docs: guides/plugin-ab-bench.md
+  cannot_see: Measures one machine at one time, only for the recorded gate, rates, blocks, stimulus and state. Render-thread timing excludes plugin-owned threads; process CPU excludes GPU work. Editors require visible windows. Tails are descriptive below 30 pairs or 10000 calls per run. Same means within the margin, not identity. Platform workers are unavailable in this build; synthetic tests do not prove plugin measurement.
+
 exclude:
 - path: tools/audio/fdn_reference/generate.sh
   reason: Test-fixture generator. It records the FDN reverb's reference envelopes from a released

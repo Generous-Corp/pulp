@@ -51,7 +51,8 @@
     "tweaks": "Local pulp-tweaks.json drift diagnostic; agents shell out directly (mirrors the inspector drift drawer)",
     "upgrade": "Bin-swap flow; agents call directly",
     "version": "Trivial via Bash (cat CMakeLists.txt | grep VERSION)",
-    "ui": "Local imported-UI build/check workflow; it operates on checkout files and emits build artifacts, so it is not an RPC-shaped MCP operation"
+    "ui": "Local imported-UI build/check workflow; it operates on checkout files and emits build artifacts, so it is not an RPC-shaped MCP operation",
+    "bench": "Offline chunked measurements and deterministic file replay, covered by audio-harness and proxy-first-eval; agents call the CLI directly."
   },
   "mcp_only": {
     "pulp_audio_compare": "Sub-tool of `pulp audio` — advisory before/after compare RPC mirroring the shipped `pulp audio compare` verb; delegates to the opt-in Audio Quality Lab tool. `audio` is a parent command, so this sub-verb has no top-level CLI peer.",

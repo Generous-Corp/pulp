@@ -123,6 +123,8 @@ add_executable(pulp-cli
     cmd_validate.cpp
     cmd_sdk.cpp
     cmd_audio.cpp
+    cmd_bench.cpp
+    cmd_bench_parse.cpp
     audio_png_encoder.cpp
     cmd_audio_plugin_common.cpp
     cmd_audio_render.cpp
@@ -229,6 +231,10 @@ if(PULP_BUILD_TESTS)
     pulp_test_data(pulp-cli WHOLE_CHECKOUT)
 endif()
 target_compile_features(pulp-cli PRIVATE cxx_std_20)
+target_link_libraries(pulp-cli PRIVATE pulp::bench)
+if(TARGET pulp-test-bench-cli)
+    add_dependencies(pulp-test-bench-cli pulp-cli)
+endif()
 # pulp::content: `pulp content` admits archives through the content-install
 # budget (pulp/state/content_install_limits.hpp), which pulp-content owns.
 if(PULP_UI_FROM_VELLUM_IN_TREE)

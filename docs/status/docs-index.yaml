@@ -856,3 +856,8 @@ docs:
     path: reports/gpu-roofline-optimization-sequence.md
     kind: report
     summary: GPU roofline/occupancy instrumentation and the ordered optimization program for gpu_audio compute passes
+
+  - slug: plugin-ab-bench
+    path: guides/plugin-ab-bench.md
+    kind: guide
+    summary: Paired plugin benchmark controls, statistical contract and deterministic replay
