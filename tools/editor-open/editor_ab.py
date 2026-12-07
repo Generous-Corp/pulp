@@ -198,26 +198,30 @@ def sampled(step, key):
 def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_starved=False):
     """Per-run worst frame interval over the interaction steps where the reference shows cadence.
 
-    A cadence step is an interaction step in which A's median run got at least two screen updates.
-    In a cadence step, a run (A or B alike) that got fewer than two updates showed the user one
-    frame for the whole step, so its interval there is the step's duration: starvation reads as
-    slow and can fail the row, never vanish from it. The same Pulp-UI build does sometimes give a
-    single update in such a step, so the rule is the same for both sides. A run missing a cadence
-    step altogether, or its duration, is MISSING. With interaction steps but no cadence step, frame
-    time was requested and not delivered, so every run is MISSING. With no interaction step at all
-    the row does not apply (None). with_starved=True also returns, per run, how many cadence steps
-    it starved in."""
+    A cadence step is an interaction step in which at least half of A's runs got at least two
+    screen updates. In a cadence step, a run (A or B alike) that got fewer than two updates showed
+    the user one frame for the whole step, so its interval there is the step's duration, never less
+    than A's median duration for that step: starvation reads as slow and can fail the row, never
+    drop out of it. Same-named steps in one run are all judged, worst counting. A run missing a
+    cadence step, or a starved step's duration, is MISSING. With interaction steps but no cadence
+    step, frame time was requested and not delivered, so every run is MISSING. With no interaction
+    step at all the row does not apply (None).
+
+    with_starved=True also returns, per run, the set of cadence steps it starved in, and the
+    interaction steps left out because A itself starved in most runs."""
     def inter_names(r):
         return {s["name"] for s in steps(r, interaction)}
 
-    none = ([None] * len(a_runs), [None] * len(b_runs))
+    def result(va, vb, sa, sb, dropped):
+        return (va, vb, sa, sb, dropped) if with_starved else (va, vb)
+
+    na, nb = len(a_runs), len(b_runs)
     names = set().union(*(inter_names(r) for r in a_runs + b_runs)) if a_runs + b_runs else set()
     if not names:
-        return none + (none if with_starved else ()) if with_starved else none
+        return result([None] * na, [None] * nb, [None] * na, [None] * nb, [])
 
-    def missing():
-        m = ([MISSING] * len(a_runs), [MISSING] * len(b_runs))
-        return m + ([None] * len(a_runs), [None] * len(b_runs)) if with_starved else m
+    def missing(dropped=()):
+        return result([MISSING] * na, [MISSING] * nb, [None] * na, [None] * nb, list(dropped))
 
     # A and B must be timed the same way. Off-screen the compositor reports no presentation time
     # and Metal updates are timed by their presented handler; a run that timed its updates by
@@ -230,55 +234,79 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_star
     if len({timing_path(r) for r in a_runs + b_runs} - {None}) > 1:
         return missing()
 
-    def step_of(r, n):
-        v = [s for s in r["steps"] if s["name"] == n]
-        return v[0] if v else None
+    def steps_named(r, n):
+        return [s for s in r["steps"] if s["name"] == n]
 
-    def updates(r, n):
-        st = step_of(r, n)
-        return st.get("frame_count") if st else None
+    def painted(r, n):
+        """True when every same-named step of this run got at least two updates; None if absent."""
+        v = steps_named(r, n)
+        if not v or any(not isinstance(s.get("frame_count"), int) for s in v):
+            return None
+        return all(s["frame_count"] >= 2 for s in v)
 
-    cadence = []
+    cadence, dropped = [], []
     for n in sorted(names):
-        counts = [updates(r, n) for r in a_runs]
-        known = [c for c in counts if isinstance(c, int)]
-        if known and statistics.median(known) >= 2:
+        ok = [painted(r, n) for r in a_runs]
+        if sum(1 for x in ok if x) * 2 >= na:
             cadence.append(n)
+        elif any(x for x in ok):
+            dropped.append(n)
     if not cadence:
-        return missing()
+        return missing(dropped)
+
+    def a_duration(n):
+        d = [s.get("duration_ms") for r in a_runs for s in steps_named(r, n)]
+        d = [x for x in d if isinstance(x, (int, float)) and x > 0]
+        return statistics.median(d) if d else 0.0
+
+    floor_d = {n: a_duration(n) for n in cadence}
 
     def per_run(r):
-        worst, starved = None, 0
+        worst, starved = None, set()
         for n in cadence:
-            st = step_of(r, n)
-            if st is None or not isinstance(st.get("frame_count"), int):
+            v = steps_named(r, n)
+            if not v:
                 return MISSING, None
-            v = sampled(st, key)
-            if st["frame_count"] < 2 or v is None:
-                d = st.get("duration_ms")
-                if not isinstance(d, (int, float)) or d <= 0:
+            for st in v:
+                if not isinstance(st.get("frame_count"), int):
                     return MISSING, None
-                v, starved = float(d), starved + 1
-            worst = v if worst is None else max(worst, v)
+                x = sampled(st, key)
+                if st["frame_count"] < 2 or x is None:
+                    d = st.get("duration_ms")
+                    if not isinstance(d, (int, float)) or d <= 0:
+                        return MISSING, None
+                    x = max(float(d), floor_d[n])
+                    starved.add(n)
+                worst = x if worst is None else max(worst, x)
         return worst, starved
 
     pa, pb = [per_run(r) for r in a_runs], [per_run(r) for r in b_runs]
-    va, vb = [x[0] for x in pa], [x[0] for x in pb]
-    if with_starved:
-        return va, vb, [x[1] for x in pa], [x[1] for x in pb]
-    return va, vb
+    return result([x[0] for x in pa], [x[0] for x in pb], [x[1] for x in pa], [x[1] for x in pb], dropped)
 
 
-def starvation_problem(sa, sb):
-    """Why B starves cadence steps more often than A, or None. Counted over all runs, because one
-    starved A run widens rule (1)'s floor to a step duration and could hide a B that starves often:
-    B fails when its starved steps exceed twice A's plus two."""
-    if any(x is None for x in sa + sb):
+def reference_values(va, sa):
+    """A's values for rule (1): only the A runs that starved in no cadence step, because one starved
+    A run would put a whole step's duration into A's range and widen the floor to it. MISSING when
+    fewer than half of A's runs (and fewer than three) are unstarved."""
+    keep = [v for v, s in zip(va, sa) if s is not None and not s and v is not MISSING and v is not None]
+    if len(keep) < max(3, (len(va) + 1) // 2):
+        return [MISSING]
+    return keep
+
+
+def starvation_problem(sa, sb, cadence_names):
+    """Why B starves a cadence step clearly more often than A, or None. Judged per step on the
+    fraction of runs: B fails a step when it starved in at least two runs and in a fraction of its
+    runs more than 0.3 above A's (the same build starves now and then; a regression starves often)."""
+    if any(x is None for x in sa + sb) or not sa or not sb:
         return None
-    ta, tb = sum(sa), sum(sb)
-    if tb > 2 * ta + 2:
-        return f"B starved {tb} cadence steps over its runs against A's {ta} (limit {2 * ta + 2})"
-    return None
+    bad = []
+    for n in cadence_names:
+        fa = sum(1 for s in sa if n in s) / len(sa)
+        cb = sum(1 for s in sb if n in s)
+        if cb >= 2 and cb / len(sb) > fa + 0.3:
+            bad.append(f"{n}: B starved in {cb}/{len(sb)} runs, A in {fa * len(sa):.0f}/{len(sa)}")
+    return "; ".join(bad) or None
 
 
 def step_value(run, name, key):
@@ -442,14 +470,16 @@ OPTIONAL_ROWS = {"audio_cpu_ms_p50_editor_in_use", "audio_cpu_ms_p50_editor_clos
 def summarize(a_runs, b_runs):
     """Metric rows: medians, A/A floor, verdict for gated metrics."""
     rows = []
-    starve = None
+    starve, frame_dropped = None, []
     for name, get, eps, gated in METRICS:
         if name == "load_ms_warm":
             va = [r["load_ms"] for r in a_runs[1:]] or [r["load_ms"] for r in a_runs]
             vb = [r["load_ms"] for r in b_runs[1:]] or [r["load_ms"] for r in b_runs]
         elif name == "frame_interval_ms_p95":
-            va, vb, sa, sb = frame_interval_values(a_runs, b_runs, with_starved=True)
-            starve = starvation_problem(sa, sb)
+            va, vb, sa, sb, frame_dropped = frame_interval_values(a_runs, b_runs, with_starved=True)
+            cad = sorted(set().union(*[x for x in sa + sb if x])) if any(sa + sb) else []
+            starve = starvation_problem(sa, sb, cad)
+            va = reference_values(va, sa) if all(x is not None for x in sa) else va
         else:
             va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
         missing = any(x is MISSING for x in va + vb)
@@ -476,8 +506,9 @@ def summarize(a_runs, b_runs):
                 if name == "frame_interval_ms_p95" and starve:
                     verdict = "FAIL"
         row = {"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict}
-        if name == "frame_interval_ms_p95" and starve:
-            row["note"] = starve
+        if name == "frame_interval_ms_p95" and (starve or frame_dropped):
+            row["note"] = "; ".join(x for x in (starve, frame_dropped and
+                                    f"left out (A starved in most runs): {', '.join(frame_dropped)}") if x)
         rows.append(row)
     cold = {"metric": "load_ms_cold (run 0)", "a": a_runs[0]["load_ms"], "b": b_runs[0]["load_ms"],
             "floor": 0.0, "eps": 0.0, "verdict": "info"}

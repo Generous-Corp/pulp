@@ -1009,6 +1009,42 @@ class SampleAvailability(unittest.TestCase):
         same = [with_step(r, "knob", metal_updates_handler_time=20) for r in runs()]
         self.assertEqual(self.rows(a, same)["frame_interval_ms_p95"], "pass")
 
+    def test_one_starved_reference_run_does_not_widen_the_floor(self):
+        # A starves once; B is 18x slower in the same step without starving. The starved A run must
+        # not put the step's duration into A's range and license B.
+        a = runs(n=10)
+        a[0] = with_step(a[0], "knob", frame_count=1)
+        b = [with_step(r, "knob", frame_interval_ms_p95=300.0) for r in runs(n=10)]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+
+    def test_a_candidate_starving_every_run_fails_against_a_reference_starving_some(self):
+        a = [with_step(r, "knob", frame_count=1) if i < 4 else r for i, r in enumerate(runs(n=10))]
+        b = [with_step(r, "knob", frame_count=1) for r in runs(n=10)]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+
+    def test_half_starved_reference_still_compares_the_step(self):
+        a = [with_step(r, "knob", frame_count=1) if i < 5 else r for i, r in enumerate(runs(n=10))]
+        b = [with_step(r, "knob", frame_interval_ms_p95=150.0) for r in runs(n=10)]
+        self.assertNotEqual(self.rows(a, b)["frame_interval_ms_p95"], "pass")
+
+    def test_a_repeated_step_name_is_judged_on_every_instance(self):
+        def twice(r, ms):
+            r = copy.deepcopy(r)
+            extra = copy.deepcopy(next(s for s in r["steps"] if s["name"] == "knob"))
+            extra["frame_interval_ms_p95"] = ms
+            r["steps"].append(extra)
+            return r
+        b = [twice(r, 500.0) for r in runs()]
+        self.assertEqual(self.rows(runs(), b)["frame_interval_ms_p95"], "FAIL")
+
+    def test_a_starved_step_with_a_tiny_duration_reads_at_least_the_reference_duration(self):
+        # A starves the step in 4 of 10 runs and B in 6 (under the starvation-count limit). B's
+        # starved runs report a 1 ms step: read as 1 ms they would make B look fast; they must read
+        # at least A's median duration for the step.
+        a = [with_step(r, "knob", frame_count=1) if i < 4 else r for i, r in enumerate(runs(n=10))]
+        b = [with_step(r, "knob", frame_count=0, duration_ms=1.0) if i < 6 else r for i, r in enumerate(runs(n=10))]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+
     def test_a_step_the_reference_mostly_does_not_paint_is_not_compared(self):
         a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
         b = [with_step(r, "live_resize", frame_count=1) for r in runs()]
