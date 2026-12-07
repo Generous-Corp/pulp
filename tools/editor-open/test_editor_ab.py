@@ -541,6 +541,16 @@ class SteadyAudio(unittest.TestCase):
     def a_runs(self):
         return [steady_run(self.tmp, f"a{i}", 700.0) for i in range(3)]
 
+    def test_the_mask_is_widened_by_the_refine_margin(self):
+        # B's frame k + lg is scored for every lg within +-refine of the lag, so B's unsteady span
+        # grows by refine on each side (2 * refine frames), on top of the refine frames the end
+        # bound gives up: 3 * refine steady frames in all. Without the widening it is refine.
+        a, b = steady_run(self.tmp, "wa", 700.0), steady_run(self.tmp, "wb", 700.0)
+        steps = frozenset({"s1"})
+        n0 = round(editor_ab.steady_null_db(a, b, steps, refine=0)[2] * 48000)
+        n2 = round(editor_ab.steady_null_db(a, b, steps, refine=2)[2] * 48000)
+        self.assertEqual(n0 - n2, 6)
+
     def test_the_same_change_made_earlier_by_a_faster_interface_passes(self):
         b = [steady_run(self.tmp, f"e{i}", 400.0, drift_ms=300.0) for i in range(3)]
         self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")

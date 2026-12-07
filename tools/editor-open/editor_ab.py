@@ -1194,8 +1194,9 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
     for lo_ms, hi_ms in unsteady_spans(a_run, scripted):
         drop(int((lo_ms - a_run["audio_start_ms"]) * rate / 1000), int((hi_ms - a_run["audio_start_ms"]) * rate / 1000))
     for lo_ms, hi_ms in unsteady_spans(b_run, scripted):
-        drop(int((lo_ms - b_run["audio_start_ms"]) * rate / 1000) - lag,
-             int((hi_ms - b_run["audio_start_ms"]) * rate / 1000) - lag)
+        # B's frame k + lg is scored for every lg within +-refine of the lag, so widen by refine.
+        drop(int((lo_ms - b_run["audio_start_ms"]) * rate / 1000) - lag - refine,
+             int((hi_ms - b_run["audio_start_ms"]) * rate / 1000) - lag + refine)
     n = sum(keep)
     if n < min_steady_s * rate:
         return None, None, n / rate, event_lag_ms
