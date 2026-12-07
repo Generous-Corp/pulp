@@ -489,18 +489,21 @@ class AudioWithEditor(unittest.TestCase):
 
 
 def steady_run(tmp, name, change_at_ms, drift_ms=0.0, dropout=None, gain_from_ms=None, gain_db=0.0, rate=48000,
-               state_change_at_ms=None, change_step=1):
+               state_change_at_ms=None, change_step=1, slip_samples=0, slip_from_ms=400.0):
     """A 5 s render with seven steps on the probe clock (audio starts at 1000 ms, first event at 1100 ms).
     The level doubles at change_at_ms (audio time), in the step that records the change; drift_ms
     moves every step after the first earlier, as a faster interface would. dropout=(lo_ms, hi_ms)
-    zeroes audio; gain_db applies from gain_from_ms on."""
+    zeroes audio; gain_db applies from gain_from_ms on. slip_samples delays the carrier by that many
+    samples from slip_from_ms on, after the window the first-event alignment reads, so the event
+    lag and the steady carrier disagree by exactly that much."""
     import math as m
     n = 5 * rate
     g = 10 ** (gain_db / 20)
     frames = []
     for i in range(n):
         t = i * 1000 / rate
-        v = 0.25 * m.sin(2 * m.pi * 440 * i / rate) * (2.0 if t >= change_at_ms else 1.0)
+        ph = i - (slip_samples if t >= slip_from_ms else 0)
+        v = 0.25 * m.sin(2 * m.pi * 440 * ph / rate) * (2.0 if t >= change_at_ms else 1.0)
         if state_change_at_ms is not None and t >= state_change_at_ms:
             v *= 0.5  # a state change that is not a host parameter: no "changed" record
         if gain_from_ms is not None and t >= gain_from_ms:
@@ -578,6 +581,29 @@ class SteadyAudio(unittest.TestCase):
     def test_a_one_db_gain_change_in_steady_audio_fails(self):
         b = [steady_run(self.tmp, f"g{i}", 700.0, gain_from_ms=2000.0, gain_db=1.0) for i in range(3)]
         self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+    def test_a_carrier_one_sample_off_the_event_lag_passes(self):
+        # The first event fixes the lag, but the steady carrier sits one sample later: the same
+        # audio, which only the refined lag nulls.
+        b = [steady_run(self.tmp, f"o{i}", 700.0, slip_samples=1) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
+
+    def test_a_carrier_three_samples_off_still_fails(self):
+        # Outside the refinement window, so the shift is judged as it is.
+        b = [steady_run(self.tmp, f"t{i}", 700.0, slip_samples=3) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+    def test_a_minus_20_db_steady_change_fails_despite_refinement(self):
+        b = [steady_run(self.tmp, f"q{i}", 700.0, slip_samples=1, gain_from_ms=2000.0, gain_db=-20.0)
+             for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+    def test_the_verdict_records_event_and_refined_lags(self):
+        b = [steady_run(self.tmp, f"r{i}", 700.0, slip_samples=1) for i in range(3)]
+        row = next(g for g in editor_ab.gates(self.a_runs(), b) if g["gate"] == "audio-with-editor")
+        self.assertEqual([x["shift_samples"] for x in row["lags"]["b_vs_a"]], [1, 1, 1])
+        self.assertEqual([x["shift_samples"] for x in row["lags"]["a_vs_a"]], [0, 0])
+        self.assertIn("B 3/3, A/A 0/2", row["evidence"])
 
 
 def level_run(tmp, name, gain_db=0.0, dropout=None, tilt_db_per_oct=0.0, phase_seed=0, rate=48000):

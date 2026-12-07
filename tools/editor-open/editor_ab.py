@@ -621,8 +621,8 @@ def gates(a_runs, b_runs):
     """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/n/a), evidence."""
     out = []
 
-    def g(name, verdict, evidence):
-        out.append({"gate": name, "verdict": verdict, "evidence": evidence})
+    def g(name, verdict, evidence, **extra):
+        out.append({"gate": name, "verdict": verdict, "evidence": evidence, **extra})
 
     def handler_frames(r):
         return sum(s.get("drawables_in_handler", 0) + s.get("presents_in_handler", 0)
@@ -776,21 +776,35 @@ def gates(a_runs, b_runs):
     # null as deeply as A's own runs null against each other (within 3 dB).
     if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
         scripted = scripted_audio_steps(a_runs)
-        aa = [steady_null_db(a_runs[0], r, scripted)[0] for r in a_runs[1:]]
+        aa_full = [steady_null_db(a_runs[0], r, scripted) for r in a_runs[1:]]
         ab = [steady_null_db(a_runs[0], r, scripted) for r in b_runs]
+        aa = [x[0] for x in aa_full]
         lags = [round(x[1], 1) for x in ab if x[1] is not None]
         aa_m, ab_m = median(aa), median([x[0] for x in ab])
+
+        def lag_rows(rows):
+            return [{"event_lag_ms": x[3], "refined_lag_ms": x[1],
+                     "shift_samples": (None if x[1] is None or x[3] is None
+                                       else int(round((x[1] - x[3]) * 48000 / 1000)))} for x in rows]
+
+        def shifted(rows):
+            return sum(1 for r in rows if r["shift_samples"])
+
+        lag_detail = {"a_vs_a": lag_rows(aa_full), "b_vs_a": lag_rows(ab)}
         if render_errors(a_runs + b_runs):
             g("audio-with-editor", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
         elif aa_m is None or ab_m is None:
             g("audio-with-editor", "INCONCLUSIVE", "runs lack the event or audio-start timing to align")
         else:
             g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
-              f"null over steady audio after aligning on the first input event: B vs A {ab_m:.1f} dB, "
+              f"null over steady audio after aligning on the first input event and refining the lag "
+              f"within +-{STEADY_LAG_REFINE_SAMPLES} samples on the steady frames: B vs A {ab_m:.1f} dB, "
               f"A vs A {aa_m:.1f} dB; "
-              f"lags applied to B (ms): {lags}. Coarse: real-time jitter limits A's own null, so this "
+              f"lags applied to B (ms): {lags}; runs whose refined lag moved off the event lag: "
+              f"B {shifted(lag_detail['b_vs_a'])}/{len(ab)}, A/A {shifted(lag_detail['a_vs_a'])}/{len(aa_full)}. "
+              f"Coarse: real-time jitter limits A's own null, so this "
               f"catches gross changes only; audio identity needs an offline replay of the same "
-              f"parameter changes")
+              f"parameter changes", lags=lag_detail)
 
     # Audio level and spectrum per step, which judges what a null cannot (a synth that does not null
     # against itself still has a stable level and spectrum): B inside A's run-to-run range.
@@ -1085,7 +1099,11 @@ def unsteady_spans(run, scripted):
             if s["name"] in scripted and "start_ms" in s and "end_ms" in s]
 
 
-def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, min_steady_s=0.5):
+STEADY_LAG_REFINE_SAMPLES = 2
+
+
+def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, min_steady_s=0.5,
+                   refine=STEADY_LAG_REFINE_SAMPLES):
     """Null residual of B against A (dB) over steady audio only.
 
     Both outputs are aligned as aligned_null_db aligns them. Then the steps in which the script
@@ -1093,19 +1111,28 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
     timeline: a candidate whose interface runs the script faster applies the same changes
     earlier, which a whole-render null reads as an audio difference. What is left is the audio both
     sides produce with nothing scripted happening, where the editor must not disturb the audio
-    thread. Returns (residual_db, lag_ms, steady_seconds), or (None, None, 0) when it cannot be
-    judged. A per-step difference in when audio changes is not seen here; overruns and render
-    errors are separate gates."""
-    _, lag_ms = aligned_null_db(a_run, b_run, rate, channels)
-    if lag_ms is None:
-        return None, None, 0.0
-    lag = int(round(lag_ms * rate / 1000))
+    thread.
+
+    The event-locked lag can sit a sample off the steady carrier, because the first event lands at
+    a different offset within an audio block on each run; one sample off a bright signal reads
+    several dB worse than the true null. So the lag is refined within +-refine samples, scored
+    over the steady frames themselves. A real level or timing change is not hidden by that: it
+    does not null at any lag in so narrow a window.
+
+    Returns (residual_db, refined_lag_ms, steady_seconds, event_lag_ms), or
+    (None, None, 0, None) when it cannot be judged. A per-step difference in when audio changes is
+    not seen here; overruns and render errors are separate gates."""
+    _, event_lag_ms = aligned_null_db(a_run, b_run, rate, channels)
+    if event_lag_ms is None:
+        return None, None, 0.0, None
+    lag = int(round(event_lag_ms * rate / 1000))
     a, b = read_wav(a_run["_wav"]), read_wav(b_run["_wav"])
     fa, fb = len(a) // channels, len(b) // channels
-    start = max(0, int((first_event_ms(a_run) - a_run["audio_start_ms"]) * rate / 1000), -lag)
-    end = min(fa, fb - lag)
+    # Frames k of A that B covers at every refined lag.
+    start = max(0, int((first_event_ms(a_run) - a_run["audio_start_ms"]) * rate / 1000), -lag + refine)
+    end = min(fa, fb - lag - refine)
     if end <= start:
-        return None, None, 0.0
+        return None, None, 0.0, event_lag_ms
     keep = bytearray([1]) * (end - start)
 
     def drop(lo, hi):
@@ -1120,19 +1147,26 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
              int((hi_ms - b_run["audio_start_ms"]) * rate / 1000) - lag)
     n = sum(keep)
     if n < min_steady_s * rate:
-        return None, None, n / rate
-    sig = res = 0.0
-    for i, k in enumerate(range(start, end)):
-        if keep[i]:
-            ia, ib = k * channels, (k + lag) * channels
+        return None, None, n / rate, event_lag_ms
+    frames = [k for i, k in enumerate(range(start, end)) if keep[i]]
+
+    def ratio(lg):
+        sig = res = 0.0
+        for k in frames:
+            ia, ib = k * channels, (k + lg) * channels
             for c in range(channels):
                 x = a[ia + c]
                 d = x - b[ib + c]
                 sig += x * x
                 res += d * d
-    if sig <= 0:
-        return None, None, n / rate
-    return max(-100.0, 10 * math.log10(res / sig + 1e-30)), lag_ms, n / rate
+        return res / sig if sig > 0 else None
+
+    scored = [(r, lg) for lg in range(lag - refine, lag + refine + 1) for r in [ratio(lg)] if r is not None]
+    if not scored:
+        return None, None, n / rate, event_lag_ms
+    # Ties keep the lag nearest the event lag.
+    r, best = min(scored, key=lambda x: (x[0], abs(x[1] - lag)))
+    return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate, n / rate, event_lag_ms
 
 
 OCTAVE_BANDS_HZ = (63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
