@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/import-design/browser_capture/document_canvas.test.mjs",
   "inputs": [
+   "tools/import-design/browser_capture/capture_integration_support.mjs",
    "tools/import-design/browser_capture/document_canvas.mjs",
    "tools/import-design/browser_capture/document_canvas.test.mjs",
    "tools/import-design/browser_capture/font_faces.mjs",

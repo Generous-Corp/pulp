@@ -7,8 +7,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { BASE_CAPTURE_DEADLINE_MS, captureDeadlineMs } from "./capture_integration_support.mjs";
 import {
   availableCores,
+  governedCores,
+  UNGOVERNED_CORE_CAP,
   CORES_PER_BROWSER,
   declaredMemoryMb,
   integrationConcurrency,
@@ -42,11 +45,36 @@ test("the width never exceeds the number of files", () => {
   assert.equal(integrationConcurrency(12, 2), 2);
 });
 
-test("without a guest lease the process's own parallelism decides", () => {
-  assert.equal(availableCores({}, 3), 3);
-  assert.equal(availableCores({ TARTCI_GUEST_CORES: "" }, 10), 10);
-  assert.equal(availableCores({ TARTCI_GUEST_CORES: "zero" }, 4), 4);
-  assert.equal(availableCores({ TARTCI_GUEST_CORES: "0" }, 4), 4);
+test("without any governed share the suite takes a small fixed share, not the hardware", () => {
+  assert.equal(UNGOVERNED_CORE_CAP, 4);
+  assert.deepEqual(governedCores({}, 18), { cores: 4, source: "ungoverned" });
+  assert.equal(governedCores({}, 64).cores, 4);
+  assert.equal(governedCores({}, 8).cores, 2);
+  assert.equal(governedCores({}, 2).cores, 1);
+  // Nine files on an 18-core shared host run two at a time, not nine.
+  assert.equal(integrationConcurrency(availableCores({}, 18), 9), 2);
+  for (const bad of ["", "zero", "0", "-3"]) {
+    assert.equal(availableCores({ TARTCI_GUEST_CORES: bad }, 16), 4, bad);
+  }
+});
+
+test("a governed share wins, in lease, build-jobs, ctest order", () => {
+  assert.deepEqual(governedCores({ TARTCI_GUEST_CORES: "6", PULP_BUILD_JOBS: "2" }, 18),
+    { cores: 6, source: "TARTCI_GUEST_CORES" });
+  assert.deepEqual(governedCores({ PULP_BUILD_JOBS: "6", CTEST_PARALLEL_LEVEL: "2" }, 18),
+    { cores: 6, source: "PULP_BUILD_JOBS" });
+  assert.deepEqual(governedCores({ CTEST_PARALLEL_LEVEL: "4" }, 18),
+    { cores: 4, source: "CTEST_PARALLEL_LEVEL" });
+  assert.equal(governedCores({ PULP_BUILD_JOBS: "64" }, 8).cores, 8);
+});
+
+test("the capture deadline grows with the browsers in flight", () => {
+  assert.equal(BASE_CAPTURE_DEADLINE_MS, 30000);
+  assert.equal(captureDeadlineMs({}), 30000);
+  assert.equal(captureDeadlineMs({ PULP_BROWSER_CAPTURE_CONCURRENCY: "1" }), 30000);
+  assert.equal(captureDeadlineMs({ PULP_BROWSER_CAPTURE_CONCURRENCY: "2" }), 45000);
+  assert.equal(captureDeadlineMs({ PULP_BROWSER_CAPTURE_CONCURRENCY: "9" }), 150000);
+  assert.equal(captureDeadlineMs({ PULP_BROWSER_CAPTURE_CONCURRENCY: "x" }), 30000);
 });
 
 test("the launcher passes the derived width to node --test and its exit status back", () => {
@@ -66,6 +94,9 @@ test("the launcher passes the derived width to node --test and its exit status b
       NODE_TEST_CONTEXT: _nested,
       TARTCI_GUEST_CORES: _cores,
       TARTCI_GUEST_MEM_MB: _memory,
+      PULP_BUILD_JOBS: _jobs,
+      CTEST_PARALLEL_LEVEL: _parallel,
+      PULP_BROWSER_CAPTURE_CONCURRENCY: _width,
       ...env
     } = process.env;
     const run = (files, cores, memoryMb) => spawnSync(process.execPath, [launcher, ...files], {
@@ -90,18 +121,18 @@ test("the launcher passes the derived width to node --test and its exit status b
       return file;
     });
     const small = run(slow, "3");
-    assert.match(small.stdout, /--test-concurrency=1 \(cores=3\)/);
+    assert.match(small.stdout, /--test-concurrency=1 \(cores=3 from TARTCI_GUEST_CORES\)/);
     assert.equal(small.status, 0);
     assert.equal(readFileSync(log, "utf8"), "sese");
     rmSync(log);
     const wide = run([...slow, passing, failing], "12");
-    assert.match(wide.stdout, /--test-concurrency=4 \(cores=12\)/);
+    assert.match(wide.stdout, /--test-concurrency=4 \(cores=12 from TARTCI_GUEST_CORES\)/);
     assert.notEqual(wide.status, 0);
     assert.equal(readFileSync(log, "utf8"), "ssee");
     rmSync(log);
     // A declared memory lease narrows the width and is named in the banner.
     const leased = run(slow, "12", "2048");
-    assert.match(leased.stdout, /--test-concurrency=1 \(cores=12, mem_mb=2048\)/);
+    assert.match(leased.stdout, /--test-concurrency=1 \(cores=12 from TARTCI_GUEST_CORES, mem_mb=2048\)/);
     assert.equal(leased.status, 0);
     assert.equal(readFileSync(log, "utf8"), "sese");
     assert.equal(spawnSync(process.execPath, [launcher], { env }).status, 2);

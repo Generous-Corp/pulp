@@ -24,7 +24,17 @@ export function escapeRegExp(value) {
 // 15 seconds (`browser-capture-timeout ... stalled=Page.captureScreenshot`).
 // These cases prove what a capture records, not how fast it records it, and a
 // wedged capture is still bounded by this deadline and the ctest timeout.
-export const CAPTURE_DEADLINE_MS = 30000;
+export const BASE_CAPTURE_DEADLINE_MS = 30000;
+
+// Captures in flight at once stretch each other, so the deadline grows with
+// the width run_integration.mjs chose: half the base again per extra browser.
+export function captureDeadlineMs(env = process.env) {
+  const inFlight = Number.parseInt(env.PULP_BROWSER_CAPTURE_CONCURRENCY ?? "", 10);
+  const width = Number.isInteger(inFlight) && inFlight > 1 ? inFlight : 1;
+  return Math.round(BASE_CAPTURE_DEADLINE_MS * (1 + (width - 1) / 2));
+}
+
+export const CAPTURE_DEADLINE_MS = captureDeadlineMs();
 
 // Time a case needs beyond its captures' deadlines: Node start-up before the
 // deadline is armed, and browser teardown after it expires.

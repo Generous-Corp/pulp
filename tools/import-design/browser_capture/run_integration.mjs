@@ -20,14 +20,32 @@ import { fileURLToPath } from "node:url";
 export const CORES_PER_BROWSER = 2;
 export const MEMORY_MB_PER_BROWSER = 2048;
 
-// The cores the suite may use: the tartci guest's lease when it publishes one,
-// otherwise what Node reports for this process.
-export function availableCores(env = process.env, available = os.availableParallelism()) {
-  const guest = Number.parseInt(env.TARTCI_GUEST_CORES ?? "", 10);
-  if (Number.isInteger(guest) && guest > 0) {
-    return guest;
+// The cores the suite may use, and where the figure came from. A governed
+// share wins over the hardware: the tartci guest's lease, then the build
+// governor's job count (PULP_BUILD_JOBS), then CTest's own parallel level.
+// Without one the host is shared by unknown neighbours, so the suite takes a
+// small fixed share: a quarter of the cores, at most UNGOVERNED_CORE_CAP. Raw
+// hardware cores overstate what a loaded shared host can give, and the
+// captures then starve each other past their deadline.
+export const UNGOVERNED_CORE_CAP = 4;
+const GOVERNED_SOURCES = ["TARTCI_GUEST_CORES", "PULP_BUILD_JOBS", "CTEST_PARALLEL_LEVEL"];
+
+export function governedCores(env = process.env, available = os.availableParallelism()) {
+  for (const name of GOVERNED_SOURCES) {
+    const value = Number.parseInt(env[name] ?? "", 10);
+    if (Number.isInteger(value) && value > 0) {
+      // A lease is the share itself; a job count can never exceed the machine.
+      return { cores: name === "TARTCI_GUEST_CORES" ? value : Math.min(value, available), source: name };
+    }
   }
-  return available;
+  return {
+    cores: Math.max(1, Math.min(UNGOVERNED_CORE_CAP, Math.floor(available / 4))),
+    source: "ungoverned",
+  };
+}
+
+export function availableCores(env = process.env, available = os.availableParallelism()) {
+  return governedCores(env, available).cores;
 }
 
 // The guest's declared memory lease, or undefined when none is declared.
@@ -49,14 +67,15 @@ function main(files) {
     process.stderr.write("run_integration.mjs: no test files given\n");
     return 2;
   }
-  const cores = availableCores();
+  const { cores, source } = governedCores();
   const memoryMb = declaredMemoryMb();
   const concurrency = integrationConcurrency(cores, files.length, memoryMb);
   process.stdout.write(`[browser-capture] ${files.length} integration file(s), ` +
-    `--test-concurrency=${concurrency} (cores=${cores}` +
+    `--test-concurrency=${concurrency} (cores=${cores} from ${source}` +
     `${memoryMb === undefined ? "" : `, mem_mb=${memoryMb}`})\n`);
   const result = spawnSync(process.execPath,
-    ["--test", `--test-concurrency=${concurrency}`, ...files], { stdio: "inherit" });
+    ["--test", `--test-concurrency=${concurrency}`, ...files],
+    { stdio: "inherit", env: { ...process.env, PULP_BROWSER_CAPTURE_CONCURRENCY: String(concurrency) } });
   if (result.error) {
     process.stderr.write(`run_integration.mjs: ${result.error.message}\n`);
     return 1;

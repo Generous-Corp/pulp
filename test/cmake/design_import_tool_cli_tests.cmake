@@ -104,11 +104,14 @@ if(_PULP_NODE_FOR_TESTS)
         TIMEOUT 60
         LABELS "parser-import;browser-capture;node")
 
-    # The launcher picks the file concurrency from the machine running the
-    # suite: one Chrome per two cores and per 2 GiB of a declared memory lease,
-    # capped by the file count. A 3-vCPU gate VM therefore runs one file at a
-    # time (three Chrome captures starve it past the capture deadline) and a
-    # 12-vCPU VM runs all of them at once. See run_integration.mjs.
+    # The launcher picks the file concurrency from the share of the machine
+    # the suite is governed to (the tartci lease, PULP_BUILD_JOBS or CTest's
+    # parallel level; a small fixed share when none is set): one Chrome per two
+    # cores and per 2 GiB of a declared memory lease, capped by the file count.
+    # A 3-vCPU gate VM therefore runs one file at a time (three Chrome captures
+    # starve it past the capture deadline), a 12-vCPU lease runs six, and an
+    # ungoverned shared host never runs more than two. The capture deadline
+    # grows with the width chosen. See run_integration.mjs.
     add_test(NAME pulp-browser-capture-node-integration
              COMMAND ${_PULP_NODE_FOR_TESTS}
                      ${CMAKE_SOURCE_DIR}/tools/import-design/browser_capture/run_integration.mjs
