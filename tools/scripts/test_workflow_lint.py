@@ -83,15 +83,18 @@ EDITED_EXCEPTIONS = {".github/workflows/version-skill-check.yml"}
 # closed (see _name_patterns). Each entry was read by hand: build.yml keeps
 # `macos` as a literal alternative and its other legs are named
 # `<matrix.name> [<provider>]`; the control-shipping legs are
-# macos-universal, linux-x64, linux-arm64 and windows-x64.
+# macos-universal, linux-x64, linux-arm64 and windows-x64. The suppression is a
+# blind spot: control-shipping-native.yml is not a registered producer, so
+# a computed leg named after a required context there goes unseen until the
+# generator is read again.
 REVIEWED_COMPUTED_NAMES = {
     (".github/workflows/build.yml", "build"),
     (".github/workflows/control-shipping-native.yml", "native"),
 }
 
-_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 _MATRIX_REF = re.compile(r"\s*matrix\.([\w-]+)\s*")
 _MAX_EXPANSIONS = 500
+_NULLS = ("", "~", "null", "Null", "NULL")
 
 
 def _matrix_values(matrix: object) -> dict[str, list[str]]:
@@ -129,7 +132,14 @@ def _matrix_values(matrix: object) -> dict[str, list[str]]:
     elif include is not None:
         # A string (for example fromJson) or other shape: any key may be set.
         return {}
-    return {k: v for k, v in values.items() if k not in unresolved}
+    resolved = {k: v for k, v in values.items() if k not in unresolved}
+    for key, texts in resolved.items():
+        # A key some combination does not define, and a YAML null, render as
+        # an empty string. The loader hands null back as text, so any spelling
+        # of it counts as possibly empty (over-approximating is safe).
+        if include is not None or any(t in _NULLS for t in texts):
+            texts.append("")
+    return resolved
 
 
 _WILDCARD = None  # stands for "any text" in the value sets below
@@ -169,7 +179,11 @@ def _expression_values(expr: str, values: dict[str, list[str]]) -> set[str | Non
     alternatives: set[str | None] = set()
     for chain in _split_top(expr, ("||",)):
         operands = _split_top(chain, ("&&",))
-        operand = operands[-1]  # earlier operands only gate; a falsy one is empty
+        operand = operands[-1]
+        for earlier in operands[:-1]:
+            # `a && b` is the first falsy operand, or b: collect what `a` can be
+            # when falsy (an unresolved reference may be empty, 0 or false).
+            alternatives |= _falsy_values(earlier)
         if operand.startswith("(") and _balanced(operand):
             alternatives |= _expression_values(operand[1:-1], values)
         elif _QUOTED.fullmatch(operand):
@@ -185,6 +199,39 @@ def _expression_values(expr: str, values: dict[str, list[str]]) -> set[str | Non
         else:
             alternatives.add(_WILDCARD)
     return alternatives
+
+
+def _falsy_values(operand: str) -> set[str | None]:
+    if _QUOTED.fullmatch(operand):
+        return {""} if operand == "''" else set()
+    if operand == "null":
+        return {""}
+    if operand == "false" or operand == "0":
+        return {operand}
+    if operand == "true" or re.fullmatch(r"-?\d+(\.\d+)?", operand):
+        return set()
+    return {"", "false", "0"}
+
+
+def _find_expressions(name: str) -> list[tuple[int, int, str]]:
+    """Locate each `${{ ... }}`; a `}}` inside a quoted string does not end it."""
+    found = []
+    pos = 0
+    while (start := name.find("${{", pos)) != -1:
+        i, quoted = start + 3, False
+        while i < len(name):
+            ch = name[i]
+            if quoted:
+                quoted = ch != "'"
+            elif ch == "'":
+                quoted = True
+            elif name.startswith("}}", i):
+                break
+            i += 1
+        end = min(i + 2, len(name))
+        found.append((start, end, name[start + 3:i]))
+        pos = end
+    return found
 
 
 def _balanced(text: str) -> bool:
@@ -234,13 +281,13 @@ def _name_patterns(
     values = _matrix_values(matrix)
     pieces: list[list[str]] = []
     cursor = 0
-    for found in _EXPRESSION.finditer(name):
-        pieces.append([re.escape(name[cursor:found.start()])])
-        options = _expression_values(found.group(1), values)
+    for start, end, expression in _find_expressions(name):
+        pieces.append([re.escape(name[cursor:start])])
+        options = _expression_values(expression, values)
         pieces.append(
             [".*" if o is None else re.escape(o) for o in options if wildcards or o is not None]
         )
-        cursor = found.end()
+        cursor = end
     pieces.append([re.escape(name[cursor:])])
     patterns = [""]
     for alternatives in pieces:
@@ -513,6 +560,25 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
         for name in ("fromjson", "inputs", "unknown_key", "nonscalar", "merged"):
             with self.subTest(name=name):
                 self.assertEqual(found[f".github/workflows/{name}.yml"], everything)
+
+    def test_names_that_render_empty_or_falsy_are_resolved(self) -> None:
+        head = "on: pull_request\njobs:\n  g:\n    runs-on: x\n"
+        found = self._producers(
+            falsy_and=head + "    name: macos${{ github.head_ref && '-pr' }}\n",
+            sparse_include=head + "    strategy:\n      matrix:\n        os: [a, b]\n"
+            "        include:\n          - os: a\n            suffix: -x\n"
+            "    name: macos${{ matrix.suffix }}\n",
+            overwritten_axis=head + "    strategy:\n      matrix:\n        c: [a]\n"
+            "        s: [-x]\n        include:\n          - c: b\n"
+            "    name: macos${{ matrix.s }}\n",
+            yaml_null=head + "    strategy:\n      matrix:\n        s: [~, -x]\n"
+            "    name: macos${{ matrix.s }}\n",
+            quoted_close=head + "    name: ${{ '}}' && 'macos' }}\n",
+        )
+        for name in ("falsy_and", "sparse_include", "overwritten_axis", "yaml_null",
+                     "quoted_close"):
+            with self.subTest(name=name):
+                self.assertEqual(found[f".github/workflows/{name}.yml"], {"macos"})
 
     def test_dynamic_names_that_cannot_match_are_not_producers(self) -> None:
         head = "on: pull_request\njobs:\n  g:\n    runs-on: x\n"
