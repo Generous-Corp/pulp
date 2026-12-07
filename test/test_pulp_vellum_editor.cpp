@@ -3866,10 +3866,11 @@ template <typename RootView> void check_meter_idle(const char* param) {
     CHECK(level > 0.0f);
     CHECK(repaint_requests() > before);
 
-    // The same reading, and one too close to move the bar, stay clean.
+    // The same reading, republished, stays clean. (The processor's deadband,
+    // not the view, drops readings too close to move the bar.)
     before = repaint_requests();
     view.editor_idle();
-    feed.publish(0.5f * 1.0001f);
+    feed.publish(0.5f);
     view.editor_idle();
     CHECK(meter.level() == level);
     CHECK(repaint_requests() == before);
