@@ -568,6 +568,52 @@ class SettleSessionOnlyRoot final : public ::vellum::view::View {
     }
 };
 
+// A root that defers its presentation until its document has settled.
+class SettleDeferredRoot final : public ::vellum::view::View {
+  public:
+    SettleDeferredRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    void editor_opened() {}
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
+    bool editor_defers_presentation() const {
+        return true;
+    }
+    bool editor_content_ready() const {
+        return g_session != nullptr && !g_session->document_load_pending() &&
+               !g_session->settling();
+    }
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
+// A root painted on the CPU that also offers its session.
+class SettleCpuRoot final : public ::vellum::view::View {
+  public:
+    SettleCpuRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    static bool editor_paints_on_cpu() {
+        return true;
+    }
+    void editor_opened() {}
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
 class SettleHost final : public ::vellum::view::PluginViewHost {
   public:
     ::vellum::view::NativeViewHandle native_handle() override {
@@ -592,8 +638,12 @@ class SettleHost final : public ::vellum::view::PluginViewHost {
         session_settled_at_present.push_back(g_session == nullptr || !g_session->settling());
         return true;
     }
+    void resume_presentation() override {
+        ++resumes;
+    }
     bool attached = false;
     int presents = 0;
+    int resumes = 0;
     std::vector<bool> session_settled_at_present;
 };
 
@@ -627,9 +677,11 @@ struct SettleQueuedBackend {
 struct SettleFixture {
     SettleFixture() {
         ::vellum::view::PluginViewHost::set_factory(
-            [this](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            [this](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
                 auto result = std::make_unique<SettleHost>();
                 host = result.get();
+                use_gpu = options.use_gpu;
+                defer_presentation = options.defer_presentation;
                 return result;
             });
         g_idle_calls = 0;
@@ -646,6 +698,8 @@ struct SettleFixture {
     SettleContext context{port};
     SettleProcessor processor;
     SettleHost* host = nullptr;
+    bool use_gpu = true;
+    bool defer_presentation = false;
 };
 
 } // namespace
@@ -742,6 +796,47 @@ TEST_CASE("a root that offers only the session hook is settled too",
     REQUIRE(editor.attach(f.parent()));
     // No editor_opened(): the host painted when it parented the view, and the
     // settle is still queued.
+    CHECK(f.host->presents == 0);
+    REQUIRE(backend.tasks.size() == 1);
+    backend.run_all();
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(f.host->presents == 1);
+    CHECK(f.host->session_settled_at_present.back());
+    editor.detach();
+}
+
+TEST_CASE("a root that defers presentation is settled, and its gate presents it",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleDeferredRoot> editor(f.context, f.processor);
+    CHECK(f.defer_presentation);
+    REQUIRE(editor.attach(f.parent()));
+    // Not ready at attach: nothing presented, presentation still held.
+    CHECK(f.host->presents == 0);
+    CHECK(f.host->resumes == 0);
+    REQUIRE(backend.tasks.size() == 1);
+    backend.run_all();
+    // The settle made the content ready; the gate, not the settle, showed it.
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(f.host->resumes == 1);
+    CHECK(f.host->presents == 0);
+    editor.detach();
+}
+
+TEST_CASE("a root that paints on the CPU is settled on its CPU host",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleCpuRoot> editor(f.context, f.processor);
+    CHECK_FALSE(f.use_gpu);
+    REQUIRE(editor.attach(f.parent()));
     CHECK(f.host->presents == 0);
     REQUIRE(backend.tasks.size() == 1);
     backend.run_all();
