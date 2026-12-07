@@ -2331,37 +2331,95 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                 "with " + command.name + "(), which the gpu-runtime pin relies on")
 
 
+# Names only the driver defines: its inputs and state, and the originals of the
+# commands it replaces. A computed name that can be one of these is a tell.
+GPU_RUNTIME_DRIVER_NAMES = ("PULP_DRIVER_ROOT", "_pulp_driver_record", "_message", "_include",
+                            "_find_package", "_get_directory_property")
+# Arguments that list every variable, cache entry, command or macro.
+CMAKE_LISTINGS = {"VARIABLES", "CACHE_VARIABLES", "COMMANDS", "MACROS"}
+
+
+def _nested_names(text: str) -> list[str]:
+    """The computed names in `text`: NAME in each ${NAME} whose NAME holds an expansion."""
+    names = []
+    for match in re.finditer(r"\$\{", text):
+        depth, index = 1, match.end()
+        while index < len(text) and depth:
+            if text.startswith("${", index):
+                depth, index = depth + 1, index + 2
+                continue
+            depth += {"}": -1}.get(text[index], 0)
+            index += 1
+        inner = text[match.end():index - 1]
+        if not depth and "${" in inner:
+            names.append(inner)
+    return names
+
+
 def _audit_aware_problems(rel: str, commands: list[cmake_commands.Command],
-                          depth: int = 0) -> list[str]:
+                          unresolvable: frozenset[str] | set[str] = frozenset(),
+                          depth: int = 0, known: dict[str, set[str]] | None = None) -> list[str]:
     """What in a file the driver evaluates can tell the driver from a configure.
 
-    The driver replaces commands, and CMake keeps each original as _<name>;
-    if(COMMAND _message) or get_cmake_property(... COMMANDS) finds them, as a
-    COMMAND test on a computed name could. Code in cmake_language(EVAL CODE)
-    is read the same way.
+    The driver's inputs, its state and the originals of the commands it
+    replaces exist only under it. So a file it evaluates may not name them
+    (GPU_RUNTIME_AUDIT_AWARE), test for a command named _<x> or by a computed
+    name, list the variables, cache entries, commands or macros, or read a
+    variable, test DEFINED or test COMMAND through a computed name that can be
+    one of GPU_RUNTIME_DRIVER_NAMES. A computed name is resolved through the
+    literal values the file sets; one the audit cannot resolve fails closed.
+    Code in cmake_language(EVAL CODE) is read the same way.
     """
+    if known is None:
+        known = {}
     problems = []
     tell = "lets the file behave differently under the audit's driver than in a configure"
+
+    def computed(name_text: str) -> bool:
+        texts = _expand_known(name_text, known, unresolvable)
+        if texts is None:
+            return True
+        for text in texts:
+            parts = CMAKE_EXPANSION.split(text)
+            if not any(parts):
+                return True
+            pattern = ".*".join(re.escape(part) for part in parts)
+            if any(re.fullmatch(pattern, name, re.IGNORECASE) for name in GPU_RUNTIME_DRIVER_NAMES):
+                return True
+        return False
+
     for command in commands:
         values = command.values()
         for value in values:
             if GPU_RUNTIME_AUDIT_AWARE.search(value):
                 problems.append(f"{rel}:{command.line} reads {value!r}, which {tell}")
+            for name_text in _nested_names(value):
+                if computed(name_text):
+                    problems.append(f"{rel}:{command.line} reads a variable through the computed "
+                                    f"name {name_text!r}, which can be the driver's, which {tell}")
         if command.name in ("if", "elseif", "while"):
             for index, value in enumerate(values[:-1]):
                 tested = values[index + 1]
                 if value == "COMMAND" and (tested.startswith("_") or CMAKE_EXPANSION.search(tested)):
                     problems.append(f"{rel}:{command.line} tests for the command {tested!r}, "
                                     f"which {tell}")
-        if command.name == "get_cmake_property" and "COMMANDS" in values[1:2]:
-            problems.append(f"{rel}:{command.line} lists the defined commands, which {tell}")
+                elif value == "DEFINED" and CMAKE_EXPANSION.search(tested) and computed(tested):
+                    problems.append(f"{rel}:{command.line} tests DEFINED {tested!r}, a computed "
+                                    f"name that can be the driver's, which {tell}")
+        if (command.name in ("get_cmake_property", "get_property", "get_directory_property")
+                and CMAKE_LISTINGS & set(values[1:])):
+            problems.append(f"{rel}:{command.line} lists the defined variables, cache entries, "
+                            f"commands or macros, which {tell}")
         if (command.name == "cmake_language" and values[:2] == ["EVAL", "CODE"]
                 and depth < CMAKE_EVAL_DEPTH):
             try:
                 embedded = cmake_commands.tokenize(_unescape_cmake("".join(values[2:])))
             except cmake_commands.CMakeSyntaxError:
-                continue  # _scan_tree_commands reports code it cannot parse.
-            problems += _audit_aware_problems(f"{rel}:{command.line} EVAL", embedded, depth + 1)
+                pass  # _scan_tree_commands reports code it cannot parse.
+            else:
+                problems += _audit_aware_problems(f"{rel}:{command.line} EVAL", embedded,
+                                                  unresolvable, depth + 1, known)
+        _record_literal(command, known, unresolvable)
     return problems
 
 
@@ -2405,7 +2463,11 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
             # The audit runs these files through its own driver. A file that
             # notices it would behave differently in a real configure than the
             # audit saw.
-            problems += _audit_aware_problems(rel, commands)
+            # Taint from this file: the computed names these files read are
+            # function locals set a few lines earlier.
+            local: set[str] = set()
+            _unresolvable_names(commands, local)
+            problems += _audit_aware_problems(rel, commands, frozenset(local))
     # The pin relies on each helper being defined exactly once, in its home file.
     # A tree that defines none (a missing or emptied home file) leaves the call
     # an unknown command, or the audit's own probe with nothing real to run.

@@ -673,6 +673,13 @@ class GpuRuntimePinTests(unittest.TestCase):
                           'if("${CMAKE_ARGV0}")\nendif()',
                           "get_property(_r GLOBAL PROPERTY CMAKE_ROLE)",
                           'cmake_language(EVAL CODE "if(COMMAND _include)\\nendif()")',
+                          'set(_pulp_tell "PULP_DRI")\nstring(APPEND _pulp_tell "VER_ROOT")\n'
+                          "if(NOT DEFINED ${_pulp_tell})\nendif()",
+                          'set(_pulp_tell "PULP_DRI")\nstring(APPEND _pulp_tell "VER_ROOT")\n'
+                          'if("${${_pulp_tell}}")\nendif()',
+                          "get_cmake_property(_c CACHE_VARIABLES)",
+                          "get_cmake_property(_c VARIABLES)",
+                          "get_directory_property(_c VARIABLES)",
                           'if(DEFINED PULP_DRIVER_SHARED_SOURCE)\nendif()',
                           'if("${PULP_DRIVER_ROOT}")\nendif()'):
                 with self.subTest(rel=rel, probe=probe):
@@ -840,6 +847,16 @@ class GpuRuntimePinTests(unittest.TestCase):
                     self.setUp()
                     self.edit(rel, old, new)
                     self.assertFlags(fragment)
+
+    def test_the_driver_leaves_no_input_in_the_cache(self) -> None:
+        probe = "tools/cmake/Probe.cmake"
+        (self.root / probe).write_text(
+            'get_cmake_property(_c CACHE_VARIABLES)\nget_cmake_property(_v VARIABLES)\n'
+            'message(FATAL_ERROR "${_c};${_v}")\n', encoding="utf-8")
+        run = audit.run_gpu_runtime_driver(self.root, probe, "0.2.0")
+        stop = run.calls[-1]
+        self.assertEqual(stop[0], "message", run.output)
+        self.assertNotIn("PULP_DRIVER_", "".join(stop[1]))
 
     def test_the_developers_cmake_environment_does_not_reach_the_probe(self) -> None:
         env = {"CMAKE_GENERATOR": "Ninja-Does-Not-Exist", "CMAKE_TOOLCHAIN_FILE": "/nonexistent.cmake",
