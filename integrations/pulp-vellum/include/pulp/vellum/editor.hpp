@@ -162,10 +162,12 @@ template <typename Options> bool request_caller_presents_first_frame(Options& op
 } // namespace detail
 
 /// When an open is followed by a first-frame settle, whether attach skips its
-/// own present and leaves the settle's frame as the open's only one. Off: the
-/// attach frame shows the host something at once (the editor's background and
-/// whatever the root holds), at the cost of a second drawable per open.
-inline constexpr bool kSkipAttachPresentWhenSettling = false;
+/// own present and leaves the settle's frame as the open's only one. On: the
+/// attach frame and the settled frame otherwise reach the screen within one
+/// refresh of each other, a frame the host composites and replaces at once.
+/// Attach still returns at once; the settle task presents one main-queue turn
+/// later, or attach presents itself when no task can be queued.
+inline constexpr bool kSkipAttachPresentWhenSettling = true;
 
 template <typename ViewType>
 class Editor final : public format::Editor, public format::EditorAttachDiagnostics {

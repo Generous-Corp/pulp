@@ -635,8 +635,9 @@ TEST_CASE("attach returns before the document settles; one main-thread task sett
     pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
     REQUIRE(f.host != nullptr);
     REQUIRE(editor.attach(f.parent()));
-    // Attach presented the open frame and did not evaluate the document.
-    CHECK(f.host->presents == 1);
+    // Attach did not evaluate the document, and left the open's only frame to
+    // the settle task.
+    CHECK(f.host->presents == 0);
     CHECK(session.loads == 0);
     REQUIRE(backend.tasks.size() == 1);
 
@@ -646,8 +647,10 @@ TEST_CASE("attach returns before the document settles; one main-thread task sett
     CHECK(session.loads == 1);
     CHECK(session.rounds_owed == 0);
     CHECK(g_idle_calls == 3);
-    CHECK(f.host->presents == 2);
+    CHECK(f.host->presents == 1);
+    // Every frame the open presented showed the settled document.
     CHECK(f.host->session_settled_at_present.back());
+    REQUIRE(f.host->session_settled_at_present.size() == 1);
     CHECK(backend.tasks.empty());
     editor.detach();
 }
