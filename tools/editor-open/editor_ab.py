@@ -208,7 +208,12 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_star
     step at all the row does not apply (None).
 
     with_starved=True also returns, per run, the set of cadence steps it starved in, and the
-    interaction steps left out because A itself starved in most runs."""
+    interaction steps left out because A itself starved in most runs.
+
+    Known limits: the rules compare medians, so a B regression in a minority of runs is not seen
+    and there is no tail check; a step A never paints is not judged (B cannot show the user fewer
+    frames there than A's one); and INCONCLUSIVE is easy to reach, by design, whenever a step
+    cannot be judged."""
     def inter_names(r):
         return {s["name"] for s in steps(r, interaction)}
 
@@ -296,13 +301,17 @@ def sparse_step_problems(a_runs, b_runs, dropped, key="frame_interval_ms_p95"):
     three painting A runs the step cannot be judged. A step that exists only in B cannot be judged
     either. Returns (problems, unjudgeable), each a list of step descriptions."""
     problems, unjudgeable = [], []
-    a_names = {s["name"] for r in a_runs for s in r["steps"]}
-    b_only = sorted({s["name"] for r in b_runs for s in steps(r, interaction)} - a_names)
-    unjudgeable += [f"{n} (only in B)" for n in b_only]
+    a_inter = {s["name"] for r in a_runs for s in steps(r, interaction)}
+    b_only = sorted({s["name"] for r in b_runs for s in steps(r, interaction)} - a_inter)
+    unjudgeable += [f"{n} (an interaction in B only)" for n in b_only]
     for n in dropped:
-        painted = [sampled(s, key) for r in a_runs for s in r["steps"]
-                   if s["name"] == n and isinstance(s.get("frame_count"), int) and s["frame_count"] >= 2]
-        painted = [x for x in painted if x is not None]
+        painted = []  # per A run that painted every same-named step: its worst interval there
+        for r in a_runs:
+            v = [st for st in r["steps"] if st["name"] == n]
+            xs = [sampled(st, key) if isinstance(st.get("frame_count"), int) and st["frame_count"] >= 2 else None
+                  for st in v]
+            if v and all(x is not None for x in xs):
+                painted.append(max(xs))
         d = [s.get("duration_ms") for r in a_runs for s in r["steps"] if s["name"] == n]
         d = [x for x in d if isinstance(x, (int, float)) and x > 0]
         if len(painted) < 3 or not d:
@@ -317,7 +326,9 @@ def sparse_step_problems(a_runs, b_runs, dropped, key="frame_interval_ms_p95"):
             out, starved = None, False
             for st in v:
                 fc = st.get("frame_count")
-                x = sampled(st, key) if isinstance(fc, int) and fc >= 2 else None
+                if not isinstance(fc, int):
+                    return None, False
+                x = sampled(st, key) if fc >= 2 else None
                 if x is None:
                     dd = st.get("duration_ms")
                     if not isinstance(dd, (int, float)) or dd <= 0:
@@ -566,7 +577,11 @@ def summarize(a_runs, b_runs):
         ma, mb = median(va), median(vb)
         floor = robust_spread(va) if name == "frame_interval_ms_p95" else spread(va)
         verdict = "info"
-        if gated:
+        if gated and name == "frame_interval_ms_p95" and starve:
+            # A definite failure (starvation, or a step judged on its own) stands even when another
+            # step cannot be judged; every problem stays in the note.
+            verdict = "FAIL"
+        elif gated:
             if missing:
                 # Requested and not delivered on some run: neither a value nor not-applicable.
                 verdict = "INCONCLUSIVE"
@@ -580,9 +595,9 @@ def summarize(a_runs, b_runs):
                 verdict = "pass" if mb <= ma + floor + eps else "FAIL"
                 if name == "frame_interval_ms_p95" and starve:
                     verdict = "FAIL"
-                # A floor wider than twice A's median interval cannot see a regression under it:
-                # that is not a pass.
-                if name == "frame_interval_ms_p95" and verdict == "pass" and ma and floor > 2 * ma:
+                # A floor wider than A's median interval cannot see a regression under it: that is
+                # not a pass.
+                if name == "frame_interval_ms_p95" and verdict == "pass" and ma and floor > ma:
                     verdict = "INSENSITIVE"
         row = {"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict}
         if name == "frame_interval_ms_p95" and (starve or frame_dropped or frame_unjudged or verdict == "INSENSITIVE"):
@@ -590,7 +605,7 @@ def summarize(a_runs, b_runs):
                 starve,
                 frame_dropped and f"judged per step (A paints them in few runs): {', '.join(frame_dropped)}",
                 frame_unjudged and f"cannot be judged: {', '.join(frame_unjudged)}",
-                verdict == "INSENSITIVE" and f"floor {floor:.1f} ms is over twice A's median {ma:.1f} ms",
+                verdict == "INSENSITIVE" and f"floor {floor:.1f} ms is over A's median {ma:.1f} ms",
             ) if x)
         rows.append(row)
     cold = {"metric": "load_ms_cold (run 0)", "a": a_runs[0]["load_ms"], "b": b_runs[0]["load_ms"],

@@ -1073,7 +1073,7 @@ class SampleAvailability(unittest.TestCase):
             return r
         rows = {r["metric"]: r for r in editor_ab.summarize(runs(), [extra(r) for r in runs()])}
         self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INCONCLUSIVE")
-        self.assertIn("knob2 (only in B)", rows["frame_interval_ms_p95"]["note"])
+        self.assertIn("knob2 (an interaction in B only)", rows["frame_interval_ms_p95"]["note"])
 
     def test_a_cadence_step_without_a_reference_duration_is_inconclusive(self):
         a = [with_step(r, "knob", duration_ms=0.0) for r in runs()]
@@ -1096,6 +1096,52 @@ class SampleAvailability(unittest.TestCase):
         rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
         self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INSENSITIVE")
         self.assertEqual(editor_ab.verdict_of([rows["frame_interval_ms_p95"]], []), 3)
+
+    def test_a_step_that_is_an_interaction_only_in_the_candidate_is_inconclusive(self):
+        # A records "zoom" as an idle step; B drives it with a drag and shows a 2000 ms gap there.
+        def zoom(r, inter):
+            r = copy.deepcopy(r)
+            s = step("zoom", frame_count=20, frame_interval_ms_p95=2000.0 if inter else 16.7, duration_ms=400.0,
+                     ops=["drag"] if inter else ["idle"], events=5 if inter else 0)
+            r["steps"].append(s)
+            return r
+        rows = {r["metric"]: r for r in editor_ab.summarize([zoom(r, False) for r in runs()],
+                                                            [zoom(r, True) for r in runs()])}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INCONCLUSIVE")
+        self.assertIn("zoom (an interaction in B only)", rows["frame_interval_ms_p95"]["note"])
+
+    def test_starving_exactly_point_three_more_often_fails(self):
+        a = [with_step(r, "knob", frame_count=1) if i < 1 else r for i, r in enumerate(runs(n=10))]
+        b = [with_step(r, "knob", frame_count=1) if i < 4 else r for i, r in enumerate(runs(n=10))]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+
+    def test_a_sparse_step_missing_its_frame_count_in_b_is_not_read_as_starved(self):
+        a = [with_step(r, "live_resize", frame_count=1) if i >= 4 else r for i, r in enumerate(runs(n=10))]
+        b = [with_step(r, "live_resize", frame_count=None) for r in runs(n=10)]
+        rows = {r["metric"]: r for r in editor_ab.summarize(a, b)}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "INCONCLUSIVE")
+        self.assertIn("missing in a B run", rows["frame_interval_ms_p95"]["note"])
+
+    def test_a_failure_stands_when_another_step_cannot_be_judged(self):
+        # B starves the cadence step knob in every run (a definite failure) and also has a step only
+        # it treats as an interaction (unjudgeable): FAIL, with both named.
+        def extra(r):
+            r = copy.deepcopy(r)
+            r["steps"].append(step("zoom", frame_count=20, frame_interval_ms_p95=16.7, duration_ms=400.0,
+                                   ops=["drag"], events=5))
+            return r
+        b = [extra(with_step(r, "knob", frame_count=1)) for r in runs(n=10)]
+        rows = {r["metric"]: r for r in editor_ab.summarize(runs(n=10), b)}
+        self.assertEqual(rows["frame_interval_ms_p95"]["verdict"], "FAIL")
+        note = rows["frame_interval_ms_p95"]["note"]
+        self.assertIn("knob", note)
+        self.assertIn("zoom", note)
+
+    def test_a_floor_over_the_median_is_insensitive(self):
+        vals = [20.0] * 6 + [60.0] * 4
+        a = [with_step(r, "knob", frame_interval_ms_p95=v) for r, v in zip(runs(n=10), vals)]
+        b = [with_step(r, "knob", frame_interval_ms_p95=20.0) for r in runs(n=10)]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INSENSITIVE")
 
     def test_a_step_the_reference_mostly_does_not_paint_is_not_compared(self):
         a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
