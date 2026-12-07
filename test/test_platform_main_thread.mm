@@ -12,7 +12,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -319,16 +318,45 @@ TEST_CASE("repeating timers are not repositioned on each fire", "[platform][main
     }
     const auto before_start = pulp::platform::detail::main_thread_timer_rearms();
     for (auto& t : timers)
-        t->fire_every(10ms);
+        t->fire_every(200ms);
     // Starting is the only reposition: one per timer (the control that the
     // counter sees SetNextFireDate at all).
     REQUIRE(pulp::platform::detail::main_thread_timer_rearms() - before_start == kTimers);
 
     const auto armed = pulp::platform::detail::main_thread_timer_rearms();
-    REQUIRE(pump_until([&] { return fires.load() >= kTimers * 5; }, 5000ms));
+    REQUIRE(pump_until([&] { return fires.load() >= kTimers * 2; }, 3000ms));
     REQUIRE(pulp::platform::detail::main_thread_timer_rearms() == armed);
     for (auto& t : timers)
         t->cancel();
+}
+
+TEST_CASE("multiple native repeat periods keep firing for about a second",
+          "[platform][main-thread][timer][period]") {
+    ensure_app();
+    pump_for(20ms);
+    MainThreadScope scope;
+    constexpr int kFastTimers = 4;
+    constexpr int kSlowTimers = 2;
+    std::atomic<int> fast_fires{0};
+    std::atomic<int> slow_fires{0};
+    std::vector<std::unique_ptr<MainThreadTimer>> timers;
+    for (int i = 0; i < kFastTimers; ++i) {
+        timers.push_back(std::make_unique<MainThreadTimer>(scope, [&] { ++fast_fires; }));
+        timers.back()->fire_every(200ms);
+    }
+    for (int i = 0; i < kSlowTimers; ++i) {
+        timers.push_back(std::make_unique<MainThreadTimer>(scope, [&] { ++slow_fires; }));
+        timers.back()->fire_every(1000ms);
+    }
+
+    REQUIRE(pump_until([&] { return slow_fires.load() >= kSlowTimers; }, 1500ms));
+    // The first callback is one period after arming. Allow one scheduling
+    // interval on either side of the one-second observation window.
+    REQUIRE(fast_fires.load() >= kFastTimers * 4);
+    REQUIRE(fast_fires.load() <= kFastTimers * 7);
+    REQUIRE(slow_fires.load() <= kSlowTimers * 2);
+    for (auto& timer : timers)
+        timer->cancel();
 }
 
 TEST_CASE("a repeating timer keeps its rate after a period change and a stop",
@@ -444,8 +472,9 @@ struct WakeCounter {
 
 // Timers started at different moments keep different phases. Raw run-loop
 // timers each wake the main thread by themselves (N per period); repeating
-// timers aligned to a shared grid fire together. The control is the same
-// shape on raw run-loop timers, measured with the same observer.
+// timers with tolerance let CoreFoundation coalesce nearby deadlines. The
+// control is the same shape on raw run-loop timers, measured with the same
+// observer.
 TEST_CASE("staggered repeating timers share main-thread wake-ups",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
@@ -508,13 +537,14 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
     REQUIRE(wakes < control_wakes * 0.4);
 }
 
-TEST_CASE("repeating timers and one-shots have zero tolerance",
+TEST_CASE("repeating timers use bounded tolerance and one-shots stay exact",
           "[platform][main-thread][rearm][coalesce]") {
     MainThreadScope scope;
     MainThreadTimer timer(scope, [] {});
     for (auto period : {200ms, 10ms, 4ms, 1000ms}) {
         timer.fire_every(period);
-        REQUIRE(timer.tolerance() == 0ms);
+        REQUIRE(timer.tolerance() > 0ms);
+        REQUIRE(timer.tolerance() <= period / 2);
     }
     timer.fire_after(5ms);
     REQUIRE(timer.tolerance() == 0ms);
@@ -527,14 +557,6 @@ TEST_CASE("a repeating timer's first fire stays one period away",
     MainThreadScope scope;
     std::atomic<int> fires{0};
     MainThreadTimer timer(scope, [&] { ++fires; });
-    // Start just after a 200 ms grid point, where rounding the first fire up
-    // to the grid would add almost a whole extra period.
-    for (;;) {
-        const double phase = std::fmod(CFAbsoluteTimeGetCurrent(), 0.2);
-        if (phase > 0.01 && phase < 0.03)
-            break;
-        pump_for(2ms);
-    }
     const auto start = std::chrono::steady_clock::now();
     timer.fire_every(200ms);
     while (fires == 0 && std::chrono::steady_clock::now() - start < 600ms)

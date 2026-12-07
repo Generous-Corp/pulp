@@ -257,13 +257,9 @@ class MainThreadScope {
 };
 
 /// A main-thread timer bound to a MainThreadScope, firing in the common
-/// run-loop modes. Every timer has zero tolerance; timers started at
-/// different moments share wake-ups through the period grid described below.
-/// Repeating timers of 50 ms or more fire their first callback one period
-/// after fire_every(), then move onto a grid of their period on the absolute
-/// clock (the second fire comes between one and two periods after the first,
-/// later ones every period), so same-period timers started at different
-/// moments fire in one run-loop pass from the second fire on.
+/// run-loop modes. Repeating timers use their native run-loop interval and a
+/// bounded tolerance so CoreFoundation can coalesce nearby wake-ups. One-shot
+/// timers have zero tolerance and an exact requested delay.
 ///
 /// It is one-shot and reschedulable: fire_after() replaces any pending fire.
 /// fire_every() repeats until cancel() or another fire_after(). All members
