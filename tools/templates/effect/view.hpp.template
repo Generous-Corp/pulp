@@ -21,7 +21,7 @@ namespace {{NAMESPACE}} {
 // tick; no timer and no frame clock are involved. It marks itself for repaint
 // only when the bar would visibly move, and the processor stops publishing
 // once its bar holds still, so a steady or quiet plug-in draws no frames.
-class OutputMeter final : public ::vellum::view::View {
+class {{CLASS_NAME}}OutputBar final : public ::vellum::view::View {
 public:
     void sample(::vellum::value::ValueFeed* feed) {
         if (feed == nullptr) return; // a host can open the editor without visuals
@@ -81,7 +81,7 @@ public:
         mix_binding_ = ::vellum::view::bind_parameter(*mix_knob_, env.params,
                                                       env.params.resolve("Mix"));
 
-        auto meter = std::make_unique<OutputMeter>();
+        auto meter = std::make_unique<{{CLASS_NAME}}OutputBar>();
         meter->flex().preferred_width = 100.0f;
         meter->flex().preferred_height = 6.0f;
         meter->flex().margin_top = 12.0f;
@@ -93,12 +93,12 @@ public:
     void editor_idle() { output_meter_->sample(visuals_); }
 
     ::vellum::view::Knob& mix_knob() { return *mix_knob_; }
-    OutputMeter& output_meter() { return *output_meter_; }
+    {{CLASS_NAME}}OutputBar& output_meter() { return *output_meter_; }
 
 private:
     ::vellum::view::Knob* mix_knob_ = nullptr;
     ::vellum::view::ParameterBinding mix_binding_;
-    OutputMeter* output_meter_ = nullptr;
+    {{CLASS_NAME}}OutputBar* output_meter_ = nullptr;
     ::vellum::value::ValueFeed* visuals_ = nullptr;
 };
 
