@@ -505,10 +505,17 @@ class SettleSession final : public ::vellum::view::ScriptedEditorSession {
         return false;
     }
     int evaluated_on_poll = 0;
+    bool load_ok = true;
+    // Run inside complete_pending_load() and poll(): script that closes the
+    // editor or swaps the session.
+    std::function<void()> on_load;
+    std::function<void()> on_poll;
     // As ScriptedUiSession: a poll evaluates a deferred document, and each
     // later poll serves one settle round.
     bool poll(std::string* = nullptr) override {
         ++polls;
+        if (on_poll)
+            on_poll();
         if (pending) {
             pending = false;
             ++evaluated_on_poll;
@@ -520,10 +527,14 @@ class SettleSession final : public ::vellum::view::ScriptedEditorSession {
     bool settling() const noexcept override {
         return !pending && rounds_owed > 0;
     }
-    bool complete_pending_load(std::string* = nullptr) override {
+    bool complete_pending_load(std::string* error = nullptr) override {
         ++loads;
         pending = false;
-        return true;
+        if (on_load)
+            on_load();
+        if (!load_ok && error)
+            *error = "document threw";
+        return load_ok;
     }
     void release_root() noexcept override {}
     void set_host_kind(std::string) override {}
@@ -845,6 +856,58 @@ TEST_CASE("a root that paints on the CPU is settled on its CPU host",
     CHECK(f.host->presents == 1);
     CHECK(f.host->session_settled_at_present.back());
     editor.detach();
+}
+
+// Attach left the open's frame to the settle task, so every way the task can
+// end while the editor is still attached presents exactly once.
+TEST_CASE("the settle task presents the open however the settle ends",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    SettleSession other;
+    other.pending = false;
+    other.rounds_owed = 0;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    REQUIRE(f.host->presents == 0);
+    REQUIRE(backend.tasks.size() == 1);
+
+    SECTION("the root holds no session by the time the task runs") {
+        g_session = nullptr;
+    }
+    SECTION("the root's session was replaced before the task runs") {
+        g_session = &other;
+    }
+    SECTION("evaluating the document replaces the session") {
+        session.on_load = [&] { g_session = &other; };
+    }
+    SECTION("the document fails to load") {
+        session.load_ok = false;
+    }
+    SECTION("the document settled before the task runs") {
+        session.pending = false;
+        session.rounds_owed = 0;
+    }
+    backend.run_all();
+    CHECK(f.host->presents == 1);
+    editor.detach();
+}
+
+TEST_CASE("an editor closed by its own settle round is not presented",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    session.on_poll = [&] { editor.detach(); };
+    backend.run_all();
+    CHECK(session.loads == 1);
+    CHECK(session.polls == 1);
+    CHECK(f.host->presents == 0);
 }
 
 TEST_CASE("without a main-thread backend the open keeps the idle-driven settle",

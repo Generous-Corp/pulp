@@ -553,41 +553,46 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                               view.editor_first_frame_session()
                           } -> std::convertible_to<::vellum::view::ScriptedEditorSession*>;
                       }) {
-            if (!attached_ || closing_ || invalidated_ || host_ == nullptr || root_ == nullptr)
-                return;
-            ::vellum::view::ScriptedEditorSession* session = root_->editor_first_frame_session();
-            if (session == nullptr)
-                return;
             const std::shared_ptr<bool> alive = alive_;
             const std::uint64_t generation = attach_generation_;
-            // The pump is the idle work a frame runs for this root; a root
-            // without editor_idle() is pumped by polling its session. Either
-            // may close the editor, which ends the settle.
-            auto pump = [&]() -> bool {
-                if constexpr (requires(ViewType& view) { view.editor_idle(); }) {
-                    root_->editor_idle();
-                } else {
-                    (void)session->poll();
-                }
-                return *alive && generation == attach_generation_ && attached_ &&
-                       root_ != nullptr && root_->editor_first_frame_session() == session;
+            // Still the attachment this task was queued for: not destroyed,
+            // closed, reattached or closing.
+            auto on_this_attach = [&]() -> bool {
+                return *alive && generation == attach_generation_ && attached_ && !closing_ &&
+                       !invalidated_ && host_ != nullptr && root_ != nullptr;
             };
-            FirstFrameSettleResult result;
-            {
-                PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
-                // Evaluating the document runs script, which may close the
-                // editor or replace its session: checked before any round.
-                auto still_open = [&]() -> bool {
-                    return *alive && generation == attach_generation_ && attached_ &&
-                           root_ != nullptr && root_->editor_first_frame_session() == session;
+            if (!on_this_attach())
+                return;
+            if (::vellum::view::ScriptedEditorSession* session =
+                    root_->editor_first_frame_session()) {
+                // The settle ends early when the editor closes or its session
+                // changes; evaluating the document runs script, which can do
+                // either, so that is checked before any round as well.
+                auto same_session = [&]() -> bool {
+                    return on_this_attach() && root_->editor_first_frame_session() == session;
                 };
-                result =
-                    settle_first_frame(*session, pump, first_frame_settle_bounds(), still_open);
+                // The pump is the idle work a frame runs for this root; a root
+                // without editor_idle() is pumped by polling its session.
+                auto pump = [&]() -> bool {
+                    if constexpr (requires(ViewType& view) { view.editor_idle(); }) {
+                        root_->editor_idle();
+                    } else {
+                        (void)session->poll();
+                    }
+                    return same_session();
+                };
+                FirstFrameSettleResult result;
+                {
+                    PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
+                    result = settle_first_frame(*session, pump, first_frame_settle_bounds(),
+                                                same_session);
+                }
+                if (result.load_failed)
+                    runtime::log_error("Vellum editor: document failed to load: {}", result.error);
             }
-            if (result.load_failed)
-                runtime::log_error("Vellum editor: document failed to load: {}", result.error);
-            if (result.stopped_by_pump || !*alive || generation != attach_generation_ ||
-                !attached_ || host_ == nullptr)
+            // However the settle ended, an editor still on this attachment
+            // shows its open now: attach may have left that frame to this task.
+            if (!on_this_attach())
                 return;
             // A deferred root keeps its readiness gate: the settle only
             // brings its content forward, and the gate decides when it shows.
