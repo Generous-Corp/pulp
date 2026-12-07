@@ -2169,6 +2169,16 @@ class BumpPrLivenessTest(unittest.TestCase):
                 self.assertFalse(self._hold_for(
                     [f"findings\n\nverdict: HOLD head:{full_head[:length]}"], head=full_head))
 
+    def test_malformed_head_is_unreadable_not_unheld(self) -> None:
+        # 13441-r7-f7: a malformed head cannot be matched by any verdict, so
+        # it must read as unknown (None) rather than as an unheld head.
+        for head in ("g" * 64, "z" * 40, "a" * 63 + "-", "a" * 41, "a" * 39):
+            with self.subTest(head=head):
+                self.assertIsNone(self._hold_for(
+                    [f"findings\n\nverdict: HOLD head:{head}"], head=head))
+        self.assertTrue(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{'c' * 64}"], head="C" * 64))
+
     def test_later_approval_at_current_head_clears_a_hold(self) -> None:
         self.assertFalse(self._hold_for(
             [f"verdict: HOLD head:{self.HEAD}",

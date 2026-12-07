@@ -1027,6 +1027,27 @@ def main() -> int:
                 )
             )
 
+        # 13441-r7-f9: a null, non-string or malformed sha in a contents
+        # response is a refusal, not a TypeError in the digest helper.
+        for bad_sha in (None, 7, "", "z" * 64, protected_blobs[v2.SUPPORT_MATRIX][:40]):
+            def malformed_sha(command: list[str], bad_sha: Any = bad_sha) -> Any:
+                endpoint = command[2]
+                if "/compare/" in endpoint:
+                    return {
+                        "base_commit": {"sha": POLICY_PULP_SHA},
+                        "merge_base_commit": {"sha": POLICY_PULP_SHA},
+                        "status": "ahead", "ahead_by": 1, "behind_by": 0,
+                    }
+                path = endpoint.split("/contents/", 1)[1].split("?ref=", 1)[0]
+                sha = bad_sha if path == v2.SUPPORT_MATRIX else protected_blobs[path]
+                return {"type": "file", "path": path, "sha": sha}
+
+            with mock.patch.object(v2, "_command_json", side_effect=malformed_sha):
+                errors = v2.protected_required_coverage_errors(
+                    policy, root, SHA, "ghapp",
+                )
+                assert any(v2.SUPPORT_MATRIX in error for error in errors), (bad_sha, errors)
+
         def post_revision_addition(command: list[str]) -> dict[str, Any]:
             endpoint = command[2]
             if "/compare/" in endpoint:

@@ -10,8 +10,10 @@
 # code. The path is the physical one (a worktree reached through a symlink is
 # trusted at its real location), and a .mise.toml that is itself a symlink is
 # never trusted, since its target could be anywhere. Never fails the checkout.
+# A clone's "previous HEAD" is the all-zero ID at the native width.
 null_sha=0000000000000000000000000000000000000000
-[ "${1:-}" = "$null_sha" ] && [ "${3:-}" = 1 ] || exit 0
+case "${1:-}" in "$null_sha"|"$null_sha"000000000000000000000000) ;; *) exit 0 ;; esac
+[ "${3:-}" = 1 ] || exit 0
 dir="$(pwd -P)" || exit 0
 config="$dir/.mise.toml"
 [ -f "$config" ] || exit 0

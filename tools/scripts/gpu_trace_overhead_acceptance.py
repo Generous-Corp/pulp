@@ -41,14 +41,14 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
-try:
-    from clean_lane_builds import is_object_id
-except ImportError:
-    _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
-    def is_object_id(value: str) -> bool:
-        """Accept one full lowercase SHA-1 or SHA-256 Git object ID."""
-        return _OBJECT_ID.fullmatch(value) is not None
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
 
 
 
@@ -86,10 +86,14 @@ NON_HUMAN_IDENTITY_TOKENS = frozenset({
 NON_HUMAN_IDENTITY_PHRASES = frozenset({
     "artificialintelligence", "reasoningsystem",
 })
+# Every sibling module the recorder or verifier loads must appear here, or the
+# executing-source proof omits code that ran (a test enforces this).
 A2T_EXECUTING_SOURCE_PATHS = frozenset({
     "tools/scripts/gpu_trace_overhead_acceptance.py",
     "tools/scripts/verify_gpu_trace_overhead_acceptance.py",
+    "tools/scripts/connected_git_history.py",
     "tools/scripts/json_schema_lite.py",
+    "tools/scripts/script_argv.py",
     "tools/scripts/sdk_capability_handoff.py",
     "tools/scripts/sdk_provenance.py",
 })
@@ -134,6 +138,11 @@ A2T_ANALYZER_SOURCE_PATHS = {
 A2T_SCOPE_MANIFEST_PATH = "tools/scripts/gpu_trace_overhead_scope.json"
 # Immutable authority for scope discovery, accepted implementation identity,
 # blob deltas, and producer attribution.  It must never move for history cost.
+# These anchors, and the accepted stable patch id in the scope manifest, are
+# SHA-1 IDs of the canonical Pulp history. Local source sealing supports
+# SHA-256 repositories, but the full A2T scope proof does not: in a SHA-256
+# history the anchors do not resolve and the proof fails closed until
+# equivalent protected SHA-256 anchors are pinned.
 A2T_SCOPE_BASE = "d694994433aec73396caffd8bb10bdc77e15379f"
 # Rolling diagnostic-history pin.  Re-pin on protected main when the 75%
 # headroom guard fires, retaining roughly 25% of the bounded window.
@@ -775,6 +784,17 @@ def plan_identity(
         raise ValueError("planning repository does not use the canonical pulp-planning origin")
     if not is_object_id(revision) or not valid_lower_hex(expected_sha256, 64):
         raise ValueError("plan revision and SHA-256 must be exact lowercase digests")
+    # A 40-hex value in a SHA-256 repository is an abbreviation; bind only the
+    # full commit ID Git resolves.
+    try:
+        resolved = _git_text(
+            planning_repository, "rev-parse", "--verify", "--end-of-options",
+            f"{revision}^{{commit}}",
+        )
+    except ValueError:
+        resolved = ""
+    if resolved != revision:
+        raise ValueError("plan revision is not the full commit ID Git resolves it to")
     completed = subprocess.run(
         ["git", "-C", str(planning_repository), "show", f"{revision}:{PLAN_PATH}"],
         check=False,
@@ -1455,6 +1475,8 @@ def retain_git_source_tree(
     object_format = _git_text(repository, "rev-parse", "--show-object-format")
     if object_format not in {"sha1", "sha256"}:
         raise ValueError(f"exact source sealing does not support Git object format {object_format}")
+    # Every ID in the inventory has the repository's native width.
+    object_width = 40 if object_format == "sha1" else 64
     completed = subprocess.run(
         ["git", "ls-tree", "-rz", "-r", revision],
         cwd=repository, check=False, capture_output=True,
@@ -1475,7 +1497,7 @@ def retain_git_source_tree(
         path = Path(relative)
         if (
             path.is_absolute() or ".." in path.parts or path.as_posix() != relative
-            or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", blob)
+            or not valid_lower_hex(blob, object_width)
         ):
             raise ValueError(f"unsafe exact source inventory for {label}")
         if mode == "160000" and kind == "commit":
@@ -3408,8 +3430,11 @@ def _stable_patch_id(repository: Path, revision: str) -> str:
         ["git", "-C", str(repository), "show", revision],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )
+    # patch-id hashes with the object format of the repository it runs in (a
+    # SHA-256 repository gives 64 hex), so run it in ``repository``, never in
+    # whatever directory this process started from.
     patch_id_run = subprocess.run(
-        ["git", "patch-id", "--stable"], input=patch.stdout,
+        ["git", "-C", str(repository), "patch-id", "--stable"], input=patch.stdout,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )
     if patch.returncode != 0 or patch_id_run.returncode != 0 or not patch_id_run.stdout:
@@ -3419,8 +3444,11 @@ def _stable_patch_id(repository: Path, revision: str) -> str:
         else patch_id_run.stdout
     )
     patch_id = output.split()[0]
-    # patch-id is Git’s fixed 40-character diff identity, not an object ID.
-    if not valid_lower_hex(patch_id, 40):
+    # The width follows the repository's object format. The accepted A2T
+    # manifest pins a SHA-1 patch id, so a SHA-256 history never matches it
+    # and the scope proof fails closed (see the anchor note above).
+    width = 64 if _git_text(repository, "rev-parse", "--show-object-format") == "sha256" else 40
+    if not valid_lower_hex(patch_id, width):
         raise ValueError("accepted A2T implementation has an invalid stable patch id")
     return patch_id
 

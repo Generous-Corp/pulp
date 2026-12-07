@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -229,7 +230,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cheap-first: {why}; the native matrix starts at once")
         _write_output("pass", why)
         return 0
-    if len(args.sha) not in (40, 64):
+    # A full lowercase SHA-1 (40) or SHA-256 (64) commit ID; never a prefix.
+    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.sha or "") is None:
         reason = f"no head sha to read ({args.sha!r})"
         print(f"::warning title=cheap-first::{reason}; starting the native matrix")
         _write_output("unknown", reason)

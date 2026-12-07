@@ -2051,12 +2051,14 @@ PRUNED = "0" * 40
 class PrunedSourceFixture(unittest.TestCase):
     """A history where ``pruned`` changes no exported path, so the rewrite prunes it."""
 
+    OBJECT_FORMAT = "sha1"
+
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.addCleanup(self.td.cleanup)
         self.repo = Path(self.td.name) / "repo"
         self.repo.mkdir()
-        self.git("init", "-q")
+        self.git("init", "-q", f"--object-format={self.OBJECT_FORMAT}")
         (self.repo / "tools" / "scripts").mkdir(parents=True)  # spelled in parts: not a script input
         self.base = self.commit({"a.txt": "a1\n", "b.txt": "b1\n", "tools/scripts/vellum_closure.py": "tool\n"})
         self.source = self.commit({"a.txt": "a2\n"})
@@ -2073,7 +2075,7 @@ class PrunedSourceFixture(unittest.TestCase):
         self.git("commit", "-q", "-m", message or ",".join(files))
         return self.git("rev-parse", "HEAD")
 
-    def mapped(self, commit):
+    def mapped(self, commit, pruned=PRUNED):
         """The maps git-filter-repo writes for this history, without running it; (dir, mirror commit).
 
         Exporting only ``a.txt``, ``base`` and ``source`` each get a rewritten
@@ -2085,11 +2087,12 @@ class PrunedSourceFixture(unittest.TestCase):
         """
         history = [self.base, self.source, self.pruned]
         upto = history[:history.index(commit) + 1]
-        kept = {self.base: "1" * 40, self.source: "2" * 40}
+        width = len(self.base)
+        kept = {self.base: "1" * width, self.source: "2" * width}
         path = Path(self.td.name) / f"mapped-{commit[:8]}"
         path.mkdir()
         (path / "commit-map").write_text(
-            "old new\n" + "".join(f"{c} {kept.get(c, PRUNED)}\n" for c in upto), encoding="utf-8")
+            "old new\n" + "".join(f"{c} {kept.get(c, pruned)}\n" for c in upto), encoding="utf-8")
         mirror = kept[[c for c in upto if c in kept][-1]]
         (path / "ref-map").write_text(f"old new ref\n{commit} {mirror} refs/heads/export-source\n", encoding="utf-8")
         return path, mirror
@@ -2115,6 +2118,32 @@ class PrunedSourceFixture(unittest.TestCase):
         elif ref_map is not False:
             (path / "ref-map").write_text(ref_map, encoding="utf-8")
         return path
+
+
+class PrunedSha256SourceTests(PrunedSourceFixture):
+    """13441-r7-f10: a SHA-256 history, with either width of the pruned zero ID."""
+
+    OBJECT_FORMAT = "sha256"
+
+    def test_pruned_sha256_commit_is_accepted_with_either_zero_width(self):
+        from vellum_closure import export_source_mapping
+        self.assertEqual(len(self.pruned), 64)
+        # git-filter-repo writes 40 zeros even here; a native-width zero ID
+        # must be recognized too rather than fall into the direct-map check.
+        for zero in ("0" * 40, "0" * 64):
+            with self.subTest(width=len(zero)):
+                fr, mirror_sha = self.mapped(self.pruned, pruned=zero)
+                _data, _ref_map, record = export_source_mapping(
+                    fr, self.pruned, mirror_sha, self.repo, ["a.txt"])
+                self.assertEqual(record["sha"], self.source)
+                self.assertEqual(record["proof"]["commit_map_rows"],
+                                 [f"{self.pruned} {zero}", f"{self.source} {mirror_sha}"])
+
+    def mapped(self, commit, pruned=PRUNED):
+        path, mirror = super().mapped(commit, pruned)
+        target = path.with_name(path.name + f"-{len(pruned)}")
+        path.rename(target)
+        return target, mirror
 
 
 class PrunedSourceRefusalTests(PrunedSourceFixture):

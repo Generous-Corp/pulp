@@ -250,9 +250,12 @@ class QueueRebaseHintTests(unittest.TestCase):
 
     def test_new_branch_and_delete_records_are_ignored(self) -> None:
         head = self.repo.rev("HEAD")
+        zero64 = "0" * 64  # Git's native-width zero ID in a SHA-256 repository
         for record in (
             f"refs/heads/feature {head} refs/heads/feature {ZERO}\n",
             f"(delete) {ZERO} refs/heads/feature {head}\n",
+            f"refs/heads/feature {head} refs/heads/feature {zero64}\n",
+            f"(delete) {zero64} refs/heads/feature {head}\n",
         ):
             res = subprocess.run(
                 [sys.executable, str(SCRIPT), "--root", str(self.repo.dir)],
@@ -260,6 +263,22 @@ class QueueRebaseHintTests(unittest.TestCase):
             )
             self.assertQuiet(res)
         self.assertEqual(self.repo.lookups(), 0)
+
+    def test_sha256_zero_ids_are_new_branches_and_deletions(self) -> None:
+        # Git sends the all-zero ID at the repository's native width, so a
+        # SHA-256 new branch or deletion is skipped exactly like a SHA-1 one,
+        # including by --refuse-queued, which would otherwise look the PR up.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("prepush_queue_rebase_hint_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        head = "a" * 64
+        for zero in ("0" * 40, "0" * 64):
+            records = (f"refs/heads/feature {head} refs/heads/feature {zero}\n"
+                       f"(delete) {zero} refs/heads/feature {head}\n")
+            self.assertEqual(list(module.update_records(records)), [], len(zero))
+        control = f"refs/heads/feature {head} refs/heads/feature {'b' * 64}\n"
+        self.assertEqual(list(module.update_records(control)), [("feature", head, "b" * 64)])
 
 
 class QueuedPrGuardHookTests(unittest.TestCase):

@@ -46,17 +46,18 @@ CODE_OWNED_DIGESTS = {
 # the registry the moment upstream moves, and an abbreviated SHA cannot be
 # resolved by a shallow fetch and is ambiguous as the repository grows.
 FULL_COMMIT_PATTERN = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
-# Mixed hex of any length below 40 is an abbreviated commit. An all-digit
+# Mixed hex of any length up to 64 that is not a full lowercase SHA-1 (40) or
+# SHA-256 (64) ID is an abbreviated (or non-canonical) commit. An all-digit
 # string is let through because date- and number-style release tags
 # ("20240101") are common and indistinguishable from a digit-only prefix.
-SHORT_COMMIT_PATTERN = re.compile(r"^(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{4,39}$")
+SHORT_COMMIT_PATTERN = re.compile(r"^(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{4,64}$")
 BRANCH_NAMES = {"master", "main", "develop", "dev", "trunk", "head", "gh-pages", "latest"}
 
 
 def git_tag_pin_error(git_tag: object) -> str | None:
     """Return why ``git_tag`` is not an immutable pin, or None when it is."""
     if not isinstance(git_tag, str) or not git_tag.strip():
-        return "fetch.git_tag must be a non-empty release tag or full 40-hex commit"
+        return "fetch.git_tag must be a non-empty release tag or full 40- or 64-hex commit"
     tag = git_tag.strip()
     if tag != git_tag:
         return f"fetch.git_tag '{git_tag}' has surrounding whitespace"
@@ -64,10 +65,13 @@ def git_tag_pin_error(git_tag: object) -> str | None:
         return None
     if tag.lower() in BRANCH_NAMES or tag.startswith("refs/heads/"):
         return (f"fetch.git_tag '{tag}' is a branch name; pin a release tag or a "
-                "full 40-hex commit instead")
+                "full 40- or 64-hex commit instead")
     if SHORT_COMMIT_PATTERN.match(tag):
+        if len(tag) in (40, 64):
+            return (f"fetch.git_tag '{tag}' is a commit ID that is not lowercase; "
+                    "use the full lowercase commit")
         return (f"fetch.git_tag '{tag}' is an abbreviated commit; use the full "
-                "40-hex commit")
+                "40- or 64-hex commit")
     return None
 
 

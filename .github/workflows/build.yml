@@ -1704,7 +1704,7 @@ jobs:
                   group_parent_count=$((group_parent_count + 1))
                 done < <(
                   git cat-file -p "$EVENT_HEAD_SHA" 2>/dev/null \
-                    | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                    | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                 )
                 if [ "$base" = "$MERGE_GROUP_BASE_SHA" ] \
                     && [ "$group_parent_count" -eq 2 ] \
@@ -1720,7 +1720,7 @@ jobs:
                     candidate_parent_count=$((candidate_parent_count + 1))
                   done < <(
                     git cat-file -p "$candidate" 2>/dev/null \
-                      | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                      | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                   )
                   if [ "$candidate_parent_count" -eq 1 ]; then
                     candidate_base="${candidate_parents[0]}"
@@ -1737,7 +1737,7 @@ jobs:
                         cumulative_parent_count=$((cumulative_parent_count + 1))
                       done < <(
                         git cat-file -p "$base" 2>/dev/null \
-                          | sed -n 's/^parent \([0-9a-f]\{40\}\)$/\1/p'
+                          | sed -nE 's/^parent ([0-9a-f]{40}|[0-9a-f]{64})$/\1/p'
                       )
                       if [ "$cumulative_parent_count" -eq 2 ] \
                           && [ "${cumulative_parents[0]}" = "$candidate_base" ]; then

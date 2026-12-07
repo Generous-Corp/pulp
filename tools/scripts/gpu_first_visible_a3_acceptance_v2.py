@@ -291,7 +291,7 @@ def git_blob_digest(data: bytes, expected: str = "") -> str:
 
     A 64-hex ``expected`` ID selects the SHA-256 object format; anything else is SHA-1.
     """
-    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    algorithm = hashlib.sha256 if isinstance(expected, str) and len(expected) == 64 else hashlib.sha1
     return algorithm(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
 
@@ -1145,7 +1145,15 @@ def protected_required_coverage_errors(
                     f"required coverage lookup failed at {label}: {path}: {error}"
                 )
                 continue
-            expected_blob = git_blob_digest(artifact_bytes, contents.get("sha", ""))
+            returned_blob = contents.get("sha") if isinstance(contents, dict) else None
+            # Validate the returned ID before it selects the digest algorithm:
+            # a null or malformed sha is a refusal, not a TypeError.
+            if not isinstance(returned_blob, str) or not GIT_SHA.fullmatch(returned_blob):
+                errors.append(
+                    f"required coverage lookup returned no exact blob ID at {label}: {path}"
+                )
+                continue
+            expected_blob = git_blob_digest(artifact_bytes, returned_blob)
             if (
                 contents.get("type") != "file"
                 or contents.get("path") != path

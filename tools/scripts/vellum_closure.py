@@ -2938,8 +2938,13 @@ def export_source_mapping(filter_repo_dir: Path, pulp_sha: str, mirror_sha: str,
         raise SystemExit(f"git-filter-repo wrote no commit map: {commit_map_src}")
     data = commit_map_src.read_bytes()
     rows = read_commit_map(data)
-    if (pulp_sha, PRUNED_SHA) not in rows:
+    # git-filter-repo writes a 40-zero "deleted" ID even in a SHA-256
+    # repository; accept the native-width zero ID too, should a release emit it.
+    pruned_ids = [zero for zero in dict.fromkeys((PRUNED_SHA, "0" * len(pulp_sha)))
+                  if (pulp_sha, zero) in rows]
+    if not pruned_ids:
         return export_commit_map(commit_map_src, pulp_sha, mirror_sha), None, None
+    pruned_id = pruned_ids[0]
     ref_map_src = filter_repo_dir / "ref-map"
     if not ref_map_src.is_file():
         raise SystemExit(f"git-filter-repo pruned {pulp_sha} and wrote no ref map: {ref_map_src}")
@@ -2968,7 +2973,7 @@ def export_source_mapping(filter_repo_dir: Path, pulp_sha: str, mirror_sha: str,
     return data, ref_map, {
         "sha": source,
         "proof": {
-            "commit_map_rows": [f"{pulp_sha} {PRUNED_SHA}", f"{source} {mirror_sha}"],
+            "commit_map_rows": [f"{pulp_sha} {pruned_id}", f"{source} {mirror_sha}"],
             "ref_map_row": " ".join(ref_row),
             "source_is_ancestor": True,
             "exported_paths_equal": True,

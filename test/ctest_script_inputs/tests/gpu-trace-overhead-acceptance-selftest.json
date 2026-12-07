@@ -14,7 +14,9 @@
    "inspect/src/control_gpu_health_provider.cpp",
    "test/fixtures/perfetto-gpu/first-frame-pipeline-upload-stall.pftrace",
    "tools/cli/gpu_probe/src/dpr_measurement_session.cpp",
+   "tools/scripts/clean_lane_builds.py",
    "tools/scripts/git_read_memo.py",
+   "tools/scripts/gpu_trace_overhead_acceptance.py",
    "tools/scripts/test_gpu_trace_overhead_acceptance.py"
   ],
   "kind": "python"

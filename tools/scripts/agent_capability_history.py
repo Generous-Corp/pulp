@@ -824,7 +824,7 @@ def _resolve_protected_comparison(
             if (
                 candidate is None
                 and isinstance(before, str)
-                and before != "0" * 40
+                and before not in ("0" * 40, "0" * 64)  # new-ref sentinel, either width
             ):
                 candidate = before
         except (OSError, json.JSONDecodeError, TypeError) as error:

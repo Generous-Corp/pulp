@@ -261,7 +261,7 @@ def sha256_bytes(data: bytes) -> str:
 def git_blob_oid(data: bytes, expected: str = "") -> str:
     """Git blob ID of ``data``; a 64-hex ``expected`` selects the SHA-256 object format."""
     prefix = f"blob {len(data)}\0".encode("ascii")
-    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    algorithm = hashlib.sha256 if isinstance(expected, str) and len(expected) == 64 else hashlib.sha1
     return algorithm(prefix + data).hexdigest()
 
 

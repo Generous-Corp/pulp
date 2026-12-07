@@ -51,10 +51,12 @@ def run(*args: str | Path, cwd: Path | None = None, check: bool = True,
 
 
 class Fixture:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, object_format: str = "sha1") -> None:
         self.repo = root / "repo"
         self.repo.mkdir()
-        run("git", "init", "-q", "-b", "main", cwd=self.repo)
+        self.producer_command: list[str | Path] = ["python3", PRODUCER]
+        run("git", "init", "-q", "-b", "main", f"--object-format={object_format}",
+            cwd=self.repo)
         run("git", "config", "user.name", "GPU Health Test", cwd=self.repo)
         run("git", "config", "user.email", "gpu-health@example.invalid", cwd=self.repo)
         # A throwaway fixture repository must not inherit the developer's signing
@@ -132,7 +134,7 @@ class Fixture:
     ) -> subprocess.CompletedProcess:
         output = output or self.repo / self.attestation_path
         signing_key = signing_key or self.key
-        return run("python3", PRODUCER,
+        return run(*self.producer_command,
             "--repository", self.repo,
             "--health-result", self.health_path,
             "--output", output,
@@ -297,6 +299,51 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
         attestation["implementation_revision"] = "a" * 64
         attestation["evidence_publication_revision"] = "b" * 64
         verifier.validate_shape(attestation)
+
+    def test_sha256_repository_signs_and_verifies_full_ids_only(self) -> None:
+        # 13441-r7-f4: in a SHA-256 repository a 40-hex value is an
+        # abbreviation. The producer must refuse to sign one, and the verifier
+        # must refuse a signed one, even though Git resolves both.
+        root = Path(self.temp.name) / "sha256"
+        root.mkdir()
+        fixture = Fixture(root, object_format="sha256")
+        self.assertEqual(len(fixture.implementation), 64)
+        self.assertEqual(len(fixture.evidence), 64)
+        verified = fixture.verify()
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+        full_implementation = fixture.implementation
+        output = root / "abbreviated.json"
+        refused = fixture.produce(fixture.evidence[:40], CREATED, output=output)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("evidence publication revision is not the full commit ID",
+                      refused.stderr)
+        fixture.implementation = full_implementation[:40]
+        refused = fixture.produce(fixture.evidence, CREATED, output=output)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("implementation revision is not the full commit ID",
+                      refused.stderr)
+
+        # Sign abbreviated values with the producer's exact-ID check removed,
+        # publish them, and require the verifier to refuse on its own.
+        bypass = root / "bypass_producer.py"
+        bypass.write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(HERE)!r})\n"
+            "import gpu_health_run_attestation as producer\n"
+            "producer.exact_commit = lambda repo, revision: revision\n"
+            "sys.argv[0] = producer.__file__\n"
+            "raise SystemExit(producer.main())\n",
+            encoding="utf-8")
+        fixture.producer_command = ["python3", bypass]
+        signed = fixture.produce(fixture.evidence[:40], CREATED)
+        self.assertEqual(signed.returncode, 0, signed.stdout + signed.stderr)
+        fixture.commit("publish abbreviated attestation")
+        fixture.attestation = fixture.head()
+        run("git", "branch", "-f", "protected", fixture.attestation, cwd=fixture.repo)
+        result = fixture.verify()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("is not the full commit ID", result.stdout + result.stderr)
 
     def test_protected_authenticated_run_verifies(self) -> None:
         result = self.fixture.verify()
@@ -936,19 +983,29 @@ class GpuHealthRunAttestationTest(unittest.TestCase):
                 self.assertIn(expected, verified.stderr)
 
 
-class ObjectIdFallbackTest(unittest.TestCase):
-    def test_verifier_imports_without_clean_lane_builds(self) -> None:
+class VerifierBindsEveryLoadedModuleTest(unittest.TestCase):
+    def test_verifier_loads_only_bound_dependencies(self) -> None:
+        # 13441-r7-f1: the verifier binds itself plus VERIFIER_DEPENDENCIES,
+        # so it must not import any other sibling module (it once took its
+        # object-ID predicate from clean_lane_builds).
         code = (
-            "import sys; sys.modules['clean_lane_builds'] = None; "
-            "sys.path.insert(0, %r); "
+            "import os, sys; here = os.path.realpath(sys.argv[1]); "
+            "sys.path.insert(0, here); "
             "import verify_gpu_health_run_attestation as v; "
-            "assert v.is_object_id('a' * 40); "
-            "assert v.is_object_id('b' * 64); "
-            "assert not v.is_object_id('c' * 41)" % str(HERE))
-        done = subprocess.run([sys.executable, "-I", "-c", code],
+            "assert v.is_object_id('a' * 40) and v.is_object_id('b' * 64); "
+            "assert not v.is_object_id('c' * 41) and not v.is_object_id(None); "
+            "print(chr(10).join(sorted(os.path.basename(m.__file__) "
+            "for m in list(sys.modules.values()) "
+            "if getattr(m, '__file__', None) "
+            "and os.path.dirname(os.path.realpath(m.__file__)) == here)))")
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(HERE)],
                               capture_output=True, text=True,
                               encoding="utf-8", check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
+        allowed = {"verify_gpu_health_run_attestation.py",
+                   *verifier.VERIFIER_DEPENDENCIES}
+        self.assertLessEqual(set(done.stdout.split()), allowed)
+        self.assertNotIn("clean_lane_builds.py", done.stdout.split())
 
 
 if __name__ == "__main__":

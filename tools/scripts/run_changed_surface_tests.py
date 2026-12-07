@@ -33,14 +33,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import build_dir_lock
 import changed_surface_inventory as inventory
 import lane_reuse_record
-try:
-    from clean_lane_builds import is_object_id
-except ImportError:
-    _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
-    def is_object_id(value: str) -> bool:
-        """Accept one full lowercase SHA-1 or SHA-256 Git object ID."""
-        return _OBJECT_ID.fullmatch(value) is not None
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
 
 
 

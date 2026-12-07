@@ -20,14 +20,14 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import json_schema_lite
-try:
-    from clean_lane_builds import is_object_id
-except ImportError:
-    _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
-    def is_object_id(value: str) -> bool:
-        """Accept one full lowercase SHA-1 or SHA-256 Git object ID."""
-        return _OBJECT_ID.fullmatch(value) is not None
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
 
 from gpu_health_contract import parse_utc_timestamp, semantic_errors
 
@@ -360,6 +360,12 @@ def verify(argv: Sequence[str], *, clock: Callable[[], dt.datetime]) -> int:
                 "not match verifier policy")
         implementation = observed["implementation_revision"]
         evidence = attestation["evidence_publication_revision"]
+        # Signed revisions must be full commit IDs, not abbreviations that
+        # happen to resolve (a 40-hex value is a prefix in a SHA-256 repo).
+        for label, value in (("implementation", implementation),
+                             ("evidence publication", evidence)):
+            require(resolve_commit(repo, value, f"{label} revision") == value,
+                    f"{label} revision is not the full commit ID Git resolves it to")
         ancestor(repo, implementation, evidence,
                  "implementation revision is not evidence-publication ancestry")
         ancestor(repo, evidence, attestation_revision,
