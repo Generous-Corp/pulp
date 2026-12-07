@@ -572,7 +572,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                     return on_this_attach() && root_->editor_first_frame_session() == session;
                 };
                 // The pump is the idle work a frame runs for this root; a root
-                // without editor_idle() is pumped by polling its session.
+                // without editor_idle() is pumped by polling its session. A
+                // poll can close the editor: a root's editor_idle() must not
+                // touch the root after a poll that did, and the settle checks
+                // the attachment again before it does anything more.
                 auto pump = [&]() -> bool {
                     if constexpr (requires(ViewType& view) { view.editor_idle(); }) {
                         root_->editor_idle();
