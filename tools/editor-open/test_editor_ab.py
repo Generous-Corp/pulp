@@ -488,6 +488,163 @@ class AudioWithEditor(unittest.TestCase):
         self.assertEqual(gate(a, b, "audio-with-editor"), "INCONCLUSIVE")
 
 
+def steady_run(tmp, name, change_at_ms, drift_ms=0.0, dropout=None, gain_from_ms=None, gain_db=0.0, rate=48000,
+               state_change_at_ms=None, change_step=1):
+    """A 5 s render with seven steps on the probe clock (audio starts at 1000 ms, first event at 1100 ms).
+    The level doubles at change_at_ms (audio time), in the step that records the change; drift_ms
+    moves every step after the first earlier, as a faster interface would. dropout=(lo_ms, hi_ms)
+    zeroes audio; gain_db applies from gain_from_ms on."""
+    import math as m
+    n = 5 * rate
+    g = 10 ** (gain_db / 20)
+    frames = []
+    for i in range(n):
+        t = i * 1000 / rate
+        v = 0.25 * m.sin(2 * m.pi * 440 * i / rate) * (2.0 if t >= change_at_ms else 1.0)
+        if state_change_at_ms is not None and t >= state_change_at_ms:
+            v *= 0.5  # a state change that is not a host parameter: no "changed" record
+        if gain_from_ms is not None and t >= gain_from_ms:
+            v *= g
+        if dropout and dropout[0] <= t < dropout[1]:
+            v = 0.0
+        frames.append(v)
+    path = Path(tmp) / f"{name}.wav"
+    write_wav(path, frames, rate)
+    r = run()
+    r["audio_start_ms"] = 1000.0
+    bounds = [1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000]
+    steps = []
+    for k in range(7):
+        lo = bounds[k] - (drift_ms if k else 0)
+        hi = bounds[k + 1] - drift_ms
+        s = step(f"s{k}", start_ms=lo, end_ms=hi)
+        if k == 0:
+            s["event_spans"] = [[1100.0, 1.0]]
+        if k == change_step:
+            s["changed"] = {"7": [0.0, 1.0]}
+        steps.append(s)
+    r["steps"] = steps
+    r["_wav"] = str(path)
+    return r
+
+
+class SteadyAudio(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def a_runs(self):
+        return [steady_run(self.tmp, f"a{i}", 700.0) for i in range(3)]
+
+    def test_the_same_change_made_earlier_by_a_faster_interface_passes(self):
+        b = [steady_run(self.tmp, f"e{i}", 400.0, drift_ms=300.0) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
+
+    def test_an_unrecorded_state_change_made_earlier_passes(self):
+        # The script switches a mode in step s3 (no parameter record); A's own runs land it at
+        # slightly different times, so A does not reproduce that step. B makes the same change
+        # 300 ms earlier on a faster timeline.
+        a = [steady_run(self.tmp, f"sa{i}", 700.0, state_change_at_ms=1600.0 + 60.0 * i) for i in range(3)]
+        b = [steady_run(self.tmp, f"sb{i}", 400.0, drift_ms=300.0, state_change_at_ms=1300.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_state_change_a_does_not_reproduce_is_left_out(self):
+        # A switches a mode (no parameter record) around 4.3 s with run-to-run jitter; B makes the
+        # same switch 300 ms earlier on a faster timeline. Only the A-reproducibility check marks
+        # that step as scripted.
+        a = [steady_run(self.tmp, f"ma{i}", 700.0, state_change_at_ms=4300.0 + 60.0 * i) for i in range(3)]
+        b = [steady_run(self.tmp, f"mb{i}", 400.0, drift_ms=300.0, state_change_at_ms=4000.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_change_settling_into_the_next_step_is_left_out(self):
+        # The change is recorded in s1 on both sides, but B's audio settles 400 ms later, in s2.
+        a = self.a_runs()
+        b = [steady_run(self.tmp, f"n{i}", 1100.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_change_far_earlier_on_the_candidate_timeline_is_left_out(self):
+        # Recorded in s4 on both sides; B's timeline runs 1550 ms early, so its change lands in A's
+        # s2, two steps before A's, and only B's own s4 span covers it.
+        a = [steady_run(self.tmp, f"fa{i}", 3500.0, change_step=4) for i in range(3)]
+        b = [steady_run(self.tmp, f"fb{i}", 1460.0, drift_ms=1550.0, change_step=4) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_dropout_in_steady_audio_fails(self):
+        b = [steady_run(self.tmp, f"d{i}", 700.0, dropout=(2200.0, 2250.0)) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+    def test_a_one_db_gain_change_in_steady_audio_fails(self):
+        b = [steady_run(self.tmp, f"g{i}", 700.0, gain_from_ms=2000.0, gain_db=1.0) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+
+def level_run(tmp, name, gain_db=0.0, dropout=None, tilt_db_per_oct=0.0, phase_seed=0, rate=48000):
+    """A 3 s broadband render (one sine per octave band, 63 Hz to 16 kHz) with six 400 ms steps from
+    the first event on. Variants: a gain change, a dropout, a spectral tilt about 1 kHz, or other
+    phases (the same level and spectrum)."""
+    import math as m
+    import random
+    rnd = random.Random(phase_seed)
+    tones = []
+    for f in editor_ab.OCTAVE_BANDS_HZ:
+        amp = 0.04 * 10 ** (tilt_db_per_oct * m.log2(f / 1000) / 20)
+        tones.append((f, amp, rnd.uniform(0, 2 * m.pi) if phase_seed else 0.0))
+    # A tilt keeps the total power, so only the spectrum changes.
+    norm = m.sqrt(len(tones) * 0.04 ** 2 / sum(amp ** 2 for _, amp, _ in tones))
+    tones = [(f, amp * norm, ph) for f, amp, ph in tones]
+    g = 10 ** (gain_db / 20)
+    frames = []
+    for i in range(3 * rate):
+        t = i / rate
+        v = g * sum(amp * m.sin(2 * m.pi * f * t + ph) for f, amp, ph in tones)
+        if dropout and dropout[0] <= t * 1000 < dropout[1]:
+            v = 0.0
+        frames.append(v)
+    path = Path(tmp) / f"{name}.wav"
+    write_wav(path, frames, rate)
+    r = run()
+    r["audio_start_ms"] = 1000.0
+    r["steps"] = [step(f"l{k}", start_ms=1200.0 + 400 * k, end_ms=1600.0 + 400 * k) for k in range(6)]
+    r["steps"][0]["event_spans"] = [[1250.0, 1.0]]
+    r["_wav"] = str(path)
+    return r
+
+
+class AudioLevelSpectrum(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = cls._tmp.name
+        cls.a = [level_run(cls.tmp, f"la{i}") for i in range(3)]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def verdict(self, b):
+        return gate(self.a, b, "audio-level-spectrum")
+
+    def test_identical_audio_passes(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"li{i}") for i in range(3)]), "pass")
+
+    def test_other_phases_with_the_same_spectrum_pass(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"lp{i}", phase_seed=7 + i) for i in range(3)]), "pass")
+
+    def test_a_dropout_fails(self):
+        # 40 ms of silence in a 400 ms step: under 0.5 dB of level, so only the quietest block sees it.
+        self.assertEqual(self.verdict([level_run(self.tmp, f"ld{i}", dropout=(450.0, 490.0)) for i in range(3)]),
+                         "FAIL")
+
+    def test_a_one_db_gain_change_fails(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"lg{i}", gain_db=1.0) for i in range(3)]), "FAIL")
+
+    def test_a_three_db_per_octave_tilt_fails(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"lt{i}", tilt_db_per_oct=3.0) for i in range(3)]), "FAIL")
+
+
 class ZeroObservations(unittest.TestCase):
     def test_an_empty_scale_list_is_refused(self):
         for text in ("", " , ", "0", "-1", "two", "2,2"):
@@ -840,6 +997,15 @@ class SameBuild(unittest.TestCase):
         (empty / "Contents" / "MacOS").mkdir(parents=True)
         with self.assertRaises(SystemExit):
             editor_ab.bundle_identity(empty)
+
+    def test_a_run_records_its_host_load_and_wall_time(self):
+        fake = fake_probe(self.d, "sleep 0.3")
+        args = probe_args(pinned_identity={str(self.b): editor_ab.bundle_identity(self.b)})
+        data = editor_ab.run_probe(fake, args, str(self.b), 2, str(self.d / "o.json"), str(self.d / "o.wav"))
+        for k in ("_load1_start", "_load1_end", "_load1", "_load5", "_wall_s"):
+            self.assertIsInstance(data.get(k), float, k)
+        self.assertGreaterEqual(data["_wall_s"], 0.3)
+        self.assertEqual(data["_load1"], max(data["_load1_start"], data["_load1_end"]))
 
     def test_a_rebuild_during_the_quiet_window_wait_is_refused_before_the_probe_runs(self):
         from unittest import mock

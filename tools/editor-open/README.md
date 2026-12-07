@@ -52,12 +52,18 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   duration): starvation reads as slow on either side. B also fails a step it starves in at least
   two runs and 0.3 more of its runs than A; a single starved run is tolerated. Rule (1) compares
   against A's unstarved runs with the interquartile range as the floor, so one long A interval
-  cannot open it; a floor over A's median reads INSENSITIVE, not pass. A step A paints in
-  few runs is judged against the A runs that painted it; with fewer than three of those, a step
-  B treats as an interaction and A does not, or a cadence step without an A duration, the row is inconclusive and names it.
-  A definite failure stands even when another step cannot be judged. Limits: the rules compare
-  medians, so a regression in a minority of runs is not seen and there is no tail check; a step A
-  never paints is not judged; and INCONCLUSIVE is reached easily, by design.
+  cannot open it; a floor over A's median reads INSENSITIVE, not pass. A step A paints in few runs
+  is judged against the A runs that painted it; with fewer than three of those, a step B treats as
+  an interaction and A does not, or a cadence step without an A duration, the row is inconclusive
+  and names it. A definite failure stands even when another step cannot be judged. Limits: the
+  rules compare medians, so a regression in a minority of runs is not seen and there is no tail
+  check; a step A never paints is not judged; and INCONCLUSIVE is reached easily, by design.
+- Audio with the editor in use is judged on steady audio only: the steps in which the script
+  changes the audio are left out on each side's own timeline. Those are a recorded parameter
+  change, or a step A's own runs do not reproduce (a mode or mix that is not a host parameter),
+  plus the step on either side of each. A faster editor applies the same changes earlier, which a
+  whole-render null reads as an audio difference. A per-step difference in when audio changes is
+  not seen here, which is why overruns and render errors stay separate gates.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
   each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
   Each run records whether the detail was requested and each step whether its reading succeeded.
