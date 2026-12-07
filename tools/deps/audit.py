@@ -1576,8 +1576,8 @@ def _shared_cache_fixture(label: str, untracked: bool,
         if key not in _FIXTURES:
             if _FIXTURE_ROOT is None:
                 _FIXTURE_ROOT = tempfile.TemporaryDirectory(prefix="pulp-audit-gpu-runtime-")
-            cache = Path(_FIXTURE_ROOT.name) / (label.replace(", ", "-").replace(" ", "-")
-                                                + ("-" + named if named else ""))
+            cache = Path(tempfile.mkdtemp(prefix=label.replace(", ", "-").replace(" ", "-") + "-",
+                                          dir=_FIXTURE_ROOT.name))
             entry = cache / "vellum_gpu_runtime-pending"
             head = _gpu_runtime_checkout(entry, untracked=untracked)
             if head is None:
