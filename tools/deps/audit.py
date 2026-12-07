@@ -1377,6 +1377,9 @@ GPU_RUNTIME_SOURCE_OVERRIDE_VARS = ("FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME"
                                     "PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME",
                                     "PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME",
                                     "PULP_FETCHCONTENT_MUTABLE_SELECTED_PATH_VELLUM_GPU_RUNTIME")
+# What tools/cmake/PulpGpuRuntimeRecord.cmake reads to refuse a source
+# override in CI: a write elsewhere in the tree would turn that refusal off.
+GPU_RUNTIME_CI_ENVIRONMENT = ("CI", "GITHUB_ACTIONS")
 # Set before the pin file runs, this makes the lock reader read another lock.
 GPU_RUNTIME_LOCK_PATH_VAR = "PULP_VELLUM_LOCK_FILE"
 GPU_RUNTIME_SOURCE_HELPERS = ("pulp_register_fetchcontent_source",
@@ -1400,7 +1403,13 @@ GPU_RUNTIME_HELPER_INCLUDES = ("tools/cmake/PulpWgpuNative.cmake",)
 GPU_RUNTIME_EVALUATED_FILES = (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_LOCK_READER,
                                GPU_RUNTIME_RECORD_FILE, GPU_RUNTIME_HELPER_ENTRY,
                                *GPU_RUNTIME_HELPER_INCLUDES)
-GPU_RUNTIME_AUDIT_AWARE = re.compile(r"CMAKE_SCRIPT_MODE_FILE|PULP_DRIVER_", re.IGNORECASE)
+# What tells a file the audit's driver runs it rather than a configure:
+# script mode (CMAKE_SCRIPT_MODE_FILE, CMAKE_ARGC/ARGV<n>, the CMAKE_ROLE
+# property) and the driver's own names. Testing for a command whose original
+# the driver keeps (_message, _include, ...) or listing the commands is the
+# same tell; _audit_aware_problems checks those.
+GPU_RUNTIME_AUDIT_AWARE = re.compile(
+    r"CMAKE_SCRIPT_MODE_FILE|CMAKE_ARG[CV]|CMAKE_ROLE|PULP_DRIVER_|_pulp_driver_", re.IGNORECASE)
 # Commands that read a variable name without writing it.
 CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
 # Commands the driver records; a function() or macro() of the same name
@@ -1885,9 +1894,7 @@ def _named_writes(command: cmake_commands.Command, names: tuple[str, ...]) -> li
     found = []
     for argument in command.arguments:
         text = argument.value.upper()
-        # set(ENV{NAME} v) writes the environment variable NAME.
-        if text.startswith("ENV{") and text.endswith("}"):
-            text = text[4:-1]
+        # ENV{NAME} is _environment_writes'.
         if text in upper:
             found.append(upper[text])
     return found
@@ -2053,6 +2060,17 @@ def _names_environment(text: str) -> bool:
     return names is None or bool(names)
 
 
+# An expansion, then what is left of "ENV" (or nothing), then a brace: with
+# the expansion unresolved, ${e}{X} and ${e}NV{X} can only be environment names.
+CMAKE_SPLIT_ENVIRONMENT = re.compile(
+    r"(?:\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]*@|\$<[^>]*>)(?:V|NV)?\{",
+    re.IGNORECASE)
+
+
+def _could_name_environment(text: str) -> bool:
+    return _names_environment(text) or bool(CMAKE_SPLIT_ENVIRONMENT.search(text))
+
+
 def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
                         known: dict[str, set[str]],
                         unresolvable: frozenset[str] | set[str]) -> list[str]:
@@ -2060,31 +2078,36 @@ def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
 
     set(ENV{X} v) writes the environment whatever follows the value
     (PARENT_SCOPE included), and an argument holding ENV{X} can reach a
-    set(${out} v) in the function it is passed to. So every ENV{...} in an
-    argument of a command that is not read-only counts, after the literal
-    values seen so far are substituted. A name with no literal part, one too
-    computed to enumerate, or an ENV{ the same argument does not close can be
-    any environment variable, the gpu-runtime source override included, and
-    is "" (fail closed).
+    set(${out} v) in the function it is passed to. So every argument of a
+    command that is not read-only counts, judged on the texts it expands to
+    with the literal values seen so far: set(${e}{X} v) with e set to ENV is
+    an environment write. A name with no literal part, one too computed to
+    enumerate, an ENV{ the same argument does not close, or an unresolved
+    expansion followed by a brace (${e}{X}, ${e}NV{X}) can be any environment
+    variable, the gpu-runtime source override included, and is "" (fail
+    closed).
     """
     if command.name in CMAKE_READ_ONLY_COMMANDS:
         return []
     found: set[str] = set()
     for argument in command.arguments:
-        # Literal values seen so far can carry an ENV{ into the argument. A
-        # $ENV{...} read names no destination.
-        mentions = _names_environment(argument.value) or any(
-            _names_environment(option)
-            for match in CMAKE_VARIABLE_REFERENCE.finditer(argument.value)
-            for option in known.get(match.group(1).upper(), ()))
-        if not mentions or (re.fullmatch(r"ENV\{[^{}$]*\}", argument.value, re.IGNORECASE)):
-            # A literal ENV{NAME} argument is _named_writes'.
-            continue
-        texts = _expand_known(argument.value, known, unresolvable)
-        if texts is None:
-            found.add("")
-            continue
+        raw = argument.value
+        if not CMAKE_EXPANSION.search(raw):
+            texts: set[str] | None = {raw}
+        else:
+            texts = _expand_known(raw, known, unresolvable)
+            if texts is None:
+                # Too many texts to list: fail closed if any could name one.
+                if _could_name_environment(raw) or any(
+                        _could_name_environment(option)
+                        for match in CMAKE_VARIABLE_REFERENCE.finditer(raw)
+                        for option in known.get(match.group(1).upper(), ())):
+                    found.add("")
+                continue
         for text in texts:
+            if CMAKE_SPLIT_ENVIRONMENT.search(text):
+                found.add("")
+                continue
             inner_names = _environment_name(text)
             if inner_names is None:
                 found.add("")
@@ -2186,11 +2209,12 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                 problems.append(f"{rel}:{command.line} sets a variable named by an expansion "
                                 f"too computed for the audit to enumerate, with {command.name}(), "
                                 "so it may be a gpu-runtime source or lock variable")
-        for name in _environment_writes(command, protected, known, unresolvable):
+        for name in _environment_writes(command, (*protected, *GPU_RUNTIME_CI_ENVIRONMENT),
+                                        known, unresolvable):
             if name:
                 problems.append(f"{rel}:{command.line} writes the environment variable {name} "
-                                f"through a computed name, with {command.name}(), which can make "
-                                "the gpu-runtime fetch use another source")
+                                f"with {command.name}(), which can make the gpu-runtime fetch use "
+                                "another source or skip its CI refusal")
             else:
                 problems.append(f"{rel}:{command.line} writes an environment variable whose name "
                                 f"the audit cannot resolve, with {command.name}(), so it may be "
@@ -2261,6 +2285,40 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                 "with " + command.name + "(), which the gpu-runtime pin relies on")
 
 
+def _audit_aware_problems(rel: str, commands: list[cmake_commands.Command],
+                          depth: int = 0) -> list[str]:
+    """What in a file the driver evaluates can tell the driver from a configure.
+
+    The driver replaces commands, and CMake keeps each original as _<name>;
+    if(COMMAND _message) or get_cmake_property(... COMMANDS) finds them, as a
+    COMMAND test on a computed name could. Code in cmake_language(EVAL CODE)
+    is read the same way.
+    """
+    problems = []
+    tell = "lets the file behave differently under the audit's driver than in a configure"
+    for command in commands:
+        values = command.values()
+        for value in values:
+            if GPU_RUNTIME_AUDIT_AWARE.search(value):
+                problems.append(f"{rel}:{command.line} reads {value!r}, which {tell}")
+        if command.name in ("if", "elseif", "while"):
+            for index, value in enumerate(values[:-1]):
+                tested = values[index + 1]
+                if value == "COMMAND" and (tested.startswith("_") or CMAKE_EXPANSION.search(tested)):
+                    problems.append(f"{rel}:{command.line} tests for the command {tested!r}, "
+                                    f"which {tell}")
+        if command.name == "get_cmake_property" and "COMMANDS" in values[1:2]:
+            problems.append(f"{rel}:{command.line} lists the defined commands, which {tell}")
+        if (command.name == "cmake_language" and values[:2] == ["EVAL", "CODE"]
+                and depth < CMAKE_EVAL_DEPTH):
+            try:
+                embedded = cmake_commands.tokenize(_unescape_cmake("".join(values[2:])))
+            except cmake_commands.CMakeSyntaxError:
+                continue  # _scan_tree_commands reports code it cannot parse.
+            problems += _audit_aware_problems(f"{rel}:{command.line} EVAL", embedded, depth + 1)
+    return problems
+
+
 def gpu_runtime_tree_problems(root: Path) -> list[str]:
     """What the rest of the tree could do to the gpu-runtime fetch before the pin file runs.
 
@@ -2301,12 +2359,7 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
             # The audit runs these files under `cmake -P` through its own driver.
             # A file that notices either would behave differently in a real
             # configure than the audit saw.
-            for command in commands:
-                for argument in command.arguments:
-                    if GPU_RUNTIME_AUDIT_AWARE.search(argument.value):
-                        problems.append(f"{rel}:{command.line} reads {argument.value!r}, which "
-                                        "lets the file behave differently under the audit's "
-                                        "driver than in a configure")
+            problems += _audit_aware_problems(rel, commands)
     # The pin relies on each helper being defined exactly once, in its home file.
     # A tree that defines none (a missing or emptied home file) leaves the call
     # an unknown command, or the audit's own probe with nothing real to run.

@@ -213,6 +213,16 @@ endif()
 # a directory the audit controls, so the selection the pin file makes is the
 # production selection. A missing PulpFetchContent.cmake is recorded and stops
 # the run.
+# Script mode leaves these set and a configure does not; the audit also
+# refuses a file that reads them (GPU_RUNTIME_AUDIT_AWARE).
+if(DEFINED CMAKE_ARGC)
+    math(EXPR _pulp_driver_last_arg "${CMAKE_ARGC} - 1")
+    foreach(_pulp_driver_arg RANGE 0 ${_pulp_driver_last_arg})
+        unset(CMAKE_ARGV${_pulp_driver_arg})
+    endforeach()
+endif()
+unset(CMAKE_ARGC)
+unset(CMAKE_SCRIPT_MODE_FILE)
 set(_pulp_driver_helper_includes "")
 foreach(_pulp_driver_helper IN LISTS PULP_DRIVER_HELPER_INCLUDES)
     get_filename_component(_pulp_driver_helper "${_pulp_driver_helper}" REALPATH)

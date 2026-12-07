@@ -661,6 +661,13 @@ class GpuRuntimePinTests(unittest.TestCase):
         # Every file the driver evaluates, the lock reader and helper includes too.
         for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
             for probe in ("if(CMAKE_SCRIPT_MODE_FILE)\nendif()",
+                          "if(NOT COMMAND _message)\nendif()",
+                          "if(COMMAND ${_c})\nendif()",
+                          "get_cmake_property(_c COMMANDS)",
+                          "if(NOT DEFINED CMAKE_ARGC)\nendif()",
+                          'if("${CMAKE_ARGV0}")\nendif()',
+                          "get_property(_r GLOBAL PROPERTY CMAKE_ROLE)",
+                          'cmake_language(EVAL CODE "if(COMMAND _include)\\nendif()")',
                           'if(DEFINED PULP_DRIVER_SHARED_SOURCE)\nendif()',
                           'if("${PULP_DRIVER_ROOT}")\nendif()'):
                 with self.subTest(rel=rel, probe=probe):
@@ -678,11 +685,11 @@ class GpuRuntimePinTests(unittest.TestCase):
                      "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)"):
             with self.subTest(text=text):
                 other.write_text(text + "\n", encoding="utf-8")
-                self.assertFlags("sets ")
+                self.assertFlags("writes the environment variable" if "ENV{" in text else "sets ")
 
     OVERRIDE_ENV = "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME"
     UNRESOLVED_ENV = "writes an environment variable whose name the audit cannot resolve"
-    COMPUTED_ENV = f"writes the environment variable {OVERRIDE_ENV} through a computed name"
+    COMPUTED_ENV = f"writes the environment variable {OVERRIDE_ENV} with"
 
     def test_every_computed_environment_write_fails_closed(self) -> None:
         # An environment write is never a function's out-parameter: a name the
@@ -701,7 +708,29 @@ class GpuRuntimePinTests(unittest.TestCase):
                 ("literal prefix", "set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_${_suffix}} /x)",
                  self.COMPUTED_ENV),
                 ("ENV kind carried by a variable", 'set(_d "ENV{${_m}}")\nset(${_d} /x)',
-                 self.UNRESOLVED_ENV),
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("ENV spelled by a variable",
+                 f"set(_pulp_env_e ENV)\nset(${{_pulp_env_e}}{{{self.OVERRIDE_ENV}}} /x)",
+                 "Other.cmake:2 " + self.COMPUTED_ENV),
+                ("E spelled by a variable",
+                 f"set(_pulp_env_e E)\nset(${{_pulp_env_e}}NV{{{self.OVERRIDE_ENV}}} /x)",
+                 "Other.cmake:2 " + self.COMPUTED_ENV),
+                ("ENV spelled by a variable, passed to a macro's out-parameter",
+                 "macro(_w out)\n  set(${out} /x)\nendmacro()\nset(_pulp_env_k ENV)\n"
+                 f"_w(${{_pulp_env_k}}{{{self.OVERRIDE_ENV}}})", "Other.cmake:5 " + self.COMPUTED_ENV),
+                ("ENV from a foreach variable",
+                 f"foreach(_pulp_env_e IN ITEMS ENV)\n  set(${{_pulp_env_e}}{{{self.OVERRIDE_ENV}}} /x)\n"
+                 "endforeach()", "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("ENV from list(GET)",
+                 "set(_pulp_env_l ENV X)\nlist(GET _pulp_env_l 0 _pulp_env_e)\n"
+                 f"set(${{_pulp_env_e}}{{{self.OVERRIDE_ENV}}} /x)", "Other.cmake:3 " + self.UNRESOLVED_ENV),
+                ("ENV and the name from function arguments",
+                 "function(_w a b c)\n  set(${a}{${b}_${c}} /x)\nendfunction()",
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("the CI refusal turned off", "set(ENV{CI} 0)",
+                 "writes the environment variable CI with"),
+                ("the GitHub Actions refusal turned off", "set(ENV{GITHUB_ACTIONS} false)",
+                 "writes the environment variable GITHUB_ACTIONS with"),
                 ("ENV passed to an out-parameter", out_param + 'f("ENV{${_m}}")', self.UNRESOLVED_ENV),
                 ("ENV with a prefix passed to an out-parameter",
                  out_param + 'f("ENV{PULP_FETCHCONTENT_${_m}}")', self.COMPUTED_ENV),
@@ -724,7 +753,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                  self.UNRESOLVED_ENV),
                 ("a name built in pieces",
                  f'set(_d "ENV{{")\nstring(APPEND _d "{self.OVERRIDE_ENV}}}")\nset(${{_d}} /x)',
-                 self.UNRESOLVED_ENV)):
+                 "Other.cmake:3 " + self.UNRESOLVED_ENV)):
             with self.subTest(label=label):
                 other.write_text(text + "\n", encoding="utf-8")
                 self.assertFlags(fragment)
