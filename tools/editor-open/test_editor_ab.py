@@ -998,6 +998,15 @@ class SameBuild(unittest.TestCase):
         with self.assertRaises(SystemExit):
             editor_ab.bundle_identity(empty)
 
+    def test_a_run_records_its_host_load_and_wall_time(self):
+        fake = fake_probe(self.d, "sleep 0.3")
+        args = probe_args(pinned_identity={str(self.b): editor_ab.bundle_identity(self.b)})
+        data = editor_ab.run_probe(fake, args, str(self.b), 2, str(self.d / "o.json"), str(self.d / "o.wav"))
+        for k in ("_load1_start", "_load1_end", "_load1", "_load5", "_wall_s"):
+            self.assertIsInstance(data.get(k), float, k)
+        self.assertGreaterEqual(data["_wall_s"], 0.3)
+        self.assertEqual(data["_load1"], max(data["_load1_start"], data["_load1_end"]))
+
     def test_a_rebuild_during_the_quiet_window_wait_is_refused_before_the_probe_runs(self):
         from unittest import mock
         marker = self.d / "probe-ran"

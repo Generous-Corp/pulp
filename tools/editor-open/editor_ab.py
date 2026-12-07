@@ -1466,7 +1466,9 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
         cmd += ["--rt-audio"]
     for lib in intended:
         cmd += ["--preload", lib]
+    load_before, t_start = os.getloadavg(), time.monotonic()
     r = run_in_own_group(cmd, timeout=600)
+    load_after, wall_s = os.getloadavg(), time.monotonic() - t_start
     if pinned is not None:
         check_same_build(bundle, pinned)
     if r.returncode != 0 or not Path(out_json).exists():
@@ -1482,6 +1484,12 @@ def run_probe(probe, args, bundle, scale, out_json, out_wav, extra=()):
     if problem:
         raise SystemExit(f"editor_ab: {bundle}: the probe did not measure this bundle; {problem}")
     data["_wav"] = str(Path(out_wav).resolve())
+    # The host's 1-minute load when the probe started and ended, and the run's wall time: a run that
+    # started on a busy host is reported as such (the verdict marks its timing rows provisional).
+    data["_load1_start"], data["_load1_end"] = round(load_before[0], 2), round(load_after[0], 2)
+    data["_load1"] = max(data["_load1_start"], data["_load1_end"])
+    data["_load5"] = round(max(load_before[1], load_after[1]), 2)
+    data["_wall_s"] = round(wall_s, 2)
     data["_preload_intended"] = intended
     return data
 
