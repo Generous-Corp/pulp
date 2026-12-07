@@ -292,6 +292,11 @@ class GpuRuntimePinTests(unittest.TestCase):
         found = self.problems()
         self.assertTrue(any(fragment in problem for problem in found), found)
 
+    def assertTreeFlags(self, fragment: str) -> None:
+        # For what only the tree scan reads: no CMake runs, so many cases stay fast.
+        found = audit.gpu_runtime_tree_problems(self.root)
+        self.assertTrue(any(fragment in problem for problem in found), found)
+
     def assertFails(self) -> None:
         self.assertTrue(self.problems(), "the audit accepted an edit it must refuse")
 
@@ -675,7 +680,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                     path = self.root / rel
                     path.write_text(path.read_text(encoding="utf-8") + "\n" + probe + "\n",
                                     encoding="utf-8")
-                    self.assertFlags("lets the file behave differently under the audit's driver")
+                    self.assertTreeFlags("lets the file behave differently under the audit's driver")
 
     def test_the_environment_override_and_markers_are_protected(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"
@@ -685,7 +690,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                      "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)"):
             with self.subTest(text=text):
                 other.write_text(text + "\n", encoding="utf-8")
-                self.assertFlags("writes the environment variable" if "ENV{" in text else "sets ")
+                self.assertTreeFlags("writes the environment variable" if "ENV{" in text else "sets ")
 
     OVERRIDE_ENV = "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME"
     UNRESOLVED_ENV = "writes an environment variable whose name the audit cannot resolve"
@@ -768,12 +773,12 @@ class GpuRuntimePinTests(unittest.TestCase):
                  "Other.cmake:3 " + self.UNRESOLVED_ENV)):
             with self.subTest(label=label):
                 other.write_text(text + "\n", encoding="utf-8")
-                self.assertFlags(fragment)
+                self.assertTreeFlags(fragment)
         # A literal rewritten in another file: include() runs in the includer's scope.
         other.write_text("set(_pulp_env_name SAFE)\nset(ENV{${_pulp_env_name}} /x)\n", encoding="utf-8")
         (self.root / "tools/cmake/Other2.cmake").write_text('string(TOUPPER "${_lower}" _pulp_env_name)\n',
                                                             encoding="utf-8")
-        self.assertFlags(self.UNRESOLVED_ENV)
+        self.assertTreeFlags(self.UNRESOLVED_ENV)
 
     def test_environment_writes_the_audit_can_resolve_stay_clean(self) -> None:
         # PulpCatchAddTests.cmake's shape, environment reads and a generated script.
@@ -786,37 +791,61 @@ class GpuRuntimePinTests(unittest.TestCase):
                      'file(WRITE x.cmake "set(ENV{PULP_TEST_OFFSCREEN} 1)")'):
             with self.subTest(text=text):
                 other.write_text(text + "\n", encoding="utf-8")
-                self.assertEqual(self.problems(), [])
+                self.assertEqual(audit.gpu_runtime_tree_problems(self.root), [])
 
     def test_a_variable_destination_past_the_enumeration_limit_fails_closed(self) -> None:
         # The ninth literal used to be dropped; the protected one sorts last.
         other = self.root / "tools/cmake/Other.cmake"
         other.write_text("".join(f"set(_pulp_env_name A{i})\n" for i in range(8))
                          + "set(_pulp_env_name PULP_VELLUM_LOCK_FILE)\nset(${_pulp_env_name} /x)\n", encoding="utf-8")
-        self.assertFlags("too computed for the audit to enumerate")
+        self.assertTreeFlags("too computed for the audit to enumerate")
+
+    def test_a_file_that_checks_only_outside_a_configure_fails(self) -> None:
+        # Script mode and a project differ in what they define. The driver runs
+        # in a configure, so code that checks only outside one is seen not
+        # checking. Each check the pin file makes is covered.
+        record = '    pulp_check_gpu_runtime_record("${PULP_GPU_RUNTIME_PREFIX}" "${PULP_GPU_RUNTIME_COMMIT}")'
+        version = "    if(NOT _pulp_gpu_runtime_version STREQUAL PULP_GPU_RUNTIME_VERSION)"
+        for label, old, new, fragment in (
+                ("prefix record", record, f"if(NOT PROJECT_NAME)\n{record}\nendif()",
+                 "(prefix) must check the prefix record"),
+                ("version check", version,
+                 "    if(NOT PROJECT_NAME AND NOT _pulp_gpu_runtime_version STREQUAL "
+                 "PULP_GPU_RUNTIME_VERSION)",
+                 "does not stop configure with FATAL_ERROR when, and only when")):
+            with self.subTest(label=label):
+                self.setUp()
+                self.edit(self.GPU, old, new)
+                self.assertFlags(fragment)
+        self.assertEqual(audit.run_gpu_runtime_driver(self.root, self.GPU, "0.2.0").calls[-1][0]
+                         in ("message", "end"), True)
 
     def test_a_file_that_selects_differently_in_a_configure_fails(self) -> None:
-        # Script mode and a project differ in what they define; the shared-cache
-        # selection is also run inside a configure, so code that checks only
-        # in script mode is seen not checking in a configure.
+        # The same for the shared-cache selection.
         check = "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)"
         register = "function(pulp_register_fetchcontent_source name)"
         for tell in ("PROJECT_NAME", "CMAKE_GENERATOR"):
             for label, rel, old, new, fragment in (
                     ("the check returns early", self.RECORD, check,
                      f"{check}\n    if({tell})\n        return()\n    endif()",
-                     "stale shared source, configure) must stop configure with a FATAL_ERROR"),
+                     "stale shared source) must stop configure with a FATAL_ERROR"),
                     ("the check is not called", self.GPU, self.CALL,
                      f"if(NOT {tell})\n{self.CALL}\nendif()",
-                     "stale shared source, configure) must stop configure with a FATAL_ERROR"),
+                     "stale shared source) must stop configure with a FATAL_ERROR"),
                     ("the registration selects nothing", self.HELPERS, register,
                      f"{register}\n    if({tell})\n        return()\n    endif()",
-                     "pinned shared source, configure) must build gpu-runtime from the clean "
+                     "pinned shared source) must build gpu-runtime from the clean "
                      "pinned checkout")):
                 with self.subTest(tell=tell, label=label):
                     self.setUp()
                     self.edit(rel, old, new)
                     self.assertFlags(fragment)
+
+    def test_the_developers_cmake_environment_does_not_reach_the_probe(self) -> None:
+        env = {"CMAKE_GENERATOR": "Ninja-Does-Not-Exist", "CMAKE_TOOLCHAIN_FILE": "/nonexistent.cmake",
+               "CMAKE_MAKE_PROGRAM": "/nonexistent"}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(self.problems(), [])
 
     def test_an_include_the_helpers_make_that_the_audit_does_not_model_fails(self) -> None:
         (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")

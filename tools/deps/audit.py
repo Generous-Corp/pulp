@@ -1452,15 +1452,25 @@ def find_cmake() -> str | None:
     return os.environ.get(CMAKE_ENV) or shutil.which("cmake")
 
 
+def _driver_generator() -> tuple[str, str] | None:
+    """The generator and build program the driver's stub configure uses."""
+    for generator, program in (("Ninja", "ninja"), ("Unix Makefiles", "make")):
+        found = shutil.which(program)
+        if found:
+            return generator, found
+    return None
+
+
 def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                            prefix: bool = False, lock_file: Path | None = None,
                            cache_root: Path | None = None,
-                           cmake: str | None = None, configure: bool = False) -> GpuRuntimeRun:
+                           cmake: str | None = None) -> GpuRuntimeRun:
     """Evaluate `source` under `root` with gpu_runtime_driver.cmake.
 
-    With `configure`, the driver runs inside a real configure of a stub
-    project(Pulp NONE) instead of `cmake -P`, so a file that behaves one way in
-    script mode and another in a project is seen doing both.
+    The driver runs inside a real configure of a stub project(Pulp NONE), not
+    `cmake -P`: what a file can see differs between script mode and a project
+    (PROJECT_NAME, the generator, script-mode variables), and the evaluation
+    must be the one a configure makes.
     """
     with tempfile.TemporaryDirectory() as work:
         record = Path(work) / "record.txt"
@@ -1482,19 +1492,22 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
         command.append(f"-DPULP_DRIVER_CACHE_ROOT={cache_root}")
         command.append("-DPULP_DRIVER_HELPER_INCLUDES="
                        + ";".join(str((root / rel).resolve()) for rel in GPU_RUNTIME_HELPER_INCLUDES))
-        if configure:
-            stub = Path(work) / "stub"
-            stub.mkdir()
-            (stub / "CMakeLists.txt").write_text(
-                "cmake_minimum_required(VERSION 3.24)\nproject(Pulp NONE)\n"
-                f"include([==[{GPU_RUNTIME_DRIVER}]==])\n", encoding="utf-8")
-            command += ["-S", str(stub), "-B", str(Path(work) / "build")]
-        else:
-            command += ["-P", str(GPU_RUNTIME_DRIVER)]
+        generator = _driver_generator()
+        if generator is None:
+            return GpuRuntimeRun([], "neither ninja nor make was found, so the gpu-runtime "
+                                     "driver cannot run a configure")
+        stub = Path(work) / "stub"
+        stub.mkdir()
+        (stub / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.24)\nproject(Pulp NONE)\n"
+            f"include([==[{GPU_RUNTIME_DRIVER}]==])\n", encoding="utf-8")
+        command += ["-G", generator[0], f"-DCMAKE_MAKE_PROGRAM={generator[1]}",
+                    "-S", str(stub), "-B", str(Path(work) / "build")]
         try:
+            # The developer's CMake and git settings do not reach the probe.
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(("GIT_", "PULP_FETCHCONTENT_SOURCE_DIR",
-                                          "PULP_SHARED_FETCHCONTENT_SOURCE_DIR"))}
+                                          "PULP_SHARED_FETCHCONTENT_SOURCE_DIR", "CMAKE_"))}
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                     errors="replace", timeout=60, check=False, env=env)
             output = result.stdout + result.stderr
@@ -1698,14 +1711,10 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
     return problems
 
 
-SHARED_SOURCE_RUNS = ("pinned shared source", "dirty shared source", "stale shared source",
-                      "stale shared source, probe lock")
-
-
 def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
     """Assert, by running it with real CMake, that `source` builds gpu-runtime from pulp.lock.
 
-    tools/deps/gpu_runtime_driver.cmake evaluates `source` with `cmake -P`,
+    tools/deps/gpu_runtime_driver.cmake evaluates `source` in a stub configure,
     recording the FetchContent, find_package, version-read, include and
     FATAL_ERROR calls it makes. The audit asserts on those calls, so
     comments, quoting, escapes, dead branches and return() behave as CMake
@@ -1731,7 +1740,7 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
     cmake = find_cmake()
     if cmake is None:
         return [f"cmake was not found (set {CMAKE_ENV}); {source} is checked by evaluating it "
-                "with cmake -P, so the gpu-runtime pin cannot be verified"]
+                "with CMake, so the gpu-runtime pin cannot be verified"]
     try:
         lock = load_pulp_lock(root / "pulp.lock")
         sha = lock["vellum"]["sha"]
@@ -1790,12 +1799,7 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                 run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
                 lock_file=probe_lock, cache_root=shared["stale, probe lock"][0]),
         }
-        # The shared-cache selection again, inside a real configure: the pin
-        # file and helpers must select and refuse the same way in a project as
-        # in script mode.
-        for label in SHARED_SOURCE_RUNS:
-            run_plan[f"{label}, configure"] = functools.partial(run_plan[label], configure=True)
-        # Independent cmake -P processes: run together, keep the labels in order.
+        # Independent configures: run together, keep the labels in order.
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             futures = {label: pool.submit(call) for label, call in run_plan.items()}
             runs = {label: future.result() for label, future in futures.items()}
@@ -1821,7 +1825,7 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                     f"({label})")
             if not run.stopped:
                 tail = "\n".join(run.output.strip().splitlines()[-6:])
-                problems.append(f"evaluating {source} with cmake -P ({label}) failed before a "
+                problems.append(f"evaluating {source} with CMake ({label}) failed before a "
                                 f"FATAL_ERROR or the end of the file:\n{tail}")
             for _, args in run.named("include"):
                 target = args[0] if len(args) == 1 else None
@@ -1847,15 +1851,12 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         problems += _source_mode_problems(root, source, runs["pinned shared source"],
                                           shared["pinned"][2], locks["pinned"],
                                           "pinned shared source", shared["pinned"][1])
-        for mode in ("", ", configure"):
-            problems += _shared_source_acceptance_problems(
-                source, runs["pinned shared source" + mode], shared["pinned"][1],
-                "pinned shared source" + mode)
-            for label, want in (("dirty shared source", shared["dirty"][2]),
-                                ("stale shared source", sha),
-                                ("stale shared source, probe lock", probe_sha)):
-                problems += _shared_source_refusal_problems(source, runs[label + mode], want,
-                                                            label + mode)
+        problems += _shared_source_acceptance_problems(
+            source, runs["pinned shared source"], shared["pinned"][1], "pinned shared source")
+        for label, want in (("dirty shared source", shared["dirty"][2]),
+                            ("stale shared source", sha),
+                            ("stale shared source, probe lock", probe_sha)):
+            problems += _shared_source_refusal_problems(source, runs[label], want, label)
 
         # The version check. These runs differ from the source run only in
         # the fetched project's version. Each must stop with FATAL_ERROR
@@ -2401,9 +2402,9 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
         _scan_tree_commands(rel, commands, protected, {}, problems, depth=0,
                             definitions=definitions, unresolvable=frozenset(unresolvable))
         if rel in GPU_RUNTIME_EVALUATED_FILES:
-            # The audit runs these files under `cmake -P` through its own driver.
-            # A file that notices either would behave differently in a real
-            # configure than the audit saw.
+            # The audit runs these files through its own driver. A file that
+            # notices it would behave differently in a real configure than the
+            # audit saw.
             problems += _audit_aware_problems(rel, commands)
     # The pin relies on each helper being defined exactly once, in its home file.
     # A tree that defines none (a missing or emptied home file) leaves the call
