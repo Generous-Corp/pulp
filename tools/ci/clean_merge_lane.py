@@ -80,7 +80,7 @@ FULL_LANE_PROOF_STEPS = (
 ENFORCE_AFTER_DAYS = 7
 ENFORCE_AFTER_HEADS = 50
 
-_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SHA = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 _RUN_JOB = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 
 

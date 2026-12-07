@@ -537,3 +537,7 @@ request/receipt, product, logs, and toolchain snapshots; a pre-existing Forge
 bundle cannot satisfy this proof.
 
 Forge A3 v2 campaigns must retain producer/sample provenance and exact trace/analyzer artifacts. Terminal validation reruns the prepared analyzer and binds the result to the Forge revision, role, host process, evidence cohort, categories, and capture completeness.
+
+## Commit IDs are 40 or 64 hex
+
+`release-package.sh`, `release_inputs.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

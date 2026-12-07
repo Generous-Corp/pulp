@@ -51,6 +51,8 @@ import sys
 from pathlib import Path
 
 ZERO_SHA = "0" * 40
+# Git sends the all-zero ID at the repository's native width (SHA-1 or SHA-256).
+ZERO_SHAS = frozenset({ZERO_SHA, "0" * 64})
 MAIN_REF = "refs/remotes/origin/main"
 DEFAULT_REPO = ("Generous-Corp", "pulp")
 DEFAULT_TIMEOUT_S = 3.0
@@ -219,7 +221,7 @@ def update_records(text: str):
         if len(fields) != 4:
             continue
         _local_ref, local_sha, remote_ref, remote_sha = fields
-        if ZERO_SHA in (local_sha, remote_sha) or not remote_ref.startswith("refs/heads/"):
+        if {local_sha, remote_sha} & ZERO_SHAS or not remote_ref.startswith("refs/heads/"):
             continue  # a deletion, or a new branch that cannot have a queued PR yet
         branch = remote_ref[len("refs/heads/"):]
         if branch == "main" or local_sha == remote_sha:

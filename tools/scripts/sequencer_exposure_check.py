@@ -95,7 +95,7 @@ REQUIRED_BOUNDS_KEYS = {
 WRITER_PROFILE_HEADER = "tools/timeline/include/pulp/tools/timeline/writer_profile.hpp"
 WRITER_PROFILE_SOURCE = "tools/timeline/src/writer_profile.cpp"
 
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # The ledger has two on-disk forms and the checker reads either, or both at
 # once. The single document is the original form; the directory is one file per

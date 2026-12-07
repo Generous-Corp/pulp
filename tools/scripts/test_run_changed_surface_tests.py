@@ -160,6 +160,24 @@ class ChangedSurfaceExecutionTest(unittest.TestCase):
         with self.assertRaisesRegex(runner.SelectionExecutionError, "safe execution limit"):
             runner.decode_selection_receipt(oversized_encoded, oversized_digest)
 
+    def test_sha256_receipt_identity_accepts_only_full_object_ids(self) -> None:
+        receipt = selection_receipt()
+        receipt.update({"base_sha": "a" * 64, "head_sha": "b" * 64, "tree_sha": "c" * 64})
+        encoded, digest = encode_receipt(receipt)
+        _names, _literal, _targets, _target_literal, decoded = runner.decode_selection_receipt(
+            encoded, digest
+        )
+        self.assertEqual(decoded["head_sha"], "b" * 64)
+        for length in (41, 63, 65):
+            with self.subTest(length=length):
+                invalid = selection_receipt()
+                invalid["head_sha"] = "d" * length
+                invalid_encoded, invalid_digest = encode_receipt(invalid)
+                with self.assertRaisesRegex(
+                    runner.SelectionExecutionError, "selection receipt head_sha is invalid"
+                ):
+                    runner.decode_selection_receipt(invalid_encoded, invalid_digest)
+
     def test_schema_v2_receipt_binds_canonical_build_targets(self) -> None:
         receipt = selection_receipt(selected_build_targets=["pulp-cli", "pulp_tests"])
         encoded, digest = encode_receipt(receipt)

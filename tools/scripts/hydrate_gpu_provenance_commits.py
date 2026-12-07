@@ -15,7 +15,7 @@ import sys
 from typing import Any
 
 
-SHA = re.compile(r"[0-9a-f]{40}")
+SHA = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 MAX_COMMITS = 128
 # A history fetch reconnecting a shallow checkout takes seconds (p99 45 s over
 # 766 gate runs); one hung for 43 min with no output and turned the required

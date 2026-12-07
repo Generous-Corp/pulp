@@ -83,6 +83,16 @@ def strict_json(data: bytes) -> dict:
     return value
 
 
+def exact_commit(repo: Path, revision: str) -> str:
+    """The full commit ID ``revision`` resolves to, or "" if it does not."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--end-of-options",
+         f"{revision}^{{commit}}"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    return result.stdout.decode("ascii", "replace").strip() if result.returncode == 0 else ""
+
+
 def git_bytes(repo: Path, revision: str, path: str) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(repo), "show", f"{revision}:{path}"],
@@ -158,9 +168,15 @@ def main() -> int:
 
     for label, revision in (("implementation", args.implementation_revision),
                             ("evidence publication", args.evidence_publication_revision)):
-        if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
-            fail(f"{label} revision must be an exact lowercase 40-character Git SHA")
+        if len(revision) not in (40, 64) or any(c not in "0123456789abcdef" for c in revision):
+            fail(f"{label} revision must be an exact lowercase 40- or 64-character Git SHA")
     repo = args.repository.resolve()
+    for label, revision in (("implementation", args.implementation_revision),
+                            ("evidence publication", args.evidence_publication_revision)):
+        # A 40-hex value in a SHA-256 repository is an abbreviation: sign only
+        # the full commit ID Git resolves, never a prefix of one.
+        if exact_commit(repo, revision) != revision:
+            fail(f"{label} revision is not the full commit ID Git resolves it to")
     health_bytes = git_bytes(repo, args.evidence_publication_revision, args.health_result)
     schema_bytes = git_bytes(repo, args.evidence_publication_revision, SCHEMA_PATH)
     health_schema_bytes = git_bytes(

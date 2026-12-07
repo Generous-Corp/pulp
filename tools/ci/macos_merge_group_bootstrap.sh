@@ -54,7 +54,7 @@ classify_in_job() {
         return
     fi
     base="$("$ci_python" tools/scripts/resolve_classify_base.py)"
-    if ! [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    if ! [[ "$base" =~ ^([0-9a-fA-F]{64}|[0-9a-fA-F]{40})$ ]]; then
         echo "no immutable event base ($base); the native build is required" >&2
         echo "native_build_required=true"
         return

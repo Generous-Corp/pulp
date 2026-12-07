@@ -506,6 +506,23 @@ class ValidateRegistryTests(unittest.TestCase):
                        "1fb1f075a5d66e85bfc8f488c3f3626840cb3a1d"):
             self.assertIsNone(vr.git_tag_pin_error(pinned), pinned)
 
+    def test_git_tag_pin_handles_sha256_widths(self) -> None:
+        # 13441-r7-f8: full SHA-1 and SHA-256 pins pass; every mixed-hex
+        # length between them (and short of either) is an abbreviation.
+        full_sha1 = "1fb1f075a5d66e85bfc8f488c3f3626840cb3a1d"
+        full_sha256 = full_sha1 + "0123456789abcdef01234567"
+        self.assertEqual(len(full_sha256), 64)
+        for pinned in (full_sha1, full_sha256, "20240101", "1" * 50, "1.0.7"):
+            self.assertIsNone(vr.git_tag_pin_error(pinned), pinned)
+        for length in [*range(4, 40), *range(41, 64)]:
+            err = vr.git_tag_pin_error(full_sha256[:length])
+            self.assertIsNotNone(err, length)
+            self.assertIn("abbreviated", err)
+        for upper in (full_sha1.upper(), full_sha256.upper()):
+            err = vr.git_tag_pin_error(upper)
+            self.assertIsNotNone(err, upper)
+            self.assertIn("not lowercase", err)
+
     def test_structural_validation_rejects_unpinned_fetch(self) -> None:
         def registry(tag: str) -> dict:
             return {

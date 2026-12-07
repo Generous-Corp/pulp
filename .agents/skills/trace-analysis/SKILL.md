@@ -1468,3 +1468,7 @@ SECONDS and RING_KB, launch, and delete the file afterwards; the plug-in logs
 start/stop path cannot reach a hosted instance. Give the window the whole
 interaction (600 s, 256 MB served a 450 s Pro Tools pass with 5.7 M slices
 and no data loss).
+
+## Commit IDs are 40 or 64 hex
+
+The GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

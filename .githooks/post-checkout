@@ -10,6 +10,7 @@
 # code. The path is the physical one (a worktree reached through a symlink is
 # trusted at its real location), and a .mise.toml that is itself a symlink is
 # never trusted, since its target could be anywhere.
+# A clone's "previous HEAD" is the all-zero ID at the native width.
 #
 # The same fresh checkout also needs external/vst3sdk and (macOS)
 # external/AudioUnitSDK, which are symlinks into the shared FetchContent cache.
@@ -18,7 +19,8 @@
 # download. If the cache lacks a pinned SDK it prints one line naming
 # `./setup.sh --deps-only`. Never fails the checkout.
 null_sha=0000000000000000000000000000000000000000
-[ "${1:-}" = "$null_sha" ] && [ "${3:-}" = 1 ] || exit 0
+case "${1:-}" in "$null_sha"|"$null_sha"000000000000000000000000) ;; *) exit 0 ;; esac
+[ "${3:-}" = 1 ] || exit 0
 dir="$(pwd -P)" || exit 0
 if [ -f "$dir/setup.sh" ] && { [ ! -e "$dir/external/vst3sdk" ] \
     || { [ "$(uname -s)" = Darwin ] && [ ! -e "$dir/external/AudioUnitSDK" ]; }; }; then
