@@ -35,7 +35,7 @@ Every format bundle carries the Vellum runtime libraries it needs.
 
 The generated editor has a knob bound to the template's parameter and an
 output level bar. The processor publishes an `output` meter channel only when
-the bar's level changes by a step it can show (1/200 of its range), including
+the bar's level changes by a step it can show (half a percent of its length), including
 the fall to silence; the view reads it on the
 host's idle tick and repaints only when the bar moves, so an idle editor draws
 no frames. The generated test checks that publishing pattern. The bar shows the

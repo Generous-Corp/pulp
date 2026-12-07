@@ -79,7 +79,7 @@ private:
 
     pulp::dataplane::ValueChannelSet channels_;
     pulp::dataplane::MeterSource* output_meter_ = nullptr;
-    int output_meter_step_ = 0; // last published bar step, 0..200
+    float output_meter_level_ = 0.0f; // bar level of the last published frame
 };
 
 inline std::unique_ptr<pulp::format::Processor> create_{{FACTORY_NAME}}() {
