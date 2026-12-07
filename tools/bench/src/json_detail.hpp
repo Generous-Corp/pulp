@@ -20,14 +20,15 @@ inline double number(const View& v) {
     double n;
     if (v.isFloat64()) n = v.getFloat64();
     else if (v.isFloat32()) n = v.getFloat32();
-    else if (v.isInt32() || v.isInt64()) n = static_cast<double>(v.getInt64());
+    else if (v.isInt32()) n = static_cast<double>(v.getInt32());
+    else if (v.isInt64()) n = static_cast<double>(v.getInt64());
     else throw std::invalid_argument("expected JSON number");
     if (!std::isfinite(n)) throw std::invalid_argument("non-finite number");
     return n;
 }
 inline std::int64_t integer(const View& v) {
     if (!v.isInt()) throw std::invalid_argument("expected JSON integer");
-    return v.getInt64();
+    return v.isInt32() ? static_cast<std::int64_t>(v.getInt32()) : v.getInt64();
 }
 inline int small_int(const View& v) {
     auto n = integer(v);
