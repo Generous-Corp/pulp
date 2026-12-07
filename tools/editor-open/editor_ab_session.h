@@ -31,7 +31,7 @@ void wait_first_content(double t0, int gen) {
         }
         if (now_ms() >= deadline)
             break;
-        pump(1);
+        pump(1); // CGImage contents are judged as they are set (probe_set_contents)
         if (g_open_cpu_draws != seen) {
             seen = g_open_cpu_draws;
             const double end = g_last_cpu_draw_end;
@@ -57,6 +57,7 @@ OpenResult open_editor_now(Plugin* pl) {
     r.gen = ++g_gen;
     g_open_inwin_drawables = 0;
     g_open_cpu_draws = 0;
+    g_open_cpu_contents = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_content = {r.gen, -1, ""};
@@ -104,13 +105,20 @@ OpenResult open_editor_now(Plugin* pl) {
         stop();
         return r;
     }
-    hook_draw_rect(g_window.contentView);
+    // Hooking the view tree and ordering the window in also autorelease references to the editor's
+    // views (AppKit's key-view loop sorts them into an array), so they drain in their own pools:
+    // otherwise the first open's editor outlives its close until the probe exits.
+    @autoreleasepool {
+        hook_draw_rect(g_window.contentView);
+        judge_existing_contents(g_window.contentView, r.gen, now_ms());
+    }
     stop();
     g_seek_content = true; // stop() ended the attach count; the content wait continues
-    if (first) {
-        [g_window orderFrontRegardless];
-        [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
-    }
+    if (first)
+        @autoreleasepool {
+            [g_window orderFrontRegardless];
+            [g_window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        }
     r.attach_ok = true;
     g_editor_open = true;
     r.attached_ms = now_ms() - t0;
@@ -132,17 +140,21 @@ OpenResult open_editor_now(Plugin* pl) {
 }
 // Close the editor and take its views out of the window. Draining the autorelease pool matters:
 // main() runs inside one pool, and without it every closed editor would look leaked.
-void close_editor_now(Plugin* pl) {
+// Returns the wall time of the close (the plug-in's destroy plus taking its views out), or -1 when
+// no editor was open.
+double close_editor_now(Plugin* pl) {
     ++g_gen;
     g_target = nil; // the last hit view; holding it would keep the old editor
     if (!g_editor_open)
-        return;
+        return -1;
     g_editor_open = false;
+    const double t0 = now_ms();
     @autoreleasepool {
         pl->close_editor();
         for (NSView* sub in [g_window.contentView.subviews copy])
             [sub removeFromSuperview];
     }
+    return now_ms() - t0;
 }
 struct ReopenRec {
     int index = 0, gen = 0;

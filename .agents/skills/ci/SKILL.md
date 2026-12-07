@@ -287,6 +287,13 @@ reproduces the case through a fake `adb` (marker first, then 200k lines).
 
 ## Build emitters always use the governor
 
+The PR-head affected-test step schedules merge-only script tests from their
+declared reads even when the build projection falls back to the full suite.
+For runtime scans, share the reader's path predicate with the selector in
+`tools/ci/pr_head_affected_tests.py`. A literal-input inventory cannot infer
+which files a Git-backed scan opens. Replay the original changed-file list
+and check that the test is in the merge-only priority set.
+
 The PR-head affected-test step reads a marker written immediately before the
 governed build. Keep that marker inside the build directory and before the
 build command: the warm Ninja log contains outputs from earlier branches, so
@@ -1432,6 +1439,10 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 `Options::use_gpu`, and they make X round trips on resize and paint, so such a
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
+### A parked Linux test is an expiring record, not a permanent skip
+
+`LINUX_TEST_QUARANTINES` in `tools/ci/ctest_gate_args.py` lists the Linux-only tests excluded from the ctest gate, each with a record and an expiry date. The exclusion is an anchored name match and applies to the Linux runner only. Once a record expires, the gate step fails with the test name and record, so the test must be fixed or the record renewed on purpose.
+
 ## Runner timing metrics
 
 When asked whether Pulp's local runners are fast, stuck, regressing, or worth
@@ -1551,8 +1562,8 @@ workflow is dispatchable only once it exists on the default branch).
 
 ## `toolchain` warnings on a build leg are drift reports, not the failure
 
-Every `build.yml` leg runs `tools/toolchain/check_env.py --format github`
-before configuring and annotates the run with `::warning title=toolchain ...`
+Each `build.yml` build leg runs `tools/toolchain/check_env.py --format github`
+after installing build-time Node dependencies and emits `::warning title=toolchain ...`
 lines: one per tool whose version differs from `tools/toolchain/manifest.toml`.
 While the manifest is in warn mode the step never fails a leg, so a red leg
 with toolchain warnings failed somewhere else; read the failing step, not the
@@ -6108,6 +6119,21 @@ bisectable.
       a comment of a reachable script such as `version_at_land.py`: the
       changed-surface reachability scan treats the mention as a call and
       unmaps that test and everything it imports from its bounded family.
+  - **A plugin-only patch intent is held, not lost.** With no bump PR open
+      and only `plugin=patch` pending, the PR-route drain reports `held` and
+      opens nothing. The intent rides the next bump another surface needs (or
+      a higher plugin level). Otherwise `plugin_patch_drain_due` releases it
+      on any event once the oldest held intent is 24 hours old or landed
+      before the latest 06:00 UTC; an intent landing after that moment waits
+      for the next one. `release_now` bypasses the hold, and an open bump PR
+      is always driven. The pending-intent alarm allows a plugin-only patch
+      24h + 210 min (1650 min), aged from the landed unit's time like the drain
+      decision, on the PR route only (the alarm reads `PULP_BUMP_ROUTE`; the
+      direct route never holds). Once any other intent lands, the plugin intent
+      gets the normal 210 min counted from that landing, but never a later
+      deadline than it already had. The hold needs a confirmed absence of a
+      bump PR (a failed lookup does not hold), and a due release skips new-PR
+      coalescing.
   - **Intent is read `--no-merges`-scoped.** `version_at_land.intent_trailers`
     reads `Version-Bump:` trailers only from the range's NON-merge commits
     (`git_range_trailers(..., no_merges=True)`). A "Merge origin/main into

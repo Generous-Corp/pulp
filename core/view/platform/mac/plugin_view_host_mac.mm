@@ -1173,42 +1173,59 @@ static bool pulp_plugin_end_key_input(NSView* host, pulp::view::View* root) {
 // "Select All" and the embedded field never sees it, so select-all/copy/paste
 // appear dead in the plugin (pulp: AU hosted-view key routing). Scoped to THIS
 // editor's tree (focused_input_ is process-global). Returns true when consumed.
-bool pulp_plugin_key_equivalent(pulp::view::View* root, NSEvent* event) {
-  try {
-    if (!root) return false;
-    // Only intercept actual command chords; let everything else flow normally
-    // so host menu shortcuts (⌘W, ⌘Q, ⌘S) keep working.
-    if ((event.modifierFlags & NSEventModifierFlagCommand) == 0) return false;
-    auto* focus = pulp_focus_under_root(root);
-    if (auto* dialog = pulp_open_dialog(root);
-        dialog != nullptr && focus != nullptr && !pulp_is_inside(focus, dialog))
-        return false;
-    pulp::view::KeyEvent ke;
-    ke.key = pulp::view::mac_geometry::key_code_from_ns(event.keyCode);
-    ke.modifiers = pulp::view::mac_geometry::modifiers_from_ns_flags(event.modifierFlags);
-    ke.is_down = true;
-    ke.is_repeat = event.isARepeat;
-    if (auto* fv = focus; fv && fv->accepts_text_input()) {
-        if (pulp::view::deliver_key_event(*fv, ke)) {
-            root->request_repaint();
-            return true;
+bool pulp_plugin_key_equivalent(NSView* host, pulp::view::View* root, NSEvent* event) {
+    try {
+        if (!root)
+            return false;
+        // Only intercept actual command chords; let everything else flow normally
+        // so host menu shortcuts (⌘W, ⌘Q, ⌘S) keep working.
+        if ((event.modifierFlags & NSEventModifierFlagCommand) == 0)
+            return false;
+        auto* focus = pulp_focus_under_root(root);
+        if (auto* dialog = pulp_open_dialog(root);
+            dialog != nullptr && focus != nullptr && !pulp_is_inside(focus, dialog))
+            return false;
+        pulp::view::KeyEvent ke;
+        ke.key = pulp::view::mac_geometry::key_code_from_ns(event.keyCode);
+        ke.modifiers = pulp::view::mac_geometry::modifiers_from_ns_flags(event.modifierFlags);
+        ke.is_down = true;
+        ke.is_repeat = event.isARepeat;
+        if (auto* fv = focus; fv && fv->accepts_text_input()) {
+            if (pulp::view::deliver_key_event(*fv, ke)) {
+                // The field's handler may have closed the editor: repaint only a
+                // root the view still shows.
+                if (pulp_live_root(host) == root)
+                    root->request_repaint();
+                return true;
+            }
+            // A field that closed the editor and declined still acted on the
+            // chord: the DAW must not act on it too.
+            if (pulp_live_root(host) != root)
+                return true;
         }
+        // The focused view declined. A framework-level global hook (e.g. a
+        // CommandRegistry carrying the open-settings convention
+        // (kCommandOpenSettings, Cmd+,)) sees the chord next. The DAW owns the
+        // keyboard: a chord no view and no hook claims returns false here and
+        // forwards to the host unchanged, so an app that never registered a
+        // settings command changes nothing about what the host receives.
+        // The hook lives on the root it may close, so call a copy of it.
+        if (auto hook = root->on_global_key) {
+            const bool handled = hook(ke);
+            // A hook that closed the editor acted on the chord, whatever it
+            // returned, exactly as a field that closes it does.
+            if (pulp_live_root(host) != root)
+                return true;
+            if (handled) {
+                root->request_repaint();
+                return true;
+            }
+        }
+        return false;
+    } catch (...) {
+        std::fprintf(stderr, "[plugin-view-host] performKeyEquivalent handler threw\n");
+        return false;
     }
-    // The focused view declined. A framework-level global hook (e.g. a
-    // CommandRegistry carrying the open-settings convention
-    // (kCommandOpenSettings, Cmd+,)) sees the chord next. The DAW owns the
-    // keyboard: a chord no view and no hook claims returns false here and
-    // forwards to the host unchanged, so an app that never registered a
-    // settings command changes nothing about what the host receives.
-    if (root->on_global_key && root->on_global_key(ke)) {
-        root->request_repaint();
-        return true;
-    }
-    return false;
-  } catch (...) {
-    std::fprintf(stderr, "[plugin-view-host] performKeyEquivalent handler threw\n");
-    return false;
-  }
 }
 
 // Set the macOS cursor from the view under `local` (root coords). Use the same
@@ -1516,7 +1533,10 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // Cmd-chords (⌘A/⌘C/⌘V/⌘X/⌘Z) arrive here BEFORE keyDown:; route them to the
 // focused editor so the host doesn't swallow them. See pulp_plugin_key_equivalent.
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
-    if (pulp_plugin_key_equivalent(self.rootView, event)) {
+#if !__has_feature(objc_arc)
+    [[self retain] autorelease]; // a shortcut may close the editor that owns this view
+#endif
+    if (pulp_plugin_key_equivalent(self, self.rootView, event)) {
         [self setNeedsDisplay:YES];
         return YES;
     }
@@ -2568,7 +2588,10 @@ Class gpu_plugin_layer_class() {
 // Cmd-chords (⌘A/⌘C/⌘V/⌘X/⌘Z) arrive here BEFORE keyDown:; route them to the
 // focused editor so the host doesn't swallow them. See pulp_plugin_key_equivalent.
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
-    if (pulp_plugin_key_equivalent(self.rootView, event)) {
+#if !__has_feature(objc_arc)
+    [[self retain] autorelease]; // a shortcut may close the editor that owns this view
+#endif
+    if (pulp_plugin_key_equivalent(self, self.rootView, event)) {
         self.rootView ? self.rootView->request_repaint() : (void)0;
         return YES;
     }
@@ -3036,7 +3059,7 @@ public:
     // wait shows nothing in its place.
     bool present_first_frame() override {
         needs_repaint_.store(true, std::memory_order_relaxed);
-        if (frame_ok_count_ > 0)
+        if (presented_)
             return false;
         if (!metal_view_.window) {
             first_frame_pending_ = true;
@@ -3084,16 +3107,17 @@ public:
             return;
         if (size_.width == 0 || size_.height == 0)
             return;
-        // Nothing to re-present when the frame on screen already has this size
-        // and scale: AppKit's backing-change notice after a window join lands
-        // here with both unchanged, and presenting again only repeats a frame.
-        if (size_.width == committed_size_.width && size_.height == committed_size_.height &&
-            metal_view_.metalLayer.contentsScale == committed_scale_)
-            return;
         present_with_transaction();
     }
 
     void set_size(uint32_t width, uint32_t height) override {
+        // Nothing to do once a frame is on screen at this size and scale:
+        // AppKit's backing-change notice after a window join lands here with
+        // both unchanged, and re-presenting or re-arming a repaint would only
+        // draw the same frame again.
+        if (presented_ && size_.width == width && size_.height == height &&
+            surface_scale_ == target_scale())
+            return;
         size_ = {width, height};
         @autoreleasepool {
             [metal_view_ setFrameSize:NSMakeSize(width, height)];
@@ -3285,7 +3309,8 @@ private:
     // teardown is a no-op (DAW teardown order is not under our control).
     std::shared_ptr<std::atomic<bool>> alive_;
     int frame_ok_count_ = 0;
-    bool first_present_traced_ = false;
+    // A frame reached the layer (a capture reads one back and does not).
+    bool presented_ = false;
     int display_link_ticks_ = 0;  // env-gated diagnostic counter only
     // Design viewport: when (>0, >0) root paints at design size and the
     // Skia canvas applies translate+scale to fit the host bounds. Mouse
@@ -3563,8 +3588,8 @@ private:
         // the first frame this host presents, whether content-first or from
         // the display link. Pairs with `editor_attach_begin`. A capture reads
         // the frame back for a screenshot and is not shown, so it is not one.
-        if (!capture_pixels && !first_present_traced_) {
-            first_present_traced_ = true;
+        if (!capture_pixels && !presented_) {
+            presented_ = true;
             PULP_TRACE_INSTANT("render", "editor_first_present");
         }
 
@@ -3777,10 +3802,13 @@ private:
             // backing scale is the one to draw at. Joining a window does not
             // always send viewDidChangeBackingProperties.
             sync_backing_scale();
-            if (first_frame_pending_ && frame_ok_count_ == 0)
-                present_pending_first_frame();
+            // The frame presented here is the current one: the display link
+            // need not draw it again.
+            const bool presented =
+                first_frame_pending_ && !presented_ && present_pending_first_frame();
             start_display_link();
-            needs_repaint_.store(true, std::memory_order_relaxed);
+            if (!presented)
+                needs_repaint_.store(true, std::memory_order_relaxed);
         } else {
             stop_display_link();
         }
@@ -3791,6 +3819,13 @@ private:
     // allocated, at the old scale. Compared with the surfaces' own scale, not
     // the layer's: AppKit can update the layer's contentsScale itself as the
     // view joins the window, without the host hearing about it.
+    // The scale the surfaces should be at: the window's once the view has
+    // one, else the layer's.
+    CGFloat target_scale() const {
+        NSWindow* window = metal_view_.window;
+        return window ? window.backingScaleFactor : metal_view_.metalLayer.contentsScale;
+    }
+
     void sync_backing_scale() {
         CAMetalLayer* layer = metal_view_.metalLayer;
         NSWindow* window = metal_view_.window;

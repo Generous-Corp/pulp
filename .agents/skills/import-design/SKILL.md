@@ -2169,6 +2169,8 @@ strings /tmp/MyApp.app/Contents/MacOS/MyApp-Bin | grep -F "[gpu-host]" \
 
 **If your runtime-import test produces a window where content doesn't scale, the dark fill is visible past the design surface, or aspect-lock doesn't engage during drag, the FIRST thing to check is `nm | grep MacGpuWindowHost`.** Don't tune `set_design_viewport` / `windowWillResize:` / `setContentAspectRatio:` until you've confirmed the GPU host is actually linked.
 
+**The import-design tools also build without Skia.** The macOS sanitizer lanes configure with `PULP_ENABLE_GPU=OFF`, so `PULP_HAS_SKIA` is undefined there. A header that code outside a `#if defined(PULP_HAS_SKIA)` block uses must be included outside that block too; one included inside it compiles in every GPU build and fails only in those lanes (`design_ir_observe.cpp` once did this with `document_asset_base.hpp`). Before landing a tool change, check the no-GPU build of the target you touched: `cmake -S . -B build-nogpu -G Ninja -DPULP_ENABLE_GPU=OFF -DPULP_BUILD_EXAMPLES=OFF`, then build that one target.
+
 Detect which design source the user wants by checking:
 1. If a Figma MCP server is available (com.figma.mcp), offer to read the current file/selection
 2. If Stitch MCP is available (mcp__stitch__*), offer to list projects and get screens
