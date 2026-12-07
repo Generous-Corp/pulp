@@ -78,18 +78,210 @@ FORBIDDEN_PULL_REQUEST_TYPES = {"edited", "labeled"}
 EDITED_EXCEPTIONS = {".github/workflows/version-skill-check.yml"}
 
 
-def _job_produces(key: str, job: object, context: str) -> bool:
-    """True when a job's key or display name is, or can evaluate to, the context."""
+# Jobs whose name or matrix is computed at run time by an earlier job, so no
+# static reading can bound it. Everything else that cannot be resolved fails
+# closed (see _name_patterns). Each entry was read by hand: build.yml keeps
+# `macos` as a literal alternative and its other legs are named
+# `<matrix.name> [<provider>]`; the control-shipping legs are
+# macos-universal, linux-x64, linux-arm64 and windows-x64.
+REVIEWED_COMPUTED_NAMES = {
+    (".github/workflows/build.yml", "build"),
+    (".github/workflows/control-shipping-native.yml", "native"),
+}
+
+_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+_MATRIX_REF = re.compile(r"\s*matrix\.([\w-]+)\s*")
+_MAX_EXPANSIONS = 500
+
+
+def _matrix_values(matrix: object) -> dict[str, list[str]]:
+    """Every literal value each matrix key can take (axes plus include entries).
+
+    A key whose values are not all plain strings is left out, so a reference to
+    it stays unresolved. Exclusions are ignored: over-approximating is safe.
+    """
+    if not isinstance(matrix, dict):
+        return {}
+    values: dict[str, list[str]] = {}
+    unresolved: set[str] = set()
+
+    def add(key: str, value: object) -> None:
+        key = key.lower()
+        if isinstance(value, str):
+            values.setdefault(key, []).append(value)
+        else:
+            unresolved.add(key)
+
+    for key, axis in matrix.items():
+        if key in ("include", "exclude"):
+            continue
+        if isinstance(axis, list):
+            for value in axis:
+                add(key, value)
+        else:
+            unresolved.add(key.lower())
+    include = matrix.get("include")
+    if isinstance(include, list):
+        for entry in include:
+            if isinstance(entry, dict):
+                for key, value in entry.items():
+                    add(key, value)
+    elif include is not None:
+        # A string (for example fromJson) or other shape: any key may be set.
+        return {}
+    return {k: v for k, v in values.items() if k not in unresolved}
+
+
+_WILDCARD = None  # stands for "any text" in the value sets below
+_QUOTED = re.compile(r"'((?:[^']|'')*)'", re.DOTALL)
+_COMPARISON = re.compile(r"==|!=|<=|>=|<|>")
+
+
+def _split_top(expr: str, seps: tuple[str, ...]) -> list[str]:
+    """Split on separators outside quotes and brackets."""
+    parts: list[str] = []
+    depth, start, i, quoted = 0, 0, 0, False
+    while i < len(expr):
+        ch = expr[i]
+        if quoted:
+            quoted = ch != "'"  # a doubled quote reopens on the next character
+        elif ch == "'":
+            quoted = True
+        elif ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif depth == 0:
+            sep = next((s for s in seps if expr.startswith(s, i)), None)
+            if sep:
+                parts.append(expr[start:i])
+                start = i + len(sep)
+                i = start
+                continue
+        i += 1
+    parts.append(expr[start:])
+    return [p.strip() for p in parts]
+
+
+def _expression_values(expr: str, values: dict[str, list[str]]) -> set[str | None]:
+    """Literal texts an expression can evaluate to; None means any text."""
+    expr = expr.strip()
+    alternatives: set[str | None] = set()
+    for chain in _split_top(expr, ("||",)):
+        operands = _split_top(chain, ("&&",))
+        operand = operands[-1]  # earlier operands only gate; a falsy one is empty
+        if operand.startswith("(") and _balanced(operand):
+            alternatives |= _expression_values(operand[1:-1], values)
+        elif _QUOTED.fullmatch(operand):
+            alternatives.add(operand[1:-1].replace("''", "'"))
+        elif operand in ("true", "false", "null") or re.fullmatch(r"-?\d+(\.\d+)?", operand):
+            alternatives.add("" if operand == "null" else operand)
+        elif operand.startswith("!") or len(_split_top(operand, ("==", "!=", "<=", ">=", "<", ">"))) > 1:
+            alternatives |= {"true", "false"}
+        elif (ref := _MATRIX_REF.fullmatch(operand)) and ref.group(1).lower() in values:
+            alternatives |= set(values[ref.group(1).lower()])
+        elif (call := re.fullmatch(r"format\((.*)\)", operand, re.DOTALL)):
+            alternatives |= _format_values(_split_top(call.group(1), (",",)), values)
+        else:
+            alternatives.add(_WILDCARD)
+    return alternatives
+
+
+def _balanced(text: str) -> bool:
+    """True when the first bracket of `text` closes only at its last character."""
+    depth, quoted = 0, False
+    for i, ch in enumerate(text):
+        if quoted:
+            quoted = ch != "'"
+        elif ch == "'":
+            quoted = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and i != len(text) - 1:
+                return False
+    return depth == 0
+
+
+def _format_values(args: list[str], values: dict[str, list[str]]) -> set[str | None]:
+    template = _QUOTED.fullmatch(args[0]) if args else None
+    if not template:
+        return {_WILDCARD}
+    results: set[str | None] = {template.group(1).replace("''", "'")}
+    for index, arg in enumerate(args[1:]):
+        options = _expression_values(arg, values)
+        results = {
+            None if r is None or o is None
+            else r.replace("{%d}" % index, o)
+            for r in results for o in options
+        }
+        if len(results) > _MAX_EXPANSIONS:
+            return {_WILDCARD}
+    return results
+
+
+def _name_patterns(
+    name: str, matrix: object, wildcards: bool = True
+) -> list[re.Pattern[str]]:
+    """Regexes covering every display name a job `name` can evaluate to.
+
+    Conditional literals and `matrix.key` references are resolved to the values
+    they can take. Whatever cannot be resolved becomes a wildcard, so an
+    unresolved dynamic name fails closed: it counts as producing every context
+    its literal text could still match.
+    """
+    values = _matrix_values(matrix)
+    pieces: list[list[str]] = []
+    cursor = 0
+    for found in _EXPRESSION.finditer(name):
+        pieces.append([re.escape(name[cursor:found.start()])])
+        options = _expression_values(found.group(1), values)
+        pieces.append(
+            [".*" if o is None else re.escape(o) for o in options if wildcards or o is not None]
+        )
+        cursor = found.end()
+    pieces.append([re.escape(name[cursor:])])
+    patterns = [""]
+    for alternatives in pieces:
+        patterns = [p + a for p in patterns for a in alternatives]
+        if len(patterns) > _MAX_EXPANSIONS:
+            return [re.compile(".*")]
+    return [re.compile(p, re.DOTALL) for p in patterns]
+
+
+def _job_produces(
+    key: str, job: object, context: str, wildcards: bool = True
+) -> bool:
+    """True when a job can show up as the check named `context`.
+
+    Covers the job key, a literal `name`, an expression name (matrix values
+    resolved, anything else fail closed), the `key (values)` suffix GitHub adds
+    to an unnamed matrix job, and the `caller / callee` form of a job that
+    calls a reusable workflow.
+    """
     if key == context:
         return True
     if not isinstance(job, dict):
         return False
+    if "<<" in job:
+        return True  # merge keys are not expanded by the loader: fail closed
     name = job.get("name")
-    if not isinstance(name, str):
-        return False
-    return name == context or (
-        "${{" in name and f"'{context}'" in name
+    if name is not None and not isinstance(name, str):
+        return True
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    patterns = (
+        _name_patterns(name, matrix, wildcards) if isinstance(name, str) and name
+        else [re.compile(re.escape(key))]
     )
+    if name is None and matrix is not None:
+        patterns = [re.compile(re.escape(key) + r" \(.*\)", re.DOTALL)]
+    if "uses" in job:
+        patterns = patterns + [
+            re.compile(p.pattern + r" / .*", re.DOTALL) for p in patterns
+        ] + [re.compile(re.escape(key) + r" / .*", re.DOTALL)]
+    return any(p.fullmatch(context) for p in patterns)
 
 
 def workflows_producing(repo: Path, contexts: list[str]) -> dict[str, set[str]]:
@@ -101,7 +293,11 @@ def workflows_producing(repo: Path, contexts: list[str]) -> dict[str, set[str]]:
         if not isinstance(jobs, dict):
             continue
         for context in contexts:
-            if any(_job_produces(k, j, context) for k, j in jobs.items()):
+            relative = file.relative_to(repo).as_posix()
+            if any(
+                _job_produces(k, j, context, (relative, k) not in REVIEWED_COMPUTED_NAMES)
+                for k, j in jobs.items()
+            ):
                 found.setdefault(file.relative_to(repo).as_posix(), set()).add(context)
     return found
 
@@ -126,10 +322,18 @@ def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
     if not isinstance(workflow, dict) or "on" not in workflow:
         raise ValueError(f"{path}: workflow has no `on` mapping")
     triggers = workflow["on"]
-    if isinstance(triggers, (str, list)):
+    if isinstance(triggers, str):
+        if not triggers:
+            raise ValueError(f"{path}: `on` is empty")
+        return set()
+    if isinstance(triggers, list):
+        if not triggers or not all(isinstance(t, str) and t for t in triggers):
+            raise ValueError(f"{path}: `on` list must hold event names (strings)")
         return set()
     if not isinstance(triggers, dict):
         raise ValueError(f"{path}: `on` must be a string, list or mapping")
+    if "<<" in triggers:
+        raise ValueError(f"{path}: `on` must not use YAML merge keys")
     if "pull_request" not in triggers:
         return set()
     pull_request = triggers["pull_request"]
@@ -137,6 +341,8 @@ def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
         return set()
     if not isinstance(pull_request, dict):
         raise ValueError(f"{path}: on.pull_request must be a mapping or empty")
+    if "<<" in pull_request:
+        raise ValueError(f"{path}: on.pull_request must not use YAML merge keys")
     if "types" not in pull_request:
         return set()
     types = pull_request["types"]
@@ -232,6 +438,133 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
                 path, _load(f"on:\n  pull_request:\n    types: {types}\n")
             )
             self.assertTrue(found, types)
+
+    def test_malformed_top_level_on_is_rejected(self) -> None:
+        path = ".github/workflows/x.yml"
+        for text in (
+            "on:\n  - pull_request:\n      types: [edited]\n",
+            "on: [pull_request, {pull_request: {types: [edited]}}]\n",
+            "on: [pull_request, [push]]\n",
+            "on: []\n",
+            "on:\n",
+            "on: ''\n",
+            "on:\n  <<: {pull_request: {types: [edited]}}\n",
+            "on:\n  pull_request:\n    <<: {types: [edited]}\n",
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                forbidden_pull_request_types(path, _load(text))
+
+    def test_event_shorthand_forms_are_valid(self) -> None:
+        path = ".github/workflows/x.yml"
+        for text in (
+            "on: push\n",
+            "on: [push, pull_request, merge_group]\n",
+            "on:\n  push:\n  pull_request:\n  merge_group:\n",
+            "on:\n  workflow_call:\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(forbidden_pull_request_types(path, _load(text)), set())
+
+    def _producers(self, **files: str) -> dict[str, set[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            workflows = repo / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            for name, text in files.items():
+                (workflows / f"{name}.yml").write_text(text, encoding="utf-8")
+            return workflows_producing(repo, ["macos", "drift-fast"])
+
+    def test_matrix_derived_job_names_are_resolved(self) -> None:
+        head = "on: pull_request\njobs:\n  g:\n    runs-on: x\n"
+        found = self._producers(
+            listed=head + "    strategy:\n      matrix:\n        context: [macos, other]\n"
+            "    name: ${{ matrix.context }}\n",
+            included=head + "    strategy:\n      matrix:\n        os: [a]\n"
+            "        include:\n          - context: drift-fast\n"
+            "    name: ${{ matrix.context }}\n",
+            padded=head + "    strategy:\n      matrix:\n        c: [macos]\n"
+            "    name: ${{ matrix.c }}\n",
+            formatted=head + "    strategy:\n      matrix:\n        c: [mac, x]\n        d: [os]\n"
+            "    name: ${{ format('{0}{1}', matrix.c, matrix.d) }}\n",
+            ternary=head + "    name: ${{ github.event_name == 'x' && 'macos' || 'y' }}\n",
+            parenthesised=head + "    name: ${{ (github.ref == 'a') && ('drift-fast') || 'y' }}\n",
+        )
+        self.assertEqual(found[".github/workflows/listed.yml"], {"macos"})
+        self.assertEqual(found[".github/workflows/included.yml"], {"drift-fast"})
+        self.assertEqual(found[".github/workflows/padded.yml"], {"macos"})
+        self.assertEqual(found[".github/workflows/formatted.yml"], {"macos"})
+        self.assertEqual(found[".github/workflows/ternary.yml"], {"macos"})
+        self.assertEqual(found[".github/workflows/parenthesised.yml"], {"drift-fast"})
+
+    def test_unresolved_dynamic_names_fail_closed(self) -> None:
+        head = "on: pull_request\njobs:\n  g:\n    runs-on: x\n"
+        found = self._producers(
+            fromjson=head + "    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n"
+            "    name: ${{ matrix.context }}\n",
+            inputs=head + "    name: ${{ inputs.which }}\n",
+            unknown_key=head + "    strategy:\n      matrix:\n        a: [b]\n"
+            "    name: ${{ matrix.context }}\n",
+            nonscalar=head + "    strategy:\n      matrix:\n        context: [{a: b}]\n"
+            "    name: ${{ matrix.context }}\n",
+            merged="on: pull_request\nx-base: &base\n  name: macos\n"
+            "jobs:\n  g:\n    <<: *base\n    runs-on: x\n",
+        )
+        everything = {"macos", "drift-fast"}
+        for name in ("fromjson", "inputs", "unknown_key", "nonscalar", "merged"):
+            with self.subTest(name=name):
+                self.assertEqual(found[f".github/workflows/{name}.yml"], everything)
+
+    def test_dynamic_names_that_cannot_match_are_not_producers(self) -> None:
+        head = "on: pull_request\njobs:\n  g:\n    runs-on: x\n"
+        found = self._producers(
+            prefixed=head + "    name: Analyze ${{ matrix.language }}\n"
+            "    strategy:\n      matrix:\n        language: [cpp]\n",
+            computed=head + "    name: Build ${{ inputs.x }}\n",
+            boolean=head + "    name: ${{ github.event_name == 'macos' }}\n"
+            "    strategy:\n      matrix:\n        context: [other]\n",
+        )
+        self.assertEqual(found, {})
+
+    def test_unnamed_matrix_and_reusable_callers_are_producers(self) -> None:
+        found = self._producers(
+            unnamed="on: pull_request\njobs:\n  macos:\n    runs-on: x\n"
+            "    strategy:\n      matrix:\n        v: [1, 2]\n",
+            caller="on: pull_request\njobs:\n  g:\n    name: macos\n"
+            "    uses: ./.github/workflows/callee.yml\n",
+            keyed="on: pull_request\njobs:\n  drift-fast:\n"
+            "    uses: ./.github/workflows/callee.yml\n",
+        )
+        self.assertEqual(found[".github/workflows/unnamed.yml"], {"macos"})
+        self.assertEqual(found[".github/workflows/caller.yml"], {"macos"})
+        self.assertEqual(found[".github/workflows/keyed.yml"], {"drift-fast"})
+        with tempfile.TemporaryDirectory() as tmp:
+            workflows = Path(tmp) / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "c.yml").write_text(
+                "on: pull_request\njobs:\n  call:\n"
+                "    uses: ./.github/workflows/callee.yml\n",
+                encoding="utf-8",
+            )
+            # The check a reusable call reports is `<caller> / <callee job>`.
+            self.assertEqual(workflows_producing(Path(tmp), ["call / macos"]),
+                             {".github/workflows/c.yml": {"call / macos"}})
+            self.assertEqual(workflows_producing(Path(tmp), ["other / macos"]), {})
+
+    def test_job_shapes_that_rename_a_check(self) -> None:
+        matrix = {"strategy": {"matrix": {"v": ["1", "2"]}}}
+        self.assertTrue(_job_produces("build", matrix, "build (1, 2)"))
+        self.assertFalse(_job_produces("build", {"name": "x", **matrix}, "build (1, 2)"))
+        self.assertTrue(_job_produces("g", {"name": {"a": "b"}}, "macos"))
+        self.assertTrue(_job_produces("g", {"name": ["macos"]}, "macos"))
+        self.assertFalse(_job_produces("g", {"name": "other"}, "macos"))
+
+    def test_reviewed_computed_names_still_exist_and_are_dynamic(self) -> None:
+        for path, key in sorted(REVIEWED_COMPUTED_NAMES):
+            with self.subTest(job=f"{path}:{key}"):
+                workflow = _load((REPO_ROOT / path).read_text(encoding="utf-8"))
+                job = workflow["jobs"][key]
+                self.assertIn("${{", job["name"])
+                self.assertIsInstance(job["strategy"]["matrix"], str)
 
     def test_version_gate_keeps_its_edited_exception_only(self) -> None:
         workflow = _load("on:\n  pull_request:\n    types: [edited, labeled]\n")
