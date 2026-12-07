@@ -9,8 +9,14 @@
 
 namespace pulp::bench {
 
-struct Pair { double a = 0; double b = 0; };
-struct Interval { double lower = 0; double upper = 0; };
+struct Pair {
+    double a = 0;
+    double b = 0;
+};
+struct Interval {
+    double lower = 0;
+    double upper = 0;
+};
 struct Estimate {
     std::size_t n = 0;
     double a_median = 0;
@@ -23,7 +29,7 @@ struct Estimate {
 // Offline only. Resamples complete pairs, never blocks or independent sides.
 // Percentile CI of the median; fixed PRNG and index mapping for replay.
 std::optional<Estimate> paired_bootstrap(std::span<const Pair>, std::uint64_t seed,
-                                       bool lower_is_better = true);
+                                         bool lower_is_better = true);
 std::optional<Interval> delta_bootstrap(std::span<const Pair>, std::uint64_t seed);
 std::vector<double> holm_adjust(std::span<const double> p_values);
 std::string verdict(const Estimate&, double holm_p, double margin);

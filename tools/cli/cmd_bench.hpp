@@ -1,6 +1,6 @@
 #pragma once
-#include <pulp/bench/bench.hpp>
 #include <optional>
+#include <pulp/bench/bench.hpp>
 #include <string>
 #include <vector>
 
@@ -11,5 +11,5 @@ struct BenchOptions {
     bool json = false, help = false;
 };
 std::optional<BenchOptions> parse_bench_args(const std::vector<std::string>&, std::string& error);
-}
+} // namespace pulp::cli
 int cmd_bench(const std::vector<std::string>& args);

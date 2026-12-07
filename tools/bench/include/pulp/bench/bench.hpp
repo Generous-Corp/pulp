@@ -50,10 +50,10 @@ struct Plan {
     std::string environment_json = "{}";
     std::string stimulus, state_a, state_b, content_manifest;
     std::string gate_command;
-    std::vector<std::string> suites{"cpu", "deadline", "startup", "memory", "state", "scan", "latency", "editor", "idle", "instances"};
-    std::vector<Config> configs{{44100,64},{44100,128},{44100,512},
-                                {48000,64},{48000,128},{48000,512},
-                                {96000,64},{96000,128},{96000,512}};
+    std::vector<std::string> suites{"cpu",  "deadline", "startup", "memory", "state",
+                                    "scan", "latency",  "editor",  "idle",   "instances"};
+    std::vector<Config> configs{{44100, 64},  {44100, 128}, {44100, 512}, {48000, 64}, {48000, 128},
+                                {48000, 512}, {96000, 64},  {96000, 128}, {96000, 512}};
     int pairs = 30;
     int max_attempts = 3;
     int worker_timeout_ms = 60'000;
@@ -81,8 +81,13 @@ struct Request {
 std::vector<Request> pair_schedule(int config, int pair, const std::string& control);
 std::vector<std::string> required_controls(const Plan&);
 
-struct MemoryPoint { double time_ms = 0, footprint_bytes = 0; bool editor_open = false; };
-struct MemorySummary { double peak = 0, settled = 0, settle_time_ms = 0, released = 0; };
+struct MemoryPoint {
+    double time_ms = 0, footprint_bytes = 0;
+    bool editor_open = false;
+};
+struct MemorySummary {
+    double peak = 0, settled = 0, settle_time_ms = 0, released = 0;
+};
 // Requires >=10 s open and >=10 s closed at a nominal 100 ms cadence.
 std::optional<MemorySummary> summarize_memory(std::span<const MemoryPoint>);
 std::optional<std::vector<MemoryPoint>> parse_memory_series(const std::string&, std::string& error);
@@ -125,7 +130,10 @@ struct Chunk {
     std::string reason;
     std::vector<Row> rows;
 };
-struct Batch { Plan plan; std::vector<Chunk> chunks; };
+struct Batch {
+    Plan plan;
+    std::vector<Chunk> chunks;
+};
 struct ControlResult {
     int chunk = 0, config = 0;
     std::string control, metric, status, expected, observed;
@@ -143,11 +151,18 @@ struct Hooks {
     // A persistence error aborts and releases the lease.
     std::function<bool(const std::string&)> append;
 };
-struct RunResult { int exit_code = 2; bool finished = false; std::string reason; };
+struct RunResult {
+    int exit_code = 2;
+    bool finished = false;
+    std::string reason;
+};
 // Execute one bounded chunk. Only sealed, control-passing chunks advance resume.
 RunResult run_chunk(Batch&, const Hooks&);
 
-struct Report { std::string json, markdown; int exit_code = 2; };
+struct Report {
+    std::string json, markdown;
+    int exit_code = 2;
+};
 Report make_report(const Batch&);
 
 // Strict versioned interchange; malformed input returns nullopt plus a reason.
