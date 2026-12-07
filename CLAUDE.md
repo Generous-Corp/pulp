@@ -811,6 +811,9 @@ CMake configure in a source worktree, run `./setup.sh`; do not copy another
 worktree's `external/`, `_deps`, or build directory. Compiled objects and
 generated files remain per-worktree and must be removed with the worktree when
 its lineage is complete.
+A fresh worktree's post-checkout hook also links `external/vst3sdk` and
+`external/AudioUnitSDK` from that cache offline; if it prints a line naming
+`./setup.sh --deps-only`, run it before any raw configure.
 
 When creating a fresh worktree for a task that references `planning/`, initialize the planning submodule before reading specs or handoffs:
 
