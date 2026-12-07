@@ -798,11 +798,19 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < g_steps.size(); ++i) {
             const Step& s = g_steps[i];
             std::vector<double> gaps, ev = s.event_ms, bl, bl_cpu, intervals, ft;
+            int metal_presented_time = 0, metal_handler_time = 0;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 for (auto& u : g_screen_updates)
-                    if (u.first >= s.start_ms && u.first < s.end_ms)
+                    if (u.first >= s.start_ms && u.first < s.end_ms) {
                         ft.push_back(u.first);
+                        // How each Metal update was timed: by the compositor's presentedTime, or
+                        // by the presented handler's call (an off-screen window gets no time).
+                        if (u.second < -2.0)
+                            ++metal_presented_time;
+                        else if (u.second < -1.5)
+                            ++metal_handler_time;
+                    }
             }
             std::sort(ft.begin(), ft.end());
             for (size_t k = 1; k < ft.size(); ++k)
@@ -867,6 +875,8 @@ int main(int argc, char** argv) {
                 j.num("cpu_frame_ms_p95", pct(cf, .95), 3);
             }
             j.integer("presents_after_end", presents_after_end);
+            j.integer("metal_updates_presented_time", metal_presented_time)
+                .integer("metal_updates_handler_time", metal_handler_time);
             j.num("cpu_ms", (s.cpu_end_user_ms + s.cpu_end_sys_ms) - (s.cpu_user_ms + s.cpu_sys_ms),
                   1);
             j.integer("transaction_presents", s.transaction_presents);

@@ -978,6 +978,13 @@ class SampleAvailability(unittest.TestCase):
         b = [with_step(r, "knob", frame_interval_ms_p95=8.0) for r in b]
         self.assertEqual(self.rows(runs(), b)["frame_interval_ms_p95"], "INCONCLUSIVE")
 
+    def test_sides_timed_by_different_paths_are_inconclusive(self):
+        a = [with_step(r, "knob", metal_updates_handler_time=20) for r in runs()]
+        b = [with_step(r, "knob", metal_updates_presented_time=20) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+        same = [with_step(r, "knob", metal_updates_handler_time=20) for r in runs()]
+        self.assertEqual(self.rows(a, same)["frame_interval_ms_p95"], "pass")
+
     def test_a_step_the_reference_never_measured_is_not_compared(self):
         a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
         b = [with_step(r, "live_resize", frame_count=1) for r in runs()]

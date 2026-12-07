@@ -215,6 +215,17 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95"):
         v = [x for x in v if x is not None]
         return max(v) if v else None
 
+    # A and B must be timed the same way. Off-screen the compositor reports no presentation time
+    # and Metal updates are timed by their presented handler; a run that timed its updates by
+    # presentation is not comparable with one that used the handler.
+    def timing_path(r):
+        pt = sum(s.get("metal_updates_presented_time", 0) for s in r["steps"])
+        ht = sum(s.get("metal_updates_handler_time", 0) for s in r["steps"])
+        return "presented" if pt and not ht else "handler" if ht and not pt else "mixed" if pt else None
+
+    paths = {timing_path(r) for r in a_runs + b_runs} - {None}
+    if len(paths) > 1:
+        return [MISSING] * len(a_runs), [MISSING] * len(b_runs)
     measured = sorted(n for n in names if all(worst(r, n) is not None for r in a_runs))
     if not measured:
         return [MISSING] * len(a_runs), [MISSING] * len(b_runs)

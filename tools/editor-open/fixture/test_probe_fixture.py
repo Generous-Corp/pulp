@@ -568,6 +568,8 @@ def screen_updates_are_counted_once(ctx):
     if a:
         check(f, 30 <= a.get("frame_count", 0) <= a.get("presents", 0),
               f"good: frame_count {a.get('frame_count')!r} presents {a.get('presents')!r}")
+        timed = a.get("metal_updates_presented_time", -1) + a.get("metal_updates_handler_time", -1)
+        check(f, timed == a.get("frame_count"), f"good: {timed} Metal updates timed for {a.get('frame_count')!r} frames")
         hz = d.get("refresh_hz") or 60
         check(f, a.get("frame_interval_ms_p50", 0) >= 0.8 * 1000 / hz,
               f"good: interval p50 {a.get('frame_interval_ms_p50')!r} at {hz} Hz")
