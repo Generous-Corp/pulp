@@ -16,6 +16,12 @@
 /// the root is ready: at attach for a root without `editor_content_ready()`,
 /// otherwise on the first idle tick where it returns true, and never later than
 /// `editor_presentation_timeout()` (default 500 ms) after attach.
+///
+/// Painting on the CPU is opt-in too. A root that returns true from
+/// `editor_paints_on_cpu()` is drawn with Skia's raster backend into the host
+/// layer, and the editor creates no Metal or Dawn device. It suits a root that
+/// draws only 2D content (paths, text, images, SVG); a root that hosts GPU
+/// content (a WebGPU or 3D view) keeps the GPU host.
 
 #include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
@@ -217,12 +223,22 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
                 size_ = preferred;
         }
         layout_root();
-        if (!register_editor_dawn_bootstrap(bundle_id, &bootstrap_error_))
-            return;
-        root_->set_requires_gpu_host(true);
+        // A root that paints on the CPU opens with no GPU stack: no Dawn proc
+        // table, device, Graphite context or pipelines, and no wait on a GPU
+        // frame when the editor is parented.
+        bool paints_on_cpu = false;
+        if constexpr (requires(const ViewType& view) {
+                          { view.editor_paints_on_cpu() } -> std::convertible_to<bool>;
+                      })
+            paints_on_cpu = static_cast<const ViewType&>(*root_).editor_paints_on_cpu();
+        if (!paints_on_cpu) {
+            if (!register_editor_dawn_bootstrap(bundle_id, &bootstrap_error_))
+                return;
+            root_->set_requires_gpu_host(true);
+        }
         ::vellum::view::PluginViewHost::Options options;
         options.size = {size_.width, size_.height};
-        options.use_gpu = true;
+        options.use_gpu = !paints_on_cpu;
         // A host that never shows the window (a headless capture) needs no
         // presentable surface; the editor renders for frame capture only.
         if (context.query_extension(format::editor_offscreen_extension_id) != nullptr)
