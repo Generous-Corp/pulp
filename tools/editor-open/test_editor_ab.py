@@ -488,6 +488,98 @@ class AudioWithEditor(unittest.TestCase):
         self.assertEqual(gate(a, b, "audio-with-editor"), "INCONCLUSIVE")
 
 
+def steady_run(tmp, name, change_at_ms, drift_ms=0.0, dropout=None, gain_from_ms=None, gain_db=0.0, rate=48000,
+               state_change_at_ms=None, change_step=1):
+    """A 5 s render with seven steps on the probe clock (audio starts at 1000 ms, first event at 1100 ms).
+    The level doubles at change_at_ms (audio time), in the step that records the change; drift_ms
+    moves every step after the first earlier, as a faster interface would. dropout=(lo_ms, hi_ms)
+    zeroes audio; gain_db applies from gain_from_ms on."""
+    import math as m
+    n = 5 * rate
+    g = 10 ** (gain_db / 20)
+    frames = []
+    for i in range(n):
+        t = i * 1000 / rate
+        v = 0.25 * m.sin(2 * m.pi * 440 * i / rate) * (2.0 if t >= change_at_ms else 1.0)
+        if state_change_at_ms is not None and t >= state_change_at_ms:
+            v *= 0.5  # a state change that is not a host parameter: no "changed" record
+        if gain_from_ms is not None and t >= gain_from_ms:
+            v *= g
+        if dropout and dropout[0] <= t < dropout[1]:
+            v = 0.0
+        frames.append(v)
+    path = Path(tmp) / f"{name}.wav"
+    write_wav(path, frames, rate)
+    r = run()
+    r["audio_start_ms"] = 1000.0
+    bounds = [1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000]
+    steps = []
+    for k in range(7):
+        lo = bounds[k] - (drift_ms if k else 0)
+        hi = bounds[k + 1] - drift_ms
+        s = step(f"s{k}", start_ms=lo, end_ms=hi)
+        if k == 0:
+            s["event_spans"] = [[1100.0, 1.0]]
+        if k == change_step:
+            s["changed"] = {"7": [0.0, 1.0]}
+        steps.append(s)
+    r["steps"] = steps
+    r["_wav"] = str(path)
+    return r
+
+
+class SteadyAudio(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def a_runs(self):
+        return [steady_run(self.tmp, f"a{i}", 700.0) for i in range(3)]
+
+    def test_the_same_change_made_earlier_by_a_faster_interface_passes(self):
+        b = [steady_run(self.tmp, f"e{i}", 400.0, drift_ms=300.0) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
+
+    def test_an_unrecorded_state_change_made_earlier_passes(self):
+        # The script switches a mode in step s3 (no parameter record); A's own runs land it at
+        # slightly different times, so A does not reproduce that step. B makes the same change
+        # 300 ms earlier on a faster timeline.
+        a = [steady_run(self.tmp, f"sa{i}", 700.0, state_change_at_ms=1600.0 + 60.0 * i) for i in range(3)]
+        b = [steady_run(self.tmp, f"sb{i}", 400.0, drift_ms=300.0, state_change_at_ms=1300.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_state_change_a_does_not_reproduce_is_left_out(self):
+        # A switches a mode (no parameter record) around 4.3 s with run-to-run jitter; B makes the
+        # same switch 300 ms earlier on a faster timeline. Only the A-reproducibility check marks
+        # that step as scripted.
+        a = [steady_run(self.tmp, f"ma{i}", 700.0, state_change_at_ms=4300.0 + 60.0 * i) for i in range(3)]
+        b = [steady_run(self.tmp, f"mb{i}", 400.0, drift_ms=300.0, state_change_at_ms=4000.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_change_settling_into_the_next_step_is_left_out(self):
+        # The change is recorded in s1 on both sides, but B's audio settles 400 ms later, in s2.
+        a = self.a_runs()
+        b = [steady_run(self.tmp, f"n{i}", 1100.0) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_change_far_earlier_on_the_candidate_timeline_is_left_out(self):
+        # Recorded in s4 on both sides; B's timeline runs 1550 ms early, so its change lands in A's
+        # s2, two steps before A's, and only B's own s4 span covers it.
+        a = [steady_run(self.tmp, f"fa{i}", 3500.0, change_step=4) for i in range(3)]
+        b = [steady_run(self.tmp, f"fb{i}", 1460.0, drift_ms=1550.0, change_step=4) for i in range(3)]
+        self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
+
+    def test_a_dropout_in_steady_audio_fails(self):
+        b = [steady_run(self.tmp, f"d{i}", 700.0, dropout=(2200.0, 2250.0)) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+    def test_a_one_db_gain_change_in_steady_audio_fails(self):
+        b = [steady_run(self.tmp, f"g{i}", 700.0, gain_from_ms=2000.0, gain_db=1.0) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
+
+
 class ZeroObservations(unittest.TestCase):
     def test_an_empty_scale_list_is_refused(self):
         for text in ("", " , ", "0", "-1", "two", "2,2"):
