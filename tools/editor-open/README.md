@@ -46,6 +46,18 @@ What the comparison controls for, so a difference is the plug-in's and not the h
 - A statistic over too small a sample is absent, not zero: a step with fewer than two frames has
   no frame interval and a step with no audio block has no audio CPU. A row observed on some runs
   and not others, or on one side only, is inconclusive.
+- Frame time is the worst frame interval over the interaction steps A paints at cadence (in at
+  least half its runs). A run with fewer than two screen updates in such a step showed one frame
+  for the whole step, so its interval there is the step's duration (never less than A's median
+  duration): starvation reads as slow on either side. B also fails a step it starves in at least
+  two runs and 0.3 more of its runs than A; a single starved run is tolerated. Rule (1) compares
+  against A's unstarved runs with the interquartile range as the floor, so one long A interval
+  cannot open it; a floor over A's median reads INSENSITIVE, not pass. A step A paints in
+  few runs is judged against the A runs that painted it; with fewer than three of those, a step
+  B treats as an interaction and A does not, or a cadence step without an A duration, the row is inconclusive and names it.
+  A definite failure stands even when another step cannot be judged. Limits: the rules compare
+  medians, so a regression in a minority of runs is not seen and there is no tail check; a step A
+  never paints is not judged; and INCONCLUSIVE is reached easily, by design.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
   each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
   Each run records whether the detail was requested and each step whether its reading succeeded.
