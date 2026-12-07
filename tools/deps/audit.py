@@ -47,6 +47,7 @@ import argparse
 import datetime
 import functools
 import hashlib
+import concurrent.futures
 import json
 import os
 import platform
@@ -1546,7 +1547,8 @@ def _gpu_runtime_checkout(path: Path, *, untracked: bool = False) -> str | None:
             subprocess.run([git, "-C", str(path), *args], env=env, check=True,
                            capture_output=True, timeout=60)
         head = subprocess.run([git, "-C", str(path), "rev-parse", "HEAD"], env=env, check=True,
-                              capture_output=True, text=True, timeout=60).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8",
+                              timeout=60).stdout.strip()
         if untracked:
             (path / "gpu-runtime/cmake").mkdir()
             (path / "gpu-runtime/cmake/renderer-lock.json").write_text("{}\n", encoding="utf-8")
@@ -1699,28 +1701,32 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
             lock["vellum"]["sha"] = shared[label][2]
             locks[label] = Path(work) / f"{label}.lock"
             locks[label].write_text(json.dumps(lock), encoding="utf-8")
-        runs = {
-            "source": run_gpu_runtime_driver(root, source, version, cmake=cmake),
-            "fetched version above": run_gpu_runtime_driver(root, source, version + ".99",
+        run_plan = {
+            "source": lambda: run_gpu_runtime_driver(root, source, version, cmake=cmake),
+            "fetched version above": lambda: run_gpu_runtime_driver(root, source, version + ".99",
                                                              cmake=cmake),
-            "fetched version below": run_gpu_runtime_driver(root, source, "0.0.0", cmake=cmake),
-            "probe lock": run_gpu_runtime_driver(root, source, probe_version, cmake=cmake,
+            "fetched version below": lambda: run_gpu_runtime_driver(root, source, "0.0.0", cmake=cmake),
+            "probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, cmake=cmake,
                                                  lock_file=probe_lock),
-            "prefix": run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
-            "prefix, probe lock": run_gpu_runtime_driver(root, source, probe_version, prefix=True,
+            "prefix": lambda: run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
+            "prefix, probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, prefix=True,
                                                          cmake=cmake, lock_file=probe_lock),
-            "pinned shared source": run_gpu_runtime_driver(
+            "pinned shared source": lambda: run_gpu_runtime_driver(
                 root, source, probe_version, cmake=cmake, lock_file=locks["pinned"],
                 cache_root=shared["pinned"][0]),
-            "dirty shared source": run_gpu_runtime_driver(
+            "dirty shared source": lambda: run_gpu_runtime_driver(
                 root, source, probe_version, cmake=cmake, lock_file=locks["dirty"],
                 cache_root=shared["dirty"][0]),
-            "stale shared source": run_gpu_runtime_driver(
+            "stale shared source": lambda: run_gpu_runtime_driver(
                 root, source, version, cmake=cmake, cache_root=shared["stale"][0]),
-            "stale shared source, probe lock": run_gpu_runtime_driver(
+            "stale shared source, probe lock": lambda: run_gpu_runtime_driver(
                 root, source, probe_version, cmake=cmake, lock_file=probe_lock,
                 cache_root=shared["stale, probe lock"][0]),
         }
+        # Independent cmake -P processes: run together, keep the labels in order.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {label: pool.submit(call) for label, call in run_plan.items()}
+            runs = {label: future.result() for label, future in futures.items()}
         for label, run in runs.items():
             if not run.stopped:
                 tail = "\n".join(run.output.strip().splitlines()[-6:])

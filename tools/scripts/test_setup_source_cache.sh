@@ -1786,7 +1786,7 @@ EOF
 echo "== an audio-only setup does not prime the gpu-runtime source"
 (
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-    if [ "$(uname -s)" = Darwin ]; then
+    if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
         run_setup() {  # <PULP_UI>
             HOME="$tmp/home" PULP_UI="$1" PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$tmp/cache" \
                 bash "$SETUP_SH" --deps-only --dry-run --non-interactive 2>&1
@@ -1797,7 +1797,7 @@ echo "== an audio-only setup does not prime the gpu-runtime source"
         check "$([ "$(run_setup vellum | grep -c 'Vellum gpu-runtime source cache')" -ge 1 ] && echo primes || echo skips)" "primes" \
             "a Vellum UI setup primes it"
     else
-        echo "  - skipped: the gpu-runtime priming is Darwin-only"
+        echo "  - skipped: the gpu-runtime priming is darwin-arm64-only"
     fi
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))

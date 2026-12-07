@@ -1647,10 +1647,10 @@ fi
 # here so a nested configure never goes to the network for it. The directory
 # name must equal the one pulp_register_fetchcontent_source(vellum_gpu_runtime
 # REF <sha>) derives: test_setup_source_cache.sh pins the pairing.
-# Only a build with Skia/Dawn (PULP_UI is not none) reaches the gpu-runtime
+# Only a build with Skia/Dawn (darwin-arm64, PULP_UI is not none) reaches the gpu-runtime
 # source branch of PulpGpuRuntime.cmake; an audio-only checkout returns before
 # it, so a Vellum fetch failure must not fail its setup.
-if [ "$OS" = "Darwin" ] && [ "$PULP_UI" != "none" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
+if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ] && [ "$PULP_UI" != "none" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
     GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
     prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
         "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \
