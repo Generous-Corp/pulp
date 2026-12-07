@@ -275,6 +275,8 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_star
                     d = st.get("duration_ms")
                     if not isinstance(d, (int, float)) or d <= 0:
                         return MISSING, None
+                    if floor_d[n] <= 0:
+                        return MISSING, None  # no A duration to read the starved step against
                     x = max(float(d), floor_d[n])
                     starved.add(n)
                 worst = x if worst is None else max(worst, x)
@@ -282,6 +284,43 @@ def frame_interval_values(a_runs, b_runs, key="frame_interval_ms_p95", with_star
 
     pa, pb = [per_run(r) for r in a_runs], [per_run(r) for r in b_runs]
     return result([x[0] for x in pa], [x[0] for x in pb], [x[1] for x in pa], [x[1] for x in pb], dropped)
+
+
+def sparse_step_problems(a_runs, b_runs, dropped, key="frame_interval_ms_p95"):
+    """A step A paints in some runs but starves in most is left out of the cadence set, but B is
+    still judged there, per step and symmetrically: each run's interval in the step (a starved run
+    reads the step's duration, never less than A's median duration), rule (1) on the medians.
+    Returns (problems, unjudgeable): a step with no usable values on a side is unjudgeable."""
+    problems, unjudgeable = [], []
+    for n in dropped:
+        d = [s.get("duration_ms") for r in a_runs for s in r["steps"] if s["name"] == n]
+        d = [x for x in d if isinstance(x, (int, float)) and x > 0]
+        floor_d = statistics.median(d) if d else 0.0
+
+        def val(r):
+            v = [s for s in r["steps"] if s["name"] == n]
+            if not v or floor_d <= 0:
+                return None
+            out = None
+            for st in v:
+                fc = st.get("frame_count")
+                x = sampled(st, key) if isinstance(fc, int) and fc >= 2 else None
+                if x is None:
+                    dd = st.get("duration_ms")
+                    if not isinstance(dd, (int, float)) or dd <= 0:
+                        return None
+                    x = max(float(dd), floor_d)
+                out = x if out is None else max(out, x)
+            return out
+
+        va, vb = [val(r) for r in a_runs], [val(r) for r in b_runs]
+        if any(x is None for x in va + vb):
+            unjudgeable.append(n)
+            continue
+        ma, mb, fl = median(va), median(vb), spread(va)
+        if mb > ma + fl + 2.0:
+            problems.append(f"{n} (A paints it in few runs): B {mb:.1f} ms vs A {ma:.1f} + floor {fl:.1f}")
+    return problems, unjudgeable
 
 
 def reference_values(va, sa):
@@ -297,14 +336,15 @@ def reference_values(va, sa):
 def starvation_problem(sa, sb, cadence_names):
     """Why B starves a cadence step clearly more often than A, or None. Judged per step on the
     fraction of runs: B fails a step when it starved in at least two runs and in a fraction of its
-    runs more than 0.3 above A's (the same build starves now and then; a regression starves often)."""
+    runs at least 0.3 above A's (the same build starves now and then; a regression starves often).
+    A single starved B run is never enough on its own; its interval still counts in the row."""
     if any(x is None for x in sa + sb) or not sa or not sb:
         return None
     bad = []
     for n in cadence_names:
         fa = sum(1 for s in sa if n in s) / len(sa)
         cb = sum(1 for s in sb if n in s)
-        if cb >= 2 and cb / len(sb) > fa + 0.3:
+        if cb >= 2 and cb / len(sb) >= fa + 0.3:
             bad.append(f"{n}: B starved in {cb}/{len(sb)} runs, A in {fa * len(sa):.0f}/{len(sa)}")
     return "; ".join(bad) or None
 
@@ -479,6 +519,11 @@ def summarize(a_runs, b_runs):
             va, vb, sa, sb, frame_dropped = frame_interval_values(a_runs, b_runs, with_starved=True)
             cad = sorted(set().union(*[x for x in sa + sb if x])) if any(sa + sb) else []
             starve = starvation_problem(sa, sb, cad)
+            sparse, sparse_unj = sparse_step_problems(a_runs, b_runs, frame_dropped)
+            if sparse:
+                starve = "; ".join(x for x in (starve, *sparse) if x)
+            if sparse_unj:
+                va = [MISSING]
             va = reference_values(va, sa) if all(x is not None for x in sa) else va
         else:
             va, vb = [get(r) for r in a_runs], [get(r) for r in b_runs]
@@ -508,7 +553,7 @@ def summarize(a_runs, b_runs):
         row = {"metric": name, "a": ma, "b": mb, "floor": floor, "eps": eps, "verdict": verdict}
         if name == "frame_interval_ms_p95" and (starve or frame_dropped):
             row["note"] = "; ".join(x for x in (starve, frame_dropped and
-                                    f"left out (A starved in most runs): {', '.join(frame_dropped)}") if x)
+                                    f"judged per step (A paints them in few runs): {', '.join(frame_dropped)}") if x)
         rows.append(row)
     cold = {"metric": "load_ms_cold (run 0)", "a": a_runs[0]["load_ms"], "b": b_runs[0]["load_ms"],
             "floor": 0.0, "eps": 0.0, "verdict": "info"}

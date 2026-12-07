@@ -1045,6 +1045,17 @@ class SampleAvailability(unittest.TestCase):
         b = [with_step(r, "knob", frame_count=0, duration_ms=1.0) if i < 6 else r for i, r in enumerate(runs(n=10))]
         self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
 
+    def test_a_step_the_reference_paints_in_few_runs_still_judges_the_candidate(self):
+        # A paints live_resize in 2 of 5 runs; B shows a 900 ms gap there in every run.
+        a = [with_step(r, "live_resize", frame_count=1) if i >= 2 else r for i, r in enumerate(runs())]
+        b = [with_step(r, "live_resize", frame_interval_ms_p95=900.0) for r in runs()]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "FAIL")
+
+    def test_a_starved_step_without_a_reference_duration_is_inconclusive(self):
+        a = [with_step(r, "knob", duration_ms=0.0) for r in runs()]
+        b = [with_step(r, "knob", frame_count=1, duration_ms=1.0) if i == 0 else r for i, r in enumerate(runs())]
+        self.assertEqual(self.rows(a, b)["frame_interval_ms_p95"], "INCONCLUSIVE")
+
     def test_a_step_the_reference_mostly_does_not_paint_is_not_compared(self):
         a = [with_step(r, "live_resize", frame_count=1) for r in runs()]
         b = [with_step(r, "live_resize", frame_count=1) for r in runs()]
