@@ -140,7 +140,7 @@ endfunction()
 # would leave it.
 function(include)
     # Loading the tree's shared-cache helpers runs what that file includes in
-    # turn (the Dawn proc helpers), which are not the pin file's includes.
+    # turn (PulpWgpuNative.cmake), which are not the pin file's includes.
     if(_pulp_driver_loading_helpers)
         return()
     endif()

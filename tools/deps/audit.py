@@ -57,6 +57,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterable
@@ -1557,6 +1558,36 @@ def _gpu_runtime_checkout(path: Path, *, untracked: bool = False) -> str | None:
     return head
 
 
+_FIXTURE_ROOT: tempfile.TemporaryDirectory | None = None
+_FIXTURES: dict[tuple, tuple[Path, Path, str] | None] = {}
+_FIXTURE_LOCK = threading.Lock()
+
+
+def _shared_cache_fixture(label: str, untracked: bool,
+                          named: str | None) -> tuple[Path, Path, str] | None:
+    """(cache root, checkout, HEAD) for one shared-cache fixture, built once per process.
+
+    The checkout sits at <cache root>/vellum_gpu_runtime-<named or its own HEAD>, the
+    name the production helper derives from the lock's commit. The audit only reads it.
+    """
+    global _FIXTURE_ROOT
+    key = (label, untracked, named)
+    with _FIXTURE_LOCK:
+        if key not in _FIXTURES:
+            if _FIXTURE_ROOT is None:
+                _FIXTURE_ROOT = tempfile.TemporaryDirectory(prefix="pulp-audit-gpu-runtime-")
+            cache = Path(_FIXTURE_ROOT.name) / (label.replace(", ", "-").replace(" ", "-")
+                                                + ("-" + named if named else ""))
+            entry = cache / "vellum_gpu_runtime-pending"
+            head = _gpu_runtime_checkout(entry, untracked=untracked)
+            if head is None:
+                _FIXTURES[key] = None
+            else:
+                entry = entry.rename(cache / f"vellum_gpu_runtime-{named or head}")
+                _FIXTURES[key] = (cache, entry, head)
+        return _FIXTURES[key]
+
+
 def _fatal_stop(run: GpuRuntimeRun) -> tuple[int, str] | None:
     """The index and text of the message(FATAL_ERROR) the run ended at, if it did."""
     if not run.calls or run.calls[-1][0] != "message":
@@ -1686,15 +1717,11 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         for label, untracked, named in (("pinned", False, None), ("dirty", True, None),
                                         ("stale", False, sha),
                                         ("stale, probe lock", False, probe_sha)):
-            cache = Path(work) / "cache" / label.replace(", ", "-").replace(" ", "-")
-            entry = cache / "vellum_gpu_runtime-pending"
-            head = _gpu_runtime_checkout(entry, untracked=untracked)
-            if head is None:
+            built = _shared_cache_fixture(label, untracked, named)
+            if built is None:
                 return [f"cannot build a gpu-runtime checkout with git, so whether {source} "
                         "selects and verifies a shared-cache source cannot be checked"]
-            key = named or head
-            entry = entry.rename(cache / f"vellum_gpu_runtime-{key}")
-            shared[label] = (cache, entry, head)
+            shared[label] = built
         locks = {}
         for label in ("pinned", "dirty"):
             lock = json.loads(json.dumps(GPU_RUNTIME_PROBE_LOCK))
