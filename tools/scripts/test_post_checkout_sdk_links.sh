@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_post_checkout_sdk_links.sh — .githooks/post-checkout links the VST3 and
+# test_post_checkout_sdk_links.sh: .githooks/post-checkout links the VST3 and
 # AudioUnit SDKs into a fresh worktree from the shared FetchContent cache, never
 # downloads, never fails the checkout, and says so loudly when the cache lacks
 # a pinned SDK.
