@@ -1,7 +1,7 @@
 #include <pulp/platform/main_thread.hpp>
 
-#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <deque>
 #include <mutex>
 #include <utility>
@@ -27,12 +27,15 @@ std::atomic<std::uint64_t> g_callouts{0};
 // loop re-arms it and a fire costs no reposition in the loop's timer list.
 constexpr CFTimeInterval kParked = 1.0e10;
 
-// Give the run loop room to coalesce repeating timers with nearby deadlines.
-// One-shots remain exact; a tolerance is only applied while a timer repeats.
-CFTimeInterval repeating_tolerance(CFTimeInterval period) {
-    constexpr CFTimeInterval kMinimum = 0.005;
-    const CFTimeInterval tenth = period / 10.0;
-    return std::min(period / 2.0, std::max(kMinimum, tenth));
+// Repeating timers at least this long start on a common grid.
+constexpr CFTimeInterval kGridMinPeriod = 0.05;
+
+// First fire of a repeating timer: the first grid tick at least one period
+// away. CFRunLoop repeats from that date at the native interval, so timers of
+// one period started at different moments stay on the same ticks without any
+// per-fire reposition, and no interval is ever shorter than the period.
+CFAbsoluteTime grid_first_fire(CFAbsoluteTime now, CFTimeInterval period) {
+    return std::ceil((now + period) / period) * period;
 }
 
 std::atomic<std::uint64_t> g_rearms{0};
@@ -230,14 +233,19 @@ struct MainThreadTimerState : std::enable_shared_from_this<MainThreadTimerState>
             timer = fresh;
             native_interval = repeat;
         }
-        // Let CoreFoundation coalesce repeating deadlines. One-shots keep
-        // zero tolerance so their requested delay remains exact.
-        CFRunLoopTimerSetTolerance(timer, repeat > 0 ? repeating_tolerance(repeat) : 0);
+        // Tolerance stays zero for every timer. A non-zero tolerance makes
+        // CoreFoundation arm the timer through libdispatch instead of a
+        // plain kernel timer, which costs idle CPU; wake-ups are coalesced by
+        // the shared grid instead.
+        CFRunLoopTimerSetTolerance(timer, 0);
         pending = true;
         period = repeat;
-        // The first fire is exactly one delay away (the documented contract).
-        // CFRunLoop owns every subsequent repeat at the native interval.
-        set_next_fire(timer, CFAbsoluteTimeGetCurrent() + delay);
+        // A repeating timer of one period starts on the grid, once, and the
+        // run loop owns every later repeat. Any other schedule fires exactly
+        // one delay away (the documented contract).
+        const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        const bool on_grid = repeat >= kGridMinPeriod && delay == repeat;
+        set_next_fire(timer, on_grid ? grid_first_fire(now, repeat) : now + delay);
     }
 
     static void fire(CFRunLoopTimerRef, void* info) {

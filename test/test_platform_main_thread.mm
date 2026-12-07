@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -330,7 +331,7 @@ TEST_CASE("repeating timers are not repositioned on each fire", "[platform][main
         t->cancel();
 }
 
-TEST_CASE("multiple native repeat periods keep firing for about a second",
+TEST_CASE("multiple native repeat periods keep firing at their own rates",
           "[platform][main-thread][timer][period]") {
     ensure_app();
     pump_for(20ms);
@@ -349,11 +350,13 @@ TEST_CASE("multiple native repeat periods keep firing for about a second",
         timers.back()->fire_every(1000ms);
     }
 
-    REQUIRE(pump_until([&] { return slow_fires.load() >= kSlowTimers; }, 1500ms));
-    // The first callback is one period after arming. Allow one scheduling
-    // interval on either side of the one-second observation window.
-    REQUIRE(fast_fires.load() >= kFastTimers * 4);
-    REQUIRE(fast_fires.load() <= kFastTimers * 7);
+    // Each first fire lies one to two periods out, then repeats every period.
+    // Over 2.5 s a 200 ms timer fires 11 or 12 times (a margin on each side
+    // for scheduling) and a 1 s timer once or twice.
+    pump_for(2500ms);
+    REQUIRE(fast_fires.load() >= kFastTimers * 10);
+    REQUIRE(fast_fires.load() <= kFastTimers * 13);
+    REQUIRE(slow_fires.load() >= kSlowTimers);
     REQUIRE(slow_fires.load() <= kSlowTimers * 2);
     for (auto& timer : timers)
         timer->cancel();
@@ -537,26 +540,35 @@ TEST_CASE("staggered repeating timers share main-thread wake-ups",
     REQUIRE(wakes < control_wakes * 0.4);
 }
 
-TEST_CASE("repeating timers use bounded tolerance and one-shots stay exact",
+TEST_CASE("repeating timers and one-shots have zero tolerance",
           "[platform][main-thread][rearm][coalesce]") {
     MainThreadScope scope;
     MainThreadTimer timer(scope, [] {});
     for (auto period : {200ms, 10ms, 4ms, 1000ms}) {
         timer.fire_every(period);
-        REQUIRE(timer.tolerance() > 0ms);
-        REQUIRE(timer.tolerance() <= period / 2);
+        REQUIRE(timer.tolerance() == 0ms);
     }
     timer.fire_after(5ms);
     REQUIRE(timer.tolerance() == 0ms);
     timer.cancel();
 }
 
-TEST_CASE("a repeating timer's first fire stays one period away",
+// Started just after a 200 ms grid point, the first grid tick at least one
+// period away is almost two periods out; started just before one it is one
+// period out. Either way the first fire is never early and never later than
+// two periods.
+TEST_CASE("a repeating timer's first fire is one to two periods away",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
     MainThreadScope scope;
     std::atomic<int> fires{0};
     MainThreadTimer timer(scope, [&] { ++fires; });
+    for (;;) {
+        const double phase = std::fmod(CFAbsoluteTimeGetCurrent(), 0.2);
+        if (phase > 0.01 && phase < 0.03)
+            break;
+        pump_for(2ms);
+    }
     const auto start = std::chrono::steady_clock::now();
     timer.fire_every(200ms);
     while (fires == 0 && std::chrono::steady_clock::now() - start < 600ms)
@@ -565,7 +577,7 @@ TEST_CASE("a repeating timer's first fire stays one period away",
     timer.cancel();
     REQUIRE(fires >= 1);
     REQUIRE(first >= 195ms);
-    REQUIRE(first <= 200ms + 60ms); // period + scheduling slack
+    REQUIRE(first <= 400ms + 60ms); // two periods + scheduling slack
 }
 
 TEST_CASE("teardown hooks run once when the scope is destroyed",
