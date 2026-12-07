@@ -13,10 +13,12 @@ namespace {
 struct FakeSession {
     bool pending = false;
     bool load_ok = true;
-    int rounds_owed = 0;     // settle rounds left; -1 settles forever
+    int rounds_owed = 0; // settle rounds left; -1 settles forever
     int loads = 0;
     int settling_calls = 0;
-    bool document_load_pending() const { return pending; }
+    bool document_load_pending() const {
+        return pending;
+    }
     bool complete_pending_load(std::string* error) {
         ++loads;
         pending = false;
@@ -41,7 +43,9 @@ struct FakeClock {
     using time_point = std::chrono::steady_clock::time_point;
     static constexpr bool is_steady = true;
     static inline time_point t{};
-    static time_point now() { return t; }
+    static time_point now() {
+        return t;
+    }
 };
 
 } // namespace
@@ -49,12 +53,17 @@ struct FakeClock {
 using pulp::vellum::FirstFrameSettleBounds;
 using pulp::vellum::settle_first_frame;
 
-TEST_CASE("first-frame settle evaluates a pending document, then runs its rounds", "[pulp-vellum][first-frame]") {
+TEST_CASE("first-frame settle evaluates a pending document, then runs its rounds",
+          "[pulp-vellum][first-frame]") {
     FakeSession s;
     s.pending = true;
     s.rounds_owed = 3;
     int pumps = 0;
-    const auto r = settle_first_frame(s, [&] { ++pumps; s.serve_round(); return true; });
+    const auto r = settle_first_frame(s, [&] {
+        ++pumps;
+        s.serve_round();
+        return true;
+    });
     CHECK(s.loads == 1);
     CHECK(r.completed_pending_load);
     CHECK_FALSE(r.load_failed);
@@ -67,7 +76,10 @@ TEST_CASE("first-frame settle evaluates a pending document, then runs its rounds
 TEST_CASE("first-frame settle does nothing for a settled document", "[pulp-vellum][first-frame]") {
     FakeSession s;
     int pumps = 0;
-    const auto r = settle_first_frame(s, [&] { ++pumps; return true; });
+    const auto r = settle_first_frame(s, [&] {
+        ++pumps;
+        return true;
+    });
     CHECK(s.loads == 0);
     CHECK_FALSE(r.completed_pending_load);
     CHECK(r.rounds == 0);
@@ -78,7 +90,10 @@ TEST_CASE("first-frame settle stops at the round cap", "[pulp-vellum][first-fram
     FakeSession s;
     s.rounds_owed = -1;
     int pumps = 0;
-    const auto r = settle_first_frame(s, [&] { ++pumps; return true; });
+    const auto r = settle_first_frame(s, [&] {
+        ++pumps;
+        return true;
+    });
     CHECK(r.rounds == 8);
     CHECK(pumps == 8);
     CHECK(r.rounds_exhausted);
@@ -87,8 +102,13 @@ TEST_CASE("first-frame settle stops at the round cap", "[pulp-vellum][first-fram
     FakeSession none;
     none.rounds_owed = -1;
     int none_pumps = 0;
-    const auto zero = settle_first_frame(none, [&] { ++none_pumps; return true; },
-                                         FirstFrameSettleBounds{0, std::chrono::milliseconds{120}});
+    const auto zero = settle_first_frame(
+        none,
+        [&] {
+            ++none_pumps;
+            return true;
+        },
+        FirstFrameSettleBounds{0, std::chrono::milliseconds{120}});
     CHECK(zero.rounds == 0);
     CHECK(none_pumps == 0);
     CHECK(zero.rounds_exhausted);
@@ -120,7 +140,8 @@ TEST_CASE("first-frame settle stops at the time budget", "[pulp-vellum][first-fr
     CHECK_FALSE(r.rounds_exhausted);
 }
 
-TEST_CASE("first-frame settle reports a document that fails to load", "[pulp-vellum][first-frame]") {
+TEST_CASE("first-frame settle reports a document that fails to load",
+          "[pulp-vellum][first-frame]") {
     FakeSession s;
     s.pending = true;
     s.load_ok = false;
@@ -131,11 +152,15 @@ TEST_CASE("first-frame settle reports a document that fails to load", "[pulp-vel
     CHECK(r.rounds == 0);
 }
 
-TEST_CASE("first-frame settle stops when the pump closes the editor", "[pulp-vellum][first-frame]") {
+TEST_CASE("first-frame settle stops when the pump closes the editor",
+          "[pulp-vellum][first-frame]") {
     FakeSession s;
     s.rounds_owed = -1;
     int pumps = 0;
-    const auto r = settle_first_frame(s, [&] { ++pumps; return false; });
+    const auto r = settle_first_frame(s, [&] {
+        ++pumps;
+        return false;
+    });
     CHECK(pumps == 1);
     CHECK(r.rounds == 1);
     CHECK(r.stopped_by_pump);

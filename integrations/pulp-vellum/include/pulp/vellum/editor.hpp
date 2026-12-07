@@ -528,12 +528,11 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             const std::shared_ptr<bool> alive = alive_;
             const std::uint64_t generation = attach_generation_;
             PULP_TRACE_INSTANT("render", "editor_first_frame_settle_scheduled");
-            const bool queued =
-                events::MainThreadDispatcher::call_async([this, alive, generation] {
-                    if (!*alive || generation != attach_generation_)
-                        return;
-                    run_first_frame_settle();
-                });
+            const bool queued = events::MainThreadDispatcher::call_async([this, alive, generation] {
+                if (!*alive || generation != attach_generation_)
+                    return;
+                run_first_frame_settle();
+            });
             // No main-thread backend: the idle tick settles the document, and
             // an attach that skipped its present presents now instead.
             if (!queued && kSkipAttachPresentWhenSettling && host_ != nullptr)
