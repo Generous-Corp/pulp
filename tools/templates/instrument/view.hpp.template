@@ -34,9 +34,11 @@ public:
         float loudest = 0.0f;
         for (std::size_t i = 0; i < count; ++i) loudest = std::max(loudest, peak[i]);
         const float level = fraction_of_range(loudest);
-        // Ignore changes under half a percent of the bar, but always let it
-        // reach empty so a stopped signal does not leave a sliver behind.
-        if (level == level_ || (level > 0.0f && std::abs(level - level_) < 0.005f)) return;
+        // The processor already publishes only a change of at least half a
+        // percent of the bar (against its last published frame), so draw every
+        // published change: filtering again against the last drawn level would
+        // let the bar drift from the published frame by more than that step.
+        if (level == level_) return;
         level_ = level;
         request_repaint();
     }

@@ -136,7 +136,7 @@ TEST_CASE("{{PLUGIN_NAME}} publishes its output meter only when the bar would mo
             last_published_peak = meter->read().peak[0];
         }
     }
-    REQUIRE(last_published_peak < 0.0011f); // the bar is empty
+    REQUIRE(last_published_peak <= 0.001f); // the bar is empty
     render_peak(host, out, none);
     REQUIRE(meter->publish_seq() == seq);
 }

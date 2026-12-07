@@ -39,11 +39,13 @@ the bar's level changes by a step it can show (half a percent of its length), in
 the fall to silence; the view reads it on the
 host's idle tick and repaints only when the bar moves, so an idle editor draws
 no frames. The generated test checks that publishing pattern. The bar shows the
-last block the host processed: a host that stops processing mid-sound (a
+last published meter snapshot, which updates when the loudest peak moves by a
+visible step (blocks that leave it inside that step do not refresh the other
+channel or the RMS). It reflects the last block the host processed: a host that stops processing mid-sound (a
 suspended transport, a bypassed track) leaves it at that level until audio
 runs again. The view follows three rules worth keeping in your own editors:
 read meters on the idle tick rather than on a timer, repaint only when the
-drawn value visibly changes, and publish only when the drawn value would change, so a steady or silent output publishes nothing.
+drawn value changes, and publish only when the published value would visibly change, so a steady or silent output publishes nothing.
 
 The effect and instrument processor templates are shared by every `--ui`
 choice, so every generated plug-in publishes the `output` meter and measures
