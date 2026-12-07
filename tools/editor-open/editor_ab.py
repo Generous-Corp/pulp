@@ -618,7 +618,7 @@ def watch_steps(run):
 
 
 def gates(a_runs, b_runs):
-    """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/n/a), evidence."""
+    """Behaviour gates. Each: name, verdict (pass/FAIL/INCONCLUSIVE/VOID/FLAG/n/a), evidence."""
     out = []
 
     def g(name, verdict, evidence, **extra):
@@ -791,10 +791,24 @@ def gates(a_runs, b_runs):
             return sum(1 for r in rows if r["shift_samples"])
 
         lag_detail = {"a_vs_a": lag_rows(aa_full), "b_vs_a": lag_rows(ab)}
+        unjudged = [f"{side} run {i + (1 if side == 'A/A' else 0)}"
+                    for side, rows in (("A/A", aa_full), ("B", ab)) for i, x in enumerate(rows) if x[0] is None]
+        far = [f"{side} run {i + (1 if side == 'A/A' else 0)}: {x[3]:.0f} ms"
+               for side, rows in (("A/A", aa_full), ("B", ab))
+               for i, x in enumerate(rows) if x[3] is not None and abs(x[3]) > EVENT_LAG_BOUND_MS]
         if render_errors(a_runs + b_runs):
             g("audio-with-editor", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
         elif aa_m is None or ab_m is None:
             g("audio-with-editor", "INCONCLUSIVE", "runs lack the event or audio-start timing to align")
+        elif unjudged:
+            g("audio-with-editor", "INCONCLUSIVE",
+              f"runs that could not be aligned or had too little steady audio ({', '.join(unjudged)}); "
+              f"a median over the rest would hide them", lags=lag_detail)
+        elif far:
+            g("audio-with-editor", "VOID",
+              f"first input event more than {EVENT_LAG_BOUND_MS:.0f} ms from A's on the output timeline "
+              f"({'; '.join(far)}): the alignment rests on that event alone, and steady audio that "
+              f"repeats can null at a wrong lag, so the null cannot be trusted", lags=lag_detail)
         else:
             g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
               f"null over steady audio after aligning on the first input event and refining the lag "
@@ -805,6 +819,14 @@ def gates(a_runs, b_runs):
               f"Coarse: real-time jitter limits A's own null, so this "
               f"catches gross changes only; audio identity needs an offline replay of the same "
               f"parameter changes", lags=lag_detail)
+
+    # Every open must reach content. The timing rows compare medians, so one open in ten that never
+    # shows content would pass them; this gate names it instead.
+    if any("editor_first_content_ms" in r for r in a_runs + b_runs):
+        miss_a, miss_b = first_content_misses(a_runs), first_content_misses(b_runs)
+        g("first-content", "FLAG" if miss_a or miss_b else "pass",
+          f"runs whose editor never reported first content: A {miss_a} of {len(a_runs)}, "
+          f"B {miss_b} of {len(b_runs)}")
 
     # Audio level and spectrum per step, which judges what a null cannot (a synth that does not null
     # against itself still has a stable level and spectrum): B inside A's run-to-run range.
@@ -1100,6 +1122,32 @@ def unsteady_spans(run, scripted):
 
 
 STEADY_LAG_REFINE_SAMPLES = 2
+# A first input event further than this from A's, on the output timeline, means the probe stalled
+# or recorded the wrong event; either way the alignment is not evidence.
+EVENT_LAG_BOUND_MS = 500.0
+
+
+def first_content_misses(runs):
+    """Indices of the runs whose editor never reported first content (editor_first_content_ms
+    negative, or first_content_via recorded empty)."""
+    return [i for i, r in enumerate(runs)
+            if (r.get("editor_first_content_ms", 0) or 0) < 0
+            or ("first_content_via" in r and not r["first_content_via"])]
+
+
+def run_host_quiet(start_s, end_s, samples, min_samples=2, min_idle_pct=70.0):
+    """Whether the host was quiet over one run, from host CPU-idle samples [(epoch_s, idle_pct)].
+
+    Quiet needs at least min_samples samples inside [start_s, end_s] and none below min_idle_pct:
+    a run the sampler did not see is not quiet, since a blind spot is never a clean result. The
+    1-minute load is not used, because it counts threads blocked on I/O and stays high on a host
+    with many idle sessions. Returns (quiet, reason)."""
+    inside = [v for t, v in samples if start_s <= t <= end_s]
+    if len(inside) < min_samples:
+        return False, f"{len(inside)} host sample(s) during the run, need {min_samples}"
+    if min(inside) < min_idle_pct:
+        return False, f"CPU idle fell to {min(inside):.1f}% during the run (limit {min_idle_pct:.0f}%)"
+    return True, f"{len(inside)} host samples, CPU idle at least {min(inside):.1f}%"
 
 
 def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, min_steady_s=0.5,

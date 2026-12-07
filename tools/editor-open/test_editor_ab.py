@@ -605,6 +605,66 @@ class SteadyAudio(unittest.TestCase):
         self.assertEqual([x["shift_samples"] for x in row["lags"]["a_vs_a"]], [0, 0])
         self.assertIn("B 3/3, A/A 0/2", row["evidence"])
 
+    def test_an_event_lag_beyond_the_bound_voids_the_row(self):
+        # The same audio, but one B run's first input event lands 12 s late on its own timeline
+        # (a stalled probe, or a wrong event record): the null may still look clean because the
+        # steady audio repeats, so the row must not pass.
+        b = [steady_run(self.tmp, f"v{i}", 700.0) for i in range(3)]
+        late = b[1]
+        late["steps"][0]["event_spans"] = [[1100.0 + 1500.0, 1.0]]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "VOID")
+
+    def test_a_run_that_cannot_be_aligned_is_not_dropped(self):
+        # Its first event lies beyond its own render, so it cannot be aligned at all; judging the
+        # other runs alone would hide it.
+        b = [steady_run(self.tmp, f"u{i}", 700.0) for i in range(3)]
+        b[1]["steps"][0]["event_spans"] = [[1100.0 + 12000.0, 1.0]]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "INCONCLUSIVE")
+
+    def test_an_event_lag_inside_the_bound_is_judged(self):
+        b = [steady_run(self.tmp, f"w{i}", 700.0) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
+
+
+class FirstContent(unittest.TestCase):
+    def test_one_open_in_ten_without_content_flags(self):
+        b = runs(10)
+        b[2] = run(editor_first_content_ms=-1.0)
+        self.assertEqual(gate(runs(10), b, "first-content"), "FLAG")
+
+    def test_an_empty_content_path_flags(self):
+        b = runs(10)
+        b[4] = run(first_content_via="")
+        self.assertEqual(gate(runs(10), b, "first-content"), "FLAG")
+
+    def test_a_miss_on_the_baseline_flags_too(self):
+        a = runs(10)
+        a[0] = run(editor_first_content_ms=-1.0)
+        self.assertEqual(gate(a, runs(10), "first-content"), "FLAG")
+
+    def test_every_open_reaching_content_passes(self):
+        self.assertEqual(gate(runs(10), runs(10), "first-content"), "pass")
+
+
+class HostQuiet(unittest.TestCase):
+    def test_a_sample_below_seventy_percent_idle_is_not_quiet(self):
+        quiet, why = editor_ab.run_host_quiet(100, 167, [(110, 85.0), (130, 60.0), (150, 88.0)])
+        self.assertFalse(quiet)
+        self.assertIn("60.0%", why)
+
+    def test_samples_at_or_above_eighty_percent_are_quiet(self):
+        quiet, _ = editor_ab.run_host_quiet(100, 167, [(110, 85.0), (130, 80.0), (150, 91.0)])
+        self.assertTrue(quiet)
+
+    def test_a_run_with_no_sample_is_not_quiet(self):
+        quiet, why = editor_ab.run_host_quiet(100, 167, [(50, 90.0), (200, 90.0)])
+        self.assertFalse(quiet)
+        self.assertIn("0 host sample", why)
+
+    def test_a_run_with_one_sample_is_not_quiet(self):
+        quiet, _ = editor_ab.run_host_quiet(100, 167, [(120, 95.0)])
+        self.assertFalse(quiet)
+
 
 def level_run(tmp, name, gain_db=0.0, dropout=None, tilt_db_per_oct=0.0, phase_seed=0, rate=48000):
     """A 3 s broadband render (one sine per octave band, 63 Hz to 16 kHz) with six 400 ms steps from
