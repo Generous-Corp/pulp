@@ -727,6 +727,18 @@ class GpuRuntimePinTests(unittest.TestCase):
                 ("ENV and the name from function arguments",
                  "function(_w a b c)\n  set(${a}{${b}_${c}} /x)\nendfunction()",
                  "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("the brace from a foreach variable",
+                 f'foreach(_pulp_env_b IN ITEMS "{{")\n  set(ENV${{_pulp_env_b}}{self.OVERRIDE_ENV}}} /x)\n'
+                 "endforeach()", "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("the brace from list(GET)",
+                 'set(_pulp_env_l "{" x)\nlist(GET _pulp_env_l 0 _pulp_env_b)\n'
+                 f"set(ENV${{_pulp_env_b}}{self.OVERRIDE_ENV}}} /x)", "Other.cmake:3 " + self.UNRESOLVED_ENV),
+                ("the CI names with the brace from a variable",
+                 'foreach(_pulp_env_b IN ITEMS "{")\n  set(ENV${_pulp_env_b}CI} 0)\nendforeach()',
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
+                ("NV{ from a variable",
+                 f"function(_w n)\n  set(E${{n}}{self.OVERRIDE_ENV}}} /x)\nendfunction()",
+                 "Other.cmake:2 " + self.UNRESOLVED_ENV),
                 ("the CI refusal turned off", "set(ENV{CI} 0)",
                  "writes the environment variable CI with"),
                 ("the GitHub Actions refusal turned off", "set(ENV{GITHUB_ACTIONS} false)",
@@ -782,6 +794,29 @@ class GpuRuntimePinTests(unittest.TestCase):
         other.write_text("".join(f"set(_pulp_env_name A{i})\n" for i in range(8))
                          + "set(_pulp_env_name PULP_VELLUM_LOCK_FILE)\nset(${_pulp_env_name} /x)\n", encoding="utf-8")
         self.assertFlags("too computed for the audit to enumerate")
+
+    def test_a_file_that_selects_differently_in_a_configure_fails(self) -> None:
+        # Script mode and a project differ in what they define; the shared-cache
+        # selection is also run inside a configure, so code that checks only
+        # in script mode is seen not checking in a configure.
+        check = "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)"
+        register = "function(pulp_register_fetchcontent_source name)"
+        for tell in ("PROJECT_NAME", "CMAKE_GENERATOR"):
+            for label, rel, old, new, fragment in (
+                    ("the check returns early", self.RECORD, check,
+                     f"{check}\n    if({tell})\n        return()\n    endif()",
+                     "stale shared source, configure) must stop configure with a FATAL_ERROR"),
+                    ("the check is not called", self.GPU, self.CALL,
+                     f"if(NOT {tell})\n{self.CALL}\nendif()",
+                     "stale shared source, configure) must stop configure with a FATAL_ERROR"),
+                    ("the registration selects nothing", self.HELPERS, register,
+                     f"{register}\n    if({tell})\n        return()\n    endif()",
+                     "pinned shared source, configure) must build gpu-runtime from the clean "
+                     "pinned checkout")):
+                with self.subTest(tell=tell, label=label):
+                    self.setUp()
+                    self.edit(rel, old, new)
+                    self.assertFlags(fragment)
 
     def test_an_include_the_helpers_make_that_the_audit_does_not_model_fails(self) -> None:
         (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")

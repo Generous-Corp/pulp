@@ -1455,8 +1455,13 @@ def find_cmake() -> str | None:
 def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                            prefix: bool = False, lock_file: Path | None = None,
                            cache_root: Path | None = None,
-                           cmake: str | None = None) -> GpuRuntimeRun:
-    """Evaluate `source` under `root` with gpu_runtime_driver.cmake."""
+                           cmake: str | None = None, configure: bool = False) -> GpuRuntimeRun:
+    """Evaluate `source` under `root` with gpu_runtime_driver.cmake.
+
+    With `configure`, the driver runs inside a real configure of a stub
+    project(Pulp NONE) instead of `cmake -P`, so a file that behaves one way in
+    script mode and another in a project is seen doing both.
+    """
     with tempfile.TemporaryDirectory() as work:
         record = Path(work) / "record.txt"
         trace = Path(work) / "trace.json"
@@ -1477,7 +1482,15 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
         command.append(f"-DPULP_DRIVER_CACHE_ROOT={cache_root}")
         command.append("-DPULP_DRIVER_HELPER_INCLUDES="
                        + ";".join(str((root / rel).resolve()) for rel in GPU_RUNTIME_HELPER_INCLUDES))
-        command += ["-P", str(GPU_RUNTIME_DRIVER)]
+        if configure:
+            stub = Path(work) / "stub"
+            stub.mkdir()
+            (stub / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.24)\nproject(Pulp NONE)\n"
+                f"include([==[{GPU_RUNTIME_DRIVER}]==])\n", encoding="utf-8")
+            command += ["-S", str(stub), "-B", str(Path(work) / "build")]
+        else:
+            command += ["-P", str(GPU_RUNTIME_DRIVER)]
         try:
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(("GIT_", "PULP_FETCHCONTENT_SOURCE_DIR",
@@ -1685,6 +1698,10 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
     return problems
 
 
+SHARED_SOURCE_RUNS = ("pinned shared source", "dirty shared source", "stale shared source",
+                      "stale shared source, probe lock")
+
+
 def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
     """Assert, by running it with real CMake, that `source` builds gpu-runtime from pulp.lock.
 
@@ -1760,18 +1777,24 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
             "prefix": lambda: run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
             "prefix, probe lock": lambda: run_gpu_runtime_driver(root, source, probe_version, prefix=True,
                                                          cmake=cmake, lock_file=probe_lock),
-            "pinned shared source": lambda: run_gpu_runtime_driver(
-                root, source, probe_version, cmake=cmake, lock_file=locks["pinned"],
-                cache_root=shared["pinned"][0]),
-            "dirty shared source": lambda: run_gpu_runtime_driver(
-                root, source, probe_version, cmake=cmake, lock_file=locks["dirty"],
-                cache_root=shared["dirty"][0]),
-            "stale shared source": lambda: run_gpu_runtime_driver(
-                root, source, version, cmake=cmake, cache_root=shared["stale"][0]),
-            "stale shared source, probe lock": lambda: run_gpu_runtime_driver(
-                root, source, probe_version, cmake=cmake, lock_file=probe_lock,
-                cache_root=shared["stale, probe lock"][0]),
+            "pinned shared source": functools.partial(
+                run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
+                lock_file=locks["pinned"], cache_root=shared["pinned"][0]),
+            "dirty shared source": functools.partial(
+                run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
+                lock_file=locks["dirty"], cache_root=shared["dirty"][0]),
+            "stale shared source": functools.partial(
+                run_gpu_runtime_driver, root, source, version, cmake=cmake,
+                cache_root=shared["stale"][0]),
+            "stale shared source, probe lock": functools.partial(
+                run_gpu_runtime_driver, root, source, probe_version, cmake=cmake,
+                lock_file=probe_lock, cache_root=shared["stale, probe lock"][0]),
         }
+        # The shared-cache selection again, inside a real configure: the pin
+        # file and helpers must select and refuse the same way in a project as
+        # in script mode.
+        for label in SHARED_SOURCE_RUNS:
+            run_plan[f"{label}, configure"] = functools.partial(run_plan[label], configure=True)
         # Independent cmake -P processes: run together, keep the labels in order.
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             futures = {label: pool.submit(call) for label, call in run_plan.items()}
@@ -1824,12 +1847,15 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         problems += _source_mode_problems(root, source, runs["pinned shared source"],
                                           shared["pinned"][2], locks["pinned"],
                                           "pinned shared source", shared["pinned"][1])
-        problems += _shared_source_acceptance_problems(
-            source, runs["pinned shared source"], shared["pinned"][1], "pinned shared source")
-        for label, want in (("dirty shared source", shared["dirty"][2]),
-                            ("stale shared source", sha),
-                            ("stale shared source, probe lock", probe_sha)):
-            problems += _shared_source_refusal_problems(source, runs[label], want, label)
+        for mode in ("", ", configure"):
+            problems += _shared_source_acceptance_problems(
+                source, runs["pinned shared source" + mode], shared["pinned"][1],
+                "pinned shared source" + mode)
+            for label, want in (("dirty shared source", shared["dirty"][2]),
+                                ("stale shared source", sha),
+                                ("stale shared source, probe lock", probe_sha)):
+                problems += _shared_source_refusal_problems(source, runs[label + mode], want,
+                                                            label + mode)
 
         # The version check. These runs differ from the source run only in
         # the fetched project's version. Each must stop with FATAL_ERROR
@@ -2067,8 +2093,26 @@ CMAKE_SPLIT_ENVIRONMENT = re.compile(
     re.IGNORECASE)
 
 
+# CMake treats a variable name that begins with ENV{ as an environment variable
+# (it drops the last character as the brace, closed or not). A name that begins
+# with E, EN or ENV and then an unresolved expansion can begin that way.
+CMAKE_ENVIRONMENT_PREFIX = re.compile(
+    r"(?:E|EN|ENV)(?:\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]*@|\$<[^>]*>)",
+    re.IGNORECASE)
+
+
+def _split_environment(text: str) -> bool:
+    """Part of an ENV{ name is left to an unresolved expansion: ${e}{X}, ${e}NV{X}, ENV${b}X}.
+
+    Checked for the whole text and each ;-separated item, which a function
+    can receive one by one through ARGN.
+    """
+    return bool(CMAKE_SPLIT_ENVIRONMENT.search(text)) or any(
+        CMAKE_ENVIRONMENT_PREFIX.match(item) for item in (text, *text.split(";")))
+
+
 def _could_name_environment(text: str) -> bool:
-    return _names_environment(text) or bool(CMAKE_SPLIT_ENVIRONMENT.search(text))
+    return _names_environment(text) or _split_environment(text)
 
 
 def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
@@ -2082,10 +2126,11 @@ def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
     command that is not read-only counts, judged on the texts it expands to
     with the literal values seen so far: set(${e}{X} v) with e set to ENV is
     an environment write. A name with no literal part, one too computed to
-    enumerate, an ENV{ the same argument does not close, or an unresolved
-    expansion followed by a brace (${e}{X}, ${e}NV{X}) can be any environment
-    variable, the gpu-runtime source override included, and is "" (fail
-    closed).
+    enumerate, an ENV{ the same argument does not close, or an ENV{ partly
+    left to an unresolved expansion (${e}{X}, ${e}NV{X}, ENV${b}X}) can be any
+    environment variable, the gpu-runtime source override included, and is ""
+    (fail closed). A name that begins with an unresolved expansion is the
+    out-parameter boundary _expanded_destination_writes describes.
     """
     if command.name in CMAKE_READ_ONLY_COMMANDS:
         return []
@@ -2105,7 +2150,7 @@ def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
                     found.add("")
                 continue
         for text in texts:
-            if CMAKE_SPLIT_ENVIRONMENT.search(text):
+            if _split_environment(text):
                 found.add("")
                 continue
             inner_names = _environment_name(text)

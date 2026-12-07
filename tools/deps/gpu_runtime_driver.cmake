@@ -1,6 +1,8 @@
 # Evaluate tools/cmake/PulpGpuRuntime.cmake with real CMake and record what it does.
 #
-# tools/deps/audit.py runs this with `cmake -P` and asserts on the record, so
+# tools/deps/audit.py runs this with `cmake -P`, and for the shared-cache runs
+# also from a stub project(Pulp NONE) in a real configure (CMakeLists.txt that
+# include()s this file), and asserts on the record, so
 # comments, quoting, escapes, constant conditions, return() and variable
 # expansion all mean exactly what CMake makes them mean.
 #
