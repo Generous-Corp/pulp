@@ -1,6 +1,6 @@
 #include "cmd_bench.hpp"
 #include "cli_common.hpp"
-#include "cmd_audio_plugin_common.hpp"
+#include "cmd_bench_worker_process.hpp"
 #include "design_file_io.hpp"
 #include <algorithm>
 #include <choc/text/choc_JSON.h>
@@ -8,13 +8,13 @@
 #include <fstream>
 #include <iostream>
 #include <pulp/bench/worker.hpp>
+#include <pulp/platform/child_process.hpp>
 #include <pulp/runtime/crypto.hpp>
 #include <set>
 #include <system_error>
 
 namespace {
 namespace bench = pulp::bench;
-namespace lab = pulp::cli::plugin_lab;
 namespace io = pulp::cli::design;
 using Value = choc::value::Value;
 
@@ -356,31 +356,17 @@ int cmd_bench(const std::vector<std::string>& args) {
                 result.reason = "input identity changed during batch";
                 return result;
             }
-            auto temp = lab::PrivateTempDirectory::create("pulp-bench");
-            if (!temp) {
-                result.reason = "cannot create private worker directory";
-                return result;
-            }
-            const auto input = temp->path() / "request.json", output = temp->path() / "result.json";
-            if (!io::write_text_file_atomic(input, bench::request_json(plan, request))) {
-                result.reason = "cannot write request";
-                return result;
-            }
-            auto process = lab::run_disposable_worker(
-                {"bench", "__worker", "--request", input.string(), "--result", output.string()},
+            const auto run = pulp::cli::run_disposable_worker_exchange(
+                "pulp-bench", {"bench", "__worker"}, bench::request_json(plan, request),
                 request.timeout_ms);
-            if (process.timed_out || process.exit_code < 0) {
-                result.reason = "worker crashed or timed out; no measurement admitted";
+            if (!run.reason.empty()) {
+                result.reason = run.reason;
                 return result;
             }
-            auto raw = read(output);
-            if (!raw) {
-                result.reason = "worker produced no result";
-                return result;
-            }
+            const auto& raw = run.output;
             std::string problem;
-            auto parsed = bench::parse_worker(*raw, problem);
-            if (!parsed || parsed->exit_code != process.exit_code) {
+            auto parsed = bench::parse_worker(raw, problem);
+            if (!parsed || parsed->exit_code != run.exit_code) {
                 result.reason = "invalid worker result: " + problem;
                 return result;
             }

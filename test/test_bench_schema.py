@@ -17,7 +17,7 @@ if "--cli" in sys.argv:
     index = sys.argv.index("--cli")
     CLI = sys.argv[index + 1]
     del sys.argv[index:index + 2]
-SCHEMA = json.loads((ROOT / "tools/bench/schemas/report-v1.schema.json").read_text())
+SCHEMA = json.loads((ROOT / "tools/bench/schemas/report-v1.schema.json").read_text(encoding="utf-8"))
 
 
 def schema(name):
@@ -32,7 +32,7 @@ def fixture():
                 pairs=30, max_attempts=3, worker_timeout_ms=60000, chunk_minutes=120,
                 seed="1", margin=.05, null_dbfs=-90, bit_identical=False, allow_onscreen=False,
                 deep=False, controls_only=False, fairness_only=False,
-                gate=json.loads((ROOT / "tools/bench/default_gate.json").read_text()))
+                gate=json.loads((ROOT / "tools/bench/default_gate.json").read_text(encoding="utf-8")))
     gate = dict(load=.1, idle_seconds=100., free_bytes=10000000000., ac=True,
                 low_power=False, thermal_nominal=True)
     base = dict(schema="pulp.bench.row.v1", analysis_version="pulp.bench.analysis.v1", chunk=0)
@@ -76,11 +76,11 @@ class BenchSchema(unittest.TestCase):
         plan, rows = fixture()
         with tempfile.TemporaryDirectory(prefix="pulp-bench-schema-") as temp:
             directory = Path(temp)
-            (directory / "plan.json").write_text(json.dumps(plan))
+            (directory / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
             journal = "".join(json.dumps(row) + "\n" for row in rows)
-            (directory / "rows.jsonl").write_text(journal)
+            (directory / "rows.jsonl").write_text(journal, encoding="utf-8")
             def run(*args):
-                return subprocess.run([CLI, "bench", *args], capture_output=True, text=True, timeout=30)
+                return subprocess.run([CLI, "bench", *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
             first = run("report", temp, "--json")
             self.assertEqual(first.returncode, 0, first.stderr)
             report = json.loads(first.stdout)
@@ -91,7 +91,7 @@ class BenchSchema(unittest.TestCase):
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(second.stdout, first.stdout)
             self.assertEqual(markdown, (directory / "report.md").read_bytes())
-            (directory / "rows.jsonl").write_text(journal.rstrip("\n"))
+            (directory / "rows.jsonl").write_text(journal.rstrip("\n"), encoding="utf-8")
             bad = run("report", temp, "--json")
             self.assertEqual(bad.returncode, 2)
             self.assertIn("torn journal", bad.stderr)
