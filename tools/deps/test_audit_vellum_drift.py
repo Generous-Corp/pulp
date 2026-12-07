@@ -629,7 +629,9 @@ class GpuRuntimePinTests(unittest.TestCase):
                "PULP_SHARED_FETCHCONTENT_SOURCE_DIR": "/elsewhere",
                "GIT_DIR": "/nonexistent", "GIT_WORK_TREE": "/nonexistent",
                "GIT_INDEX_FILE": "/nonexistent/index"}
-        with mock.patch.dict(os.environ, env):
+        # The audit builds its git fixtures once per process; build them here, under
+        # this environment, so a GIT_DIR left in place would break them.
+        with mock.patch.dict(os.environ, env), mock.patch.dict(audit._FIXTURES, clear=True):
             self.assertEqual(self.problems(), [])
 
     def test_a_second_empty_definition_of_the_check_fails(self) -> None:
