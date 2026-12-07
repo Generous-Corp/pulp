@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -166,4 +167,47 @@ TEST_CASE("first-frame settle stops when the pump closes the editor",
     CHECK(r.stopped_by_pump);
     // The session is not asked anything after the pump said stop.
     CHECK(s.settling_calls == 1);
+}
+
+TEST_CASE("first-frame settle stops when evaluating the document closed the editor",
+          "[pulp-vellum][first-frame]") {
+    FakeSession s;
+    s.pending = true;
+    s.rounds_owed = -1;
+    int pumps = 0;
+    const auto r = settle_first_frame(
+        s,
+        [&] {
+            ++pumps;
+            return true;
+        },
+        FirstFrameSettleBounds{}, [] { return false; });
+    CHECK(s.loads == 1);
+    CHECK(pumps == 0);
+    CHECK(r.stopped_by_pump);
+}
+
+// Run alone, with PULP_VELLUM_FIRST_FRAME_SETTLE_ROUNDS=0 set by its ctest
+// registration: the override is read once per process, so it needs its own.
+TEST_CASE("the round cap comes from PULP_VELLUM_FIRST_FRAME_SETTLE_ROUNDS",
+          "[.settle-rounds-env]") {
+    const char* value = std::getenv("PULP_VELLUM_FIRST_FRAME_SETTLE_ROUNDS");
+    REQUIRE(value != nullptr);
+    REQUIRE(std::string(value) == "0");
+    const auto bounds = pulp::vellum::first_frame_settle_bounds();
+    CHECK(bounds.max_rounds == 0);
+    FakeSession s;
+    s.pending = true;
+    s.rounds_owed = -1;
+    int pumps = 0;
+    const auto r = settle_first_frame(
+        s,
+        [&] {
+            ++pumps;
+            return true;
+        },
+        bounds);
+    CHECK(s.loads == 1);
+    CHECK(pumps == 0);
+    CHECK(r.rounds_exhausted);
 }

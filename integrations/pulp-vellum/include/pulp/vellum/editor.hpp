@@ -328,6 +328,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         // content-first open, which this editor does not do. An editor open is
         // compared across UI layers from editor_attach_begin above to the
         // host's editor_first_present.
+        // Set when attach leaves the open's frame to the first-frame settle.
+        bool attach_skipped_present = false;
         if constexpr (requires(ViewType& view) { view.editor_opened(); }) {
             root_->editor_opened();
             // Present the opened tree before attach returns. A host that
@@ -337,11 +339,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             // Vellum macOS host that presents its open frames with the Core
             // Animation transaction shows the opened editor first.
             if (!defers_presentation_) {
-                const bool settles = first_frame_settle_wanted();
-                if (!(settles && kSkipAttachPresentWhenSettling))
+                attach_skipped_present =
+                    kSkipAttachPresentWhenSettling && first_frame_settle_wanted();
+                if (!attach_skipped_present)
                     host_->present_first_frame();
-                if (settles)
-                    schedule_first_frame_settle();
             }
         }
         if (defers_presentation_ && !presentation_resumed_) {
@@ -349,6 +350,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             attached_at_ = std::chrono::steady_clock::now();
             resume_presentation_when_ready(/*timeout_applies=*/false);
         }
+        // Whether or not the root has editor_opened(), and whether its
+        // presentation is deferred: the session hook alone opts in.
+        if (first_frame_settle_wanted())
+            schedule_first_frame_settle(attach_skipped_present);
         return attached_;
     }
 
@@ -521,7 +526,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         }
     }
 
-    void schedule_first_frame_settle() {
+    void schedule_first_frame_settle(bool attach_skipped_present) {
         if constexpr (requires(ViewType& view) {
                           {
                               view.editor_first_frame_session()
@@ -537,7 +542,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             });
             // No main-thread backend: the idle tick settles the document, and
             // an attach that skipped its present presents now instead.
-            if (!queued && kSkipAttachPresentWhenSettling && host_ != nullptr)
+            if (!queued && attach_skipped_present && host_ != nullptr)
                 host_->present_first_frame();
         }
     }
@@ -570,13 +575,27 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             FirstFrameSettleResult result;
             {
                 PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame_settle");
-                result = settle_first_frame(*session, pump, first_frame_settle_bounds());
+                // Evaluating the document runs script, which may close the
+                // editor or replace its session: checked before any round.
+                auto still_open = [&]() -> bool {
+                    return *alive && generation == attach_generation_ && attached_ &&
+                           root_ != nullptr && root_->editor_first_frame_session() == session;
+                };
+                result =
+                    settle_first_frame(*session, pump, first_frame_settle_bounds(), still_open);
             }
             if (result.load_failed)
                 runtime::log_error("Vellum editor: document failed to load: {}", result.error);
             if (result.stopped_by_pump || !*alive || generation != attach_generation_ ||
                 !attached_ || host_ == nullptr)
                 return;
+            // A deferred root keeps its readiness gate: the settle only
+            // brings its content forward, and the gate decides when it shows.
+            if (defers_presentation_) {
+                if (presentation_pending_)
+                    resume_presentation_when_ready(/*timeout_applies=*/false);
+                return;
+            }
             host_->present_first_frame();
         }
     }

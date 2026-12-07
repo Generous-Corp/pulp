@@ -504,10 +504,17 @@ class SettleSession final : public ::vellum::view::ScriptedEditorSession {
     bool borrows_root(const ::vellum::view::View&) const noexcept override {
         return false;
     }
+    int evaluated_on_poll = 0;
+    // As ScriptedUiSession: a poll evaluates a deferred document, and each
+    // later poll serves one settle round.
     bool poll(std::string* = nullptr) override {
         ++polls;
-        if (!pending && rounds_owed > 0)
+        if (pending) {
+            pending = false;
+            ++evaluated_on_poll;
+        } else if (rounds_owed > 0) {
             --rounds_owed;
+        }
         return true;
     }
     bool settling() const noexcept override {
@@ -539,6 +546,23 @@ class SettleRoot final : public ::vellum::view::View {
             (void)g_session->poll();
     }
     void editor_closing() {}
+    ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
+        return g_session;
+    }
+};
+
+// A root with the session hook and an idle hook, but no editor_opened().
+class SettleSessionOnlyRoot final : public ::vellum::view::View {
+  public:
+    SettleSessionOnlyRoot(pulp::vellum::EditorEnv&, pulp::format::Processor&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {};
+    }
+    void editor_idle() {
+        ++g_idle_calls;
+        if (g_session != nullptr)
+            (void)g_session->poll();
+    }
     ::vellum::view::ScriptedEditorSession* editor_first_frame_session() {
         return g_session;
     }
@@ -669,7 +693,30 @@ TEST_CASE("a settled document queues no first-frame settle", "[pulp-vellum][firs
     editor.detach();
 }
 
-TEST_CASE("an editor closed before the settle runs is not touched by it",
+TEST_CASE("a settle queued for an attach that ended does not run on the next attach",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    REQUIRE(backend.tasks.size() == 1);
+    editor.detach();
+    // The first attach's task is still queued when the editor attaches again.
+    REQUIRE(editor.attach(f.parent()));
+    REQUIRE(backend.tasks.size() == 2);
+    backend.run_all();
+    // Only the second attach's task settled and presented: had the first one
+    // run on the live attachment, the second would present again.
+    CHECK(session.loads == 1);
+    CHECK(g_idle_calls == 3);
+    CHECK(f.host->presents == 1);
+    CHECK(f.host->session_settled_at_present.back());
+    editor.detach();
+}
+
+TEST_CASE("a destroyed editor is not touched by its queued settle",
           "[pulp-vellum][first-frame][editor]") {
     SettleFixture f;
     SettleQueuedBackend backend;
@@ -679,18 +726,30 @@ TEST_CASE("an editor closed before the settle runs is not touched by it",
         pulp::vellum::Editor<SettleRoot> editor(f.context, f.processor);
         REQUIRE(editor.attach(f.parent()));
         REQUIRE(backend.tasks.size() == 1);
-        editor.detach();
-        // Detached: the queued task belongs to an attach that has ended.
-        backend.run_all();
-        CHECK(session.loads == 0);
-        CHECK(g_idle_calls == 0);
-        REQUIRE(editor.attach(f.parent()));
-        REQUIRE(backend.tasks.size() == 1);
     }
-    // Destroyed: the task must not reach the freed editor.
     backend.run_all();
     CHECK(session.loads == 0);
     CHECK(g_idle_calls == 0);
+}
+
+TEST_CASE("a root that offers only the session hook is settled too",
+          "[pulp-vellum][first-frame][editor]") {
+    SettleFixture f;
+    SettleQueuedBackend backend;
+    SettleSession session;
+    g_session = &session;
+    pulp::vellum::Editor<SettleSessionOnlyRoot> editor(f.context, f.processor);
+    REQUIRE(editor.attach(f.parent()));
+    // No editor_opened(): the host painted when it parented the view, and the
+    // settle is still queued.
+    CHECK(f.host->presents == 0);
+    REQUIRE(backend.tasks.size() == 1);
+    backend.run_all();
+    CHECK(session.loads == 1);
+    CHECK(session.rounds_owed == 0);
+    CHECK(f.host->presents == 1);
+    CHECK(f.host->session_settled_at_present.back());
+    editor.detach();
 }
 
 TEST_CASE("without a main-thread backend the open keeps the idle-driven settle",
@@ -706,5 +765,11 @@ TEST_CASE("without a main-thread backend the open keeps the idle-driven settle",
     // skipped, the one attach falls back to when it cannot queue the settle.
     CHECK(f.host->presents == 1);
     CHECK(session.loads == 0);
+    // The idle tick then evaluates the document and settles it.
+    for (int i = 0; i < 5; ++i)
+        editor.idle();
+    CHECK(session.evaluated_on_poll == 1);
+    CHECK_FALSE(session.document_load_pending());
+    CHECK(session.rounds_owed == 0);
     editor.detach();
 }

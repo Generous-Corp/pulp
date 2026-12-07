@@ -67,15 +67,24 @@ inline FirstFrameSettleBounds first_frame_settle_bounds() {
 /// `vellum::view::ScriptedEditorSession` does. `pump` advances the editor one
 /// frame's worth of idle work (it must poll the session) and returns false to
 /// stop, for example when the editor closed during it; after a false return
-/// the session is not touched again. `Clock` is injectable for tests.
-template <typename Session, typename Pump, typename Clock = std::chrono::steady_clock>
-FirstFrameSettleResult settle_first_frame(Session& session, Pump&& pump,
-                                          FirstFrameSettleBounds bounds = {}) {
+/// the session is not touched again. `still_open` is asked once the pending
+/// document has been evaluated (script that may close the editor or replace
+/// its session); false ends the settle there, as a false pump does. `Clock` is
+/// injectable for tests.
+template <typename Session, typename Pump, typename Clock = std::chrono::steady_clock,
+          typename StillOpen = bool (*)()>
+FirstFrameSettleResult settle_first_frame(
+    Session& session, Pump&& pump, FirstFrameSettleBounds bounds = {},
+    StillOpen&& still_open = +[] { return true; }) {
     FirstFrameSettleResult result;
     if (session.document_load_pending()) {
         result.completed_pending_load = true;
         if (!session.complete_pending_load(&result.error))
             result.load_failed = true;
+    }
+    if (result.completed_pending_load && !still_open()) {
+        result.stopped_by_pump = true;
+        return result;
     }
     // The budget covers the rounds, not the evaluation, as in ViewBridge.
     const auto started = Clock::now();
