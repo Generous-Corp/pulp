@@ -5,7 +5,7 @@
 # expansion all mean exactly what CMake makes them mean.
 #
 #   cmake -DPULP_DRIVER_ROOT=<repo> [-DPULP_DRIVER_MODULE=<pin file>] -DPULP_DRIVER_RECORD=<file>
-#         -DPULP_DRIVER_FETCHED_VERSION=<x.y.z>
+#         -DPULP_DRIVER_FETCHED_VERSION=<x.y.z> [-DPULP_DRIVER_CACHE_ROOT=<dir>]
 #         [-DPULP_DRIVER_PREFIX_MODE=ON] [-DPULP_VELLUM_LOCK_FILE=<lock>]
 #         -P gpu_runtime_driver.cmake
 #
@@ -27,8 +27,13 @@
 #                                recorded (the prefix integrity checks have their
 #                                own tests).
 #   message(FATAL_ERROR|SEND_ERROR)
-#                                recorded, then stops as CMake would. (Where it
+#                                recorded; FATAL_ERROR then stops as CMake would
+#                                and SEND_ERROR carries on, as CMake does. The
+#                                mode is the first recorded argument. (Where it
 #                                was called from comes from CMake's own trace.)
+#   pulp_register_fetchcontent_source(), pulp_check_shared_gpu_runtime_source()
+#                                NOT replaced: the tree's own helpers run against
+#                                the shared cache root PULP_DRIVER_CACHE_ROOT.
 #
 # Each record line is the command name and its arguments, tab-separated, each
 # argument hex-encoded so empty arguments, semicolons and newlines survive.
@@ -91,21 +96,6 @@ function(get_directory_property out)
     set(${out} "${_pulp_driver_value}" PARENT_SCOPE)
 endfunction()
 
-# The shared-cache registration is recorded and, when PULP_DRIVER_SHARED_SOURCE
-# names a directory, behaves as a registration that selected that directory from
-# the shared cache: it sets the marker and the source override the real helper
-# would. The pin file's own call to pulp_check_shared_gpu_runtime_source then
-# runs for real (PulpGpuRuntimeRecord.cmake is really included), so the audit
-# can see whether the check stops configure on a source that is not the pin.
-function(pulp_register_fetchcontent_source)
-    set(_pulp_driver_argc ${ARGC})
-    _pulp_driver_capture(pulp_register_fetchcontent_source)
-    if(DEFINED PULP_DRIVER_SHARED_SOURCE AND ARGV0 STREQUAL "vellum_gpu_runtime")
-        set(FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME "${PULP_DRIVER_SHARED_SOURCE}" PARENT_SCOPE)
-        set(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME TRUE PARENT_SCOPE)
-    endif()
-endfunction()
-
 function(find_package)
     set(_pulp_driver_argc ${ARGC})
     _pulp_driver_capture(find_package)
@@ -117,7 +107,11 @@ function(message)
         set(_pulp_driver_mode "${ARGV0}")
         set(_pulp_driver_argc ${ARGC})
         _pulp_driver_capture(message)
-        _message(FATAL_ERROR "gpu_runtime_driver: stopped by message(${_pulp_driver_mode})")
+        # As CMake does: FATAL_ERROR stops processing at once; SEND_ERROR marks
+        # the configure as failed but lets it go on to the next command.
+        if(_pulp_driver_mode STREQUAL "FATAL_ERROR")
+            _message(FATAL_ERROR "gpu_runtime_driver: stopped by message(FATAL_ERROR)")
+        endif()
     endif()
 endfunction()
 
@@ -145,6 +139,11 @@ endfunction()
 # variable it set or changed is copied to the including scope, as include()
 # would leave it.
 function(include)
+    # Loading the tree's shared-cache helpers runs what that file includes in
+    # turn (the Dawn proc helpers), which are not the pin file's includes.
+    if(_pulp_driver_loading_helpers)
+        return()
+    endif()
     set(_pulp_driver_argc ${ARGC})
     _pulp_driver_capture(include)
     set(_pulp_driver_target "")
@@ -192,6 +191,24 @@ set(PULP_DAWN_PROCS_HOST_OWNED OFF)
 if(PULP_DRIVER_PREFIX_MODE)
     set(PULP_GPU_RUNTIME_PREFIX "/pulp-driver/prefix" CACHE PATH "" FORCE)
     set(PULP_GPU_RUNTIME_ARCHIVE "/pulp-driver/archive.tar.gz" CACHE FILEPATH "" FORCE)
+endif()
+
+# The shared source cache is the tree's own: the real helpers (registration and
+# cache root) are loaded exactly as the top-level configure loads them, and the
+# cache root is a directory the audit controls, so the selection the pin file
+# makes is the production selection. A missing PulpFetchContent.cmake leaves
+# pulp_register_fetchcontent_source undefined, which stops the evaluation.
+set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
+# The check stages a file list under the binary directory.
+get_filename_component(CMAKE_BINARY_DIR "${PULP_DRIVER_RECORD}" DIRECTORY)
+unset(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME})
+if(DEFINED PULP_DRIVER_CACHE_ROOT)
+    set(ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR} "${PULP_DRIVER_CACHE_ROOT}")
+endif()
+if(EXISTS "${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+    set(_pulp_driver_loading_helpers TRUE)
+    _include("${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+    set(_pulp_driver_loading_helpers FALSE)
 endif()
 
 _include("${PULP_DRIVER_MODULE}")

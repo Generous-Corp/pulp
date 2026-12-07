@@ -1703,6 +1703,105 @@ echo "== only the digest-verified dependency opts in to a verbatim checkout"
     exit $((FAIL > 0))
 ) || FAIL=$((FAIL + 1))
 
+echo "== the gpu-runtime primer: relative roots, line endings, unreadable status, odd names, renames"
+(
+    load_setup_lib
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    DRY_RUN=false
+    up="$tmp/upstream"
+    git init -q "$up"
+    git -C "$up" config user.email t@t.t; git -C "$up" config user.name t
+    mkdir -p "$up/gpu-runtime" "$up/cmake"
+    printf 'project(x)\nline two\n' > "$up/gpu-runtime/CMakeLists.txt"
+    printf 'project(vellum VERSION 1)\n' > "$up/CMakeLists.txt"
+    printf '# platform\n' > "$up/cmake/VellumSkiaDawnPlatform.cmake"
+    git -C "$up" add -A; git -C "$up" commit -qm pin
+    pin="$(git -C "$up" rev-parse HEAD)"
+    dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
+
+    # A relative override is resolved before any path is derived from it.
+    (
+        cd "$tmp" || exit 1
+        PULP_SHARED_FETCHCONTENT_SOURCE_DIR="rel-cache"
+        FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
+        case "$FETCHCONTENT_CACHE_ROOT" in /*) echo abs ;; *) echo rel ;; esac > "$tmp/root-kind"
+        prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/rel1.log" 2>&1; echo $? > "$tmp/rel1.rc"
+        touch "$FETCHCONTENT_CACHE_ROOT/$dir/.keep"
+        prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/rel2.log" 2>&1; echo $? > "$tmp/rel2.rc"
+    )
+    check "$(cat "$tmp/root-kind")" "abs" "a relative PULP_SHARED_FETCHCONTENT_SOURCE_DIR becomes absolute"
+    check "$(cat "$tmp/rel1.rc")" "0" "priming under a relative override succeeds"
+    check "$(test -e "$tmp/rel-cache/$dir/.keep" && echo kept || echo gone)" "kept" "a second priming under it reuses the entry"
+    check "$(cat "$tmp/rel2.rc")" "0" "reuse under a relative override succeeds"
+
+    FETCHCONTENT_CACHE_ROOT="$tmp/cache"
+    # A user git configuration that converts line endings must not change the bytes.
+    printf '[core]\n\tautocrlf = true\n\teol = crlf\n' > "$tmp/gitconfig-crlf"
+    GIT_CONFIG_GLOBAL="$tmp/gitconfig-crlf" prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/crlf.log" 2>&1
+    check "$?" "0" "priming succeeds under core.autocrlf=true"
+    check "$(grep -c "$(printf '\r')" "$tmp/cache/$dir/gpu-runtime/CMakeLists.txt")" "0" "the checkout holds the LF bytes of the pinned blob"
+
+    # An unreadable git status is not a clean one.
+    e="$tmp/cache/$dir"
+    mkdir -p "$tmp/shim"
+    cat > "$tmp/shim/git" <<EOF
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = status ] && exit 128; done
+exec "$(command -v git)" "\$@"
+EOF
+    chmod +x "$tmp/shim/git"
+    check "$(PATH="$tmp/shim:$PATH" gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "refused" \
+        "an entry whose git status cannot be read is not reused"
+    check "$(gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "accepted" "the same entry is accepted with a readable status"
+
+    # Only the exact Finder name is noise; a name that merely ends in .DS_Store is an extra file.
+    printf 'x' > "$e/gpu-runtime/.DS_Store"
+    check "$(gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "accepted" "the Finder file .DS_Store is ignored"
+    printf 'x' > "$e/gpu-runtime/evil.DS_Store"
+    check "$(gpu_runtime_source_is_pin "$e" "$pin" && echo accepted || echo refused)" "refused" "a file named evil.DS_Store is not ignored"
+    rm -f "$e/gpu-runtime/evil.DS_Store" "$e/gpu-runtime/.DS_Store"
+
+    # A rename that fails stops the priming; the entry stays as it was and no
+    # checkout is nested inside it or marked complete.
+    printf 'stale\n' > "$e/gpu-runtime/extra.txt"
+    rm -f "$tmp/shim/git"
+    cat > "$tmp/shim/mv" <<EOF
+#!/bin/sh
+case "\$1" in "$e") exit 1 ;; esac
+exec /bin/mv "\$@"
+EOF
+    chmod +x "$tmp/shim/mv"
+    PATH="$tmp/shim:$PATH" prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/mv.log" 2>&1; rc=$?
+    check "$([ "$rc" -ne 0 ] && echo failed || echo succeeded)" "failed" "a failed rename fails the priming"
+    check "$(ls -d "$tmp/cache/$dir"/"$dir"* "$tmp/cache/$dir"/*.stage.* 2>/dev/null | wc -l | tr -d ' ')" "0" "no checkout is nested in the entry"
+    check "$(ls -d "$tmp/cache"/*.stage.* "$tmp/cache"/*.old.* 2>/dev/null | wc -l | tr -d ' ')" "0" "no staging or aside directory is left"
+
+    # PULP_RETRY_SLEEP is a nonnegative integer or the default.
+    got=""
+    for v in 0 7 07 abc "" -1 1.5 "1 2"; do got="$got [$(PULP_RETRY_SLEEP="$v" retry_sleep_seconds)]"; done
+    check "$got" " [0] [7] [7] [5] [5] [5] [5] [5]" "a malformed retry delay falls back to 5"
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
+echo "== an audio-only setup does not prime the gpu-runtime source"
+(
+    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    if [ "$(uname -s)" = Darwin ]; then
+        run_setup() {  # <PULP_UI>
+            HOME="$tmp/home" PULP_UI="$1" PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$tmp/cache" \
+                bash "$SETUP_SH" --deps-only --dry-run --non-interactive 2>&1
+        }
+        mkdir -p "$tmp/home"
+        check "$(run_setup none | grep -c 'Vellum gpu-runtime source cache')" "0" \
+            "PULP_UI=none never reaches the gpu-runtime priming"
+        check "$([ "$(run_setup vellum | grep -c 'Vellum gpu-runtime source cache')" -ge 1 ] && echo primes || echo skips)" "primes" \
+            "a Vellum UI setup primes it"
+    else
+        echo "  - skipped: the gpu-runtime priming is Darwin-only"
+    fi
+    exit $((FAIL > 0))
+) || FAIL=$((FAIL + 1))
+
 echo
 if [ "$FAIL" -gt 0 ]; then
     echo "FAILED ($FAIL failing group(s))"

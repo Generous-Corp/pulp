@@ -259,6 +259,7 @@ class GpuRuntimePinTests(unittest.TestCase):
     GPU = "tools/cmake/PulpGpuRuntime.cmake"
     LOCK = "tools/cmake/PulpVellumLock.cmake"
     RECORD = "tools/cmake/PulpGpuRuntimeRecord.cmake"
+    HELPERS = "tools/cmake/PulpFetchContent.cmake"
     URL = "https://github.com/Generous-Corp/vellum.git"
 
     def setUp(self) -> None:
@@ -266,7 +267,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "tools/cmake").mkdir(parents=True)
-        for rel in (self.GPU, self.LOCK, self.RECORD):
+        for rel in (self.GPU, self.LOCK, self.RECORD, self.HELPERS):
             (self.root / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
         (self.root / "pulp.lock").write_text(LOCK_FILE.read_text(encoding="utf-8"), encoding="utf-8")
         self.original = (ROOT / self.GPU).read_text(encoding="utf-8")
@@ -583,7 +584,53 @@ class GpuRuntimePinTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.setUp()
                 self.edit(rel, old, new)
-                self.assertFlags(self.REFUSAL)
+                self.assertFlags(self.REFUSAL if label != "wrong commit"
+                                 else "clean pinned checkout")
+
+    def test_an_untracked_file_in_a_shared_source_must_stop_configure(self) -> None:
+        # The dirty fixture carries a gpu-runtime/cmake/renderer-lock.json git does
+        # not track. The status check and the on-disk file-set check each refuse it;
+        # with both gone it is accepted, and the audit must see that.
+        self.edit(self.RECORD, 'if(NOT _result EQUAL 0 OR NOT _status STREQUAL "")', "if(FALSE)")
+        self.edit(self.RECORD, 'if(NOT _disk STREQUAL "${_tree_paths}")', "if(FALSE)")
+        self.assertFlags("dirty shared source) must stop configure with a FATAL_ERROR")
+
+    def test_a_nonfatal_refusal_is_not_a_refusal(self) -> None:
+        # SEND_ERROR lets a real configure go on to FetchContent with the stale source.
+        path = self.root / self.RECORD
+        path.write_text(path.read_text(encoding="utf-8").replace("message(FATAL_ERROR",
+                                                                  "message(SEND_ERROR"),
+                        encoding="utf-8")
+        self.assertFlags("stale shared source) must stop configure with a FATAL_ERROR")
+
+    def test_a_clean_pinned_shared_source_must_be_selected(self) -> None:
+        # A registration that selects nothing (or a missing helper file) leaves the
+        # pinned checkout in the cache unused; the production selector must pick it.
+        path = self.root / self.HELPERS
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("function(pulp_register_fetchcontent_source name)",
+                                     "function(pulp_register_fetchcontent_source name)\n    return()", 1),
+                        encoding="utf-8")
+        self.assertFlags("must build gpu-runtime from the clean pinned checkout")
+
+    def test_missing_or_emptied_helpers_fail(self) -> None:
+        for text in (None, ""):
+            with self.subTest(text=text):
+                self.setUp()
+                path = self.root / self.HELPERS
+                if text is None:
+                    path.unlink()
+                else:
+                    path.write_text(text, encoding="utf-8")
+                self.assertFlags("must define pulp_register_fetchcontent_source() exactly once")
+
+    def test_the_audit_ignores_the_developers_environment(self) -> None:
+        env = {"PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME": "/elsewhere",
+               "PULP_SHARED_FETCHCONTENT_SOURCE_DIR": "/elsewhere",
+               "GIT_DIR": "/nonexistent", "GIT_WORK_TREE": "/nonexistent",
+               "GIT_INDEX_FILE": "/nonexistent/index"}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(self.problems(), [])
 
     def test_a_second_empty_definition_of_the_check_fails(self) -> None:
         path = self.root / self.RECORD
@@ -620,7 +667,10 @@ class GpuRuntimePinTests(unittest.TestCase):
         for text in ("set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME} /x)",
                      "set(PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME /x)",
                      "set(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME ON CACHE INTERNAL \"\")",
-                     "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)"):
+                     "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)",
+                     # Computed destinations, with the ENV wrapper still on them.
+                     "set(_n PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME)\nset(ENV{${_n}} /x)",
+                     "set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_${_suffix}} /x)"):
             with self.subTest(text=text):
                 other.write_text(text + "\n", encoding="utf-8")
                 self.assertFlags("sets ")

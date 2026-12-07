@@ -206,7 +206,12 @@ fi
 
 fetchcontent_cache_root() {
     if [ -n "${PULP_SHARED_FETCHCONTENT_SOURCE_DIR:-}" ]; then
-        echo "$PULP_SHARED_FETCHCONTENT_SOURCE_DIR"
+        # Absolute, because callers change directory (the primer works inside its
+        # staging checkout) and derive the target, stage and lock paths from it.
+        case "$PULP_SHARED_FETCHCONTENT_SOURCE_DIR" in
+            /*|[A-Za-z]:*) echo "$PULP_SHARED_FETCHCONTENT_SOURCE_DIR" ;;
+            *) echo "$PWD/$PULP_SHARED_FETCHCONTENT_SOURCE_DIR" ;;
+        esac
         return
     fi
 
@@ -784,6 +789,16 @@ ensure_shared_archive_source() {
     )
 }
 
+# The first retry delay in seconds: PULP_RETRY_SLEEP when it is a nonnegative
+# integer (tests set 0), else 5. A malformed value must not break the
+# arithmetic the backoff does with it.
+retry_sleep_seconds() {
+    case "${PULP_RETRY_SLEEP:-5}" in
+        ''|*[!0-9]*) echo 5 ;;
+        *) echo "$((10#${PULP_RETRY_SLEEP:-5}))" ;;
+    esac
+}
+
 # Retry a git network command up to 3 times with exponential backoff.
 # GitHub occasionally returns 5xx on git-over-https; without retry any
 # transient outage fails the whole CI job. Applies to clone/fetch/
@@ -793,7 +808,8 @@ retry_git() {
     local label="$1"
     shift
     local attempts=3
-    local sleep_s="${PULP_RETRY_SLEEP:-5}"
+    local sleep_s
+    sleep_s="$(retry_sleep_seconds)"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -819,7 +835,8 @@ retry_git_clone() {
     local target="${@: -1}"   # last positional arg is the destination
     shift
     local attempts=3
-    local sleep_s="${PULP_RETRY_SLEEP:-5}"
+    local sleep_s
+    sleep_s="$(retry_sleep_seconds)"
     local i
     for i in $(seq 1 $attempts); do
         if "$@"; then
@@ -871,7 +888,8 @@ ensure_shared_git_source_with_retry() {
     local target="$FETCHCONTENT_CACHE_ROOT/$dir_name"
     local lockdir="$FETCHCONTENT_CACHE_ROOT/.${dir_name}.lock"
     local attempts="${PULP_PRIMING_RETRY_ATTEMPTS:-3}"
-    local sleep_s="${PULP_RETRY_SLEEP:-5}"
+    local sleep_s
+    sleep_s="$(retry_sleep_seconds)"
     local i rc
 
     for i in $(seq 1 "$attempts"); do
@@ -1018,8 +1036,11 @@ gpu_runtime_source_is_pin() (
     flags="$("${g[@]}" ls-files -v -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
     [ -n "$flags" ] || return 1
     if printf '%s\n' "$flags" | grep -qv '^H '; then return 1; fi
+    # git's own result first: an unreadable status is not a clean one. Only the
+    # exact Finder basename is ignored, as the CMake check does.
     status="$("${g[@]}" status --porcelain --untracked-files=all --ignored \
-        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null | grep -v '\.DS_Store$' || true)" || return 1
+        -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
+    status="$(printf '%s\n' "$status" | grep -Ev '^.. (.*/)?\.DS_Store$' || true)"
     [ -z "$status" ] || return 1
     tree="$("${g[@]}" ls-tree -r "$ref" -- gpu-runtime CMakeLists.txt cmake 2>/dev/null)" || return 1
     [ -n "$tree" ] || return 1
@@ -1030,7 +1051,7 @@ gpu_runtime_source_is_pin() (
     [ "$want" = "$have" ] || return 1
     # The files on disk are exactly the tree's files (.DS_Store is Finder noise).
     disk="$({ find gpu-runtime cmake \( -type f -o -type l \) 2>/dev/null; \
-        [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -v '\.DS_Store$' | LC_ALL=C sort)"
+        [ -e CMakeLists.txt ] && echo CMakeLists.txt; } | grep -Ev '(^|/)\.DS_Store$' | LC_ALL=C sort)"
     [ "$disk" = "$(printf '%s\n' "$treefiles" | LC_ALL=C sort)" ]
 )
 
@@ -1046,7 +1067,7 @@ gpu_runtime_source_is_pin() (
 # root CMakeLists.txt and cmake/ it reads through ../ (version, Skia/Dawn
 # platform module). The entry is
 # built beside its final name and renamed into place, so a half-written checkout
-# is never visible. Network git runs with credential helpers emptied and no
+# is never visible (an old entry is absent for the instant between two renames). Network git runs with credential helpers emptied and no
 # terminal prompt, so an auth challenge fails in seconds instead of hanging.
 prime_gpu_runtime_source() {
     local repo="$1" ref="$2" dir_name="$3"
@@ -1064,7 +1085,7 @@ prime_gpu_runtime_source() {
         stage=""
         aside=""
         acquire_source_cache_lock "$lockdir" "Vellum gpu-runtime"
-        trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
+        trap 'release_source_cache_lock "$lockdir"; [ -z "$stage" ] || rm -rf "$stage"; [ -z "$aside" ] || rm -rf "$aside"' EXIT
 
         if gpu_runtime_source_is_pin "$target" "$ref"; then
             info "Shared Vellum gpu-runtime source cache already at $ref"
@@ -1081,6 +1102,9 @@ prime_gpu_runtime_source() {
         rm -rf "$stage"
         mkdir -p "$stage"
         git -C "$stage" init -q
+        # Byte-verified cache: no end-of-line conversion, whatever the user's
+        # git configuration says, so the checkout hashes to the pinned blobs.
+        pin_source_cache_verbatim_eol "$stage"
         git -C "$stage" remote add origin "$repo"
         git -C "$stage" sparse-checkout set --no-cone '/gpu-runtime/' '/CMakeLists.txt' '/cmake/'
         retry_git "Vellum gpu-runtime fetch $ref" \
@@ -1092,19 +1116,28 @@ prime_gpu_runtime_source() {
             fail "Vellum gpu-runtime checkout is not a clean copy of $ref"
             exit 1
         fi
-        # Replace atomically: the old entry moves aside and the verified one
-        # moves in, so a reader never sees a missing or half-written entry.
+        # Replace with the shortest gap git and mv allow: the old entry moves
+        # aside, the verified one moves in, and the old one is removed. A reader
+        # can find the path absent between the two renames, so a build that must
+        # not see that waits on the lock above. Each step is checked, because
+        # this runs inside an OR-list where errexit is off.
         if [ -e "$target" ]; then
             aside="$target.old.$$"
             rm -rf "$aside"
-            mv "$target" "$aside"
-            mv "$stage" "$target" || { mv "$aside" "$target"; exit 1; }
+            mv "$target" "$aside" || { fail "cannot move $target aside"; exit 1; }
+            if ! mv "$stage" "$target"; then
+                mv "$aside" "$target" || warn "could not restore $target from $aside"
+                aside=""
+                fail "cannot move the verified Vellum gpu-runtime checkout into $target"
+                exit 1
+            fi
             rm -rf "$aside"
+            aside=""
         else
-            mv "$stage" "$target"
+            mv "$stage" "$target" || { fail "cannot move the verified Vellum gpu-runtime checkout into $target"; exit 1; }
         fi
         stage=""
-        mark_source_cache_complete "$dir_name" "$ref"
+        mark_source_cache_complete "$dir_name" "$ref" || { fail "cannot record $target as complete"; exit 1; }
     )
 }
 
@@ -1614,7 +1647,10 @@ fi
 # here so a nested configure never goes to the network for it. The directory
 # name must equal the one pulp_register_fetchcontent_source(vellum_gpu_runtime
 # REF <sha>) derives: test_setup_source_cache.sh pins the pairing.
-if [ "$OS" = "Darwin" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
+# Only a build with Skia/Dawn (PULP_UI is not none) reaches the gpu-runtime
+# source branch of PulpGpuRuntime.cmake; an audio-only checkout returns before
+# it, so a Vellum fetch failure must not fail its setup.
+if [ "$OS" = "Darwin" ] && [ "$PULP_UI" != "none" ] && [ -f "$REPO_ROOT/pulp.lock" ]; then
     GPU_RUNTIME_COMMIT="$(vellum_lock_value sha)"
     prime_gpu_runtime_source "https://github.com/Generous-Corp/vellum.git" \
         "$GPU_RUNTIME_COMMIT" "$(fetchcontent_cache_dir_name "vellum_gpu_runtime" "$GPU_RUNTIME_COMMIT")" \

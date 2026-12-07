@@ -1432,7 +1432,7 @@ def find_cmake() -> str | None:
 
 def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                            prefix: bool = False, lock_file: Path | None = None,
-                           shared_source: Path | None = None,
+                           cache_root: Path | None = None,
                            cmake: str | None = None) -> GpuRuntimeRun:
     """Evaluate `source` under `root` with gpu_runtime_driver.cmake."""
     with tempfile.TemporaryDirectory() as work:
@@ -1447,12 +1447,19 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
                    f"-DPULP_DRIVER_PREFIX_MODE={'ON' if prefix else 'OFF'}"]
         if lock_file is not None:
             command.append(f"-D{GPU_RUNTIME_LOCK_PATH_VAR}={lock_file}")
-        if shared_source is not None:
-            command.append(f"-DPULP_DRIVER_SHARED_SOURCE={shared_source}")
+        # The pin file always selects from a cache root the audit controls, never
+        # the machine's own: empty unless a run prepares a checkout in it.
+        if cache_root is None:
+            cache_root = Path(work) / "empty-cache"
+            cache_root.mkdir()
+        command.append(f"-DPULP_DRIVER_CACHE_ROOT={cache_root}")
         command += ["-P", str(GPU_RUNTIME_DRIVER)]
         try:
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("GIT_", "PULP_FETCHCONTENT_SOURCE_DIR",
+                                          "PULP_SHARED_FETCHCONTENT_SOURCE_DIR"))}
             result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                                    errors="replace", timeout=60, check=False)
+                                    errors="replace", timeout=60, check=False, env=env)
             output = result.stdout + result.stderr
         except (OSError, subprocess.SubprocessError) as error:
             return GpuRuntimeRun([], f"cannot run {command[0]}: {error}")
@@ -1480,7 +1487,7 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
             executed.append((int(event.get("line", 0)), str(event["cmd"]).lower()))
             # CMake keeps tracing block ends while it unwinds from the stop.
             if (executed[-1][1] == "message"
-                    and (event.get("args") or [""])[0] in ("FATAL_ERROR", "SEND_ERROR")):
+                    and (event.get("args") or [""])[0] == "FATAL_ERROR"):
                 break
         return GpuRuntimeRun(calls, output, executed)
 
@@ -1514,49 +1521,85 @@ def _declaration_problems(source: str, args: list[str], sha: str) -> list[str]:
     return problems
 
 
-def _stale_gpu_runtime_checkout(path: Path) -> Path | None:
-    """A git checkout with the files gpu-runtime needs, on a commit no lock names."""
-    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
-           "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+def _gpu_runtime_checkout(path: Path, *, untracked: bool = False) -> str | None:
+    """Commit a git checkout with the files gpu-runtime needs at `path`; its HEAD, or None.
+
+    With `untracked`, a gpu-runtime/cmake/renderer-lock.json that git does not
+    track is left beside the tracked files, as a shadow of the tracked lock.
+    """
+    # Git's repository-routing variables would send these commands elsewhere.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"})
     git = shutil.which("git")
     if git is None:
         return None
     try:
         (path / "gpu-runtime").mkdir(parents=True)
         (path / "cmake").mkdir()
-        (path / "gpu-runtime/CMakeLists.txt").write_text("project(stale)\n", encoding="utf-8")
-        (path / "CMakeLists.txt").write_text("project(stale_root)\n", encoding="utf-8")
-        (path / "cmake/stale.cmake").write_text("# stale\n", encoding="utf-8")
+        (path / "gpu-runtime/CMakeLists.txt").write_text("project(fixture)\n", encoding="utf-8")
+        (path / "CMakeLists.txt").write_text("project(fixture_root)\n", encoding="utf-8")
+        (path / "cmake/fixture.cmake").write_text("# fixture\n", encoding="utf-8")
         for args in (["init", "-q"], ["add", "-A"],
                      ["-c", "user.name=audit", "-c", "user.email=audit@invalid",
-                      "commit", "-q", "-m", "stale"]):
+                      "commit", "-q", "-m", "fixture"]):
             subprocess.run([git, "-C", str(path), *args], env=env, check=True,
                            capture_output=True, timeout=60)
+        head = subprocess.run([git, "-C", str(path), "rev-parse", "HEAD"], env=env, check=True,
+                              capture_output=True, text=True, timeout=60).stdout.strip()
+        if untracked:
+            (path / "gpu-runtime/cmake").mkdir()
+            (path / "gpu-runtime/cmake/renderer-lock.json").write_text("{}\n", encoding="utf-8")
     except (OSError, subprocess.SubprocessError):
         return None
-    return path
+    return head
+
+
+def _fatal_stop(run: GpuRuntimeRun) -> tuple[int, str] | None:
+    """The index and text of the message(FATAL_ERROR) the run ended at, if it did."""
+    if not run.calls or run.calls[-1][0] != "message":
+        return None
+    args = run.calls[-1][1]
+    if not args or args[0] != "FATAL_ERROR":
+        return None
+    return len(run.calls) - 1, "".join(args[1:])
 
 
 def _shared_source_refusal_problems(source: str, run: GpuRuntimeRun, sha: str,
                                     label: str) -> list[str]:
-    registers = [i for i, args in run.named("pulp_register_fetchcontent_source")
-                 if args[:1] == ["vellum_gpu_runtime"]]
-    stops = [(i, args) for i, args in run.named("message")]
-    started = [i for name in ("FetchContent_Declare", "FetchContent_MakeAvailable")
-               for i, _ in run.named(name)]
-    text = "".join(stops[-1][1]) if stops else ""
-    if (len(registers) != 1 or not stops or stops[-1][0] < registers[0]
-            or any(i < stops[-1][0] for i in started)
-            or sha not in text or "setup.sh --deps-only" not in text):
+    """The run must end at a FATAL_ERROR that names the pin and the fix, before FetchContent.
+
+    A SEND_ERROR does not count: CMake carries on after it and would reach
+    FetchContent with the refused source.
+    """
+    stop = _fatal_stop(run)
+    started = [name for name in ("FetchContent_Declare", "FetchContent_MakeAvailable")
+               if run.named(name)]
+    if stop is None or started or sha not in stop[1] or "setup.sh --deps-only" not in stop[1]:
         return [f"{source} ({label}) must stop configure with a FATAL_ERROR naming the lock's "
                 f"commit {sha} and ./setup.sh --deps-only when the shared-cache source it "
-                "registered is a checkout of another commit, before FetchContent declares or "
-                "makes anything available; it accepted the stale source"]
+                "selected is not that commit's clean checkout, before FetchContent declares or "
+                "makes anything available; it accepted the source"]
+    return []
+
+
+def _shared_source_acceptance_problems(source: str, run: GpuRuntimeRun, shared: Path,
+                                       label: str) -> list[str]:
+    """A clean checkout of the pin in the cache is selected and made available as is."""
+    overrides = [args for _, args in run.named("FetchContentOverrides")
+                 if args[0].endswith("_VELLUM_GPU_RUNTIME")]
+    selected = [args[1] for args in overrides if args[1]]
+    made = [name for name in ("FetchContent_Declare", "FetchContent_MakeAvailable")
+            if run.named(name)]
+    if len(made) != 2 or len(selected) != 1 or Path(selected[0]).resolve() != shared.resolve():
+        return [f"{source} ({label}) must build gpu-runtime from the clean pinned checkout the "
+                f"shared cache holds at {shared} (selected {selected}, "
+                f"stopped with {_fatal_stop(run)})"]
     return []
 
 
 def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
-                          lock_path: Path, label: str) -> list[str]:
+                          lock_path: Path, label: str, shared: Path | None = None) -> list[str]:
     """One declaration of the pinned commit, made available with no source override."""
     problems = []
     declares = [(i, args) for i, args in run.named("FetchContent_Declare")
@@ -1572,7 +1615,10 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
         problems.append(f"{source} ({label}) never makes vellum_gpu_runtime available after "
                         "declaring it")
     for _, args in run.named("FetchContentOverrides"):
-        if args[0].endswith("_VELLUM_GPU_RUNTIME") and any(args[1:]):
+        allowed = [str(shared)] if shared is not None else []
+        if (args[0].endswith("_VELLUM_GPU_RUNTIME")
+                and (args[2:3] != [""] and args[2:3] != []
+                     or args[1:2] not in ([""], [], *([s] for s in allowed)))):
             problems.append(f"{source} ({label}): FetchContent takes vellum_gpu_runtime from "
                             f"{args[1] or 'the local tree (FETCHCONTENT_FULLY_DISCONNECTED)'}, "
                             "not the pinned commit")
@@ -1630,10 +1676,29 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         probe_sha = GPU_RUNTIME_PROBE_LOCK["vellum"]["sha"]
         probe_version = GPU_RUNTIME_PROBE_LOCK["vellum"]["tag"].removeprefix("v")
         probe_digest = GPU_RUNTIME_PROBE_LOCK["vellum"]["gpu_runtime_digest"]
-        stale = _stale_gpu_runtime_checkout(Path(work) / "stale")
-        if stale is None:
-            return [f"cannot build a stale gpu-runtime checkout with git, so whether {source} "
-                    "refuses one cannot be checked"]
+        # Shared-cache selections, each in a cache root of its own, keyed as the
+        # production helper keys them (vellum_gpu_runtime-<lock sha>). The pinned
+        # and dirty entries are checkouts whose own HEAD the probe lock names; the
+        # stale ones sit under a lock sha they are not at.
+        shared = {}
+        for label, untracked, named in (("pinned", False, None), ("dirty", True, None),
+                                        ("stale", False, sha),
+                                        ("stale, probe lock", False, probe_sha)):
+            cache = Path(work) / "cache" / label.replace(", ", "-").replace(" ", "-")
+            entry = cache / "vellum_gpu_runtime-pending"
+            head = _gpu_runtime_checkout(entry, untracked=untracked)
+            if head is None:
+                return [f"cannot build a gpu-runtime checkout with git, so whether {source} "
+                        "selects and verifies a shared-cache source cannot be checked"]
+            key = named or head
+            entry = entry.rename(cache / f"vellum_gpu_runtime-{key}")
+            shared[label] = (cache, entry, head)
+        locks = {}
+        for label in ("pinned", "dirty"):
+            lock = json.loads(json.dumps(GPU_RUNTIME_PROBE_LOCK))
+            lock["vellum"]["sha"] = shared[label][2]
+            locks[label] = Path(work) / f"{label}.lock"
+            locks[label].write_text(json.dumps(lock), encoding="utf-8")
         runs = {
             "source": run_gpu_runtime_driver(root, source, version, cmake=cmake),
             "fetched version above": run_gpu_runtime_driver(root, source, version + ".99",
@@ -1644,11 +1709,17 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
             "prefix": run_gpu_runtime_driver(root, source, version, prefix=True, cmake=cmake),
             "prefix, probe lock": run_gpu_runtime_driver(root, source, probe_version, prefix=True,
                                                          cmake=cmake, lock_file=probe_lock),
+            "pinned shared source": run_gpu_runtime_driver(
+                root, source, probe_version, cmake=cmake, lock_file=locks["pinned"],
+                cache_root=shared["pinned"][0]),
+            "dirty shared source": run_gpu_runtime_driver(
+                root, source, probe_version, cmake=cmake, lock_file=locks["dirty"],
+                cache_root=shared["dirty"][0]),
             "stale shared source": run_gpu_runtime_driver(
-                root, source, version, cmake=cmake, shared_source=stale),
+                root, source, version, cmake=cmake, cache_root=shared["stale"][0]),
             "stale shared source, probe lock": run_gpu_runtime_driver(
                 root, source, probe_version, cmake=cmake, lock_file=probe_lock,
-                shared_source=stale),
+                cache_root=shared["stale, probe lock"][0]),
         }
         for label, run in runs.items():
             if not run.stopped:
@@ -1670,11 +1741,20 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
                                           "source")
         problems += _source_mode_problems(root, source, runs["probe lock"], probe_sha, probe_lock,
                                           "probe lock")
-        # Behaviour, not text: a shared source on a commit other than the lock's
-        # must stop configure, naming the lock's commit, before anything is
-        # declared or made available. A call that never runs, an emptied check
-        # or a second definition of it all leave the stale checkout accepted.
-        for label, want in (("stale shared source", sha), ("stale shared source, probe lock", probe_sha)):
+        # Behaviour, not text: the pin file's own selection, run against a shared
+        # cache the audit prepared. A clean checkout of the pin is used; a checkout
+        # of another commit, or one with a file git does not track, stops configure
+        # with a FATAL_ERROR before anything is declared or made available. A call
+        # that never runs, an emptied check or a second definition of it all leave
+        # the stale checkout accepted.
+        problems += _source_mode_problems(root, source, runs["pinned shared source"],
+                                          shared["pinned"][2], locks["pinned"],
+                                          "pinned shared source", shared["pinned"][1])
+        problems += _shared_source_acceptance_problems(
+            source, runs["pinned shared source"], shared["pinned"][1], "pinned shared source")
+        for label, want in (("dirty shared source", shared["dirty"][2]),
+                            ("stale shared source", sha),
+                            ("stale shared source, probe lock", probe_sha)):
             problems += _shared_source_refusal_problems(source, runs[label], want, label)
 
         # The version check. These runs differ from the source run only in
@@ -1804,6 +1884,10 @@ def _expanded_destination_writes(command: cmake_commands.Command, names: tuple[s
         return []
     found: list[str] = []
     for destination in _expand_known(command.arguments[0].value, known):
+        # set(ENV{${name}} v) writes the environment variable `name`.
+        wrapped = re.fullmatch(r"ENV\{(.*)\}", destination, re.IGNORECASE | re.DOTALL)
+        if wrapped:
+            destination = wrapped.group(1)
         if not CMAKE_EXPANSION.search(destination):
             found += [name for name in names if name.upper() == destination.upper()]
             continue
@@ -1946,7 +2030,7 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
             protected = (*protected, GPU_RUNTIME_LOCK_PATH_VAR)
         _scan_tree_commands(rel, commands, protected, {}, problems, depth=0,
                             definitions=definitions)
-        if rel in (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_RECORD_FILE):
+        if rel in (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_RECORD_FILE, GPU_RUNTIME_SOURCE_HELPER_FILE):
             # The audit runs these files under `cmake -P` through its own driver.
             # A file that notices either would behave differently in a real
             # configure than the audit saw.
@@ -1956,6 +2040,13 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
                         problems.append(f"{rel}:{command.line} reads {argument.value!r}, which "
                                         "lets the file behave differently under the audit's "
                                         "driver than in a configure")
+    # The pin relies on each helper being defined exactly once, in its home file.
+    # A tree that defines none (a missing or emptied home file) leaves the call
+    # an unknown command, or the audit's own probe with nothing real to run.
+    for name, home in GPU_RUNTIME_SINGLE_DEFINITION.items():
+        if len(definitions.get(name, [])) != 1:
+            problems.append(f"{home} must define {name}() exactly once, as the gpu-runtime pin "
+                            f"relies on it (definitions seen: {definitions.get(name, [])})")
     return problems
 
 
