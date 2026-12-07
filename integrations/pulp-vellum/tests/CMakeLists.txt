@@ -205,7 +205,8 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
                 LABELS pulp-vellum-editor TIMEOUT 60)
         endif()
         if(TARGET pulp-vellum-scripted)
-            add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp)
+            add_executable(pulp-test-vellum-scripted-wiring test_scripted_editor_wiring.cpp
+                test_first_frame_settle_editor.cpp)
             target_include_directories(pulp-test-vellum-scripted-wiring PRIVATE ${PULP_ROOT_DIR}/test)
             target_link_libraries(pulp-test-vellum-scripted-wiring PRIVATE
                 pulp-vellum-scripted Vellum::MirrorView_script Catch2::Catch2WithMain Threads::Threads)

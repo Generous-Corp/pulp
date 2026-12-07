@@ -155,6 +155,12 @@ template <typename Options> bool request_caller_presents_first_frame(Options& op
 }
 } // namespace detail
 
+/// When an open is followed by a first-frame settle, whether attach skips its
+/// own present and leaves the settle's frame as the open's only one. Off: the
+/// attach frame shows the host something at once (the editor's background and
+/// whatever the root holds), at the cost of a second drawable per open.
+inline constexpr bool kSkipAttachPresentWhenSettling = false;
+
 template <typename ViewType>
 class Editor final : public format::Editor, public format::EditorAttachDiagnostics {
     static_assert(std::is_base_of_v<::vellum::view::View, ViewType>,
@@ -313,8 +319,11 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             // Vellum macOS host that presents its open frames with the Core
             // Animation transaction shows the opened editor first.
             if (!defers_presentation_) {
-                host_->present_first_frame();
-                schedule_first_frame_settle();
+                const bool settles = first_frame_settle_wanted();
+                if (!(settles && kSkipAttachPresentWhenSettling))
+                    host_->present_first_frame();
+                if (settles)
+                    schedule_first_frame_settle();
             }
         }
         if (defers_presentation_ && !presentation_resumed_) {
@@ -479,24 +488,40 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     // host is not held for it, and the rounds do not wait for display-link
     // frames. An editor that closes first, or reattaches, skips the block. A
     // process with no main-thread backend keeps the idle-driven settle.
-    void schedule_first_frame_settle() {
+    // Whether the open frame is followed by a first-frame settle: the root
+    // offers a session, and its document is pending or still settling.
+    bool first_frame_settle_wanted() {
         if constexpr (requires(ViewType& view) {
                           {
                               view.editor_first_frame_session()
                           } -> std::convertible_to<::vellum::view::ScriptedEditorSession*>;
                       }) {
             ::vellum::view::ScriptedEditorSession* session = root_->editor_first_frame_session();
-            if (session == nullptr ||
-                !(session->document_load_pending() || session->settling()))
-                return;
+            return session != nullptr && (session->document_load_pending() || session->settling());
+        } else {
+            return false;
+        }
+    }
+
+    void schedule_first_frame_settle() {
+        if constexpr (requires(ViewType& view) {
+                          {
+                              view.editor_first_frame_session()
+                          } -> std::convertible_to<::vellum::view::ScriptedEditorSession*>;
+                      }) {
             const std::shared_ptr<bool> alive = alive_;
             const std::uint64_t generation = attach_generation_;
             PULP_TRACE_INSTANT("render", "editor_first_frame_settle_scheduled");
-            (void)events::MainThreadDispatcher::call_async([this, alive, generation] {
-                if (!*alive || generation != attach_generation_)
-                    return;
-                run_first_frame_settle();
-            });
+            const bool queued =
+                events::MainThreadDispatcher::call_async([this, alive, generation] {
+                    if (!*alive || generation != attach_generation_)
+                        return;
+                    run_first_frame_settle();
+                });
+            // No main-thread backend: the idle tick settles the document, and
+            // an attach that skipped its present presents now instead.
+            if (!queued && kSkipAttachPresentWhenSettling && host_ != nullptr)
+                host_->present_first_frame();
         }
     }
 
