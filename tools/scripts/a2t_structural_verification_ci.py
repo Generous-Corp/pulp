@@ -58,7 +58,7 @@ EXPECTED_STDOUT = (
 )
 MAX_CAPTURE_BYTES = 64 * 1024
 MAX_JSON_BYTES = 8 * 1024 * 1024
-SHA1 = re.compile(r"^[0-9a-f]{40}$")
+SHA1 = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 

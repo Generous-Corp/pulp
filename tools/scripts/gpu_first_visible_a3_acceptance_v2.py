@@ -57,7 +57,7 @@ PLANNING_POLICY_DIRECTORY = "research/evidence/gpu-ux/a3-budget"
 A0_GPU_BASELINE = "docs/analysis/gpu-ux-baseline.md"
 SUPPORT_MATRIX = "docs/status/support-matrix.yaml"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-GIT_SHA = re.compile(r"^[0-9a-f]{40}$")
+GIT_SHA = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 POLICY_BUDGET_ID = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
 ARTIFACT_KEYS = {"path", "sha256"}
 CANONICAL_RECEIPT = "docs/validation/gpu-first-visible-a3-acceptance.json"
@@ -286,9 +286,13 @@ def _positive_int(value: Any, label: str) -> int:
     return value
 
 
-def git_blob_digest(data: bytes) -> str:
-    """Return the Git object ID for regular-file bytes, not a security digest."""
-    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+def git_blob_digest(data: bytes, expected: str = "") -> str:
+    """Return the Git object ID for regular-file bytes, not a security digest.
+
+    A 64-hex ``expected`` ID selects the SHA-256 object format; anything else is SHA-1.
+    """
+    algorithm = hashlib.sha256 if isinstance(expected, str) and len(expected) == 64 else hashlib.sha1
+    return algorithm(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
 
 def signature_set_digest(signatures: Any, label: str) -> tuple[str, frozenset[str]]:
@@ -975,7 +979,7 @@ def product_policy_publication_errors(
     policy_path = validation["path"]
     expected_blob = validation["blob"]
     approved_head = validation["approved_head"]
-    if git_blob_digest(policy_bytes) != expected_blob:
+    if git_blob_digest(policy_bytes, expected_blob) != expected_blob:
         errors.append("bound product policy bytes do not match the protected Git blob")
 
     branch = _command_json([ghapp, "api", f"repos/{repository}/branches/main"])
@@ -1126,7 +1130,7 @@ def protected_required_coverage_errors(
             errors.append(f"required coverage source/producer binding is invalid: {error}")
             continue
         path = wrapper["artifact"]["path"]
-        expected_blob = git_blob_digest(artifact.read_bytes())
+        artifact_bytes = artifact.read_bytes()
         for revision, label in (
             (policy_revision, "claimed source revision"),
             (pulp_head, "current protected head"),
@@ -1141,6 +1145,15 @@ def protected_required_coverage_errors(
                     f"required coverage lookup failed at {label}: {path}: {error}"
                 )
                 continue
+            returned_blob = contents.get("sha") if isinstance(contents, dict) else None
+            # Validate the returned ID before it selects the digest algorithm:
+            # a null or malformed sha is a refusal, not a TypeError.
+            if not isinstance(returned_blob, str) or not GIT_SHA.fullmatch(returned_blob):
+                errors.append(
+                    f"required coverage lookup returned no exact blob ID at {label}: {path}"
+                )
+                continue
+            expected_blob = git_blob_digest(artifact_bytes, returned_blob)
             if (
                 contents.get("type") != "file"
                 or contents.get("path") != path

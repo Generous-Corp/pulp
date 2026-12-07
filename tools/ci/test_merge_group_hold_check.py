@@ -147,6 +147,20 @@ class MergeGroupHoldCheck(unittest.TestCase):
         entries = hold.group_entries(Fake({}), "o/r", BASE, MERGE_B)
         self.assertEqual(entries, [(12, PR_B), (11, PR_A)])
 
+    def test_a_sha1_prefix_cannot_approve_a_sha256_head(self) -> None:
+        sha256_head = "a" * 64
+        verdict = hold.latest_verdict(
+            verdicts_of(pr([node("shipyard-local[bot]", "CONTRIBUTOR", "2026-10-12T11:00:00Z",
+                                 f"verdict: APPROVE head:{sha256_head}")])),
+            sha256_head,
+        )
+        self.assertTrue(verdict["approve"])
+        self.assertIsNone(hold.latest_verdict(
+            verdicts_of(pr([node("shipyard-local[bot]", "CONTRIBUTOR", "2026-10-12T11:00:00Z",
+                                 f"verdict: APPROVE head:{sha256_head[:40]}")])),
+            sha256_head,
+        ))
+
     def test_a_hold_on_a_queued_head_fails_and_says_what_to_do(self) -> None:
         held = pr([node("shipyard-local", "CONTRIBUTOR", "2026-10-12T10:00:00Z",
                         f"Delta reviewed.\n\nverdict: HOLD head:{PR_B}", url="https://x/hold")])

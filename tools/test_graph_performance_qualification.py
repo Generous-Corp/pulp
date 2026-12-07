@@ -97,6 +97,22 @@ class GraphPerformanceQualification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             gq.run_controls(fake_receipt(Path(temporary)))
 
+    def test_source_sha_must_be_exactly_a_40_or_64_hex_object_id(self):
+        for width, ok in ((39, False), (41, False), (63, False), (65, False), (40, True), (64, True)):
+            with self.subTest(width=width), tempfile.TemporaryDirectory() as temporary:
+                path = fake_receipt(Path(temporary))
+                receipt = json.loads(path.read_text(encoding="utf-8"))
+                receipt["source_sha"] = "a" * width
+                write_receipt(path, receipt)
+                if ok:
+                    try:
+                        gq.validate_receipt(path)
+                    except gq.ReceiptError as exc:
+                        self.assertNotIn("source_sha must be a full git object id", str(exc))
+                else:
+                    with self.assertRaisesRegex(gq.ReceiptError, "source_sha must be a full git object id"):
+                        gq.validate_receipt(path)
+
     def test_rejects_fully_resigned_raw_memory_and_reuse_falsehoods(self):
         for field, value in (("node_count", 0), ("edge_count", 0), ("logical_port_slots", 999),
                              ("no_reuse_slots", 0), ("scratch_slots", 0), ("reused_slots", 0),
