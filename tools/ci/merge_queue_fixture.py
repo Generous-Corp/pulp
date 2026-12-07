@@ -128,7 +128,7 @@ class MergeQueueRepo:
         """`GET repos/{repo}/git/commits/{sha}`, read from the real repository."""
         raw = self.git("cat-file", "-p", sha)
         header, _, message = raw.partition("\n\n")
-        parents = re.findall(r"^parent ([0-9a-f]{40})$", header, re.MULTILINE)
+        parents = re.findall(r"^parent ((?:[0-9a-f]{64}|[0-9a-f]{40}))$", header, re.MULTILINE)
         return {"sha": sha, "parents": [{"sha": p} for p in parents], "message": message}
 
     def fetch(self, repo: str, rest: Callable[..., Any]) -> Callable[..., Any]:

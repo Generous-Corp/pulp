@@ -264,6 +264,21 @@ branch to this repository's head owner, and emits an Actions error plus a
 failing status when the description GET or PATCH fails; the next drain retries
 the reconciliation.
 
+## A fresh worktree links the VST3/AU SDKs itself; a raw configure without them only warns
+
+`external/vst3sdk` and `external/AudioUnitSDK` are symlinks into the shared
+FetchContent cache. A worktree without them configures fine under raw CMake and
+silently builds without VST3 and AU, which a late `PULP_HAS_AUSDK not TRUE`
+failure then exposes. `.githooks/post-checkout` runs `./setup.sh
+--link-cached-sdks` on a fresh worktree: offline, never a download, never fails
+the checkout, and prints one line naming `./setup.sh --deps-only` when the cache
+lacks a pinned SDK. A script that creates its own worktree with
+`git worktree add` gets this for free, but must still run `./setup.sh
+--deps-only` (or `pulp build`) before configuring if that line appears. A git
+checkout configured without the SDKs and without
+`PULP_REQUIRE_CHECKOUT_DEPENDENCIES=ON` now emits a CMake WARNING; `pulp build`
+sets the flag, so it fails instead. Covered by the `post-checkout-sdk-links` ctest.
+
 ## A `run:` step stops at the first failing command
 
 GitHub's default shell for `run:` is `bash -e {0}` (no pipefail), so a step
@@ -14254,3 +14269,7 @@ concurrency group keeps at most one pending run, so bursts do not pile up. A
 push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
+
+## Commit IDs are 40 or 64 hex
+
+The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

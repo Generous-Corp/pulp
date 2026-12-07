@@ -83,12 +83,12 @@ from typing import Callable, Optional
 
 DEFAULT_BASE = "origin/main"
 ZERO_SHA = "0" * 40
-_SHA_RE = re.compile(r"\A[0-9a-fA-F]{40}\Z")
+_SHA_RE = re.compile(r"\A(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})\Z")
 
 # More queue entries ahead than GitHub's merge queue will build at once. The
 # walk stops there and fails closed rather than fetching without bound.
 MAX_QUEUE_WALK = 64
-_PARENT_RE = re.compile(r"^parent ([0-9a-f]{40})$", re.MULTILINE)
+_PARENT_RE = re.compile(r"^parent ((?:[0-9a-f]{64}|[0-9a-f]{40}))$", re.MULTILINE)
 
 PR_EVENTS = ("pull_request", "pull_request_target")
 PUSH_EVENTS = ("push",)
@@ -97,7 +97,7 @@ PUSH_EVENTS = ("push",)
 def _usable_sha(raw: str | None) -> str | None:
     """Return a 40-hex non-zero sha, or None when it cannot be trusted."""
     candidate = (raw or "").strip()
-    if not candidate or candidate == ZERO_SHA:
+    if not candidate or candidate in (ZERO_SHA, "0" * 64):
         return None
     if not _SHA_RE.match(candidate):
         return None

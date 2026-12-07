@@ -297,3 +297,7 @@ or DAW proof; retain that distinction in the status report.
 The generated mise toolchain blocks are refreshed by `tools/toolchain/generate.py`
 when Pulp updates its pinned Shipyard release. Keep those generated files in
 sync with the manifest and digest; no separate mise behavior change is implied.
+
+## Commit IDs are 40 or 64 hex
+
+`generate.py` and `host_sync.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pinned `source_commit`.

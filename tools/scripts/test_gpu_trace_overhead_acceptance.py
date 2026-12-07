@@ -793,6 +793,38 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
                 claim.close()
 
     @darwin_mutation_proof
+    def test_retained_git_tree_seals_a_sha256_repository(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "repository"
+            repository.mkdir()
+            for command in (
+                ["git", "init", "-q", "--object-format=sha256"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+            ):
+                MODULE.subprocess.run(command, cwd=repository, check=True)
+            source = repository / "source.cpp"
+            source.write_text("exact\n", encoding="utf-8")
+            MODULE.subprocess.run(["git", "add", "source.cpp"], cwd=repository, check=True)
+            MODULE.subprocess.run(
+                ["git", "commit", "-qm", "source"], cwd=repository, check=True
+            )
+            revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+            self.assertEqual(len(revision), 64)
+            claim, evidence = MODULE.retain_git_source_tree(
+                repository, revision, "sha256 source"
+            )
+            try:
+                self.assertEqual(evidence["revision"], revision)
+                claim.assert_current()
+                source.write_text("substituted\n", encoding="utf-8")
+                source.write_text("exact\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "mutation event"):
+                    claim.assert_current()
+            finally:
+                claim.close()
+
+    @darwin_mutation_proof
     def test_retained_generated_build_inputs_reject_write_and_restore(self):
         with tempfile.TemporaryDirectory() as temporary:
             build = Path(temporary) / "build"
@@ -1024,6 +1056,15 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             errors,
         )
 
+    def test_sha256_a2t_trace_source_binding_accepts_full_object_ids(self):
+        receipt = self.bound_receipt()
+        receipt["source_revision"] = receipt["integration_head"] = "a" * 64
+        blobs = {path: "b" * 64 for path in receipt["source_blobs"]}
+        receipt["source_blobs"] = blobs
+        with mock.patch.object(MODULE, "git_blobs", return_value=blobs), \
+             mock.patch.object(MODULE, "checkout_blobs", return_value=blobs):
+            self.assertEqual(MODULE.source_binding_errors(receipt, ROOT), [])
+
     def test_exact_current_source_binding_passes(self):
         self.assertEqual(MODULE.source_binding_errors(self.bound_receipt(), ROOT), [])
 
@@ -1048,6 +1089,83 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
                 ValueError, "exact checkout containing the executing recorder"
             ):
                 MODULE.executing_checkout_source_identity(clone, older)
+
+    def test_executing_source_proof_names_every_loaded_sibling_module(self):
+        # 13441-r7-f1: a sibling module the recorder or verifier imports runs
+        # code (the object-ID predicate once came from clean_lane_builds), so
+        # the executing-source proof must bind every one of them.
+        code = (
+            "import os, sys; here = os.path.realpath(sys.argv[1]); "
+            "sys.path.insert(0, here); "
+            "import verify_gpu_trace_overhead_acceptance; "
+            "print('\\n'.join(sorted(os.path.basename(m.__file__) "
+            "for m in list(sys.modules.values()) "
+            "if getattr(m, '__file__', None) "
+            "and os.path.dirname(os.path.realpath(m.__file__)) == here)))"
+        )
+        done = MODULE.subprocess.run(
+            [sys.executable, "-I", "-c", code, str(SCRIPT.parent)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        loaded = {f"tools/scripts/{name}" for name in done.stdout.split()}
+        self.assertIn("tools/scripts/gpu_trace_overhead_acceptance.py", loaded)
+        self.assertNotIn("tools/scripts/clean_lane_builds.py", loaded)
+        self.assertLessEqual(loaded, set(MODULE.A2T_EXECUTING_SOURCE_PATHS))
+
+    def test_stable_patch_id_follows_the_repository_not_the_process_cwd(self):
+        # 13441-r6-f3: patch-id hashes with the object format of the
+        # repository it runs in. Run from an unrelated directory, it must still
+        # use the target repository's format: 40 hex for SHA-1, 64 for SHA-256.
+        with tempfile.TemporaryDirectory() as temporary:
+            outside = Path(temporary) / "outside"
+            outside.mkdir()
+            for object_format, width in (("sha1", 40), ("sha256", 64)):
+                repository = Path(temporary) / object_format
+                repository.mkdir()
+                for command in (
+                    ["git", "init", "-q", f"--object-format={object_format}"],
+                    ["git", "config", "user.email", "test@example.com"],
+                    ["git", "config", "user.name", "Test"],
+                ):
+                    MODULE.subprocess.run(command, cwd=repository, check=True)
+                (repository / "source.cpp").write_text("exact\n", encoding="utf-8")
+                MODULE.subprocess.run(["git", "add", "source.cpp"], cwd=repository, check=True)
+                MODULE.subprocess.run(["git", "commit", "-qm", "source"], cwd=repository, check=True)
+                revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+                previous = os.getcwd()
+                os.chdir(outside)
+                try:
+                    patch_id = MODULE._stable_patch_id(repository, revision)
+                finally:
+                    os.chdir(previous)
+                self.assertEqual(len(patch_id), width, object_format)
+
+    def test_plan_identity_binds_only_a_full_commit_id(self):
+        # Exact-identity class of 13441-r7-f4: in a SHA-256 planning
+        # repository a 40-hex revision is an abbreviation Git still resolves.
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "planning"
+            repository.mkdir()
+            for command in (
+                ["git", "init", "-q", "--object-format=sha256"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "remote", "add", "origin",
+                 "https://github.com/danielraffel/pulp-planning.git"],
+            ):
+                MODULE.subprocess.run(command, cwd=repository, check=True)
+            plan = repository / MODULE.PLAN_PATH
+            plan.parent.mkdir(parents=True, exist_ok=True)
+            plan.write_bytes(b"accepted plan\n")
+            MODULE.subprocess.run(["git", "add", "."], cwd=repository, check=True)
+            MODULE.subprocess.run(["git", "commit", "-qm", "plan"], cwd=repository, check=True)
+            revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+            digest = MODULE.hashlib.sha256(b"accepted plan\n").hexdigest()
+            identity = MODULE.plan_identity(repository, revision, digest)
+            self.assertEqual((identity["revision"], len(identity["blob"])), (revision, 64))
+            with self.assertRaisesRegex(ValueError, "full commit ID"):
+                MODULE.plan_identity(repository, revision[:40], digest)
 
     def test_planted_stale_head_and_declared_blob_fail_closed(self):
         stale_head = self.bound_receipt()

@@ -835,7 +835,7 @@ def observe(
     )
 
 
-BATCH_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-\d+-([0-9a-f]{40})$")
+BATCH_BRANCH_RE = re.compile(r"^gh-readonly-queue/[^/]+/pr-\d+-((?:[0-9a-f]{64}|[0-9a-f]{40}))$")
 
 
 def _base_sha(run: dict) -> str:

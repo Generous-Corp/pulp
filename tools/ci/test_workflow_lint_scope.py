@@ -176,6 +176,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(wls.event_range({"EVENT": "pull_request", "PR_BASE": "a", "PR_HEAD": "b"}), ("a", "b"))
         self.assertEqual(wls.event_range({"EVENT": "push", "PUSH_BEFORE": "a", "PUSH_AFTER": "b"}), ("a", "b"))
         self.assertIsNone(wls.event_range({"EVENT": "push", "PUSH_BEFORE": wls.ZERO_SHA, "PUSH_AFTER": "b"}))
+        # A new ref in a SHA-256 repository sends the 64-zero "before" ID.
+        self.assertIsNone(wls.event_range({"EVENT": "push", "PUSH_BEFORE": "0" * 64, "PUSH_AFTER": "b"}))
         self.assertIsNone(wls.event_range({"EVENT": "merge_group", "MQ_BASE": "", "MQ_HEAD": "b"}))
         self.assertIsNone(wls.event_range({"EVENT": "workflow_dispatch"}))
 

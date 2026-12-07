@@ -180,13 +180,13 @@ def validate_identity(identity: Any, role: str) -> dict[str, Any]:
             raise CampaignError(f"campaign identity.{field} must be bounded and nonempty")
     if (
         not isinstance(identity["pulp_revision"], str)
-        or not re.fullmatch(r"[0-9a-f]{40}", identity["pulp_revision"])
+        or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", identity["pulp_revision"])
     ):
         raise CampaignError("campaign identity requires an exact Pulp revision")
     forge_revision = identity["forge_revision"]
     if forge_revision is not None and (
         not isinstance(forge_revision, str)
-        or not re.fullmatch(r"[0-9a-f]{40}", forge_revision)
+        or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", forge_revision)
     ):
         raise CampaignError("campaign identity Forge revision is invalid")
     expected_format = {
@@ -213,7 +213,7 @@ def snapshot_budget(
     ratification = a3.artifact_json(refs["receipt"], run_dir, "budget.receipt")
     plan_revision = ratification.get("plan_revision")
     pulp_revision = ratification.get("pulp_revision")
-    if not isinstance(plan_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", plan_revision):
+    if not isinstance(plan_revision, str) or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", plan_revision):
         raise CampaignError("ratified budget lacks an exact planning revision")
     if pulp_revision != identity["pulp_revision"]:
         raise CampaignError("ratified budget Pulp revision differs from campaign identity")

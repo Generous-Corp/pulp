@@ -12,7 +12,7 @@ import sys
 from typing import NewType
 
 
-SHA_RE = re.compile(r"[0-9a-f]{40}")
+SHA_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 ExactCommitSha = NewType("ExactCommitSha", str)
 
 

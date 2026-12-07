@@ -36,7 +36,7 @@ INVENTORY_SCHEMA = "forge.modular.inventory_receipt.v1"
 CAMPAIGN_SCHEMA = "forge.modular.qualification_campaign.v1"
 RESULT_SCHEMA = "forge.modular.scene_qualification_result.v1"
 SCENE_IDS = tuple(f"P05-S{index:02d}" for index in range(1, 13))
-HEX40 = re.compile(r"[0-9a-f]{40}")
+HEX40 = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 
 

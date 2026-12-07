@@ -37,7 +37,7 @@ from gpu_audio_p4_evidence_storage import (
 
 
 SCHEMA = "pulp.gpu-audio.p4.raw.v1"
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 OPTIMIZATION_FLAG_RE = re.compile(r"^-O(?:[0-9]+|fast|g|s|z)?$")
 PATHS = {"staged_sync", "staged_async", "shared_async"}

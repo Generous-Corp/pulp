@@ -143,7 +143,7 @@ def load_provider_identity_receipt(path: Path, provider_platform: str | None = N
         raise RuntimeError("provider identity fixture is not a passed exact-provider receipt")
     for field in PROVIDER_IDENTITY_FIELDS:
         value = fixture.get(field)
-        pattern = r"[0-9a-fA-F]{40}" if field in ("expected_dawn_revision", "header_dawn_revision") else r"[0-9a-fA-F]{64}"
+        pattern = r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})" if field in ("expected_dawn_revision", "header_dawn_revision") else r"[0-9a-fA-F]{64}"
         if not isinstance(value, str) or re.fullmatch(pattern, value) is None:
             raise RuntimeError(f"provider identity fixture {field} is invalid")
     manifest_path = REPO_ROOT / "tools/deps/manifest.json"
@@ -202,7 +202,7 @@ def _validate_provider_identity(provenance: dict[str, Any],
     if not SHA256_RE.fullmatch(provenance.get("provider_revision", "")):
         # Provider revisions are normally git SHAs; accepting only a full
         # SHA-256 here would reject the existing 40-character Dawn revision.
-        if not re.fullmatch(r"[0-9a-fA-F]{40}", provenance.get("provider_revision", "")):
+        if not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", provenance.get("provider_revision", "")):
             raise RuntimeError("raw provenance provider_revision is not an immutable revision")
     if not _positive_integer(provenance.get("adapter_vendor_id")):
         raise RuntimeError("raw provenance adapter_vendor_id must be a non-zero observed ID")
@@ -347,7 +347,7 @@ def validate_host_preflight(path: Path, expected_source_revision: str,
     if manifest_resolved is not None:
         try:
             manifest_text = manifest_resolved.read_text(encoding="utf-8")
-            match = re.search(r'kGitSha\s*=\s*"([0-9a-f]{40})"', manifest_text)
+            match = re.search(r'kGitSha\s*=\s*"((?:[0-9a-f]{64}|[0-9a-f]{40}))"', manifest_text)
             manifest_source = match.group(1) if match else None
             # .../core/runtime/generated/Release/pulp/runtime/build_info.hpp
             if len(manifest_resolved.parents) > 6:
@@ -457,7 +457,7 @@ def _source_provenance() -> tuple[str, str]:
         ).strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         raise RuntimeError("unable to establish tracked campaign driver blob") from exc
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", head_blob) or worktree_blob != head_blob:
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", head_blob) or worktree_blob != head_blob:
         raise RuntimeError("campaign driver blob is not owned by the measured HEAD")
 
     try:
@@ -466,7 +466,7 @@ def _source_provenance() -> tuple[str, str]:
         ).strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         raise RuntimeError("unable to resolve source revision") from exc
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", source_revision):
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", source_revision):
         raise RuntimeError("source revision is not an immutable commit SHA")
     return source_revision, sha256(DRIVER_PATH)
 
@@ -483,7 +483,7 @@ def validate_manifest_provenance(manifest: dict[str, Any], expected_source_revis
                                  expected_driver_sha256: str) -> None:
     """Reject a campaign manifest whose driver/source binding drifted."""
 
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", expected_source_revision):
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})", expected_source_revision):
         raise RuntimeError("expected source revision is not an immutable commit SHA")
     if SHA256_RE.fullmatch(expected_driver_sha256) is None:
         raise RuntimeError("expected driver hash is not an exact SHA-256")

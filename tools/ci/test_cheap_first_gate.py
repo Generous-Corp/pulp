@@ -219,6 +219,22 @@ class MainTests(unittest.TestCase):
         rc, out = self._main("--event", "pull_request", "--base-ref", "main", "--sha", "")
         self.assertEqual((rc, out["verdict"]), (0, "unknown"))
 
+    def test_malformed_sha_is_unknown_without_reading_checks(self) -> None:
+        # 13441-r7-f6: only a complete lowercase 40- or 64-hex ID is read; a
+        # malformed value never reaches the check-runs request.
+        for sha in ("g" * 64, "A" * 64, "a" * 63, "a" * 41, " " + "a" * 63, "a" * 39):
+            rc, out = self._main("--event", "pull_request", "--base-ref", "main",
+                                 "--sha", sha, "--deadline", "1", "--interval", "1",
+                                 "--absent-grace", "0")
+            self.assertEqual((rc, out["verdict"]), (0, "unknown"), sha)
+            self.assertIn("no head sha to read", out["reason"], sha)
+        for sha in ("a" * 40, "b" * 64):
+            rc, out = self._main("--event", "pull_request", "--base-ref", "main",
+                                 "--sha", sha, "--deadline", "1", "--interval", "1",
+                                 "--absent-grace", "0")
+            self.assertEqual(rc, 0, sha)
+            self.assertNotIn("no head sha to read", out["reason"], sha)
+
 
 class RequiredContextTests(unittest.TestCase):
     def test_every_cheap_check_is_a_required_context_on_main(self) -> None:

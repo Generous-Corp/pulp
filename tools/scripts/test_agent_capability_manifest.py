@@ -1130,6 +1130,16 @@ def exercise_evolution(canonical: dict) -> int:
             assert manifest._resolve_protected_tip(
                 ROOT, "refs/remotes/origin/definitely-missing"
             ) is None
+            # 13441-r7-f5: a push that creates a ref sends the all-zero
+            # "before" sentinel at the repository's native width (64 zeros for
+            # SHA-256). It names no commit, so the gate takes the local-ref
+            # fallback instead of trying to resolve or fetch it.
+            for width in (40, 64):
+                event_path.write_text(json.dumps({"before": "0" * width}), encoding="utf-8")
+                comparison = capability_history._resolve_protected_comparison(
+                    ROOT, "refs/remotes/origin/definitely-missing"
+                )
+                assert comparison.source == "local_ref", (width, comparison)
         finally:
             for name, value in held.items():
                 if value is None:

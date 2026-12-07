@@ -64,7 +64,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 API = "https://api.github.com"
 MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+) from ")
 MARKER = re.compile(
-    r"^\s*(?:verdict:\s*(APPROVE|HOLD)\s+head:\s*([0-9a-fA-F]{40})|reviewed:\s*([0-9a-fA-F]{40}))\s*$"
+    r"^\s*(?:verdict:\s*(APPROVE|HOLD)\s+head:\s*((?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40}))|reviewed:\s*((?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})))\s*$"
 )
 TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 FLEET_APP = "shipyard-local"

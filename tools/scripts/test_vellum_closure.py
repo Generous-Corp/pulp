@@ -327,7 +327,7 @@ class EveryExternalRowTests(unittest.TestCase):
 
     def test_forged_commit_for_former_tag_dependency_is_rejected(self):
         commit = self.pins["sdl3"]["pin"]
-        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+        self.assertRegex(commit, r"^([0-9a-f]{64}|[0-9a-f]{40})$")
         row = {"path": f"@external/sdl3/{commit}/include/SDL3/SDL.h", "source": self.pins["sdl3"]["source"], "pin": commit, "sha256": "a" * 64}
         self.assertEqual(self.check(row), [])
         forged = "0" * 40
@@ -336,7 +336,7 @@ class EveryExternalRowTests(unittest.TestCase):
 
     def test_closure_dependencies_carry_checked_in_commits(self):
         for name in ("sdl3", "yaml-cpp", "yoga", "sheenbidi", "choc", "brotli", "highway", "woff2", "mbed tls"):
-            self.assertRegex(self.pins[name]["pin"], r"^[0-9a-f]{40}$", name)
+            self.assertRegex(self.pins[name]["pin"], r"^([0-9a-f]{64}|[0-9a-f]{40})$", name)
         self.assertEqual(self.pins["sheenbidi"]["pin"], "cfe430e7375a7845b679adae9d51dac6deaa8858")
 
     def test_dependency_known_only_by_tag_is_rejected(self):
@@ -456,11 +456,15 @@ class ResolverTests(unittest.TestCase):
 
     SOURCE = "https://example.invalid/dep.git"
 
-    def make_checkout(self, root, name="dep"):
+    def make_checkout(self, root, name="dep", object_format=None):
         checkout = root / f"cache/{name}-v1"
         (checkout / "include").mkdir(parents=True)
         (checkout / "include/a.h").write_text("int a;\n", encoding="utf-8")
-        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        init = ["git", "init", "-q"]
+        if object_format:
+            init.append(f"--object-format={object_format}")
+        init.append(str(checkout))
+        subprocess.run(init, check=True)
         git(checkout, "add", ".")
         git(checkout, "commit", "-qm", "base")
         build = root / "build"
@@ -555,6 +559,46 @@ class ResolverTests(unittest.TestCase):
             (copy / ".pulp-source-key").write_text(f"{checkout}\n{'d' * 64}\n", encoding="utf-8")
             unknown = self.resolver(root, build, head).identify(str(copy / "include/a.h"))
             self.assertEqual(unknown["pin"], "unresolved")
+
+    def test_sha256_patch_set_uses_repository_blob_format(self):
+        from vellum_closure import (
+            PATCH_RECIPE_FORMULA,
+            PATCH_RECIPE_ID,
+            git_blob_id,
+            git_object_format,
+            patch_id,
+            patch_replay,
+            patch_set_source,
+            patch_violations,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "source"
+            (repo / "tools/cmake").mkdir(parents=True)
+            patch = repo / "tools/cmake/PulpPatchDep.cmake"
+            patch.write_text("function(pulp_patch_dep dir)\nendfunction()\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], check=True)
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "patch")
+            self.assertEqual(git_object_format(repo), "sha256")
+            key = hashlib.sha256(patch.read_bytes()).hexdigest()
+            patch_set = patch_set_source(repo, key)
+            self.assertIsNotNone(patch_set)
+            expected = git(repo, "hash-object", str(patch))
+            self.assertEqual(patch_set["pulp_blob"], expected)
+            self.assertEqual(patch_set["pulp_blob"], git_blob_id(patch.read_bytes(), "sha256"))
+            row = {
+                "path": "@external/dep/" + "a" * 40 + "+patch-" + patch_id(key, "", "c" * 64)[:16] + "/include/a.h",
+                "patch": patch_id(key, "", "c" * 64),
+                "patch_set": patch_set,
+                "base_modification": "",
+                "copy_tree": "c" * 64,
+                "patch_recipe": {
+                    "id": PATCH_RECIPE_ID,
+                    "formula": PATCH_RECIPE_FORMULA,
+                    "replay": patch_replay(patch, patch_set["pulp_blob"]),
+                },
+            }
+            self.assertEqual(patch_violations(row, repo), [])
 
     def test_base_working_tree_does_not_affect_the_patched_identity(self):
         with tempfile.TemporaryDirectory() as td:
@@ -2007,12 +2051,14 @@ PRUNED = "0" * 40
 class PrunedSourceFixture(unittest.TestCase):
     """A history where ``pruned`` changes no exported path, so the rewrite prunes it."""
 
+    OBJECT_FORMAT = "sha1"
+
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.addCleanup(self.td.cleanup)
         self.repo = Path(self.td.name) / "repo"
         self.repo.mkdir()
-        self.git("init", "-q")
+        self.git("init", "-q", f"--object-format={self.OBJECT_FORMAT}")
         (self.repo / "tools" / "scripts").mkdir(parents=True)  # spelled in parts: not a script input
         self.base = self.commit({"a.txt": "a1\n", "b.txt": "b1\n", "tools/scripts/vellum_closure.py": "tool\n"})
         self.source = self.commit({"a.txt": "a2\n"})
@@ -2029,7 +2075,7 @@ class PrunedSourceFixture(unittest.TestCase):
         self.git("commit", "-q", "-m", message or ",".join(files))
         return self.git("rev-parse", "HEAD")
 
-    def mapped(self, commit):
+    def mapped(self, commit, pruned=PRUNED):
         """The maps git-filter-repo writes for this history, without running it; (dir, mirror commit).
 
         Exporting only ``a.txt``, ``base`` and ``source`` each get a rewritten
@@ -2041,11 +2087,12 @@ class PrunedSourceFixture(unittest.TestCase):
         """
         history = [self.base, self.source, self.pruned]
         upto = history[:history.index(commit) + 1]
-        kept = {self.base: "1" * 40, self.source: "2" * 40}
+        width = len(self.base)
+        kept = {self.base: "1" * width, self.source: "2" * width}
         path = Path(self.td.name) / f"mapped-{commit[:8]}"
         path.mkdir()
         (path / "commit-map").write_text(
-            "old new\n" + "".join(f"{c} {kept.get(c, PRUNED)}\n" for c in upto), encoding="utf-8")
+            "old new\n" + "".join(f"{c} {kept.get(c, pruned)}\n" for c in upto), encoding="utf-8")
         mirror = kept[[c for c in upto if c in kept][-1]]
         (path / "ref-map").write_text(f"old new ref\n{commit} {mirror} refs/heads/export-source\n", encoding="utf-8")
         return path, mirror
@@ -2071,6 +2118,32 @@ class PrunedSourceFixture(unittest.TestCase):
         elif ref_map is not False:
             (path / "ref-map").write_text(ref_map, encoding="utf-8")
         return path
+
+
+class PrunedSha256SourceTests(PrunedSourceFixture):
+    """13441-r7-f10: a SHA-256 history, with either width of the pruned zero ID."""
+
+    OBJECT_FORMAT = "sha256"
+
+    def test_pruned_sha256_commit_is_accepted_with_either_zero_width(self):
+        from vellum_closure import export_source_mapping
+        self.assertEqual(len(self.pruned), 64)
+        # git-filter-repo writes 40 zeros even here; a native-width zero ID
+        # must be recognized too rather than fall into the direct-map check.
+        for zero in ("0" * 40, "0" * 64):
+            with self.subTest(width=len(zero)):
+                fr, mirror_sha = self.mapped(self.pruned, pruned=zero)
+                _data, _ref_map, record = export_source_mapping(
+                    fr, self.pruned, mirror_sha, self.repo, ["a.txt"])
+                self.assertEqual(record["sha"], self.source)
+                self.assertEqual(record["proof"]["commit_map_rows"],
+                                 [f"{self.pruned} {zero}", f"{self.source} {mirror_sha}"])
+
+    def mapped(self, commit, pruned=PRUNED):
+        path, mirror = super().mapped(commit, pruned)
+        target = path.with_name(path.name + f"-{len(pruned)}")
+        path.rename(target)
+        return target, mirror
 
 
 class PrunedSourceRefusalTests(PrunedSourceFixture):
@@ -2822,6 +2895,30 @@ class ExportMetadataTests(unittest.TestCase):
     def test_os_release_names_the_image(self):
         self.assertEqual(os_release_image_name(self.OS_RELEASE), "ubuntu-26.04")
         self.assertEqual(os_release_image_name("ID=ubuntu\n"), "")
+
+
+def _git_sha256_blob(data: bytes) -> str:
+    """The blob ID a real SHA-256 Git repository assigns to ``data``."""
+    with tempfile.TemporaryDirectory() as temporary:
+        subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256", temporary], check=True
+        )
+        return subprocess.run(
+            ["git", "hash-object", "--stdin"], cwd=temporary, input=data,
+            check=True, capture_output=True,
+        ).stdout.decode().strip()
+
+
+class Sha256BlobTests(unittest.TestCase):
+    def test_git_blob_id_follows_the_object_format_of_the_expected_id(self):
+        from vellum_closure import git_blob_id
+        data = b"patch set\n"
+        sha256_id = _git_sha256_blob(data)
+        self.assertEqual(len(sha256_id), 64)
+        self.assertEqual(git_blob_id(data, sha256_id), sha256_id)
+        self.assertEqual(len(git_blob_id(data)), 40)
+        self.assertEqual(len(git_blob_id(data, "0" * 40)), 40)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,7 @@ SCHEMA = "pulp.sdk-provenance.v1"
 PROFILE = "official-release"
 # The PULP_PROFILE a release configure is held to; recorded as `build_profile`.
 BUILD_PROFILE = "release"
-SHA_RE = re.compile(r"[0-9a-f]{40}")
+SHA_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # ARM64EC is a separate Windows ABI; the ordinary ARM64 SDK cannot substitute.
 PLATFORM_RE = re.compile(r"(?:(?:darwin|linux|windows)-(?:arm64|x64)|windows-arm64ec)")
@@ -422,7 +422,8 @@ def verify_build_info_text(
     short_sha = build_info["kGitSha"]
     if (
         not isinstance(short_sha, str)
-        or re.fullmatch(r"[0-9a-f]{7,40}", short_sha) is None
+        or (re.fullmatch(r"[0-9a-f]{7,39}", short_sha) is None
+            and short_sha != expected_source_sha)
         or not expected_source_sha.startswith(short_sha)
     ):
         raise ProvenanceError(
@@ -579,7 +580,7 @@ def build_release_marker(
             f"installed SDK build type is {build_type!r}, expected 'Release'"
         )
     if not SHA_RE.fullmatch(source_sha):
-        raise ProvenanceError(f"source SHA must be 40 lowercase hex characters: {source_sha!r}")
+        raise ProvenanceError(f"source SHA must be 40 or 64 lowercase hex characters: {source_sha!r}")
 
     head = _git(source_dir, "rev-parse", "HEAD")
     tagged = _git(source_dir, "rev-parse", f"{release_tag}^{{commit}}")
