@@ -606,6 +606,13 @@ echo "== the Vellum gpu-runtime source is primed shallow, sparse and at the pin"
     git -C "$up" checkout -q -
     dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
 
+    # A dry run plans only: no cache root, lock or entry appears.
+    DRY_RUN=true prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/dry.log" 2>&1; rc=$?
+    check "$rc" "0" "a dry run of priming succeeds"
+    check "$(test -e "$tmp/cache" && echo touched || echo untouched)" "untouched" \
+        "a dry run leaves the cache untouched"
+    check "$(grep -c '\[dry-run\]' "$tmp/dry.log")" "1" "a dry run says what it would do"
+
     prime_gpu_runtime_source "file://$up" "$pin" "$dir" >"$tmp/prime.log" 2>&1; rc=$?
     check "$rc" "0" "priming succeeds"
     t="$tmp/cache/$dir"
@@ -866,7 +873,8 @@ EOF
     CI=true GITHUB_ACTIONS=true cmake -S "$tmp/src" -B "$tmp/bo4" -DTEST_DIR="" -DTEST_SHARED=OFF >"$tmp/o4.log" 2>&1
     check "$?" "0" "CI with no source selected is fine"
 
-    # The primer heals what it used to keep, and replaces atomically.
+    # The primer heals what it used to keep. Replacement moves the old entry
+    # aside and the new one in, checking each step; it is not atomic.
     dir="$(fetchcontent_cache_dir_name vellum_gpu_runtime "$pin")"
     for bad in shadow-lock no-root; do
         fresh "$FETCHCONTENT_CACHE_ROOT/$dir"

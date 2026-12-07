@@ -7,15 +7,22 @@
 #   cmake -DPULP_DRIVER_ROOT=<repo> [-DPULP_DRIVER_MODULE=<pin file>] -DPULP_DRIVER_RECORD=<file>
 #         -DPULP_DRIVER_FETCHED_VERSION=<x.y.z> [-DPULP_DRIVER_CACHE_ROOT=<dir>]
 #         [-DPULP_DRIVER_PREFIX_MODE=ON] [-DPULP_VELLUM_LOCK_FILE=<lock>]
+#         [-DPULP_DRIVER_HELPER_INCLUDES=<file;...>]
 #         -P gpu_runtime_driver.cmake
 #
 # The module runs with the macOS gpu-runtime conditions it gates on. These
 # commands are replaced by recorders:
-#   include()                    PulpVellumLock.cmake and PulpGpuRuntimeRecord.cmake
-#                                under <repo>/tools/cmake are really included;
-#                                every other include is recorded and skipped.
+#   include()                    From the pin file: PulpVellumLock.cmake and
+#                                PulpGpuRuntimeRecord.cmake under <repo>/tools/cmake
+#                                are really included; every other include is
+#                                recorded and skipped, and the audit refuses it.
 #                                After the lock reader, a `lock` line records the
 #                                PULP_VELLUM_LOCK_FILE it read.
+#                                While the shared-cache helpers load: recorded as
+#                                helper_include, and really included when it is
+#                                one of PULP_DRIVER_HELPER_INCLUDES (absolute
+#                                paths); anything else stops the run, so no code
+#                                the helpers run in a configure is skipped.
 #   FetchContent_Declare()       recorded.
 #   FetchContent_MakeAvailable() recorded, with any FetchContent source override
 #                                in effect; sets <name>_SOURCE_DIR to a fixed
@@ -139,27 +146,34 @@ endfunction()
 # variable it set or changed is copied to the including scope, as include()
 # would leave it.
 function(include)
-    # Loading the tree's shared-cache helpers runs what that file includes in
-    # turn (PulpWgpuNative.cmake), which are not the pin file's includes.
-    if(_pulp_driver_loading_helpers)
-        return()
-    endif()
     set(_pulp_driver_argc ${ARGC})
-    _pulp_driver_capture(include)
     set(_pulp_driver_target "")
     if(ARGC EQUAL 1)
         get_filename_component(_pulp_driver_target "${ARGV0}" REALPATH)
     endif()
-    if(NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake"
-       AND NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpGpuRuntimeRecord.cmake")
-        return()
+    if(_pulp_driver_loading_helpers)
+        # What the shared-cache helpers include runs in a real configure too:
+        # it is evaluated here, or the run stops. Never skipped.
+        _pulp_driver_capture(helper_include)
+        if(NOT ARGC EQUAL 1 OR NOT IS_ABSOLUTE "${ARGV0}"
+           OR NOT _pulp_driver_target IN_LIST _pulp_driver_helper_includes)
+            _message(FATAL_ERROR "gpu_runtime_driver: the shared-cache helpers include "
+                "'${ARGV}', which the audit does not model")
+        endif()
+    else()
+        _pulp_driver_capture(include)
+        if(NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake"
+           AND NOT _pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpGpuRuntimeRecord.cmake")
+            return()
+        endif()
     endif()
     get_cmake_property(_pulp_driver_before VARIABLES)
     foreach(_pulp_driver_var IN LISTS _pulp_driver_before)
         set("_pulp_driver_old_${_pulp_driver_var}" "${${_pulp_driver_var}}")
     endforeach()
     _include("${_pulp_driver_target}")
-    if(_pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake")
+    if(_pulp_driver_loading_helpers)
+    elseif(_pulp_driver_target STREQUAL "${_pulp_driver_cmake_dir}/PulpVellumLock.cmake")
         _pulp_driver_record_lock("${PULP_VELLUM_LOCK_FILE}")
     else()
         cmake_language(EVAL CODE "${_pulp_driver_prefix_stubs}")
@@ -194,10 +208,16 @@ if(PULP_DRIVER_PREFIX_MODE)
 endif()
 
 # The shared source cache is the tree's own: the real helpers (registration and
-# cache root) are loaded exactly as the top-level configure loads them, and the
-# cache root is a directory the audit controls, so the selection the pin file
-# makes is the production selection. A missing PulpFetchContent.cmake leaves
-# pulp_register_fetchcontent_source undefined, which stops the evaluation.
+# cache root) are loaded exactly as the top-level configure loads them, with
+# every file they include (PULP_DRIVER_HELPER_INCLUDES), and the cache root is
+# a directory the audit controls, so the selection the pin file makes is the
+# production selection. A missing PulpFetchContent.cmake is recorded and stops
+# the run.
+set(_pulp_driver_helper_includes "")
+foreach(_pulp_driver_helper IN LISTS PULP_DRIVER_HELPER_INCLUDES)
+    get_filename_component(_pulp_driver_helper "${_pulp_driver_helper}" REALPATH)
+    list(APPEND _pulp_driver_helper_includes "${_pulp_driver_helper}")
+endforeach()
 set(PULP_USE_SHARED_FETCHCONTENT_SOURCES ON)
 # The check stages a file list under the binary directory.
 get_filename_component(CMAKE_BINARY_DIR "${PULP_DRIVER_RECORD}" DIRECTORY)
@@ -205,11 +225,15 @@ unset(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME})
 if(DEFINED PULP_DRIVER_CACHE_ROOT)
     set(ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR} "${PULP_DRIVER_CACHE_ROOT}")
 endif()
-if(EXISTS "${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
-    set(_pulp_driver_loading_helpers TRUE)
-    _include("${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
-    set(_pulp_driver_loading_helpers FALSE)
+if(NOT EXISTS "${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+    set(_pulp_driver_argc 1)
+    set(ARGV0 "${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+    _pulp_driver_capture(helper_missing)
+    _message(FATAL_ERROR "gpu_runtime_driver: ${ARGV0} is missing")
 endif()
+set(_pulp_driver_loading_helpers TRUE)
+_include("${_pulp_driver_cmake_dir}/PulpFetchContent.cmake")
+set(_pulp_driver_loading_helpers FALSE)
 
 _include("${PULP_DRIVER_MODULE}")
 file(APPEND "${PULP_DRIVER_RECORD}" "end\n")

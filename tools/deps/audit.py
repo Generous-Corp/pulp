@@ -1389,6 +1389,17 @@ GPU_RUNTIME_SOURCE_HELPERS = ("pulp_register_fetchcontent_source",
 GPU_RUNTIME_SHARED_REGISTRATION = ["vellum_gpu_runtime", "REF", "${PULP_GPU_RUNTIME_COMMIT}"]
 GPU_RUNTIME_SHARED_CHECK = "pulp_check_shared_gpu_runtime_source"
 GPU_RUNTIME_RECORD_FILE = "tools/cmake/PulpGpuRuntimeRecord.cmake"
+# The file the driver loads for the shared-cache helpers, as the top-level
+# configure does, and every file it includes in turn. The driver evaluates each
+# of these for real; an include from the helpers of any other file stops the
+# run (record helper_include), so no code configure runs is skipped.
+GPU_RUNTIME_HELPER_ENTRY = "tools/cmake/PulpFetchContent.cmake"
+GPU_RUNTIME_HELPER_INCLUDES = ("tools/cmake/PulpWgpuNative.cmake",)
+# Every file the driver evaluates: what a copied tree needs to stand for the
+# real one, and what may not notice it runs under the driver.
+GPU_RUNTIME_EVALUATED_FILES = (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_LOCK_READER,
+                               GPU_RUNTIME_RECORD_FILE, GPU_RUNTIME_HELPER_ENTRY,
+                               *GPU_RUNTIME_HELPER_INCLUDES)
 GPU_RUNTIME_AUDIT_AWARE = re.compile(r"CMAKE_SCRIPT_MODE_FILE|PULP_DRIVER_", re.IGNORECASE)
 # Commands that read a variable name without writing it.
 CMAKE_READ_ONLY_COMMANDS = {"if", "elseif", "while", "message"}
@@ -1455,6 +1466,8 @@ def run_gpu_runtime_driver(root: Path, source: str, fetched_version: str, *,
             cache_root = Path(work) / "empty-cache"
             cache_root.mkdir()
         command.append(f"-DPULP_DRIVER_CACHE_ROOT={cache_root}")
+        command.append("-DPULP_DRIVER_HELPER_INCLUDES="
+                       + ";".join(str((root / rel).resolve()) for rel in GPU_RUNTIME_HELPER_INCLUDES))
         command += ["-P", str(GPU_RUNTIME_DRIVER)]
         try:
             env = {key: value for key, value in os.environ.items()
@@ -1754,7 +1767,26 @@ def gpu_runtime_cmake_problems(root: Path, source: str) -> list[str]:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             futures = {label: pool.submit(call) for label, call in run_plan.items()}
             runs = {label: future.result() for label, future in futures.items()}
+        modeled = {(root / rel).resolve() for rel in GPU_RUNTIME_HELPER_INCLUDES}
         for label, run in runs.items():
+            # The helpers' own includes are evaluated, never skipped: one the
+            # audit does not model stops the run, and is named here.
+            for _, args in run.named("helper_missing"):
+                problems.append(f"{GPU_RUNTIME_HELPER_ENTRY} is missing, so the shared-cache "
+                                f"selection {source} makes cannot be evaluated ({label})")
+            for _, args in run.named("helper_include"):
+                target = args[0] if len(args) == 1 else None
+                if (target is None or not Path(target).is_absolute()
+                        or Path(target).resolve() not in modeled):
+                    problems.append(
+                        f"{GPU_RUNTIME_HELPER_ENTRY} (or a file it includes) includes {args}, which "
+                        f"the audit does not model ({label}); the shared-cache helpers may include "
+                        f"only {', '.join(GPU_RUNTIME_HELPER_INCLUDES)}, each evaluated as "
+                        "configure evaluates it")
+                elif not Path(target).is_file():
+                    problems.append(f"{GPU_RUNTIME_HELPER_ENTRY} includes {target}, which is "
+                                    f"missing, so the shared-cache helpers cannot be evaluated "
+                                    f"({label})")
             if not run.stopped:
                 tail = "\n".join(run.output.strip().splitlines()[-6:])
                 problems.append(f"evaluating {source} with cmake -P ({label}) failed before a "
@@ -1865,62 +1897,243 @@ CMAKE_EXPANSION = re.compile(r"\$\{[^}]*\}|\$ENV\{[^}]*\}|@[A-Za-z_][A-Za-z0-9_]
 CMAKE_VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 # Commands whose first argument is the variable they write.
 CMAKE_DESTINATION_COMMANDS = {"set", "unset", "option"}
-CMAKE_SET_KEYWORDS = {"CACHE", "PARENT_SCOPE", "FORCE", "INTERNAL", "BOOL", "FILEPATH", "PATH",
-                      "STRING"}
 
 
-def _expand_known(value: str, known: dict[str, set[str]]) -> set[str]:
-    """Every text `value` can have, substituting the literal variables seen so far."""
+# The most texts a reference or a whole destination is expanded into. Past
+# either limit the text is not enumerated: it is treated as unresolved, never
+# as the first few options.
+CMAKE_EXPAND_OPTION_LIMIT = 8
+CMAKE_EXPAND_RESULT_LIMIT = 64
+# Variables CMake itself sets, whose value no literal set() pins down.
+CMAKE_IMPLICIT_VARIABLE = re.compile(r"ARGV[0-9]*|ARGN|ARGC|CMAKE_MATCH_(?:[0-9]+|COUNT)",
+                                     re.IGNORECASE)
+CMAKE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.+-]*")
+# `unresolvable` holds this when the tree runs code the audit cannot follow
+# (cmake_language(EVAL)), so no variable is trusted to hold only its literals.
+CMAKE_ANY_VARIABLE = "*"
+
+
+def _is_unresolvable(name: str, unresolvable: frozenset[str] | set[str]) -> bool:
+    upper = name.upper()
+    return (CMAKE_ANY_VARIABLE in unresolvable or upper in unresolvable
+            or bool(CMAKE_IMPLICIT_VARIABLE.fullmatch(name))
+            or any(upper.startswith(entry[:-1]) for entry in unresolvable
+                   if entry.endswith("_*")))
+
+
+def _expand_known(value: str, known: dict[str, set[str]],
+                  unresolvable: frozenset[str] | set[str] = frozenset()) -> set[str] | None:
+    """Every text `value` can have, substituting the literal variables seen so far.
+
+    A reference keeps its ${NAME} text, alongside any literals, when NAME is
+    also written some way the audit does not model (`unresolvable`). None
+    means the texts are too many to enumerate.
+    """
     results = {""}
     position = 0
     for match in CMAKE_VARIABLE_REFERENCE.finditer(value):
-        options = known.get(match.group(1).upper()) or {match.group(0)}
+        options = set(known.get(match.group(1).upper(), set()))
+        if not options or _is_unresolvable(match.group(1), unresolvable):
+            options.add(match.group(0))
+        if len(options) > CMAKE_EXPAND_OPTION_LIMIT:
+            return None
         results = {prefix + value[position:match.start()] + option
-                   for prefix in results for option in sorted(options)[:8]}
+                   for prefix in results for option in options}
         position = match.end()
-        if len(results) > 64:
-            return {value}
+        if len(results) > CMAKE_EXPAND_RESULT_LIMIT:
+            return None
     return {prefix + value[position:] for prefix in results}
 
 
-def _record_literal(command: cmake_commands.Command, known: dict[str, set[str]]) -> None:
-    """Remember the literal text set(NAME text) and string(CONCAT NAME ...) give a variable."""
+def _record_literal(command: cmake_commands.Command, known: dict[str, set[str]],
+                    unresolvable: frozenset[str] | set[str] = frozenset()) -> None:
+    """Remember the literal text set(NAME text) and string(CONCAT NAME ...) give a variable.
+
+    A value with too many texts to enumerate is remembered as NAME's own
+    unresolved ${NAME}, never as the first few texts.
+    """
     values = command.values()
-    if command.name == "set" and len(values) >= 2:
-        parts = [value for value in values[1:] if value not in CMAKE_SET_KEYWORDS]
-        if len(parts) == 1 and "PARENT_SCOPE" not in values and "CACHE" not in values:
-            known.setdefault(values[0].upper(), set()).update(_expand_known(parts[0], known))
+    name, texts = None, None
+    if _literal_set(command):
+        name, texts = values[0], _expand_known(values[1], known, unresolvable)
     elif command.name == "string" and len(values) >= 3 and values[0].upper() == "CONCAT":
-        text = {""}
+        name, texts = values[1], {""}
         for part in values[2:]:
-            text = {prefix + option for prefix in text for option in _expand_known(part, known)}
-        known.setdefault(values[1].upper(), set()).update(sorted(text)[:8])
+            options = _expand_known(part, known, unresolvable)
+            if options is None:
+                texts = None
+                break
+            texts = {prefix + option for prefix in texts for option in options}
+            if len(texts) > CMAKE_EXPAND_RESULT_LIMIT:
+                texts = None
+                break
+    if name is None:
+        return
+    known.setdefault(name.upper(), set()).update(
+        texts if texts is not None else {"${" + name + "}"})
+
+
+def _literal_set(command: cmake_commands.Command) -> bool:
+    """set(NAME value): the one write _record_literal can read back.
+
+    The value may be a word such as PATH or STRING: only set(... CACHE <type>)
+    gives those a meaning.
+    """
+    values = command.values()
+    return command.name == "set" and len(values) == 2 and values[1] != "PARENT_SCOPE"
+
+
+def _unresolvable_names(commands: list[cmake_commands.Command], unresolvable: set[str],
+                        depth: int = 0) -> None:
+    """Add to `unresolvable` every variable `commands` can write other than by a literal set().
+
+    An environment destination is resolved through the literal values a file
+    sets, which is sound only for a variable nothing else writes: a foreach or
+    function parameter, a cmake_parse_arguments() prefix, or a variable a
+    string(), list(), file() or any other command writes may hold any name.
+    Any identifier argument of a command that is not read-only counts, since
+    the audit does not know which of them a command writes. Code run through
+    cmake_language(EVAL CODE) is followed; code the audit cannot read makes
+    every variable unresolvable.
+    """
+    known: dict[str, set[str]] = {}
+    for command in commands:
+        values = command.values()
+        if command.name in CMAKE_READ_ONLY_COMMANDS or not values:
+            continue
+        if command.name == "cmake_language" and values[0].upper() == "EVAL":
+            # Followed as _scan_tree_commands follows it; unreadable code can
+            # write anything.
+            try:
+                if len(values) < 3 or values[1].upper() != "CODE" or depth >= CMAKE_EVAL_DEPTH:
+                    raise cmake_commands.CMakeSyntaxError("not EVAL CODE <text>")
+                embedded = cmake_commands.tokenize(_unescape_cmake("".join(values[2:])))
+            except cmake_commands.CMakeSyntaxError:
+                unresolvable.add(CMAKE_ANY_VARIABLE)
+            else:
+                _unresolvable_names(embedded, unresolvable, depth + 1)
+        if command.name == "cmake_parse_arguments":
+            prefix = values[2] if values[0].upper() == "PARSE_ARGV" and len(values) > 2 else values[0]
+            unresolvable.add(prefix.upper() + "_*")
+        if command.name in CMAKE_DESTINATION_COMMANDS and CMAKE_EXPANSION.search(values[0]):
+            # set(${n} v) writes whatever n can name.
+            for text in _expand_known(values[0], known) or set():
+                if CMAKE_IDENTIFIER.fullmatch(text):
+                    unresolvable.add(text.upper())
+        if _literal_set(command):
+            _record_literal(command, known)
+            continue
+        for value in values:
+            if CMAKE_IDENTIFIER.fullmatch(value):
+                unresolvable.add(value.upper())
+
+
+def _environment_name(text: str) -> list[str] | None:
+    """The names inside each ENV{...} of `text` that is not a $ENV{...} read.
+
+    None when an ENV{ is not closed in the same text: a name built in pieces.
+    """
+    names = []
+    for match in re.finditer(r"ENV\{", text, re.IGNORECASE):
+        if match.start() > 0 and text[match.start() - 1] == "$":
+            continue
+        depth, index = 1, match.end()
+        while index < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[index], 0)
+            index += 1
+        if depth:
+            return None
+        names.append(text[match.end():index - 1])
+    return names
+
+
+def _names_environment(text: str) -> bool:
+    """`text` holds an ENV{...} that is not a $ENV{...} read, or an unclosed one."""
+    names = _environment_name(text)
+    return names is None or bool(names)
+
+
+def _environment_writes(command: cmake_commands.Command, names: tuple[str, ...],
+                        known: dict[str, set[str]],
+                        unresolvable: frozenset[str] | set[str]) -> list[str]:
+    """The `names` an environment-variable name in `command` can be; "" when it cannot be resolved.
+
+    set(ENV{X} v) writes the environment whatever follows the value
+    (PARENT_SCOPE included), and an argument holding ENV{X} can reach a
+    set(${out} v) in the function it is passed to. So every ENV{...} in an
+    argument of a command that is not read-only counts, after the literal
+    values seen so far are substituted. A name with no literal part, one too
+    computed to enumerate, or an ENV{ the same argument does not close can be
+    any environment variable, the gpu-runtime source override included, and
+    is "" (fail closed).
+    """
+    if command.name in CMAKE_READ_ONLY_COMMANDS:
+        return []
+    found: set[str] = set()
+    for argument in command.arguments:
+        # Literal values seen so far can carry an ENV{ into the argument. A
+        # $ENV{...} read names no destination.
+        mentions = _names_environment(argument.value) or any(
+            _names_environment(option)
+            for match in CMAKE_VARIABLE_REFERENCE.finditer(argument.value)
+            for option in known.get(match.group(1).upper(), ()))
+        if not mentions or (re.fullmatch(r"ENV\{[^{}$]*\}", argument.value, re.IGNORECASE)):
+            # A literal ENV{NAME} argument is _named_writes'.
+            continue
+        texts = _expand_known(argument.value, known, unresolvable)
+        if texts is None:
+            found.add("")
+            continue
+        for text in texts:
+            inner_names = _environment_name(text)
+            if inner_names is None:
+                found.add("")
+                continue
+            for inner in inner_names:
+                if not CMAKE_EXPANSION.search(inner):
+                    found.update(name for name in names if name.upper() == inner.upper())
+                    continue
+                parts = CMAKE_EXPANSION.split(inner)
+                if not any(parts):
+                    found.add("")
+                    continue
+                pattern = ".*".join(re.escape(part) for part in parts)
+                found.update(name for name in names if re.fullmatch(pattern, name, re.IGNORECASE))
+    return sorted(found)
 
 
 def _expanded_destination_writes(command: cmake_commands.Command, names: tuple[str, ...],
-                                 known: dict[str, set[str]]) -> list[str]:
-    """The `names` an expanded destination could be: set(${n} v), set(PULP_${n} v).
+                                 known: dict[str, set[str]],
+                                 unresolvable: frozenset[str] | set[str] = frozenset()) -> list[str]:
+    """The `names` an expanded variable destination could be: set(${n} v), set(PULP_${n} v).
 
-    A destination is resolved through the literal set()/string(CONCAT) values seen
-    earlier in the same file; what stays unresolved is treated as every name its
-    literal text allows, so set(PULP_VELLUM_${s} v) fails closed. A destination
-    that is only an unresolved expansion is the out-parameter idiom
-    (set(${out} v)) the tree uses everywhere, and is not flagged: the name it
-    receives must come from a literal argument or a resolved expansion elsewhere,
-    which is flagged. A write with PARENT_SCOPE targets the caller's variable
-    and is skipped for the same reason.
+    Environment destinations (set(ENV{${n}} v)) are _environment_writes'. A
+    variable destination is resolved through the literal set()/string(CONCAT)
+    values seen earlier in the same file; what stays unresolved is treated as
+    every name its literal text allows, so set(PULP_VELLUM_${s} v) fails
+    closed, and one too computed to enumerate is "" (fail closed).
+
+    The boundary: a variable destination that is only an unresolved expansion
+    is the out-parameter idiom (set(${out} v)) the tree uses everywhere, and
+    is not flagged. The name it receives comes from an argument elsewhere: a
+    literal protected name or ENV{...} there is flagged. A name computed
+    wholly at run time is not followed; the tree does this on purpose in
+    tools/cmake/PulpConfigureCheckCache.cmake (set(${_var} ... CACHE
+    INTERNAL), names from a checked cache file). A write with PARENT_SCOPE
+    targets the caller's variable and is skipped for the same reason.
     """
     if (command.name not in CMAKE_DESTINATION_COMMANDS or not command.arguments
             or "PARENT_SCOPE" in command.values()):
         return []
     if not CMAKE_EXPANSION.search(command.arguments[0].value):
         return []
+    destinations = _expand_known(command.arguments[0].value, known, unresolvable)
+    if destinations is None:
+        return [""]
     found: list[str] = []
-    for destination in _expand_known(command.arguments[0].value, known):
-        # set(ENV{${name}} v) writes the environment variable `name`.
-        wrapped = re.fullmatch(r"ENV\{(.*)\}", destination, re.IGNORECASE | re.DOTALL)
-        if wrapped:
-            destination = wrapped.group(1)
+    for destination in destinations:
+        if re.fullmatch(r"ENV\{.*\}", destination, re.IGNORECASE | re.DOTALL):
+            continue
         if not CMAKE_EXPANSION.search(destination):
             found += [name for name in names if name.upper() == destination.upper()]
             continue
@@ -1945,28 +2158,45 @@ def _unescape_cmake(text: str) -> str:
 def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                         protected: tuple[str, ...], known: dict[str, set[str]],
                         problems: list[str], depth: int,
-                        definitions: dict[str, list[str]] | None = None) -> None:
+                        definitions: dict[str, list[str]] | None = None,
+                        unresolvable: frozenset[str] = frozenset()) -> None:
     """Flag what `commands` could do to the gpu-runtime fetch.
 
     cmake_language(EVAL CODE ...) is evaluated: its code text is tokenized and
     scanned as commands too, so the text is not an opaque string. A CALL is
     scanned as the command it calls. Code that cannot be read fails closed.
+    `unresolvable` names the variables written other than by a literal set()
+    anywhere in the scanned tree (_unresolvable_names).
     """
     if definitions is None:
         definitions = {}
     for command in commands:
-        if rel != GPU_RUNTIME_SOURCE_HELPER_FILE:
+        expanded_names = _expanded_destination_writes(command, protected, known, unresolvable)
+        if rel == GPU_RUNTIME_SOURCE_HELPER_FILE:
             # The helper file builds FETCHCONTENT_SOURCE_DIR_<name> for any dependency;
             # a call registering vellum_gpu_runtime through it is flagged below.
-            expanded_names = _expanded_destination_writes(command, protected, known)
-        else:
-            expanded_names = [name for name in _expanded_destination_writes(command, protected, known)
+            expanded_names = [name for name in expanded_names
                               if name not in GPU_RUNTIME_SOURCE_OVERRIDE_VARS]
         for name in expanded_names:
-            problems.append(f"{rel}:{command.line} sets a variable named by an expansion that "
-                            f"can be {name}, with {command.name}(), which can make the "
-                            "gpu-runtime fetch use another source or lock")
-        _record_literal(command, known)
+            if name:
+                problems.append(f"{rel}:{command.line} sets a variable named by an expansion "
+                                f"that can be {name}, with {command.name}(), which can make the "
+                                "gpu-runtime fetch use another source or lock")
+            else:
+                problems.append(f"{rel}:{command.line} sets a variable named by an expansion "
+                                f"too computed for the audit to enumerate, with {command.name}(), "
+                                "so it may be a gpu-runtime source or lock variable")
+        for name in _environment_writes(command, protected, known, unresolvable):
+            if name:
+                problems.append(f"{rel}:{command.line} writes the environment variable {name} "
+                                f"through a computed name, with {command.name}(), which can make "
+                                "the gpu-runtime fetch use another source")
+            else:
+                problems.append(f"{rel}:{command.line} writes an environment variable whose name "
+                                f"the audit cannot resolve, with {command.name}(), so it may be "
+                                "the gpu-runtime source override "
+                                "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME")
+        _record_literal(command, known, unresolvable)
         for name in _named_writes(command, protected):
             problems.append(f"{rel}:{command.line} sets {name} with {command.name}(), which "
                             "can make the gpu-runtime fetch use another source or lock")
@@ -1985,7 +2215,7 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                         f"audit cannot parse as CMake: {error}")
                     else:
                         _scan_tree_commands(f"{rel}:{command.line} EVAL", embedded, protected,
-                                            known, problems, depth + 1, definitions)
+                                            known, problems, depth + 1, definitions, unresolvable)
             elif mode == "CALL":
                 if len(values) < 2:
                     problems.append(f"{rel}:{command.line} cmake_language(CALL) names no command")
@@ -1994,7 +2224,7 @@ def _scan_tree_commands(rel: str, commands: list[cmake_commands.Command],
                                                     command.line)
                     if not CMAKE_EXPANSION.search(values[1]):
                         _scan_tree_commands(f"{rel} CALL", [called], protected, known,
-                                            problems, depth + 1, definitions)
+                                            problems, depth + 1, definitions, unresolvable)
                     else:
                         problems.append(f"{rel}:{command.line} cmake_language(CALL) names its "
                                         f"command by an expansion, {values[1]}, so the audit "
@@ -2047,23 +2277,27 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
     candidates = sorted((root / "tools/cmake").glob("*.cmake"))
     if (root / "CMakeLists.txt").is_file():
         candidates.append(root / "CMakeLists.txt")
+    parsed: list[tuple[str, list[cmake_commands.Command]]] = []
     for path in candidates:
         rel = path.relative_to(root).as_posix()
         try:
-            commands = cmake_commands.tokenize(path.read_text(encoding="utf-8"))
+            parsed.append((rel, cmake_commands.tokenize(path.read_text(encoding="utf-8"))))
         except OSError as error:
             problems.append(f"cannot read {rel}: {error}")
-            continue
         except cmake_commands.CMakeSyntaxError as error:
             problems.append(f"cannot parse {rel} as CMake, so its effect on the gpu-runtime fetch "
                             f"cannot be checked: {error}")
-            continue
+    # Across files: one file's include() runs in its includer's scope.
+    unresolvable: set[str] = set()
+    for _, commands in parsed:
+        _unresolvable_names(commands, unresolvable)
+    for rel, commands in parsed:
         protected = GPU_RUNTIME_SOURCE_OVERRIDE_VARS
         if rel != GPU_RUNTIME_LOCK_READER:
             protected = (*protected, GPU_RUNTIME_LOCK_PATH_VAR)
         _scan_tree_commands(rel, commands, protected, {}, problems, depth=0,
-                            definitions=definitions)
-        if rel in (GPU_RUNTIME_PIN_FILE, GPU_RUNTIME_RECORD_FILE, GPU_RUNTIME_SOURCE_HELPER_FILE):
+                            definitions=definitions, unresolvable=frozenset(unresolvable))
+        if rel in GPU_RUNTIME_EVALUATED_FILES:
             # The audit runs these files under `cmake -P` through its own driver.
             # A file that notices either would behave differently in a real
             # configure than the audit saw.

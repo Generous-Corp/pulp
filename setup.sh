@@ -1078,6 +1078,11 @@ prime_gpu_runtime_source() {
         fail "gpu-runtime pin '$ref' is not a full 40-character commit hash"
         return 1
     fi
+    # A plan touches nothing: no lock, no cache root, no verification of an entry.
+    if $DRY_RUN; then
+        dry "verify the shared Vellum gpu-runtime source cache $target is $ref, or fetch that one commit (sparse) into it"
+        return 0
+    fi
     mkdir -p "$FETCHCONTENT_CACHE_ROOT"
 
     (
@@ -1093,10 +1098,6 @@ prime_gpu_runtime_source() {
         fi
 
         info "Priming shared Vellum gpu-runtime source cache (one commit, sparse)..."
-        if $DRY_RUN; then
-            dry "git fetch --depth 1 $repo $ref into $target"
-            exit 0
-        fi
         # A leftover entry that is not at the pin is replaced, never reused.
         stage="$target.stage.$$"
         rm -rf "$stage"
@@ -1117,10 +1118,11 @@ prime_gpu_runtime_source() {
             exit 1
         fi
         # Replace with the shortest gap git and mv allow: the old entry moves
-        # aside, the verified one moves in, and the old one is removed. A reader
-        # can find the path absent between the two renames, so a build that must
-        # not see that waits on the lock above. Each step is checked, because
-        # this runs inside an OR-list where errexit is off.
+        # aside, the verified one moves in, and the old one is removed. This is
+        # not atomic. A configure that looks in that gap finds no shared entry
+        # and fetches the pinned commit itself, which is slower but still the
+        # pin. Each step is checked, because this runs inside an OR-list where
+        # errexit is off.
         if [ -e "$target" ]; then
             aside="$target.old.$$"
             rm -rf "$aside"

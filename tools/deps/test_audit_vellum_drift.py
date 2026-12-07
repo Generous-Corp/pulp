@@ -267,7 +267,9 @@ class GpuRuntimePinTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "tools/cmake").mkdir(parents=True)
-        for rel in (self.GPU, self.LOCK, self.RECORD, self.HELPERS):
+        # Every file the driver evaluates, so the copy stands for the real tree
+        # (test_the_copied_tree_holds_every_file_the_driver_evaluates).
+        for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
             (self.root / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
         (self.root / "pulp.lock").write_text(LOCK_FILE.read_text(encoding="utf-8"), encoding="utf-8")
         self.original = (ROOT / self.GPU).read_text(encoding="utf-8")
@@ -623,6 +625,9 @@ class GpuRuntimePinTests(unittest.TestCase):
                 else:
                     path.write_text(text, encoding="utf-8")
                 self.assertFlags("must define pulp_register_fetchcontent_source() exactly once")
+                if text is None:
+                    self.assertFlags("PulpFetchContent.cmake is missing, so the shared-cache "
+                                     "selection")
 
     def test_the_audit_ignores_the_developers_environment(self) -> None:
         env = {"PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME": "/elsewhere",
@@ -653,7 +658,8 @@ class GpuRuntimePinTests(unittest.TestCase):
                     self.assertFlags(f"defines {name}()")
 
     def test_the_pin_and_record_files_cannot_detect_the_audit_driver(self) -> None:
-        for rel in (self.GPU, self.RECORD):
+        # Every file the driver evaluates, the lock reader and helper includes too.
+        for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
             for probe in ("if(CMAKE_SCRIPT_MODE_FILE)\nendif()",
                           'if(DEFINED PULP_DRIVER_SHARED_SOURCE)\nendif()',
                           'if("${PULP_DRIVER_ROOT}")\nendif()'):
@@ -669,13 +675,125 @@ class GpuRuntimePinTests(unittest.TestCase):
         for text in ("set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME} /x)",
                      "set(PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME /x)",
                      "set(PULP_FETCHCONTENT_SOURCE_IS_SHARED_VELLUM_GPU_RUNTIME ON CACHE INTERNAL \"\")",
-                     "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)",
-                     # Computed destinations, with the ENV wrapper still on them.
-                     "set(_n PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME)\nset(ENV{${_n}} /x)",
-                     "set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_${_suffix}} /x)"):
+                     "set(PULP_FETCHCONTENT_SHARED_SELECTED_PATH_VELLUM_GPU_RUNTIME /x)"):
             with self.subTest(text=text):
                 other.write_text(text + "\n", encoding="utf-8")
                 self.assertFlags("sets ")
+
+    OVERRIDE_ENV = "PULP_FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME"
+    UNRESOLVED_ENV = "writes an environment variable whose name the audit cannot resolve"
+    COMPUTED_ENV = f"writes the environment variable {OVERRIDE_ENV} through a computed name"
+
+    def test_every_computed_environment_write_fails_closed(self) -> None:
+        # An environment write is never a function's out-parameter: a name the
+        # audit cannot resolve may be the gpu-runtime source override.
+        other = self.root / "tools/cmake/Other.cmake"
+        nine = "".join(f"set(_pulp_env_name A{i})\n" for i in range(8))
+        out_param = "function(f out)\n  set(${out} /x PARENT_SCOPE)\nendfunction()\n"
+        for label, text, fragment in (
+                ("wholly unresolved", "set(ENV{${_pulp_env_name}} /x)", self.UNRESOLVED_ENV),
+                ("unset, wholly unresolved", "unset(ENV{${_pulp_env_name}})", self.UNRESOLVED_ENV),
+                ("PARENT_SCOPE does not scope the environment",
+                 "set(ENV{${_pulp_env_name}} /x PARENT_SCOPE)", self.UNRESOLVED_ENV),
+                ("resolved", f"set(_pulp_env_name {self.OVERRIDE_ENV})\nset(ENV{{${{_pulp_env_name}}}} /x)", self.COMPUTED_ENV),
+                ("resolved, PARENT_SCOPE",
+                 f"set(_pulp_env_name {self.OVERRIDE_ENV})\nset(ENV{{${{_pulp_env_name}}}} /x PARENT_SCOPE)", self.COMPUTED_ENV),
+                ("literal prefix", "set(ENV{PULP_FETCHCONTENT_SOURCE_DIR_${_suffix}} /x)",
+                 self.COMPUTED_ENV),
+                ("ENV kind carried by a variable", 'set(_d "ENV{${_m}}")\nset(${_d} /x)',
+                 self.UNRESOLVED_ENV),
+                ("ENV passed to an out-parameter", out_param + 'f("ENV{${_m}}")', self.UNRESOLVED_ENV),
+                ("ENV with a prefix passed to an out-parameter",
+                 out_param + 'f("ENV{PULP_FETCHCONTENT_${_m}}")', self.COMPUTED_ENV),
+                ("more literals than the audit enumerates",
+                 nine + f"set(_pulp_env_name {self.OVERRIDE_ENV})\nset(ENV{{${{_pulp_env_name}}}} /x)", self.UNRESOLVED_ENV),
+                ("a literal rewritten by string()",
+                 'set(_pulp_env_name SAFE)\nstring(TOUPPER "${_lower}" _pulp_env_name)\nset(ENV{${_pulp_env_name}} /x)',
+                 self.UNRESOLVED_ENV),
+                ("a literal rewritten in cmake_language(EVAL)",
+                 'set(_pulp_env_name SAFE)\ncmake_language(EVAL CODE "string(TOUPPER \\"${_lower}\\" _pulp_env_name)")\n'
+                 'set(ENV{${_pulp_env_name}} /x)', self.UNRESOLVED_ENV),
+                ("a foreach variable", "set(_pulp_env_name SAFE)\nforeach(_pulp_env_name IN LISTS _names)\n"
+                 "  set(ENV{${_pulp_env_name}} /x)\nendforeach()", self.UNRESOLVED_ENV),
+                ("a function parameter", "set(_pulp_env_name SAFE)\nfunction(g _pulp_env_name)\n  set(ENV{${_pulp_env_name}} /x)\n"
+                 "endfunction()", self.UNRESOLVED_ENV),
+                ("a cmake_parse_arguments() result",
+                 'function(g)\n  set(A_N SAFE)\n  cmake_parse_arguments(A "" "N" "" ${ARGN})\n'
+                 "  set(ENV{${A_N}} /x)\nendfunction()", self.UNRESOLVED_ENV),
+                ("a function argument", "function(g)\n  set(ENV{${ARGV0}} /x)\nendfunction()",
+                 self.UNRESOLVED_ENV),
+                ("a name built in pieces",
+                 f'set(_d "ENV{{")\nstring(APPEND _d "{self.OVERRIDE_ENV}}}")\nset(${{_d}} /x)',
+                 self.UNRESOLVED_ENV)):
+            with self.subTest(label=label):
+                other.write_text(text + "\n", encoding="utf-8")
+                self.assertFlags(fragment)
+        # A literal rewritten in another file: include() runs in the includer's scope.
+        other.write_text("set(_pulp_env_name SAFE)\nset(ENV{${_pulp_env_name}} /x)\n", encoding="utf-8")
+        (self.root / "tools/cmake/Other2.cmake").write_text('string(TOUPPER "${_lower}" _pulp_env_name)\n',
+                                                            encoding="utf-8")
+        self.assertFlags(self.UNRESOLVED_ENV)
+
+    def test_environment_writes_the_audit_can_resolve_stay_clean(self) -> None:
+        # PulpCatchAddTests.cmake's shape, environment reads and a generated script.
+        other = self.root / "tools/cmake/Other.cmake"
+        for text in ("set(_pulp_env_name PATH)\nset(ENV{${_pulp_env_name}} /x)",
+                     "if(WIN32)\n  set(_pulp_env_name PATH)\nelse()\n  set(_pulp_env_name LD_LIBRARY_PATH)\nendif()\n"
+                     "set(ENV{${_pulp_env_name}} /x PARENT_SCOPE)",
+                     'if(DEFINED ENV{${_m}})\nendif()\nset(_v "$ENV{${_m}}")\n'
+                     'cmake_path(CONVERT "$ENV{${_m}}" TO_NATIVE_PATH_LIST _p)',
+                     'file(WRITE x.cmake "set(ENV{PULP_TEST_OFFSCREEN} 1)")'):
+            with self.subTest(text=text):
+                other.write_text(text + "\n", encoding="utf-8")
+                self.assertEqual(self.problems(), [])
+
+    def test_a_variable_destination_past_the_enumeration_limit_fails_closed(self) -> None:
+        # The ninth literal used to be dropped; the protected one sorts last.
+        other = self.root / "tools/cmake/Other.cmake"
+        other.write_text("".join(f"set(_pulp_env_name A{i})\n" for i in range(8))
+                         + "set(_pulp_env_name PULP_VELLUM_LOCK_FILE)\nset(${_pulp_env_name} /x)\n", encoding="utf-8")
+        self.assertFlags("too computed for the audit to enumerate")
+
+    def test_an_include_the_helpers_make_that_the_audit_does_not_model_fails(self) -> None:
+        (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")
+        for include in ('include("${CMAKE_CURRENT_LIST_DIR}/Other.cmake")', "include(Other)",
+                        'include("${CMAKE_CURRENT_LIST_DIR}/PulpWgpuNative.cmake" OPTIONAL)'):
+            for rel in (self.HELPERS, "tools/cmake/PulpWgpuNative.cmake"):
+                with self.subTest(include=include, rel=rel):
+                    self.setUp()
+                    (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n",
+                                                                     encoding="utf-8")
+                    path = self.root / rel
+                    path.write_text(path.read_text(encoding="utf-8") + "\n" + include + "\n",
+                                    encoding="utf-8")
+                    self.assertFlags("which the audit does not model")
+
+    def test_a_missing_helper_include_fails(self) -> None:
+        (self.root / "tools/cmake/PulpWgpuNative.cmake").unlink()
+        self.assertFlags("PulpWgpuNative.cmake, which is missing")
+
+    def test_what_the_helpers_include_is_evaluated(self) -> None:
+        # A skipped include would leave this unseen: the pinned checkout would
+        # still be selected.
+        path = self.root / "tools/cmake/PulpWgpuNative.cmake"
+        path.write_text(path.read_text(encoding="utf-8")
+                        + "\nset(PULP_USE_SHARED_FETCHCONTENT_SOURCES OFF)\n", encoding="utf-8")
+        self.assertFlags("must build gpu-runtime from the clean pinned checkout")
+
+    def test_the_copied_tree_holds_every_file_the_driver_evaluates(self) -> None:
+        # The real tree's evaluation: the pin file, the helper entry and every
+        # file either includes are exactly GPU_RUNTIME_EVALUATED_FILES, which
+        # setUp copies.
+        run = audit.run_gpu_runtime_driver(ROOT, self.GPU, "0.2.0")
+        self.assertTrue(run.stopped, run.output)
+        included = {Path(args[0]).resolve().relative_to(ROOT.resolve()).as_posix()
+                    for name in ("include", "helper_include") for _, args in run.named(name)
+                    if len(args) == 1 and Path(args[0]).is_absolute()}
+        self.assertEqual(included | {self.GPU, audit.GPU_RUNTIME_HELPER_ENTRY},
+                         set(audit.GPU_RUNTIME_EVALUATED_FILES))
+        self.assertTrue(run.named("helper_include"), run.calls)
+        for rel in audit.GPU_RUNTIME_EVALUATED_FILES:
+            self.assertTrue((self.root / rel).is_file(), rel)
 
     def test_source_overrides_elsewhere_in_the_tree_fail(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"
