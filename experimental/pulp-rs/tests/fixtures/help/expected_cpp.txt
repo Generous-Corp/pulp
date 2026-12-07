@@ -18,6 +18,7 @@ Commands:
   clean          Remove build directory
   fmt            Run clang-format on the source tree
   cache          Manage SDK and asset cache
+  bench          Compare plugin bundles with paired controls and statistics
   audio          Repo-level audio model and bundle tooling
   sdk            Manage the Pulp SDK installation
   upgrade        Update the CLI to the latest version
