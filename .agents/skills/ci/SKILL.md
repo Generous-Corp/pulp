@@ -408,10 +408,15 @@ step expects no gpu-proof test at all, read from the build's own cache. Their ct
 registrations carry the `gpu-proof` label, which `tools/ci/ctest_gate_args.py`
 excludes on every gate lane (the protected merge receipt's required selection
 carries the same literal; so do `changed_surface_inventory.EXCLUDED_LABEL_REGEX`
-and Shipyard's macOS test stage). A step after configure compares `ctest -N -L
+and Shipyard's macOS test stage). The default-mode build in `build-macos.yml`
+still configures the proof, and its step after configure compares `ctest -N -L
 gpu-proof` with the reviewed allowlist `tools/ci/gpu_proof_tests.txt`, so a
-dropped proof target cannot pass by absence and a new one is a reviewed diff,
-and fails if the gate's own `-LE` selection contains any of them: ctest adds a
+dropped proof target cannot pass by absence and a new one is a reviewed diff.
+The required arm64 gate in `build.yml` runs in the Vellum mode instead: it
+requires exactly one `PULP_UI_FROM_VELLUM_IN_TREE=ON` and one
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` cache record, requires `Vellum_DIR`
+to be the pinned SDK the resolver verified, and expects an empty roster. Both
+fail if the gate's own `-LE` selection contains a proof test: ctest adds a
 required fixture's setup test even under `-LE`, so no ordinary test may require
 a gpu-proof fixture. With the proof ON the gate selects exactly the tests it
 selects with it OFF. `pulp_gpu_proof_begin()`/`pulp_gpu_proof_end()` bracket

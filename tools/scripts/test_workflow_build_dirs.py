@@ -149,11 +149,76 @@ class WorkflowBuildDirTests(unittest.TestCase):
         # absence of per-event divergence and not a missed search.
         runner_gated = (
             'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
-            "            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF\n"
         )
+        self.assertIn('            export PULP_VELLUM=pinned\n', text)
+        self.assertIn('            unset Vellum_DIR\n', text)
+        # The shared staged SDK is reused (the resolver re-hashes it against
+        # pulp.lock), so the gate deletes no SDK root and stages none afresh.
+        self.assertNotIn('pulp-vellum-root', text)
         self.assertIn(runner_gated, text)
         self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON)", text)
         self.assertEqual(text.count("cmake_args+="), 1)
+
+    def _gate_snippet(self) -> str:
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        step = text.index("- name: Verify GPU-audio proof targets are configured and never run")
+        start = text.index('          cache="$PULP_BUILD_DIR/CMakeCache.txt"\n', step)
+        end = text.index('          eval "$(python3 tools/ci/ctest_gate_args.py', start)
+        return "\n".join(line[10:] for line in text[start:end].splitlines())
+
+    def _run_gate(self, cache_lines, labelled=""):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "CMakeCache.txt").write_text("\n".join(cache_lines) + "\n", encoding="utf-8")
+            script = "set -euo pipefail\n" + self._gate_snippet()
+            return subprocess.run(["bash", "-c", script], env={"PULP_BUILD_DIR": d, "labelled": labelled, "PATH": "/usr/bin:/bin"},
+                                  capture_output=True, text=True, encoding="utf-8")
+
+    GOOD = ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON", "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF",
+            "_PULP_VELLUM_RESOLVED_DIR:INTERNAL=/sdk/v0.2.5/lib/cmake/Vellum",
+            "Vellum_DIR:PATH=/sdk/v0.2.5/lib/cmake/Vellum"]
+
+    def test_vellum_gate_runs_on_fixture_caches(self) -> None:
+        # Control: the expected cache passes.
+        self.assertEqual(self._run_gate(self.GOOD).returncode, 0, self._run_gate(self.GOOD).stdout)
+        pinned = self._run_gate(self.GOOD + ["PULP_VELLUM:STRING=pinned"])
+        self.assertEqual(pinned.returncode, 0, pinned.stdout)  # control: an explicit pinned cache
+        cases = {
+            "mode off": [l.replace("TREE:BOOL=ON", "TREE:BOOL=OFF") for l in self.GOOD],
+            "mode missing": [l for l in self.GOOD if not l.startswith("PULP_UI_FROM")],
+            "conflicting mode": self.GOOD + ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF"],
+            "duplicate mode": self.GOOD + ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON"],
+            "proof on": [l.replace("PROOF:BOOL=OFF", "PROOF:BOOL=ON") for l in self.GOOD],
+            "runner-local SDK": [l if not l.startswith("Vellum_DIR") else "Vellum_DIR:PATH=/runner/vellum/lib/cmake/Vellum" for l in self.GOOD],
+            "unresolved SDK": [l for l in self.GOOD if not l.startswith("_PULP_VELLUM_RESOLVED_DIR")],
+            "cached latest selection": self.GOOD + ["PULP_VELLUM:STRING=latest"],
+            "cached tag selection": self.GOOD + ["PULP_VELLUM:STRING=v0.2.4"],
+        }
+        for name, lines in cases.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(self._run_gate(lines).returncode, 0, name)
+        with self.subTest(case="nonempty roster"):
+            self.assertNotEqual(self._run_gate(self.GOOD, labelled="pulp-gpu-proof-x").returncode, 0)
+
+    def test_vellum_gate_requires_unambiguous_mode_records(self) -> None:
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        for record in (
+            "grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON$'",
+            "grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF$'",
+            "grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$'",
+            "grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$'",
+        ):
+            self.assertIn(record, text)
+        self.assertIn('ui_on" -ne 1', text)
+        self.assertIn('ui_off" -ne 0', text)
+        self.assertIn('proof_on" -ne 0', text)
+        self.assertIn('proof_off" -ne 1', text)
+
+    def test_vellum_gate_refuses_nonempty_roster(self) -> None:
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        roster = text[text.index('if ! diff -u /dev/null'):text.index('eval "$(python3 tools/ci/ctest_gate_args.py', text.index('if ! diff -u /dev/null'))]
+        self.assertIn('diff -u /dev/null', roster)
+        self.assertIn('labelled', roster)
 
     def test_build_workflow_fetches_event_pinned_capability_base(self) -> None:
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")

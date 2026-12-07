@@ -299,9 +299,13 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         self.assertIn("s/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt", WORKFLOW)
 
     # The release build states its UI mode; the artifact must record the same.
-    def run_gate(self, prefix: Path, lock: Path, *extra: str) -> tuple[int, str]:
+    def run_gate(self, prefix: Path, lock: Path | None, *extra: str) -> tuple[int, str]:
+        args = [sys.executable, str(Path(checker.__file__)), str(prefix)]
+        if lock is not None:
+            args += ["--lock", str(lock)]
+        args += list(extra)
         done = subprocess.run(
-            [sys.executable, str(Path(checker.__file__)), str(prefix), "--lock", str(lock), *extra],
+            args,
             capture_output=True, text=True, encoding="utf-8", check=False)
         return done.returncode, done.stdout + done.stderr
 
@@ -348,6 +352,18 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
         code, out = self.run_gate(prefix, lock, "--expect-ui-from-vellum", "ON")
         self.assertEqual(code, 1, out)
         self.assertIn("but the release build configured ON", out)
+
+    def test_mode_only_checks_standard_sdk_record(self) -> None:
+        prefix = self.make_prefix()
+        config = prefix / "lib/cmake/Pulp/PulpConfig.cmake"
+        config.write_text('set(PULP_SDK_UI_FROM_VELLUM "OFF")\n', encoding="utf-8")
+        code, out = self.run_gate(prefix, None, "--mode-only",
+                                  "--expect-ui-from-vellum", "OFF")
+        self.assertEqual(code, 0, out)
+        config.write_text('set(PULP_SDK_UI_FROM_VELLUM "ON")\n', encoding="utf-8")
+        code, out = self.run_gate(prefix, None, "--mode-only",
+                                  "--expect-ui-from-vellum", "OFF")
+        self.assertEqual(code, 1, out)
 
     def test_a_standard_sdk_built_standard_passes_without_vellum_checks(self) -> None:
         prefix = self.make_prefix()
@@ -544,11 +560,18 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
 
     def test_digest_is_verified_before_extraction(self) -> None:
         shasum = WORKFLOW.index('shasum -a 256 -c -')
-        extract = WORKFLOW.index('tar -xzf "$VELLUM_ARCHIVE"')
-        self.assertLess(shasum, extract)
+        verifier = WORKFLOW.index("tools/scripts/bundle_vellum_sdk.py")
+        self.assertLess(shasum, verifier)
         self.assertLess(WORKFLOW.index("python3 -I tools/deps/pulp_lock.py"), shasum)
         self.assertIn("--proto '=https'", WORKFLOW)
-        self.assertIn('rm -rf "$VELLUM_ROOT"', WORKFLOW)
+        # Only the pre-cutover recipe extracts the archive (its bridge
+        # prefix), and only after the digest check above. The Vellum-mode
+        # recipe keeps the archive solely as the staging verifier's reference.
+        extract = WORKFLOW.index('tar -xzf "$VELLUM_ARCHIVE"')
+        self.assertLess(shasum, extract)
+        self.assertEqual(WORKFLOW.count('tar -xzf "$VELLUM_ARCHIVE"'), 1)
+        pre_branch = WORKFLOW.rindex('[ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then', 0, extract)
+        self.assertGreater(pre_branch, shasum)
 
     def test_bridge_flags_and_staged_checks_are_wired(self) -> None:
         for flag in (
@@ -562,7 +585,16 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         bundle = WORKFLOW.index("tools/scripts/bundle_vellum_sdk.py", install)
         check = WORKFLOW.index("tools/scripts/check_vellum_sdk_staging.py sdk-staging", install)
         self.assertLess(install, bundle)
-        self.assertLess(bundle, check)
+        self.assertLess(bundle, WORKFLOW.index("--archive", bundle))
+
+    def test_release_rejects_dangling_forbidden_archives(self) -> None:
+        gate = WORKFLOW[WORKFLOW.index("SDK_UI_FROM_VELLUM"):WORKFLOW.index("python3 - <<'PY'", WORKFLOW.index("SDK_UI_FROM_VELLUM"))]
+        self.assertIn("[ -L sdk-staging/lib/libpulp-view.a ]", gate)
+        self.assertIn("[ -L sdk-staging/lib/libpulp-view-core.a ]", gate)
+
+    def test_release_forbidden_archive_check_catches_dangling_links(self) -> None:
+        gate = WORKFLOW[WORKFLOW.index("if [ \"$SDK_UI_FROM_VELLUM\" = \"ON\" ]"):WORKFLOW.index("fi", WORKFLOW.index("if [ \"$SDK_UI_FROM_VELLUM\" = \"ON\" ]"))]
+        self.assertIn("[ -L sdk-staging/lib/libpulp-view.a ]", gate)
 
     def test_release_resolves_the_pinned_vellum_rather_than_a_prefix_path(self) -> None:
         # In the Vellum UI mode `cmake --install` stages the Vellum the
@@ -570,8 +602,14 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         # bundle_vellum_sdk.py is recorded as the verified pinned release; a
         # CMAKE_PREFIX_PATH at the raw extracted archive is recorded as local,
         # and bundle_vellum_sdk.py then refuses the SDK.
-        self.assertNotIn("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT", WORKFLOW)
-        flags = WORKFLOW.index("VELLUM_FLAGS=(\n")
+        # Only the pre-cutover recipe (no Vellum UI mode) passes the extracted
+        # archive as a prefix; the Vellum-mode branch never does.
+        vellum_mode = WORKFLOW.index('elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then')
+        configure_at = WORKFLOW.index("cmake -S . -B build-sdk", vellum_mode)
+        self.assertNotIn("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT", WORKFLOW[vellum_mode:configure_at])
+        self.assertEqual(WORKFLOW.count("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT"), 1)
+        self.assertLess(WORKFLOW.index("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT"), vellum_mode)
+        flags = WORKFLOW.index("VELLUM_FLAGS=(\n", vellum_mode)
         configure = WORKFLOW.index("cmake -S . -B build-sdk", flags)
         for line in (
             "export PULP_VELLUM=pinned",
