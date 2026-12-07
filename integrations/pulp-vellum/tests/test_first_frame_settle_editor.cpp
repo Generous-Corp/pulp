@@ -116,13 +116,13 @@ class Host final : public ::vellum::view::PluginViewHost {
 
 // Holds main-thread tasks until the test runs them.
 struct QueuedBackend {
-    std::vector<pulp::events::MainThreadDispatcher::Task> tasks;
+    std::vector<pulp::events::Task> tasks;
     pulp::events::MainThreadDispatcher::Token token = 0;
     explicit QueuedBackend(bool install = true) {
         if (!install)
             return;
         pulp::events::MainThreadDispatcher::Backend backend;
-        backend.post = [this](pulp::events::MainThreadDispatcher::Task task) {
+        backend.post = [this](pulp::events::Task task) {
             tasks.push_back(std::move(task));
             return true;
         };
