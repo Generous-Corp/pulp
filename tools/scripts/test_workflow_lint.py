@@ -17,6 +17,7 @@ Run:
 from __future__ import annotations
 
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -72,31 +73,172 @@ def _find_uses_step(text: str, uses: str) -> str:
     return match.group(0)
 
 
+FORBIDDEN_PULL_REQUEST_TYPES = {"edited", "labeled"}
+# The existing version gate revalidates PR titles on edits.
+EDITED_EXCEPTIONS = {".github/workflows/version-skill-check.yml"}
+
+
+def _job_produces(key: str, job: object, context: str) -> bool:
+    """True when a job's key or display name is, or can evaluate to, the context."""
+    if key == context:
+        return True
+    if not isinstance(job, dict):
+        return False
+    name = job.get("name")
+    if not isinstance(name, str):
+        return False
+    return name == context or (
+        "${{" in name and f"'{context}'" in name
+    )
+
+
+def workflows_producing(repo: Path, contexts: list[str]) -> dict[str, set[str]]:
+    """Map each workflow file under .github/workflows to the contexts its jobs produce."""
+    found: dict[str, set[str]] = {}
+    for file in sorted((repo / ".github" / "workflows").glob("*.y*ml")):
+        workflow = yaml.load(file.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+        if not isinstance(jobs, dict):
+            continue
+        for context in contexts:
+            if any(_job_produces(k, j, context) for k, j in jobs.items()):
+                found.setdefault(file.relative_to(repo).as_posix(), set()).add(context)
+    return found
+
+
+def unregistered_producers(repo: Path, contexts: list[str]) -> list[str]:
+    """Workflows that produce a required context but are not in CONTEXT_PRODUCERS."""
+    missing = [f"context {c!r} has no CONTEXT_PRODUCERS entry" for c in contexts
+               if c not in CONTEXT_PRODUCERS]
+    for path, produced in workflows_producing(repo, contexts).items():
+        for context in sorted(produced):
+            if path not in CONTEXT_PRODUCERS.get(context, ()):
+                missing.append(f"{path} produces {context!r} but is not registered")
+    return missing
+
+
+def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
+    """Forbidden on.pull_request activity types, raising ValueError on a malformed shape.
+
+    An omitted `types`, a bare `pull_request` event (string or list shorthand)
+    and a null mapping are valid and carry no explicit types.
+    """
+    if not isinstance(workflow, dict) or "on" not in workflow:
+        raise ValueError(f"{path}: workflow has no `on` mapping")
+    triggers = workflow["on"]
+    if isinstance(triggers, (str, list)):
+        return set()
+    if not isinstance(triggers, dict):
+        raise ValueError(f"{path}: `on` must be a string, list or mapping")
+    if "pull_request" not in triggers:
+        return set()
+    pull_request = triggers["pull_request"]
+    if pull_request is None or pull_request == "":
+        return set()
+    if not isinstance(pull_request, dict):
+        raise ValueError(f"{path}: on.pull_request must be a mapping or empty")
+    if "types" not in pull_request:
+        return set()
+    types = pull_request["types"]
+    if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
+        raise ValueError(f"{path}: on.pull_request.types must be a list of strings")
+    forbidden = FORBIDDEN_PULL_REQUEST_TYPES.intersection(types)
+    if path in EDITED_EXCEPTIONS:
+        forbidden.discard("edited")
+    return forbidden
+
+
+def _load(text: str) -> object:
+    return yaml.load(text, Loader=yaml.BaseLoader)
+
+
 class RequiredWorkflowTriggerTests(unittest.TestCase):
     def test_no_new_edited_or_labeled_pull_request_triggers(self) -> None:
         contexts = required_contexts(REPO_ROOT)
         self.assertTrue(contexts, "missing required contexts in the main ruleset")
+        self.assertEqual(unregistered_producers(REPO_ROOT, contexts), [])
         workflows = {
             path for context in contexts for path in CONTEXT_PRODUCERS[context]
         }
         for path in sorted(workflows):
             with self.subTest(workflow=path):
-                workflow = yaml.load(
-                    (REPO_ROOT / path).read_text(encoding="utf-8"), Loader=yaml.BaseLoader
-                )
-                triggers = workflow["on"]
-                if not isinstance(triggers, dict):
-                    continue
-                pull_request = triggers.get("pull_request") or {}
-                forbidden = {"edited", "labeled"}.intersection(pull_request.get("types", []))
-                # The existing version gate revalidates PR titles on edits.
-                if path == ".github/workflows/version-skill-check.yml":
-                    forbidden.discard("edited")
+                workflow = _load((REPO_ROOT / path).read_text(encoding="utf-8"))
+                forbidden = forbidden_pull_request_types(path, workflow)
                 self.assertFalse(
                     forbidden,
                     f"{path}: forbidden on.pull_request.types {sorted(forbidden)}. "
                     "Use a synchronize push to revalidate a retargeted pull request.",
                 )
+
+    def test_unregistered_producer_of_a_required_context_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            workflows = repo / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "rogue.yml").write_text(
+                "on:\n  pull_request:\n    types: [edited]\n"
+                "jobs:\n  gate:\n    name: drift-fast\n    runs-on: x\n",
+                encoding="utf-8",
+            )
+            (workflows / "expr.yml").write_text(
+                "on: pull_request\njobs:\n  g:\n"
+                "    name: ${{ cond && 'macos' || 'macos-unused' }}\n    runs-on: x\n",
+                encoding="utf-8",
+            )
+            problems = unregistered_producers(repo, ["drift-fast", "macos", "brand-new"])
+            self.assertIn(
+                ".github/workflows/rogue.yml produces 'drift-fast' but is not registered",
+                problems,
+            )
+            self.assertIn(
+                ".github/workflows/expr.yml produces 'macos' but is not registered",
+                problems,
+            )
+            self.assertIn("context 'brand-new' has no CONTEXT_PRODUCERS entry", problems)
+
+    def test_registry_matches_real_producers_of_every_context(self) -> None:
+        contexts = required_contexts(REPO_ROOT)
+        for context in contexts:
+            for path in CONTEXT_PRODUCERS[context]:
+                self.assertTrue((REPO_ROOT / path).is_file(), path)
+
+    def test_scalar_or_malformed_types_are_rejected(self) -> None:
+        path = ".github/workflows/x.yml"
+        for text in (
+            "on:\n  pull_request:\n    types: edited\n",
+            "on:\n  pull_request:\n    types: {edited: true}\n",
+            "on:\n  pull_request:\n    types: [[edited]]\n",
+            "on:\n  pull_request: edited\n",
+            "on:\n  pull_request: [edited]\n",
+            "name: no triggers\n",
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                forbidden_pull_request_types(path, _load(text))
+
+    def test_valid_shapes_and_forbidden_lists(self) -> None:
+        path = ".github/workflows/x.yml"
+        for text in (
+            "on: pull_request\n",
+            "on: [pull_request, push]\n",
+            "on:\n  pull_request:\n",
+            "on:\n  pull_request:\n    branches: [main]\n",
+            "on:\n  pull_request:\n    types: [opened, synchronize]\n",
+            "on:\n  push:\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(forbidden_pull_request_types(path, _load(text)), set())
+        for types in ("[edited]", "[opened, labeled]"):
+            found = forbidden_pull_request_types(
+                path, _load(f"on:\n  pull_request:\n    types: {types}\n")
+            )
+            self.assertTrue(found, types)
+
+    def test_version_gate_keeps_its_edited_exception_only(self) -> None:
+        workflow = _load("on:\n  pull_request:\n    types: [edited, labeled]\n")
+        self.assertEqual(
+            forbidden_pull_request_types(".github/workflows/version-skill-check.yml", workflow),
+            {"labeled"},
+        )
 
 
 class WorkflowLintWorkflowTests(unittest.TestCase):
