@@ -75,6 +75,7 @@ they report INCONCLUSIVE. Exit: 0 every gate passed, 1 a gate failed, 3 inconclu
 from __future__ import annotations
 
 import argparse
+import cmath
 import json
 import os
 import math
@@ -791,6 +792,20 @@ def gates(a_runs, b_runs):
               f"catches gross changes only; audio identity needs an offline replay of the same "
               f"parameter changes")
 
+    # Audio level and spectrum per step, which judges what a null cannot (a synth that does not null
+    # against itself still has a stable level and spectrum): B inside A's run-to-run range.
+    if all("_wav" in r for r in a_runs + b_runs) and len(a_runs) > 1:
+        probs, judged, floor, unstable = level_spectrum_problems(a_runs, b_runs)
+        if render_errors(a_runs + b_runs):
+            g("audio-level-spectrum", "INCONCLUSIVE", "render calls failed, so the recorded output has gaps")
+        elif not judged:
+            g("audio-level-spectrum", "INCONCLUSIVE", "no step has timed audio to judge")
+        else:
+            g("audio-level-spectrum", "FAIL" if probs else "pass",
+              f"{judged} steps judged ({unstable} left out: A does not reproduce their level); level "
+              f"floor (median width of A's run range) {floor:.2f} dB"
+              + ("; " + "; ".join(probs[:6]) if probs else ""))
+
     def after_close(r):
         return sum(s.get("drawables_no_window", 0) for s in r["steps"]
                    if s["name"] in ("end", "final_close") or s["name"].startswith("reopen_close_"))
@@ -1023,7 +1038,7 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_ove
     return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate
 
 
-def scripted_audio_steps(a_runs, rate=48000, channels=2, threshold_db=-20.0):
+def scripted_audio_steps(a_runs, rate=48000, channels=2, threshold_db=-20.0, null_check=True):
     """Names of the steps in which the script itself changes the audio: a recorded parameter change,
     or audio that A's own runs do not reproduce (A run 1.. against A run 0 nulls worse than
     threshold_db in the step: a state change such as a mode or mix that is not a host parameter),
@@ -1033,7 +1048,7 @@ def scripted_audio_steps(a_runs, rate=48000, channels=2, threshold_db=-20.0):
     names = [s["name"] for s in a0["steps"]]
     hit = {s["name"] for r in a_runs for s in r["steps"] if s.get("changed") or s.get("params_changed")}
     timed = all("start_ms" in s and "end_ms" in s for s in a0["steps"])
-    if timed and len(a_runs) > 1 and "_wav" in a0:
+    if null_check and timed and len(a_runs) > 1 and "_wav" in a0:
         wa = read_wav(a0["_wav"])
         fa = len(wa) // channels
         per = {}
@@ -1118,6 +1133,135 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
     if sig <= 0:
         return None, None, n / rate
     return max(-100.0, 10 * math.log10(res / sig + 1e-30)), lag_ms, n / rate
+
+
+OCTAVE_BANDS_HZ = (63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+
+
+def _fft(x):
+    """Radix-2 FFT magnitudes squared of a real block (len a power of two); stdlib only."""
+    n = len(x)
+    a = [complex(v, 0.0) for v in x]
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    size = 2
+    while size <= n:
+        w = cmath.exp(-2j * math.pi / size)
+        half = size // 2
+        for start in range(0, n, size):
+            wk = 1.0
+            for k in range(half):
+                u, v = a[start + k], a[start + k + half] * wk
+                a[start + k], a[start + k + half] = u + v, u - v
+                wk *= w
+        size *= 2
+    return [abs(c) ** 2 for c in a[:n // 2]]
+
+
+_wav_cache = {}
+
+
+def step_level_spectrum(run, step, rate=48000, channels=2, block=2048, frames_per_step=4, short_ms=20.0,
+                        tail_only=False):
+    """A step's audio, judged without nulling: its RMS level (dB), the level of its quietest 20 ms
+    block (dB; a dropout reads very low), and its octave-band long-term spectrum (dB per band, a
+    Hann window over up to frames_per_step blocks spread across the step). None when the step has
+    less than one block of audio. A synth that does not null against itself still has a stable
+    level and spectrum, so this judges audio a null cannot."""
+    w = _wav_cache.get(run["_wav"])
+    if w is None:
+        _wav_cache.clear()  # one run at a time: a judge walks a run's steps before the next run
+        w = _wav_cache[run["_wav"]] = read_wav(run["_wav"])
+    n = len(w) // channels
+    lo = max(0, int((step["start_ms"] - run["audio_start_ms"]) * rate / 1000))
+    hi = min(n, int((step["end_ms"] - run["audio_start_ms"]) * rate / 1000))
+    if tail_only:
+        # A step in which the script changes the audio is judged once the change has landed: its
+        # second half, on this run's own timeline.
+        lo = (lo + hi) // 2
+    if hi - lo < block:
+        return None
+    mono = [sum(w[k * channels:(k + 1) * channels]) / channels for k in range(lo, hi)]
+    ms = sum(v * v for v in mono) / max(1, len(mono))
+    level = 10 * math.log10(ms + 1e-20)
+    sb = max(1, int(short_ms * rate / 1000))
+    shorts = [sum(v * v for v in mono[i:i + sb]) / sb for i in range(0, len(mono) - sb + 1, sb)]
+    quietest = 10 * math.log10(min(shorts) + 1e-20) if shorts else level
+    win = [0.5 - 0.5 * math.cos(2 * math.pi * i / (block - 1)) for i in range(block)]
+    count = min(frames_per_step, (len(mono) - block) // block + 1)
+    starts = [round(i * (len(mono) - block) / max(1, count - 1)) for i in range(count)] if count > 1 else [0]
+    power = [0.0] * (block // 2)
+    for st in starts:
+        spec = _fft([mono[st + i] * win[i] for i in range(block)])
+        power = [p + q for p, q in zip(power, spec)]
+    bands = []
+    for f in OCTAVE_BANDS_HZ:
+        b0, b1 = int(f / math.sqrt(2) * block / rate), int(f * math.sqrt(2) * block / rate) + 1
+        e = sum(power[max(1, b0):min(len(power), b1)])
+        bands.append(10 * math.log10(e / len(starts) + 1e-20))
+    return {"level": level, "quietest": quietest, "bands": bands}
+
+
+def level_spectrum_problems(a_runs, b_runs, level_tol_db=0.5, band_tol_db=1.5, quiet_tol_db=6.0,
+                            silent_db=-80.0, unstable_db=1.0):
+    """Per step, B's median level, quietest block and octave bands must sit inside A's own range of
+    runs widened by a tolerance (0.5 dB level, 6 dB quietest block, 1.5 dB per band). Returns
+    (problems, judged_steps, floor), floor being the median width of A's level range: the smallest
+    level change this can see on this editor."""
+    a0 = a_runs[0]
+    names = [st["name"] for st in a0["steps"] if "start_ms" in st and "end_ms" in st]
+
+    # Steps where the script changes the audio (a recorded change and the steps either side) are
+    # not judged: a faster editor reaches them earlier, and anything that evolves with time since
+    # the change (a ramp, an envelope) then differs without the audio path differing.
+    scripted = scripted_audio_steps(a_runs, null_check=False)
+
+    def run_feats(r):  # one run at a time, so its audio is read once
+        by = {x["name"]: x for x in r["steps"] if "start_ms" in x and "end_ms" in x}
+        return {n: (step_level_spectrum(r, by[n]) if n in by and n not in scripted else None) for n in names}
+
+    fa_all, fb_all = [run_feats(r) for r in a_runs], [run_feats(r) for r in b_runs]
+    problems, judged, widths, unstable = [], 0, [], 0
+    for name in names:
+        st = {"name": name}
+        fa, fb = [f[name] for f in fa_all], [f[name] for f in fb_all]
+        if any(x is None for x in fa + fb):
+            continue
+        la = [x["level"] for x in fa]
+        # A step A itself does not reproduce (level range over 1 dB) cannot say B differs.
+        if max(la) - min(la) > unstable_db:
+            unstable += 1
+            continue
+        judged += 1
+        widths.append(max(la) - min(la))
+        lb = median([x["level"] for x in fb])
+        if not min(la) - level_tol_db <= lb <= max(la) + level_tol_db:
+            problems.append(f"{st['name']}: level B {lb:.1f} dB outside A {min(la):.1f}..{max(la):.1f}")
+            continue
+        qa = [x["quietest"] for x in fa]
+        qb = median([x["quietest"] for x in fb])
+        if qb < min(qa) - quiet_tol_db:
+            problems.append(f"{st['name']}: quietest block B {qb:.1f} dB below A {min(qa):.1f} (a dropout)")
+            continue
+        if median(la) < silent_db:
+            continue
+        for i, f in enumerate(OCTAVE_BANDS_HZ):
+            ba = [x["bands"][i] for x in fa]
+            bb = median([x["bands"][i] for x in fb])
+            if max(ba) < silent_db + 20 or max(ba) - min(ba) > 3 * unstable_db:
+                continue
+            if not min(ba) - band_tol_db <= bb <= max(ba) + band_tol_db:
+                problems.append(f"{st['name']}: {f} Hz band B {bb:.1f} dB outside A {min(ba):.1f}..{max(ba):.1f}")
+                break
+    floor = statistics.median(widths) if widths else None
+    return problems, judged, floor, unstable
 
 
 def run_in_own_group(cmd, timeout, env=None):

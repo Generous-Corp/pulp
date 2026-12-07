@@ -580,6 +580,71 @@ class SteadyAudio(unittest.TestCase):
         self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
 
 
+def level_run(tmp, name, gain_db=0.0, dropout=None, tilt_db_per_oct=0.0, phase_seed=0, rate=48000):
+    """A 3 s broadband render (one sine per octave band, 63 Hz to 16 kHz) with six 400 ms steps from
+    the first event on. Variants: a gain change, a dropout, a spectral tilt about 1 kHz, or other
+    phases (the same level and spectrum)."""
+    import math as m
+    import random
+    rnd = random.Random(phase_seed)
+    tones = []
+    for f in editor_ab.OCTAVE_BANDS_HZ:
+        amp = 0.04 * 10 ** (tilt_db_per_oct * m.log2(f / 1000) / 20)
+        tones.append((f, amp, rnd.uniform(0, 2 * m.pi) if phase_seed else 0.0))
+    # A tilt keeps the total power, so only the spectrum changes.
+    norm = m.sqrt(len(tones) * 0.04 ** 2 / sum(amp ** 2 for _, amp, _ in tones))
+    tones = [(f, amp * norm, ph) for f, amp, ph in tones]
+    g = 10 ** (gain_db / 20)
+    frames = []
+    for i in range(3 * rate):
+        t = i / rate
+        v = g * sum(amp * m.sin(2 * m.pi * f * t + ph) for f, amp, ph in tones)
+        if dropout and dropout[0] <= t * 1000 < dropout[1]:
+            v = 0.0
+        frames.append(v)
+    path = Path(tmp) / f"{name}.wav"
+    write_wav(path, frames, rate)
+    r = run()
+    r["audio_start_ms"] = 1000.0
+    r["steps"] = [step(f"l{k}", start_ms=1200.0 + 400 * k, end_ms=1600.0 + 400 * k) for k in range(6)]
+    r["steps"][0]["event_spans"] = [[1250.0, 1.0]]
+    r["_wav"] = str(path)
+    return r
+
+
+class AudioLevelSpectrum(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = cls._tmp.name
+        cls.a = [level_run(cls.tmp, f"la{i}") for i in range(3)]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def verdict(self, b):
+        return gate(self.a, b, "audio-level-spectrum")
+
+    def test_identical_audio_passes(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"li{i}") for i in range(3)]), "pass")
+
+    def test_other_phases_with_the_same_spectrum_pass(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"lp{i}", phase_seed=7 + i) for i in range(3)]), "pass")
+
+    def test_a_dropout_fails(self):
+        # 40 ms of silence in a 400 ms step: under 0.5 dB of level, so only the quietest block sees it.
+        self.assertEqual(self.verdict([level_run(self.tmp, f"ld{i}", dropout=(450.0, 490.0)) for i in range(3)]),
+                         "FAIL")
+
+    def test_a_one_db_gain_change_fails(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"lg{i}", gain_db=1.0) for i in range(3)]), "FAIL")
+
+    def test_a_three_db_per_octave_tilt_fails(self):
+        self.assertEqual(self.verdict([level_run(self.tmp, f"lt{i}", tilt_db_per_oct=3.0) for i in range(3)]), "FAIL")
+
+
 class ZeroObservations(unittest.TestCase):
     def test_an_empty_scale_list_is_refused(self):
         for text in ("", " , ", "0", "-1", "two", "2,2"):
