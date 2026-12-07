@@ -1001,7 +1001,8 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     if(Python3_Interpreter_FOUND)
         add_test(NAME editor-ab-gates
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
-        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 60)
+        # The suite is pure-Python signal maths: ~50 s on main, ~75 s with the steady-lag refinement on a loaded host.
+        set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 120)
     endif()
     # The probe target is defined later (tools/editor-open); test on the same condition it uses.
     if(TARGET clap)
