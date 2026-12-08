@@ -84,13 +84,19 @@ def plan(tag: str, open_prs: list[dict], prs_for_branch: list[dict], branch_exis
 
 def body(tag: str, lock: dict) -> str:
     v = lock["vellum"]
+    sdk_pins = "".join(
+        f"- {platform} SDK `{sdk['url']}` (digest `{sdk['digest']}`, "
+        f"staging manifest `{sdk['manifest_digest']}`)\n"
+        for platform, sdk in sorted(v["sdk"].items())
+    )
+    gpu_pins = "".join(
+        f"- {platform} gpu-runtime digest `{gpu['digest']}`\n"
+        for platform, gpu in sorted(v["gpu_runtime"].items())
+    )
     return (
         f"Moves the Vellum pin to {tag}.\n\n"
         f"- commit `{v['sha']}`\n"
-        f"- sdk `{v['sdk_url']}`\n"
-        f"- sdk_digest `{v['sdk_digest']}`\n"
-        f"- sdk_manifest_digest `{v['sdk_manifest_digest']}` (the staging manifest of that archive)\n"
-        f"- gpu_runtime_digest `{v['gpu_runtime_digest']}`\n"
+        f"{sdk_pins}{gpu_pins}"
         f"- renderer lock digest `{lock['render_toolchain']['lock_digest']}`\n\n"
         "Both archives were downloaded and hashed, and the hashes match the checksums "
         "published in the same release (`SHA256SUMS`, or `vellum-gpu-runtime.sha256` for the "
