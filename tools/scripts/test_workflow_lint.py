@@ -16,13 +16,17 @@ Run:
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
+import x11_diagnosis
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
 
@@ -916,6 +920,85 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", text)
         self.assertEqual(text.count("run_steward_with_retry()"), 1)
+
+
+class X11DiagnosisTests(unittest.TestCase):
+    def test_x11_dispatch_only_runs_the_advisory_matrix(self) -> None:
+        workflow = REPO_ROOT / ".github" / "workflows" / "cross-platform-check.yml"
+        jobs = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        diagnosis = jobs.pop("x11-diagnosis")
+        self.assertEqual(
+            diagnosis["if"],
+            "github.event_name == 'workflow_dispatch' && (inputs.x11_ref_a != '' || inputs.x11_ref_b != '')",
+        )
+        self.assertEqual(diagnosis["runs-on"], "ubuntu-24.04")
+        self.assertEqual(diagnosis["timeout-minutes"], "90")
+        self.assertEqual(diagnosis["permissions"], {"contents": "read"})
+        self.assertEqual(diagnosis["strategy"], {
+            "fail-fast": "false",
+            "matrix": {"include": [
+                {"side": "A", "ref": "${{ inputs.x11_ref_a }}"},
+                {"side": "B", "ref": "${{ inputs.x11_ref_b }}"},
+            ]},
+        })
+        for job in jobs.values():
+            self.assertIn("&& !inputs.x11_ref_a && !inputs.x11_ref_b", job["if"])
+        build = next(step for step in diagnosis["steps"] if step.get("name") ==
+                     "Configure and build X11 test binaries")
+        self.assertIn(x11_diagnosis.GLX_BINARY, build["run"])
+        self.assertIn(x11_diagnosis.POPUP_BINARY, build["run"])
+        self.assertNotIn("PULP_ENABLE_PULP_VELLUM", build["run"])
+
+    def test_x11_diagnosis_rejects_missing_names_and_display_wrapper(self) -> None:
+        tests = [
+            {"name": x11_diagnosis.MAPPING, "command": ["xvfb-run", x11_diagnosis.GLX_BINARY]},
+            {"name": x11_diagnosis.POPUP, "command": ["xvfb-run", x11_diagnosis.POPUP_BINARY]},
+        ]
+        with self.assertRaisesRegex(ValueError, "Missing required X11 tests"):
+            x11_diagnosis.select_tests(tests[:1])
+        tests[0]["command"].remove("xvfb-run")
+        with self.assertRaisesRegex(ValueError, "missing its Xvfb wrapper"):
+            x11_diagnosis.select_tests(tests)
+
+    def test_x11_diagnosis_counts_all_trials_including_failures_and_skips(self) -> None:
+        mapping = x11_diagnosis.MAPPING
+        popup = x11_diagnosis.POPUP
+        discovery = json.dumps({"tests": [
+            {"name": mapping, "command": ["xvfb-run", x11_diagnosis.GLX_BINARY]},
+            {"name": popup, "command": ["xvfb-run", x11_diagnosis.POPUP_BINARY]},
+            {"name": "unrelated", "command": ["xvfb-run", x11_diagnosis.POPUP_BINARY]},
+        ]})
+        attempts = []
+
+        def attempt(command, *, check):
+            self.assertFalse(check)
+            self.assertNotIn("--repeat", command)
+            self.assertNotIn("unrelated", command[command.index("-R") + 1])
+            attempts.append(command)
+            if len(attempts) == 1:
+                result = f'<testcase name="{mapping}" status="fail"><failure/></testcase>'
+            elif len(attempts) == 2:
+                result = f'<testcase name="{mapping}" status="notrun"><skipped/></testcase>'
+            else:
+                result = f'<testcase name="{mapping}" status="run"/>'
+            Path(command[-1]).write_text(
+                f'<testsuite>{result}<testcase name="{popup}" status="run"/></testsuite>',
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 8 if len(attempts) == 1 else 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with (patch.object(x11_diagnosis.subprocess, "check_output", return_value=discovery),
+                  patch.object(x11_diagnosis.subprocess, "run", side_effect=attempt),
+                  patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}),
+                  patch("builtins.print")):
+                self.assertEqual(x11_diagnosis.run(output, output, "A", "test-revision"), 1)
+            self.assertEqual(len(attempts), 10)
+            summary = (output / "summary.md").read_text(encoding="utf-8")
+            self.assertIn(f"| {mapping} | 8/10 | 1 | 1 |", summary)
+            self.assertIn(f"| {popup} | 10/10 | 0 | 0 |", summary)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
