@@ -31,31 +31,47 @@ def load(path: Path = LOCK) -> dict[str, Any]:
 
 
 def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
-             sdk_archive: Path | None = None, gpu_archive: Path | None = None) -> list[str]:
+             sdk_archive: Path | None = None, gpu_archive: Path | None = None,
+             platform: str = "darwin-arm64") -> list[str]:
     errors: list[str] = []
     if set(lock) != {"schema", "vellum", "render_toolchain"}:
         errors.append("lock has unknown or missing top-level fields")
-    if lock.get("schema") != "pulp.lock.v1":
-        errors.append("schema must be pulp.lock.v1")
+    if lock.get("schema") != "pulp.lock.v2":
+        errors.append("schema must be pulp.lock.v2")
     vellum = lock.get("vellum")
     if not isinstance(vellum, dict):
         return [*errors, "vellum must be an object"]
-    required = {"tag", "sha", "sdk_url", "sdk_digest", "sdk_manifest_digest", "gpu_runtime_digest"}
-    if set(vellum) != required:
-        errors.append("vellum must contain exactly tag, sha, sdk_url, sdk_digest, sdk_manifest_digest "
-                      "and gpu_runtime_digest")
+    if set(vellum) != {"tag", "sha", "sdk", "gpu_runtime"}:
+        errors.append("vellum must contain exactly tag, sha, sdk and gpu_runtime")
     tag, sha = vellum.get("tag"), vellum.get("sha")
     if not isinstance(tag, str) or not TAG.fullmatch(tag):
         errors.append("vellum.tag must be a release tag such as v0.2.0")
     if not isinstance(sha, str) or not HEX40.fullmatch(sha):
-        errors.append("vellum.sha must be lowercase 40-hex")
-    sdk_url = vellum.get("sdk_url")
-    if not isinstance(sdk_url, str) or not sdk_url.startswith("https://"):
-        errors.append("vellum.sdk_url must be an https URL")
-    for field in ("sdk_digest", "sdk_manifest_digest", "gpu_runtime_digest"):
-        value = vellum.get(field)
-        if not isinstance(value, str) or not HEX64.fullmatch(value):
-            errors.append(f"vellum.{field} must be lowercase 64-hex")
+        errors.append("vellum.sha must be lowercase 40- or 64-hex")
+    entries = {}
+    for kind, fields in (("sdk", {"url", "digest", "manifest_digest"}),
+                         ("gpu_runtime", {"digest"})):
+        platforms = vellum.get(kind)
+        if not isinstance(platforms, dict):
+            errors.append(f"vellum.{kind} must be a platform map")
+            continue
+        for key, entry in platforms.items():
+            label = f"vellum.{kind}.{key}"
+            if not re.fullmatch(r"wasm32|[a-z0-9]+(?:-[a-z0-9_]+)+", key):
+                errors.append(f"{label} has an invalid platform key")
+            if not isinstance(entry, dict) or set(entry) != fields:
+                errors.append(f"{label} must contain exactly {', '.join(sorted(fields))}")
+            if not isinstance(entry, dict):
+                continue
+            for field in sorted(fields):
+                value = entry.get(field)
+                if field == "url":
+                    if not isinstance(value, str) or not value.startswith("https://"):
+                        errors.append(f"{label}.url must be an https URL")
+                elif not isinstance(value, str) or not HEX64.fullmatch(value):
+                    errors.append(f"{label}.{field} must be lowercase 64-hex")
+            if key == platform:
+                entries[kind] = entry
     render = lock.get("render_toolchain")
     if not isinstance(render, dict) or set(render) != {"lock_digest"}:
         errors.append("render_toolchain must contain exactly lock_digest")
@@ -63,16 +79,20 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
         errors.append("render_toolchain.lock_digest must be lowercase 64-hex")
     if tag_sha is not None and isinstance(sha, str) and sha != tag_sha:
         errors.append(f"vellum.tag resolves to {tag_sha}, but lock pins {sha}")
-    for path, field in ((sdk_archive, "sdk_digest"), (gpu_archive, "gpu_runtime_digest")):
+    for path, field in ((sdk_archive, "sdk"), (gpu_archive, "gpu_runtime")):
         if path is None:
+            continue
+        entry = entries.get(field)
+        if entry is None:
+            errors.append(f"pulp.lock has no Vellum {field} for {platform}")
             continue
         try:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError as exc:
             errors.append(f"cannot hash {path}: {exc}")
             continue
-        if digest != vellum.get(field):
-            errors.append(f"{field} mismatch: lock {vellum.get(field)}, file {digest}")
+        if digest != entry.get("digest"):
+            errors.append(f"{field} digest mismatch: lock {entry.get('digest')}, file {digest}")
     if sdk_archive is not None and not errors:
         # The staging manifest the archive produces is what an install checks a
         # staged copy against; the lock anchors it.
@@ -80,11 +100,11 @@ def validate(lock: dict[str, Any], *, tag_sha: str | None = None,
             sys.path.append(str(SCRIPTS))
         from bundle_vellum_sdk import archive_manifest_digest  # noqa: PLC0415
         try:
-            manifest = archive_manifest_digest(sdk_archive, vellum["sdk_digest"])
+            manifest = archive_manifest_digest(sdk_archive, entries["sdk"]["digest"])
         except (OSError, ValueError, tarfile.TarError) as exc:
             return [*errors, f"cannot stage {sdk_archive} to hash its manifest: {exc}"]
-        if manifest != vellum.get("sdk_manifest_digest"):
-            errors.append(f"sdk_manifest_digest mismatch: lock {vellum.get('sdk_manifest_digest')}, "
+        if manifest != entries["sdk"].get("manifest_digest"):
+            errors.append(f"manifest_digest mismatch: lock {entries['sdk'].get('manifest_digest')}, "
                           f"archive's staging manifest {manifest}")
     return errors
 
@@ -95,10 +115,12 @@ def main() -> int:
     parser.add_argument("--tag-sha")
     parser.add_argument("--sdk-archive", type=Path)
     parser.add_argument("--gpu-runtime-archive", type=Path)
+    parser.add_argument("--platform", default="darwin-arm64")
     args = parser.parse_args()
     try:
         errors = validate(load(args.lock), tag_sha=args.tag_sha,
-                          sdk_archive=args.sdk_archive, gpu_archive=args.gpu_runtime_archive)
+                          sdk_archive=args.sdk_archive, gpu_archive=args.gpu_runtime_archive,
+                          platform=args.platform)
     except ValueError as exc:
         print(f"pulp.lock: {exc}")
         return 1

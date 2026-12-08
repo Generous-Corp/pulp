@@ -1320,16 +1320,26 @@ jobs:
           fi
           VELLUM_FLAGS=()
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            python3 -I - <<'PY'
+            python3 -I - "${{ matrix.platform }}" <<'PY'
           import json
           import os
+          import sys
           from pathlib import Path
 
-          data = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))["vellum"]
+          lock = json.loads(Path("pulp.lock").read_text(encoding="utf-8"))
+          vellum = lock["vellum"]
+          platform = sys.argv[1]
+          if lock["schema"] == "pulp.lock.v1" and platform == "darwin-arm64":
+              # Historical release checkouts still carry the flat Darwin pin.
+              sdk = {"url": vellum["sdk_url"], "digest": vellum["sdk_digest"]}
+          elif lock["schema"] == "pulp.lock.v2":
+              sdk = vellum["sdk"][platform]
+          else:
+              raise SystemExit(f"no supported Vellum lock schema for {platform}")
           Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-url").write_text(
-              data["sdk_url"] + "\n", encoding="utf-8")
+              sdk["url"] + "\n", encoding="utf-8")
           Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-digest").write_text(
-              data["sdk_digest"] + "\n", encoding="utf-8")
+              sdk["digest"] + "\n", encoding="utf-8")
           PY
             VELLUM_URL="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-url")"
             VELLUM_DIGEST="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-digest")"
