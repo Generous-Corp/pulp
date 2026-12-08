@@ -1199,6 +1199,98 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             rac.expected_pulp_libraries("windows-arm64", rac.DEFAULT_MATRIX),
         )
 
+    def test_platform_cli_members_are_required_only_on_the_selected_leg(self) -> None:
+        platform = "windows-arm64"
+        runtime = "vellum-runtime.dll"
+        shared = "vellum-resource.dat"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+            document["platform_cli_members"] = {"windows": [shared], platform: [runtime]}
+            path = root / "matrix.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            matrix = rac.ProductMatrix.load(path)
+
+            cli, _ = make_platform(root, platform)
+            archive = root / rac.cli_asset_name(platform)
+            write_archive(archive, cli | {shared}, as_zip=True, platform=platform)
+            with self.assertRaisesRegex(rac.ContentError, r"missing=.*vellum-runtime\.dll"):
+                rac.verify_cli_archive(archive, platform, VERSION, matrix)
+            write_archive(archive, cli | {shared, runtime}, as_zip=True, platform=platform)
+            rac.verify_cli_archive(archive, platform, VERSION, matrix)
+
+            other = "windows-x64"
+            cli, _ = make_platform(root, other)
+            archive = root / rac.cli_asset_name(other)
+            write_archive(archive, cli | {shared}, as_zip=True, platform=other)
+            rac.verify_cli_archive(archive, other, VERSION, matrix)
+
+    def test_platform_sdk_members_are_required_only_on_the_selected_leg(self) -> None:
+        platform = "linux-x64"
+        runtime = "pulp-sdk/lib/libvellum-runtime.so"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+            document["platform_sdk_members"][platform] = [runtime]
+            path = root / "matrix.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            matrix = rac.ProductMatrix.load(path)
+
+            _, sdk = make_platform(root, platform)
+            archive = root / rac.sdk_asset_name(platform)
+            with self.assertRaisesRegex(
+                rac.ContentError, r"missing SDK product.*libvellum-runtime\.so"
+            ):
+                rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA, matrix)
+            write_archive(archive, sdk | {runtime}, as_zip=False, platform=platform)
+            rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA, matrix)
+
+            other = "linux-arm64"
+            make_platform(root, other)
+            rac.verify_sdk_archive(
+                root / rac.sdk_asset_name(other), other, VERSION, SOURCE_SHA, matrix
+            )
+
+    def test_historical_darwin_member_list_matches_platform_map(self) -> None:
+        document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+        document["darwin_sdk_members"] = document.pop("platform_sdk_members")["darwin"]
+        del document["platform_cli_members"]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "historical-matrix.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            matrix = rac.ProductMatrix.load(path)
+            for platform in matrix.platforms:
+                with self.subTest(platform=platform):
+                    sdk_members = rac.required_sdk_members(
+                        platform, rac.DEFAULT_MATRIX, VERSION
+                    )
+                    self.assertEqual(
+                        "pulp-sdk/lib/libausdk.a" in sdk_members,
+                        platform.startswith("darwin-"),
+                    )
+                    self.assertEqual(
+                        rac.required_sdk_members(platform, matrix, VERSION),
+                        sdk_members,
+                    )
+                    self.assertEqual(
+                        rac.cli_members(platform, matrix, VERSION),
+                        rac.cli_members(platform, rac.DEFAULT_MATRIX, VERSION),
+                    )
+
+    def test_platform_member_maps_reject_invalid_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "matrix.json"
+            for field in ("platform_cli_members", "platform_sdk_members"):
+                for value in ({"linux-typo": ["file"]}, {"linux": "file"}, []):
+                    with self.subTest(field=field, value=value):
+                        document = json.loads(
+                            rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8")
+                        )
+                        document[field] = value
+                        path.write_text(json.dumps(document), encoding="utf-8")
+                        with self.assertRaisesRegex(rac.ContentError, field):
+                            rac.ProductMatrix.load(path)
+
     def test_complete_windows_x64_matrix_passes_with_bundled_fonts(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
