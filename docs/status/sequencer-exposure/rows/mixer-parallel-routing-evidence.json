@@ -1,0 +1,64 @@
+{
+  "id": "mixer-parallel-routing-evidence",
+  "title": "Mixer parallel routing parity and optional dispatch measurements",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "5ebc3717-9c7a-41bb-9c1d-fbdfcd8a99ee",
+  "owned_paths": [
+    "test/test_signal_graph_mixer_parallel.cpp",
+    "test/cmake/sampler_runtime_tests.cmake",
+    "docs/guides/parallel-mixer-routing.md",
+    ".agents/skills/hosting/SKILL.md",
+    "docs/status/sequencer-exposure/rows/mixer-parallel-routing-evidence.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_signal_graph_mixer_parallel.cpp",
+      "needles": [
+        "Mixer routing is bit-identical across executor worker counts and block sizes",
+        "Mixer routing measures level dispatch costs and executor speedup"
+      ]
+    },
+    {
+      "path": "test/cmake/sampler_runtime_tests.cmake",
+      "needles": [
+        "pulp-test-signal-graph-mixer-parallel",
+        "LABELS bench"
+      ]
+    },
+    {
+      "path": "docs/guides/parallel-mixer-routing.md",
+      "needles": [
+        "The detection floor"
+      ]
+    },
+    {
+      "path": ".agents/skills/hosting/SKILL.md",
+      "needles": [
+        "## Mixer parallel routing"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Test-only coverage and documentation for the existing routed executors. No public surface changes."
+    }
+  }
+}

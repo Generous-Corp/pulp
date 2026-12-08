@@ -3124,6 +3124,15 @@ initializers. Two rules bind when you add or move a binder:
 `tools/scripts/designated_initializer_lint.py` guards the duplicate case; adding
 a binder out of order is still only caught by an MSVC build.
 
+## Mixer parallel routing
+
+The required mixer parity case compares the compact serial and reuse-free
+levelized executors across block sizes and worker counts. Check actual worker
+admission in parity tests because a dispatch request can run inline when the
+pool is cold. The optional `bench` CTest case reports the gain-only mixer's
+per-level dispatch deltas and end-to-end speedup with a noise floor. See the
+[parallel mixer routing guide](../../../docs/guides/parallel-mixer-routing.md).
+
 ## A graph-parity test can compare the reference walk against itself
 
 `SignalGraph` has FOUR execution paths, not three: the executor's serial,
