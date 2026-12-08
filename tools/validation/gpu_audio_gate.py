@@ -76,7 +76,8 @@ def run_ctest(args, junit, *, disabled):
                "--output-junit", str(junit), "--timeout", "120", "-R", regex]
     if args.config:
         command += ["-C", args.config]
-    result = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=300)
+    result = subprocess.run(command, env=env, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=300)
     try:
         return evaluate(junit, result.returncode)
     except (OSError, ValueError, ET.ParseError) as error:

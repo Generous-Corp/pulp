@@ -392,7 +392,7 @@ class GpuAudioGateTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "tools/validation/gpu_audio_gate.py"), str(root),
                  "--receipt", str(receipt)],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, encoding="utf-8", timeout=30,
             )
             self.assertTrue(receipt.is_file(), result.stdout + result.stderr)
             return result, json.loads(receipt.read_text(encoding="utf-8"))
