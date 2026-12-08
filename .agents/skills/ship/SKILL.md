@@ -1779,12 +1779,17 @@ mode does not build belongs in that list too.
 
 The CLI and the SDK are separate builds (`build/` and `build-sdk/` in
 release-cli), so they can differ in UI mode; on darwin-arm64 today the SDK is
-in the Vellum mode and the CLI is not. From the matrix's `cli_ui_mode_floor`
-on, the verifier requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in
-the CLI archive and judges the CLI's Standalone host by that record, never by
-the SDK's `PulpConfig.cmake`; a CLI archive without it is refused. A matrix
-without `cli_ui_mode_floor` or `ui_from_vellum_absent_library_stems` leaves
-both rules inert.
+in the Vellum mode and the CLI is not. For a macOS CLI archive that must carry
+a Standalone host, from the matrix's `cli_ui_mode_floor` on, the verifier
+requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in the archive (the
+floor alone does not apply it on other platforms) and judges the CLI's
+Standalone host by that record, never by the SDK's `PulpConfig.cmake`; a CLI
+archive without it is refused. Below the
+floor (and with no `cli_ui_mode_floor` at all) the CLI is judged as a build with
+Pulp's own UI, because release-cli configures `build/` without the Vellum UI
+mode. Judging it by the SDK's mode instead failed the first Vellum-default
+release: its CLI host rightly declared GPU health. A matrix without
+`ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
 
 ### Shipyard pin: one source of truth
 
