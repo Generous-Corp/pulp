@@ -3010,8 +3010,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".github/workflows/release-cli.yml",
           "state": "pulp-owned-retained",
-          "revision": "b874875491772b9709bebf882a0e1132f40bfb7d",
-          "object_id": "efb00546e7aa8ede93699048c1d0acc0106d545e",
+          "revision": "515a35a6eb64bf28ba29c20425ecd1957712ace1",
+          "object_id": "5ce8c61dda6507853ff43ee8d935af5ecc8414d4",
           "object_type": "blob"
         },
         {
@@ -3058,8 +3058,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/release_product_matrix.json",
           "state": "pulp-owned-retained",
-          "revision": "a775b32c2d67224dd20a49fd5ee7bc01e7435ca0",
-          "object_id": "62940eecb0fa64ffb195ab3997c061b320241775",
+          "revision": "515a35a6eb64bf28ba29c20425ecd1957712ace1",
+          "object_id": "09572e01f2e80772b8c376df520c41334ae1db0b",
           "object_type": "blob"
         },
         {
