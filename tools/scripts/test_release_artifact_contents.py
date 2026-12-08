@@ -2520,6 +2520,46 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
             with self.assertRaisesRegex(rac.ContentError, "must be gzip tar data"):
                 self.verify(root)
 
+    def test_zip_data_behind_a_gzip_header_is_refused(self) -> None:
+        # One file, two readings: it starts with the gzip magic, so the format
+        # check takes it for a tarball, while its ZIP central directory makes
+        # it a readable ZIP. The reader must use the format the check decided,
+        # never re-detect it, or the Unix mode checks are skipped.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, self.PLATFORM)
+            path = root / rac.cli_asset_name(self.PLATFORM)
+            write_archive(path, cli, as_zip=True, platform=self.PLATFORM)
+            path.write_bytes(b"\x1f\x8b" + bytes(14) + path.read_bytes())
+            self.assertTrue(zipfile.is_zipfile(path))
+            with self.assertRaisesRegex(rac.ContentError, "not a readable gzip tar archive"):
+                self.verify(root)
+
+    def test_a_sticky_standalone_manifest_fails_the_exact_mode_check(self) -> None:
+        # The exact mode check sees the full mode: 0o1600 is not 0o600.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, self.PLATFORM)
+            write_archive(
+                root / rac.cli_asset_name(self.PLATFORM), cli, as_zip=False,
+                platform=self.PLATFORM,
+                mode_overrides={rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: 0o1600},
+            )
+            with self.assertRaisesRegex(rac.ContentError, "mode is 0o1600, expected 0o600"):
+                self.verify(root)
+
+    def test_a_setgid_shipped_binary_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, self.PLATFORM)
+            binary = sorted(rac.cli_binary_members(self.PLATFORM, rac.DEFAULT_MATRIX, VERSION))[0]
+            write_archive(
+                root / rac.cli_asset_name(self.PLATFORM), cli, as_zip=False,
+                platform=self.PLATFORM, mode_overrides={binary: 0o2755},
+            )
+            with self.assertRaisesRegex(rac.ContentError, "setuid, setgid or sticky"):
+                self.verify(root)
+
     def test_windows_zip_archives_still_verify(self) -> None:
         # The Windows CLI is a ZIP, and the Windows SDK keeps its .tar.gz name
         # over ZIP data.

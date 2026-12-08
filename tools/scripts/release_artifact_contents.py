@@ -607,8 +607,15 @@ class Archive:
     suffix.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, fmt: str | None = None):
+        """Open `path` as `fmt` ("zip" or "tar"), the format
+        require_archive_format() decided for it. Without one the format is read
+        from the bytes, as require_archive_format() reads it."""
         self.path = path
+        if fmt is None:
+            fmt = "zip" if _archive_head(path).startswith(_ZIP_MAGIC) else "tar"
+        if fmt not in ("zip", "tar"):
+            raise ContentError(f"{path.name}: unknown archive format {fmt!r}")
         self._zip: zipfile.ZipFile | None = None
         self._tar: tarfile.TarFile | None = None
         # Every entry is (raw name, kind, mode). A release archive holds regular
@@ -617,8 +624,11 @@ class Archive:
         # skipped, and paths are compared across every entry before the
         # directories are set aside.
         entries: list[tuple[str, str, int]] = []
-        if zipfile.is_zipfile(path):
-            self._zip = zipfile.ZipFile(path)
+        if fmt == "zip":
+            try:
+                self._zip = zipfile.ZipFile(path)
+            except (zipfile.BadZipFile, OSError) as exc:
+                raise ContentError(f"{path.name}: not a readable zip archive") from exc
             for info in self._zip.infolist():
                 unix_type = (info.external_attr >> 16) & 0o170000
                 if info.is_dir():
@@ -627,12 +637,12 @@ class Archive:
                     kind = "file"
                 else:
                     kind = f"type {unix_type:o}"
-                entries.append((info.filename, kind, (info.external_attr >> 16) & 0o777))
+                entries.append((info.filename, kind, (info.external_attr >> 16) & 0o7777))
         else:
             try:
-                self._tar = tarfile.open(path, "r:*")
+                self._tar = tarfile.open(path, "r:gz")
             except (tarfile.TarError, OSError) as exc:
-                raise ContentError(f"{path.name}: not a readable tar or zip archive") from exc
+                raise ContentError(f"{path.name}: not a readable gzip tar archive") from exc
             for info in self._tar.getmembers():
                 if info.isfile():
                     kind = "file"
@@ -644,7 +654,9 @@ class Archive:
                     kind = "hard link"
                 else:
                     kind = "special entry"
-                entries.append((info.name, kind, info.mode & 0o777))
+                # The full mode, special bits included: an exact mode check
+                # must see a setuid, setgid or sticky bit, not a stripped mode.
+                entries.append((info.name, kind, info.mode & 0o7777))
 
         seen: dict[str, str] = {}
         members: dict[str, Member] = {}
@@ -710,7 +722,12 @@ _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
 _GZIP_MAGIC = b"\x1f\x8b"
 
 
-def require_archive_format(path: Path, platform: str, *, sdk: bool) -> None:
+def _archive_head(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        return handle.read(4)
+
+
+def require_archive_format(path: Path, platform: str, *, sdk: bool) -> str:
     """Refuse an archive whose bytes are not the platform's release format.
 
     The format is read from the data, not the name. Windows CLI archives are
@@ -719,8 +736,7 @@ def require_archive_format(path: Path, platform: str, *, sdk: bool) -> None:
     gzip tarball: a ZIP there would carry no Unix modes, and the executable and
     Standalone host mode checks would have nothing to check.
     """
-    with path.open("rb") as handle:
-        head = handle.read(4)
+    head = _archive_head(path)
     is_zip = head.startswith(_ZIP_MAGIC)
     is_gzip = head.startswith(_GZIP_MAGIC)
     if platform.startswith("windows-"):
@@ -734,6 +750,8 @@ def require_archive_format(path: Path, platform: str, *, sdk: bool) -> None:
             f"{path.name}: {platform} release archive must be {expected} data, "
             f"found {head.hex() or 'an empty file'}"
         )
+    # The one decision the archive reader then uses: it never re-detects.
+    return "zip" if is_zip else "tar"
 
 
 def cli_asset_name(platform: str) -> str:
@@ -1187,15 +1205,20 @@ def require_executable(archive: Archive, names: frozenset[str]) -> None:
     bad = sorted(name for name in names if archive.members[name].mode & 0o111 == 0)
     if bad:
         raise ContentError(f"{archive.path.name}: non-executable shipped binary(s): {bad}")
+    special = sorted(name for name in names if archive.members[name].mode & 0o7000)
+    if special:
+        raise ContentError(
+            f"{archive.path.name}: shipped binary(s) with a setuid, setgid or sticky bit: {special}"
+        )
 
 
 def require_mode(archive: Archive, name: str, expected: int) -> None:
     if not archive.preserves_modes:
         return
-    actual = archive.members[name].mode & 0o777
+    actual = archive.members[name].mode
     if actual != expected:
         raise ContentError(
-            f"{archive.path.name}: {name} mode is {actual:#05o}, expected {expected:#05o}"
+            f"{archive.path.name}: {name} mode is {actual:#o}, expected {expected:#o}"
         )
 
 
@@ -1340,8 +1363,8 @@ def verify_cli_archive(
     *,
     ui_from_vellum: bool = False,
 ) -> None:
-    require_archive_format(path, platform, sdk=False)
-    with Archive(path) as archive:
+    fmt = require_archive_format(path, platform, sdk=False)
+    with Archive(path, fmt) as archive:
         expected = cli_members(platform, matrix, version)
         actual = set(archive.members)
         missing = sorted(expected - actual)
@@ -1381,8 +1404,8 @@ def verify_sdk_archive(
     matrix: ProductMatrix = DEFAULT_MATRIX,
     expected_registry_digest: str | None = None,
 ) -> None:
-    require_archive_format(path, platform, sdk=True)
-    with Archive(path) as archive:
+    fmt = require_archive_format(path, platform, sdk=True)
+    with Archive(path, fmt) as archive:
         names = set(archive.members)
         if VELLUM_D15_DEVELOPMENT_RUNTIME_MEMBER in names:
             raise ContentError(
