@@ -39,7 +39,7 @@ class AndroidSkiaBuilderPinTests(unittest.TestCase):
             )
             result = subprocess.run(
                 ["cmake", "-S", str(source), "-B", str(source / "build")],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, check=False, encoding="utf-8"
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
