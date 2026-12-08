@@ -2,16 +2,22 @@
 
 #include "audio_renderer_internal.hpp"
 
+#include <pulp/audio/format_registry.hpp>
 #include <pulp/audio/sample_rate_conversion.hpp>
 #include <pulp/playback/offline_stretch_artifact.hpp>
 #include <pulp/runtime/crypto.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <new>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <tuple>
 
 namespace pulp::playback {
@@ -438,6 +444,48 @@ DecodedAudioAssetPool::decode_wav(timeline::ItemId id, std::span<const std::uint
         return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
     return runtime::Ok(DecodedAudioAsset{
         id, std::make_shared<const audio::AudioFileData>(std::move(*decoded)), *content_hash, {}});
+}
+
+runtime::Result<DecodedAudioAsset, AudioRendererError>
+DecodedAudioAssetPool::decode_file(timeline::ItemId id, const std::string& path,
+                                   audio::WavDecodeLimits decode_limits) {
+    if (!id.valid())
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidIdentity, id);
+    // A zero ceiling refuses WAV byte input but means unlimited to the registry.
+    if (decode_limits.max_frames == 0 || decode_limits.max_channels == 0 ||
+        decode_limits.max_output_bytes == 0 || path.find('\0') != std::string::npos)
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+
+    const std::filesystem::path file(path);
+    auto extension = file.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
+    // These extensions resolve to built-in readers that enforce the limits
+    // before allocating PCM. Registry extensions supplied by clients can opt out.
+    constexpr std::array<std::string_view, 9> extensions{
+        ".wav", ".wave", ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga"};
+    std::error_code error;
+    if (std::find(extensions.begin(), extensions.end(), extension) == extensions.end() ||
+        !std::filesystem::is_regular_file(file, error))
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+
+    const auto& registry = audio::FormatRegistry::instance();
+    if (extension == ".wav" || extension == ".wave") {
+        // The registry's WAV reader recovers truncated files by design.
+        const auto info = registry.read_info(path);
+        decode_limits.refuse_truncated = true;
+        if (!info || !audio::wav_decode_admits(*info, decode_limits))
+            return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+    }
+    auto decoded = registry.read(path, {
+        .max_frames = decode_limits.max_frames,
+        .max_channels = decode_limits.max_channels,
+        .max_output_bytes = decode_limits.max_output_bytes,
+    });
+    if (!decoded)
+        return fail<DecodedAudioAsset>(AudioRendererErrorCode::InvalidAsset, id);
+    return runtime::Ok(DecodedAudioAsset{
+        id, std::make_shared<const audio::AudioFileData>(std::move(*decoded)), {}, {}});
 }
 
 const DecodedAudioAsset* DecodedAudioAssetPool::find(timeline::ItemId id) const noexcept {

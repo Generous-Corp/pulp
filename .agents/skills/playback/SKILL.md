@@ -26,9 +26,13 @@ For this phase, only `ProviderKind::Arrangement` with the arrangement-only
 availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
-For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread. Use
-`DecodedAudioAssetPool::decode_wav()` for bounded in-memory WAV bytes, then pass
-the immutable pool in `ProgramCompileRequest::audio_assets`. The existing
+For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread.
+`DecodedAudioAssetPool::decode_file()` decodes a stable local WAV, FLAC, AIFF,
+MP3, or Ogg Vorbis file into memory through the format registry, with the same
+frame, channel, and decoded-byte ceilings as `DecodedAudioAssetPool::decode_wav()`.
+Use `decode_wav()` for sealed in-memory WAV bytes where offline Stretch needs
+the encoded content hash. File decode leaves that hash unset. Pass the immutable
+pool in `ProgramCompileRequest::audio_assets`. The existing
 compiler incrementally lowers media clips into each `TrackProgram`; do not build
 a second playback-program model. `TimeConform::None` uses the existing bounded
 native-rate source mapping after sample-rate conversion. `TimeConform::Resample`
