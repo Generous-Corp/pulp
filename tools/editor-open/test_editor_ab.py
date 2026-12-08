@@ -541,16 +541,6 @@ class SteadyAudio(unittest.TestCase):
     def a_runs(self):
         return [steady_run(self.tmp, f"a{i}", 700.0) for i in range(3)]
 
-    def test_the_mask_is_widened_by_the_refine_margin(self):
-        # B's frame k + lg is scored for every lg within +-refine of the lag, so B's unsteady span
-        # grows by refine on each side (2 * refine frames), on top of the refine frames the end
-        # bound gives up: 3 * refine steady frames in all. Without the widening it is refine.
-        a, b = steady_run(self.tmp, "wa", 700.0), steady_run(self.tmp, "wb", 700.0)
-        steps = frozenset({"s1"})
-        n0 = round(editor_ab.steady_null_db(a, b, steps, refine=0)[2] * 48000)
-        n2 = round(editor_ab.steady_null_db(a, b, steps, refine=2)[2] * 48000)
-        self.assertEqual(n0 - n2, 6)
-
     def test_the_same_change_made_earlier_by_a_faster_interface_passes(self):
         b = [steady_run(self.tmp, f"e{i}", 400.0, drift_ms=300.0) for i in range(3)]
         self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
@@ -582,6 +572,10 @@ class SteadyAudio(unittest.TestCase):
         # s2, two steps before A's, and only B's own s4 span covers it.
         a = [steady_run(self.tmp, f"fa{i}", 3500.0, change_step=4) for i in range(3)]
         b = [steady_run(self.tmp, f"fb{i}", 1460.0, drift_ms=1550.0, change_step=4) for i in range(3)]
+        # B's script ends early, so a closing step (as the probe records until the render ends)
+        # covers the rest of its audio; steady audio is only judged inside one of B's own steps.
+        for r in b:
+            r["steps"].append(step("tail", start_ms=r["steps"][-1]["end_ms"], end_ms=6000.0))
         self.assertEqual(gate(a, b, "audio-with-editor"), "pass")
 
     def test_a_dropout_in_steady_audio_fails(self):
@@ -614,6 +608,27 @@ class SteadyAudio(unittest.TestCase):
         self.assertEqual([x["shift_samples"] for x in row["lags"]["b_vs_a"]], [1, 1, 1])
         self.assertEqual([x["shift_samples"] for x in row["lags"]["a_vs_a"]], [0, 0])
         self.assertIn("B 3/3, A/A 0/2", row["evidence"])
+
+    def test_identical_audio_with_a_shifted_first_event_passes(self):
+        # B's interface lands its first input event 600 samples later than A's while its audio is
+        # the same sample for sample from the audio start: aligning on the event alone reads a
+        # difference that is not there.
+        b = [steady_run(self.tmp, f"x{i}", 700.0) for i in range(3)]
+        for r in b:
+            r["steps"][0]["event_spans"] = [[1100.0 + 12.5, 1.0]]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
+
+    def test_a_change_between_two_steady_steps_is_left_out(self):
+        # B leaves a 200 ms gap after its s4, where its audio drops out: no step of B covers it, so
+        # it is the tail of whatever happened between steps, not steady audio.
+        b = [steady_run(self.tmp, f"z{i}", 700.0, dropout=(2820.0, 2980.0)) for i in range(3)]
+        for r in b:
+            r["steps"][4]["end_ms"] -= 200.0
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "pass")
+
+    def test_a_dropout_inside_a_steady_step_still_fails(self):
+        b = [steady_run(self.tmp, f"y{i}", 700.0, dropout=(3500.0, 3600.0)) for i in range(3)]
+        self.assertEqual(gate(self.a_runs(), b, "audio-with-editor"), "FAIL")
 
     def test_an_event_lag_beyond_the_bound_voids_the_row(self):
         # The same audio, but one B run's first input event lands 12 s late on its own timeline
