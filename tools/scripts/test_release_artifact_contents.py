@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import hashlib
+import gzip
 import io
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import warnings
 import zipfile
 import sys
 from dataclasses import replace
@@ -462,6 +464,8 @@ def write_archive(
                 default_mode = 0o600
             elif (
                 "/bin/" in name
+                # The bundled Node runtime ships executable, as in real releases.
+                or name == "browser_capture/node"
                 or name
                 in rac.cli_binary_members(platform, rac.DEFAULT_MATRIX, VERSION)
                 or name
@@ -2451,6 +2455,13 @@ def standalone_capability_archive(
     return path
 
 
+def _tiny_zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("x", b"x")
+    return buffer.getvalue()
+
+
 def add_tar_entry(path: Path, info: tarfile.TarInfo) -> None:
     """Rewrite the gzip tarball at `path` with one more entry appended."""
     with tarfile.open(path, "r:gz") as source:
@@ -2532,11 +2543,12 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
             write_archive(path, cli, as_zip=True, platform=self.PLATFORM)
             path.write_bytes(b"\x1f\x8b" + bytes(14) + path.read_bytes())
             self.assertTrue(zipfile.is_zipfile(path))
-            with self.assertRaisesRegex(rac.ContentError, "not a readable gzip tar archive"):
+            with self.assertRaisesRegex(
+                    rac.ContentError, "not a valid gzip stream|also readable as a zip|data follows"):
                 self.verify(root)
 
-    def test_a_sticky_standalone_manifest_fails_the_exact_mode_check(self) -> None:
-        # The exact mode check sees the full mode: 0o1600 is not 0o600.
+    def test_a_sticky_standalone_manifest_is_refused(self) -> None:
+        # The reader keeps the full mode, so the special bit is seen.
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             cli, _sdk = make_platform(root, self.PLATFORM)
@@ -2545,7 +2557,7 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                 platform=self.PLATFORM,
                 mode_overrides={rac.CONTROL_STANDALONE_HOST_CLI_MANIFEST: 0o1600},
             )
-            with self.assertRaisesRegex(rac.ContentError, "mode is 0o1600, expected 0o600"):
+            with self.assertRaisesRegex(rac.ContentError, "setuid, setgid or sticky"):
                 self.verify(root)
 
     def test_a_setgid_shipped_binary_is_refused(self) -> None:
@@ -2570,6 +2582,323 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
                 with (root / rac.sdk_asset_name(platform)).open("rb") as handle:
                     self.assertEqual(handle.read(2), b"PK")
                 self.verify(root, platform)
+
+
+class ArchiveEntryValidationMatrix(unittest.TestCase):
+    """Every malformed entry is refused, in every archive format a platform
+    ships, before any inventory check; the unaltered archives still verify."""
+
+    # (platform, which archive, format): every format each platform ships.
+    LAYOUTS = (
+        ("darwin-arm64", "cli", "tar"),
+        ("darwin-arm64", "sdk", "tar"),
+        ("linux-x64", "cli", "tar"),
+        ("linux-x64", "sdk", "tar"),
+        ("windows-x64", "cli", "zip"),
+        ("windows-x64", "sdk", "zip"),
+        ("windows-x64", "sdk", "tar"),
+    )
+
+    @staticmethod
+    def _tar_entry(name: str, kind: str, linkname: str = "") -> tarfile.TarInfo:
+        info = tarfile.TarInfo(name)
+        info.type = {
+            "symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE,
+            "fifo": tarfile.FIFOTYPE, "char": tarfile.CHRTYPE, "block": tarfile.BLKTYPE,
+            "dir": tarfile.DIRTYPE, "file": tarfile.REGTYPE, "contiguous": tarfile.CONTTYPE,
+        }[kind]
+        info.linkname = linkname
+        info.mode = 0o755 if kind == "dir" else 0o644
+        return info
+
+    @staticmethod
+    def _zip_entry(name: str, unix: int, dos: int = 0) -> zipfile.ZipInfo:
+        info = zipfile.ZipInfo(name)
+        info.external_attr = (unix << 16) | dos
+        return info
+
+    def _cases(self, fmt: str, member: str) -> list[tuple[str, object, str]]:
+        """(label, entry to add, expected refusal) for one archive format."""
+        unsupported, unsafe = "unsupported archive entry", "unsafe archive member path"
+        if fmt == "tar":
+            entry = self._tar_entry
+            return [
+                ("symlink", entry("pulp-extra", "symlink", member), unsupported),
+                ("hard link", entry("pulp-extra", "hardlink", member), unsupported),
+                ("fifo", entry("pulp-extra", "fifo"), unsupported),
+                ("char device", entry("pulp-extra", "char"), unsupported),
+                ("block device", entry("pulp-extra", "block"), unsupported),
+                ("directory-named link", entry("pulp-extra/", "symlink", member), unsupported),
+                ("drive letter", entry("C:/pulp-extra", "file"), unsafe),
+                ("backslash", entry("pulp\\extra", "file"), unsafe),
+                ("parent segment", entry("../pulp-extra", "file"), unsafe),
+                ("absolute", entry("/pulp-extra", "file"), unsafe),
+                ("dot segment", entry("./pulp-extra", "file"), unsafe),
+                ("duplicate file", entry(member, "file"), "duplicate archive member"),
+                ("directory shadowing a file", entry(member, "dir"), "duplicate archive member"),
+                ("entry under a file", entry(member + "/child", "file"), "lies under the file"),
+                ("case variant", entry(member.upper(), "file"), "duplicate archive member"),
+                ("trailing dot", entry(member + ".", "file"), "duplicate archive member"),
+                ("NFC and NFD", [entry("pulp-caf\u00e9", "file"), entry("pulp-cafe\u0301", "file")],
+                 "duplicate archive member"),
+                ("control character", entry("pulp\x01extra", "file"), unsafe),
+                ("contiguous entry", entry("pulp-extra", "contiguous"), unsupported),
+            ]
+        entry = self._zip_entry
+        return [
+            ("symlink", entry("pulp-extra", 0o120777), unsupported),
+            ("fifo", entry("pulp-extra", 0o010644), unsupported),
+            ("char device", entry("pulp-extra", 0o020644), unsupported),
+            ("block device", entry("pulp-extra", 0o060644), unsupported),
+            ("directory-named link", entry("pulp-extra/", 0o120777), unsupported),
+            ("file with a DOS directory attribute", entry("pulp-extra", 0o100644, 0x10), unsupported),
+            ("drive letter", entry("C:/pulp-extra", 0o100644), unsafe),
+            ("backslash", entry("pulp\\extra", 0o100644), unsafe),
+            ("parent segment", entry("../pulp-extra", 0o100644), unsafe),
+            ("absolute", entry("/pulp-extra", 0o100644), unsafe),
+            ("dot segment", entry("./pulp-extra", 0o100644), unsafe),
+            ("duplicate directory", [entry("pulp-extra/", 0o040755), entry("pulp-extra/", 0o040755)],
+             "duplicate archive member"),
+            ("directory shadowing a file", entry(member + "/", 0o040755), "duplicate archive member"),
+            ("entry under a file", entry(member + "/child", 0o100644), "lies under the file"),
+            ("case variant", entry(member.upper(), 0o100644), "duplicate archive member"),
+            ("trailing dot", entry(member + ".", 0o100644), "duplicate archive member"),
+            ("NFC and NFD", [entry("pulp-caf\u00e9", 0o100644), entry("pulp-cafe\u0301", 0o100644)],
+             "duplicate archive member"),
+            ("control character", entry("pulp\x01extra", 0o100644), unsafe),
+        ]
+
+    def _write(self, root: Path, platform: str, which: str, fmt: str) -> tuple[Path, set[str]]:
+        cli, sdk = make_platform(root, platform)
+        members = cli if which == "cli" else sdk
+        path = root / (rac.cli_asset_name(platform) if which == "cli" else rac.sdk_asset_name(platform))
+        write_archive(path, members, as_zip=(fmt == "zip"), platform=platform)
+        return path, members
+
+    def _verify(self, path: Path, platform: str, which: str) -> None:
+        if which == "cli":
+            rac.verify_cli_archive(path, platform, VERSION)
+        else:
+            rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+    def test_unaltered_archives_verify(self) -> None:
+        for platform, which, fmt in self.LAYOUTS:
+            with self.subTest(platform=platform, archive=which, fmt=fmt), \
+                    tempfile.TemporaryDirectory() as td:
+                path, _members = self._write(Path(td), platform, which, fmt)
+                self._verify(path, platform, which)
+
+    def test_every_malformed_entry_is_refused(self) -> None:
+        for platform, which, fmt in self.LAYOUTS:
+            for label, entry, expected in self._cases(fmt, "LICENSE"):
+                with self.subTest(platform=platform, archive=which, fmt=fmt, case=label), \
+                        tempfile.TemporaryDirectory() as td:
+                    path, members = self._write(Path(td), platform, which, fmt)
+                    member = sorted(members)[0]
+                    entry = next(e for lbl, e, _x in self._cases(fmt, member) if lbl == label)
+                    for item in entry if isinstance(entry, list) else [entry]:
+                        if fmt == "tar":
+                            add_tar_entry(path, item)
+                        else:
+                            with warnings.catch_warnings():
+                                warnings.simplefilter("ignore")  # ZipFile warns on a duplicate name
+                                with zipfile.ZipFile(path, "a") as archive:
+                                    archive.writestr(item, b"")
+                    with self.assertRaisesRegex(rac.ContentError, expected):
+                        self._verify(path, platform, which)
+
+    def test_a_repeated_directory_is_refused_in_a_tarball(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path, _members = self._write(Path(td), "linux-x64", "sdk", "tar")
+            add_tar_entry(path, self._tar_entry("pulp-sdk-extra", "dir"))
+            add_tar_entry(path, self._tar_entry("pulp-sdk-extra", "dir"))
+            with self.assertRaisesRegex(rac.ContentError, "duplicate archive member"):
+                self._verify(path, "linux-x64", "sdk")
+
+    def test_a_file_above_a_directory_is_refused_in_either_order(self) -> None:
+        for order in ("file first", "directory first"):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as td:
+                path, _members = self._write(Path(td), "linux-x64", "sdk", "tar")
+                entries = [self._tar_entry("pulp-sdk-extra", "file"),
+                           self._tar_entry("pulp-sdk-extra/below", "dir")]
+                for entry in entries if order == "file first" else reversed(entries):
+                    add_tar_entry(path, entry)
+                with self.assertRaisesRegex(rac.ContentError, "lies under the file"):
+                    self._verify(path, "linux-x64", "sdk")
+
+    def test_a_backslash_path_is_not_credited_as_a_nested_member(self) -> None:
+        # A tarball storing "pulp-sdk\\LICENSE.md" must not stand in for
+        # "pulp-sdk/LICENSE.md": nothing rewrites a stored path.
+        with tempfile.TemporaryDirectory() as td:
+            path, members = self._write(Path(td), "linux-x64", "sdk", "tar")
+            nested = next(m for m in sorted(members) if "/" in m)
+            with tarfile.open(path, "r:gz") as source:
+                kept = [(m, source.extractfile(m).read() if m.isfile() else None)
+                        for m in source.getmembers()]
+            with tarfile.open(path, "w:gz") as target:
+                for info, data in kept:
+                    if info.name == nested:
+                        info.name = nested.replace("/", "\\")
+                    target.addfile(info, io.BytesIO(data) if data is not None else None)
+            with self.assertRaisesRegex(rac.ContentError, "unsafe archive member path"):
+                self._verify(path, "linux-x64", "sdk")
+
+    def _zip_with(self, root: Path, platform: str, which: str, patch) -> Path:
+        path, _members = self._write(root, platform, which, "zip")
+        patch(path)
+        return path
+
+    def test_zip_encryption_and_unknown_compression_are_refused(self) -> None:
+        def encrypted(path: Path) -> None:
+            data = bytearray(path.read_bytes())
+            # Set the encryption flag in the first local header and its
+            # central directory record (general-purpose flag bit 0).
+            local = data.find(b"PK\x03\x04")
+            data[local + 6] |= 0x1
+            central = data.find(b"PK\x01\x02")
+            data[central + 8] |= 0x1
+            path.write_bytes(bytes(data))
+
+        def bzip2(path: Path) -> None:
+            with zipfile.ZipFile(path, "a", compression=zipfile.ZIP_BZIP2) as archive:
+                archive.writestr("pulp-extra", b"x")
+
+        for patch, expected in ((encrypted, "encrypted zip entry"), (bzip2, "compression method 12")):
+            with self.subTest(case=expected), tempfile.TemporaryDirectory() as td:
+                path = self._zip_with(Path(td), "windows-x64", "cli", patch)
+                with self.assertRaisesRegex(rac.ContentError, expected):
+                    self._verify(path, "windows-x64", "cli")
+
+    def test_a_zip_local_header_naming_another_file_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path, members = self._write(Path(td), "windows-x64", "cli", "zip")
+            first = sorted(members)[0].encode()
+            data = bytearray(path.read_bytes())
+            local = data.find(b"PK\x03\x04")
+            start = local + 30
+            assert data[start:start + len(first)] == first
+            data[start] = ord("Q") if data[start] != ord("Q") else ord("R")
+            path.write_bytes(bytes(data))
+            with self.assertRaisesRegex(rac.ContentError, "not readable as listed"):
+                self._verify(path, "windows-x64", "cli")
+
+    def test_gzip_streams_must_be_one_complete_member(self) -> None:
+        cases = {
+            "trailing bytes": lambda raw: raw + b"trailing",
+            "a second gzip member": lambda raw: raw + gzip.compress(b"x" * 512),
+            "an appended zip": lambda raw: raw + _tiny_zip(),
+            "truncated": lambda raw: raw[:-10],
+        }
+        for label, mutate in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                path, _members = self._write(Path(td), "linux-x64", "cli", "tar")
+                path.write_bytes(mutate(path.read_bytes()))
+                with self.assertRaisesRegex(
+                        rac.ContentError, "data follows|also readable as a zip|truncated|not a valid gzip"):
+                    self._verify(path, "linux-x64", "cli")
+
+    def test_unix_members_may_not_be_group_or_world_writable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, "linux-x64")
+            member = sorted(cli)[0]
+            path = root / rac.cli_asset_name("linux-x64")
+            write_archive(path, cli, as_zip=False, platform="linux-x64",
+                          mode_overrides={member: 0o666})
+            with self.assertRaisesRegex(rac.ContentError, "group- or world-writable"):
+                self._verify(path, "linux-x64", "cli")
+
+    def test_a_windows_sdk_tarball_with_0777_modes_verifies(self) -> None:
+        # What real Windows SDK tarballs record for every entry.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _cli, sdk = make_platform(root, "windows-x64")
+            path = root / rac.sdk_asset_name("windows-x64")
+            write_archive(path, sdk, as_zip=False, platform="windows-x64",
+                          mode_overrides={name: 0o777 for name in sdk})
+            self._verify(path, "windows-x64", "sdk")
+
+    def test_a_case_variant_of_a_forbidden_sdk_member_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path, _members = self._write(Path(td), "linux-x64", "sdk", "tar")
+            info = self._tar_entry(rac.VELLUM_D15_DEVELOPMENT_RUNTIME_MEMBER.upper().replace(
+                "PULP-SDK/", "pulp-sdk/"), "file")
+            add_tar_entry(path, info)
+            with self.assertRaisesRegex(rac.ContentError, "development-only Vellum D15 runtime"):
+                self._verify(path, "linux-x64", "sdk")
+
+    def test_entry_count_and_size_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path, members = self._write(Path(td), "linux-x64", "cli", "tar")
+            with mock.patch.object(rac, "MAX_ARCHIVE_ENTRIES", len(members) - 1):
+                with self.assertRaisesRegex(rac.ContentError, "entries exceeds"):
+                    self._verify(path, "linux-x64", "cli")
+            with mock.patch.object(rac, "MAX_ARCHIVE_TOTAL_BYTES", 1):
+                with self.assertRaisesRegex(rac.ContentError, "total uncompressed size"):
+                    self._verify(path, "linux-x64", "cli")
+
+    def test_directory_modes_are_checked(self) -> None:
+        for mode, expected in ((0o1755, "setuid, setgid or sticky"), (0o777, "group- or world-writable")):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as td:
+                path, _members = self._write(Path(td), "linux-x64", "sdk", "tar")
+                info = self._tar_entry("pulp-sdk-extra-dir", "dir")
+                info.mode = mode
+                add_tar_entry(path, info)
+                with self.assertRaisesRegex(rac.ContentError, expected):
+                    self._verify(path, "linux-x64", "sdk")
+
+    def test_an_unlisted_zip_local_record_is_refused(self) -> None:
+        # A local record placed before the central directory, which the
+        # central directory does not list: another ZIP reader could still find it.
+        with tempfile.TemporaryDirectory() as td:
+            path, _members = self._write(Path(td), "windows-x64", "cli", "zip")
+            data = bytearray(path.read_bytes())
+            with zipfile.ZipFile(path) as archive:
+                start = archive.start_dir
+            hidden = _tiny_zip()
+            hidden = hidden[: hidden.find(b"PK\x01\x02")]
+            data[start:start] = hidden
+            eocd = data.rfind(b"PK\x05\x06")
+            offset = int.from_bytes(data[eocd + 16:eocd + 20], "little") + len(hidden)
+            data[eocd + 16:eocd + 20] = offset.to_bytes(4, "little")
+            path.write_bytes(bytes(data))
+            with self.assertRaisesRegex(rac.ContentError, "unlisted data"):
+                self._verify(path, "windows-x64", "cli")
+
+    def test_forbidden_member_targets_are_folded_too(self) -> None:
+        # A comparison target spelled with uppercase still matches a stored
+        # lowercase path: both sides are folded.
+        names = {"pulp-sdk/bin/browser_capture-v1/runtime.js"}
+        with mock.patch.object(rac, "SDK_IMPORTER_RUNTIME_PREFIXES",
+                               ("pulp-sdk/bin/Browser_Capture-v1/",)):
+            _ui, importer = rac.ui_from_vellum_forbidden_members(
+                names, "linux-x64", rac.DEFAULT_MATRIX)
+        self.assertEqual(importer, ["pulp-sdk/bin/browser_capture-v1/runtime.js"])
+
+    def test_signature_check_uses_the_decided_format(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cli, _sdk = make_platform(root, "darwin-arm64")
+            write_archive(root / rac.cli_asset_name("darwin-arm64"), cli, as_zip=True,
+                          platform="darwin-arm64")
+            with self.assertRaisesRegex(rac.ContentError, "must be gzip tar data"):
+                rac.verify_native_macos_signatures(root, "darwin-arm64", VERSION)
+
+    def test_bundled_node_runtimes_take_the_executable_checks(self) -> None:
+        for which, member in (("cli", "browser_capture/node"),
+                              ("sdk", "pulp-sdk/bin/browser_capture-v1/node")):
+            for mode, expected in ((0o644, "non-executable"), (0o4755, "setuid, setgid or sticky")):
+                with self.subTest(archive=which, mode=oct(mode)), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    cli, sdk = make_platform(root, "linux-x64")
+                    members = cli if which == "cli" else sdk
+                    self.assertIn(member, members)
+                    path = root / (rac.cli_asset_name("linux-x64") if which == "cli"
+                                   else rac.sdk_asset_name("linux-x64"))
+                    write_archive(path, members, as_zip=False, platform="linux-x64",
+                                  mode_overrides={member: mode})
+                    with self.assertRaisesRegex(rac.ContentError, expected):
+                        self._verify(path, "linux-x64", which)
 
 
 class StandaloneHostCapabilityContract(unittest.TestCase):

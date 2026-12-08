@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import unicodedata
+import zlib
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -147,7 +149,8 @@ CLI_UI_MODE_SCHEMA = "pulp.cli-ui-mode.v1"
 
 
 def control_standalone_host_capability_sets(ui_from_vellum: bool) -> tuple[tuple[str, ...], ...]:
-    """The capability sets a host may declare, given where the SDK's UI comes from.
+    """The capability sets a host may declare, given the UI mode resolved for the
+    archive being checked (the SDK's own for the SDK, the CLI's for the CLI).
 
     The contract composition exists only where the UI comes from Vellum, and the
     full composition (with GPU health) only where it does not; either SDK may
@@ -599,6 +602,152 @@ class Member:
     mode: int
 
 
+_ZIP_DOS_DIRECTORY = 0x10
+_S_IFMT = 0o170000
+_S_IFDIR = 0o040000
+_S_IFREG = 0o100000
+
+
+def _zip_entry_kind(info: zipfile.ZipInfo) -> str:
+    """A ZIP entry's kind from all of its metadata, which must agree.
+
+    A directory is named with a trailing slash; its Unix type, when one is
+    recorded, is a directory, and so is its DOS attribute. A file has no
+    trailing slash, a regular-file Unix type or none, and no DOS directory
+    attribute. Any other combination (a link, a device, or metadata that
+    contradicts the name) is refused as an unsupported entry.
+    """
+    unix_type = (info.external_attr >> 16) & _S_IFMT
+    dos_dir = bool(info.external_attr & _ZIP_DOS_DIRECTORY)
+    if info.filename.endswith("/"):
+        return "dir" if unix_type in (0, _S_IFDIR) else f"directory-named type {unix_type:o}"
+    if unix_type in (0, _S_IFREG) and not dos_dir:
+        return "file"
+    return f"type {unix_type:o}" + (" with a directory attribute" if dos_dir else "")
+
+
+# Generous bounds, far above any release (the largest, a Windows SDK, holds
+# about 5,000 entries and 1.8 GB), that stop a crafted archive from exhausting
+# the verifier.
+MAX_ARCHIVE_ENTRIES = 100_000
+MAX_ARCHIVE_ENTRY_BYTES = 4 * 1024**3
+MAX_ARCHIVE_TOTAL_BYTES = 16 * 1024**3
+
+
+def fold_member_path(name: str) -> str:
+    """The path as a case-insensitive, normalizing filesystem sees it: NFC,
+    case-folded, each segment without trailing dots or spaces (Windows drops
+    them). Two entries that fold alike extract to one file somewhere."""
+    return "/".join(
+        unicodedata.normalize("NFC", segment).casefold().rstrip(". ")
+        for segment in name.split("/")
+    )
+
+
+def archive_entry_path(raw: str, is_dir: bool) -> str:
+    """The entry's path, or ContentError: relative POSIX only.
+
+    One trailing slash is allowed on a directory. Refused everywhere: an empty
+    path, a backslash, a colon (a Windows drive or stream), a leading slash, and
+    an empty, "." or ".." segment. Nothing is rewritten, so the path compared
+    against the product matrix is the path the archive stores.
+    """
+    name = raw[:-1] if is_dir and raw.endswith("/") else raw
+    segments = name.split("/")
+    if (
+        not name
+        or "\\" in name
+        or ":" in name
+        or name.startswith("/")
+        or any(ord(char) < 0x20 or ord(char) == 0x7F for char in name)
+        or any(segment in ("", ".", "..") for segment in segments)
+        or any(fold_member_path(segment) in ("", ".", "..") for segment in segments)
+    ):
+        raise ContentError(f"unsafe archive member path: {raw!r}")
+    return name
+
+
+def validate_archive_entries(
+    archive_name: str, entries: list[tuple[str, str, int]]
+) -> dict[str, "Member"]:
+    """Check every entry, then return the regular files as members.
+
+    An entry is a regular file or a directory, with a safe path. No path
+    appears twice, whatever the kinds, and no file is an ancestor of another
+    entry. All of it holds before any inventory check, so nothing is set aside
+    unchecked.
+    """
+    if len(entries) > MAX_ARCHIVE_ENTRIES:
+        raise ContentError(
+            f"{archive_name}: {len(entries)} entries exceeds the {MAX_ARCHIVE_ENTRIES} limit"
+        )
+    kinds: dict[str, str] = {}
+    members: dict[str, Member] = {}
+    for raw_name, kind, mode in entries:
+        if kind not in ("file", "dir"):
+            raise ContentError(
+                f"{archive_name}: unsupported archive entry {raw_name!r} ({kind}); "
+                "a release archive holds regular files and directories only"
+            )
+        name = archive_entry_path(raw_name, kind == "dir")
+        # Paths are compared folded, so a case, Unicode-normalization or
+        # trailing-dot variant counts as the same path.
+        folded = fold_member_path(name)
+        if folded in kinds:
+            raise ContentError(f"{archive_name}: duplicate archive member {name!r}")
+        kinds[folded] = kind
+        if kind == "file":
+            members[name] = Member(name, raw_name, mode)
+    for folded in kinds:
+        parts = folded.split("/")
+        for depth in range(1, len(parts)):
+            ancestor = "/".join(parts[:depth])
+            if kinds.get(ancestor) == "file":
+                raise ContentError(
+                    f"{archive_name}: archive entry {folded!r} lies under the file {ancestor!r}"
+                )
+    return members
+
+
+def _require_contiguous_zip_records(path: Path, archive: zipfile.ZipFile) -> None:
+    """The local records are exactly the central directory's entries, back to
+    back from offset 0 up to the central directory: no local record (and so no
+    content another ZIP reader might list) hides between or before them."""
+    infos = sorted(archive.infolist(), key=lambda info: info.header_offset)
+    position = 0
+    with path.open("rb") as handle:
+        for info in infos:
+            if info.header_offset != position:
+                raise ContentError(
+                    f"{path.name}: unlisted data before zip entry {info.filename!r}"
+                )
+            handle.seek(info.header_offset)
+            header = handle.read(30)
+            if len(header) != 30 or header[:4] != b"PK\x03\x04":
+                raise ContentError(f"{path.name}: bad local header for {info.filename!r}")
+            name_length = int.from_bytes(header[26:28], "little")
+            extra_length = int.from_bytes(header[28:30], "little")
+            position = info.header_offset + 30 + name_length + extra_length + info.compress_size
+            if info.flag_bits & 0x08:
+                # A data descriptor follows: optional signature, CRC, then
+                # 4- or 8-byte sizes.
+                handle.seek(position)
+                head = handle.read(4)
+                position += 4 if head == b"PK\x07\x08" else 0
+                position += 4 + (16 if info.file_size >= 0xFFFFFFFF or info.compress_size >= 0xFFFFFFFF else 8)
+    if position != archive.start_dir:
+        raise ContentError(f"{path.name}: unlisted data before the zip central directory")
+
+
+def _count_entry_size(archive_name: str, entry: str, size: int, total: int) -> int:
+    if size > MAX_ARCHIVE_ENTRY_BYTES:
+        raise ContentError(f"{archive_name}: entry {entry!r} exceeds the per-entry size limit")
+    total += size
+    if total > MAX_ARCHIVE_TOTAL_BYTES:
+        raise ContentError(f"{archive_name}: total uncompressed size exceeds the limit")
+    return total
+
+
 class Archive:
     """Format-neutral, path-safe archive reader.
 
@@ -618,61 +767,76 @@ class Archive:
             raise ContentError(f"{path.name}: unknown archive format {fmt!r}")
         self._zip: zipfile.ZipFile | None = None
         self._tar: tarfile.TarFile | None = None
-        # Every entry is (raw name, kind, mode). A release archive holds regular
-        # files and directories only: a link or a special entry would publish
-        # content the product matrix never names, so it is refused rather than
-        # skipped, and paths are compared across every entry before the
-        # directories are set aside.
+        # Every entry is (raw name, kind, mode), classified from the format's own
+        # metadata, then checked by one validator for both formats.
         entries: list[tuple[str, str, int]] = []
         if fmt == "zip":
             try:
                 self._zip = zipfile.ZipFile(path)
             except (zipfile.BadZipFile, OSError) as exc:
                 raise ContentError(f"{path.name}: not a readable zip archive") from exc
+            total = 0
             for info in self._zip.infolist():
-                unix_type = (info.external_attr >> 16) & 0o170000
-                if info.is_dir():
-                    kind = "dir"
-                elif unix_type in (0, 0o100000):
-                    kind = "file"
-                else:
-                    kind = f"type {unix_type:o}"
-                entries.append((info.filename, kind, (info.external_attr >> 16) & 0o7777))
+                if info.flag_bits & 0x1:
+                    raise ContentError(f"{path.name}: encrypted zip entry {info.filename!r}")
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ContentError(
+                        f"{path.name}: zip entry {info.filename!r} uses compression "
+                        f"method {info.compress_type}; only stored and deflate are accepted"
+                    )
+                total = _count_entry_size(path.name, info.filename, info.file_size, total)
+                entries.append((info.filename, _zip_entry_kind(info),
+                                (info.external_attr >> 16) & 0o7777))
         else:
             try:
                 self._tar = tarfile.open(path, "r:gz")
             except (tarfile.TarError, OSError) as exc:
                 raise ContentError(f"{path.name}: not a readable gzip tar archive") from exc
+            total = 0
             for info in self._tar.getmembers():
-                if info.isfile():
+                # Only plain regular files: tarfile's isreg() also admits
+                # contiguous and GNU sparse entries, whose extracted bytes the
+                # reader would not read back the same way.
+                if info.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and not info.issparse():
                     kind = "file"
-                elif info.isdir():
+                elif info.type == tarfile.DIRTYPE:
                     kind = "dir"
                 elif info.issym():
                     kind = "symlink"
                 elif info.islnk():
                     kind = "hard link"
                 else:
-                    kind = "special entry"
+                    kind = f"special entry (type {info.type!r})"
+                total = _count_entry_size(path.name, info.name, info.size, total)
                 # The full mode, special bits included: an exact mode check
                 # must see a setuid, setgid or sticky bit, not a stripped mode.
                 entries.append((info.name, kind, info.mode & 0o7777))
+        self.members = validate_archive_entries(path.name, entries)
+        self.folded_names = frozenset(fold_member_path(name) for name in self.members)
+        # Every entry's mode, directories included, for the archive-wide mode
+        # checks (the members map holds files only).
+        self.entry_modes = {
+            archive_entry_path(raw, kind == "dir"): mode for raw, kind, mode in entries
+        }
+        if self._zip is not None:
+            _require_contiguous_zip_records(path, self._zip)
+            # Open every entry, so a local header whose name differs from the
+            # central directory's, or bytes that fail their CRC, are refused
+            # here rather than only for the members something later reads.
+            for info in self._zip.infolist():
+                if info.is_dir():
+                    continue
+                try:
+                    self._zip.read(info)
+                except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+                    raise ContentError(
+                        f"{path.name}: zip entry {info.filename!r} is not readable as "
+                        f"listed: {exc}"
+                    ) from exc
 
-        seen: dict[str, str] = {}
-        members: dict[str, Member] = {}
-        for raw_name, kind, mode in entries:
-            name = self._safe_name(raw_name)
-            if kind not in ("file", "dir"):
-                raise ContentError(
-                    f"{path.name}: unsupported archive entry {name!r} ({kind}); "
-                    "a release archive holds regular files and directories only"
-                )
-            if name in seen and (kind == "file" or seen[name] == "file"):
-                raise ContentError(f"{path.name}: duplicate archive member {name!r}")
-            seen[name] = kind
-            if kind == "file":
-                members[name] = Member(name, raw_name, mode)
-        self.members = members
+    def has_folded(self, name: str) -> bool:
+        """Whether a member folds to the same path as `name`."""
+        return fold_member_path(name) in self.folded_names
 
     @property
     def preserves_modes(self) -> bool:
@@ -680,11 +844,7 @@ class Archive:
 
     @staticmethod
     def _safe_name(raw: str) -> str:
-        normalized = raw.replace("\\", "/").removeprefix("./").rstrip("/")
-        path = PurePosixPath(normalized)
-        if not normalized or path.is_absolute() or ".." in path.parts:
-            raise ContentError(f"unsafe archive member path: {raw!r}")
-        return path.as_posix()
+        return archive_entry_path(raw, raw.endswith("/"))
 
     def read(self, name: str, *, limit: int = 1024 * 1024) -> bytes:
         if name not in self.members:
@@ -722,6 +882,26 @@ _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
 _GZIP_MAGIC = b"\x1f\x8b"
 
 
+def _require_single_gzip_member(path: Path) -> None:
+    """The file is exactly one gzip member that ends at the end of the file:
+    no concatenated members and no trailing bytes another reader could see."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            if decompressor.eof:
+                raise ContentError(f"{path.name}: data follows the gzip stream")
+            try:
+                decompressor.decompress(chunk, 64 * 1024 * 1024)
+                while decompressor.unconsumed_tail:
+                    decompressor.decompress(decompressor.unconsumed_tail, 64 * 1024 * 1024)
+            except zlib.error as exc:
+                raise ContentError(f"{path.name}: not a valid gzip stream: {exc}") from exc
+    if not decompressor.eof:
+        raise ContentError(f"{path.name}: truncated gzip stream")
+    if decompressor.unused_data:
+        raise ContentError(f"{path.name}: data follows the gzip stream")
+
+
 def _archive_head(path: Path) -> bytes:
     with path.open("rb") as handle:
         return handle.read(4)
@@ -750,6 +930,12 @@ def require_archive_format(path: Path, platform: str, *, sdk: bool) -> str:
             f"{path.name}: {platform} release archive must be {expected} data, "
             f"found {head.hex() or 'an empty file'}"
         )
+    if is_gzip:
+        _require_single_gzip_member(path)
+        # A file can carry both a gzip stream and a ZIP central directory; a
+        # ZIP reader would then see other content than the tar reader checked.
+        if zipfile.is_zipfile(path):
+            raise ContentError(f"{path.name}: gzip tar data that is also readable as a zip")
     # The one decision the archive reader then uses: it never re-detects.
     return "zip" if is_zip else "tar"
 
@@ -1004,16 +1190,16 @@ def ui_from_vellum_forbidden_members(
     names: set[str], platform: str, matrix: ProductMatrix
 ) -> tuple[list[str], list[str]]:
     """(Pulp UI archives, importer members) an SDK whose UI comes from Vellum ships anyway."""
+    folded = {fold_member_path(name) for name in names}
     ui_archives = sorted(
         sdk_library_member(stem, platform)
         for stem in matrix.ui_from_vellum_absent_library_stems
-        if sdk_library_member(stem, platform) in names
+        if fold_member_path(sdk_library_member(stem, platform)) in folded
     )
-    importer = f"pulp-sdk/{importer_path(platform).as_posix()}"
+    importer = fold_member_path(f"pulp-sdk/{importer_path(platform).as_posix()}")
+    prefixes = tuple(fold_member_path(p) for p in SDK_IMPORTER_RUNTIME_PREFIXES)
     importer_members = sorted(
-        name
-        for name in names
-        if name == importer or name.startswith(SDK_IMPORTER_RUNTIME_PREFIXES)
+        name for name in folded if name == importer or name.startswith(prefixes)
     )
     return ui_archives, importer_members
 
@@ -1197,6 +1383,34 @@ def installed_pulp_libraries(names: set[str], platform: str) -> set[str]:
     return result
 
 
+def require_member_modes(archive: Archive, platform: str) -> None:
+    """No member carries a setuid, setgid or sticky bit, and on Unix platforms
+    none is group- or world-writable. Windows archives record 0o777 for
+    everything (Windows has no such bits), so only the special bits apply."""
+    if not archive.preserves_modes:
+        return
+    special = sorted(name for name, mode in archive.entry_modes.items() if mode & 0o7000)
+    if special:
+        raise ContentError(
+            f"{archive.path.name}: member(s) with a setuid, setgid or sticky bit: {special[:10]}"
+        )
+    if not platform.startswith("windows-"):
+        writable = sorted(name for name, mode in archive.entry_modes.items() if mode & 0o022)
+        if writable:
+            raise ContentError(
+                f"{archive.path.name}: group- or world-writable member(s): {writable[:10]}"
+            )
+
+
+def bundled_runtime_members(expected: frozenset[str] | set[str]) -> frozenset[str]:
+    """The bundled Node runtimes among an archive's required members; they ship
+    as executables, so they take the same mode checks as the product binaries."""
+    return frozenset(
+        name for name in expected
+        if name.endswith(("browser_capture/node", "browser_capture-v1/node"))
+    )
+
+
 def require_executable(archive: Archive, names: frozenset[str]) -> None:
     # ZIPs created by Compress-Archive do not retain POSIX modes; Windows has no
     # executable bit contract. Unix tarballs do, and installers rely on it.
@@ -1365,6 +1579,7 @@ def verify_cli_archive(
 ) -> None:
     fmt = require_archive_format(path, platform, sdk=False)
     with Archive(path, fmt) as archive:
+        require_member_modes(archive, platform)
         expected = cli_members(platform, matrix, version)
         actual = set(archive.members)
         missing = sorted(expected - actual)
@@ -1378,7 +1593,9 @@ def verify_cli_archive(
             verify_cli_runtime_bytes(archive, expected, source_root)
         if not platform.startswith("windows-"):
             require_executable(
-                archive, cli_binary_members(platform, matrix, version)
+                archive,
+                cli_binary_members(platform, matrix, version)
+                | bundled_runtime_members(expected),
             )
         # From the floor on, the CLI records the mode its own build used and
         # its host is judged by that; before it, by the mode the caller passes.
@@ -1406,8 +1623,11 @@ def verify_sdk_archive(
 ) -> None:
     fmt = require_archive_format(path, platform, sdk=True)
     with Archive(path, fmt) as archive:
+        require_member_modes(archive, platform)
         names = set(archive.members)
-        if VELLUM_D15_DEVELOPMENT_RUNTIME_MEMBER in names:
+        # Denylists compare folded paths, so a case or normalization variant of
+        # a forbidden member is still found.
+        if archive.has_folded(VELLUM_D15_DEVELOPMENT_RUNTIME_MEMBER):
             raise ContentError(
                 f"{path.name}: development-only Vellum D15 runtime is in a "
                 "production SDK release archive"
@@ -1419,7 +1639,7 @@ def verify_sdk_archive(
             raise ContentError(f"{path.name}: missing SDK product(s): {missing}")
         if ui_from_vellum:
             ui_archives, importer_members = ui_from_vellum_forbidden_members(
-                names, platform, matrix
+                set(archive.folded_names), platform, matrix
             )
             if ui_archives:
                 raise ContentError(
@@ -1442,7 +1662,7 @@ def verify_sdk_archive(
                         f"{path.name}: {member} differs from the selected release catalog digest"
                     )
         if (
-            CONTROL_BROKER_SDK_MEMBER in names
+            archive.has_folded(CONTROL_BROKER_SDK_MEMBER)
             and not control_broker_required(platform, matrix, version)
         ):
             raise ContentError(
@@ -1450,9 +1670,10 @@ def verify_sdk_archive(
                 f"{CONTROL_BROKER_SDK_MEMBER}"
             )
         stale_standalone_host = {
-            CONTROL_STANDALONE_HOST_SDK_MEMBER,
-            CONTROL_STANDALONE_HOST_SDK_MANIFEST,
-        } & names
+            member
+            for member in (CONTROL_STANDALONE_HOST_SDK_MEMBER, CONTROL_STANDALONE_HOST_SDK_MANIFEST)
+            if archive.has_folded(member)
+        }
         if stale_standalone_host and not control_standalone_host_required(
             platform, matrix, version
         ):
@@ -1461,7 +1682,7 @@ def verify_sdk_archive(
                 f"{sorted(stale_standalone_host)}"
             )
 
-        actual_libraries = installed_pulp_libraries(names, platform)
+        actual_libraries = installed_pulp_libraries(set(archive.folded_names), platform)
         expected_libraries = expected_pulp_libraries(platform, matrix, ui_from_vellum)
         missing_libraries = sorted(expected_libraries - actual_libraries)
         stale_libraries = sorted(actual_libraries - expected_libraries)
@@ -1618,7 +1839,11 @@ def verify_sdk_archive(
                     f"{path.name}: invalid agent capability handoff: {exc}"
                 ) from exc
         if not platform.startswith("windows-"):
-            require_executable(archive, sdk_binary_members(platform, matrix, version))
+            require_executable(
+                archive,
+                sdk_binary_members(platform, matrix, version)
+                | bundled_runtime_members(required),
+            )
         if control_standalone_host_required(platform, matrix, version):
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MEMBER, 0o700)
             require_mode(archive, CONTROL_STANDALONE_HOST_SDK_MANIFEST, 0o600)
@@ -1662,7 +1887,9 @@ def verify_native_macos_signatures(
     with tempfile.TemporaryDirectory(prefix="pulp-release-signatures-") as td:
         root = Path(td)
         for asset_name, members in targets.items():
-            with Archive(asset_dir / asset_name) as archive:
+            asset = asset_dir / asset_name
+            fmt = require_archive_format(asset, platform, sdk=asset_name.startswith("pulp-sdk-"))
+            with Archive(asset, fmt) as archive:
                 for member in sorted(members):
                     data = archive.read(member, limit=256 * 1024 * 1024)
                     target = root / asset_name / member

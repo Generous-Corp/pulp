@@ -1791,12 +1791,20 @@ mode. Judging it by the SDK's mode instead failed the first Vellum-default
 release: its CLI host rightly declared GPU health. A matrix without
 `ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
 
-The verifier reads each archive's format from its bytes: gzip tar everywhere
-except Windows, whose CLI is a ZIP and whose SDK keeps the `.tar.gz` name over
-ZIP or tar data. A ZIP under a Unix name is refused, because it carries no
-modes for the executable and Standalone host checks. Archives hold regular
-files and directories only; a symlink, hard link or special entry, or a path
-that appears twice (a directory included), is refused rather than skipped.
+The verifier reads each archive's format from its bytes, and the archive reader
+uses that one decision: gzip tar everywhere except Windows, whose CLI is a ZIP
+and whose SDK keeps the `.tar.gz` name over ZIP or tar data. A gzip archive must
+be exactly one gzip member ending at end of file and must not also parse as a
+ZIP. Every entry passes one validator before any inventory check: only plain
+regular files and directories (no link, device, contiguous or sparse entry, and
+ZIP metadata that agrees with the name); a relative POSIX path with no
+backslash, colon, control character, or empty, `.` or `..` segment; no path that
+repeats after case, Unicode and trailing-dot folding; and no entry under a file.
+No member may carry a setuid, setgid or sticky bit, and Unix members may not be
+group- or world-writable (Windows archives record 0o777 and are exempt). ZIP
+entries are read in full (encryption and methods other than stored and deflate
+are refused), and entry counts and sizes are capped. Denylists compare folded
+paths.
 
 ### Shipyard pin: one source of truth
 
