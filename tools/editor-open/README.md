@@ -63,10 +63,13 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   change, or a step A's own runs do not reproduce (a mode or mix that is not a host parameter),
   plus the step on either side of each. A faster editor applies the same changes earlier, which a
   whole-render null reads as an audio difference. A per-step difference in when audio changes is
-  not seen here, which is why overruns and render errors stay separate gates. The lag found at
-  the first input event can sit a sample off the steady carrier, since that event lands at a
-  different offset within an audio block on each run, so the lag is refined within 2 samples
-  over the steady frames. The gate row records each run's event lag, refined lag and shift.
+  not seen here, which is why overruns and render errors stay separate gates. Each steady step is
+  judged on A's step bounds against B's frames inside B's own steady steps, so the tail of a
+  change between two steps does not count. Two alignments are scored per step, each refined
+  within 2 samples: the audio start (audio nothing scripted touches stays locked to it) and the
+  first input event; the better one counts, and the residual is pooled over the steps so a
+  dropout in one step still fails. The gate row records each run's event lag, chosen lag and
+  shift.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
   each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
   Each run records whether the detail was requested and each step whether its reading succeeded.
