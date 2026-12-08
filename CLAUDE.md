@@ -1100,6 +1100,8 @@ for the real guidance. If nothing here fits, say so — then hand-roll.
 
 **build** — build and test only what a diff touches
 - Build or test only what your diff touches — the selection behind `pulp build/dev/loop/test` in a source checkout (projection lives in changed_surface_inventory.py). → `pulp affected`
+- Before removing a legacy Pulp UI subsystem, regenerate its consumer inventory. → `tools/scripts/pulp_ui_deletion_inventory.py`
+  - ⚠ **Cannot see:** Static references require configured build and link verification.
 - Starting a new worktree that a sibling worktree a few commits away has already built — seed its build dir by APFS clone + retarget instead of paying the full configure, compile and link again. → `pulp build`
   - ⚠ **Cannot see:** Removes gratuitous work only. A binary is trusted only if it does not embed the donor path, so `-D` defines that carry the source dir (and `__FILE__` without ccache's base_dir) recompile as usual; a Debug donor with `-g` embeds the path in every object and gains nothing. The closing `ninja -n` count is the receipt, not a proof the outputs are right — the tests are.
 
