@@ -1625,11 +1625,12 @@ def verify_platform(
         if not path.is_file():
             raise ContentError(f"missing release archive: {path.name}")
     # The CLI and the SDK are separate builds (release-cli builds the CLI in
-    # build/ and the SDK in build-sdk/), so they can differ in UI mode. A CLI
-    # archive at or past cli_ui_mode_floor records its own mode and is judged by
-    # it; an older one predates the Vellum UI mode, and the SDK's mode stands in.
-    with Archive(sdk) as sdk_archive:
-        ui_from_vellum = sdk_ui_from_vellum(sdk_archive)
+    # build/ and the SDK in build-sdk/), so they can differ in UI mode, and the
+    # SDK's mode says nothing about the CLI's. A CLI archive at or past
+    # cli_ui_mode_floor records its own mode and is judged by it. Below the
+    # floor the CLI is judged as a build with Pulp's own UI: release-cli
+    # configures build/ without the Vellum UI mode, so its Standalone host holds
+    # the full composition even beside a Vellum-mode SDK.
     verify_cli_archive(
         cli,
         platform,
@@ -1637,7 +1638,7 @@ def verify_platform(
         matrix,
         expected_registry_digest,
         source_root,
-        ui_from_vellum=ui_from_vellum,
+        ui_from_vellum=False,
     )
     verify_sdk_archive(
         sdk, platform, version, source_sha, matrix, expected_registry_digest
