@@ -290,6 +290,8 @@ int main(int argc, char** argv) {
                              got.period == pol.period;
             }
             std::vector<float> il(block), ir(block), ol(block), orr(block);
+            std::vector<MidiOutEvent> midi_block;
+            midi_block.reserve(256);
             float* in[2] = {il.data(), ir.data()};
             float* ob[2] = {ol.data(), orr.data()};
             uint64_t frame = 0, blocks = 0;
@@ -312,8 +314,11 @@ int main(int argc, char** argv) {
                 const bool ok = pl->process(in, ob, block, on, false);
                 const double d = now_ms() - t0;
                 const double c = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - c0) / 1e6;
+                pl->take_midi_out(&midi_block);
                 {
                     std::lock_guard<std::mutex> lk(g_block_mu);
+                    for (const MidiOutEvent& e : midi_block)
+                        g_midi.push_back({g_blocks.size(), e});
                     g_blocks.push_back({t0, d, c, ok});
                 }
                 // A failed block's buffers hold whatever the plug-in left there: never output.
@@ -749,6 +754,14 @@ int main(int argc, char** argv) {
         j.str("plugin", pl->name()).str("format", format).str("bundle", bundle);
         j.num("rate", rate, 1).integer("block", block).num("load_ms", load_ms, 2);
         j.num("latency_samples", latency, 1).num("editor_open_ms", editor_open_ms, 2);
+        const Plugin::BusLayout layout = pl->bus_layout();
+        if (layout.audio_out >= 0)
+            j.obj("bus_layout")
+                .integer("audio_in", layout.audio_in)
+                .integer("audio_out", layout.audio_out)
+                .integer("note_in", layout.note_in)
+                .integer("note_out", layout.note_out)
+                .end_obj();
         j.num("editor_first_frame_ms", first_frame_ms, 2).str("editor", editor_note);
         j.num("output_rms_db", rms_db, 2).num("output_rms_db_editor_closed", rms_closed_db, 2);
         j.boolean("state_ok", state_ok).str("state", state_note);
@@ -861,6 +874,31 @@ int main(int argc, char** argv) {
             j.integer("blocks_over_budget", over)
                 .integer("blocks_over_budget_waiting", over_waiting);
             j.integer("render_errors", render_errors).integer("block_count", (long long)bl.size());
+            // The MIDI the plug-in emitted in this step's blocks, as [frame, status, data1, data2]
+            // with the frame counted from the step's first block. Written for a plug-in with note
+            // outputs only, so an audio plug-in's record is unchanged.
+            if (layout.note_out > 0) {
+                std::lock_guard<std::mutex> lk(g_block_mu);
+                size_t first = g_blocks.size();
+                for (size_t k = 0; k < g_blocks.size(); ++k)
+                    if (g_blocks[k].t_ms >= s.start_ms && g_blocks[k].t_ms < s.end_ms) {
+                        first = k;
+                        break;
+                    }
+                j.arr("midi_out");
+                for (const MidiRec& m : g_midi) {
+                    if (m.block < first || m.block >= g_blocks.size() ||
+                        !(g_blocks[m.block].t_ms >= s.start_ms && g_blocks[m.block].t_ms < s.end_ms))
+                        continue;
+                    j.arr()
+                        .integer(nullptr, (long long)((m.block - first) * block + m.ev.offset))
+                        .integer(nullptr, m.ev.status)
+                        .integer(nullptr, m.ev.data1)
+                        .integer(nullptr, m.ev.data2)
+                        .end_arr();
+                }
+                j.end_arr();
+            }
             // Percentiles of an empty sample are left out, never written as 0: a step with no
             // audio blocks, fewer than two screen updates or no CPU frame has no such value.
             if (!bl_cpu.empty())

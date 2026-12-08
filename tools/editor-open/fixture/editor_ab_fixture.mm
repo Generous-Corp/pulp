@@ -34,6 +34,10 @@
 //                         layer shows a uniform fill meanwhile.
 //   attach_fail           set_parent fails.
 //   reopen_fail           set_parent succeeds the first time and fails on every reopen.
+//   midi_only             a MIDI-only plug-in: no audio ports, one note port each way. Every 100
+//                         blocks it emits note 60 (velocity 100) at frame 5, and its note-off at
+//                         frame 5 fifty blocks later.
+//   midi_no_ports         no audio ports and no note ports: nothing a host can measure.
 //   no_factory            the entry returns no plug-in factory.
 //   empty_factory         the factory lists no plug-ins.
 // The descriptor name holds a quote and a backslash so the probe's JSON escaping is exercised;
@@ -465,8 +469,11 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* is) {
 }
 const clap_plugin_state_t kState{state_save, state_load};
 
+bool midi_mode() {
+    return mode("midi_only") || mode("midi_no_ports");
+}
 uint32_t ports_count(const clap_plugin_t*, bool) {
-    return 1;
+    return midi_mode() ? 0 : 1;
 }
 bool ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_audio_port_info_t* info) {
     if (i != 0)
@@ -481,6 +488,36 @@ bool ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_audio_port_
     return true;
 }
 const clap_plugin_audio_ports_t kPorts{ports_count, ports_get};
+
+uint32_t note_ports_count(const clap_plugin_t*, bool) {
+    return mode("midi_only") ? 1 : 0;
+}
+bool note_ports_get(const clap_plugin_t*, uint32_t i, bool is_input, clap_note_port_info_t* info) {
+    if (i != 0 || !mode("midi_only"))
+        return false;
+    *info = {};
+    info->id = is_input ? 2 : 3;
+    info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+    info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+    std::strncpy(info->name, is_input ? "notes in" : "notes out", sizeof info->name - 1);
+    return true;
+}
+const clap_plugin_note_ports_t kNotePorts{note_ports_count, note_ports_get};
+
+// midi_only's output: note 60 on at frame 5 of every hundredth block, off fifty blocks later.
+void emit_midi(const clap_process_t* pr, uint64_t b) {
+    if (b % 100 != 0 && b % 100 != 50)
+        return;
+    clap_event_note_t e{};
+    e.header = {sizeof(e), 5, CLAP_CORE_EVENT_SPACE_ID,
+                (uint16_t)(b % 100 == 0 ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0};
+    e.note_id = -1;
+    e.port_index = 0;
+    e.channel = 0;
+    e.key = 60;
+    e.velocity = b % 100 == 0 ? 100.0 / 127.0 : 0.0;
+    pr->out_events->try_push(pr->out_events, &e.header);
+}
 
 // GUI.
 bool gui_api(const clap_plugin_t*, const char* api, bool floating) {
@@ -624,6 +661,10 @@ clap_process_status p_process(const clap_plugin_t* p, const clap_process_t* pr) 
     Fixture* f = fx(p);
     apply_events(f, pr->in_events);
     const uint64_t b = f->blocks++;
+    if (midi_mode()) {
+        emit_midi(pr, b);
+        return CLAP_PROCESS_CONTINUE;
+    }
     if (pr->audio_outputs_count < 1 || pr->audio_inputs_count < 1)
         return CLAP_PROCESS_ERROR;
     const bool fail = mode("render_fail") && b >= 50 && b % 4 == 0;
@@ -643,6 +684,8 @@ const void* p_ext(const clap_plugin_t*, const char* id) {
         return &kState;
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS))
         return &kPorts;
+    if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS))
+        return &kNotePorts;
     if (!std::strcmp(id, CLAP_EXT_GUI))
         return &kGui;
     return nullptr;

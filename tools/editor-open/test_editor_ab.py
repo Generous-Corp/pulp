@@ -1613,7 +1613,7 @@ def midi_run(events=None, layout=MIDI_LAYOUT, **over):
     knob step as [frame, status, data1, data2]."""
     r = run(**over)
     r["bus_layout"] = dict(layout)
-    r["audio_block"] = 64
+    r["block"] = 64
     for s in r["steps"]:
         s["midi_out"] = []
     knob = next(s for s in r["steps"] if s["name"] == "knob")

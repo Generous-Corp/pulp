@@ -260,6 +260,38 @@ def setup_failures_exit_3(ctx):
 
 
 @case()
+def midi_only_plugins_report_their_buses_and_notes(ctx):
+    """A plug-in with no audio output but note output ports is measured by the MIDI it emits: the
+    record names the buses, each step lists the notes with their frames, and the audio is silence.
+    A plug-in with neither audio nor note outputs is still refused at setup."""
+    f = []
+    rc, d, err, run_dir = ctx.run("midi_only")
+    d = observed(f, "midi_only", rc, d, err)
+    if d:
+        check(f, d.get("bus_layout") == {"audio_in": 0, "audio_out": 0, "note_in": 1, "note_out": 1},
+              f"midi_only bus_layout {d.get('bus_layout')!r}")
+        events = [e for s in d["steps"] for e in s.get("midi_out", [])]
+        ons = [e for e in events if e[1:] == [0x90, 60, 100]]
+        offs = [e for e in events if e[1:] == [0x80, 60, 0]]
+        check(f, len(ons) >= 1 and len(offs) >= 1,
+              f"midi_only: expected note 60 on and off, got {events[:6]!r} ({len(events)} events)")
+        check(f, all(e[1:] in ([0x90, 60, 100], [0x80, 60, 0]) for e in events),
+              f"midi_only: unexpected events {[e for e in events if e[1:] not in ([0x90, 60, 100], [0x80, 60, 0])][:4]!r}")
+        check(f, all(s.get("midi_out") is not None for s in d["steps"]), "midi_only: a step without midi_out")
+        peak, n = wav_peak(run_dir / "out.wav")
+        check(f, n > 0 and peak == 0, f"midi_only: output is not silence (peak {peak}, {n} samples)")
+    rc, d, err, _ = ctx.run("good")
+    d = observed(f, "good (audio)", rc, d, err)
+    if d:
+        check(f, d.get("bus_layout", {}).get("audio_out") == 2, f"good bus_layout {d.get('bus_layout')!r}")
+        check(f, all("midi_out" not in s for s in d["steps"]), "good: an audio plug-in's steps carry midi_out")
+    rc, d, err, _ = ctx.run("midi_no_ports", timeout=30)
+    check(f, rc == 3 and d is None and "no audio output port and no note output port" in err,
+          f"midi_no_ports: exit {rc}, wrote JSON {d is not None}, stderr {err.strip()[-200:]!r}")
+    return f
+
+
+@case()
 def rt_audio_reports_whether_it_applied(ctx):
     """rt_audio says whether the time-constraint policy was asked for and whether it took."""
     f = []

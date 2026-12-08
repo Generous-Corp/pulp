@@ -1171,7 +1171,7 @@ def midi_output_verdict(a_runs, b_runs):
     range. Returns (verdict, evidence)."""
     from collections import Counter
 
-    block = int(a_runs[0].get("audio_block") or 0)
+    block = int(a_runs[0].get("block") or 0)
     tol = max(block, 1)
     probs, exact, ranged = [], 0, []
 

@@ -98,8 +98,19 @@ struct BlockRec {
     double cpu_ms; // audio thread CPU time inside process(); wall far above it means waiting
     bool ok;       // false: the plug-in reported the block failed
 };
+// MIDI a plug-in emitted in one block, as status and data bytes at a frame offset in the block.
+struct MidiOutEvent {
+    uint32_t offset;
+    uint8_t status, data1, data2;
+};
+// The same event, kept with the index of the block it came from (g_blocks' index).
+struct MidiRec {
+    uint64_t block;
+    MidiOutEvent ev;
+};
 std::mutex g_block_mu;
 std::vector<BlockRec> g_blocks;
+std::vector<MidiRec> g_midi; // guarded by g_block_mu
 std::atomic<bool> g_audio_run{false};
 double g_budget_ms = 0;
 
@@ -431,6 +442,18 @@ struct Plugin {
     // Render one block: in/out are 2 channels of `n` floats. False when the plug-in reports the
     // block failed; that block's output is not used.
     virtual bool process(float** in, float** out, uint32_t n, bool note_on, bool note_off) = 0;
+    // MIDI emitted by the last process() call; formats that do not collect it report none.
+    virtual void take_midi_out(std::vector<MidiOutEvent>* out) {
+        out->clear();
+    }
+    // The buses prepare() negotiated: audio channels on the main ports and note ports, each way;
+    // -1 where the format does not report them.
+    struct BusLayout {
+        int audio_in = -1, audio_out = -1, note_in = -1, note_out = -1;
+    };
+    virtual BusLayout bus_layout() {
+        return {};
+    }
     virtual std::map<uint32_t, double> params() = 0;
     virtual bool set_param(uint32_t id, double v) = 0;
     virtual NSView* open_editor(NSSize* size) = 0; // returns the view, parented by caller

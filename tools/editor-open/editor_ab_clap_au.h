@@ -30,7 +30,23 @@ uint32_t in_size(const clap_input_events_t* l) {
 const clap_event_header_t* in_get(const clap_input_events_t* l, uint32_t i) {
     return ((ClapEvents*)l->ctx)->list[i];
 }
-bool out_push(const clap_output_events_t*, const clap_event_header_t*) {
+// Output events: notes and raw MIDI are kept as status and data bytes; everything else (parameter
+// gestures, values) is accepted and dropped.
+bool out_push(const clap_output_events_t* l, const clap_event_header_t* h) {
+    auto* out = (std::vector<MidiOutEvent>*)l->ctx;
+    if (!out || h->space_id != CLAP_CORE_EVENT_SPACE_ID)
+        return true;
+    if (h->type == CLAP_EVENT_NOTE_ON || h->type == CLAP_EVENT_NOTE_OFF) {
+        const auto* e = (const clap_event_note_t*)h;
+        const double v = std::clamp(e->velocity, 0.0, 1.0);
+        const uint8_t status =
+            (uint8_t)((h->type == CLAP_EVENT_NOTE_ON ? 0x90 : 0x80) | (std::max<int16_t>(e->channel, 0) & 0x0F));
+        out->push_back({h->time, status, (uint8_t)(std::max<int16_t>(e->key, 0) & 0x7F),
+                        (uint8_t)std::lround(v * 127.0)});
+    } else if (h->type == CLAP_EVENT_MIDI) {
+        const auto* e = (const clap_event_midi_t*)h;
+        out->push_back({h->time, e->data[0], e->data[1], e->data[2]});
+    }
     return true;
 }
 
@@ -84,18 +100,31 @@ struct ClapPlugin : Plugin {
         return lat ? (double)lat->get(p) : -1;
     }
     // Audio ports: the main input (if any) and the main output must be stereo; other ports get
-    // silent inputs and scratch outputs of their own channel counts.
+    // silent inputs and scratch outputs of their own channel counts. A plug-in with no audio
+    // output is measured only when it has note output ports (a MIDI-only plug-in); its audio is
+    // silence and its output is the MIDI it emits.
     std::vector<uint32_t> in_ch, out_ch;
     std::vector<float> scratch;
+    std::vector<MidiOutEvent> midi_out;
+    int note_in = 0, note_out = 0;
+    void take_midi_out(std::vector<MidiOutEvent>* out) override {
+        out->swap(midi_out);
+        midi_out.clear();
+    }
+    BusLayout bus_layout() override {
+        return {in_ch.empty() ? 0 : (int)in_ch[0], out_ch.empty() ? 0 : (int)out_ch[0], note_in,
+                note_out};
+    }
     bool prepare(double rate, uint32_t block, std::string* err) override {
-        auto* ap = (const clap_plugin_audio_ports_t*)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
-        if (!ap) {
-            *err = "no audio-ports extension";
-            return false;
+        if (auto* np = (const clap_plugin_note_ports_t*)p->get_extension(p, CLAP_EXT_NOTE_PORTS)) {
+            note_in = (int)np->count(p, true);
+            note_out = (int)np->count(p, false);
         }
+        // No audio-ports extension means no audio ports.
+        auto* ap = (const clap_plugin_audio_ports_t*)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
         for (bool is_in : {true, false}) {
             auto& ch = is_in ? in_ch : out_ch;
-            for (uint32_t i = 0, n = ap->count(p, is_in); i < n; ++i) {
+            for (uint32_t i = 0, n = ap ? ap->count(p, is_in) : 0; i < n; ++i) {
                 clap_audio_port_info_t info{};
                 if (!ap->get(p, i, is_in, &info)) {
                     *err = std::string("audio port ") + (is_in ? "in " : "out ") +
@@ -105,8 +134,10 @@ struct ClapPlugin : Plugin {
                 ch.push_back(info.channel_count);
             }
         }
-        if (out_ch.empty() || out_ch[0] != 2) {
-            *err = out_ch.empty() ? "no audio output port"
+        if (out_ch.empty() && note_out > 0) {
+            // MIDI-only: measured by the MIDI it emits.
+        } else if (out_ch.empty() || out_ch[0] != 2) {
+            *err = out_ch.empty() ? "no audio output port and no note output port"
                                   : "main output has " + std::to_string(out_ch[0]) +
                                         " channels; the probe renders stereo";
             return false;
@@ -166,7 +197,12 @@ struct ClapPlugin : Plugin {
         for (auto& e : ev.params)
             ev.list.push_back(&e.header);
         clap_input_events_t ie{&ev, in_size, in_get};
-        clap_output_events_t oe{nullptr, out_push};
+        midi_out.clear();
+        clap_output_events_t oe{&midi_out, out_push};
+        if (out_ch.empty()) {
+            std::fill(out[0], out[0] + n, 0.f);
+            std::fill(out[1], out[1] + n, 0.f);
+        }
         std::vector<clap_audio_buffer_t> ib(in_ch.size()), ob(out_ch.size());
         std::vector<std::vector<float*>> chans(in_ch.size() + out_ch.size());
         size_t off = 0;
@@ -190,7 +226,7 @@ struct ClapPlugin : Plugin {
         pr.frames_count = n;
         pr.transport = nullptr;
         pr.audio_inputs = ib.empty() ? nullptr : ib.data();
-        pr.audio_outputs = ob.data();
+        pr.audio_outputs = ob.empty() ? nullptr : ob.data();
         pr.audio_inputs_count = (uint32_t)ib.size();
         pr.audio_outputs_count = (uint32_t)ob.size();
         pr.in_events = &ie;
