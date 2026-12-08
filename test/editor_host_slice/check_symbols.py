@@ -25,6 +25,7 @@ import argparse
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 # A symbol whose own qualified name is in one of those namespaces (including
@@ -89,12 +90,16 @@ def check(ok: bool, what: str) -> None:
         failures.append(what)
 
 
-def run(*args: str) -> str:
-    return subprocess.run(args, check=True, capture_output=True, text=True, encoding="utf-8",
+def run(*args: str, input: str | None = None) -> str:
+    return subprocess.run(args, input=input, check=True, capture_output=True, text=True, encoding="utf-8",
                           errors="replace").stdout
 
 
-NM_LINE = re.compile(r"^\s*(?:[0-9a-f]+\s+)?([A-Za-z])\s+(.+)$")
+NM_LINE = re.compile(r"^\s*(?:([0-9a-f]+)\s+)?[A-Za-z]\s+(.+)$")
+IMPORT_SOURCE = re.compile(r"\(undefined\).*?\bexternal\s+(.+) \(from (.+)\)$")
+MIRROR_IMAGE = re.compile(r"^libvellum-(?:mirror-view-core|skia-dawn-provider)(?:-[^.]+)?(?:\.dylib)?$")
+MAP_OBJECT = re.compile(r"^\[\s*(\d+)\]\s+(.+)$")
+MAP_SYMBOL = re.compile(r"^(0x[0-9a-fA-F]+)\s+0x[0-9a-fA-F]+\s+\[\s*(\d+)\]\s+")
 
 
 def symbols(binary: Path, *, defined: bool, exported_only: bool = False) -> list[str]:
@@ -116,17 +121,71 @@ def linked_libraries(binary: Path) -> list[str]:
     return [line.split(" (")[0].strip() for line in run("otool", "-L", str(binary)).splitlines()[1:]]
 
 
-def map_objects(link_map: Path) -> list[str]:
-    objects, inside = [], False
-    for line in link_map.read_text(encoding="utf-8", errors="replace").splitlines():
+def map_inputs(lines: list[str]) -> dict[str, str]:
+    inputs, inside = {}, False
+    for line in lines:
         if line.startswith("# Object files:"):
             inside = True
             continue
         if inside and line.startswith("# "):
             break
-        if inside and line.startswith("["):
-            objects.append(line.split("]", 1)[1].strip())
-    return objects
+        if inside and (match := MAP_OBJECT.match(line)):
+            inputs[match[1]] = match[2]
+    return inputs
+
+
+def map_objects(link_map: Path) -> list[str]:
+    lines = link_map.read_text(encoding="utf-8", errors="replace").splitlines()
+    return list(map_inputs(lines).values())
+
+
+def definition_source(symbol: str, exe: Path, link_map: Path) -> str:
+    addresses = set()
+    for line in run("nm", "-C", "-U", str(exe)).splitlines():
+        match = NM_LINE.match(line.rstrip())
+        if match and match[1] and match[2] == symbol:
+            addresses.add(int(match[1], 16))
+    lines = link_map.read_text(encoding="utf-8", errors="replace").splitlines()
+    inputs = map_inputs(lines)
+    sources = set()
+    for line in lines:
+        if line.startswith("# Dead Stripped Symbols:"):
+            break
+        match = MAP_SYMBOL.match(line)
+        if match and int(match[1], 16) in addresses and match[2] in inputs:
+            sources.add(inputs[match[2]])
+    return ", ".join(sorted(sources)) or "no matching link-map object"
+
+
+def import_sources(exe: Path) -> list[tuple[str, str]]:
+    imports = [match.groups() for line in run("nm", "-m", "-u", str(exe)).splitlines()
+               if (match := IMPORT_SOURCE.search(line))]
+    if not imports:
+        return []
+    # Apple's nm keeps Mach-O names mangled in -m output even with -C.
+    # Remove the Mach-O prefix from C++ names before c++filt demangles them.
+    names = [name[1:] if name.startswith("__Z") else name for name, _ in imports]
+    demangled = run("c++filt", "-n", input="\n".join(names) + "\n").splitlines()
+    return [(name, source) for name, (_, source) in zip(demangled, imports, strict=True)]
+
+
+def mirror_image_checks(exe_libs: list[str], ui_imports: list[tuple[str, str]],
+                        spelling: str) -> list[tuple[bool, str]]:
+    # Older SDKs export view-core as a dylib. The combined macOS SDK exports
+    # its symbols from the provider. The import ordinal names the actual image.
+    direct = [lib for lib in exe_libs
+              if "vellum-mirror" in Path(lib).name or MIRROR_IMAGE.fullmatch(Path(lib).name)]
+    view_symbol = re.compile(_QUALIFIED + re.escape(spelling) + r"::view::")
+    bindings = [(symbol, source) for symbol, source in ui_imports if view_symbol.search(symbol)]
+    wrong = [(symbol, source) for symbol, source in bindings
+             if not MIRROR_IMAGE.fullmatch(Path(source).name)]
+    detail = ", ".join(f"{symbol} from {source}" for symbol, source in wrong[:3])
+    return [
+        (not direct, "vellum: does not load Vellum mirror or provider images directly"
+         + (f" (first: {direct[0]})" if direct else "")),
+        (bool(bindings) and not wrong, "vellum-ui: binds mirrored UI symbols from the installed SDK"
+         + (f" ({detail})" if detail else "")),
+    ]
 
 
 def objc_classes(binary: Path) -> set[str]:
@@ -142,16 +201,39 @@ def census_executable(name: str, exe: Path, link_map: Path) -> None:
     check(any(MENTIONS_UI.search(s) for s in defined),
           f"{name}: control - the census sees view types in Processor's legacy UI virtuals")
     offenders = [s for s in defined if IN_TREE_UI.search(s)]
-    check(not offenders, f"{name}: defines no pulp::view/canvas/render symbol"
-          + (f" (first: {offenders[0]})" if offenders else ""))
-    check(not any(IN_TREE_UI.search(s) for s in undefined),
-          f"{name}: references no pulp::view/canvas/render symbol")
+    check_no_symbols(f"{name}: defines no pulp::view/canvas/render symbol", offenders,
+                     lambda symbol: definition_source(symbol, exe, link_map))
+    imports = [s for s in undefined if IN_TREE_UI.search(s)]
+    check_no_symbols(f"{name}: references no pulp::view/canvas/render symbol", imports,
+                     lambda symbol: dict(import_sources(exe)).get(symbol, "unknown import image"))
     objects = map_objects(link_map)
     check(any("pulp-format-core" in o for o in objects),
           f"{name}: control - the link map lists pulp-format-core objects")
     offenders = [o for o in objects if IN_TREE_UI_OBJECTS.search(o)]
     check(not offenders, f"{name}: links no object from Pulp's canvas/render/view"
           + (f" (first: {offenders[0]})" if offenders else ""))
+
+    if name == "headless":
+        check(any("pulp::slice::" in s for s in defined + undefined),
+              "headless: control - the census sees the slice's own symbols")
+        check_no_symbols("headless: defines no Vellum, RmlUi, Skia or Dawn symbol",
+                         [s for s in defined if UI_STACK.search(s.removeprefix("_"))],
+                         lambda symbol: definition_source(symbol, exe, link_map))
+        check_no_symbols("headless: imports no Vellum, RmlUi, Skia or Dawn symbol",
+                         [s for s in undefined if UI_STACK.search(s.removeprefix("_"))],
+                         lambda symbol: dict(import_sources(exe)).get(symbol, "unknown import image"))
+        libs = linked_libraries(exe)
+        check(any("libc++" in lib for lib in libs), "headless: control - otool lists libc++")
+        offenders = [lib for lib in libs if UI_STACK.search(lib)]
+        check(not offenders, "headless: loads no UI library"
+              + (f" (first: {offenders[0]})" if offenders else ""))
+
+
+def check_no_symbols(what: str, offenders: list[str], source: Callable[[str], str]) -> None:
+    if offenders:
+        first = offenders[0]
+        what += f" (first: {first} from {source(first)})"
+    check(not offenders, what)
 
 
 def main() -> int:
@@ -167,24 +249,10 @@ def main() -> int:
     for name, exe in (("headless", args.headless), ("vellum", args.vellum), ("rmlui", args.rmlui)):
         census_executable(name, exe, args.map_dir / f"{exe.name}.map")
 
-    # The headless binary carries no UI stack at all.
-    headless_syms = symbols(args.headless, defined=True) + symbols(args.headless, defined=False)
-    check(any("pulp::slice::" in s for s in headless_syms),
-          "headless: control - the census sees the slice's own symbols")
-    stack = [s for s in headless_syms if UI_STACK.search(s)]
-    check(not stack, "headless: no Vellum, RmlUi, Skia or Dawn symbol"
-          + (f" (first: {stack[0]})" if stack else ""))
-    headless_libs = linked_libraries(args.headless)
-    check(any("libc++" in lib for lib in headless_libs), "headless: control - otool lists libc++")
-    check(not any(UI_STACK.search(lib) or "slice-vellum" in lib for lib in headless_libs),
-          "headless: loads no UI library")
-
     # The Vellum executable reaches Vellum only through the slice's UI library.
     vellum_libs = linked_libraries(args.vellum)
     check(any("pulp-slice-vellum-ui" in lib for lib in vellum_libs),
           "vellum: loads the Vellum-side UI library")
-    check(not any("vellum-mirror" in lib for lib in vellum_libs),
-          "vellum: does not load Vellum's mirrored units directly")
     rmlui_libs = linked_libraries(args.rmlui)
     check(any("vellum-rmlui-core" in lib for lib in rmlui_libs), "rmlui: loads VellumRmlUi::Core")
 
@@ -203,11 +271,9 @@ def main() -> int:
     # Inline mirror functions it instantiates are local (hidden) copies; what
     # must not happen is exporting one, which another image could bind to.
     if spelling:
-        for ok, what in vellum_ui_checks(spelling, ui_undefined, ui_exported):
+        for ok, what in (vellum_ui_checks(spelling, ui_undefined, ui_exported)
+                         + mirror_image_checks(vellum_libs, import_sources(args.vellum_ui), spelling)):
             check(ok, what)
-    ui_libs = linked_libraries(args.vellum_ui)
-    check(any("vellum-mirror-view-core" in lib for lib in ui_libs),
-          "vellum-ui: resolves them from Vellum's view-core library")
     ui_objects = map_objects(args.map_dir / f"{args.vellum_ui.name}.map")
     check(any("knob_panel" in o for o in ui_objects), "vellum-ui: control - its link map lists knob_panel")
     pulp_objects = [o for o in ui_objects if re.search(r"/libpulp-[\w-]+\.a|/core/", o)]
