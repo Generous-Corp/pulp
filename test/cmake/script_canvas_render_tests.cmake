@@ -175,7 +175,8 @@ endif()
 # also runs the XDND synthetic-source handshake under xvfb: it links
 # Xlib directly to act as an XDND source against the host's child window, gated
 # by PULP_TEST_HAS_X11 so the handshake TEST_CASE is compiled only there.
-if(PULP_HAS_SKIA AND NOT APPLE AND NOT ANDROID)
+pulp_test_retired_in_vellum_mode(pulp-test-plugin-view-host-factory _pulp_retired)
+if(PULP_HAS_SKIA AND NOT APPLE AND NOT ANDROID AND NOT _pulp_retired)
     set(_pulp_has_platform_pvh OFF)
     set(_pulp_pvh_x11 OFF)
     if(WIN32)
