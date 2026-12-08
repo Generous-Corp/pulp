@@ -864,7 +864,9 @@ decode_track(const std::shared_ptr<const ParsedJson>& document, const JsonValue&
     auto decoded_freeze = detail::decode_track_freeze(freeze, path);
     if (!decoded_freeze)
         return runtime::Err(decoded_freeze.error());
-    auto decoded_mixer = detail::decode_track_mixer(mixer, path);
+    auto decoded_mixer = detail::decode_track_mixer(
+        mixer, path + "/data/mixer",
+        envelope.value().version >= detail::track_schema_policy.mixer_flags_introduced_version);
     if (!decoded_mixer)
         return runtime::Err(decoded_mixer.error());
     auto created = Track::create(TrackInput{.id = {decoded_id.value()},

@@ -1255,4 +1255,35 @@ TEST_CASE("DAWproject ZIP export and import enforce one exact aggregate working 
                                                       artifacts.artifacts.size(), 4'096));
 }
 
+TEST_CASE("Timeline MCP persists and clears the track mixer flags", "[mcp][tools][timeline]") {
+    TempDir temp;
+    pulp::audio::AudioFileData source;
+    source.sample_rate = 48'000;
+    source.channels = {std::vector<float>(32, 0.8f)};
+    const auto source_path = temp.path / "source.wav";
+    REQUIRE(pulp::audio::write_wav_file(source_path.string(), source,
+                                        pulp::audio::WavBitDepth::Float32));
+    const auto original = make_timeline_project_json(source_path);
+    const std::string defaults = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
+    const std::string flags =
+        R"({"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true})";
+    const auto apply = [&](const std::string& project, const std::string& expected,
+                           const std::string& replacement) {
+        const auto commands = R"([{"data":{"expected":)" + expected +
+                              R"(,"replacement":)" + replacement +
+                              R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":1}])";
+        const auto response = handle_timeline_command_apply(
+            "{\"project\":" + pulp::timeline::quote_json_string(project) +
+            ",\"commands\":" + commands + "}");
+        require_contains(response, R"("revision":"1")");
+        return timeline_project_from_response(response);
+    };
+    const auto changed = apply(original, defaults, flags);
+    REQUIRE(changed.find("\"mixer\":" + flags) != std::string::npos);
+    const auto reopened = handle_timeline_project_open(
+        "{\"project\":" + pulp::timeline::quote_json_string(changed) + "}");
+    REQUIRE(timeline_project_from_response(reopened) == changed);
+    REQUIRE(apply(changed, flags, defaults) == original);
+}
+
 } // namespace

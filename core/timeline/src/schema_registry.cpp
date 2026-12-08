@@ -406,6 +406,8 @@ register_builtin_timeline_schemas(SchemaRegistryBuilder& builder) {
     track.upgrades.push_back({6, 7, {}, detail::migrate_track_v6_to_v7});
     track.upgrades.push_back({7, 8, {}, detail::migrate_track_v7_to_v8});
     track.upgrades.push_back({8, 9, {}, detail::migrate_track_v8_to_v9});
+    track.upgrades.push_back({9, 10, {}, detail::migrate_track_v9_to_v10});
+    track.downgrades.push_back({10, 9, {}, detail::migrate_track_v10_to_v9});
     track.downgrades.push_back({9, 8, {}, detail::migrate_track_v9_to_v8});
     track.downgrades.push_back({8, 7, {}, detail::migrate_track_v8_to_v7});
     track.downgrades.push_back({7, 6, {}, detail::migrate_track_v7_to_v6});

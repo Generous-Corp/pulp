@@ -2,6 +2,8 @@
 
 #include <pulp/playback/track_automation_program.hpp>
 
+#include <algorithm>
+#include <limits>
 #include <variant>
 
 namespace pulp::playback::detail {
@@ -13,11 +15,21 @@ std::int64_t ratchet_boundary(std::int64_t duration, std::int64_t index,
     return quotient * index + (remainder * index) / count;
 }
 
+std::uint16_t groove_velocity(std::uint16_t authored, std::int32_t per_mille) noexcept {
+    const auto scaled =
+        (static_cast<std::uint64_t>(authored) * static_cast<std::uint64_t>(per_mille) + 500u) /
+        static_cast<std::uint64_t>(timeline::kGrooveUnitScale);
+    return static_cast<std::uint16_t>(
+        std::min<std::uint64_t>(scaled, std::numeric_limits<std::uint16_t>::max()));
+}
+
 TrackMixerProgram resolve_track_mixer(const timeline::Track& track,
-                                      const TrackAutomationProgram* automation) {
-    TrackMixerProgram mixer;
-    mixer.gain_linear = track.mixer().gain_linear;
-    mixer.pan = track.mixer().pan;
+                                      const TrackAutomationProgram* automation, bool audible) {
+    const auto authored = track.mixer();
+    TrackMixerProgram mixer{.gain_linear = authored.gain_linear,
+                           .pan = authored.pan,
+                           .audible = audible,
+                           .phase_inverted = authored.phase_inverted};
     if (!automation)
         return mixer;
     for (const auto& program : automation->programs()) {

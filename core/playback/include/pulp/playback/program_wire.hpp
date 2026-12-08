@@ -460,11 +460,14 @@ struct ProgramWireTrackRecord {
     /// Bit 0: the track carries an automation program at all. A track with no
     /// program and a track with an empty one are different states, and the lane
     /// count alone cannot tell them apart.
+    /// Bits 1 and 2 carry resolved audibility and authored phase inversion.
     std::uint8_t flags = 0;
     std::uint32_t pad = 0;
 };
 
 inline constexpr std::uint8_t kProgramWireTrackHasAutomationProgram = 1u << 0u;
+inline constexpr std::uint8_t kProgramWireTrackInaudible = 1u << 1u;
+inline constexpr std::uint8_t kProgramWireTrackPhaseInverted = 1u << 2u;
 
 struct ProgramWireIdRecord {
     std::uint64_t value = 0;

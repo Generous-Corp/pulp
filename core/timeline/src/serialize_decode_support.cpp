@@ -1,5 +1,7 @@
 #include "serialize_decode_support.hpp"
 
+#include "track_mixer_fields.hpp"
+
 #include <bit>
 #include <limits>
 
@@ -146,10 +148,10 @@ decode_track_freeze(const JsonValue* freeze, std::string path) {
 }
 
 runtime::Result<TrackMixer, PersistenceError> decode_track_mixer(const JsonValue* mixer,
-                                                                 std::string path) {
+                                                                 std::string mixer_path,
+                                                                 bool supports_flags) {
     if (!mixer)
         return runtime::Ok(TrackMixer{});
-    const auto mixer_path = path + "/data/mixer";
     auto gain = required_decode_member(*mixer, "gain_linear_bits", mixer_path);
     auto pan = required_decode_member(*mixer, "pan_bits", mixer_path);
     if (!gain || !pan)
@@ -171,9 +173,17 @@ runtime::Result<TrackMixer, PersistenceError> decode_track_mixer(const JsonValue
                                        mixer_path + "/pan_bits");
     // Range and NaN rejection belong to the model, which every decoded track
     // must pass through anyway; decoding only recovers the authored bits.
-    return runtime::Ok(
-        TrackMixer{std::bit_cast<float>(static_cast<std::uint32_t>(gain_bits.value())),
-                   std::bit_cast<float>(static_cast<std::uint32_t>(pan_bits.value()))});
+    TrackMixer result{std::bit_cast<float>(static_cast<std::uint32_t>(gain_bits.value())),
+                      std::bit_cast<float>(static_cast<std::uint32_t>(pan_bits.value()))};
+    for (const auto& [name, field] : track_mixer_flags) {
+        if (const auto* flag = mixer->find(name)) {
+            if (!supports_flags || flag->kind != JsonValue::Kind::Boolean)
+                return decode_fail<TrackMixer>(PersistenceErrorCode::InvalidSchema,
+                                               mixer_path + "/" + std::string(name), flag->begin);
+            result.*field = flag->boolean;
+        }
+    }
+    return runtime::Ok(result);
 }
 
 } // namespace pulp::timeline::detail

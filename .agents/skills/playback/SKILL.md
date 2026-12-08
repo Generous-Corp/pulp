@@ -541,6 +541,14 @@ of a run of same-typed fields.
   an untouched track back onto the exact pre-mixer code path. Pan is a balance:
   it attenuates the opposite side, never boosts, is inert below two channels, and
   is exactly unity at centre.
+- **Mute, solo and phase.** Resolve solo in place once across the sequence, then
+  recompile every track whose resolved audibility changed, even if a sparse edit
+  only named the soloed track. Stable track renderers carry a 64-frame signed
+  multiplier ramp across callbacks. Apply it after the hosted device chain or
+  after arrangement and stretch audio have been summed in a standalone track
+  renderer. The stateless mixdown uses the settled multiplier and skips
+  silent tracks. Flattened children require a stable submix for these controls
+  and report `NestedMixerAudibilityUnsupported` at compile time.
 - **Mixer lanes never reach device delivery.** `TrackAutomationRenderer` skips
   any lane whose `device_target()` is null, and so does the admission scan in
   `core/host/src/timeline_automation_delivery.cpp`. A mixer lane still lives in

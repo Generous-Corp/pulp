@@ -1009,3 +1009,33 @@ TEST_CASE("pulp seq validate reports nested composition refusals and fails close
     REQUIRE(unopened.find(R"("stage":"open")") != std::string::npos);
     REQUIRE(unopened.find(R"("diagnostics")") == std::string::npos);
 }
+
+TEST_CASE("Timeline CLI applies and clears the track mixer flags") {
+    TempDirectory temp;
+    audio::AudioFileData source;
+    source.sample_rate = 48'000;
+    source.channels = {std::vector<float>(24, 0.8f)};
+    const auto source_path = temp.path() / "source.wav";
+    REQUIRE(audio::write_wav_file(source_path.string(), source, audio::WavBitDepth::Float32));
+    const auto project = temp.path() / "project.json";
+    const auto commands = temp.path() / "commands.json";
+    const auto changed = temp.path() / "changed.json";
+    const auto restored = temp.path() / "restored.json";
+    const auto original = project_json(source_path);
+    write_text(project, original);
+    const std::string defaults = R"({"gain_linear_bits":"1065353216","pan_bits":"0"})";
+    const std::string flags =
+        R"({"gain_linear_bits":"1065353216","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true})";
+    const auto apply = [&](const auto& input, const auto& output, const std::string& expected,
+                           const std::string& replacement) {
+        write_text(commands, R"([{"data":{"expected":)" + expected +
+                                 R"(,"replacement":)" + replacement +
+                                 R"(,"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_track_mixer","version":1}])");
+        REQUIRE(run_cli(quote(PULP_CLI_BIN) + " seq apply " + quote(input) + " " +
+                        quote(commands) + " --out " + quote(output)) == 0);
+    };
+    apply(project, changed, defaults, flags);
+    REQUIRE(read_text(changed).find("\"mixer\":" + flags) != std::string::npos);
+    apply(changed, restored, flags, defaults);
+    REQUIRE(read_text(restored) == original);
+}

@@ -228,8 +228,16 @@ std::optional<std::string> track_omitted_hash(const timeline::Track& track,
     CanonicalRows out("track-omitted", budget);
     out.boolean(track.record_armed());
     out.id(track.active_take_lane_id());
-    out.f32(track.mixer().gain_linear);
-    out.f32(track.mixer().pan);
+    const auto mixer = track.mixer();
+    out.f32(mixer.gain_linear);
+    out.f32(mixer.pan);
+    if (mixer.has_audibility_controls()) {
+        out.text("mixer-audibility");
+        out.boolean(mixer.muted);
+        out.boolean(mixer.soloed);
+        out.boolean(mixer.solo_safe);
+        out.boolean(mixer.phase_inverted);
+    }
     out.boolean(track.freeze().has_value());
     if (track.freeze()) {
         media_ref(out, track.freeze()->media);

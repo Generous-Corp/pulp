@@ -2627,9 +2627,20 @@ selects only a producer-supplied fallback policy; it never invents thinning.
 
 ## Track mixer state
 
-A `Track` owns a `TrackMixer` — a linear `gain_linear` and a stereo balance
-`pan` — and `AutomationTarget` has a `TrackMixerTarget` alternative naming one of
-those controls. Sends, mute, solo, and routing are deliberately absent.
+A `Track` owns a `TrackMixer` with linear `gain_linear`, attenuation-only stereo
+balance `pan`, and the optional `muted`, `soloed`, `solo_safe`, and
+`phase_inverted` flags. `TrackMixerTarget` addresses gain and balance.
+Use the existing `SetTrackMixer` command through CLI apply or MCP command apply.
+Its expected and replacement objects carry gain and balance bits and any true
+flags. An omitted flag means false on either side of the optimistic gate.
+
+`resolve_audibility` evaluates the whole sequence. Explicit mute wins. Any
+soloed track engages solo mode, including a muted solo, and non-soloed tracks
+remain audible only when solo-safe. Stable renderers ramp the signed
+multiplier for 64 output frames across block boundaries when adopting a change.
+New renderers start at the authored state and stateless renders use the settled
+state. Flattened child tracks lack a stable submix, so compilation refuses
+child mixer flags with `NestedMixerAudibilityUnsupported`.
 
 Things that are easy to get wrong here:
 
@@ -2639,7 +2650,9 @@ Things that are easy to get wrong here:
   golden renders do not shift. The v6→v7 upgrade is therefore a version stamp
   and nothing else; the v7→v6 downgrade refuses outright when a `mixer` member
   is present, because a v6 track has nowhere to put a gain and dropping one
-  silently changes how the document sounds.
+  silently changes how the document sounds. Track schema v10 omits false flags.
+  A v9 track upgrades with a version stamp. A v10 track with any true mixer
+  flag refuses a downgrade to v9.
 - **A mixer target references no identity.** Validation must not demand a device
   placement for it (`validate_attached_automation`), the insert reduction must
   not prove one live, and the remap must return it unchanged. The

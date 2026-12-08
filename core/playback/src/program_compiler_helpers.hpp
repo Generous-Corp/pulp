@@ -13,7 +13,8 @@ namespace pulp::playback::detail {
 
 std::int64_t ratchet_boundary(std::int64_t duration, std::int64_t index,
                               std::int64_t count) noexcept;
+std::uint16_t groove_velocity(std::uint16_t authored, std::int32_t per_mille) noexcept;
 TrackMixerProgram resolve_track_mixer(const timeline::Track& track,
-                                      const TrackAutomationProgram* automation);
+                                      const TrackAutomationProgram* automation, bool audible);
 
 } // namespace pulp::playback::detail

@@ -81,7 +81,7 @@ AutomationLane mixer_lane(std::uint64_t lane_id, TrackMixerParameter parameter, 
 /// lane superseding an authored constant, and a bare second track whose ranges
 /// are all empty, so every `(first, count)` range has both a populated and an
 /// empty case in one payload.
-std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f) {
+std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f, bool solo_inverted = false) {
     std::vector<NoteEvent> notes{
         {{30}, {0}, {kTicksPerQuarter}, 0xffff, 60, 0},
         {{31}, {kTicksPerQuarter}, {kTicksPerQuarter / 2}, 0x4000, 67, 3},
@@ -109,7 +109,8 @@ std::shared_ptr<const Project> wire_project(float first_lane_value = 0.25f) {
     automated.automation_lanes.push_back(device_lane(50, 41, 7, first_lane_value));
     automated.automation_lanes.push_back(device_lane(51, 40, 9, 0.75f));
     automated.automation_lanes.push_back(mixer_lane(52, TrackMixerParameter::Gain, 0.5f));
-    automated.mixer = {0.75f, -0.25f};
+    automated.mixer = {.gain_linear = 0.75f, .pan = -0.25f,
+                       .soloed = solo_inverted, .phase_inverted = solo_inverted};
 
     auto plain = take(Track::create({11}, "plain", {}));
     auto sequence = take(Sequence::create(
@@ -583,6 +584,19 @@ TEST_CASE("program wire round trips a compiled program to a structurally equal v
     REQUIRE(view.note_events_for(plain).empty());
     REQUIRE(view.clip_ids_for(plain).empty());
     REQUIRE(plain.mixer_gain_lane == kProgramWireNoLane);
+}
+
+TEST_CASE("Program wire carries resolved solo audibility and phase inversion", "[playback][wire]") {
+    CompiledProgram fixture(wire_project(0.25f, true));
+    const auto program = fixture.store.read();
+    WireBuffer bytes(take(program_wire_encoded_size(*program, kTempoPoints)));
+    REQUIRE(encode_program_wire(*program, kTempoPoints, kEpoch, bytes.span()));
+    const auto view = take(decode_program_wire(bytes.span()));
+    REQUIRE(view.tracks().size() == 2);
+    REQUIRE((view.tracks()[0].flags & kProgramWireTrackPhaseInverted) != 0);
+    REQUIRE((view.tracks()[0].flags & kProgramWireTrackInaudible) == 0);
+    REQUIRE((view.tracks()[1].flags & kProgramWireTrackInaudible) != 0);
+    REQUIRE(program_wire_matches(view, *program, kTempoPoints, kEpoch));
 }
 
 TEST_CASE("program wire encoding is canonical and byte stable", "[playback][wire]") {

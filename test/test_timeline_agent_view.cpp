@@ -48,7 +48,8 @@ timeline::Project project_with(std::vector<std::int64_t> starts = {30, 10, 20},
                                std::uint16_t note_velocity = 1000,
                                float track_gain = 1.0f,
                                std::int64_t sequence_duration = 1000,
-                               std::uint64_t next_item_id = 1000) {
+                               std::uint64_t next_item_id = 1000,
+                               bool muted = false) {
     std::vector<timeline::Clip> clips;
     for (std::size_t i = 0; i < starts.size(); ++i)
         clips.push_back(make_clip(10 + i, starts[i], i == 0 ? std::optional(note_velocity)
@@ -62,7 +63,7 @@ timeline::Project project_with(std::vector<std::int64_t> starts = {30, 10, 20},
                                                .clips = std::move(clips),
                                                .device_chain = {{{302}}},
                                                .automation_lanes = {std::move(automation)},
-                                               .mixer = {track_gain, 0.0f}}));
+                                               .mixer = {.gain_linear = track_gain, .muted = muted}}));
     auto chord = take(timeline::ChordScaleLane::create({{{7}}}));
     timeline::Scene scene{{402}, "scene", {timeline::Slot{{403}, {10}, {}, {}}}};
     auto sequence = take(timeline::Sequence::create({.id = {2},
@@ -196,6 +197,9 @@ TEST_CASE("AgentView omission hashes ignore visible rows and detect omitted muta
     REQUIRE(base_track.omitted.sha256 == renamed_track.omitted.sha256);
     REQUIRE(base_track.content_sha256 != renamed_track.content_sha256);
     REQUIRE(base_track.omitted.sha256 != mixed.sequences[0].tracks[0].omitted.sha256);
+    const auto muted =
+        take(pin(project_with({30, 10, 20}, "track", 1000, 1.0f, 1000, 1000, true)).outline({7}));
+    REQUIRE(base_track.omitted.sha256 != muted.sequences[0].tracks[0].omitted.sha256);
     REQUIRE(base.sequences[0].omitted.sha256 != resized.sequences[0].omitted.sha256);
     REQUIRE(base.omitted.sha256 != frontier.omitted.sha256);
 

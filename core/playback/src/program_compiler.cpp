@@ -1,4 +1,5 @@
 #include <pulp/playback/program_compiler.hpp>
+#include <pulp/timeline/track_audibility.hpp>
 #include <pulp/timeline/transaction.hpp>
 
 #include "audio_renderer_internal.hpp"
@@ -51,14 +52,6 @@ CompileInvalidationInput::baseline(std::shared_ptr<const CompileContextRegistry>
 }
 
 namespace {
-
-std::uint16_t groove_velocity(std::uint16_t authored, std::int32_t per_mille) noexcept {
-    const auto scaled =
-        (static_cast<std::uint64_t>(authored) * static_cast<std::uint64_t>(per_mille) + 500u) /
-        static_cast<std::uint64_t>(timeline::kGrooveUnitScale);
-    return static_cast<std::uint16_t>(
-        std::min<std::uint64_t>(scaled, std::numeric_limits<std::uint16_t>::max()));
-}
 
 // Ceiling on controller values one track may carry, shared with the program
 // wire so a decoded track never claims more than a compiled one holds. Bounded
@@ -133,6 +126,7 @@ class ProgramCompilerTask final : public CompileTask {
     std::uint64_t content_compiler_revision_ = 0;
     bool all_dirty_ = false;
     bool generated_layout_dirty_ = false;
+    std::vector<bool> audible_tracks_;
     std::size_t track_index_ = 0;
     std::size_t converter_track_index_ = 0;
     std::size_t converter_clip_index_ = 0;
@@ -388,6 +382,7 @@ CompileTaskStatus ProgramCompilerTask::run_slice(const CompileSliceBudget& budge
         sequence_flattener_ = std::make_unique<SequenceContentLowerer>(
             *request_->project, *request_->tempo_map, request_->max_expanded_note_events,
             request_->max_expanded_clips);
+        audible_tracks_ = timeline::resolve_audibility(sequence_->tracks());
         tracks_.reserve(sequence_->tracks().size());
         merge_buffer_.reserve(sequence_->tracks().size());
         stage_ = Stage::SeedConverterCache;
@@ -454,6 +449,8 @@ CompileTaskStatus ProgramCompilerTask::run_slice(const CompileSliceBudget& budge
             if (!dirty && !old)
                 return fail(
                     {CompileErrorCode::InvalidStructure, track.id(), request_->document_revision});
+            if (!dirty && (*old)->mixer().audible != audible_tracks_[track_index_])
+                dirty = true;
             if (!dirty &&
                 !sequence_bookkeeping_.generated_layout_matches(**old, *sequence_flattener_)) {
                 dirty = true;
@@ -806,7 +803,7 @@ CompileTaskStatus ProgramCompilerTask::run_slice(const CompileSliceBudget& budge
             const auto sounding_duration =
                 timebase::TickDuration{sounding_end.value - sounding_start.value};
             const auto velocity =
-                groove_velocity(note.velocity, groove.velocity_scale_at(context_onset));
+                detail::groove_velocity(note.velocity, groove.velocity_scale_at(context_onset));
             // Ratcheting is authored, not drawn, so it is a pure function of the
             // content and belongs at compile time. Probability and the pass
             // condition depend on which loop pass is playing, so they stay in
@@ -1016,7 +1013,8 @@ CompileTaskStatus ProgramCompilerTask::run_slice(const CompileSliceBudget& budge
                     new AudioTrackRendererProgram(track.id(), std::move(current_audio_clips_)));
             }
             auto automation_program = std::move(current_automation_.program);
-            const auto mixer = detail::resolve_track_mixer(track, automation_program.get());
+            const auto mixer = detail::resolve_track_mixer(
+                track, automation_program.get(), audible_tracks_[track_index_]);
             sequence_bookkeeping_.finish_flattened_track(*sequence_flattener_);
             tracks_.push_back(std::shared_ptr<const TrackProgram>(new TrackProgram(
                 track.id(), generation_, provider, requested_state_policy, state_policy,

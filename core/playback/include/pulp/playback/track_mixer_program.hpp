@@ -30,13 +30,19 @@ struct TrackMixerProgram {
     float pan = 0.0f;
     const AutomationProgram* gain_automation = nullptr;
     const AutomationProgram* pan_automation = nullptr;
+    bool audible = true;
+    bool phase_inverted = false;
+
+    float polarity() const noexcept {
+        return !audible ? 0.0f : phase_inverted ? -1.0f : 1.0f;
+    }
 
     /// Whether this mixer can be skipped entirely. A track that was never
     /// touched renders through exactly the code path it did before mixer state
     /// existed, which is what keeps existing golden renders bit-identical.
     bool transparent() const noexcept {
         return gain_automation == nullptr && pan_automation == nullptr && gain_linear == 1.0f &&
-               pan == 0.0f;
+               pan == 0.0f && polarity() == 1.0f;
     }
 };
 

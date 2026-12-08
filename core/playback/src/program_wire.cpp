@@ -437,6 +437,10 @@ SizeResult encode_program_wire(const PlaybackProgram& program,
         record.provider_available_mask = track.provider().available_mask;
         record.state_policy = static_cast<std::uint8_t>(track.state_policy());
         record.flags = automation ? kProgramWireTrackHasAutomationProgram : 0u;
+        if (!mixer.audible)
+            record.flags |= kProgramWireTrackInaudible;
+        if (mixer.phase_inverted)
+            record.flags |= kProgramWireTrackPhaseInverted;
         writer.put(record, at(ProgramWireSection::Tracks, t));
 
         for (const auto id : track.ordered_clip_ids())
@@ -803,7 +807,8 @@ ViewResult ProgramWireDecoder::decode(std::span<const std::byte> bytes) noexcept
                 Error{Code::InvalidLimits, section_id(ProgramWireSection::Tracks), t}));
         if (track.provider_selected > static_cast<std::uint8_t>(ProviderKind::ExternalInput) ||
             track.state_policy > static_cast<std::uint8_t>(RendererStatePolicy::CarryByItemId) ||
-            (track.flags & ~kProgramWireTrackHasAutomationProgram) != 0)
+            (track.flags & ~(kProgramWireTrackHasAutomationProgram | kProgramWireTrackInaudible |
+                             kProgramWireTrackPhaseInverted)) != 0)
             return ViewResult(
                 runtime::Err(Error{Code::InvalidEnum, section_id(ProgramWireSection::Tracks), t}));
         if (track.automation_lane_count != 0 &&
@@ -1191,7 +1196,9 @@ bool program_wire_matches(const ProgramWireView& view, const PlaybackProgram& pr
         }
 
         const auto& mixer = track.mixer();
-        if (record.mixer_gain_linear != mixer.gain_linear || record.mixer_pan != mixer.pan ||
+        if (((record.flags & kProgramWireTrackInaudible) == 0) != mixer.audible ||
+            ((record.flags & kProgramWireTrackPhaseInverted) != 0) != mixer.phase_inverted ||
+            record.mixer_gain_linear != mixer.gain_linear || record.mixer_pan != mixer.pan ||
             record.mixer_gain_lane != lane_index(lanes, mixer.gain_automation) ||
             record.mixer_pan_lane != lane_index(lanes, mixer.pan_automation))
             return false;

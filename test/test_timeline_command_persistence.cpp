@@ -188,7 +188,7 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
             R"({"clip_id":"7","expected":{"sequence_id":"30","source_start":"0"},"replacement":{"sequence_id":"30","source_start":"100"},"sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.set_track_mixer",
                  R"({"expected":{"gain_linear_bits":"1065353216","pan_bits":"0"},)"
-                 R"("replacement":{"gain_linear_bits":"1056964608","pan_bits":"0"},)"
+                 R"("replacement":{"gain_linear_bits":"1056964608","muted":true,"pan_bits":"0","phase_inverted":true,"solo_safe":true,"soloed":true},)"
                  R"("sequence_id":"5","track_id":"6"})"),
         envelope("pulp.timeline.command.insert_track",
                  R"({"before_track_id":"34","sequence_id":"5","track":)" +
@@ -350,7 +350,7 @@ TEST_CASE("Typed command JSON decodes every registered mutation variant") {
     REQUIRE(std::holds_alternative<RemoveSequence>(commands[32]));
     REQUIRE(std::holds_alternative<SetClipSequenceRef>(commands[33]));
     REQUIRE(std::holds_alternative<SetTrackMixer>(commands[34]));
-    REQUIRE(std::get<SetTrackMixer>(commands[34]).replacement == TrackMixer{0.5f, 0.0f});
+    REQUIRE(std::get<SetTrackMixer>(commands[34]).replacement == TrackMixer{0.5f, 0.0f, true, true, true, true});
     REQUIRE(std::holds_alternative<InsertTrack>(commands[35]));
     REQUIRE(std::get<InsertTrack>(commands[35]).before_track_id == ItemId{34});
     REQUIRE(std::get<InsertTrack>(commands[35]).track.id() == ItemId{6});

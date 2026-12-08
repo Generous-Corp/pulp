@@ -90,9 +90,11 @@ struct TrackMixerRun {
     TrackMixerControlCursor gain;
     TrackMixerControlCursor pan;
     bool transparent = true;
+    float polarity = 1.0f;
 
     void reset(const TrackMixerProgram& mixer) noexcept {
         transparent = mixer.transparent();
+        polarity = mixer.polarity();
         gain.reset(mixer.gain_automation, mixer.gain_linear);
         pan.reset(mixer.pan_automation, mixer.pan);
     }
@@ -104,14 +106,14 @@ struct TrackMixerRun {
 
     float factor(timebase::SamplePosition sample, std::size_t channel,
                  std::size_t channel_count) noexcept {
-        return clamped_track_gain(gain.value_at(sample)) *
+        return polarity * clamped_track_gain(gain.value_at(sample)) *
                track_mixer_channel_gain(clamped_track_pan(pan.value_at(sample)), channel,
                                         channel_count);
     }
 
     float factor_at_tick(long double tick, std::size_t channel,
                          std::size_t channel_count) noexcept {
-        return clamped_track_gain(gain.value_at_tick(tick)) *
+        return polarity * clamped_track_gain(gain.value_at_tick(tick)) *
                track_mixer_channel_gain(clamped_track_pan(pan.value_at_tick(tick)), channel,
                                         channel_count);
     }
@@ -607,7 +609,7 @@ AudioRenderStatus ArrangementAudioRenderer::process(const PlaybackProgram& progr
     }
     for (const auto& track : program.tracks()) {
         const auto provider = track->provider();
-        if (provider.selected == ProviderKind::Arrangement &&
+        if (track->mixer().audible && provider.selected == ProviderKind::Arrangement &&
             provider.available(ProviderKind::Arrangement) && track->audio_program() &&
             !preflight_source_steps(*track->audio_program(), transport, program.tempo_map()))
             return AudioRenderStatus::InvalidTransport;
@@ -617,7 +619,7 @@ AudioRenderStatus ArrangementAudioRenderer::process(const PlaybackProgram& progr
                     [](const TransportRange& range) { return range.host_beat_mapping; });
     if (host_mapping) {
         for (const auto& track : program.tracks()) {
-            if (track->audio_program() &&
+            if (track->mixer().audible && track->audio_program() &&
                 std::any_of(
                     track->audio_program()->clips().begin(), track->audio_program()->clips().end(),
                     [&](const AudioClipRendererProgram& clip) {
@@ -650,7 +652,8 @@ AudioRenderStatus ArrangementAudioRenderer::process(const PlaybackProgram& progr
     for (const auto& track : program.tracks()) {
         const auto provider = track->provider();
         if (provider.selected != ProviderKind::Arrangement ||
-            !provider.available(ProviderKind::Arrangement) || !track->audio_program())
+            !provider.available(ProviderKind::Arrangement) || !track->audio_program() ||
+            !track->mixer().audible)
             continue;
         rendered =
             render_audio_program(*track->audio_program(), track->mixer(), transport,
@@ -707,10 +710,14 @@ ArrangementAudioTrackRenderer::process(const PlaybackProgramBlock& block,
     output.clear();
 
     AudioRenderStatus status = AudioRenderStatus::Silent;
+    auto mixer = apply_track_mixer_ ? view.program->mixer() : TrackMixerProgram{};
+    const auto polarity = mixer.polarity();
+    mixer.audible = true;
+    mixer.phase_inverted = false;
     if (transport.is_playing && arrangement_selected && audio_program != nullptr)
-        status = render_audio_program(
-            *audio_program, apply_track_mixer_ ? view.program->mixer() : TrackMixerProgram{},
-            transport, program.tempo_map(), output, realtime_stretch, &program, view.program);
+        status = render_audio_program(*audio_program, mixer, transport, program.tempo_map(),
+                                      output, realtime_stretch, &program, view.program);
+    mixer_ramp_.apply(polarity, output);
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();
@@ -761,7 +768,12 @@ AudioRenderStatus TrackMixerTrackRenderer::process(const PlaybackProgramBlock& b
     for (std::size_t channel = 0; channel < output.num_channels(); ++channel)
         std::copy(input.channel(channel).begin(), input.channel(channel).end(),
                   output.channel(channel).begin());
-    apply_track_mixer(view.program->mixer(), transport, program.tempo_map(), output);
+    auto mixer = view.program->mixer();
+    const auto polarity = mixer.polarity();
+    mixer.audible = true;
+    mixer.phase_inverted = false;
+    apply_track_mixer(mixer, transport, program.tempo_map(), output);
+    mixer_ramp_.apply(polarity, output);
 
     RendererCarryState carry = shell_.state_snapshot();
     carry.key = shell_.active_key();

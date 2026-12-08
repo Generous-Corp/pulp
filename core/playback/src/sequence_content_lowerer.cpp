@@ -727,6 +727,11 @@ class SequenceContentLowerer::Impl {
         }
         const auto& track = frame.sequence->tracks()[frame.track_index];
         if (frame.clip_index == 0) {
+            // Flattened children share the parent mixer. A child has no
+            // independent bus on which to carry a click-free transition.
+            if (track.mixer().has_audibility_controls())
+                return {.error = SequenceLoweringError{
+                            CompileErrorCode::NestedMixerAudibilityUnsupported, track.id()}};
             // Two unrelated constructs that once shared one code. A device
             // chain needs a sub-bus to survive flattening; an automation lane
             // needs a per-clip curve sink. Each names its own code so the

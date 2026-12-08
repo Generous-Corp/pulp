@@ -8,6 +8,7 @@
 #include <pulp/playback/realtime_stretch_state_bank.hpp>
 #include <pulp/playback/stable_renderer_shell.hpp>
 #include <pulp/playback/transport.hpp>
+#include <pulp/playback/track_mixer_ramp.hpp>
 #include <pulp/runtime/result.hpp>
 #include <pulp/timebase/compiled_tempo_map.hpp>
 #include <pulp/timeline/model.hpp>
@@ -268,11 +269,13 @@ class ArrangementAudioTrackRenderer {
     }
     void reset() noexcept {
         shell_.reset();
+        mixer_ramp_ = {};
     }
 
   private:
     StableRendererShell shell_;
     bool apply_track_mixer_ = true;
+    TrackMixerRamp mixer_ramp_;
 };
 
 /// Stable SignalGraph-facing post-device track mixer. The graph binding places
@@ -292,10 +295,12 @@ class TrackMixerTrackRenderer {
 
     void reset() noexcept {
         shell_.reset();
+        mixer_ramp_ = {};
     }
 
   private:
     StableRendererShell shell_;
+    TrackMixerRamp mixer_ramp_;
 };
 
 } // namespace pulp::playback

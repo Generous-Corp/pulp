@@ -2,6 +2,7 @@
 
 #include <pulp/timeline/schema_registry.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -145,9 +146,42 @@ struct ParseObservation {
     ParseOutcome outcome;
     StructureCensus census;
     bool has_census = false;
+    bool mixer_round_trip = true;
 };
 
-ParseObservation observe(std::string_view input, EntryPoint entry, const DecodeLimits& limits) {
+bool mixer_flags_round_trip(const timeline::Project& project, const DecodeLimits& limits) {
+    bool authored_flags = false;
+    for (const auto& sequence : project.sequences())
+        for (const auto& track : sequence.tracks())
+            authored_flags |= track.mixer().has_audibility_controls();
+    if (!authored_flags)
+        return true;
+
+    const auto written = timeline::serialize_project(project, builtin_registry());
+    if (!written)
+        return true; // A caller may admit more input than the canonical output budget.
+    auto round_trip_limits = limits;
+    round_trip_limits.max_input_bytes =
+        std::max(round_trip_limits.max_input_bytes, written->json.size());
+    const auto reopened =
+        timeline::deserialize_project(written->json, builtin_registry(), round_trip_limits);
+    if (!reopened)
+        return reopened.error().code == PersistenceErrorCode::LimitExceeded;
+    for (const auto& sequence : project.sequences()) {
+        const auto* restored = reopened->find_sequence(sequence.id());
+        if (!restored)
+            return false;
+        for (const auto& track : sequence.tracks()) {
+            const auto* restored_track = restored->find_track(track.id());
+            if (!restored_track || restored_track->mixer() != track.mixer())
+                return false;
+        }
+    }
+    return true;
+}
+
+ParseObservation observe(std::string_view input, EntryPoint entry, const DecodeLimits& limits,
+                         bool check_mixer_round_trip = false) {
     ParseObservation observation;
     switch (entry) {
     case EntryPoint::Project: {
@@ -155,6 +189,8 @@ ParseObservation observe(std::string_view input, EntryPoint entry, const DecodeL
         observation.outcome = reduce(result);
         if (result.has_value()) {
             observation.census = census_of(result.value());
+            if (check_mixer_round_trip)
+                observation.mixer_round_trip = mixer_flags_round_trip(result.value(), limits);
             observation.has_census = true;
         }
         break;
@@ -374,7 +410,7 @@ Finding judge_path_divergence(const StructureCensus& walked, const StructureCens
 
 Finding inspect(std::string_view input, EntryPoint entry, const InspectOptions& options) {
     const auto started = std::chrono::steady_clock::now();
-    const auto baseline = observe(input, entry, options.limits);
+    const auto baseline = observe(input, entry, options.limits, true);
     const auto elapsed = std::chrono::steady_clock::now() - started;
 
     if (elapsed > options.deadline) {
@@ -399,6 +435,14 @@ Finding inspect(std::string_view input, EntryPoint entry, const InspectOptions& 
                                  "quota rejection does not describe an overrun");
         }
         return {};
+    }
+
+    if (!baseline.mixer_round_trip) {
+        Finding finding;
+        finding.kind = FindingKind::PathDivergence;
+        finding.entry = entry;
+        finding.detail = "authored track mixer changed after canonical write and reopen";
+        return finding;
     }
 
     if (baseline.has_census) {
