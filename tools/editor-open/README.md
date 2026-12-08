@@ -70,6 +70,15 @@ What the comparison controls for, so a difference is the plug-in's and not the h
   first input event; the better one counts, and the residual is pooled over the steps so a
   dropout in one step still fails. The gate row records each run's event lag, chosen lag and
   shift.
+- A MIDI-only plug-in (a CLAP with no audio output and at least one note output port) is
+  measured by the MIDI it emits. The record carries the negotiated `bus_layout` (audio channels
+  and note ports each way) and, per step, `midi_out` as `[frame, status, data1, data2]` with the
+  frame counted from the step's first block. The audio gates read n/a only when every run's
+  layout has no audio output, never because the output was silent, and A and B must negotiate
+  the same layout. The midi-output gate requires B to emit, step by step, the same status and data
+  bytes in the same order as A, each within one block of A's; a step A's own runs do not
+  reproduce falls back to A's range of event counts and per-message counts, and the evidence
+  names it. MIDI-only AU (aumi) plug-ins are not measured yet.
 - `EDITOR_AB_FOOTPRINT_DETAIL=1` adds the graphics footprint split into dirty and reclaimable at
   each step's end (from `footprint`); the GPU pool flips between the two, so their sum is gated.
   Each run records whether the detail was requested and each step whether its reading succeeded.
