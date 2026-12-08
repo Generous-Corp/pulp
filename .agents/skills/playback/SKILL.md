@@ -26,6 +26,15 @@ For this phase, only `ProviderKind::Arrangement` with the arrangement-only
 availability mask is valid; reject launcher or external-input claims until
 their provider payloads are compiled.
 
+For playback click, compile a `CompiledMeterMap` off the audio thread and
+pass it in `ClickSchedule` from `<pulp/playback/metronome.hpp>`. The scheduler
+visits denominator beats with a bar accent and resolves each onset in the
+current `TransportSnapshot`. Use a half-open sample window ending at the
+performance start for count-in only. Start the transport in the pre-roll
+before enabling performance rendering. Add the click with
+`render_monitor_click` on the live monitor path downstream of any bounce tap.
+Capture calls this renderer with its legacy fixed tick interval and level.
+
 For MediaRef clips, prepare a `DecodedAudioAssetPool` off the audio thread. Use
 `DecodedAudioAssetPool::decode_wav()` for bounded in-memory WAV bytes, then pass
 the immutable pool in `ProgramCompileRequest::audio_assets`. The existing

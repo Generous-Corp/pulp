@@ -3737,6 +3737,10 @@ Its loop is `MasterTransport::begin_block()` →
 quiesced graph because it prepares the binding and drives its own transport — a
 graph already bound to a live transport would be double-driven.
 
+The live click belongs in the device monitor path after program rendering.
+Keep that overlay downstream of timeline graph output so the bounce can use
+the same program and transport positions without recording monitor clicks.
+
 Two gotchas worth knowing before you debug an output that looks *almost* right:
 
 - **A region that does not start on a block boundary is pre-rolled from tick

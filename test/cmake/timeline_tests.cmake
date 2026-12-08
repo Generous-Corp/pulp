@@ -133,6 +133,8 @@ pulp_add_test_suite(pulp-test-playback-transport
         $<$<NOT:$<BOOL:${UNIX}>>:${CMAKE_CURRENT_SOURCE_DIR}/harness/rt_allocation_probe.cpp>
     LIBRARIES pulp::playback pulp::format ${CMAKE_DL_LIBS}
     COMPILE_DEFINITIONS $<$<BOOL:${UNIX}>:PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS=1>)
+pulp_add_test_suite(pulp-test-playback-metronome
+    LIBRARIES pulp::playback)
 pulp_add_test_suite(pulp-test-playback-capture-engine
     SOURCES test_playback_capture_engine.cpp test_playback_recording_commit.cpp
         test_playback_automation_recording.cpp

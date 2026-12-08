@@ -1,41 +1,16 @@
 #include <pulp/playback/capture_engine.hpp>
 
+#include <pulp/playback/metronome.hpp>
+
 #include <pulp/runtime/exceptions.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace pulp::playback {
 namespace {
-
-bool ceil_multiple(std::int64_t value, std::int64_t interval, std::int64_t& result) noexcept {
-    const auto remainder = value % interval;
-    if (remainder == 0) {
-        result = value;
-        return true;
-    }
-    if (value >= 0) {
-        if (value > std::numeric_limits<std::int64_t>::max() - (interval - remainder))
-            return false;
-        result = value + interval - remainder;
-        return true;
-    }
-    result = value - remainder;
-    return true;
-}
-
-bool first_metronome_tick(long double precise_start, std::int64_t interval,
-                          std::int64_t& result) noexcept {
-    const auto exclusive_upper = std::ldexp(1.0L, 63);
-    const auto inclusive_lower = -exclusive_upper;
-    if (!std::isfinite(precise_start) || precise_start >= exclusive_upper)
-        return false;
-    const auto ceiled = std::ceil(precise_start);
-    const auto lower_bound = ceiled <= inclusive_lower ? std::numeric_limits<std::int64_t>::min()
-                                                       : static_cast<std::int64_t>(ceiled);
-    return ceil_multiple(lower_bound, interval, result);
-}
 
 bool add_storage_bytes(std::uint64_t count, std::uint64_t element_size, std::uint64_t maximum,
                        std::uint64_t& total) noexcept {
@@ -334,56 +309,16 @@ void CaptureEngine::monitor_inputs(const audio::BufferView<const float>& input,
 
 void CaptureEngine::render_metronome(audio::BufferView<float>& output,
                                      const TransportSnapshot& transport) noexcept {
-    if (!recording_ || !session_.metronome_enabled || !transport.is_playing ||
-        transport.tempo_map == nullptr ||
-        session_.metronome_output_channel >= output.num_channels())
+    if (!recording_ || !session_.metronome_enabled)
         return;
-    const auto interval = session_.metronome_interval.value;
-    for (std::uint8_t range_index = 0; range_index < transport.range_count; ++range_index) {
-        const auto& range = transport.ranges[range_index];
-        if (range.host_beat_mapping && !range.has_precise_host_ticks)
-            continue;
-        const auto precise_tick_start = static_cast<long double>(range.host_tick_start);
-        const auto precise_tick_end = static_cast<long double>(range.host_tick_end);
-        std::int64_t tick = 0;
-        const auto has_first_tick =
-            range.host_beat_mapping
-                ? first_metronome_tick(precise_tick_start, interval, tick)
-                : ceil_multiple(range.timeline_tick_start.value, interval, tick);
-        if (!has_first_tick)
-            continue;
-        while (range.host_beat_mapping ? static_cast<long double>(tick) < precise_tick_end
-                                       : tick < range.timeline_tick_end.value) {
-            std::uint32_t mapped_offset = 0;
-            const auto mapped = !range.host_beat_mapping ||
-                                host_mapped_output_offset_for_tick(range, {tick}, mapped_offset);
-            if (mapped) {
-                const auto sample =
-                    range.host_beat_mapping
-                        ? timebase::SamplePosition{range.timeline_sample_start.value +
-                                                   static_cast<std::int64_t>(mapped_offset)}
-                        : transport.tempo_map->ticks_to_samples({tick});
-                if (sample >= session_.count_in_start &&
-                    (!session_.has_punch_out || sample < session_.punch_out) &&
-                    sample >= range.timeline_sample_start) {
-                    const auto delta =
-                        range.host_beat_mapping
-                            ? static_cast<std::uint64_t>(mapped_offset)
-                            : static_cast<std::uint64_t>(sample.value) -
-                                  static_cast<std::uint64_t>(range.timeline_sample_start.value);
-                    if (delta < range.frame_count) {
-                        output.channel(
-                            session_.metronome_output_channel)[range.sample_offset +
-                                                               static_cast<std::uint32_t>(delta)] +=
-                            session_.metronome_level;
-                    }
-                }
-            }
-            if (tick > std::numeric_limits<std::int64_t>::max() - interval)
-                break;
-            tick += interval;
-        }
-    }
+    render_monitor_click(
+        output, transport,
+        {.fixed_interval = session_.metronome_interval,
+         .start = session_.count_in_start,
+         .end = session_.has_punch_out ? std::optional{session_.punch_out} : std::nullopt},
+        {.output_channel = session_.metronome_output_channel,
+         .beat_level = session_.metronome_level,
+         .accent_level = session_.metronome_level});
 }
 
 void CaptureEngine::handle_range_boundary(const TransportRange& range) noexcept {
