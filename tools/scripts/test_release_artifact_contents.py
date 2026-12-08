@@ -513,6 +513,35 @@ def make_platform(root: Path, platform: str) -> tuple[set[str], set[str]]:
 
 class ReleaseArtifactContentsTests(unittest.TestCase):
 
+    def test_production_cli_mode_floor_applies_to_every_release_platform(self) -> None:
+        for platform in rac.DEFAULT_MATRIX.platforms:
+            for version, required in (("1.288.2", False), ("1.288.3", True),
+                                      ("1.288.4", True)):
+                with self.subTest(platform=platform, version=version):
+                    self.assertIs(
+                        rac.cli_ui_mode_required(platform, rac.DEFAULT_MATRIX, version),
+                        required,
+                    )
+                    with tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / rac.cli_asset_name(platform)
+                        members = set(rac.cli_members(platform, rac.DEFAULT_MATRIX, version))
+                        if required:
+                            write_archive(
+                                path, members, as_zip=platform.startswith("windows-"),
+                                platform=platform,
+                            )
+                            rac.verify_cli_archive(path, platform, version)
+                            members.remove(rac.CLI_UI_MODE_MEMBER)
+                        write_archive(
+                            path, members, as_zip=platform.startswith("windows-"),
+                            platform=platform,
+                        )
+                        if required:
+                            with self.assertRaisesRegex(rac.ContentError, rac.CLI_UI_MODE_MEMBER):
+                                rac.verify_cli_archive(path, platform, version)
+                        else:
+                            rac.verify_cli_archive(path, platform, version)
+
     def test_relocated_backfill_verifier_resolves_registry_from_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.dict(
             os.environ, {"GITHUB_WORKSPACE": str(ROOT)}
@@ -2755,6 +2784,8 @@ class SdkUiSourceDetection(unittest.TestCase):
         cli = set(rac.cli_members(platform, matrix, VERSION))
         if cli_ui_from_vellum is None:
             cli.discard(rac.CLI_UI_MODE_MEMBER)
+        else:
+            cli.add(rac.CLI_UI_MODE_MEMBER)
         write_archive(
             root / rac.cli_asset_name(platform),
             cli,
@@ -2799,6 +2830,13 @@ class SdkUiSourceDetection(unittest.TestCase):
         self.assertFalse(rac.cli_ui_mode_required("darwin-arm64", self.NO_RECORD_MATRIX, VERSION))
         with tempfile.TemporaryDirectory() as td:
             self._platform(Path(td), STANDALONE_GPU_CAPABILITIES, "ON", None, self.NO_RECORD_MATRIX)
+            self.verify(Path(td), self.NO_RECORD_MATRIX)
+
+    def test_a_below_floor_backfill_retains_the_legacy_host_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            self._platform(
+                Path(td), STANDALONE_GPU_CAPABILITIES, "ON", True, self.NO_RECORD_MATRIX
+            )
             self.verify(Path(td), self.NO_RECORD_MATRIX)
 
     def test_above_the_floor_a_vellum_record_refuses_the_gpu_set(self) -> None:
