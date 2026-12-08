@@ -7,6 +7,8 @@
 #include <pulp/tools/timeline/agent.hpp>
 #include <pulp/tools/timeline/writer_profile.hpp>
 
+#include "support/unique_temp_dir.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -14,12 +16,15 @@
 #include "linux_posix_acl_test_helpers.hpp"
 #endif
 
-#include <chrono>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -33,14 +38,12 @@ template <typename T, typename E> T take(runtime::Result<T, E> result) {
     return std::move(result).value();
 }
 
+// A directory no other test process or call is handed: CTest runs each case as its own process,
+// many at once, so a name from a clock reading alone is shared by two cases that read the same
+// tick. Throws if none can be created.
 class TempDirectory {
   public:
-    TempDirectory() {
-        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = std::filesystem::temp_directory_path() /
-                ("pulp-timeline-agent-" + std::to_string(nonce));
-        REQUIRE(std::filesystem::create_directories(path_));
-    }
+    TempDirectory() : path_(pulp::test::make_unique_temp_dir("pulp-timeline-agent")) {}
 
     ~TempDirectory() {
         std::error_code error;
@@ -237,6 +240,42 @@ std::size_t count_occurrences(std::string_view text, std::string_view needle) {
 }
 
 } // namespace
+
+TEST_CASE("timeline agent temp directories are never shared between concurrent callers",
+          "[timeline-agent][temp-dir]") {
+    // Callers that start in the same clock tick must still get their own directory, so several
+    // threads create many at once and hold them all until every thread is done: a shared name
+    // shows up as a creation failure or as fewer distinct paths than directories.
+    constexpr int kThreads = 8;
+    constexpr int kPerThread = 400;
+    std::vector<std::vector<std::unique_ptr<TempDirectory>>> held(kThreads);
+    std::atomic<int> failures{0};
+    std::atomic<int> ready{0};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < kThreads; ++t) {
+        workers.emplace_back([&, t] {
+            ready.fetch_add(1);
+            while (ready.load() < kThreads) {
+            }
+            for (int i = 0; i < kPerThread; ++i) {
+                try {
+                    held[t].push_back(std::make_unique<TempDirectory>());
+                } catch (const std::exception&) {
+                    failures.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& worker : workers)
+        worker.join();
+
+    std::set<std::filesystem::path> distinct;
+    for (const auto& dirs : held)
+        for (const auto& dir : dirs)
+            distinct.insert(dir->path());
+    CHECK(failures.load() == 0);
+    CHECK(distinct.size() == static_cast<std::size_t>(kThreads * kPerThread));
+}
 
 TEST_CASE("timeline agent applies typed commands and renders the resulting project") {
     TempDirectory temp;
