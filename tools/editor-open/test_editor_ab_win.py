@@ -1,0 +1,143 @@
+"""Synthetic controls for the HWND receipt, paired floor and comparison."""
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import editor_ab_win as win
+
+
+def observation(**defects):
+    geometry = {
+        "width": 320, "height": 200, "dpi": 96,
+        "path_receipt": {"backend": "gdi", "render_path": "cpu-raster", "adapter_name": "none",
+                         "adapter_class": "none", "path_changed": False},
+    }
+    close = 1 + defects.get("close_ms", 0)
+    event = 1 + defects.get("main_ms_per_event", 0)
+    return {
+        "schema_version": 2, "platform": "win32", "architecture": "x64",
+        "editor_first_content_ms": 10 + defects.get("editor_open_to_content_ms", 0),
+        "max_rss_bytes": (32 + defects.get("max_rss_mb", 0)) * 1048576,
+        **copy.deepcopy(geometry),
+        "steps": [{"name": "mouse_move", "events": 32, "event_ms_total": 32 * event,
+                   "event_ms": [event] * 32},
+                  {"name": "editor_close", "close_ms": close},
+                  {"name": "final_close", "close_ms": close}],
+        "reopens": [{"ok": True, "first_content_ms": 10 + defects.get("reopen_to_content_ms", 0),
+                     **copy.deepcopy(geometry)}],
+    }
+
+
+def saved_runs(candidate=None):
+    return {"blocks": [
+        {"a": observation(), "aa": observation(), "b": observation(**(candidate or {})),
+         "calibration_before_ms": 100, "calibration_after_ms": 101,
+         "controls": {metric: observation(**{metric: delta * 2})
+                      for metric, delta in win.THRESHOLDS.items()}}
+        for _ in range(10)
+    ]}
+
+
+class WindowsJudgeTest(unittest.TestCase):
+    def test_a_a_with_sensitive_controls(self):
+        report, code = win.evaluate(saved_runs())
+        self.assertEqual(code, 0)
+        self.assertEqual(set(report["metrics"]), set(win.THRESHOLDS))
+        self.assertTrue(all(row["control_hits"] == 10 for row in report["metrics"].values()))
+        self.assertIn("GPU memory", report["unmeasured"])
+
+    def test_each_injected_candidate_defect_fails_only_its_metric(self):
+        for metric, threshold in win.THRESHOLDS.items():
+            with self.subTest(metric=metric):
+                report, code = win.evaluate(saved_runs({metric: threshold * 2}))
+                self.assertEqual(code, 1)
+                self.assertEqual([k for k, v in report["metrics"].items() if v["verdict"] == "FAIL"],
+                                 [metric])
+
+    def test_missing_or_undetectable_control_is_insensitive(self):
+        for metric in win.THRESHOLDS:
+            with self.subTest(metric=metric):
+                saved = saved_runs()
+                for i, block in enumerate(saved["blocks"]):
+                    if i < 2:
+                        block["controls"][metric] = observation()
+                report, code = win.evaluate(saved)
+                self.assertEqual(code, 3)
+                self.assertEqual(report["metrics"][metric]["verdict"], "INSENSITIVE")
+
+    def test_path_mismatch_and_missing_content_refuse(self):
+        for key, value in [("backend", "other"), ("path_changed", True)]:
+            with self.subTest(field=key):
+                saved = saved_runs()
+                saved["blocks"][0]["b"]["path_receipt"][key] = value
+                with self.assertRaisesRegex(ValueError, "path"):
+                    win.evaluate(saved)
+        saved = saved_runs()
+        saved["blocks"][0]["b"]["architecture"] = "arm64"
+        with self.assertRaisesRegex(ValueError, "different.*architectures"):
+            win.evaluate(saved)
+        saved = saved_runs()
+        saved["blocks"][0]["b"]["reopens"][0]["first_content_ms"] = -1
+        with self.assertRaisesRegex(ValueError, "reopen did not report content"):
+            win.evaluate(saved)
+
+    def test_warp_evidence_is_scoped_to_fallback(self):
+        saved = saved_runs()
+        for block in saved["blocks"]:
+            for run in (block["a"], block["aa"], block["b"], *block["controls"].values()):
+                for obs in (run, *run["reopens"]):
+                    obs["path_receipt"].update(
+                        backend="d3d12", render_path="gpu", adapter_name="WARP", adapter_class="warp",
+                    )
+        report, code = win.evaluate(saved)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["scope"], "fallback path measured")
+        saved["blocks"][1]["b"]["reopens"][0]["path_receipt"]["adapter_class"] = "hardware"
+        with self.assertRaisesRegex(ValueError, "changed on reopen"):
+            win.evaluate(saved)
+
+    def test_noise_and_paired_iqr(self):
+        saved = saved_runs()
+        for block in saved["blocks"][:4]:
+            block["calibration_after_ms"] = 110
+        self.assertEqual(win.evaluate(saved)[0]["verdict"], "NOISY")
+        saved = saved_runs()
+        for index, block in enumerate(saved["blocks"]):
+            block["aa"]["editor_first_content_ms"] += index * 10
+        report, code = win.evaluate(saved)
+        self.assertEqual(code, 3)
+        self.assertGreater(report["metrics"]["editor_open_to_content_ms"]["aa_iqr"], 8)
+
+    def test_incomplete_interaction_is_refused(self):
+        saved = saved_runs()
+        saved["blocks"][0]["b"]["steps"][0]["event_ms"].pop()
+        with self.assertRaisesRegex(ValueError, "invalid HWND event timings"):
+            win.evaluate(saved)
+
+    def test_collector_reuses_exact_reference_and_interleaves_fresh_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            probe, a, b = (Path(directory, name) for name in ("probe.exe", "a.clap", "b.clap"))
+            for path in (probe, a, b):
+                path.write_bytes(path.name.encode())
+            sequence = []
+
+            def run(argv, **kwargs):
+                from json import dumps
+                from subprocess import CompletedProcess
+
+                sequence.append(Path(argv[4]).name)
+                Path(argv[6]).write_text(dumps(observation()), encoding="utf-8")
+                return CompletedProcess(argv, 0)
+
+            with patch.object(win.subprocess, "run", side_effect=run):
+                saved = win.collect(probe, a, b, {}, 2, calibrate=lambda: 10)
+            self.assertEqual(sequence, ["a.clap", "b.clap", "a.clap", "a.clap", "a.clap", "b.clap"])
+            self.assertEqual(list(saved["blocks"][0])[:3], ["a", "b", "aa"])
+            self.assertEqual(list(saved["blocks"][1])[:3], ["aa", "a", "b"])
+            self.assertEqual(len(saved["sha256"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

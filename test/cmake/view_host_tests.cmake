@@ -1038,6 +1038,22 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
     endif()
 endif()
 
+if(WIN32 AND PROJECT_IS_TOP_LEVEL AND TARGET clap)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-ab-win-judge
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab_win.py)
+        set_tests_properties(editor-ab-win-judge PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 30)
+        add_test(NAME editor-ab-win-probe-fixture
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tools/editor-open/fixture/test_probe_fixture_win.py
+                --probe $<TARGET_FILE:pulp-editor-ab-probe>
+                --fixture $<TARGET_FILE:pulp-editor-ab-fixture>)
+        set_tests_properties(editor-ab-win-probe-fixture PROPERTIES
+            LABELS "view;editor-open;tools;windowed" TIMEOUT 120)
+    endif()
+endif()
+
 # Exact CLAP descriptor selection uses a hermetic multi-descriptor factory.
 if(PULP_HAS_CLAP AND NOT IOS AND NOT ANDROID)
     add_library(pulp-test-fixture-clap-identity MODULE fixtures/clap_identity/plugin.cpp)
