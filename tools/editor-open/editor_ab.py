@@ -812,8 +812,9 @@ def gates(a_runs, b_runs):
               f"repeats can null at a wrong lag, so the null cannot be trusted", lags=lag_detail)
         else:
             g("audio-with-editor", "pass" if ab_m <= aa_m + 3.0 else "FAIL",
-              f"null over steady audio after aligning on the first input event and refining the lag "
-              f"within +-{STEADY_LAG_REFINE_SAMPLES} samples on the steady frames: B vs A {ab_m:.1f} dB, "
+              f"null over steady audio, per steady step at the better of the audio-start and first-event "
+              f"alignments (each refined within +-{STEADY_LAG_REFINE_SAMPLES} samples), pooled over steps: "
+              f"B vs A {ab_m:.1f} dB, "
               f"A vs A {aa_m:.1f} dB; "
               f"lags applied to B (ms): {lags}; runs whose refined lag moved off the event lag: "
               f"B {shifted(lag_detail['b_vs_a'])}/{len(ab)}, A/A {shifted(lag_detail['a_vs_a'])}/{len(aa_full)}. "
@@ -1154,71 +1155,108 @@ def run_host_quiet(start_s, end_s, samples, min_samples=2, min_idle_pct=70.0):
 
 
 def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, min_steady_s=0.5,
-                   refine=STEADY_LAG_REFINE_SAMPLES):
+                   refine=STEADY_LAG_REFINE_SAMPLES, min_step_s=0.1):
     """Null residual of B against A (dB) over steady audio only.
 
-    Both outputs are aligned as aligned_null_db aligns them. Then the steps in which the script
-    changes the audio (scripted_audio_steps) are left out, each side's steps taken on its own
-    timeline: a candidate whose interface runs the script faster applies the same changes
-    earlier, which a whole-render null reads as an audio difference. What is left is the audio both
-    sides produce with nothing scripted happening, where the editor must not disturb the audio
-    thread.
+    Steady audio is the steps in which the script changes nothing (not in scripted_audio_steps).
+    Each steady step of A is judged on its own, on A's step bounds, against the frames of B that
+    fall inside one of B's own steady steps: a candidate whose interface runs the script faster
+    applies the same changes earlier, and the tail of a change between two steps must not be read
+    as a difference.
 
-    The event-locked lag can sit a sample off the steady carrier, because the first event lands at
-    a different offset within an audio block on each run; one sample off a bright signal reads
-    several dB worse than the true null. So the lag is refined within +-refine samples, scored
-    over the steady frames themselves. A real level or timing change is not hidden by that: it
-    does not null at any lag in so narrow a window.
+    Two alignments are scored per step, each refined within +-refine samples: the audio start
+    (both renders begin at their first audio block, and audio that nothing scripted touches stays
+    locked to it) and the first input event (aligned_null_db), which a run whose audio follows its
+    interface's timing needs. The better one counts. A real level or timing change does not null
+    at either, so it is not hidden.
 
-    Returns (residual_db, refined_lag_ms, steady_seconds, event_lag_ms), or
+    Returns (residual_db, refined_lag_ms, steady_seconds, event_lag_ms): the residual pooled over
+    the steady steps (each at the lag it chose), the median lag they chose, the steady audio judged,
+    and the event lag. Or
     (None, None, 0, None) when it cannot be judged. A per-step difference in when audio changes is
     not seen here; overruns and render errors are separate gates."""
+    import bisect
+
     _, event_lag_ms = aligned_null_db(a_run, b_run, rate, channels)
     if event_lag_ms is None:
         return None, None, 0.0, None
-    lag = int(round(event_lag_ms * rate / 1000))
+    event_lag = int(round(event_lag_ms * rate / 1000))
     a, b = read_wav(a_run["_wav"]), read_wav(b_run["_wav"])
     fa, fb = len(a) // channels, len(b) // channels
-    # Frames k of A that B covers at every refined lag.
-    start = max(0, int((first_event_ms(a_run) - a_run["audio_start_ms"]) * rate / 1000), -lag + refine)
-    end = min(fa, fb - lag - refine)
-    if end <= start:
-        return None, None, 0.0, event_lag_ms
-    keep = bytearray([1]) * (end - start)
 
-    def drop(lo, hi):
-        lo, hi = max(lo, start), min(hi, end)
-        if hi > lo:
-            keep[lo - start:hi - start] = bytes(hi - lo)
+    def frames_of(run, step):
+        return (int((step["start_ms"] - run["audio_start_ms"]) * rate / 1000),
+                int((step["end_ms"] - run["audio_start_ms"]) * rate / 1000))
 
-    for lo_ms, hi_ms in unsteady_spans(a_run, scripted):
-        drop(int((lo_ms - a_run["audio_start_ms"]) * rate / 1000), int((hi_ms - a_run["audio_start_ms"]) * rate / 1000))
-    for lo_ms, hi_ms in unsteady_spans(b_run, scripted):
-        # B's frame k + lg is scored for every lg within +-refine of the lag, so widen by refine.
-        drop(int((lo_ms - b_run["audio_start_ms"]) * rate / 1000) - lag - refine,
-             int((hi_ms - b_run["audio_start_ms"]) * rate / 1000) - lag + refine)
-    n = sum(keep)
-    if n < min_steady_s * rate:
-        return None, None, n / rate, event_lag_ms
-    frames = [k for i, k in enumerate(range(start, end)) if keep[i]]
+    def steady(run):
+        return [frames_of(run, st) for st in run["steps"]
+                if st["name"] not in scripted and "start_ms" in st and "end_ms" in st]
 
-    def ratio(lg):
+    def timed(run):
+        return any("start_ms" in st and "end_ms" in st for st in run["steps"])
+
+    # Runs recorded without step times are judged as one span from A's first input event on.
+    a_spans = steady(a_run) if timed(a_run) else [
+        (max(0, int((first_event_ms(a_run) - a_run["audio_start_ms"]) * rate / 1000)), fa)]
+    b_spans = sorted(steady(b_run))
+    b_starts = [lo for lo, _ in b_spans]
+
+    b_timed = timed(b_run)
+
+    def in_b_steady(j):
+        if not b_timed:
+            return True
+        i = bisect.bisect_right(b_starts, j) - 1
+        return i >= 0 and b_spans[i][0] <= j < b_spans[i][1]
+
+    min_frames = int(min_step_s * rate)
+    lags = sorted({lg for base in (0, event_lag) for lg in range(base - refine, base + refine + 1)})
+
+    def energies(frames, lg, stride=1):
         sig = res = 0.0
-        for k in frames:
+        for k in frames[::stride]:
             ia, ib = k * channels, (k + lg) * channels
             for c in range(channels):
                 x = a[ia + c]
                 d = x - b[ib + c]
                 sig += x * x
                 res += d * d
+        return sig, res
+
+    def ratio(frames, lg, stride=1):
+        sig, res = energies(frames, lg, stride)
         return res / sig if sig > 0 else None
 
-    scored = [(r, lg) for lg in range(lag - refine, lag + refine + 1) for r in [ratio(lg)] if r is not None]
-    if not scored:
-        return None, None, n / rate, event_lag_ms
-    # Ties keep the lag nearest the event lag.
-    r, best = min(scored, key=lambda x: (x[0], abs(x[1] - lag)))
-    return max(-100.0, 10 * math.log10(r + 1e-30)), best * 1000.0 / rate, n / rate, event_lag_ms
+    results, total, sig_all, res_all = [], 0, 0.0, 0.0
+    for lo, hi in a_spans:
+        lo, hi = max(lo, 0), min(hi, fa)
+        best = None
+        for lg in lags:
+            frames = [k for k in range(lo, hi) if 0 <= k + lg < fb and in_b_steady(k + lg)]
+            if len(frames) < min_frames:
+                continue
+            r = ratio(frames, lg, 3)
+            if r is None:
+                continue
+            key = (r, min(abs(lg), abs(lg - event_lag)))
+            if best is None or key < best[0]:
+                best = (key, lg, frames)
+        if best is None:
+            continue
+        _, lg, frames = best
+        sig, res = energies(frames, lg)
+        if sig <= 0:
+            continue
+        results.append(lg)
+        sig_all += sig
+        res_all += res
+        total += len(frames)
+    if not results or total < min_steady_s * rate or sig_all <= 0:
+        return None, None, total / rate, event_lag_ms
+    # Pooled over the steps, each at its own lag: a dropout in one step must still count, which a
+    # median over steps would hide.
+    return (max(-100.0, 10 * math.log10(res_all / sig_all + 1e-30)),
+            statistics.median(results) * 1000.0 / rate, total / rate, event_lag_ms)
 
 
 OCTAVE_BANDS_HZ = (63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
