@@ -888,7 +888,8 @@ int main(int argc, char** argv) {
                 j.arr("midi_out");
                 for (const MidiRec& m : g_midi) {
                     if (m.block < first || m.block >= g_blocks.size() ||
-                        !(g_blocks[m.block].t_ms >= s.start_ms && g_blocks[m.block].t_ms < s.end_ms))
+                        !(g_blocks[m.block].t_ms >= s.start_ms &&
+                          g_blocks[m.block].t_ms < s.end_ms))
                         continue;
                     j.arr()
                         .integer(nullptr, (long long)((m.block - first) * block + m.ev.offset))

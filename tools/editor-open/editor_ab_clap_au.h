@@ -39,8 +39,8 @@ bool out_push(const clap_output_events_t* l, const clap_event_header_t* h) {
     if (h->type == CLAP_EVENT_NOTE_ON || h->type == CLAP_EVENT_NOTE_OFF) {
         const auto* e = (const clap_event_note_t*)h;
         const double v = std::clamp(e->velocity, 0.0, 1.0);
-        const uint8_t status =
-            (uint8_t)((h->type == CLAP_EVENT_NOTE_ON ? 0x90 : 0x80) | (std::max<int16_t>(e->channel, 0) & 0x0F));
+        const uint8_t status = (uint8_t)((h->type == CLAP_EVENT_NOTE_ON ? 0x90 : 0x80) |
+                                         (std::max<int16_t>(e->channel, 0) & 0x0F));
         out->push_back({h->time, status, (uint8_t)(std::max<int16_t>(e->key, 0) & 0x7F),
                         (uint8_t)std::lround(v * 127.0)});
     } else if (h->type == CLAP_EVENT_MIDI) {
