@@ -40,10 +40,12 @@ template <typename T, typename E> T take(runtime::Result<T, E> result) {
 
 // A directory no other test process or call is handed: CTest runs each case as its own process,
 // many at once, so a name from a clock reading alone is shared by two cases that read the same
-// tick. Throws if none can be created.
+// tick. `tick` joins the name the way such a reading would, so a test can make two directories
+// "in the same tick"; it never decides uniqueness. Throws if none can be created.
 class TempDirectory {
   public:
-    TempDirectory() : path_(pulp::test::make_unique_temp_dir("pulp-timeline-agent")) {}
+    explicit TempDirectory(std::string_view tick = {})
+        : path_(pulp::test::make_unique_temp_dir("pulp-timeline-agent" + std::string(tick))) {}
 
     ~TempDirectory() {
         std::error_code error;
@@ -240,6 +242,17 @@ std::size_t count_occurrences(std::string_view text, std::string_view needle) {
 }
 
 } // namespace
+
+TEST_CASE("timeline agent temp directories made in the same clock tick are not shared",
+          "[timeline-agent][temp-dir]") {
+    // Two test processes that read the same steady_clock value would build the same clock-keyed
+    // name; here both directories carry the same tick and are alive at once.
+    const TempDirectory first("-tick-42");
+    const TempDirectory second("-tick-42");
+    CHECK(first.path() != second.path());
+    CHECK(std::filesystem::is_directory(first.path()));
+    CHECK(std::filesystem::is_directory(second.path()));
+}
 
 TEST_CASE("timeline agent temp directories are never shared between concurrent callers",
           "[timeline-agent][temp-dir]") {
