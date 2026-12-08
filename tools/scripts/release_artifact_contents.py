@@ -379,6 +379,28 @@ def materialized_binding_contract_required(
     )
 
 
+def platform_family(platform: str) -> str:
+    return platform.split("-", 1)[0]
+
+
+def platform_member_map(
+    raw: object, field: str, platforms: tuple[str, ...]
+) -> dict[str, frozenset[str]]:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{field} must be an object of archive member lists")
+    keys = set(platforms) | {platform_family(platform) for platform in platforms}
+    members = {}
+    for key, names in raw.items():
+        if key not in keys:
+            raise ValueError(f"{field} has an unknown platform key {key!r}")
+        if not isinstance(names, list) or any(
+            not isinstance(name, str) or not name for name in names
+        ):
+            raise ValueError(f"{field}[{key!r}] must be a list of archive member paths")
+        members[key] = frozenset(names)
+    return members
+
+
 @dataclass(frozen=True)
 class ProductMatrix:
     contract_floor: str
@@ -422,10 +444,11 @@ class ProductMatrix:
     cli_contract_declared: bool
     cli_binary_stems: frozenset[str]
     common_cli_members: frozenset[str]
+    platform_cli_members: dict[str, frozenset[str]]
     pulp_library_stems: frozenset[str]
     platform_library_stems: dict[str, frozenset[str]]
     common_sdk_members: frozenset[str]
-    darwin_sdk_members: frozenset[str]
+    platform_sdk_members: dict[str, frozenset[str]]
     # Pulp's own UI archives, which an SDK whose UI comes from Vellum does not
     # build and must not ship. Matrices from before that mode list none.
     ui_from_vellum_absent_library_stems: frozenset[str] = frozenset()
@@ -445,6 +468,12 @@ class ProductMatrix:
                     f"invalid release product matrix {path}: "
                     "CLI contract fields must be declared together"
                 )
+            platforms = tuple(doc["platforms"])
+            sdk_members = (
+                doc["platform_sdk_members"]
+                if "platform_sdk_members" in doc
+                else {"darwin": doc["darwin_sdk_members"]}
+            )
             matrix = cls(
                 contract_floor=str(doc["contract_floor"]),
                 # Historical product matrices predate positive SDK provenance.
@@ -520,7 +549,7 @@ class ProductMatrix:
                         "gpu_trace_human_review_contract_floor", "999999.0.0"
                     )
                 ),
-                platforms=tuple(doc["platforms"]),
+                platforms=platforms,
                 active_platforms=tuple(
                     doc.get("active_platforms", doc["platforms"])
                 ),
@@ -532,18 +561,23 @@ class ProductMatrix:
                     doc.get("cli_binary_stems", LEGACY_CLI_BINARY_STEMS)
                 ),
                 common_cli_members=frozenset(doc.get("common_cli_members", ())),
+                platform_cli_members=platform_member_map(
+                    doc.get("platform_cli_members", {}), "platform_cli_members", platforms
+                ),
                 pulp_library_stems=frozenset(doc["pulp_library_stems"]),
                 platform_library_stems={
                     key: frozenset(value)
                     for key, value in doc["platform_library_stems"].items()
                 },
                 common_sdk_members=frozenset(doc["common_sdk_members"]),
-                darwin_sdk_members=frozenset(doc["darwin_sdk_members"]),
+                platform_sdk_members=platform_member_map(
+                    sdk_members, "platform_sdk_members", platforms
+                ),
                 ui_from_vellum_absent_library_stems=frozenset(
                     doc.get("ui_from_vellum_absent_library_stems", ())
                 ),
             )
-        except (KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
+        except (KeyError, TypeError, ValueError, OSError) as exc:
             raise ContentError(f"invalid release product matrix {path}: {exc}") from exc
         if (
             not matrix.platforms
@@ -832,6 +866,8 @@ def cli_members(
         | resources
         | frozenset({cli_runtime_member(platform)})
     )
+    members |= frozenset(matrix.platform_cli_members.get(platform_family(platform), ()))
+    members |= frozenset(matrix.platform_cli_members.get(platform, ()))
     if version is not None and version_tuple(version) >= version_tuple(matrix.node_runtime_floor):
         node_name = "node.exe" if platform.startswith("windows-") else "node"
         members |= {
@@ -907,10 +943,6 @@ def sdk_library_member(stem: str, platform: str) -> str:
     return f"pulp-sdk/lib/lib{stem}.a"
 
 
-def platform_family(platform: str) -> str:
-    return platform.split("-", 1)[0]
-
-
 def expected_pulp_libraries(
     platform: str, matrix: ProductMatrix, ui_from_vellum: bool = False
 ) -> frozenset[str]:
@@ -959,6 +991,8 @@ def required_sdk_members(
     ui_from_vellum: bool = False,
 ) -> frozenset[str]:
     required = set(matrix.common_sdk_members)
+    required.update(matrix.platform_sdk_members.get(platform_family(platform), ()))
+    required.update(matrix.platform_sdk_members.get(platform, ()))
     required.update(sdk_binary_members(platform, matrix, version))
     required.update(
         sdk_library_member(stem, platform)
@@ -978,10 +1012,8 @@ def required_sdk_members(
         if platform.startswith("windows-")
         else "pulp-sdk/lib/libvst3-sdk.a"
     )
-    if platform.startswith("darwin-"):
-        required.update(matrix.darwin_sdk_members)
-        if control_standalone_host_required(platform, matrix, version):
-            required.add(CONTROL_STANDALONE_HOST_SDK_MANIFEST)
+    if control_standalone_host_required(platform, matrix, version):
+        required.add(CONTROL_STANDALONE_HOST_SDK_MANIFEST)
     if (
         version is not None
         and version_tuple(version) >= version_tuple(matrix.sdk_provenance_floor)
